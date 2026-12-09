@@ -14,7 +14,7 @@ import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
+import { authDir, digest, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
 import { createGate } from '../src/lib/access/gate.ts'
 import { createNodeIdentifier, type Tailnet, type TailnetNode } from '../src/lib/access/host-credential.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
@@ -22,17 +22,22 @@ import { buildJobCommand, jobArgs, jobEnv, jobSettings, JOB_TOOLS, normalizeJobH
 import { createJobService, type JobService } from '../src/lib/jobs/job-files.ts'
 import { NOTE_EVERY_MS } from '../src/lib/jobs/job-card.ts'
 import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, validateRepoRef, validateRepoUrl } from '../src/lib/jobs/repo.ts'
+import { commandAuditPath, commandProof, commandsDir, COMMAND_TIMEOUT_MS, createWorkerCommandService, WORKER_BUSY, type WorkerCommand, type WorkerCommandClaim, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
 import { createWorkerVerifier } from '../src/lib/jobs/worker-auth.ts'
 import { inviteWorker } from '../src/lib/jobs/worker-invite.ts'
 import { consumeInvite, createInvite, INVITE_TTL_MS, loadWorkers, revokeWorker, verifyWorkerToken, WORKER_TOKEN_PREFIX } from '../src/lib/jobs/worker-tokens.ts'
 import { makeJobDir, removeJobDir } from '../src/lib/jobs/workspace.ts'
+import { botServices } from '../src/commands/bot-lifecycle.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { runJobCli } from '../src/commands/job-cli.ts'
 import { runWorkerCli, type WorkerServiceBridge } from '../src/commands/worker-cli.ts'
-import { isWorkerPaused, loadPrimary, parseAddress, runWorker, setWorkerPaused, type RunDeps } from '../src/commands/worker-agent.ts'
+import { authorizeWorkerCommand, collectWorkerInfo, isWorkerPaused, leavePrimary, workerManageLogPath, loadPrimary, parseAddress, runWorker, setWorkerPaused, type RunDeps } from '../src/commands/worker-agent.ts'
+import { fetchOfficialCommit, officialUpdateArgs, runWorkerMaintenance, workerJobLockPath, type Maintenance } from '../src/commands/worker-maintenance.ts'
 import { createWorkerService } from '../src/commands/worker-service.ts'
 import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
+import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
+import { hasSession, killSession, newSession } from '../src/lib/system/tmux.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import { authSetPassword } from '../src/commands/auth.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
@@ -218,7 +223,7 @@ describe('what a worker token opens', () => {
     const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null })
     for (const p of ['/api/jobs', '/api/workers', '/api/mail']) {
       const req = new Request(`http://100.64.0.1:4300${p}`)
-      expect([p, (await jobRoutes(req, new URL(req.url), { access: 'worker', via: 'worker', worker: { name: 'worker-box' } }, { seeyouraiHome: home, jobs, identify: createNodeIdentifier(primaryNet) }))?.status]).toEqual([p, 403])
+      expect([p, (await jobRoutes(req, new URL(req.url), { access: 'worker', via: 'worker', worker: { name: 'worker-box', tokenHash: 'example' } }, { seeyouraiHome: home, jobs, identify: createNodeIdentifier(primaryNet) }))?.status]).toEqual([p, 403])
     }
   })
 
@@ -515,7 +520,7 @@ async function withPair(fn: (h: E2E) => Promise<void>) {
   const h: E2E = {
     url: `http://127.0.0.1:${s.port}`, port: s.port, home, workerHome, botDir, cardId, scratch, jobs, out,
     job: args => runJobCli(args, { home, port: s.port, env: {}, cwd: home, write: x => { out.push(x) }, owner: async () => 'ours', waitS: 2 }),
-    worker: args => runWorkerCli(args, { home: args[0] === 'join' || args[0] === 'leave' || args[0] === 'run' ? workerHome : home, tailnet: args[0] === 'join' || args[0] === 'run' ? workerNet : daemonNet, write: x => { out.push(x) } }),
+    worker: args => runWorkerCli(args, { port: s.port, terminal: { isTTY: true, ask: async () => 'correct horse battery' }, home: args[0] === 'join' || args[0] === 'leave' || args[0] === 'run' ? workerHome : home, tailnet: args[0] === 'join' || args[0] === 'run' ? workerNet : daemonNet, ownerCheck: async () => null, write: x => { out.push(x) } }),
     start: (o = {}) => {
       let beatFn: () => void = () => {}
       const states: string[] = []
@@ -558,6 +563,811 @@ async function enrolPair(h: E2E) {
   expect(await h.worker(['join', `127.0.0.1:${h.port}`, '--code', code!])).toBe(1)
   h.out.length = 0
 }
+
+const managementInfo: WorkerInfo = {
+  version: '2026.12.1',
+  os: { platform: 'Linux', release: '6.8', arch: 'x64' },
+  cpuCores: 8,
+  memory: { totalBytes: 16 * 1024 ** 3, freeBytes: 8 * 1024 ** 3 },
+  disk: { totalBytes: 512 * 1024 ** 3, freeBytes: 128 * 1024 ** 3 },
+  harnesses: { claude: true, antigravity: false, grok: true, codex: true, ollama: false },
+  agents: [{ name: 'gardenbot', status: 'RUNNING' }],
+  uptimeSec: 3600,
+  collectedAt: 1_800_000_000_000,
+}
+
+describe('the primary instance manages its worker instances', () => {
+  test('only an owner session queues and reads management commands; the outbound service executes and audits them', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const primary = (await loadPrimary(h.workerHome))!
+      const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+      const path = '/api/workers/worker-box'
+      const call = (suffix: string, method = 'GET', data?: object, owner = true, origin?: string) =>
+        fetch(h.url + path + suffix, {
+          method, headers: { ...(owner ? { cookie } : {}), ...(origin ? { origin } : {}), 'content-type': 'application/json' },
+          ...(data ? { body: JSON.stringify(data) } : {}),
+        })
+      for (const [path, method] of [['/info', 'POST'], ['/update', 'POST'], ['/restart', 'POST'], ['/agent', 'POST'], ['/commands/c-0000000000', 'GET']] as const) {
+        expect((await call(path, method, undefined, false)).status).toBe(403)
+      }
+      expect((await call('/agent', 'POST', { agent: '../gardenbot', action: 'stop' })).status).toBe(400)
+      expect((await call('/info', 'GET', undefined, true, 'https://example.invalid')).status).toBe(405)
+      expect((await call('/info', 'POST', {}, true, 'https://example.invalid')).status).toBe(403)
+      expect((await call('/info?cached=1')).status).toBe(200)
+      expect((await fetch(h.url + '/api/worker/commands/next', { headers: { authorization: `Bearer ${primary.token}` } })).status).toBe(204)
+
+      const actions: string[] = []
+      const ac = new AbortController()
+      const worker = h.start({ signal: ac.signal, now: () => managementInfo.collectedAt, maxJobs: undefined, manage: {
+        collectInfo: async () => managementInfo,
+        runUpdate: async () => { actions.push('update'); return { ok: true, oldVersion: '2026.12.1', newVersion: '2026.12.2', updated: true } },
+        restartService: async () => { actions.push('restart'); return { ok: true } },
+        controlAgent: async (agent, action) => { actions.push(`${action} ${agent}`); return { ok: true, did: [] } },
+      } })
+      try {
+        const info = await call('/info', 'POST', {}, true, h.url)
+        expect(info.status).toBe(200)
+        expect(await info.json()).toMatchObject({ info: managementInfo })
+        for (const [route, body, result] of [
+          ['update', { url: 'https://example.invalid/release' }, { oldVersion: '2026.12.1', newVersion: '2026.12.2', updated: true }],
+          ['restart', {}, { restarted: true }],
+          ['agent', { agent: 'gardenbot', action: 'stop' }, { agent: 'gardenbot', action: 'stop' }],
+          ['agent', { agent: 'gardenbot', action: 'start' }, { agent: 'gardenbot', action: 'start' }],
+        ] as const) {
+          const started = await call('/' + route, 'POST', body)
+          expect(started.status).toBe(202)
+          const { command } = await started.json() as { command: WorkerCommand }
+          expect(command).not.toHaveProperty('enrollment')
+          expect(command).not.toHaveProperty('deliveryNonce')
+          const finished = await call(`/commands/${command.id}?wait=2`)
+          expect(await finished.json()).toMatchObject({ command: { status: 'done', result } })
+        }
+        expect(actions).toEqual(['update', 'restart', 'stop gardenbot', 'start gardenbot'])
+        expect(await readFile(commandAuditPath(h.home), 'utf8')).toMatch(/worker=worker-box id=c-[a-f0-9]{10} action=agent start gardenbot status=done/)
+        expect(await readFile(workerManageLogPath(h.workerHome), 'utf8')).toContain('action=update status=done')
+        expect(await readFile(workerManageLogPath(h.workerHome), 'utf8')).toMatch(/id=c-[a-f0-9]{10} action=update status=done/)
+        expect(await h.worker(['revoke', 'worker-box'])).toBe(0)
+        for (const route of ['/api/worker/commands/next', '/api/worker/commands/c-0000000000', '/api/worker/info']) {
+          expect((await fetch(h.url + route, { headers: { authorization: `Bearer ${primary.token}` } })).status).toBe(401)
+        }
+        expect(await worker.done).toEqual({ stopped: 'revoked' })
+      } finally {
+        ac.abort()
+        await worker.done
+      }
+    })
+  })
+
+  test('a lost offer is redelivered, invalid completion nonces are refused, and a finish refusal is dropped', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const primary = (await loadPrimary(h.workerHome))!
+      const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+      const base = h.url + '/api/workers/worker-box'
+      const enqueue = async () => {
+        const response = await fetch(base + '/restart', { method: 'POST', headers: { cookie } })
+        expect(response.status).toBe(202)
+        return (await response.json() as { command: WorkerCommand }).command.id
+      }
+      const first = await enqueue()
+      const second = await enqueue()
+      const ac = new AbortController()
+      const log: string[] = []
+      let lostNonce: string | undefined
+      let firstFinishes = 0
+      let runs = 0
+      const worker = h.start({
+        signal: ac.signal, maxJobs: undefined, log: line => log.push(line),
+        manage: { collectInfo: async () => managementInfo, restartService: async () => { runs++; return { ok: true } } },
+        fetch: async (url, init) => {
+          if (url.endsWith(`/${first}/finish`)) {
+            firstFinishes++
+            const body = JSON.parse(String(init?.body))
+            expect(body.nonce).not.toBe(lostNonce)
+            for (const nonce of [lostNonce, undefined]) {
+              const rejected = await fetch(url, { ...init, body: JSON.stringify({ ...body, nonce }) })
+              expect(rejected.status).toBe(409)
+            }
+            const accepted = await fetch(url, init)
+            expect(accepted.status).toBe(200)
+            // The primary has finished the command, but the worker sees a permanent refusal.
+            return new Response(null, { status: 409 })
+          }
+          const response = await fetch(url, init)
+          if (url.includes('/commands/next') && response.ok && response.status !== 204 && !lostNonce) {
+            const offer = await response.json() as { command: WorkerCommandClaim; deliveryNonce: string }
+            expect(offer.command.id).toBe(first)
+            lostNonce = offer.deliveryNonce
+            throw new Error('reply lost after dequeue')
+          }
+          return response
+        },
+      })
+      try {
+        const response = await fetch(base + `/commands/${second}?wait=3`, { headers: { cookie } })
+        expect(await response.json()).toMatchObject({ command: { status: 'done' } })
+        expect(runs).toBe(2)
+        expect(firstFinishes).toBe(1)
+        expect(log).toContain(`id=${first} error=finish_refused status=409`)
+        expect(await loadPrimary(h.workerHome)).toEqual(primary)
+      } finally { ac.abort(); await worker.done }
+    })
+  })
+
+  test('live inventory completes despite an inventory-cache write failure', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      await mkdir(commandsDir(h.home), { recursive: true })
+      // The cache expects a directory here.
+      await writeFile(join(commandsDir(h.home), 'info'), '')
+      const ac = new AbortController()
+      const worker = h.start({ signal: ac.signal, maxJobs: undefined, manage: { collectInfo: async () => managementInfo } })
+      try {
+        const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+        const response = await fetch(h.url + '/api/workers/worker-box/info?wait=2', { method: 'POST', headers: { cookie } })
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({ info: managementInfo, command: { status: 'done' } })
+      } finally { ac.abort(); await worker.done }
+    })
+  })
+
+  test('a paused worker can refuse an offer without claiming it', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const primary = (await loadPrimary(h.workerHome))!
+      const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+      const base = h.url + '/api/workers/worker-box'
+      const enqueue = await fetch(base + '/restart', { method: 'POST', headers: { cookie } })
+      const { command: { id } } = await enqueue.json() as { command: WorkerCommand }
+      const ac = new AbortController()
+      const worker = h.start({
+        signal: ac.signal, maxJobs: undefined,
+        manage: { collectInfo: async () => managementInfo, restartService: async () => { throw new Error('unexpected restart') } },
+        fetch: async (url, init) => {
+          const response = await fetch(url, init)
+          if (url.includes('/commands/next') && response.status === 200) {
+            await setWorkerPaused(h.workerHome, true)
+            const { deliveryNonce } = await response.clone().json() as { deliveryNonce: string }
+            const forged = await fetch(`${h.url}/api/worker/commands/${id}/finish`, {
+              method: 'POST', headers: { authorization: `Bearer ${primary.token}`, 'content-type': 'application/json' },
+              body: JSON.stringify({ nonce: deliveryNonce, ok: true }),
+            })
+            expect(forged.status).toBe(409)
+          }
+          return response
+        },
+      })
+      try {
+        const finished = await fetch(base + `/commands/${id}?wait=2`, { headers: { cookie } })
+        expect(await finished.json()).toMatchObject({ command: { status: 'failed', error: 'authorization_failed' } })
+        const next = await fetch(h.url + '/api/worker/commands/next', { headers: { authorization: `Bearer ${primary.token}` } })
+        expect(next.status).toBe(204)
+      } finally { ac.abort(); await worker.done }
+    })
+  })
+
+  test('cached inventory is validated again after a primary restart', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const enrollment = await digest((await loadPrimary(h.workerHome))!.token)
+      const cache = join(commandsDir(h.home), 'info', 'worker-box.json')
+      await mkdir(join(commandsDir(h.home), 'info'), { recursive: true })
+      const now = managementInfo.collectedAt
+      const svc = createWorkerCommandService({ home: h.home, authDirPath: authDir(h.home), now: () => now })
+      try {
+        await writeFile(cache, JSON.stringify({ enrollment, savedAt: now, info: { ...managementInfo, extra: 'discard me' } }))
+        expect(await svc.cachedInfo('worker-box', enrollment)).toEqual({ info: managementInfo, lastSeen: now, connected: true })
+        await writeFile(cache, JSON.stringify({ enrollment, savedAt: now, info: { ...managementInfo, agents: [null] } }))
+        expect(await svc.cachedInfo('worker-box', enrollment)).toEqual({ info: null, lastSeen: null, connected: false })
+      } finally { svc.close() }
+    })
+  })
+
+  test('maintenance refuses a running job and the CLI and dashboard API get the busy reason', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+      const job = await h.jobs.create({ worker: 'worker-box', prompt: 'HANG until cancelled' })
+      if (!job.ok) throw new Error(job.error)
+      const attempts: string[] = []
+      const ac = new AbortController()
+      const worker = h.start({
+        signal: ac.signal, maxJobs: undefined, now: () => managementInfo.collectedAt,
+        manage: {
+          collectInfo: async () => managementInfo,
+          runUpdate: async () => { attempts.push('update'); return { ok: false, error: 'unexpected update' } },
+          restartService: async () => { attempts.push('restart'); return { ok: false, error: 'unexpected restart' } },
+        },
+      })
+      try {
+        await worker.until('reported')
+        for (const kind of ['update', 'restart']) {
+          const response = await fetch(h.url + `/api/workers/worker-box/${kind}?wait=2`, { method: 'POST', headers: { cookie } })
+          expect(await response.json()).toMatchObject({ command: { status: 'failed', error: WORKER_BUSY } })
+          expect(await h.worker([kind, 'worker-box'])).toBe(1)
+        }
+        expect(h.out.join('')).toContain(`update on 'worker-box' failed: ${WORKER_BUSY}`)
+        expect(h.out.join('')).toContain(`restart on 'worker-box' failed: ${WORKER_BUSY}`)
+        expect(attempts).toEqual([])
+        expect((await h.jobs.get(job.job.id))?.status).toBe('running')
+      } finally { ac.abort(); await worker.done }
+    })
+  })
+
+  test('the command response and CLI show audit failures from either machine', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const ac = new AbortController()
+      const worker = h.start({ signal: ac.signal, maxJobs: undefined, manage: { collectInfo: async () => managementInfo } })
+      const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+      const info = async () => {
+        const response = await fetch(h.url + '/api/workers/worker-box/info?wait=2', { method: 'POST', headers: { cookie } })
+        expect(response.status).toBe(200)
+        return response.json()
+      }
+      try {
+        await mkdir(workerManageLogPath(h.workerHome))
+        expect(await info()).toMatchObject({ command: { status: 'done', auditWriteFailed: true } })
+        await rm(workerManageLogPath(h.workerHome), { recursive: true })
+        await rm(commandAuditPath(h.home))
+        await mkdir(commandAuditPath(h.home))
+        expect(await info()).toMatchObject({ command: { status: 'done', auditWriteFailed: true } })
+        expect(await h.worker(['info', 'worker-box'])).toBe(0)
+        expect(h.out.join('')).toContain('Warning: worker command audit write failed.')
+      } finally { ac.abort(); await worker.done }
+    })
+  })
+
+  test('inventory, start and stop use the same custom roster when names collide', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const botsDir = join(h.workerHome, 'custom-roster')
+      const defaultRoster = join(h.workerHome, 'bots')
+      const harnessDir = join(h.workerHome, 'example-harness')
+      const custom = 'example-worker-custom'
+      const decoy = 'example-worker-default'
+      await mkdir(botsDir)
+      await mkdir(defaultRoster)
+      await mkdir(join(harnessDir, 'src'), { recursive: true })
+      await writeFile(join(harnessDir, 'src', 'cli.ts'), 'await Bun.sleep(30000)\n')
+      await writeFile(join(botsDir, 'gardenbot.env'), `BOT_DIR=${h.scratch}\nBOT_CMD=/bin/cat\nTMUX_SESSION=${custom}\n`)
+      await writeFile(join(defaultRoster, 'gardenbot.env'), `TMUX_SESSION=${decoy}\n`)
+      expect(await newSession(decoy, { cwd: h.scratch, command: ['/bin/sleep', '30'], env: { SEEYOURAI_HOME: h.workerHome } })).toBe(true)
+      const ac = new AbortController()
+      const worker = h.start({ signal: ac.signal, maxJobs: undefined, manage: { botsDir, harnessDir, version: '2026.12.2' } })
+      try {
+        const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+        const base = h.url + '/api/workers/worker-box'
+        const status = async (expected: string) => {
+          const response = await fetch(base + '/info?wait=2', { method: 'POST', headers: { cookie } })
+          expect(await response.json()).toMatchObject({ info: { agents: [{ name: 'gardenbot', status: expected }] } })
+        }
+        const control = async (action: 'start' | 'stop') => {
+          const response = await fetch(base + '/agent?wait=2', {
+            method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'gardenbot', action }),
+          })
+          expect(await response.json()).toMatchObject({ command: { status: 'done' } })
+        }
+        await status('stopped')
+        await control('start')
+        expect(await hasSession(custom)).toBe(true)
+        await status('RUNNING')
+        await control('stop')
+        expect(await hasSession(custom)).toBe(false)
+        expect(await hasSession(decoy)).toBe(true)
+        await status('stopped')
+      } finally { ac.abort(); await worker.done; await killSession(custom); await killSession(decoy) }
+    })
+  })
+
+  test('services that launch default-roster names are never used for a custom roster', async () => {
+    const home = await temp('service-roster')
+    const serviceDir = join(home, 'units')
+    await mkdir(serviceDir)
+    await writeFile(join(serviceDir, 'example-agent.service'), [
+      '[Service]', `Environment="SEEYOURAI_HOME=${home}"`, 'ExecStart=seeyourai agent launch gardenbot',
+    ].join('\n'))
+    const deps = {
+      seeyouraiHome: home, harnessDir: home, serviceDir, platform: 'linux' as const,
+      exec: async () => ({ code: 0, stdout: 'active', stderr: '' }),
+    }
+    expect(await botServices('gardenbot', deps)).toHaveLength(1)
+    expect(await botServices('gardenbot', { ...deps, botsDir: join(home, 'custom-roster') })).toEqual([])
+  })
+
+  test('CLI management uses an authenticated daemon session and requires a terminal outside an agent', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const primary = (await loadPrimary(h.workerHome))!
+      const enrolled = (await loadWorkers(authDir(h.home))).workers[0]!
+      const id = 'c-0000000000'
+      await mkdir(commandsDir(h.home), { recursive: true })
+      await writeFile(join(commandsDir(h.home), id + '.json'), JSON.stringify({
+        id, worker: enrolled.name, enrollment: enrolled.tokenHash, kind: 'agent', agent: 'gardenbot',
+        action: 'stop', status: 'queued', createdAt: Date.now(),
+      }))
+      const polled = await fetch(h.url + '/api/worker/commands/next', { headers: { authorization: `Bearer ${primary.token}` } })
+      expect(polled.status).toBe(204)
+
+      const actions: string[] = []
+      const ac = new AbortController()
+      const worker = h.start({ signal: ac.signal, maxJobs: undefined, manage: {
+        collectInfo: async () => managementInfo,
+        runUpdate: async () => { actions.push('update'); return { ok: true, oldVersion: '2026.12.1', newVersion: '2026.12.2', updated: true } },
+        restartService: async () => { actions.push('restart'); return { ok: true } },
+        controlAgent: async (_agent, action) => { actions.push(action); return { ok: true, did: [] } },
+      } })
+      const d = { home: h.home, port: h.port, tailnet: primaryNet, write: () => {}, owner: async () => 'ours' as const,
+        terminal: { isTTY: true, ask: async () => { throw new Error('unexpected prompt') } } }
+      try {
+        const commands = [['info', 'worker-box'], ['update', 'worker-box'], ['restart', 'worker-box'], ['agent', 'worker-box', 'start', 'gardenbot']]
+        for (const args of commands) {
+          expect(await runWorkerCli(args, { ...d, terminal: { ...d.terminal, isTTY: false } })).toBe(1)
+          expect(await runWorkerCli(args, { ...d, env: { BOT_NAME: 'helperbot' } })).toBe(1)
+          expect(await h.worker(args)).toBe(0)
+        }
+        expect(actions).toEqual(['update', 'restart', 'start'])
+        expect(h.out.join('')).toContain('gardenbot (running)')
+        expect(Object.keys((await loadAuth(authDir(h.home))).sessions)).toHaveLength(0)
+      } finally { ac.abort(); await worker.done }
+    })
+  })
+
+  test('agent sessions cannot invite, revoke, join or leave', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const out: string[] = []
+      const d = { home: h.home, tailnet: primaryNet, env: { BOT_NAME: 'helperbot' }, write: (line: string) => out.push(line),
+        ownerCheck: async () => { throw new Error('unexpected prompt') },
+        fetch: async () => { throw new Error('unexpected enrollment request') } }
+      const worker = (await loadPrimary(h.workerHome))!
+      for (const args of [['invite', 'other-box'], ['revoke', 'worker-box'], ['remove', 'worker-box'], ['rm', 'worker-box']]) {
+        expect(await runWorkerCli(args, d)).toBe(1)
+      }
+      for (const args of [['join', 'demo-host', '--code', 'ABCD-EFGH'], ['leave']]) {
+        expect(await runWorkerCli(args, { ...d, home: h.workerHome })).toBe(1)
+      }
+      expect(out.every(line => line.includes("inside a bot's session"))).toBe(true)
+      expect(await loadPrimary(h.workerHome)).toEqual(worker)
+      expect((await loadWorkers(authDir(h.home))).workers.map(w => w.name)).toEqual(['worker-box'])
+      expect((await loadWorkers(authDir(h.home))).invites).toEqual([])
+    })
+  })
+
+  test('changed Tailscale identity after a poll stops work before another request', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const peers = [{ ...PRIMARY, ips: ['127.0.0.1'] }]
+      let polls = 0
+      const worker = h.start({
+        tailnet: tailnet(WORKER, peers), maxJobs: undefined,
+        fetch: async () => {
+          polls++
+          peers[0] = { ...peers[0]!, nodeId: 'replacement' }
+          return new Response(null, { status: 204 })
+        },
+      })
+      expect(await worker.done).toEqual({ error: 'the primary no longer matches the enrolled Tailscale node' })
+      expect(polls).toBe(1)
+    })
+  })
+
+  test('a delivered command cannot change the authorized action or arguments', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const primary = (await loadPrimary(h.workerHome))!
+      const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+      const headers = { 'content-type': 'application/json', authorization: `Bearer ${primary.token}` }
+      const queued = await fetch(h.url + '/api/workers/worker-box/agent', {
+        method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ agent: 'gardenbot', action: 'stop' }),
+      })
+      expect(queued.status).toBe(202)
+      const { command: claim, deliveryNonce } = await (await fetch(h.url + '/api/worker/commands/next', { headers })).json() as { command: WorkerCommandClaim; deliveryNonce: string }
+      const nonce = 'a'.repeat(32)
+      const check = (command: object) => fetch(h.url + '/api/worker/commands/' + claim.id, {
+        method: 'POST', headers, body: JSON.stringify({ nonce, command, deliveryNonce }),
+      })
+      expect(await (await check(claim)).json()).toEqual({ proof: commandProof(await digest(primary.token), nonce, claim, deliveryNonce) })
+      expect((await check({ ...claim, id: 'c-0000000000' })).status).toBe(400)
+      for (const changes of [{ action: 'start' }, { agent: 'helperbot' }, { kind: 'restart', agent: undefined, action: undefined }]) {
+        expect((await check({ ...claim, ...changes })).status).toBe(404)
+      }
+    })
+  })
+
+  test('the worker rejects a bare success response to command authorization', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const primary = (await loadPrimary(h.workerHome))!
+      const claim = { id: 'c-0000000000', kind: 'agent', agent: 'helperbot', action: 'stop' } as const
+      await expect(authorizeWorkerCommand(h.workerHome, primary, claim, 'a'.repeat(32), {
+        tailnet: tailnet(WORKER, [{ ...PRIMARY, ips: ['127.0.0.1'] }]),
+        fetch: async () => Response.json({ ok: true }),
+      })).rejects.toThrow('the primary no longer authorizes this command')
+    })
+  })
+
+  test('a concurrent enrollment writer reads the file only after a different process releases its lock', async () => {
+    const dir = authDir(await authHome(true))
+    const invite = await createInvite(dir, 'worker-box')
+    if (!invite.ok) throw new Error(invite.error)
+    expect(await consumeInvite(dir, invite.code, { name: 'worker-box', nodeId: 'nw' })).toMatchObject({ ok: true })
+    const unlock = tryMachineLock(join(dir, 'workers.lock'))!
+    const child = Bun.spawn([process.execPath, '-e', `
+      import { createInvite } from './src/lib/jobs/worker-tokens.ts'
+      process.stdout.write('starting')
+      if (!(await createInvite(process.argv[1], 'demo-host')).ok) process.exitCode = 1
+    `, dir], { stdout: 'pipe', stderr: 'inherit' })
+    const reader = child.stdout.getReader()
+    try {
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('starting')
+      await Bun.sleep(75)
+      expect(child.exitCode).toBeNull()
+      // Simulate a revocation committed by the holder of the lock.
+      await writeFile(join(dir, 'workers.json'), JSON.stringify({ workers: [], invites: [] }))
+    } finally { unlock(); reader.releaseLock(); await child.exited }
+    expect(child.exitCode).toBe(0)
+    expect(await loadWorkers(dir)).toMatchObject({ workers: [], invites: [{ name: 'demo-host' }] })
+  })
+
+  test('audit records correlate command IDs, filter peer errors, and report write failures', async () => {
+    const home = await authHome(true)
+    const dir = authDir(home)
+    const invite = await createInvite(dir, 'worker-box')
+    if (!invite.ok) throw new Error(invite.error)
+    const enrolled = await consumeInvite(dir, invite.code, { name: 'worker-box', nodeId: 'nw' })
+    if (!enrolled.ok) throw new Error(enrolled.error)
+    const log: string[] = []
+    const svc = createWorkerCommandService({ home, authDirPath: dir, log: line => log.push(line) })
+    try {
+      const queued = await svc.enqueue({ worker: 'worker-box', kind: 'agent', agent: 'helperbot', action: 'stop' })
+      if (!queued.ok) throw new Error(queued.error)
+      const { id, worker, enrollment, deliveryNonce } = (await svc.claimNext('worker-box', enrolled.worker.tokenHash))!
+      expect(await svc.authorize(worker, enrollment, { id, kind: 'agent', agent: 'helperbot', action: 'stop' }, deliveryNonce!)).toBe(true)
+      expect(await svc.finish(id, worker, enrollment, { nonce: deliveryNonce, ok: false, error: enrolled.token })).toMatchObject({ command: { error: 'command_failed' } })
+      const audit = await readFile(commandAuditPath(home), 'utf8')
+      expect(audit).toContain(`id=${id} action=agent stop helperbot status=failed error=command_failed`)
+      expect(audit).not.toContain(enrolled.token)
+      await rm(commandAuditPath(home))
+      await mkdir(commandAuditPath(home))
+      const second = await svc.enqueue({ worker: 'worker-box', kind: 'info' })
+      if (!second.ok) throw new Error(second.error)
+      expect(second.command.auditWriteFailed).toBe(true)
+      expect(log).toContain(`id=${second.command.id} error=audit_write_failed`)
+    } finally { svc.close() }
+  })
+
+  test('a worker refuses an agent command after the primary revokes a delivered claim', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+      const queued = await fetch(h.url + '/api/workers/worker-box/agent', {
+        method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ agent: 'gardenbot', action: 'stop' }),
+      })
+      expect(queued.status).toBe(202)
+      let called = false
+      let checked = false
+      const w = h.start({
+        maxJobs: undefined,
+        now: () => managementInfo.collectedAt,
+        fetch: async (url, init) => {
+          if (url.includes('/api/worker/next')) {
+            return new Promise<Response>(resolve => {
+              const stop = () => resolve(new Response(null, { status: 204 }))
+              if (init?.signal?.aborted) stop()
+              else init?.signal?.addEventListener('abort', stop, { once: true })
+            })
+          }
+          const response = await fetch(url, init)
+          if (url.includes('/commands/next') && response.status === 200) {
+            await revokeWorker(authDir(h.home), 'worker-box')
+          } else if (/\/commands\/c-[a-f0-9]+$/.test(url)) {
+            checked = true
+            expect(response.status).toBe(401)
+          }
+          return response
+        },
+        manage: {
+          collectInfo: async () => managementInfo,
+          controlAgent: async () => { called = true; return { ok: true, did: [] } },
+        },
+      })
+      expect(await w.done).toEqual({ stopped: 'revoked' })
+      expect(checked).toBe(true)
+      expect(called).toBe(false)
+    })
+  })
+
+  test('expired and revoked commands finish in the primary audit and cannot cross enrollments', async () => {
+    const home = await authHome(true)
+    const dir = authDir(home)
+    let now = managementInfo.collectedAt
+    const enroll = async () => {
+      const invite = await createInvite(dir, 'worker-box', now)
+      if (!invite.ok) throw new Error(invite.error)
+      const joined = await consumeInvite(dir, invite.code, { name: 'worker-box', nodeId: 'nw' }, now)
+      if (!joined.ok) throw new Error(joined.error)
+      return joined.worker.tokenHash
+    }
+    const previous = await enroll()
+    const svc = createWorkerCommandService({ home, authDirPath: dir, now: () => now, log: () => {} })
+    try {
+      const update = await svc.enqueue({ worker: 'worker-box', kind: 'update' })
+      if (!update.ok) throw new Error(update.error)
+      const offered = await svc.claimNext('worker-box', previous)
+      expect(await svc.authorize('worker-box', previous, { id: update.command.id, kind: 'update' }, offered!.deliveryNonce!)).toBe(true)
+      expect(await svc.get(update.command.id)).toMatchObject({ status: 'running' })
+      await revokeWorker(dir, 'worker-box')
+      const current = await enroll()
+      expect(await svc.cachedInfo('worker-box', current)).toEqual({ info: null, lastSeen: null, connected: false })
+      expect(await svc.claimNext('worker-box', current)).toBeNull()
+      expect(await svc.finish(update.command.id, 'worker-box', previous, { ok: true })).toMatchObject({ status: 401 })
+      expect(await svc.finish(update.command.id, 'worker-box', current, { ok: true })).toMatchObject({ status: 403 })
+      await svc.sweep()
+      expect(await svc.get(update.command.id)).toMatchObject({ error: 'worker_revoked' })
+      const restart = await svc.enqueue({ worker: 'worker-box', kind: 'restart' })
+      if (!restart.ok) throw new Error(restart.error)
+      now += COMMAND_TIMEOUT_MS
+      expect(await svc.claimNext('worker-box', current)).toBeNull()
+      await svc.sweep()
+      expect(await svc.get(restart.command.id)).toMatchObject({ error: 'command_timed_out' })
+      expect(await readFile(commandAuditPath(home), 'utf8')).toContain('action=restart status=failed')
+    } finally { svc.close() }
+  })
+
+  test('inventory reads only declared agents and probes the configured harnesses', async () => {
+    const home = await temp('inventory')
+    const botsDir = join(home, 'bots')
+    await mkdir(botsDir)
+    await writeFile(join(botsDir, 'gardenbot.env'), 'BOT_CMD=true\n')
+    const info = await collectWorkerInfo({
+      home, tailnet: tailnet(WORKER, [PRIMARY]), env: { PATH: '' }, userHome: home, botDirs: [],
+      bins: { claude: '/bin/true', antigravity: null, grok: null, codex: null, ollama: '/bin/true' },
+      manage: { version: '2026.12.2', botsDir, hasSession: async name => name === 'gardenbot' },
+      now: () => 10,
+    })
+    expect(info).toMatchObject({
+      version: '2026.12.2', collectedAt: 10, agents: [{ name: 'gardenbot', status: 'RUNNING' }],
+      harnesses: { claude: true, antigravity: false, grok: false, codex: false, ollama: true },
+    })
+    expect(info.cpuCores).toBeGreaterThan(0)
+    expect(info.memory.totalBytes).toBeGreaterThan(0)
+    expect(info.disk?.totalBytes).toBeGreaterThan(0)
+    expect(info.os.release).not.toBeEmpty()
+  })
+
+  test('official release lookup ignores real Git URL rewrite configuration', async () => {
+    const home = await temp('rewrite')
+    const repo = join(home, 'checkout')
+    const global = join(home, 'gitconfig')
+    const official = 'https://github.com/seeyourai/seeyourai.git'
+    const mirror = 'https://example.com/mirror.git'
+    const rule = `url.${mirror}.insteadOf`
+    expect((await execCapture(['git', 'init', '-q', repo])).code).toBe(0)
+    expect((await execCapture(['git', '-C', repo, 'config', rule, official])).code).toBe(0)
+    expect((await execCapture(['git', 'config', '--file', global, rule, official])).code).toBe(0)
+    expect((await execCapture(['git', '-C', repo, 'ls-remote', '--get-url', official])).stdout).toBe(mirror)
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: global, GIT_DIR: join(repo, '.git') }
+    const sha = 'a'.repeat(40)
+    expect(await officialUpdateArgs(false, env, {
+      latest: async () => ({ version: '2026.12.2' }),
+      exec: async (cmd, opts) => {
+        const index = cmd.indexOf('ls-remote')
+        const resolved = await execCapture([...cmd.slice(0, index + 1), '--get-url', cmd[index + 1]!], opts)
+        expect(resolved).toMatchObject({ code: 0, stdout: official })
+        return { code: 0, stdout: `${sha}\trefs/tags/v2026.12.2`, stderr: '' }
+      },
+    })).toEqual(['--version', 'v2026.12.2', '--expect', sha])
+  })
+
+  test('managed checkout fetch uses the official URL in an isolated repo and imports the pinned release', async () => {
+    const home = await temp('release-fetch')
+    const source = join(home, 'release')
+    const checkout = join(home, 'checkout')
+    const global = join(home, 'gitconfig')
+    const official = 'https://github.com/seeyourai/seeyourai.git'
+    const mirror = 'https://example.invalid/mirror.git'
+    const rule = `url.${mirror}.insteadOf`
+    const tag = 'v2026.12.2'
+    const git = async (cwd: string, ...args: string[]) => {
+      const result = await execCapture(['git', ...args], { cwd })
+      expect(result.code).toBe(0)
+      return result.stdout
+    }
+    await mkdir(source)
+    await git(source, 'init', '-q')
+    const commit = (subject: string) => git(source, '-c', 'user.name=Example', '-c', 'user.email=example@example.invalid',
+      '-c', 'commit.gpgsign=false', 'commit', '-qm', subject)
+    await writeFile(join(source, 'VERSION'), 'example\n')
+    await git(source, 'add', 'VERSION')
+    await commit('Initial example')
+    await git(home, 'clone', '-q', source, checkout)
+    await writeFile(join(source, 'VERSION'), 'release\n')
+    await git(source, 'add', 'VERSION')
+    await commit('Example release')
+    await git(source, '-c', 'tag.gpgSign=false', '-c', 'user.name=Example', '-c', 'user.email=example@example.invalid', 'tag', '-am', 'Example release', tag)
+    const sha = await git(source, 'rev-parse', 'HEAD')
+    const old = await git(checkout, 'rev-parse', 'HEAD')
+    await git(checkout, 'config', rule, official)
+    await git(home, 'config', '--file', global, rule, official)
+    await git(checkout, 'remote', 'set-url', 'origin', mirror)
+    expect(await git(checkout, 'ls-remote', '--get-url', official)).toBe(mirror)
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: global, GIT_DIR: join(checkout, '.git') }
+    let fetches = 0
+    const transport: typeof execCapture = async (cmd, opts) => {
+      const index = cmd.indexOf('fetch')
+      if (index < 0) return execCapture(cmd, opts)
+      fetches++
+      expect(opts?.cwd).not.toBe(checkout)
+      expect(cmd).toContain(official)
+      expect(opts?.env?.GIT_DIR).toBeUndefined()
+      const resolved = await execCapture([...cmd.slice(0, index), 'ls-remote', '--get-url', official], opts)
+      expect(resolved).toMatchObject({ code: 0, stdout: official })
+      // At the network boundary serve the tag from the local fixture.
+      return execCapture(cmd.map(arg => arg === official ? source : arg), opts)
+    }
+    await expect(fetchOfficialCommit(checkout, tag, '0'.repeat(40), transport, env)).rejects.toThrow('release changed')
+    expect((await execCapture(['git', 'cat-file', '-e', sha], { cwd: checkout })).code).not.toBe(0)
+    await git(checkout, 'tag', tag, old)
+    await fetchOfficialCommit(checkout, tag, sha, transport, env)
+    expect(await git(checkout, 'rev-parse', `${tag}^{commit}`)).toBe(old)
+    expect(await git(checkout, 'cat-file', '-t', sha)).toBe('commit')
+    await git(checkout, 'tag', '-d', tag)
+    await fetchOfficialCommit(checkout, tag, sha, transport, env)
+    expect(await git(checkout, 'rev-parse', `${tag}^{commit}`)).toBe(sha)
+    expect(await git(checkout, 'rev-parse', 'HEAD')).toBe(old)
+    expect(await git(checkout, 'remote', 'get-url', 'origin')).toBe(mirror)
+    expect(fetches).toBe(3)
+  })
+
+  test('managed checkout reports already current only when the index and tracked files match', async () => {
+    const home = await temp('release-current')
+    const checkout = join(home, 'checkout')
+    await mkdir(checkout)
+    await mkdir(join(home, 'worker'))
+    const token = 'example-worker-credential'
+    await writeFile(join(home, 'worker', 'primary.json'), JSON.stringify({
+      url: 'http://127.0.0.1', primaryNodeId: PRIMARY.nodeId, name: 'worker-box', token,
+    }))
+    const task: Maintenance = {
+      claim: { id: 'c-0000000001', kind: 'update' }, nonce: 'a'.repeat(32), oldVersion: '2026.12.2',
+      enrollment: await digest(token), auditWriteFailed: false,
+    }
+    const git = async (...args: string[]) => {
+      const result = await execCapture(['git', ...args], { cwd: checkout })
+      expect(result.code).toBe(0)
+      return result.stdout
+    }
+    await git('init', '-q')
+    const tracked = join(checkout, 'VERSION')
+    await writeFile(tracked, 'release\n')
+    await git('add', 'VERSION')
+    await git('-c', 'user.name=Example', '-c', 'user.email=example@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Example release')
+    const sha = await git('rev-parse', 'HEAD')
+    const finishes: unknown[] = []
+    const exec: typeof execCapture = async (cmd, opts) => {
+      expect(cmd[0]).toBe('git')
+      return cmd.includes('ls-remote')
+        ? { code: 0, stdout: `${sha}\trefs/tags/v2026.12.2`, stderr: '' }
+        : execCapture(cmd, opts)
+    }
+    const fetcher = async (url: string, init?: RequestInit) => {
+      const payload = JSON.parse(String(init?.body))
+      if (url.endsWith('/finish')) {
+        finishes.push(payload)
+        return Response.json({ ok: true })
+      }
+      return Response.json({ proof: commandProof(task.enrollment, payload.nonce, payload.command, payload.deliveryNonce) })
+    }
+    const check = () => runWorkerMaintenance({ task, runner: ['seeyourai'], home, harnessDir: checkout, binary: false, port: 0 }, {
+      exec, fetch: fetcher, latest: async () => ({ version: '2026.12.2' }),
+      tailnet: tailnet(WORKER, [{ ...PRIMARY, ips: ['127.0.0.1'] }]),
+    })
+    await writeFile(join(checkout, 'untracked'), 'example\n')
+    await check()
+    await writeFile(tracked, 'locally changed\n')
+    await check()
+    await git('add', 'VERSION')
+    await writeFile(tracked, 'release\n')
+    await check()
+    await git('reset', '-q', 'HEAD')
+    await git('update-index', '--assume-unchanged', 'VERSION')
+    await writeFile(tracked, 'hidden change\n')
+    await check()
+    expect(finishes).toMatchObject([
+      { ok: true, result: { newVersion: '2026.12.2', updated: false } },
+      { ok: false, error: 'command_failed' },
+      { ok: false, error: 'command_failed' },
+      { ok: false, error: 'command_failed' },
+    ])
+  })
+
+  test('detached maintenance reports its own result with the delivery nonce and ignores disk results', async () => {
+    const home = await temp('maintenance')
+    await mkdir(join(home, 'worker'))
+    const token = 'example-worker-credential'
+    await writeFile(join(home, 'worker', 'primary.json'), JSON.stringify({
+      url: 'http://127.0.0.1', primaryNodeId: PRIMARY.nodeId, name: 'worker-box', token,
+    }))
+    const id = 'c-0000000001'
+    const task: Maintenance = {
+      claim: { id, kind: 'update' }, nonce: 'a'.repeat(32), oldVersion: '2026.12.1',
+      enrollment: await digest(token), auditWriteFailed: false,
+    }
+    const stale = join(home, 'worker', 'maintenance.json')
+    const fabricated = JSON.stringify({ ...task, id, result: { ok: true, result: { newVersion: '2026.12.99' } } })
+    await writeFile(stale, fabricated)
+    const calls: string[][] = []
+    const finishes: unknown[] = []
+    const runner = ['seeyourai']
+    const fakeExec: typeof execCapture = async (cmd, opts) => {
+      calls.push(cmd)
+      if (cmd[1] === 'update') {
+        expect(opts?.env?.SEEYOURAI_RELEASE_URL).toBeUndefined()
+        expect(JSON.parse(opts!.env!.SEEYOURAI_WORKER_UPDATE!)).toEqual(task)
+      }
+      return { code: 0, stdout: '', stderr: '' }
+    }
+    const maintenanceNet = tailnet(WORKER, [{ ...PRIMARY, ips: ['127.0.0.1'] }])
+    const allow = async (url: string, init?: RequestInit) => {
+      const payload = JSON.parse(String(init?.body))
+      if (url.endsWith('/finish')) {
+        expect(url).toEndWith(`/commands/${id}/finish`)
+        finishes.push(payload)
+        return Response.json({ ok: true })
+      }
+      expect(payload.deliveryNonce).toBe(task.nonce)
+      return Response.json({ proof: commandProof(task.enrollment, payload.nonce, payload.command, payload.deliveryNonce) })
+    }
+    const latest = async () => ({ version: '2026.12.2' })
+    const opts = { task, runner, home, harnessDir: home, binary: true, port: 0 }
+    const releaseJob = tryMachineLock(workerJobLockPath(home))!
+    try {
+      for (const kind of ['update', 'restart'] as const) {
+        await runWorkerMaintenance({ ...opts, task: { ...task, claim: { id, kind } } }, {
+          fetch: allow, tailnet: maintenanceNet, exec: fakeExec, latest,
+          daemon: async () => { throw new Error('unexpected service lookup') },
+        })
+      }
+      expect(finishes.splice(0)).toMatchObject([
+        { nonce: task.nonce, ok: false, error: WORKER_BUSY },
+        { nonce: task.nonce, ok: false, error: WORKER_BUSY },
+      ])
+      expect(calls).toEqual([])
+    } finally { releaseJob() }
+    await runWorkerMaintenance(opts, { fetch: allow, tailnet: maintenanceNet, exec: fakeExec, latest })
+    expect(calls).toEqual([['seeyourai', 'update', '--yes', '--version', 'v2026.12.2', '--run-id', id]])
+    expect(finishes).toMatchObject([{ nonce: task.nonce, ok: true, result: { oldVersion: '2026.12.1', newVersion: '2026.12.2' } }])
+    expect(await readFile(stale, 'utf8')).toBe(fabricated)
+    await expect(officialUpdateArgs(true, {}, { latest: async () => ({ version: '2026.12.2-beta.1' }) })).rejects.toThrow('official release')
+    const restart: Maintenance = { ...task, claim: { id, kind: 'restart' } }
+    await runWorkerMaintenance({ ...opts, task: restart }, {
+      fetch: (url, init) => url.endsWith('/finish') ? allow(url, init) : Promise.resolve(new Response(null, { status: 401 })),
+      tailnet: maintenanceNet, exec: fakeExec,
+    })
+    expect(calls).toHaveLength(1)
+    expect(finishes.at(-1)).toMatchObject({ ok: false, error: 'authorization_failed' })
+    const daemon = async () => ({
+      service: true as const, describe: 'example',
+      status: async () => ({ pid: 42, sha: null, version: '2026.12.1' }),
+      restart: async () => { calls.push(['restart']) },
+      healthy: async (want: { notPid: number | null }) => {
+        expect(want.notPid).toBe(42)
+        return { ok: true as const, pid: 43 }
+      },
+    })
+    await runWorkerMaintenance({ ...opts, task: restart }, { fetch: allow, tailnet: maintenanceNet, daemon })
+    expect(calls.at(-1)).toEqual(['restart'])
+    expect(finishes.at(-1)).toMatchObject({ ok: true, nonce: restart.nonce, result: { restarted: true } })
+    await leavePrimary(home)
+    await runWorkerMaintenance({ ...opts, task: restart }, { fetch: allow, tailnet: maintenanceNet, exec: fakeExec })
+    expect(calls).toHaveLength(2)
+    expect(finishes).toHaveLength(3)
+  })
+})
 
 describe('end to end: a primary daemon, a worker, a fake claude', () => {
   test('a job from a card runs, streams back, notes the card, and leaves nothing behind', async () => {

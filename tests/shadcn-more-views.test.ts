@@ -25,6 +25,26 @@ describe('pages on shadcn components', () => {
     expect(h).not.toContain('class="h2"')
   })
 
+  test('only owners get Start and Stop controls on worker agents', async () => {
+    const worker = {
+      name: 'demo-linux', connected: true, lastSeen: null, job: null, createdAt: 0,
+      info: {
+        version: '2026.12.1', os: { platform: 'Linux', release: '6.8', arch: 'x64' }, cpuCores: 2,
+        memory: { freeBytes: 0, totalBytes: 0 }, disk: null, uptimeSec: 0, collectedAt: 0,
+        harnesses: { claude: true, antigravity: false, grok: false, codex: true, ollama: false },
+        agents: [{ name: 'gardenbot', status: 'RUNNING' }, { name: 'helperbot', status: 'stopped' }],
+      },
+    }
+    type Props = { worker: typeof worker; isOwner: boolean; onChanged: () => void }
+    const { WorkerCard } = await ui('views/MachinesView.tsx') as { WorkerCard: (props: Props) => ReactElement }
+    const render = (isOwner: boolean) => renderToStaticMarkup(createElement(WorkerCard, { worker, isOwner, onChanged: () => {} }))
+    expect(render(true)).toContain('aria-label="Stop gardenbot"')
+    expect(render(true)).toContain('aria-label="Start helperbot"')
+    expect(render(false)).toContain('gardenbot')
+    expect(render(false)).not.toContain('aria-label="Stop gardenbot"')
+    expect(render(false)).not.toContain('aria-label="Start helperbot"')
+  })
+
   test('Links, Capacity, Usage, Insights: they draw their loading line before data', async () => {
     expect(await html('views/LinksView.tsx', 'LinksView')).toContain('Loading links')
     expect(await html('views/CapacityView.tsx', 'CapacityView')).toContain('Reading agents')

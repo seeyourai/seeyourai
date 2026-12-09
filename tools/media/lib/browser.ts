@@ -8,7 +8,7 @@ import { chromium, type Browser, type Page } from 'playwright-core'
 
 // The made-up host names of the example machines resolve to this machine in this browser only: a
 // page opened by name is plain http on a name that is not loopback, so no secure context.
-const FLAGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--hide-scrollbars', '--font-render-hinting=none',
+const FLAGS = ['--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--hide-scrollbars', '--font-render-hinting=none',
   '--host-resolver-rules=MAP demo-host 127.0.0.1, MAP demo-mac 127.0.0.1',
   // Live talk needs a microphone: a fake one, so a page on loopback has one and a page on demo-host (no secure context) still has none.
   '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']

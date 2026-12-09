@@ -23,7 +23,7 @@ import { execCapture, sleep, type ExecResult } from '../lib/system/proc.ts'
 import { assertProviderLaunchable } from '../lib/bot/provider.ts'
 import { ENV_MARKER, isProvisionedEnv } from '../lib/bot/provision.ts'
 import { schedulerDir } from '../lib/bot/schedule-runs.ts'
-import { assertSure, serviceFiles, type ServiceFile } from '../lib/system/service-file.ts'
+import { assertSure, real, serviceFiles, type ServiceFile } from '../lib/system/service-file.ts'
 import { assertUnitKeepsTmux, serviceLoaded } from '../lib/system/service-manager.ts'
 import { assertSessionOurs, sessionHome } from '../lib/system/session-owner.ts'
 import { currentSessionName, hasSession, killSession, newSession, serverPath, tmuxAvailable } from '../lib/system/tmux.ts'
@@ -36,6 +36,7 @@ import { addService, defaultServiceDir, retireService } from './bot-service.ts'
 
 export interface LifecycleDeps {
   seeyouraiHome: string
+  botsDir?: string
   harnessDir: string
   platform?: NodeJS.Platform
   uid?: number
@@ -96,9 +97,9 @@ export interface DeclaredBot {
 }
 
 /** A declared bot by name, or null when there is no declaration. */
-export async function declaredBot(seeyouraiHome: string, name: string): Promise<DeclaredBot | null> {
+export async function declaredBot(seeyouraiHome: string, name: string, botsDir = botsDirOf(seeyouraiHome)): Promise<DeclaredBot | null> {
   if (!name || name.startsWith('.') || /[\/\\\x00]/.test(name)) return null // a file name, not a path
-  const envPath = botEnvPath(botsDirOf(seeyouraiHome), name)
+  const envPath = botEnvPath(botsDir, name)
   const text = await readFile(envPath, 'utf8').catch(() => null)
   if (text === null) return null
   const raw = parseEnvFile(text) as Record<string, string>
@@ -127,6 +128,8 @@ export interface BotService {
 
 /** Every service of this harness home that launches the bot; loaded ones first. */
 export async function botServices(name: string, deps: LifecycleDeps): Promise<BotService[]> {
+  // A named launchd/systemd service runs the CLI, which resolves names in the default roster.
+  if (deps.botsDir && real(deps.botsDir) !== real(botsDirOf(deps.seeyouraiHome))) return []
   const d = fill(deps)
   const mac = d.platform === 'darwin'
   if (!mac && d.platform !== 'linux') return []
@@ -412,7 +415,7 @@ export function managedElsewhere(bot: DeclaredBot): string | null {
 }
 
 async function mustBe(name: string, deps: LifecycleDeps): Promise<DeclaredBot> {
-  const bot = await declaredBot(deps.seeyouraiHome, name)
+  const bot = await declaredBot(deps.seeyouraiHome, name, deps.botsDir)
   if (!bot) throw new Error(`no such bot: ${name}`)
   return bot
 }

@@ -1,0 +1,365 @@
+// Management commands from the primary instance to an enrolled worker instance.
+//
+// Live commands exist only in the daemon that accepted the owner's request.
+// Cached inventory and the audit trail can survive daemon restarts.
+
+import { appendFile, mkdir, readFile } from 'node:fs/promises'
+import { createHmac, randomBytes } from 'node:crypto'
+import { join } from 'node:path'
+import { writeFileAtomic } from '../core/atomic-write.ts'
+import { BOT_NAME_RE } from '../bot/bot-name.ts'
+import { loadWorkers, WORKER_NAME_RE } from './worker-tokens.ts'
+
+export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent'
+export type WorkerCommandStatus = 'queued' | 'running' | 'done' | 'failed'
+
+export interface WorkerHarnessInfo {
+  claude: boolean
+  antigravity: boolean
+  grok: boolean
+  codex: boolean
+  ollama: boolean
+}
+
+export interface WorkerAgentInfo {
+  name: string
+  status: string
+}
+
+export interface WorkerInfo {
+  version: string
+  os: { platform: string; release: string; arch: string }
+  cpuCores: number
+  memory: { totalBytes: number; freeBytes: number }
+  disk: { totalBytes: number; freeBytes: number } | null
+  harnesses: WorkerHarnessInfo
+  agents: WorkerAgentInfo[]
+  uptimeSec: number
+  collectedAt: number
+}
+
+/** The wire report comes from another machine. Validate it before rendering or caching it. */
+export function parseWorkerInfo(value: unknown): WorkerInfo | null {
+  const record = (v: unknown) => v && typeof v === 'object' ? v as Record<string, unknown> : {}
+  const text = (v: unknown): v is string => typeof v === 'string' && v.length <= 128
+  const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+  const bytes = (v: unknown) => {
+    const { totalBytes, freeBytes } = record(v)
+    return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
+  }
+  const { version, os, cpuCores, memory, disk, harnesses, agents, uptimeSec, collectedAt } = record(value)
+  const { platform, release, arch } = record(os)
+  const mem = bytes(memory)
+  const storage = bytes(disk)
+  const { claude, antigravity, grok, codex, ollama } = record(harnesses)
+  if (!text(version) || !text(platform) || !text(release) || !text(arch) || !number(cpuCores) ||
+      !mem || (disk !== null && !storage) || !number(uptimeSec) || !number(collectedAt) ||
+      typeof claude !== 'boolean' || typeof antigravity !== 'boolean' || typeof grok !== 'boolean' ||
+      typeof codex !== 'boolean' || typeof ollama !== 'boolean' || !Array.isArray(agents)) return null
+  const agentInfo: WorkerAgentInfo[] = []
+  for (const agent of agents) {
+    const { name, status } = record(agent)
+    if (!text(name) || !text(status)) return null
+    agentInfo.push({ name, status })
+  }
+  return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
+    harnesses: { claude, antigravity, grok, codex, ollama }, agents: agentInfo, uptimeSec, collectedAt }
+}
+
+export type WorkerCommandSpec =
+  | { kind: 'info' }
+  | { kind: 'update' }
+  | { kind: 'restart' }
+  | { kind: 'agent'; agent: string; action: 'start' | 'stop' }
+
+export interface WorkerCommand {
+  id: string
+  worker: string
+  enrollment: string
+  kind: WorkerCommandKind
+  agent?: string
+  action?: 'start' | 'stop'
+  status: WorkerCommandStatus
+  createdAt: number
+  startedAt?: number
+  finishedAt?: number
+  deliveryNonce?: string
+  auditWriteFailed?: boolean
+  result?: unknown
+  error?: WorkerCommandError
+}
+
+export interface WorkerCachedState {
+  info: WorkerInfo | null
+  lastSeen: number | null
+  connected: boolean
+}
+
+export const WORKER_CMD_ID_RE = /^c-[a-f0-9]{10}$/
+export const COMMAND_NONCE_RE = /^[a-f0-9]{32}$/
+export const COMMAND_TIMEOUT_MS = 10 * 60 * 1000
+
+export const commandsDir = (home: string): string => join(home, 'worker-commands')
+const infoDir = (home: string): string => join(commandsDir(home), 'info')
+export const commandAuditPath = (home: string): string => join(commandsDir(home), 'audit.log')
+export const newCommandId = (): string => `c-${randomBytes(5).toString('hex')}`
+
+export function describeCommand(c: Pick<WorkerCommand, 'kind' | 'agent' | 'action'>): string {
+  if (c.kind === 'agent') return `agent ${c.action ?? ''} ${c.agent ?? ''}`.trim()
+  return c.kind
+}
+
+export function isCommandFinal(s: WorkerCommandStatus): boolean {
+  return s === 'done' || s === 'failed'
+}
+
+export type WorkerCommandClaim = { id: string } & WorkerCommandSpec
+export const WORKER_BUSY = 'busy, a job is running'
+const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'authorization_failed', WORKER_BUSY] as const
+export type WorkerCommandError = typeof commandErrors[number]
+
+export function workerCommandError(value: unknown): WorkerCommandError {
+  return commandErrors.find(code => code === value) ?? 'command_failed'
+}
+
+export function parseCommandSpec(value: unknown): WorkerCommandSpec | null {
+  if (!value || typeof value !== 'object') return null
+  const { kind, agent, action } = value as Record<string, unknown>
+  if (kind === 'agent') {
+    return typeof agent === 'string' && BOT_NAME_RE.test(agent) && (action === 'start' || action === 'stop')
+      ? { kind, agent, action } : null
+  }
+  if ((kind === 'info' || kind === 'update' || kind === 'restart') && agent === undefined && action === undefined) return { kind }
+  return null
+}
+
+export function parseCommandClaim(value: unknown): WorkerCommandClaim | null {
+  const spec = parseCommandSpec(value)
+  const id = (value as { id?: unknown } | null)?.id
+  return spec && typeof id === 'string' && WORKER_CMD_ID_RE.test(id) ? { id, ...spec } : null
+}
+
+export function commandProof(enrollment: string, nonce: string, claim: WorkerCommandClaim, deliveryNonce: string): string {
+  return createHmac('sha256', enrollment).update(JSON.stringify(['worker-command-v2', nonce, deliveryNonce, claim.id, claim.kind,
+    claim.kind === 'agent' ? [claim.agent, claim.action] : []])).digest('base64url')
+}
+
+export function publicWorkerCommand({ enrollment: _, deliveryNonce: _nonce, ...command }: WorkerCommand): Omit<WorkerCommand, 'enrollment' | 'deliveryNonce'> {
+  return command
+}
+
+export interface WorkerCommandService {
+  enqueue: (o: { worker: string } & WorkerCommandSpec) => Promise<{ ok: true; command: WorkerCommand } | { ok: false; error: string; status: number }>
+  get: (id: string, waitMs?: number) => Promise<WorkerCommand | null>
+  claimNext: (worker: string, enrollment: string, waitMs?: number) => Promise<WorkerCommand | null>
+  authorize: (worker: string, enrollment: string, claim: WorkerCommandClaim, deliveryNonce: string) => Promise<boolean>
+  finish: (id: string, worker: string, enrollment: string, body: { nonce?: unknown; ok?: unknown; result?: unknown; error?: unknown; auditWriteFailed?: unknown }) => Promise<{ ok: true; command: WorkerCommand } | { ok: false; error: string; status: number }>
+  reportInfo: (worker: string, info: WorkerInfo, enrollment: string) => Promise<void>
+  cachedInfo: (worker: string, enrollment: string) => Promise<WorkerCachedState>
+  touchWorker: (enrollment: string) => void
+  pollerEnter: (enrollment: string) => void
+  pollerLeave: (enrollment: string) => void
+  sweep: () => Promise<void>
+  close: () => void
+}
+
+export interface WorkerCommandServiceOpts {
+  home: string
+  authDirPath: string
+  now?: () => number
+  log?: (line: string) => void
+}
+
+export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerCommandService {
+  const dir = commandsDir(o.home)
+  const iDir = infoDir(o.home)
+  const now = o.now ?? Date.now
+  const log = o.log ?? ((l: string) => process.stderr.write(`daemon: worker-manage: ${l}\n`))
+  const infoFile = (worker: string) => join(iDir, `${worker}.json`)
+  const commands = new Map<string, WorkerCommand>()
+
+  let chain: Promise<unknown> = Promise.resolve()
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = chain.then(fn)
+    chain = run.catch(() => {})
+    return run
+  }
+
+  let revision = 0
+  let waiters: (() => void)[] = []
+  const wake = () => { revision++; const w = waiters; waiters = []; for (const f of w) f() }
+  const changed = (ms: number) => new Promise<void>(done => {
+    const t = setTimeout(() => { waiters = waiters.filter(f => f !== go); done() }, ms)
+    const go = () => { clearTimeout(t); done() }
+    waiters.push(go)
+  })
+  async function waitUntil<T>(waitMs: number, check: () => Promise<T | null>): Promise<T | null> {
+    const until = performance.now() + Math.max(0, Math.min(waitMs, 60_000))
+    for (;;) {
+      const before = revision
+      const hit = await check()
+      const left = until - performance.now()
+      if (hit !== null || left <= 0) return hit
+      if (before === revision) await changed(left)
+    }
+  }
+
+  let closed = false
+  const lastSeen = new Map<string, number>()
+  const pollers = new Map<string, number>()
+  const read = (id: string) => commands.get(id) ?? null
+
+  const saveCachedInfo = async (worker: string, info: WorkerInfo, enrollment: string) => {
+    if (!WORKER_NAME_RE.test(worker)) return
+    await mkdir(iDir, { recursive: true, mode: 0o700 })
+    await writeFileAtomic(infoFile(worker), `${JSON.stringify({ info, enrollment, savedAt: now() }, null, 2)}\n`, { mode: 0o600 })
+  }
+  const loadCachedInfo = async (worker: string, enrollment: string): Promise<{ info: WorkerInfo; savedAt: number } | null> => {
+    if (!WORKER_NAME_RE.test(worker)) return null
+    const text = await readFile(infoFile(worker), 'utf8').catch(() => null)
+    if (!text) return null
+    try {
+      const parsed = JSON.parse(text) as { info?: unknown; enrollment?: string; savedAt?: number }
+      if (parsed.enrollment !== enrollment) return null
+      const info = parseWorkerInfo(parsed.info)
+      return info ? { info, savedAt: typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0 } : null
+    } catch {
+      return null
+    }
+  }
+
+  const enrolledNow = async () => new Set((await loadWorkers(o.authDirPath)).workers.map(w => w.tokenHash))
+
+  const auditCommand = async (cmd: WorkerCommand) => {
+    const fields = `worker=${cmd.worker} id=${cmd.id} action=${describeCommand(cmd)} status=${cmd.status}${cmd.error ? ` error=${cmd.error}` : ''}`
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      await appendFile(commandAuditPath(o.home), `${new Date(now()).toISOString()} ${fields}\n`, { mode: 0o600 })
+    } catch {
+      cmd.auditWriteFailed = true
+      log(`id=${cmd.id} error=audit_write_failed`)
+    }
+  }
+
+  const recordResult = async (cmd: WorkerCommand) => {
+    await auditCommand(cmd)
+    commands.set(cmd.id, cmd)
+    wake()
+  }
+
+  const svc: WorkerCommandService = {
+    enqueue: c => serial(async () => {
+      const worker = c.worker.trim().toLowerCase()
+      if (!WORKER_NAME_RE.test(worker)) return { ok: false, error: 'bad worker name', status: 400 }
+      const spec = parseCommandSpec(c)
+      if (!spec) return { ok: false, error: 'invalid worker command', status: 400 }
+      const enrolled = (await loadWorkers(o.authDirPath)).workers.find(w => w.name === worker)
+      if (!enrolled) return { ok: false, error: `no worker called '${worker}' (seeyourai worker list)`, status: 404 }
+      let id = newCommandId()
+      while (commands.has(id)) id = newCommandId()
+      const command: WorkerCommand = { id, worker, enrollment: enrolled.tokenHash, ...spec, status: 'queued', createdAt: now() }
+      await auditCommand(command)
+      commands.set(id, command)
+      wake()
+      return { ok: true, command }
+    }),
+    get: async (id, waitMs = 0) => {
+      if (!WORKER_CMD_ID_RE.test(id)) return null
+      if (waitMs > 0 && read(id)) {
+        const final = await waitUntil(waitMs, async () => {
+          const c = read(id)
+          return c && isCommandFinal(c.status) ? c : null
+        })
+        if (final) return final
+      }
+      return read(id)
+    },
+    claimNext: async (worker, enrollment, waitMs = 0) => {
+      lastSeen.set(enrollment, now())
+      const claim = await waitUntil(waitMs, () => serial(async () => {
+        if (closed || !(await enrolledNow()).has(enrollment)) return { command: null }
+        const pending = [...commands.values()].filter(c => c.worker === worker && c.enrollment === enrollment)
+        const ts = now()
+        if (pending.some(c => c.status === 'running')) return null
+        const next = pending.find(c => c.status === 'queued' && ts - c.createdAt < COMMAND_TIMEOUT_MS)
+        if (!next) return null
+        // The authorization request acknowledges delivery. A lost offer leaves the command queued.
+        const command: WorkerCommand = { ...next, deliveryNonce: randomBytes(16).toString('hex') }
+        commands.set(command.id, command)
+        return { command }
+      }))
+      return claim?.command ?? null
+    },
+    authorize: (worker, enrollment, claim, deliveryNonce) => serial(async () => {
+      const c = read(claim.id)
+      if (!c || c.worker !== worker || c.enrollment !== enrollment || c.deliveryNonce !== deliveryNonce ||
+          c.kind !== claim.kind || (claim.kind === 'agent' && (c.agent !== claim.agent || c.action !== claim.action)) ||
+          isCommandFinal(c.status) || now() - (c.startedAt ?? c.createdAt) >= COMMAND_TIMEOUT_MS ||
+          !(await enrolledNow()).has(enrollment)) return false
+      if (c.status === 'queued') {
+        commands.set(c.id, { ...c, status: 'running', startedAt: now() })
+        wake()
+      }
+      return true
+    }),
+    finish: (id, worker, enrollment, body) => serial(async () => {
+      if (!(await enrolledNow()).has(enrollment)) return { ok: false, error: 'worker revoked', status: 401 }
+      lastSeen.set(enrollment, now())
+      const c = read(id)
+      if (!c) return { ok: false, error: 'no such command', status: 404 }
+      if (c.worker !== worker || c.enrollment !== enrollment) return { ok: false, error: 'not your command', status: 403 }
+      if (!c.deliveryNonce || c.deliveryNonce !== body.nonce) return { ok: false, error: 'command nonce does not match', status: 409 }
+      if (isCommandFinal(c.status)) return { ok: true, command: c }
+      // An enrolled worker can refuse this specific offer before acknowledging it.
+      if (c.status !== 'running' && !(body.ok === false && body.error === 'authorization_failed')) {
+        return { ok: false, error: 'command has not been claimed', status: 409 }
+      }
+      const info = c.kind === 'info' && body.ok === true ? parseWorkerInfo(body.result) : null
+      const ok = body.ok === true && (c.kind !== 'info' || info !== null)
+      const err = ok ? undefined : body.ok === true ? 'invalid_info' : workerCommandError(body.error)
+      const ts = now()
+      const next: WorkerCommand = {
+        ...c, status: ok ? 'done' : 'failed', finishedAt: ts,
+        ...(ok && body.result !== undefined ? { result: info ?? body.result } : {}),
+        ...(err ? { error: err } : {}),
+        ...(body.auditWriteFailed === true ? { auditWriteFailed: true } : {}),
+      }
+      if (info) await saveCachedInfo(worker, info, enrollment).catch(() => log(`id=${id} error=inventory_cache_write_failed`))
+      await recordResult(next)
+      return { ok: true, command: next }
+    }),
+    reportInfo: (worker, info, enrollment) => serial(async () => {
+      if (!(await enrolledNow()).has(enrollment)) return
+      lastSeen.set(enrollment, now())
+      await saveCachedInfo(worker, info, enrollment)
+      wake()
+    }),
+    cachedInfo: async (worker, enrollment) => {
+      const cached = await loadCachedInfo(worker, enrollment)
+      const seen = lastSeen.get(enrollment) ?? cached?.savedAt ?? null
+      const connected = (pollers.get(enrollment) ?? 0) > 0 || (seen !== null && now() - seen < 60_000)
+      return { info: cached?.info ?? null, lastSeen: seen, connected }
+    },
+    touchWorker: enrollment => { lastSeen.set(enrollment, now()) },
+    pollerEnter: enrollment => { lastSeen.set(enrollment, now()); pollers.set(enrollment, (pollers.get(enrollment) ?? 0) + 1) },
+    pollerLeave: enrollment => { const n = (pollers.get(enrollment) ?? 1) - 1; if (n <= 0) pollers.delete(enrollment); else pollers.set(enrollment, n) },
+    sweep: () => serial(async () => {
+      const enrolled = await enrolledNow()
+      const ts = now()
+      for (const c of commands.values()) {
+        if (isCommandFinal(c.status)) {
+          if (ts - (c.finishedAt ?? ts) >= COMMAND_TIMEOUT_MS) commands.delete(c.id)
+          continue
+        }
+        const error = !enrolled.has(c.enrollment) ? 'worker_revoked'
+          : ts - (c.startedAt ?? c.createdAt) >= COMMAND_TIMEOUT_MS ? 'command_timed_out' : null
+        if (error) await recordResult({ ...c, status: 'failed', finishedAt: ts, error })
+      }
+    }),
+    close: () => {
+      closed = true
+      wake()
+    },
+  }
+  return svc
+}

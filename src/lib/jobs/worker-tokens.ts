@@ -17,6 +17,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { digest, randomToken, timingSafeEqual } from '../access/auth-store.ts'
+import { withMachineLock } from '../system/machine-lock.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 
 export interface Worker {
@@ -94,17 +95,12 @@ async function saveWorkers(authDirPath: string, file: WorkerFile): Promise<void>
   await writeFileAtomic(workersPath(authDirPath), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
 }
 
-// One change at a time per file, in this process: read, change, write.
-const chains = new Map<string, Promise<unknown>>()
 function change<T>(authDirPath: string, fn: (f: WorkerFile) => Promise<{ file: WorkerFile | null; out: T }>): Promise<T> {
-  const key = workersPath(authDirPath)
-  const run = (chains.get(key) ?? Promise.resolve()).then(async () => {
+  return withMachineLock(join(authDirPath, 'workers.lock'), async () => {
     const { file, out } = await fn(await loadWorkers(authDirPath))
     if (file) await saveWorkers(authDirPath, file)
     return out
   })
-  chains.set(key, run.catch(() => {}))
-  return run
 }
 
 /** `K7QM-2R9D`: what `worker invite` prints. */

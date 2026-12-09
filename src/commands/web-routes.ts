@@ -58,6 +58,7 @@ import { isLoopback } from '../lib/access/request-guard.ts'
 import { createNodeIdentifier, type NodeIdentifier } from '../lib/access/host-credential.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { createJobService, type JobService } from '../lib/jobs/job-files.ts'
+import { createWorkerCommandService, type WorkerCommandService } from '../lib/jobs/worker-commands.ts'
 import { jobRoutes, type WorkerServiceControl } from './job-routes.ts'
 import { accessRoutes } from './access-routes.ts'
 import type { PeerAccessOpts } from '../lib/access/peer-access.ts'
@@ -129,6 +130,8 @@ export interface DashboardOpts {
   terminals?: { closeHandle(handle: string, why: string): number }
   /** Background worker loop control (commands/worker-service.ts). */
   workerService?: WorkerServiceControl
+  /** Management commands for enrolled workers (daemon passes its own so it can close its watcher). */
+  workerCommands?: WorkerCommandService
   /** Whether the daemon's TLS listener is currently serving. */
   tlsServing?: () => boolean
   /** Per-agent headless browser manager (commands/daemon.ts). */
@@ -169,6 +172,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   // One per server: it keeps the answer rate.
   const permissionRoutes = createPermissionRoutes({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome })
   const jobs = opts.jobs ?? localJobs(opts)
+  const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const identify = opts.identifyNode ?? createNodeIdentifier()
   return async (req, ctx = {}) => {
     const url = new URL(req.url)
@@ -217,7 +221,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
     // goes no further than this.
     {
-      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs, workerService: opts.workerService })
+      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs, workerService: opts.workerService, workerCommands })
       if (r) return r
     }
     // How locked this computer is, and the owner's switches (access-routes.ts).
@@ -295,6 +299,11 @@ export function localJobs(o: { botsDir?: string; seeyouraiHome?: string }): JobS
     home, authDirPath: authDir(o.seeyouraiHome),
     botDir: async bot => (await resolveBotRef(bot, knownBots(o)))?.dir ?? null,
   })
+}
+
+/** Management commands for this computer's workers, kept in <home>/worker-commands. */
+export function localWorkerCommands(o: { seeyouraiHome?: string }): WorkerCommandService {
+  return createWorkerCommandService({ home: homeOf(o), authDirPath: authDir(o.seeyouraiHome) })
 }
 
 /** Web Push over this computer's own chat feed; its keys and subscriptions live in <home>/push. */

@@ -34,6 +34,12 @@ describe('holdSeconds', () => {
     expect(holdSeconds('POST', u('/api/chat/helperbot/threads/main/send'))).toBeNull()
   })
 
+  test('live worker inventory holds the POST open and cached reads use the default', () => {
+    expect(holdSeconds('POST', u('/api/workers/demo-linux/info'))).toBe(25 + HOLD_MARGIN_S)
+    expect(holdSeconds('GET', u('/api/workers/demo-linux/info?cached=1'))).toBeNull()
+    expect(holdSeconds('GET', u('/api/workers/demo-linux/info'))).toBeNull()
+  })
+
   test('transcription and speech run longer than 10 s', () => {
     // A clip of 15 minutes takes whisper up to 220 s: the request is held to Bun's ceiling.
     expect(holdSeconds('POST', u('/api/voice/transcribe?bot=helperbot'))).toBe(255)

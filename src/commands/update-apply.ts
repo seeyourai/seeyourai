@@ -47,6 +47,7 @@ export type DaemonControl =
 
 export interface ApplyDeps {
   exec?: Exec
+  authorize?: () => Promise<void>
   /** bun install --frozen-lockfile in a checkout. */
   install: (dir: string) => Promise<{ ok: boolean; detail: string }>
   /** Does the code in `dir` start? null = yes, else why not. Run on the temporary checkout. */
@@ -126,6 +127,9 @@ export async function applyUpdate(p: UpdatePlan, d: ApplyDeps): Promise<ApplyRes
     return Promise.race([work, new Promise<null>(r => s.addEventListener('abort', () => r(null), { once: true }))])
   }
 
+  // A managed update may have been revoked during the fetch.
+  try { await d.authorize?.() } catch { return failed('worker update authorization failed') }
+
   // 1. The new code, checked where nothing runs from.
   const bad = await checkInWorktree(p, d, exec)
   if (stopped()) return failed(`${stopped()} before anything was changed`)
@@ -201,6 +205,8 @@ export async function applyUpdate(p: UpdatePlan, d: ApplyDeps): Promise<ApplyRes
     m.kind === 'ff' ? [['merge', '--quiet', '--ff-only', p.newSha]]
     : m.kind === 'detach' ? [['checkout', '--quiet', '--detach', p.newSha]]
     : [['checkout', '--quiet', '-B', m.branch, p.newSha], ['branch', '--quiet', `--set-upstream-to=${m.upstream}`, m.branch]]
+  try { await d.authorize?.() } catch { return failed('worker update authorization failed') }
+  if (stopped()) return failed(stopped()!)
   for (const s of steps) {
     const r = await git(...s)
     if (r.code !== 0) {
@@ -209,6 +215,10 @@ export async function applyUpdate(p: UpdatePlan, d: ApplyDeps): Promise<ApplyRes
       if (s === steps[0]) return failed(`${reason}. Nothing was changed.`)
       return rollback(reason)
     }
+  }
+  if (d.authorize) {
+    const head = await git('rev-parse', 'HEAD')
+    if (head.code !== 0 || head.stdout !== p.newSha) return rollback('checkout did not match the official release commit')
   }
   say(`checkout now at ${short(p.newSha)}${m.kind === 'detach' ? ' (detached)' : ` on ${m.branch}`}`)
   // From here a stop puts the old code back, by the same rollback a failure gets.

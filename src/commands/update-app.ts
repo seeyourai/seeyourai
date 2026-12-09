@@ -54,6 +54,7 @@ export interface AppOfferOpts {
   replaceNewer?: boolean
   fetch?: typeof fetch
   signal?: AbortSignal
+  authorize?: () => Promise<void>
 }
 
 /** The file name of a release's APK in <home>/android/ (android-routes.ts accepts letters, digits, . _ -). */
@@ -132,6 +133,8 @@ async function offer(rel: FoundRelease, version: string, home: string, o: AppOff
     if (size < 1) throw new Error(`${ANDROID_APK_ASSET} is empty`)
     const build: AndroidBuild = { versionCode, versionName: version, sha256: want, size, file }
     writeFileSync(tmpJson, JSON.stringify(build) + '\n')
+    await o.authorize?.()
+    o.signal?.throwIfAborted()
     // The APK under its own name first (nothing names it yet), then the offer switches in one rename.
     renameSync(tmp, join(dir, file))
     renameSync(tmpJson, join(dir, ANDROID_LATEST_FILE))

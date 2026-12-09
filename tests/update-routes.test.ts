@@ -379,6 +379,7 @@ describe('the job the update runs as', () => {
 describe('after the job', () => {
   test('it tells how it was started from its own environment', () => {
     expect(launchedHow({ XPC_SERVICE_NAME: 'ai.seeyour.update.abc' })).toBe('launchd')
+    expect(launchedHow({ XPC_SERVICE_NAME: updateJobLabel(home, 'worker-maintenance') })).toBe('launchd')
     expect(launchedHow({ XPC_SERVICE_NAME: 'ai.seeyour.daemon' })).toBe('detached')
     expect(launchedHow({ INVOCATION_ID: 'x', SEEYOURAI_UPDATE_JOB: '1' })).toBe('systemd')
     expect(launchedHow({})).toBe('detached')

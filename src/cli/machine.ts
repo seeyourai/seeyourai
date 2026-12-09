@@ -6,6 +6,7 @@ import { hasSession } from '../lib/system/tmux.ts'
 import { runUpdate } from '../commands/update.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { releaseTag } from '../lib/core/binary-install.ts'
+import { WORKER_CMD_ID_RE } from '../lib/jobs/worker-commands.ts'
 import { runBinaryUpdate } from '../commands/update-binary.ts'
 import { describeAppOffer, offerReleaseApp, runAppFetch } from '../commands/update-app.ts'
 import { botsOnThisHarness, bunInstall, checkNewCode, updateVendored } from '../commands/update-apply.ts'
@@ -114,6 +115,13 @@ async function cmdUpdate(args: string[]): Promise<void> {
   if (values['run-id'] !== undefined && !RUN_ID_RE.test(values['run-id'])) die('update: bad --run-id')
   const confirm = atTerminal() ? async (q: string) => /^y(es)?$/i.test((await askOnce(q)).trim()) : null
   const runningBots = () => botsOnThisHarness(BOTS_DIR, SELF_HARNESS, hasSession)
+  const runId = values['run-id']
+  const managed = runId && WORKER_CMD_ID_RE.test(runId)
+  const maintenance = managed ? await import('../commands/worker-maintenance.ts') : undefined
+  const task = maintenance?.parseMaintenance(process.env.SEEYOURAI_WORKER_UPDATE) ?? null
+  delete process.env.SEEYOURAI_WORKER_UPDATE
+  if (managed && (!task || task.claim.id !== runId || task.claim.kind !== 'update' || !tag)) die('update: missing worker command delivery or release')
+  const authorize = maintenance && runId ? () => maintenance.authorizeMaintenanceUpdate(SEEYOURAI_HOME, runId, task) : undefined
   const dashboardRun = values['run-id'] !== undefined
   const frame = { home: SEEYOURAI_HOME, check: bools.check, yes: bools.yes, runId: values['run-id'], from: dashboardRun ? 'dashboard' as const : 'cli' as const, how: dashboardRun ? launchedHow(process.env) : undefined, confirm }
   // A binary install: no checkout to fetch or fast-forward; the file is replaced by a release's.
@@ -124,7 +132,7 @@ async function cmdUpdate(args: string[]): Promise<void> {
     const code = await runBinaryUpdate(
       { ...frame, dir: binary, binary, current: harnessVersion(), tag, force: bools.force },
       {
-        daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS, binary }), runningBots, out,
+        daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS, binary }), runningBots, out, authorize,
         app: async (rel, v, x) => describeAppOffer(await offerReleaseApp(rel, v, SEEYOURAI_HOME, x), v),
       },
     )
@@ -134,8 +142,9 @@ async function cmdUpdate(args: string[]): Promise<void> {
   if (values.expect !== undefined && !SHA_RE.test(values.expect)) die('update: --expect takes a commit sha')
   const ref = bools.latest ? 'latest' : tag ?? positionals[0]
   const code = await runUpdate(
-    { ...frame, dir: SELF_HARNESS, ref, force: bools.force, expect: values.expect },
+    { ...frame, dir: SELF_HARNESS, ref, force: bools.force, expect: values.expect, officialTag: managed ? tag : undefined },
     {
+      authorize,
       install: dir => bunInstall(dir),
       check: dir => checkNewCode(dir),
       daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS }),

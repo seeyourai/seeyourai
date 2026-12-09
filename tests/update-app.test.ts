@@ -246,6 +246,26 @@ describe('seeyourai update, binary install, and the app', () => {
     expect(await androidBuild(home)).toMatchObject({ build: { versionName: '2026.12.2' } })
   })
 
+  test('an already-current managed binary refuses to publish after enrollment is revoked', async () => {
+    writeFileSync(binary, script('2026.12.2'))
+    const d = deps({ authorize: async () => { throw new Error('example enrollment revoked') } })
+    expect(await update(d, { current: '2026.12.2' })).toBe(EXIT.error)
+    expect(d.lines.join('\n')).toContain('worker update authorization failed')
+    expect(await androidBuild(home)).toBeNull()
+    expect(seen.some(path => path.endsWith(ANDROID_APK_ASSET))).toBe(false)
+  })
+
+  test('the staged APK is discarded if enrollment is revoked before publication', async () => {
+    writeFileSync(binary, script('2026.12.2'))
+    let checks = 0
+    const d = deps({ authorize: async () => { if (++checks === 2) throw new Error('example enrollment revoked') } })
+    expect(await update(d, { current: '2026.12.2' })).toBe(EXIT.ok)
+    expect(checks).toBe(2)
+    expect(d.lines.join('\n')).toContain('example enrollment revoked')
+    expect(await androidBuild(home)).toBeNull()
+    expect(readdirSync(androidDir())).toEqual([])
+  })
+
   test('a deliberate downgrade offers that release’s app over the newer one; an update never does', async () => {
     offerExisting(androidVersionCode('2026.12.3')!, '2026.12.3')
     writeFileSync(binary, script('2026.12.3'))

@@ -932,6 +932,32 @@ describe('updating', () => {
 })
 
 describe('the new code fails its checks: nothing changes', () => {
+  test('worker revocation after the release check prevents the checkout move', async () => {
+    const before = await head()
+    const official = await release('src.ts', 'export const v = 2\n')
+    let enrolled = true
+    const f = fakes({ onCheck: async () => { enrolled = false } })
+    const authorize = async () => {
+      if (!enrolled) throw new Error('worker revoked')
+    }
+    expect(await run({ ...f.deps, authorize }, { ref: 'main', expect: official })).toBe(EXIT.error)
+    expect(f.calls.check).toHaveLength(1)
+    expect(f.calls.restart).toBe(0)
+    expect(await head()).toBe(before)
+    expect(f.out.join('\n')).toContain('worker update authorization failed')
+  })
+
+  test('an official commit pin refuses a checkout whose release tag points elsewhere', async () => {
+    const before = await head()
+    await release('src.ts', 'export const v = 2\n')
+    await git(upstream, 'tag', 'v2026.12.2')
+    await git(upstream, 'push', '-q', '--tags', 'origin')
+    const f = fakes()
+    expect(await run(f.deps, { ref: 'v2026.12.2', expect: 'a'.repeat(40) })).toBe(EXIT.error)
+    expect(f.calls.check).toHaveLength(0)
+    expect(await head()).toBe(before)
+  })
+
   test('a check failure: not updated, no restart, the checkout never moved', async () => {
     const before = await head()
     await release('src.ts', 'export const v = 2\n')
@@ -1104,6 +1130,18 @@ describe('planUpdate', () => {
     const f = fakes()
     expect(await runUpdate({ dir: join(sup, 'harness'), home, yes: true, confirm: null }, f.deps)).toBe(EXIT.ok)
     expect(f.calls.vendored).toBe(1)
+    const harness = join(sup, 'harness')
+    const before = await git(harness, 'rev-parse', 'HEAD')
+    const target = await release('src.ts', 'export const v = 2\n')
+    const pinned = fakes()
+    const pin = { dir: harness, home, ref: 'v2026.12.2', yes: true, confirm: null }
+    await git(upstream, 'tag', '-f', pin.ref, target)
+    await git(upstream, 'push', '-q', 'origin', `refs/tags/${pin.ref}`)
+    expect(await runUpdate({ ...pin, expect: before }, pinned.deps)).not.toBe(EXIT.ok)
+    expect(await git(harness, 'rev-parse', 'HEAD')).toBe(before)
+    expect(await runUpdate({ ...pin, expect: target }, pinned.deps)).toBe(EXIT.ok)
+    expect(await git(harness, 'rev-parse', 'HEAD')).toBe(target)
+    expect(pinned.calls.vendored).toBe(0)
   })
 
   test('diverged from the remote is refused', async () => {

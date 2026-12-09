@@ -24,9 +24,10 @@ import type { JobService } from '../lib/jobs/job-files.ts'
 import { DEFAULT_TIMEOUT_S, JOB_HARNESSES, JOB_ID_RE, type Job, type JobHarness } from '../lib/jobs/job-store.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
+import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { consumeInvite, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { inviteWorker } from '../lib/jobs/worker-invite.ts'
-import { homeOf, knownBots, no, nostore, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { homeOf, isOwnerSession, knownBots, no, nostore, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface WorkerServiceStatus {
   joined: { name: string; url: string } | null
@@ -51,6 +52,7 @@ export interface JobRouteOpts {
   /** Is that computer hidden here (remote-services.ts)? Then its calls are refused. */
   hidden?: (ref: { name?: string; ip?: string }) => { name: string } | undefined
   workerService?: WorkerServiceControl
+  workerCommands?: WorkerCommandService
 }
 
 /** The longest a long poll is held, in seconds. */
@@ -82,6 +84,7 @@ export async function jobRoutes(req: Request, url: URL, ctx: RouteCtx, o: JobRou
 
 async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts): Promise<Response | null> {
   const p = url.pathname
+  const aDir = authDir(o.seeyouraiHome)
   if (ctx.access !== undefined && ctx.via !== 'worker') return no('worker routes take a worker token', 401)
   if (p === `${WORKER_API}enroll`) {
     if (req.method !== 'POST') return no('POST only', 405)
@@ -92,15 +95,17 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (!who || who.node.nodeId === who.me.nodeId) return no("Tailscale does not say this is one of the owner's own untagged computers", 403)
     if (o.hidden?.({ name: who.node.name }) || o.hidden?.({ ip: ctx.peerIp ?? '' })) return no('this computer is hidden here, so it cannot join', 403)
     if (typeof b?.name === 'string' && b.name.trim().toLowerCase() !== who.node.name) return no(`this computer is '${who.node.name}' to Tailscale, not '${b.name}'`, 403)
-    const r = await consumeInvite(authDir(o.seeyouraiHome), code, { name: who.node.name, nodeId: who.node.nodeId })
+    const r = await consumeInvite(aDir, code, { name: who.node.name, nodeId: who.node.nodeId })
     if (!r.ok) return no(r.error, 403)
     return Response.json({ token: r.token, name: r.worker.name }, nostore)
   }
   const worker = ctx.worker?.name
-  if (!worker) return no('not an enrolled worker', 401)
+  const enrollment = ctx.worker?.tokenHash
+  if (!worker || !enrollment) return no('not an enrolled worker', 401)
   if (o.hidden?.({ name: worker }) || o.hidden?.({ ip: ctx.peerIp ?? '' })) return no('this computer is hidden here, so it takes no work from here', 403)
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
+    o.workerCommands?.touchWorker(enrollment)
     const got = await o.jobs.claimNext(worker, waitOf(url))
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
     return Response.json({
@@ -112,6 +117,56 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.model ? { model: got.job.model } : {}),
       },
     }, nostore)
+  }
+  if (p === `${WORKER_API}info`) {
+    if (req.method !== 'POST') return no('POST only', 405)
+    if (!o.workerCommands) return no('worker management is not available', 404)
+    const info = parseWorkerInfo(await body(req))
+    if (!info) return no('expected worker info', 400)
+    await o.workerCommands.reportInfo(worker, info, enrollment)
+    return Response.json({ ok: true }, nostore)
+  }
+  if (p === `${WORKER_API}commands/next`) {
+    if (req.method !== 'GET') return no('GET only', 405)
+    if (!o.workerCommands) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+    o.workerCommands.pollerEnter(enrollment)
+    try {
+      const cmd = await o.workerCommands.claimNext(worker, enrollment, waitOf(url))
+      if (!cmd) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+      return Response.json({
+        deliveryNonce: cmd.deliveryNonce,
+        command: {
+          id: cmd.id,
+          kind: cmd.kind,
+          ...(cmd.agent ? { agent: cmd.agent } : {}),
+          ...(cmd.action ? { action: cmd.action } : {}),
+        },
+      }, nostore)
+    } finally {
+      o.workerCommands.pollerLeave(enrollment)
+    }
+  }
+  const check = /^\/api\/worker\/commands\/([^/]+)$/.exec(p)
+  if (check && WORKER_CMD_ID_RE.test(check[1]!)) {
+    if (req.method !== 'POST') return no('POST only', 405)
+    const request = await body(req)
+    const nonce = request?.nonce
+    const deliveryNonce = request?.deliveryNonce
+    const claim = parseCommandClaim(request?.command)
+    if (typeof nonce !== 'string' || !COMMAND_NONCE_RE.test(nonce) ||
+        typeof deliveryNonce !== 'string' || !COMMAND_NONCE_RE.test(deliveryNonce) || !claim || claim.id !== check[1]) {
+      return no('invalid authorization request', 400)
+    }
+    if (!(await o.workerCommands?.authorize(worker, enrollment, claim, deliveryNonce))) return no('no matching active command', 404)
+    return Response.json({ proof: commandProof(enrollment, nonce, claim, deliveryNonce) }, nostore)
+  }
+  const cm = /^\/api\/worker\/commands\/([^/]+)\/finish$/.exec(p)
+  if (cm && WORKER_CMD_ID_RE.test(cm[1]!)) {
+    if (req.method !== 'POST') return no('POST only', 405)
+    if (!o.workerCommands) return no('worker management is not available', 404)
+    const b = (await body(req)) ?? {}
+    const r = await o.workerCommands.finish(cm[1]!, worker, enrollment, { nonce: b.nonce, ok: b.ok, result: b.result, error: b.error, auditWriteFailed: b.auditWriteFailed })
+    return r.ok ? Response.json({ ok: true, status: r.command.status }, nostore) : no(r.error, r.status)
   }
   const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish)$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return null
@@ -139,8 +194,20 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'GET') return no('GET only', 405)
     const f = await loadWorkers(aDir)
     const open = await o.jobs.list()
+    const workers = await Promise.all(f.workers.map(async w => {
+      const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
+      return {
+        name: w.name,
+        createdAt: w.createdAt,
+        job: open.find(j => j.worker === w.name && (j.status === 'claimed' || j.status === 'running'))?.id ?? null,
+        connected: cached.connected,
+        lastSeen: cached.lastSeen,
+        info: isOwnerSession(ctx) ? cached.info : null,
+      }
+    }))
     return Response.json({
-      workers: f.workers.map(w => ({ name: w.name, createdAt: w.createdAt, job: open.find(j => j.worker === w.name && (j.status === 'claimed' || j.status === 'running'))?.id ?? null })),
+      isOwner: isOwnerSession(ctx),
+      workers,
       invites: f.invites.filter(i => i.expiresAt > Date.now()).map(i => ({ name: i.name, expiresAt: i.expiresAt })),
     }, nostore)
   }
@@ -161,7 +228,71 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
     const gone = await revokeWorker(aDir, name)
     await o.jobs.sweepAll()
+    await o.workerCommands?.sweep()
     return gone ? Response.json({ ok: true }, nostore) : no(`no worker called '${name}'`, 404)
+  }
+  const wi = /^\/api\/workers\/([^/]+)\/info$/.exec(p)
+  if (wi) {
+    const owner = requireOwner(ctx)
+    if (owner) return owner
+    const cached = url.searchParams.get('cached') === '1'
+    if (cached ? req.method !== 'GET' : req.method !== 'POST') return no(cached ? 'GET only' : 'POST only', 405)
+    const name = decodeURIComponent(wi[1]!).trim().toLowerCase()
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    if (!o.workerCommands) return no('worker management is not available', 404)
+    if (cached) {
+      const enrolled = (await loadWorkers(aDir)).workers.find(w => w.name === name)
+      if (!enrolled) return no(`no worker called '${name}'`, 404)
+      return Response.json({ worker: name, ...(await o.workerCommands.cachedInfo(name, enrolled.tokenHash)) }, nostore)
+    }
+    const enq = await o.workerCommands.enqueue({ worker: name, kind: 'info' })
+    if (!enq.ok) return no(enq.error, enq.status)
+    const waitMs = waitOf(url) || 15_000
+    const done = await o.workerCommands.get(enq.command.id, waitMs)
+    const warning = (done ?? enq.command).auditWriteFailed ? ' (audit write failed)' : ''
+    if (!done || !isCommandFinal(done.status)) return no(`worker '${name}' did not respond in time${warning}`, 504)
+    if (done.status === 'failed') return no((done.error ?? 'info failed') + warning, 502)
+    return Response.json({ worker: name, info: done.result, command: publicWorkerCommand(done) }, nostore)
+  }
+  const wm = /^\/api\/workers\/([^/]+)\/(update|restart|agent)$/.exec(p)
+  if (wm) {
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwner(ctx)
+    if (owner) return owner
+    if (!o.workerCommands) return no('worker management is not available', 404)
+    const name = decodeURIComponent(wm[1]!).trim().toLowerCase()
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    const kind = wm[2] as 'update' | 'restart' | 'agent'
+    let enq: Awaited<ReturnType<WorkerCommandService['enqueue']>>
+    if (kind === 'agent') {
+      const b = await body(req)
+      const agent = typeof b?.agent === 'string' ? b.agent.trim() : ''
+      const action = b?.action === 'start' || b?.action === 'stop' ? b.action : null
+      if (!agent || !action) return no('send {agent, action: "start" | "stop"}', 400)
+      enq = await o.workerCommands.enqueue({ worker: name, kind: 'agent', agent, action })
+    } else {
+      enq = await o.workerCommands.enqueue({ worker: name, kind })
+    }
+    if (!enq.ok) return no(enq.error, enq.status)
+    const waitMs = waitOf(url)
+    if (waitMs > 0) {
+      const done = await o.workerCommands.get(enq.command.id, waitMs)
+      return Response.json({ ok: true, command: publicWorkerCommand(done ?? enq.command) }, nostore)
+    }
+    return Response.json({ ok: true, command: publicWorkerCommand(enq.command) }, { status: 202, ...nostore })
+  }
+  const wc = /^\/api\/workers\/([^/]+)\/commands\/([^/]+)$/.exec(p)
+  if (wc) {
+    const owner = requireOwner(ctx)
+    if (owner) return owner
+    if (req.method !== 'GET') return no('GET only', 405)
+    if (!o.workerCommands) return no('worker management is not available', 404)
+    const name = decodeURIComponent(wc[1]!).trim().toLowerCase()
+    const id = wc[2]!
+    if (!WORKER_NAME_RE.test(name) || !WORKER_CMD_ID_RE.test(id)) return no('no such command', 404)
+    const cmd = await o.workerCommands.get(id, waitOf(url))
+    if (!cmd || cmd.worker !== name) return no('no such command', 404)
+    return Response.json({ command: publicWorkerCommand(cmd) }, nostore)
   }
 
   if (p === '/api/worker-service') {

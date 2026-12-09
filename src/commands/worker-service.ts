@@ -8,11 +8,15 @@ import { join } from 'node:path'
 import { localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import type { WorkerServiceControl, WorkerServiceStatus } from './job-routes.ts'
-import { isWorkerPaused, loadPrimary, runWorker, type RunDeps } from './worker-agent.ts'
+import { isWorkerPaused, loadPrimary, runWorker, type RunDeps, type WorkerManageDeps } from './worker-agent.ts'
 
 export interface WorkerServiceOpts {
   home: string
   botsDir?: string
+  harnessDir?: string
+  hasSession?: (session: string) => Promise<boolean>
+  version?: string
+  port?: number
   tailnet?: Tailnet
   fetch?: (url: string, init?: RequestInit) => Promise<Response>
   env?: Record<string, string | undefined>
@@ -20,6 +24,7 @@ export interface WorkerServiceOpts {
   botDirs?: () => Promise<string[]>
   bins?: RunDeps['bins']
   ollama?: RunDeps['ollama']
+  manage?: WorkerManageDeps
   waitS?: number
   log?: (line: string) => void
 }
@@ -68,6 +73,14 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
           signal: ac.signal,
           waitS: o.waitS,
           log,
+          manage: {
+            version: o.version,
+            botsDir: o.botsDir,
+            harnessDir: o.harnessDir,
+            hasSession: o.hasSession,
+            port: o.port,
+            ...o.manage,
+          },
           onState: s => {
             if (s.state === 'started') currentJob = s.job
             else if (s.state === 'finished' || s.state === 'cleaned') currentJob = null

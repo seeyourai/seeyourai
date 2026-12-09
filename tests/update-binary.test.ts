@@ -270,6 +270,17 @@ describe('seeyourai update, binary install', () => {
     expect(codesigned).toEqual([]) // not on Linux
   })
 
+  test('worker revocation during staging prevents the binary swap', async () => {
+    const authorize = async () => {
+      expect(assetDownloads().length).toBeGreaterThan(0)
+      throw new Error('worker revoked')
+    }
+    expect(await run({}, { authorize })).toBe(EXIT.error)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.1'))
+    expect(text()).toContain('worker update authorization failed')
+    onlyTheBinary()
+  })
+
   test('--version, with or without its v; an older one is a downgrade and says so', async () => {
     writeFileSync(binary, script('2026.12.2'))
     let asked = ''

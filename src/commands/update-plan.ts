@@ -55,6 +55,17 @@ export function gitIn(dir: string, exec: Exec) {
   }
 }
 
+/** Verify both the index and the working tree. Refuse paths Git has been told to skip. */
+export async function trackedFilesMatch(dir: string, exec: Exec = defaultExec): Promise<boolean> {
+  const { read } = gitIn(dir, exec)
+  const flags = await read('ls-files', '-z', '-v')
+  if (flags.code !== 0 || flags.stdout.split('\0').some(line => /^(S|[a-z]) /.test(line))) return false
+  const staged = await read('diff', '--cached', '--quiet', '--no-ext-diff', '--ignore-submodules=none', 'HEAD', '--')
+  if (staged.code !== 0) return false
+  const worktree = await read('-c', 'core.fsmonitor=false', 'diff', '--quiet', '--no-ext-diff', '--ignore-submodules=none', '--')
+  return worktree.code === 0
+}
+
 /**
  * Why this checkout cannot be moved from `oldSha` to `newSha` without losing something; null = it can.
  * Uncommitted changes to tracked files; and, given `newSha`, a file at a path the new commit starts
@@ -92,14 +103,14 @@ export async function whyNotClean(dir: string, oldSha: string, newSha?: string, 
 }
 
 /** What would change, or why nothing may. Fetches (unless `fetch: false`); changes nothing else. */
-export async function planUpdate(dir: string, o: { ref?: string; fetch?: boolean; exec?: Exec; force?: boolean } = {}): Promise<PlanResult> {
+export async function planUpdate(dir: string, o: { ref?: string; fetch?: boolean; exec?: Exec; force?: boolean; includeSubmodules?: boolean; officialCommit?: string } = {}): Promise<PlanResult> {
   const exec = o.exec ?? defaultExec
   const { read: git, write } = gitIn(dir, exec)
   const blocked = (reason: string, more: { branch?: string | null; sha?: string } = {}): PlanResult => ({ kind: 'blocked', reason, ...more })
 
   if ((await git('rev-parse', '--show-toplevel')).code !== 0) return blocked('This copy has no git history, so it cannot be updated from here. Update it the way it was installed.')
   const sup = await git('rev-parse', '--show-superproject-working-tree')
-  if (sup.code === 0 && sup.stdout) return { kind: 'vendored', superproject: sup.stdout }
+  if (sup.code === 0 && sup.stdout && !o.includeSubmodules) return { kind: 'vendored', superproject: sup.stdout }
 
   const head = await git('rev-parse', 'HEAD')
   if (head.code !== 0) return blocked('This checkout has no commit checked out')
@@ -109,6 +120,7 @@ export async function planUpdate(dir: string, o: { ref?: string; fetch?: boolean
   const at = { branch, sha: oldSha }
 
   // Staged or not, against HEAD. Untracked files are looked at once the new commit is known.
+  if (o.officialCommit && !await trackedFilesMatch(dir, exec)) return blocked('The tracked files do not match HEAD', at)
   const dirty = await whyNotClean(dir, oldSha, undefined, exec)
   if (dirty) return blocked(dirty, at)
 
@@ -116,9 +128,9 @@ export async function planUpdate(dir: string, o: { ref?: string; fetch?: boolean
   const remoteOf = branch ? await git('config', '--get', `branch.${branch}.remote`) : null
   const remote = remoteOf?.code === 0 && remoteOf.stdout && remoteOf.stdout !== '.' ? remoteOf.stdout : 'origin'
   const remotes = await git('remote')
-  if (!remotes.stdout.split('\n').includes(remote)) return blocked(`This checkout has no git remote '${remote}' to update from`, at)
+  if (!o.officialCommit && !remotes.stdout.split('\n').includes(remote)) return blocked(`This checkout has no git remote '${remote}' to update from`, at)
 
-  if (o.fetch !== false) {
+  if (!o.officialCommit && o.fetch !== false) {
     const f = await write('fetch', '--quiet', '--tags', remote)
     if (f.code !== 0) return blocked(`git fetch ${remote} failed: ${firstLine(f)}`, at)
   }
@@ -129,11 +141,12 @@ export async function planUpdate(dir: string, o: { ref?: string; fetch?: boolean
     const n = Number(r.stdout)
     return r.code === 0 && r.stdout !== '' && Number.isInteger(n) ? n : `git rev-list failed, so it cannot be told whether ${rev} has commits ${remote} does not: ${firstLine(r)}`
   }
-  if (branch) {
+  // The managed path below requires a fast-forward to the verified release.
+  if (!o.officialCommit && branch) {
     const n = await unpushed('HEAD')
     if (typeof n === 'string') return blocked(n, at)
     if (n > 0) return blocked(`${plural(n, 'commit')} on ${branch} ${n === 1 ? 'is' : 'are'} not on ${remote}. Push ${n === 1 ? 'it' : 'them'}, or move ${n === 1 ? 'it' : 'them'} to another branch, first.`, at)
-  } else {
+  } else if (!o.officialCommit) {
     const on = await git('for-each-ref', '--count=1', '--contains', 'HEAD', 'refs/remotes/', 'refs/tags/')
     if (on.code !== 0) return blocked(`git for-each-ref failed: ${firstLine(on)}`, at)
     if (!on.stdout) return blocked(`HEAD is detached at ${short(oldSha)}, which is not on ${remote}. Put it on a branch first (git switch -c <name>).`, at)
@@ -150,7 +163,10 @@ export async function planUpdate(dir: string, o: { ref?: string; fetch?: boolean
   // What to move to.
   let target: string
   let explicit = false
-  if (o.ref === 'latest' || o.ref === '--latest') {
+  if (o.officialCommit) {
+    target = o.officialCommit
+    explicit = true
+  } else if (o.ref === 'latest' || o.ref === '--latest') {
     const tags = releaseTags((await git('tag', '--list')).stdout.split('\n'))
     if (!tags[0]) return blocked('there are no release tags (vYYYY.M.N) to update to', at)
     target = tags[0]

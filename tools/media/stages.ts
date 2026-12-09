@@ -46,6 +46,8 @@ export const STAGES = {
   'canvas-view': { module: 'home', arg: 'canvas-view', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's canvas shows its Board, a page of this dashboard" },
   'broken-bot': { host: 'demo-host', port: 4398, about: 'a crash loop, a bot signed out of Claude, a deaf one, a stopped one and a healthy one' },
   computers: { host: 'demo-host', port: 4392, about: 'this computer, one that answers, one offline since 3h 5m, one hidden' },
+  'worker-management': { module: 'computers', arg: 'workers', host: 'demo-host', port: 4392, about: 'the Computers page with an enrolled worker instance' },
+  'worker-busy': { module: 'computers', arg: 'worker-busy', host: 'demo-host', port: 4392, about: 'an example worker refusing maintenance while running a job' },
   'whats-new': { host: 'demo-host', port: 4392, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'two bots, an update on offer for this computer and for another, demo-mac' },
   fixes: { host: 'demo-host', port: 4398, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'a running bot and a stopped one, both on Telegram' },
   'talk-http': { host: 'demo-host', port: 4399, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'a Claude bot and a local-model bot, opened over plain http' },

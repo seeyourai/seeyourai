@@ -1349,4 +1349,54 @@ export const api = {
   /** Hide a computer (nothing here contacts it until it is un-hidden), or show it again. */
   hideComputer: (name: string, hidden: boolean) =>
     postJSON<{ ok: true; name: string; hidden: boolean }>(hidden ? '/api/peers/hide' : '/api/peers/unhide', { name }),
+  workers: () => getJSON<WorkersResponse>('/api/workers'),
+  workerInfo: (name: string) => postJSON<{ worker: string; info: WorkerInstanceInfo; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/info`, {}),
+  workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
+  workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),
+  workerAgent: (name: string, agent: string, action: 'start' | 'stop') =>
+    postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/agent`, { agent, action }),
+  workerCommand: (name: string, id: string, wait = 15) =>
+    getJSON<{ command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/commands/${encodeURIComponent(id)}?wait=${wait}`),
+}
+
+export interface WorkerInstanceInfo {
+  version: string
+  os: { platform: string; release: string; arch: string }
+  cpuCores: number
+  memory: { totalBytes: number; freeBytes: number }
+  disk: { totalBytes: number; freeBytes: number } | null
+  harnesses: { claude: boolean; antigravity: boolean; grok: boolean; codex: boolean; ollama: boolean }
+  agents: { name: string; status: string }[]
+  uptimeSec: number
+  collectedAt: number
+}
+
+export interface WorkerInstance {
+  name: string
+  createdAt: number
+  job: string | null
+  connected: boolean
+  lastSeen: number | null
+  info: WorkerInstanceInfo | null
+}
+
+export interface WorkerManageCommand {
+  id: string
+  worker: string
+  kind: 'info' | 'update' | 'restart' | 'agent'
+  agent?: string
+  action?: 'start' | 'stop'
+  status: 'queued' | 'running' | 'done' | 'failed'
+  createdAt: number
+  startedAt?: number
+  finishedAt?: number
+  auditWriteFailed?: boolean
+  result?: Record<string, unknown>
+  error?: string
+}
+
+export interface WorkersResponse {
+  isOwner?: boolean
+  workers: WorkerInstance[]
+  invites: { name: string; expiresAt: number }[]
 }
