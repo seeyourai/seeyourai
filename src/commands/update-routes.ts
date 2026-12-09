@@ -15,7 +15,8 @@
 // the same way, which replaces the binary (update-binary.ts).
 //
 // Full access only, and only from our own pages (Origin), like the other routes that change
-// the machine (bot-admin-routes.ts, setup-routes.ts). GET too: the commit list and the
+// the machine (bot-admin-routes.ts, setup-routes.ts); POST needs the Owner's signed-in session
+// (route-kit requireOwnerSession). GET too needs Full: the commit list and the
 // reasons it is blocked describe this machine.
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -30,7 +31,7 @@ import { lockHolderMe, takeUpdateLocks, updateHolder } from './update-lock.ts'
 import { planUpdate, type PlanResult } from './update-plan.ts'
 import { readUpdateState, SHA_RE, updateFiles, writeUpdateState, type UpdateState } from './update-state.ts'
 import { cleanUpUpdateJob, jobEnv, startUpdateJob, updateJobPlistPath, type JobStart } from './update-job.ts'
-import { errorText, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { errorText, no, nostore, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface UpdateRouteDeps {
   plan?: (dir: string, o: { fetch: boolean }) => Promise<PlanResult>
@@ -76,6 +77,11 @@ export async function updateRoutes(req: Request, url: URL, ctx: RouteCtx, o: Upd
   if (refused) return refused
   // The caller's address, for the Origin check behind a proxy on this machine.
   if (!isOwnOrigin(req, ctx.peerIp, o.declared ?? declaredHosts())) return no('not from this dashboard', 403)
+  // Starting an update replaces this computer's code: the owner's own signed-in session (GET only describes it).
+  if (req.method === 'POST') {
+    const notOwner = requireOwnerSession(ctx)
+    if (notOwner) return notOwner
+  }
   const d = o.deps ?? {}
   const now = d.now ?? Date.now
 

@@ -31,7 +31,7 @@ import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { FleetBoard } from '../components/HomeBoard.tsx'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs.tsx'
 import { readHomeView, writeHomeView, type HomeViewMode } from '../home-board.ts'
-import { PeerUpdate, SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
+import { PeerUpdate, SelfUpdate, useSelfUpdate, WorkerUpdate } from '../components/HomeUpdate.tsx'
 import { newestKnown } from '../update-home.ts'
 import { BotPicture } from '../components/BotPicture.tsx'
 import { Badge } from '../components/ui/badge.tsx'
@@ -199,6 +199,8 @@ const NewBot = () => <Link className="btn slim ghost" to="/new">＋ New agent</L
 export function HomeView() {
   const { list, peers, stateOf, groups, factsOf } = useBotList()
   const selfUpdate = useSelfUpdate()
+  // Enrolled workers of this computer (the owner may update them from here); a poll that fails is no workers.
+  const workers = usePoll(api.workers, 30_000)
   const { access, setAccess } = useAccess()
   // Which of the two Home draws: remembered on this device.
   const [view, setView] = useState<HomeViewMode>(() => readHomeView(deviceKV))
@@ -214,7 +216,8 @@ export function HomeView() {
   if (isFirstRun(list.data)) return <Welcome peers={peers.data?.peers ?? null} />
 
   const now = new Date()
-  const newest = newestKnown(peers.data?.peers, selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
+  const workerOf = new Map((workers.data?.workers ?? []).map(w => [w.name, w]))
+  const newest = newestKnown([...(peers.data?.peers ?? []), ...(workers.data?.workers ?? []).map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const peerOf = new Map((peers.data?.peers ?? []).map(p => [p.name, p]))
   const items = [
     ...askingItems(list.data.bots, b => rowHref({ bot: b }).href ?? '/'),
@@ -249,7 +252,7 @@ export function HomeView() {
       {groups.map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
           <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
-          {g.self ? <SelfUpdate u={selfUpdate} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} />}
+          {g.self ? <SelfUpdate u={selfUpdate} /> : workerOf.has(g.host) ? <WorkerUpdate worker={workerOf.get(g.host)!} newest={newest} isOwner={workers.data?.isOwner === true} onChanged={workers.reload} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} />}
           {/* A computer not answering: its last-known bots, greyed. */}
           <div className={g.reachable ? 'botlist' : 'botlist opacity-55'}>
             {g.bots.length

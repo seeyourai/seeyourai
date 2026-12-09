@@ -91,3 +91,27 @@ export function peerUpdateLine(
 
 /** "What's new" with the count once known: "What's new (3 versions)". */
 export const whatsNewLabel = (n: number | null): string => (n === null ? "What's new" : `What's new (${n} version${n === 1 ? '' : 's'})`)
+
+/** What a worker's update offer needs of a worker (GET /api/workers). */
+export interface WorkerFacts { name: string; connected: boolean; info: { version: string } | null }
+
+/**
+ * An enrolled worker's line: it runs an older release than the newest known. `canUpdate` is the
+ * button: only for the owner, and only while the worker is connected (the command goes out over its
+ * own connection, so a worker that is not there cannot be told). Null = nothing to say.
+ */
+export function workerUpdateLine(worker: WorkerFacts, newest: string | null, isOwner: boolean): { text: string; canUpdate: boolean; from: string; to: string } | null {
+  const v = worker.info?.version
+  if (!newest || !comparable(v) || semverOrder(v, newest) >= 0) return null
+  const from = v.split('+')[0]!
+  return { text: `Update available: ${from} → ${newest}`, canUpdate: isOwner && worker.connected, from, to: newest }
+}
+
+/** What a finished worker update command says. */
+export function workerUpdateResult(cmd: { status: string; error?: string; result?: unknown }): { tone: 'ok' | 'err'; text: string } {
+  if (cmd.status === 'failed') return { tone: 'err', text: cmd.error ?? 'Update failed' }
+  if (cmd.status !== 'done') return { tone: 'err', text: 'Worker did not finish in time' }
+  const r = (cmd.result ?? {}) as { oldVersion?: string; newVersion?: string; updated?: boolean; summary?: string }
+  if (r.oldVersion && r.newVersion) return { tone: 'ok', text: r.updated === false ? `Already up to date (v${r.newVersion})` : `Updated v${r.oldVersion} → v${r.newVersion}` }
+  return { tone: 'ok', text: r.summary ?? 'Updated' }
+}
