@@ -333,10 +333,16 @@ describe('live talk: stopped', () => {
     await r.reply('r1')
     await r.reply('r2')
     expect([r.sdk.getState().replies.map(l => l.id), r.said, r.phase]).toEqual([['r1', 'r2'], [], 'idle'])
-    // The next question is read aloud as ever.
+    // Ending a call does not leave read-aloud switched on for chat (typed or voice message).
     await r.sdk.chat.send('typed')
     await r.reply('r3')
-    expect(r.said).toEqual(['r3'])
+    expect(r.said).toEqual([])
+    expect(r.sdk.getState().voice.speakReplies).toBe(false)
+    await r.sdk.talk.start(); await flush(); r.clock.advance(1000)
+    await r.sdk.talk.stop(); r.clock.advance(TAIL_MS); await flush(30)
+    expect(r.tr.sends.at(-1)!.text).toBe('what is a comet' + spokenNote({ mode: 'clip', spokenReply: false }))
+    await r.reply('r4')
+    expect(r.said).toEqual([])
   })
   test('while it speaks: silent at once, and so is the rest', async () => {
     const r = make()
@@ -372,10 +378,10 @@ describe('live talk: stopped', () => {
       await r.reply('r3')
       expect([name, r.said, r.phase]).toEqual([name, ['r1'], 'idle'])
       expect(r.sdk.getState().replies.map(l => l.id)).toEqual(['r1', 'r2', 'r3'])
-      // The next question is read aloud as ever.
+      // Ending a call does not leave read-aloud switched on for chat.
       await r.sdk.chat.send('typed')
       await r.reply('r4')
-      expect([name, r.said]).toEqual([name, ['r1', 'r4']])
+      expect([name, r.said]).toEqual([name, ['r1']])
     }
   })
   test('off means quiet: also for what was asked before it was on, or was still being sent', async () => {
@@ -779,6 +785,7 @@ describe('live talk and the rest', () => {
   })
   test('a listener that starts the other one in the middle of a start: only one microphone', async () => {
     const r = make()
+    await r.sdk.voice.set({ speakReplies: true })
     await r.sdk.chat.send('first')
     await r.reply('r1')
     const why: string[] = []
@@ -789,6 +796,7 @@ describe('live talk and the rest', () => {
     await r.sdk.live.stop()
     closed(r)
     const h = make()
+    await h.sdk.voice.set({ speakReplies: true })
     await h.sdk.chat.send('first')
     await h.reply('r1')
     let twice = true
@@ -923,6 +931,7 @@ describe('turn events', () => {
   test('a full turn, held', async () => {
     const envelope = { windowMs: 20, envelope: [0, .5, 1] }
     const r = make({ envelope })
+    await r.sdk.voice.set({ speakReplies: true })
     await r.sdk.talk.start(); await flush()
     await r.talk(600)
     await r.sdk.talk.stop(); r.clock.advance(TAIL_MS); await flush(30)
@@ -952,6 +961,7 @@ describe('turn events', () => {
   })
   test('interrupted, held: pressing while it speaks', async () => {
     const r = make()
+    await r.sdk.voice.set({ speakReplies: true })
     await r.sdk.chat.send('typed')
     await r.reply('r1')
     await r.sdk.talk.start(); await flush()
@@ -978,6 +988,7 @@ describe('turn events', () => {
       expect(r.steps).toEqual(['ready', 'listening', 'understanding', `ended:${why}`])
     }
     const late = make()
+    await late.sdk.voice.set({ speakReplies: true })
     await late.sdk.chat.send('typed')
     late.clock.advance(GIVE_UP_MS)
     expect(late.steps).toEqual(['thinking', 'ended:timeout'])

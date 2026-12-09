@@ -85,7 +85,7 @@ describe('createPageSDK, profile app', () => {
     const speech = fakeSpeech()
     const sent: string[] = []
     const { sdk, host } = createPageSDK({
-      profile: 'app', bot: 'alphabot', kv: memoryKV(), spokenSuffix: '',
+      profile: 'app', bot: 'alphabot', kv: memoryKV({ 'sya:talk-speak-replies': '1' }), spokenSuffix: '',
       transport: appTransport({ transcribe: async () => ({ text: 'what is a comet' }), send: async text => { sent.push(text); return { id: 'u1' } } }),
       recorder: mic.deps, speech: speech.out, mic: true, secure: true, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     })

@@ -3,7 +3,7 @@
 // anchor-by-position reply rule.
 
 import { describe, expect, test } from 'bun:test'
-import { freshReplies, SPOKEN_SUFFIX, spokenNote, stripSuffix, toSdkLine, type ChatLine } from '../packages/talk-sdk/src/browser/conversation.ts'
+import { freshReplies, shouldSpeakReply, SPOKEN_SUFFIX, spokenNote, stripSuffix, toSdkLine, type ChatLine } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { memoryKV, NO_VOICE_HOST, readStoredVoice, resolveVoice, sampleName, speechEngineSentence, VOICE_KEYS, writeVoicePatch, type VoiceHost } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { hasCapability, PROFILES, refusal, SDK_METHODS } from '../packages/talk-sdk/src/browser/profiles.ts'
 import { createRecorder, MIN_HOLD_MS, pickMime, RELEASE_MIC_AFTER_MS, TAIL_MS, type RecPhase } from '../packages/talk-sdk/src/browser/recorder.ts'
@@ -239,7 +239,17 @@ describe('profiles: who may call what', () => {
 describe('prefs: the saved keys are a contract', () => {
   const host: VoiceHost = { ok: true, kokoroOk: true, defaultVoice: 'kokoro:af_heart', voices: ['kokoro:af_heart', 'kokoro:af_bella', 'en_US-amy-medium'] }
   test('the exact key names', () => {
-    expect(VOICE_KEYS).toEqual({ muted: 'sya:talk-muted', engine: 'sya:talk-engine', voice: 'sya:talk-voice', pitch: 'sya:talk-pitch', rate: 'sya:talk-rate' })
+    expect(VOICE_KEYS).toEqual({ muted: 'sya:talk-muted', speakReplies: 'sya:talk-speak-replies', engine: 'sya:talk-engine', voice: 'sya:talk-voice', pitch: 'sya:talk-pitch', rate: 'sya:talk-rate' })
+  })
+  test('speakReplies defaults to false (off) and is remembered per device', () => {
+    const kv = memoryKV()
+    expect(resolveVoice(readStoredVoice(kv), host).speakReplies).toBe(false)
+    const on = writeVoicePatch(kv, readStoredVoice(kv), { speakReplies: true })
+    expect(resolveVoice(on, host).speakReplies).toBe(true)
+    expect(kv.dump()['sya:talk-speak-replies']).toBe('1')
+    const off = writeVoicePatch(kv, on, { speakReplies: false })
+    expect(resolveVoice(off, host).speakReplies).toBe(false)
+    expect(kv.dump()['sya:talk-speak-replies']).toBe('0')
   })
   test('an existing phone\'s saved prefs are read back unchanged', () => {
     const kv = memoryKV({ 'sya:talk-muted': '1', 'sya:talk-engine': 'piper', 'sya:talk-voice': 'kokoro:af_bella', 'sya:talk-pitch': '1.4', 'sya:talk-rate': '0.85' })
@@ -328,5 +338,23 @@ describe('spokenNote', () => {
     expect(new Set(modes.map(mode => spokenNote({ mode, spokenReply: true }))).size).toBe(3)
     const old = '\n\n(spoken on the See Your AI talk page, transcribed locally — may contain mis-hearings. Your reply is read aloud: keep it short and speakable — no markdown, lists, code or URLs.)'
     expect(stripSuffix('hello' + old)).toBe('hello')
+  })
+})
+
+describe('shouldSpeakReply', () => {
+  test('in chat (not in a call): off by default, on only when speakReplies is explicitly enabled', () => {
+    expect(shouldSpeakReply({ inCall: false, speakReplies: false })).toBe(false)
+    expect(shouldSpeakReply({ inCall: false, speakReplies: true })).toBe(true)
+  })
+  test('in a live call: on by default, even when chat speakReplies is off', () => {
+    expect(shouldSpeakReply({ inCall: true, speakReplies: false })).toBe(true)
+    expect(shouldSpeakReply({ inCall: true, speakReplies: true })).toBe(true)
+  })
+  test('muted, autoSpeak=false, or silent always suppresses speech', () => {
+    expect(shouldSpeakReply({ inCall: true, speakReplies: true, muted: true })).toBe(false)
+    expect(shouldSpeakReply({ inCall: false, speakReplies: true, muted: true })).toBe(false)
+    expect(shouldSpeakReply({ inCall: true, speakReplies: true, autoSpeak: false })).toBe(false)
+    expect(shouldSpeakReply({ inCall: false, speakReplies: true, autoSpeak: false })).toBe(false)
+    expect(shouldSpeakReply({ inCall: true, speakReplies: true, silent: true })).toBe(false)
   })
 })

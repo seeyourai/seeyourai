@@ -8,7 +8,7 @@
 
 import { isMessageId, isReactionEmoji, type ReactionSummary } from '../../../../src/lib/channels/chat-reactions.ts'
 import { turnSpeed, type SpeedRecord, type TurnSpeed } from './call-speed.ts'
-import { elapsed, freshReplies, spokenNote, THREAD, toSdkLine, type ChatLine, type SdkLine, type SpokenMode } from './conversation.ts'
+import { elapsed, freshReplies, shouldSpeakReply, spokenNote, THREAD, toSdkLine, type ChatLine, type SdkLine, type SpokenMode } from './conversation.ts'
 import {
   NO_VOICE_HOST, readStoredVoice, resolveVoice, sampleName, writeVoicePatch,
   type KV, type StoredVoice, type VoiceHost, type VoicePatch, type VoicePrefs, type VoiceState,
@@ -444,7 +444,13 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     // The opening line goes with the first question of the call only.
     const opened = opening ?? undefined
     if (mode !== 'clip') opening = null
-    return o.spokenSuffix ?? spokenNote({ mode, spokenReply: state.autoSpeak && !state.voice.muted, ...(opened ? { opened } : {}) })
+    const spokenReply = shouldSpeakReply({
+      inCall: mode !== 'clip' || liveChat.on,
+      speakReplies: state.voice.speakReplies,
+      muted: state.voice.muted,
+      autoSpeak: state.autoSpeak,
+    })
+    return o.spokenSuffix ?? spokenNote({ mode, spokenReply, ...(opened ? { opened } : {}) })
   }
   /** What the page said aloud when this call began (host.greet), until the first question tells the bot. */
   let opening: string | null = null
@@ -591,7 +597,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     },
     say(l, onStart, marks) {
       const v = state.voice
-      if (!state.autoSpeak || v.muted) return Promise.resolve()
+      if (!shouldSpeakReply({ inCall: true, speakReplies: v.speakReplies, muted: v.muted, autoSpeak: state.autoSpeak })) return Promise.resolve()
       speakingReply = true
       return sayWith(l.text, { voice: v.voice, pitch: v.pitch, rate: v.rate }, undefined, onStart, marks)
         .finally(() => { speakingReply = false })
@@ -606,7 +612,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       // Kept on the host when it can (a bonus: a call never waits on it, or fails for it).
       try { void o.transport.saveSpeed?.(b, rec)?.catch(() => { /* */ }) } catch { /* */ }
     },
-    aloud: () => state.autoSpeak && !state.voice.muted,
+    aloud: () => shouldSpeakReply({ inCall: true, speakReplies: state.voice.speakReplies, muted: state.voice.muted, autoSpeak: state.autoSpeak }),
     hush: cut,
     silence: () => { silent = true },
     onPhase(p, end, detail, unsent) {
@@ -726,7 +732,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     const v = state.voice
     if (silent) { /* shown, not said */ }
     else if (liveChat.on) liveChat.reply(fresh)
-    else if (state.autoSpeak && !v.muted) {
+    else if (shouldSpeakReply({ inCall: false, speakReplies: v.speakReplies, muted: v.muted, autoSpeak: state.autoSpeak })) {
       news.begin('say')
       for (const l of fresh) void sayWith(l.text, { voice: v.voice, pitch: v.pitch, rate: v.rate })
     }
@@ -952,7 +958,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     async greet(text) {
       const t = text.trim()
       const v = state.voice
-      if (!t || !liveChat.on || !state.autoSpeak || v.muted) return false
+      if (!t || !liveChat.on || !shouldSpeakReply({ inCall: true, speakReplies: v.speakReplies, muted: v.muted, autoSpeak: state.autoSpeak })) return false
       // Set as it begins, not when it ends: talking over it sends the first question at once.
       const said = await sayNow(onStart => sayWith(t, { voice: v.voice, pitch: v.pitch, rate: v.rate }, undefined, () => { if (liveChat.on) opening = t; onStart?.() }))
       return said
