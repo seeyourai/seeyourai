@@ -343,7 +343,8 @@ export interface ProvisionProfile {
 const RESTRICTED_DENY_TOOLS = ['Bash', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'Skill', 'NotebookEdit', 'mcp__easel'] as const
 
 /** Harness-home entries every restricted bot is denied even if they don't exist yet. */
-const RESTRICTED_DENY_HOME_ENTRIES = ['bots', 'auth', 'channels', 'mail', 'config', 'checkouts', 'bin', 'templates', 'secrets', 'journal'] as const
+// auth.profile is the first sibling of auth/ whose presence can loosen access (a reset restores it), so a restricted bot may not touch it; auth.enforced likewise.
+const RESTRICTED_DENY_HOME_ENTRIES = ['bots', 'auth', 'auth.profile', 'auth.enforced', 'channels', 'mail', 'config', 'checkouts', 'bin', 'templates', 'secrets', 'journal'] as const
 
 const PROVISION_MODEL = 'opus'
 

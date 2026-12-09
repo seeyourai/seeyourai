@@ -16,7 +16,7 @@
 
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { accessProfile, authDir, enforceMarkerPath, updateAuth, type AccessProfile, type AuthState } from './auth-store.ts'
+import { accessProfile, authDir, enforceMarkerPath, readProfileMarker, updateAuth, type AccessProfile, type AuthState } from './auth-store.ts'
 import type { PeerAccessOpts } from './peer-access.ts'
 
 export type { AccessProfile }
@@ -38,21 +38,40 @@ export function homeWasUsed(home: string): boolean {
 
 /**
  * Decide the profile once, and keep it: a home that was used before is 'home' (as it was), a new
- * one gets `fresh`. A profile already chosen is never changed here. Returns the one in force.
+ * one gets `fresh`. A profile already chosen is never changed here. A home whose sign-in was RESET
+ * (auth.json moved away) is not new: it gets back the profile it had (`kept`), recorded beside the
+ * auth directory. Returns the one in force.
  */
-export async function settleAccessProfile(home: string, fresh: AccessProfile): Promise<{ profile: AccessProfile; decided: boolean }> {
+export async function settleAccessProfile(home: string, fresh: AccessProfile): Promise<{ profile: AccessProfile; decided: boolean; kept?: boolean }> {
   let decided = false
+  let kept = false
   const used = homeWasUsed(home)
+  const remembered = await readProfileMarker(authDir(home))
   const state = await updateAuth(authDir(home), s => {
     if (s.profile || s.damaged) return null
     decided = true
+    if (remembered) {
+      kept = true
+      return { ...s, profile: remembered, ...(remembered === 'locked' && s.httpsOnly === undefined ? { httpsOnly: true } : {}) }
+    }
     return {
       ...s,
       profile: used ? 'home' : fresh,
       ...(!used && fresh === 'locked' && s.httpsOnly === undefined ? { httpsOnly: true } : {}),
     }
   }).catch(() => null)
-  return { profile: state ? accessProfile(state) : 'home', decided }
+  return { profile: state ? accessProfile(state) : 'home', decided, ...(kept ? { kept } : {}) }
+}
+
+/** What a reset kept and what it cleared, in plain words (printed when settle restored the profile). */
+export function resetNote(profile: AccessProfile): string {
+  const kept = profile === 'locked'
+    ? 'the Locked profile: every device signs in, this computer\'s browsers too, and Terminal is off.'
+    : 'the Home profile: no sign-in is required and Terminal is on until you set a PIN and turn sign-in on (seeyourai auth pin, then seeyourai auth require on).'
+  return `Sign-in was reset on this computer. KEPT: ${kept} `
+    + 'CLEARED: the PIN, password, recovery code, passkeys, approved devices, sign-in sessions, listed computers, '
+    + 'the HTTPS-only setting, remote PIN/password sign-in, pending enrolments and the Terminal setting. '
+    + (profile === 'locked' ? 'Set a new PIN next: seeyourai auth pin' : 'Set a new PIN when you want sign-in: seeyourai auth pin')
 }
 
 /** The network rules this profile honours: locked ignores the environment's widening. */

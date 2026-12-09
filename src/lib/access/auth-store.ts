@@ -187,6 +187,29 @@ function statePath(dir: string): string {
  */
 export const enforceMarkerPath = (dir: string): string => `${dir.replace(/\/+$/, '')}.enforced`
 
+/**
+ * The profile (Home or Locked) last in force, beside the auth directory like the marker above.
+ * A reset moves auth.json away; this stays, so the computer keeps its profile instead of being
+ * decided again as if it were new (lib/access/access-profile). Names nothing but the profile.
+ */
+export const profileMarkerPath = (dir: string): string => `${dir.replace(/\/+$/, '')}.profile`
+
+/** The profile a reset left behind, or null when none was ever recorded. */
+export async function readProfileMarker(dir: string): Promise<AccessProfile | null> {
+  try {
+    const v = (await readFile(profileMarkerPath(dir), 'utf8')).trim()
+    return v === 'locked' || v === 'home' ? v : null
+  } catch { return null }
+}
+
+/** Bring the profile record in line with a state known to be on disk (an install from before it existed). */
+export async function syncProfileMarker(dir: string, state: AuthState): Promise<void> {
+  if (!state.profile || state.damaged) return
+  if ((await readProfileMarker(dir)) === state.profile) return
+  await mkdir(dirname(profileMarkerPath(dir)), { recursive: true })
+  await writeFileAtomic(profileMarkerPath(dir), state.profile + '\n', { mode: 0o600 })
+}
+
 /** Bring the marker in line with a state known to be on disk (also: an install from before there was one). */
 export async function markEnforced(dir: string, on: boolean): Promise<void> {
   const p = enforceMarkerPath(dir)
@@ -260,7 +283,12 @@ export async function saveAuth(dir: string, state: AuthState): Promise<void> {
   // First state on this host: start an empty short sign-in list (a missing one
   // means every sign-in is short).
   await initShortSignInIfFresh(dir)
+  // The profile record follows the same order: Locked is written before the file, Home after it,
+  // so a crash between the two can never leave a record looser than the file.
+  const record = () => state.profile ? writeFileAtomic(profileMarkerPath(dir), state.profile + '\n', { mode: 0o600 }) : Promise.resolve()
+  if (state.profile === 'locked') await record()
   await writeFileAtomic(statePath(dir), JSON.stringify(state, null, 2), { mode: 0o600 })
+  if (state.profile !== 'locked') await record()
   if (!mustSignIn(state)) await markEnforced(dir, false)
 }
 

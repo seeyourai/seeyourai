@@ -274,7 +274,13 @@ seeyourai auth https-only on    # or: off
 command that changes access it first asks for the PIN, the password or the recovery code,
 any one of them. The PIN is never set over the network. If you have lost all of them, stop
 the dashboard and move both `~/.seeyourai/auth/auth.json` and `~/.seeyourai/auth.enforced`
-away: sign-in then starts over, as Home with nothing set up, and you lock it down again.
+away (move both: leaving `auth.enforced` behind gives the damaged state, where sign-in is
+required and nobody is signed in). Sign-in then starts over with nothing set up, and it says so.
+The profile (Home or Locked) is kept, because it is recorded beside the folder in
+`~/.seeyourai/auth.profile`; the PIN, password, recovery code, passkeys, devices, sessions,
+listed computers, HTTPS-only and remote sign-in settings are cleared. After a reset on Home,
+no sign-in is required until you set a PIN and turn it on. Delete `auth.profile` too to have the
+profile decided again from what is on disk (a computer used before gets Home).
 Changing it does not sign browsers out; `seeyourai auth logout-all` does. A chat
 connection that is already open is asked every few seconds whether it would still be let
 in, and is closed when it would not (signed out, revoked, expired, or sign-in turned on).
