@@ -1,8 +1,9 @@
 // Device prefs and the voice choice. Pure: storage is injected.
 //
 // THE KEYS ARE A CONTRACT: renaming one silently resets people's voice.
-//   sya:talk-muted   '1' | '0'
-//   sya:talk-engine  'piper' (= the host's voice, Kokoro or Piper) | 'browser'
+//   sya:talk-muted         '1' | '0'
+//   sya:talk-speak-replies '1' | '0'  (opt-in chat read-aloud; off by default)
+//   sya:talk-engine        'piper' (= the host's voice, Kokoro or Piper) | 'browser'
 //   sya:talk-voice   a host voice id ('kokoro:af_heart', a Piper name, '' = host default)
 //   sya:talk-pitch   0.5–2
 //   sya:talk-rate    0.5–2
@@ -29,6 +30,7 @@ export function memoryKV(init: Record<string, string> = {}): KV & { dump(): Reco
 
 export const VOICE_KEYS = {
   muted: 'sya:talk-muted',
+  speakReplies: 'sya:talk-speak-replies',
   engine: 'sya:talk-engine',
   voice: 'sya:talk-voice',
   pitch: 'sya:talk-pitch',
@@ -69,7 +71,7 @@ export interface VoiceHost {
 export const NO_VOICE_HOST: VoiceHost = { ok: false, kokoroOk: false, defaultVoice: '', voices: [], piperOk: false }
 
 /** What was chosen ON THIS DEVICE (null = never chosen, so the host default applies). */
-export interface StoredVoice { muted: boolean; engine: Engine | null; voice: string | null; pitch: number | null; rate: number | null }
+export interface StoredVoice { muted: boolean; speakReplies: boolean; engine: Engine | null; voice: string | null; pitch: number | null; rate: number | null }
 
 const inRange = (n: number | null | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0.5 && n <= 2
 const numOrNull = (raw: string | null): number | null => {
@@ -81,6 +83,7 @@ export function readStoredVoice(kv: KV): StoredVoice {
   const e = kv.get(VOICE_KEYS.engine)
   return {
     muted: kv.get(VOICE_KEYS.muted) === '1',
+    speakReplies: kv.get(VOICE_KEYS.speakReplies) === '1',
     engine: e === 'piper' || e === 'browser' ? e : null,
     voice: kv.get(VOICE_KEYS.voice),
     pitch: numOrNull(kv.get(VOICE_KEYS.pitch)),
@@ -91,6 +94,8 @@ export function readStoredVoice(kv: KV): StoredVoice {
 /** The voice as resolved for speaking and for drawing the controls. */
 export interface VoiceState extends VoicePrefs {
   muted: boolean
+  /** Explicit opt-in to read chat replies aloud outside a live call (off by default). */
+  speakReplies: boolean
   /** The chosen engine (stored, else the default). */
   engine: Engine
   /** What will actually speak: the host voice only when the host can. */
@@ -106,15 +111,16 @@ export function resolveVoice(stored: StoredVoice, host: VoiceHost): VoiceState {
   const rate = stored.rate ?? 1
   // A remembered voice that has since been removed falls back to the default.
   const voice = stored.voice !== null && host.voices.includes(stored.voice) ? stored.voice : ''
-  return { muted: stored.muted, engine, effEngine: engine === 'piper' && host.ok ? 'piper' : 'browser', voice, pitch, rate, host }
+  return { muted: stored.muted, speakReplies: stored.speakReplies, engine, effEngine: engine === 'piper' && host.ok ? 'piper' : 'browser', voice, pitch, rate, host }
 }
 
-export interface VoicePatch { muted?: boolean; engine?: Engine; voice?: string; pitch?: number; rate?: number }
+export interface VoicePatch { muted?: boolean; speakReplies?: boolean; engine?: Engine; voice?: string; pitch?: number; rate?: number }
 
 /** Write the changed voice prefs (only the fields given). Returns the new stored state. */
 export function writeVoicePatch(kv: KV, prev: StoredVoice, patch: VoicePatch): StoredVoice {
   const next = { ...prev }
   if (patch.muted !== undefined) { next.muted = patch.muted; kv.set(VOICE_KEYS.muted, patch.muted ? '1' : '0') }
+  if (patch.speakReplies !== undefined) { next.speakReplies = patch.speakReplies; kv.set(VOICE_KEYS.speakReplies, patch.speakReplies ? '1' : '0') }
   if (patch.engine !== undefined) { next.engine = patch.engine; kv.set(VOICE_KEYS.engine, patch.engine) }
   if (patch.voice !== undefined) { next.voice = patch.voice; kv.set(VOICE_KEYS.voice, patch.voice) }
   if (patch.pitch !== undefined && inRange(patch.pitch)) { next.pitch = patch.pitch; kv.set(VOICE_KEYS.pitch, String(patch.pitch)) }

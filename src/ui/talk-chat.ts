@@ -322,7 +322,7 @@ export type TalkMenuEntry =
 
 export interface TalkMenuInput {
   bot: string | null
-  /** Speak replies is on (the voice is not muted). */
+  /** Speak replies is on (opt-in for chat, off by default). */
   speakReplies: boolean
   /** Full screen is on now. */
   full: boolean

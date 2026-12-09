@@ -33,7 +33,7 @@ async function rejects(p: Promise<unknown>): Promise<Error> {
 }
 
 describe('talk SDK: push-to-talk end to end', () => {
-  test('hold, speak, let go → transcribed here, sent with the spoken suffix, waiting; the answer is read aloud', async () => {
+  test('hold, speak, let go → transcribed here, sent with the text-reply spoken suffix, waiting; the answer is NOT read aloud by default', async () => {
     const r = make('owner')
     const phases: string[] = []
     r.sdk.on('talk', e => phases.push(e.phase))
@@ -44,7 +44,10 @@ describe('talk SDK: push-to-talk end to end', () => {
     await r.sdk.talk.stop()
     r.clock.advance(TAIL_MS)
     await flush()
-    expect(r.tr.sends).toEqual([{ bot: 'sparkbot', thread: 'voice', text: 'what is a comet' + spokenNote({ mode: 'clip', spokenReply: true }) }])
+    expect(r.tr.sends).toEqual([{ bot: 'sparkbot', thread: 'voice', text: 'what is a comet' + spokenNote({ mode: 'clip', spokenReply: false }) }])
+    expect(r.tr.sends[0]!.text).toContain('transcribed locally')
+    expect(r.tr.sends[0]!.text).toContain('shown as text, not read aloud')
+    expect(r.tr.sends[0]!.text).not.toContain('Your reply is read aloud')
     expect(r.sdk.getState()).toMatchObject({ phase: 'waiting', heard: 'what is a comet', heardTyped: false })
     expect(phases).toEqual(['starting', 'recording', 'transcribing', 'sending', 'waiting'])
 
@@ -54,16 +57,29 @@ describe('talk SDK: push-to-talk end to end', () => {
     r.host.setLines([L('old', 'out', 'history'), L('in-1', 'in'), L('r1', 'out', 'A ball of ice.')])
     await flush()
     expect(replies).toEqual(['A ball of ice.'])
-    expect(r.speech.said.map(s => s.text)).toEqual(['A ball of ice.'])
+    expect(r.speech.said).toEqual([])
     expect(r.sdk.getState().replies.map(l => l.id)).toEqual(['r1'])
     // …and the same line is never handled twice.
     r.host.setLines([L('old', 'out'), L('in-1', 'in'), L('r1', 'out', 'A ball of ice.')])
     await flush()
-    expect(r.speech.said).toHaveLength(1)
+    expect(r.speech.said).toHaveLength(0)
   })
 
-  test('a clip whose reply is not read aloud says the reply is shown as text', async () => {
+  test('a clip with speakReplies opted in says the reply is read aloud and speaks it; autoSpeak(false) still suppresses it', async () => {
     const r = make('owner')
+    await r.sdk.voice.set({ speakReplies: true })
+    expect(r.kv.dump()['sya:talk-speak-replies']).toBe('1')
+    await r.sdk.talk.start()
+    await flush()
+    r.clock.advance(1500)
+    await r.sdk.talk.stop()
+    r.clock.advance(TAIL_MS)
+    await flush()
+    expect(r.tr.sends[0]!.text).toBe('what is a comet' + spokenNote({ mode: 'clip', spokenReply: true }))
+    r.host.setLines([L('in-1', 'in'), L('r1', 'out', 'A ball of ice.')])
+    await flush()
+    expect(r.speech.said.map(s => s.text)).toEqual(['A ball of ice.'])
+
     await r.sdk.talk.autoSpeak(false)
     await r.sdk.talk.start()
     await flush()
@@ -71,13 +87,12 @@ describe('talk SDK: push-to-talk end to end', () => {
     await r.sdk.talk.stop()
     r.clock.advance(TAIL_MS)
     await flush()
-    expect(r.tr.sends.map(s => s.text)).toEqual(['what is a comet' + spokenNote({ mode: 'clip', spokenReply: false })])
-    expect(r.tr.sends[0]!.text).toContain('shown as text')
+    expect(r.tr.sends[1]!.text).toBe('what is a comet' + spokenNote({ mode: 'clip', spokenReply: false }))
   })
 
   test('two pages on one thread: a question asked on the other one is answered aloud only there', async () => {
-    const a = make('owner')
-    const b = make('owner')
+    const a = make('owner', { kv: memoryKV({ 'sya:talk-speak-replies': '1' }) })
+    const b = make('owner', { kv: memoryKV({ 'sya:talk-speak-replies': '1' }) })
     await a.sdk.chat.send('first') // in-1 of page a
     let thread = [L('in-1', 'in'), L('r1', 'out', 'one'), L('r1b', 'out', 'and one more')]
     a.host.setLines(thread); b.host.setLines(thread)
@@ -102,7 +117,7 @@ describe('talk SDK: push-to-talk end to end', () => {
   })
 
   test('a question asked elsewhere before ours was answered does not lose our answer', async () => {
-    const r = make('owner')
+    const r = make('owner', { kv: memoryKV({ 'sya:talk-speak-replies': '1' }) })
     await r.sdk.chat.send('mine')
     r.host.setLines([L('in-1', 'in'), L('theirs', 'in'), L('r1', 'out', 'one')])
     await flush()
@@ -110,7 +125,7 @@ describe('talk SDK: push-to-talk end to end', () => {
   })
 
   test('our own next line is not taken for somebody else\'s while it is being sent', async () => {
-    const r = make('owner')
+    const r = make('owner', { kv: memoryKV({ 'sya:talk-speak-replies': '1' }) })
     await r.sdk.chat.send('first')
     r.host.setLines([L('in-1', 'in'), L('r1', 'out', 'one')])
     await flush()
@@ -126,7 +141,7 @@ describe('talk SDK: push-to-talk end to end', () => {
 
   /** Two pages on one thread; a send is in the thread (and on both sockets) before its response. */
   function twoPages() {
-    const a = make('owner'), b = make('owner')
+    const a = make('owner', { kv: memoryKV({ 'sya:talk-speak-replies': '1' }) }), b = make('owner', { kv: memoryKV({ 'sya:talk-speak-replies': '1' }) })
     const thread: ChatLine[] = []
     const show = async () => { a.host.setLines([...thread]); b.host.setLines([...thread]); await flush(30) }
     let held: (() => void) | null = null

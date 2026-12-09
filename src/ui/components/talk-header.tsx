@@ -201,10 +201,14 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
   const sub = said ? { text: said, title: '' } : model
   const liveOn = state.live.on
   const missing = liveOn ? null : sdk.live.missing()
-  const entries = talkMenu({ bot, speakReplies: !state.voice.muted, full })
+  const speakOn = state.voice.speakReplies && !state.voice.muted
+  const entries = talkMenu({ bot, speakReplies: speakOn, full })
   const call = callButton({ liveOn, canLive: sdk.can('live'), liveBlocked: liveBlocked || !!missing })
   const toggleCall = () => { void (liveOn ? sdk.live.stop() : sdk.live.start()).catch(() => { /* refused: a recording is on its way */ }) }
-  const toggle = () => { void sdk.voice.set({ muted: !state.voice.muted }).catch(() => { /* */ }) }
+  const toggle = () => {
+    const next = !speakOn
+    void sdk.voice.set({ speakReplies: next, ...(next && state.voice.muted ? { muted: false } : {}) }).catch(() => { /* */ })
+  }
   return (
     <div className="talk-head" style={bot ? avatarStyle(bot) : undefined}>
       {bot && (

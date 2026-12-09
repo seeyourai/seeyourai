@@ -48,6 +48,24 @@ export function spokenNote(o: { mode: SpokenMode; spokenReply: boolean; opened?:
     : `\n\n(${how}. Your reply is shown as text, not read aloud, so normal formatting is fine.)`
 }
 
+/**
+ * Whether a reply should be read aloud: during a live call, or when the explicit
+ * chat read-aloud toggle (`speakReplies`, off by default) is switched on; never when
+ * muted, when autoSpeak is off, or when the turn was silenced.
+ */
+export function shouldSpeakReply(o: {
+  inCall: boolean
+  speakReplies: boolean
+  muted?: boolean
+  autoSpeak?: boolean
+  silent?: boolean
+}): boolean {
+  if (o.silent) return false
+  if (o.muted) return false
+  if (o.autoSpeak === false) return false
+  return o.inCall || o.speakReplies
+}
+
 /** The note a plain Live question gets with the reply read aloud (the long-standing default). */
 export const SPOKEN_SUFFIX = spokenNote({ mode: 'live', spokenReply: true })
 

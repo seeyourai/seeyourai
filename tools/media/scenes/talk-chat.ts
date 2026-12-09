@@ -116,4 +116,9 @@ export const scenes: Scene[] = [
     then: `document.querySelector('.psdk-recbar-hint')?.textContent === 'Release to send · Esc to cancel'`,
     shootAt: HOLD_SHOOT_AT, final: `document.querySelector('.psdk-recbar-time')?.textContent === '0:03'`,
   }),
+  // Desktop (~1280px) chat with a voice message and a text reply, no speaking indicator.
+  shot('talk-chat-voice-reply-desktop', 'Talk on desktop: a voice message and a text reply, with no speaking indicator', 'bots', {
+    ...base, size: [1280, 800], maxChanged: COMPOSER_NOISE, ready: chatReady,
+    then: `!document.querySelector('.talk-stop-speaking') && !/Speaking/.test(document.querySelector('.talk-picker-sub')?.textContent ?? '')`,
+  }),
 ]

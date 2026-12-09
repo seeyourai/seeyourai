@@ -210,11 +210,14 @@ export function VoicePanel({ sdk, state, live }: { sdk: PageSDK<SdkBot>; state: 
   const [open, setOpen] = useState(false)
   const id = useId()
   const name = v.effEngine === 'piper' ? prettyVoice(v.voice || v.host.defaultVoice || 'local') : 'Browser'
+  const speakOn = v.speakReplies && !v.muted
   return (
     <div className="talk-voice-panel">
       <div className="talk-voice-line">
-        <button type="button" className={`chip ${v.muted ? 'on' : ''}`} onClick={() => void sdk.voice.set({ muted: !v.muted })} aria-pressed={v.muted}>
-          {v.muted ? '🔇 Muted' : '🔊 Speak replies'}
+        <button type="button" className={`chip ${speakOn ? 'on' : ''}`}
+          onClick={() => void sdk.voice.set({ speakReplies: !speakOn, ...(!speakOn && v.muted ? { muted: false } : {}) })}
+          aria-pressed={speakOn}>
+          {speakOn ? '🔊 Speak replies' : '🔇 Speak replies'}
         </button>
         <button type="button" className="chip talk-voice-open" aria-expanded={open} aria-controls={id} onClick={() => setOpen(o => !o)}>
           <span>Voice</span><span className="faint talk-voice-name">{name}</span><span className="talk-voice-caret" aria-hidden="true" />
