@@ -64,7 +64,7 @@ export function registerPictures(bots: Iterable<{ bot: string; picture?: string 
 }
 
 // Display names (botLabel and the rest) are bot-names.ts, re-exported here: it imports nothing, so tests read it.
-export { botDisplayName, botId, botLabel, namesVersion, registerNames, subscribeNames } from './bot-names.ts'
+export { botDisplayName, botId, botLabel, botUsername, namesVersion, registerNames, registeredBotNames, subscribeNames } from './bot-names.ts'
 
 // Qualified mail identity <bot>@<host>; the host is resolved at render time. Bare bot if unknown.
 export const qualify = (bot: string, host: string | null | undefined): string =>

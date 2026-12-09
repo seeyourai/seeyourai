@@ -5,7 +5,7 @@
 
 import { useState, useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
-import { botDisplayName, namesVersion, subscribeNames } from '../bot-identity.ts'
+import { botDisplayName, botUsername, namesVersion, subscribeNames } from '../bot-identity.ts'
 import { checkDisplayName, DISPLAY_NAME_MAX } from '../../lib/bot/display-name.ts'
 import { ErrorBox } from './basics.tsx'
 import { Section } from './Section.tsx'
@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label'
 export function BotNameField({ bot }: { bot: string }) {
   useSyncExternalStore(subscribeNames, namesVersion, namesVersion)
   const saved = botDisplayName(bot)
+  const handle = botUsername(bot, bot)
   // What is typed; null = untouched, so the saved name shows (and follows a rename made elsewhere).
   const [draft, setDraft] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -51,7 +52,7 @@ export function BotNameField({ bot }: { bot: string }) {
             {saved && <Button type="button" variant="ghost" disabled={busy} onClick={() => void save('')}>Use {bot}</Button>}
           </div>
           <p className="m-0 text-xs text-muted-foreground">
-            Its ID stays <code className="mono-sm" data-testid="bot-display-name-id">{bot}</code>: its folder, its mail address and its logs keep that name. Nothing restarts.
+            {handle.toLowerCase() !== bot.toLowerCase() && <>Handle <code className="mono-sm" data-testid="bot-display-name-handle">@{handle}</code> · </>}Its ID stays <code className="mono-sm" data-testid="bot-display-name-id">{bot}</code>: its folder, its mail address and its logs keep that name. Nothing restarts.
           </p>
           {!checked.ok && <p className="m-0 text-xs text-destructive">{checked.error}</p>}
         </form>

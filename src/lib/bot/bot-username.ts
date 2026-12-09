@@ -15,16 +15,11 @@ import { BOT_ID_KEY } from './bot-id.ts'
 import { readForwards } from './bot-forwards.ts'
 import { retiredIdError } from './retired-bots.ts'
 import { BOT_NAME_RE } from './bot-name.ts'
+import { resolveBotFromList, type BotNames } from './bot-resolve.ts'
 
+export type { BotNames }
 export const USERNAME_KEY = 'BOT_USERNAME'
 export const PAST_USERNAMES_FILE = 'past-usernames.json'
-
-export interface BotNames {
-  /** The current name: the declaration's file name. */
-  name: string
-  id?: string
-  username: string
-}
 
 export interface PastUsername {
   /** Bot's permanent ID (BOT_ID) or its declaration name if it has no BOT_ID. */
@@ -52,9 +47,7 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
 /** The bot a reference means, or null: its ID, current name, or current username. */
 export function resolveBot(home: string, ref: string, bots: BotNames[] = readBotNames(home)): BotNames | null {
-  const r = String(ref ?? '').trim()
-  if (!r) return null
-  return bots.find(b => b.id === r) ?? bots.find(b => b.name === r) ?? bots.find(b => same(b.name, r)) ?? bots.find(b => same(b.username, r)) ?? null
+  return resolveBotFromList(ref, bots)
 }
 
 /** The current name mail for `ref` goes to: itself when no bot is meant (a peer, the dashboard). */

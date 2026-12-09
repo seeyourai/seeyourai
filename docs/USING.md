@@ -477,7 +477,8 @@ read the agent list, and other computers see it in theirs.
 
 An agent has three names, as in a chat app. Its **ID** (`BOT_ID`, like `bot_` and 32 hex digits) is made when the
 agent is, never changes and is unique everywhere; `seeyourai update` gives older agents one. Its **username** is
-what people @ and mail; it starts as the agent's name and you can change it under **Username** in Settings, or:
+what people mention and mail (shown as `@username` beside its display name in agent lists, the header, and Settings);
+it starts as the agent's name and you can change it under **Username** in Settings, or:
 
 ```sh
 seeyourai agent rename-id helperbot gardener --dry-run   # list what would change
@@ -486,8 +487,10 @@ seeyourai agent rename-id helperbot gardener
 
 Only the username changes: nothing is moved and nothing restarts. The old username is dropped right away (mail to it
 bounces with a hint, and another agent can take the name); a name that any agent currently has, or had and was removed,
-cannot be taken (`--reuse-retired-id` takes a removed agent's). Each computer also has a permanent ID, made on first run and
-shown as `computerId` in `/api/peers`.
+cannot be taken (`--reuse-retired-id` takes a removed agent's). In web chat, typing `@` in the composer opens an
+autocomplete of agents by username and display name. A sent `@username` links to that agent, while unknown or dropped
+usernames stay plain text (mentioning an agent does not send it mail). Each computer also has a permanent ID, made on
+first run and shown as `computerId` in `/api/peers`.
 
 ![The Username setting after Preview](media/bot-username-preview-desktop.webp)
 

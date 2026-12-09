@@ -55,11 +55,11 @@ const WORKING_SCREEN = [
 ]
 
 const TELEGRAM = 'plugin:telegram@claude-plugins-official'
-interface BotSpec { name: string; pane: number; emoji: string; picture?: string; cmd: string; procs: ('telegram' | 'mail' | 'web')[]; token?: string }
+interface BotSpec { name: string; pane: number; emoji: string; picture?: string; displayName?: string; cmd: string; procs: ('telegram' | 'mail' | 'web')[]; token?: string }
 // One of each way a bot is drawn (lib/bot/picture.ts); codebot, on demo-mac, has chosen nothing and wears its letters.
 const BOTS: BotSpec[] = [
   { name: 'helperbot', pane: 1000, emoji: '🧭', picture: 'avatar', cmd: `claude --permission-mode auto --channels ${TELEGRAM} --dangerously-load-development-channels server:mail server:web`, procs: ['telegram', 'mail', 'web'], token: '123456789:AAHexampleExampleExampleExample00' },
-  { name: 'researchbot', pane: 2000, emoji: '🔎', picture: 'emoji:🔎:sky', cmd: 'claude --dangerously-load-development-channels server:mail server:web', procs: ['mail', 'web'] },
+  { name: 'researchbot', pane: 2000, emoji: '🔎', picture: 'emoji:🔎:sky', displayName: 'Research', cmd: 'claude --dangerously-load-development-channels server:mail server:web', procs: ['mail', 'web'] },
   // Telegram declared, but its plugin is not running: the bot that needs you.
   { name: 'homebot', pane: 3000, emoji: '🏠', picture: 'text:HB:amber', cmd: `claude --channels ${TELEGRAM} --dangerously-load-development-channels server:mail server:web`, procs: ['mail', 'web'], token: '987654321:AAHexampleExampleExampleExample11' },
 ]
@@ -81,7 +81,7 @@ function exampleMachine(root: string, host: string, now: number, bots: BotSpec[]
     writeFileSync(join(dir, 'memory', 'MEMORY.md'), `- [Reminders](reminders.md) — reminders go out 30 minutes before\n`)
     writeFileSync(join(dir, 'memory', 'reminders.md'), `---\nname: reminders\n---\nReminders go out 30 minutes before.\n`)
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'seeyourai', args: ['internal', 'channel', 'web'] } } }))
-    writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, `BOT_CMD='${b.cmd}'`, `BOT_EMOJI=${b.emoji}`, ...(b.picture ? [`BOT_PICTURE=${b.picture}`] : []), ...(b.token ? [`TELEGRAM_BOT_TOKEN=${b.token}`] : [])].join('\n') + '\n')
+    writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, `BOT_CMD='${b.cmd}'`, `BOT_EMOJI=${b.emoji}`, ...(b.picture ? [`BOT_PICTURE=${b.picture}`] : []), ...(b.displayName ? [`BOT_DISPLAY_NAME=${b.displayName}`] : []), ...(b.token ? [`TELEGRAM_BOT_TOKEN=${b.token}`] : [])].join('\n') + '\n')
   }
   if (!bots.length) {
     // No bot, no other computer: the welcome's machine.

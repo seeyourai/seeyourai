@@ -20,7 +20,7 @@ import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
 import { useBotNames } from '../useBotLabel.ts'
-import { botLabel } from '../bot-identity.ts'
+import { botLabel, botUsername } from '../bot-identity.ts'
 
 export { sidebarOpenFrom }
 import { Link } from './bot-parts.tsx'
@@ -50,6 +50,7 @@ const ROW = 'h-auto min-h-14 gap-3 py-2 group-has-data-[sidebar=menu-action]/men
 function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void; groups?: BotGroupsApi }) {
   const id = b.remote?.bot ?? b.bot
   const name = botLabel(b.bot, id)
+  const handle = b.username || botUsername(b.bot, id)
   const line = rowLine(b, f)
   const word = rowWord(f)
   const unread = unreadCount(b.lastChat, seenTs)
@@ -67,6 +68,7 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 group-data-[collapsible=icon]:hidden">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className={`truncate text-[14px] font-semibold text-fg ${tag ? 'max-w-[60%] shrink-0' : ''}`} title={name !== id ? id : undefined} data-testid="sidebar-name">{name}</span>
+          {handle.toLowerCase() !== name.toLowerCase() && <span className="min-w-0 truncate text-[12px] font-normal text-faint" data-testid="sidebar-handle">@{handle}</span>}
           {tag && <span className="min-w-0 truncate text-[12px] font-normal text-faint" data-testid="sidebar-host">· {tag}</span>}
           {/* Working is said by the picture's mark too; beside a needs-you it would squeeze the name, so it gives way. */}
           {f.working && !f.needsYou && !tag && <span className="flex-none text-[12px] text-ok">Working</span>}
