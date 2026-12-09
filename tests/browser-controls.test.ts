@@ -14,6 +14,7 @@ import {
   OWNER_USING_BROWSER,
   TAKE_OVER_FIRST,
   TAKEN_BY_OTHER_WINDOW,
+  POINT_OUTSIDE,
   WAITING_FOR_FRAME,
   type ViewportFrame,
 } from '../src/lib/browser/controls.ts'
@@ -367,6 +368,8 @@ function harness(admitted: () => boolean | Promise<boolean> = () => true, hubOpt
   let clock = 5_000
   const timers: { fn: () => void; ms: number }[] = []
   const calls: Array<Record<string, unknown>> = []
+  const starts: Array<{ viewer?: { width: number; height: number; scale?: number } }> = []
+  const resizes: Array<[number, number, number?]> = []
   let onFrameInfo: ((info: ViewportFrame) => void) | null = null
   const manager = createAgentBrowserManager({
     seeyouraiHome: home,
@@ -380,7 +383,7 @@ function harness(admitted: () => boolean | Promise<boolean> = () => true, hubOpt
   })
   const session: ScreencastSession = {
     meta: () => ({ url: 'https://example.com/orders', title: 'Orders' }),
-    resize: async () => {},
+    resize: async (w, h, scale) => { resizes.push([w, h, scale]) },
     navigate: async url => {
       const checked = checkNavigateUrl(url)
       calls.push({ op: 'navigate', ok: checked.ok })
@@ -408,6 +411,7 @@ function harness(admitted: () => boolean | Promise<boolean> = () => true, hubOpt
       if (i >= 0) timers.splice(i, 1)
     },
     startScreencast: async opts => {
+      starts.push({ viewer: opts.viewer })
       onFrameInfo = info => opts.onFrameInfo?.(info)
       opts.onMeta({ url: 'https://example.com/orders', title: 'Orders' })
       return session
@@ -429,6 +433,8 @@ function harness(admitted: () => boolean | Promise<boolean> = () => true, hubOpt
     manager,
     hub,
     calls,
+    starts,
+    resizes,
     timers,
     viewer,
     showFrame: (info: ViewportFrame) => onFrameInfo?.(info),
@@ -438,6 +444,57 @@ function harness(admitted: () => boolean | Promise<boolean> = () => true, hubOpt
 
 const pointer = (x: number, y: number, phase = 'down') => JSON.stringify({
   t: 'pointer', phase, x, y, displayWidth: 390, displayHeight: 844,
+})
+
+describe('viewer size', () => {
+  const size = (width: number, height: number, scale?: number) => JSON.stringify({ t: 'size', width, height, scale })
+
+  test('a screencast started after the size arrived uses it', async () => {
+    const h = harness()
+    const { v } = h.viewer()
+    await h.hub.open(v)
+    await h.hub.message(v, size(800, 1100))
+    await h.manager.ensure('helperbot')
+    h.hub.onBrowserStart('helperbot', 'ws://x')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.starts.at(-1)).toEqual({ viewer: { width: 800, height: 1100, scale: 1 } })
+  })
+
+  test('a size that arrives while the screencast is still starting is applied once it is up', async () => {
+    const h = harness()
+    await h.manager.ensure('helperbot')
+    const { v } = h.viewer()
+    const opening = h.hub.open(v)
+    await h.hub.message(v, size(390, 700))
+    await opening
+    expect(h.resizes.at(-1)).toEqual([390, 700, 1])
+  })
+
+  test('a later resize reaches the running screencast, and nonsense is ignored', async () => {
+    const h = harness()
+    await h.manager.ensure('helperbot')
+    const { v } = h.viewer()
+    await h.hub.open(v)
+    await h.hub.message(v, size(1000, 600))
+    expect(h.resizes.at(-1)).toEqual([1000, 600, 1])
+    await h.hub.message(v, size(-5, 600))
+    await h.hub.message(v, JSON.stringify({ t: 'size', width: 'wide', height: 600 }))
+    expect(h.resizes).toEqual([[1000, 600, 1]])
+    await h.hub.message(v, size(1170, 1800, 3))
+    expect(h.resizes.at(-1)).toEqual([1170, 1800, 3])
+    await h.hub.message(v, size(800, 600, 50))
+    expect(h.resizes.at(-1)).toEqual([800, 600, 3])
+  })
+
+  test('a non-owner cannot resize the screencast', async () => {
+    const h = harness(() => false)
+    await h.manager.ensure('helperbot')
+    const { v } = h.viewer()
+    await h.hub.open(v)
+    await h.hub.message(v, size(1000, 600))
+    expect(h.resizes).toEqual([])
+  })
 })
 
 describe('owner take-over', () => {
@@ -465,6 +522,12 @@ describe('owner take-over', () => {
 
     await h.hub.message(v, JSON.stringify({ t: 'wheel', x: 10, y: 20, displayWidth: 390, displayHeight: 422, deltaX: 0, deltaY: 21 }))
     expect(h.calls.at(-1)).toEqual({ op: 'mouse', type: 'mouseWheel', x: 10, y: 40, deltaX: 0, deltaY: 42 })
+
+    // A wheel over the bars (outside the drawn picture) is refused like a click there.
+    const before = h.calls.length
+    await h.hub.message(v, JSON.stringify({ t: 'wheel', x: -5, y: 20, displayWidth: 390, displayHeight: 422, deltaX: 0, deltaY: 21 }))
+    expect(lastMsg(sent).error).toBe(POINT_OUTSIDE)
+    expect(h.calls.length).toBe(before)
 
     await h.hub.message(v, JSON.stringify({ t: 'text', text: 'Alex' }))
     expect(h.calls.at(-1)).toEqual({ op: 'text', text: 'Alex' })

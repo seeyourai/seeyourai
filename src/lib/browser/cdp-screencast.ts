@@ -67,6 +67,8 @@ export interface ScreencastOpts {
   quality?: number
   maxWidth?: number
   maxHeight?: number
+  /** The viewer's pane. When set, the page's real viewport is resized to match it (see `fitViewer`). */
+  viewer?: ViewerSize
   now?: () => number
   schedule?: (fn: () => void, ms: number) => unknown
   cancelSchedule?: (t: unknown) => void
@@ -97,9 +99,49 @@ export interface KeyInput {
   text?: string
 }
 
+/** A viewer's pane: `width` × `height` in device pixels, `scale` the device pixel ratio they were measured at. */
+export interface ViewerSize { width: number; height: number; scale?: number }
+
+export interface ViewerFit {
+  /** The page viewport in CSS pixels. */
+  cssWidth: number
+  cssHeight: number
+  deviceScaleFactor: number
+  /** The screencast bound, device pixels. Same aspect as the viewport, so the picture has no bars. */
+  maxWidth: number
+  maxHeight: number
+}
+
+/** Largest picture asked of Chrome (device pixels) and smallest page viewport (CSS pixels). */
+const MAX_DEVICE_W = 1440
+const MAX_DEVICE_H = 1080
+const MIN_CSS_W = 200
+const MIN_CSS_H = 150
+
+/** Turn a viewer's pane into a bounded viewport that keeps the pane's aspect ratio. Null for nonsense. */
+export function fitViewer(v: ViewerSize): ViewerFit | null {
+  const w = Number(v.width)
+  const h = Number(v.height)
+  if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return null
+  const rawScale = Number(v.scale ?? 1)
+  const scale = Number.isFinite(rawScale) && rawScale >= 1 ? Math.min(rawScale, 3) : 1
+  // Shrink the whole pane (never one side alone) so it fits the picture bound.
+  const shrink = Math.min(1, MAX_DEVICE_W / w, MAX_DEVICE_H / h)
+  const cssWidth = Math.max(MIN_CSS_W, Math.round((w * shrink) / scale))
+  const cssHeight = Math.max(MIN_CSS_H, Math.round((h * shrink) / scale))
+  const deviceScaleFactor = Math.min(scale, 2)
+  return {
+    cssWidth,
+    cssHeight,
+    deviceScaleFactor,
+    maxWidth: Math.round(cssWidth * deviceScaleFactor),
+    maxHeight: Math.round(cssHeight * deviceScaleFactor),
+  }
+}
+
 export interface ScreencastSession {
   meta: () => ScreencastMeta
-  resize: (width: number, height: number) => Promise<void>
+  resize: (width: number, height: number, scale?: number) => Promise<void>
   navigate: (url: string) => Promise<ControlResult & { url?: string }>
   back: () => Promise<ControlResult>
   forward: () => Promise<ControlResult>
@@ -153,6 +195,12 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   const quality = opts.quality ?? 65
   let maxWidth = clampDim(opts.maxWidth ?? 960, 240, 1440, 960)
   let maxHeight = clampDim(opts.maxHeight ?? 720, 180, 1080, 720)
+
+  /** The viewport this viewer asked for, applied to the page while it watches. Null leaves the page alone. */
+  let fit: ViewerFit | null = opts.viewer ? fitViewer(opts.viewer) : null
+  if (fit) { maxWidth = fit.maxWidth; maxHeight = fit.maxHeight }
+  /** The session that currently carries our viewport override, so it is the one we clear. */
+  let emulatedSessionId: string | null = null
 
   const transport = await connect(opts.wsEndpoint)
   let closed = false
@@ -228,6 +276,25 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
     return pool[pool.length - 1] ?? null
   }
 
+  const applyViewport = async (sid: string) => {
+    if (!fit) return
+    await call('Emulation.setDeviceMetricsOverride', {
+      width: fit.cssWidth,
+      height: fit.cssHeight,
+      deviceScaleFactor: fit.deviceScaleFactor,
+      mobile: false,
+    }, sid).catch(() => {})
+    deviceScaleFactor = fit.deviceScaleFactor
+    emulatedSessionId = sid
+  }
+
+  /** Give the page back its own size, so the agent's screenshots and layout are as they were. */
+  const clearViewport = async (sid: string | null) => {
+    if (!sid || emulatedSessionId !== sid) return
+    emulatedSessionId = null
+    await call('Emulation.clearDeviceMetricsOverride', {}, sid).catch(() => {})
+  }
+
   const emitMeta = (url: string, title: string) => {
     const safeTitle = title === NOT_A_WEB_PAGE ? '' : title
     const next = presentMeta(url, safeTitle)
@@ -241,6 +308,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
     if (activeTargetId === target.targetId && activeSessionId) return
     if (activeSessionId) {
       await call('Page.stopScreencast', {}, activeSessionId).catch(() => {})
+      await clearViewport(activeSessionId)
       await call('Target.detachFromTarget', { sessionId: activeSessionId }).catch(() => {})
       activeSessionId = null
       activeTargetId = null
@@ -258,6 +326,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
     ).catch(() => null)
     const dpr = Number(evaluated?.result?.value)
     if (Number.isFinite(dpr) && dpr > 0) deviceScaleFactor = dpr
+    await applyViewport(activeSessionId)
     await call(
       'Page.startScreencast',
       { format: 'jpeg', quality, maxWidth, maxHeight, everyNthFrame: 1 },
@@ -447,17 +516,20 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
       await call('Input.insertText', { text }, sid)
       return { ok: true }
     }),
-    async resize(width: number, height: number) {
-      const nextW = clampDim(width, 240, 1440, maxWidth)
-      const nextH = clampDim(height, 180, 1080, maxHeight)
-      if (nextW === maxWidth && nextH === maxHeight) return
-      maxWidth = nextW
-      maxHeight = nextH
-      if (!closed && activeSessionId) {
+    async resize(width: number, height: number, scale = 1) {
+      const next = fitViewer({ width, height, scale })
+      if (!next) return
+      if (fit && fit.cssWidth === next.cssWidth && fit.cssHeight === next.cssHeight && fit.deviceScaleFactor === next.deviceScaleFactor) return
+      fit = next
+      maxWidth = clampDim(next.maxWidth, 240, 1440, maxWidth)
+      maxHeight = clampDim(next.maxHeight, 180, 1080, maxHeight)
+      const sid = activeSessionId
+      if (!closed && sid) {
+        await applyViewport(sid)
         await call(
           'Page.startScreencast',
           { format: 'jpeg', quality, maxWidth, maxHeight, everyNthFrame: 1 },
-          activeSessionId,
+          sid,
         ).catch(() => {})
       }
     },
@@ -484,8 +556,11 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
         finish()
       }
       let timer: unknown = schedule(once, DETACH_WAIT_MS)
+      // Put the page's size back before letting go (the agent keeps using this browser).
+      // The commands go out in this order on one socket, and Chrome answers them in order.
       void Promise.allSettled([
         call('Page.stopScreencast', {}, sid),
+        clearViewport(sid),
         call('Target.detachFromTarget', { sessionId: sid }),
       ]).then(once)
     },
