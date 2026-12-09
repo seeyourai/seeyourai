@@ -784,6 +784,7 @@ describe('Runs on: Antigravity and Grok Build', () => {
 
   test('createBot applies the Codex model and reasoning effort', async () => {
     const request = req({ harness: 'codex', model: 'demo-mini', effort: 'low' })
+    expect((await planBot(request, deps())).will).toContain('Set up its Mail, Chat and Talk channels in its .codex/config.toml')
     expect((await planBot({ ...request, model: '--bad model' }, deps())).errors.model).toBeDefined()
     expect((await planBot({ ...request, effort: 'invalid' }, deps())).errors.effort).toBeDefined()
     const made = await createBot(request, deps())

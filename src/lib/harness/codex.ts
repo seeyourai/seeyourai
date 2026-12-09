@@ -76,9 +76,11 @@ export const CODEX_HANDS_OVER = ['Stop']
 // Its own screens that wait for a person. A line typed then answers the screen,
 // so nothing is typed while one shows. seeyourai never answers them: the owner does.
 
-export type CodexScreen = 'trust' | 'login'
+export type CodexScreen = 'trust' | 'login' | 'command-center' | 'resume-directory'
 const CODEX_SCREENS: Array<[CodexScreen, RegExp]> = [
-  ['trust', /Do you trust the contents of this directory\?|Trust this directory/i],
+  ['command-center', /^\s*Agent command center\b/im],
+  ['resume-directory', /^\s*Working directory\s*·\s*resume\b/im],
+  ['trust', /Do you trust the contents of this directory\?|Trust this directory|Trust this folder\?/i],
   ['login', /Sign in with ChatGPT|Sign in to Codex|Paste your API key|OpenAI API key/i],
 ]
 
@@ -91,6 +93,8 @@ export function codexScreenOf(screen: string | null | undefined): CodexScreen | 
 export const CODEX_SCREEN_SAYS: Record<CodexScreen, string> = {
   trust: "Codex is asking whether to trust this bot's folder.",
   login: 'Codex is asking to sign in.',
+  'command-center': 'Codex is showing the Agent command center.',
+  'resume-directory': 'Codex is asking which working directory to use for a resumed session.',
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -13,12 +13,32 @@ export const CODEX_USAGE = {
   },
 }
 
+export const CODEX_STARTUP_SCREENS = {
+  trust: `Folder access
+~/projects/demo
+Trust this folder? Codex can read, edit, and run files here
+› 1. Trust and continue   2. Back to Agent Command Center   enter continue · esc back · ⌃c quit`,
+  'command-center': `Agent command center  Group: Project  g
+All 3   Needs you 0   Working 0   Ready 0   Inactive 3
+Tasks   Status   Updated
+~/projects/other-demo  2
+› ● Review the demo notes   Inactive   11m ago
+  ● Sign in with ChatGPT help text   Inactive   2h ago
+? help · ↑/↓ move · enter open · n new`,
+  'resume-directory': `Working directory · resume
+Session = latest cwd recorded in the resumed session / Current = ~/projects/demo
+› 1. Use session directory (~/projects/other-demo)  2. Use current directory (~/projects/demo)
+3. Always use session directory  4. Always use current directory  enter continue · esc use session`,
+} as const
+
 export function writeFakeCodex(binDir: string): string {
   mkdirSync(binDir, { recursive: true })
   const bin = join(binDir, 'codex')
   writeFileSync(bin, `#!${process.execPath}
+import { writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-const command = process.argv.slice(2).join(' ')
+const args = process.argv.slice(2)
+const command = args.join(' ')
 if (command === 'debug models') {
   console.log(${JSON.stringify(CODEX_CATALOG)})
 } else if (command === 'app-server') {
@@ -40,6 +60,8 @@ if (command === 'debug models') {
       process.exit(1)
     }
   }
+} else if (process.env.DEMO_CODEX_LAUNCH_LOG) {
+  writeFileSync(process.env.DEMO_CODEX_LAUNCH_LOG, JSON.stringify({ args, cwd: process.cwd() }))
 } else {
   process.exit(1)
 }

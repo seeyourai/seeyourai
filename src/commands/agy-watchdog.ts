@@ -118,6 +118,8 @@ export interface WakeDeps {
   /** The tool's name for the log, and how it tells its own screens; default Antigravity's. */
   tool?: { name: string; screenOf: (screen: string | null | undefined) => string | null; says: (screen: string) => string }
   launchedAt: number
+  /** The launch command supplies its first prompt. Check for blocked startup without typing one. */
+  startsWithPrompt?: boolean
   startAfterMs?: number
   pollMs?: number
   log?: Logger
@@ -160,7 +162,7 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
       try {
         const state: AgyState | undefined = parseAgyState(await d.readState())
         const now = d.now()
-        if (decideStart({ state, starts, lastStartAt, now, launchedAt: d.launchedAt, startAfterMs: d.startAfterMs })) {
+        if (!d.startsWithPrompt && decideStart({ state, starts, lastStartAt, now, launchedAt: d.launchedAt, startAfterMs: d.startAfterMs })) {
           if (await onItsOwnScreen()) continue
           await d.wake(START_LINE)
           lastStartAt = now
@@ -170,8 +172,10 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
           continue
         }
         const pending = await d.pending()
-        if (decideWake({ state, pending, lastWakeAt, now, launchedAt: d.launchedAt })) {
-          if (await onItsOwnScreen()) continue
+        const shouldWake = decideWake({ state, pending, lastWakeAt, now, launchedAt: d.launchedAt })
+        const watchingStartup = d.startsWithPrompt && (!state || state.at < d.launchedAt || shown !== null)
+        if ((watchingStartup || shouldWake) && await onItsOwnScreen()) continue
+        if (shouldWake) {
           await d.wake(WAKE_LINE)
           lastWakeAt = now
           woke++
