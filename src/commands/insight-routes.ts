@@ -34,6 +34,7 @@ import { ANTIGRAVITY, GROK, harnessOf } from '../lib/harness/harness.ts'
 import { AGY_STATE, parseAgyState } from '../lib/harness/antigravity.ts'
 import { GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
 import { createAgyModelCache, runAgyModels } from '../lib/harness/agy-models.ts'
+import { agyLimits } from '../lib/harness/agy-limits.ts'
 import { createGrokModelCache, runGrokModels, withGrokModel } from '../lib/harness/grok-models.ts'
 import { isModelId, withModelFlag, type ModelList } from '../lib/harness/model-choices.ts'
 import { MODEL_CHOICES } from '../ui/botcmd.ts'
@@ -273,11 +274,12 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         projectsRoot: await readFile(botEnvPath(botsDirOf(home), r.name), 'utf8')
           .then(t => declaredProjectsRoot(parseEnvFile(t), home, r.name)).catch(() => undefined),
       })))
-      const [capacity, plan] = await Promise.all([
+      const [capacity, plan, agyPlan] = await Promise.all([
         gatherCapacity({ bots: list, window }),
         planLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
+        agyLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
       ])
-      return Response.json({ ...capacity, plan }, nostore)
+      return Response.json({ ...capacity, plan, agyPlan }, nostore)
     } catch (err) {
       return failed(err)
     }
@@ -289,7 +291,12 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     if (req.method !== 'POST') return Response.json({ error: 'POST to refresh the plan meter' }, { status: 405, ...nostore })
     const refused = requireFull(ctx.access)
     if (refused) return refused
-    return Response.json(await planLimits({ fresh: true, home: homeOf(o) }), nostore)
+    const home = homeOf(o)
+    const [plan, agyPlan] = await Promise.all([
+      planLimits({ fresh: true, home }),
+      agyLimits({ fresh: true, home }),
+    ])
+    return Response.json({ ...plan, agyPlan }, nostore)
   }
   // Fleet status per bot. Bots on other hosts are appended as `<bot>@<host>`
   // unless ?local=1, which peers send so hosts never list each other's lists back.

@@ -95,6 +95,14 @@ export function writeExampleFleet(p: StagePaths, now = NOW): string[] {
     tightest: null, extraUsage: null, plan: 'max',
     fetchedAt: new Date(now - 4 * MIN).toISOString(), ageSeconds: 0, source: 'live', stale: false,
   }))
+  writeFileSync(join(p.home, 'cache', 'agy-limits.json'), JSON.stringify({
+    limits: [
+      { group: 'Gemini Models', window: 'Weekly Limit Remaining', windowLabel: '7-day', pct: 40, remainingPct: 60, resetsAt: new Date(now + 4 * 24 * H).toISOString() },
+      { group: 'Gemini Models', window: 'Five Hour Limit Remaining', windowLabel: '5-hour', pct: 5, remainingPct: 95, resetsAt: new Date(now + 3 * H).toISOString() },
+      { group: 'Claude and GPT models', window: 'Weekly Limit Remaining', windowLabel: '7-day', pct: 0, remainingPct: 100, resetsAt: null },
+    ],
+    fetchedAt: new Date(now - 4 * MIN).toISOString(), ageSeconds: 0, source: 'live', stale: false,
+  }))
   return ['helperbot', 'notesbot']
 }
 

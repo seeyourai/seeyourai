@@ -7,7 +7,7 @@
 // as a warning.
 
 import { useState, type CSSProperties, type ReactNode } from 'react'
-import { api, ApiError, compact, shortModel, type Capacity, type CapacityAgentNode, type CapacitySession, type CapacityTokens, type CapacityWindow, type PlanMeter } from '../api.ts'
+import { api, ApiError, compact, shortModel, type AgyPlanMeter, type Capacity, type CapacityAgentNode, type CapacitySession, type CapacityTokens, type CapacityWindow, type PlanMeter } from '../api.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { Panel, Stat } from '../components/basics.tsx'
 import { modelColor } from '../components/CostTimeline.tsx'
@@ -43,22 +43,46 @@ function ModelDot({ model }: { model: string | null }) {
   return <span className="dot bg-(--c)" style={{ '--c': model ? modelColor(model) : '#555' } as CSSProperties} />
 }
 
+function MeterRows({ rows }: { rows: Array<{ key: string; label: string; pct: number }> }) {
+  return (
+    <div className="list">
+      {rows.map(r => (
+        <div key={r.key} className="py-[5px]">
+          <div className="row between mb-1">
+            <span className="small">{r.label}</span>
+            <span className={`mono-sm ${r.pct >= 90 ? 'text-err' : r.pct >= 70 ? 'text-warn' : ''}`}>{Math.round(r.pct)}%</span>
+          </div>
+          <div className="bar"><i className="w-(--w)" style={{ '--w': `${Math.max(1.5, Math.min(100, r.pct))}%` } as CSSProperties} /></div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const ageText = (ageSeconds: number) => (ageSeconds < 90 ? 'just now' : `${span(ageSeconds * 1000)} ago`)
+
 // The meter as cached (bot sessions keep it warm). Refresh reads it live once, on the daemon,
 // and updates that cache; nothing here reads it live on its own.
-function PlanCard({ plan: polled }: { plan: PlanMeter }) {
-  const [refreshed, setRefreshed] = useState<PlanMeter | null>(null)
+function PlanCard({ plan: polled, agyPlan: agyPolled }: { plan: PlanMeter; agyPlan?: AgyPlanMeter }) {
+  const [refreshed, setRefreshed] = useState<(PlanMeter & { agyPlan?: AgyPlanMeter }) | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
-  const newest = (a: PlanMeter, b: PlanMeter | null) =>
+  const newestPlan = (a: PlanMeter, b: PlanMeter | null) =>
     !b || !b.ok ? a : !a.ok || Date.parse(b.fetchedAt) > Date.parse(a.fetchedAt) ? b : a
-  const plan = newest(polled, refreshed)
+  const newestAgy = (a: AgyPlanMeter | undefined, b: AgyPlanMeter | undefined): AgyPlanMeter | undefined =>
+    !b ? a : !b.ok ? (a?.ok ? a : b) : !a || !a.ok || Date.parse(b.fetchedAt) > Date.parse(a.fetchedAt) ? b : a
+  const plan = newestPlan(polled, refreshed)
+  const agyPlan = newestAgy(agyPolled, refreshed?.agyPlan)
   const refresh = async () => {
     setBusy(true)
     setNote(null)
     try {
       const r = await api.refreshPlan()
       setRefreshed(r)
-      if (!r.ok || r.stale) setNote(`Could not read it live: ${r.error ?? 'no answer'}`)
+      const agy = r.agyPlan
+      const agyErr = agy && (agy.installed || agy.ok) && (!agy.ok || agy.stale) ? `Antigravity: ${agy.error ?? 'no answer'}` : null
+      const claudeErr = !r.ok || r.stale ? `Claude: ${r.error ?? 'no answer'}` : null
+      if (claudeErr || agyErr) setNote(`Could not read live (${[claudeErr, agyErr].filter(Boolean).join('; ')})`)
     } catch (e) {
       setNote(e instanceof ApiError && e.status === 403 ? 'Refresh needs full access on this device.' : `Could not read it live: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
@@ -67,46 +91,88 @@ function PlanCard({ plan: polled }: { plan: PlanMeter }) {
   }
   const button = <Button variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>{busy ? 'Reading…' : 'Refresh'}</Button>
   const foot = note && <div className="tiny faint mt-2">{note}</div>
-  if (!plan.ok) {
+  const showAgy = Boolean(agyPlan && (agyPlan.ok || agyPlan.installed))
+
+  const claudeRows = plan.ok
+    ? [
+        { key: '5h', label: '5-hour', pct: plan.fiveHour.pct },
+        { key: '7d', label: '7-day', pct: plan.sevenDay.pct },
+        ...plan.limits.filter(l => l.model).map(l => ({ key: `7d-${l.model}`, label: `7d ${l.model}`, pct: l.pct })),
+      ]
+    : []
+
+  if (!showAgy) {
+    if (!plan.ok) {
+      return (
+        <Card>
+          <CardContent>
+            <div className="row between mb-2.5">
+              {label('Plan meter')}
+              {button}
+            </div>
+            <div className="small muted">Not read yet. It fills in when an agent session starts, after <code>seeyourai limits</code> runs on this machine, or on Refresh.</div>
+            {foot}
+          </CardContent>
+        </Card>
+      )
+    }
     return (
-      <Card>
-        <CardContent>
-          <div className="row between mb-2.5">
-            {label('Plan meter')}
+      <Card><CardContent>
+        <div className="row between mb-2.5 gap-2">
+          {label(`Plan meter${plan.plan ? ` · ${plan.plan}` : ''}`)}
+          <span className="row gap-2">
+            <span className="tiny faint">read {ageText(plan.ageSeconds)}</span>
             {button}
-          </div>
-          <div className="small muted">Not read yet. It fills in when an agent session starts, after <code>seeyourai plan</code> runs on this machine, or on Refresh.</div>
-          {foot}
-        </CardContent>
-      </Card>
+          </span>
+        </div>
+        <MeterRows rows={claudeRows} />
+        {foot}
+      </CardContent></Card>
     )
   }
-  const rows = [
-    { k: '5-hour', pct: plan.fiveHour.pct },
-    { k: '7-day', pct: plan.sevenDay.pct },
-    ...plan.limits.filter(l => l.model).map(l => ({ k: `7d ${l.model}`, pct: l.pct })),
-  ]
-  const age = plan.ageSeconds < 90 ? 'just now' : `${span(plan.ageSeconds * 1000)} ago`
+
   return (
     <Card><CardContent>
       <div className="row between mb-2.5 gap-2">
-        {label(`Plan meter${plan.plan ? ` · ${plan.plan}` : ''}`)}
-        <span className="row gap-2">
-          <span className="tiny faint">read {age}</span>
-          {button}
-        </span>
+        {label('Plan meter')}
+        {button}
       </div>
-      <div className="list">
-        {rows.map(r => (
-          <div key={r.k} className="py-[5px]">
-            <div className="row between mb-1">
-              <span className="small">{r.k}</span>
-              <span className={`mono-sm ${r.pct >= 90 ? 'text-err' : r.pct >= 70 ? 'text-warn' : ''}`}>{Math.round(r.pct)}%</span>
-            </div>
-            <div className="bar"><i className="w-(--w)" style={{ '--w': `${Math.max(1.5, Math.min(100, r.pct))}%` } as CSSProperties} /></div>
+
+      <div>
+        <div className="row between mb-1.5">
+          <span className="tiny muted font-medium">Claude{plan.ok && plan.plan ? ` · ${plan.plan}` : ''}</span>
+          {plan.ok && <span className="tiny faint">read {ageText(plan.ageSeconds)}</span>}
+        </div>
+        {plan.ok ? (
+          <MeterRows rows={claudeRows} />
+        ) : (
+          <div className="small muted">Not read yet. It fills in when an agent session starts, after <code>seeyourai limits</code> runs on this machine, or on Refresh.</div>
+        )}
+      </div>
+
+      {agyPlan && (
+        <div className="border-t border-line pt-2.5 mt-2.5">
+          <div className="row between mb-1.5">
+            <span className="tiny muted font-medium">Antigravity</span>
+            {agyPlan.ok && <span className="tiny faint">read {ageText(agyPlan.ageSeconds)}</span>}
           </div>
-        ))}
-      </div>
+          {agyPlan.ok ? (
+            <MeterRows
+              rows={agyPlan.limits.map(l => ({
+                key: `${l.group}-${l.window}`,
+                label: `${l.group} · ${l.windowLabel}`,
+                pct: l.pct,
+              }))}
+            />
+          ) : (
+            <div className="small muted">
+              {agyPlan.error.includes('cache-only')
+                ? <>Not read yet. Run <code>seeyourai limits</code> on this machine, or press Refresh.</>
+                : agyPlan.error}
+            </div>
+          )}
+        </div>
+      )}
       {foot}
     </CardContent></Card>
   )
@@ -219,7 +285,7 @@ function Body({ c }: { c: Capacity }) {
       </div>
 
       <div className="grid cols2 mt-3">
-        <PlanCard plan={c.plan} />
+        <PlanCard plan={c.plan} agyPlan={c.agyPlan} />
         <TokenSplit t={c.totals.tokens} />
       </div>
 
