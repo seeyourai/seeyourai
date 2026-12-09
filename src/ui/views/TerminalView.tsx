@@ -11,7 +11,7 @@ import { TERMINAL_KEYS } from '../../lib/system/terminal-keys.ts'
 import { CommandInput } from '../components/CommandInput.tsx'
 import { TerminalModes } from '../components/FullTerminal.tsx'
 
-// Spawn a standalone ad-hoc session — a Claude (or any command) in a fresh tmux
+// Spawn a standalone ad-hoc session — a plain shell (or any command, e.g. claude) in a fresh tmux
 // session OUTSIDE the bot lifecycle, so a harness restart doesn't bounce it.
 function SpawnForm({ onSpawned }: { onSpawned: (session: string) => void }) {
   const [open, setOpen] = useState(false)
@@ -42,7 +42,7 @@ function SpawnForm({ onSpawned }: { onSpawned: (session: string) => void }) {
     <div className="mt-3 flex flex-col gap-1.5">
       <input className="field" placeholder="name (optional)" value={name} onChange={e => setName(e.target.value)} disabled={busy} />
       <input className="field" placeholder="working dir (default: home)" value={cwd} onChange={e => setCwd(e.target.value)} disabled={busy} />
-      <input className="field" placeholder="command (default: claude)" value={cmd} onChange={e => setCmd(e.target.value)} disabled={busy} />
+      <input className="field" placeholder="command (default: a plain shell)" value={cmd} onChange={e => setCmd(e.target.value)} disabled={busy} />
       <div className="row gap-1.5">
         <button className="btn" disabled={busy} onClick={() => void spawn()}>{busy ? 'spawning…' : 'Spawn'}</button>
         <button className="btn ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>

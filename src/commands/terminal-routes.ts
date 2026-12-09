@@ -57,8 +57,9 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
       return failed(err)
     }
   }
-  // Spawn a standalone Claude Code session in a fresh tmux session, outside the
-  // watchdog and bot lifecycle so harness restarts do not kill it.
+  // Spawn a standalone session in a fresh tmux session, outside the watchdog and bot
+  // lifecycle so harness restarts do not kill it. With no command it is a plain login
+  // shell: an admin terminal on this computer. Any command (claude, codex…) can be named.
   if (url.pathname === '/api/terminal/spawn') {
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
     const v = await permission()
@@ -68,11 +69,11 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
       const slug = String(body.name ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
       const session = `adhoc-${slug || randomBytes(3).toString('hex')}`
       const cwd = String(body.cwd ?? '').trim() || homedir()
-      const cmd = String(body.cmd ?? '').trim() || 'claude --permission-mode auto'
+      const cmd = String(body.cmd ?? '').trim() || DEFAULT_ADHOC_CMD
       if (await o.hasSession(session)) return Response.json({ error: `session '${session}' already exists` }, { status: 409 })
       const ok = await newSession(session, { cwd, command: ['sh', '-c', cmd] })
       if (!ok) return Response.json({ error: `failed to start session (does cwd '${cwd}' exist? is tmux installed?)` }, { status: 500 })
-      void autoAcceptTrust(session, cwd, cmd)
+      if (/^\s*claude\b/.test(cmd)) void autoAcceptTrust(session, cwd, cmd)
       return Response.json({ ok: true, session, cwd, cmd }, nostore)
     } catch (err) {
       return failed(err, 400)
@@ -132,6 +133,9 @@ export async function terminalTarget(name: string, o: TerminalOpts): Promise<{ s
   const running = await o.hasSession(session)
   return !ref && !running ? null : { session, adhoc, running }
 }
+
+/** A new ad-hoc session with no command: the user's own login shell. */
+export const DEFAULT_ADHOC_CMD = 'exec "${SHELL:-/bin/sh}" -l'
 
 // Answer claude's "trust this folder?" prompt in a freshly spawned session so a remote spawn
 // needs no human: the watchdog's code (startup-prompts.ts), for that dialog only. Never throws.
