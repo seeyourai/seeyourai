@@ -39,6 +39,20 @@ export function workerEndpoint(o: { authDirPath: string; tailnet: Tailnet; port:
   }
 }
 
+/**
+ * A link is only handed out if the running dashboard really answers at that address with that
+ * certificate. `hint` is appended to the refusal (what to do next, where the caller knows).
+ */
+export function probedEndpoint(base: WorkerEndpoint, probe: (url: string, pin: string, timeoutMs: number) => Promise<{ cert: string } | { error: string }>, hint = ''): WorkerEndpoint {
+  return async () => {
+    const at = await base()
+    if ('error' in at) return at
+    const seen = await probe(at.url, at.pin, 5_000)
+    if ('error' in seen) return { error: `the dashboard is not serving workers at ${at.url} (${seen.error})${hint ? `. ${hint}; ` : '; '}no invite was made` }
+    return at
+  }
+}
+
 export async function inviteWorker(o: { authDirPath: string; name: string; endpoint: WorkerEndpoint; now?: number }): Promise<InviteResult> {
   const auth = await loadAuth(o.authDirPath)
   if (signInMode(auth) !== 'on' || auth.damaged) {
@@ -58,3 +72,18 @@ export async function inviteWorker(o: { authDirPath: string; name: string; endpo
 }
 
 export const INVITE_MINUTES = INVITE_TTL_MS / 60_000
+
+/**
+ * Where the worker port binds: SEEYOURAI_WORKER_HOST if set, else this computer's tailnet IPv4,
+ * asked again on every retry. Never loopback (no worker could reach it): with no tailnet yet it
+ * says why it waits, and says so plainly when Tailscale is not installed at all.
+ */
+export function workerBindHost(o: { env: Record<string, string | undefined>; tailnet: Tailnet; installed: () => boolean }): string | (() => Promise<string | { waiting: string } | null>) {
+  const given = o.env.SEEYOURAI_WORKER_HOST?.trim()
+  if (given) return given
+  return async () => {
+    if (!o.installed()) return { waiting: 'Tailscale is not installed on this computer, so workers cannot reach it; install Tailscale and sign in (the worker port then opens by itself)' }
+    const st = await o.tailnet.status().catch(() => null)
+    return st?.self.ips.find(ip => isIP(ip) === 4) ?? null
+  }
+}

@@ -24,7 +24,7 @@ import { NOTE_EVERY_MS } from '../src/lib/jobs/job-card.ts'
 import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, validateRepoRef, validateRepoUrl } from '../src/lib/jobs/repo.ts'
 import { commandAuditPath, commandProof, commandsDir, COMMAND_TIMEOUT_MS, createWorkerCommandService, WORKER_BUSY, type WorkerCommand, type WorkerCommandClaim, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
 import { createWorkerVerifier } from '../src/lib/jobs/worker-auth.ts'
-import { inviteWorker, workerEndpoint, type WorkerEndpoint } from '../src/lib/jobs/worker-invite.ts'
+import { inviteWorker, workerBindHost, workerEndpoint, type WorkerEndpoint } from '../src/lib/jobs/worker-invite.ts'
 import { cancelInvite, consumeInvite, countLegacyWorkers, createInvite, INVITE_TTL_MS, loadWorkers, revokeWorker, verifyWorkerToken, WORKER_TOKEN_PREFIX } from '../src/lib/jobs/worker-tokens.ts'
 import { createNonceCache, ensureWorkerCert, formatJoinLink, newWorkerKeys, parseJoinLink, pinnedTls, probeCert, signWorkerRequest, spkiPin, verifyWorkerSignature, workerUrl } from '../src/lib/jobs/worker-trust.ts'
 import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
@@ -2134,7 +2134,8 @@ describe('worker background service: join, status, stop, start, leave, daemon re
 
 describe('the worker port opens only when something needs it', () => {
   const selfNet = tailnet({ ...PRIMARY, ips: ['127.0.0.1'] }, [{ ...WORKER, ips: ['127.0.0.1'] }])
-  async function primary(o: { signIn: boolean; when?: 'now' | 'needed'; port?: number | null; invite?: boolean }) {
+  async function primary(o: { signIn: boolean; when?: 'now' | 'needed'; port?: number | null; invite?: boolean; host?: DaemonOpts['workerHost']; probe?: DaemonOpts['workerProbe'] }) {
+    const ticks: (() => Promise<void>)[] = []
     const home = await authHome(o.signIn)
     if (o.invite) { const r = await createInvite(authDir(home), 'worker-box'); if (!r.ok) throw new Error(r.error) }
     const cookie = `sya_session=${await createSession(authDir(home), 'owner', { meta: { scope: 'full' } })}`
@@ -2142,10 +2143,12 @@ describe('the worker port opens only when something needs it', () => {
     const s = await startDaemon({
       port: 0, hostname: '::', version: 'test', seeyouraiHome: home, hasSession: async () => false, tailnet: selfNet,
       tlsAutoRenew: false, appApiPort: null, boardWatch: false, workerService: false, voice: fakeVoice,
-      workerPort: o.port === undefined ? 0 : o.port, workerPortWhen: o.when ?? 'needed', workerHost: '127.0.0.1',
+      workerPort: o.port === undefined ? 0 : o.port, workerPortWhen: o.when ?? 'needed', workerHost: o.host ?? '127.0.0.1',
+      workerRetry: tick => { ticks.push(tick); return () => {} }, ...(o.probe ? { workerProbe: o.probe } : {}),
     } as DaemonOpts)
     const invite = () => fetch(`http://127.0.0.1:${s.port}/api/workers/invite`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'worker-box' }) })
-    return { home, s, cookie, invite, done: () => { s.stop(); err.mockRestore() } }
+    const tick = () => Promise.all(ticks.map(t => t())).then(() => {})
+    return { home, s, cookie, invite, tick, done: () => { s.stop(); err.mockRestore() } }
   }
 
   test('a fresh install, or one with sign-in off, listens on nothing extra', async () => {
@@ -2167,6 +2170,116 @@ describe('the worker port opens only when something needs it', () => {
       if ('error' in link) throw new Error(link.error)
       expect(await probeCert(link.url, link.pin, 5_000)).toHaveProperty('cert')
     } finally { p.done() }
+  })
+
+  test('tailnet not up at start: the port waits with a clear message, then binds when the retry finds the address', async () => {
+    let addr: string | null = null
+    const p = await primary({ signIn: true, invite: true, host: async () => addr })
+    try {
+      expect(p.s.workerPort).toBeUndefined()
+      const r = await p.invite()
+      expect(r.status).toBe(409)
+      expect(((await r.json()) as { error: string }).error).toContain('waiting for Tailscale')
+      await p.tick()
+      expect(p.s.workerPort).toBeUndefined()
+      addr = '127.0.0.1'
+      await p.tick()
+      expect(p.s.workerPort).toBeGreaterThan(0)
+    } finally { p.done() }
+  })
+
+  test('the port closes once no worker or open invite remains (after two quiet checks), and reopens on the next invite', async () => {
+    const p = await primary({ signIn: true, invite: true })
+    try {
+      expect(p.s.workerPort).toBeGreaterThan(0)
+      await p.tick()
+      expect(p.s.workerPort).toBeGreaterThan(0)
+      await cancelInvite(authDir(p.home), 'worker-box', Date.now())
+      await p.tick()
+      expect(p.s.workerPort).toBeGreaterThan(0)
+      await p.tick()
+      expect(p.s.workerPort).toBeUndefined()
+      expect((await p.invite()).status).toBe(200)
+      expect(p.s.workerPort).toBeGreaterThan(0)
+    } finally { p.done() }
+  })
+
+  test('the dashboard invite checks its own link like the terminal one: a failing probe makes no invite', async () => {
+    const p = await primary({ signIn: true, probe: async () => ({ error: 'could not reach it' }) })
+    try {
+      const r = await p.invite()
+      expect(r.status).toBe(409)
+      const msg = ((await r.json()) as { error: string }).error
+      expect(msg).toContain('not serving workers at')
+      expect(msg).toContain('could not reach it')
+      expect((await loadWorkers(authDir(p.home))).invites).toEqual([])
+    } finally { p.done() }
+  })
+
+  test('an invite made between two quiet checks keeps the port open', async () => {
+    const p = await primary({ signIn: true, invite: true, probe: async () => ({ error: 'x' }) })
+    try {
+      await cancelInvite(authDir(p.home), 'worker-box', Date.now())
+      await p.tick()
+      expect((await p.invite()).status).toBe(409)
+      await p.tick()
+      expect(p.s.workerPort).toBeGreaterThan(0)
+      await p.tick()
+      expect(p.s.workerPort).toBeUndefined()
+    } finally { p.done() }
+  })
+
+  test('two overlapping starts make one server', async () => {
+    let calls = 0
+    const p = await primary({ signIn: true, host: async () => { calls++; await Bun.sleep(30); return '127.0.0.1' } })
+    try {
+      const a = p.tick(); const b = p.invite()
+      await Promise.all([a, b])
+      expect(calls).toBe(1)
+      expect(p.s.workerPort).toBeGreaterThan(0)
+    } finally { p.done() }
+  })
+
+  test('the port closes when sign-in is turned off, even with a worker enrolled', async () => {
+    const p = await primary({ signIn: true, invite: true })
+    try {
+      expect(p.s.workerPort).toBeGreaterThan(0)
+      await saveAuth(authDir(p.home), { ...(await loadAuth(authDir(p.home))), enforce: false })
+      await p.tick(); await p.tick()
+      expect(p.s.workerPort).toBeUndefined()
+    } finally { p.done() }
+  })
+
+  test("late bind also works when the port opens 'now'", async () => {
+    let addr: string | null = null
+    const p = await primary({ signIn: false, when: 'now', host: async () => addr })
+    try {
+      expect(p.s.workerPort).toBeUndefined()
+      addr = '127.0.0.1'
+      await p.tick()
+      expect(p.s.workerPort).toBeGreaterThan(0)
+    } finally { p.done() }
+  })
+
+  test('a host that says Tailscale is not installed is shown as that', async () => {
+    const p = await primary({ signIn: true, invite: true, host: async () => ({ waiting: 'Tailscale is not installed on this computer' }) })
+    try {
+      const r = await p.invite()
+      expect(((await r.json()) as { error: string }).error).toContain('not installed')
+    } finally { p.done() }
+  })
+
+  test('the default retry timer is cleared on stop', async () => {
+    const home = await authHome(true)
+    const set = spyOn(globalThis, 'setInterval')
+    const clear = spyOn(globalThis, 'clearInterval')
+    const err = spyOn(console, 'error').mockImplementation(() => {})
+    const s = await startDaemon({ port: 0, hostname: '::', version: 'test', seeyouraiHome: home, hasSession: async () => false, tailnet: selfNet, tlsAutoRenew: false, appApiPort: null, boardWatch: false, workerService: false, voice: fakeVoice, workerPort: 0, workerPortWhen: 'needed', workerHost: '127.0.0.1' } as DaemonOpts)
+    const handle = set.mock.calls.map((c, i) => ({ ms: c[1], h: set.mock.results[i]!.value })).find(x => x.ms === 30_000)?.h
+    expect(handle).toBeDefined()
+    s.stop()
+    expect(clear.mock.calls.some(c => c[0] === handle)).toBe(true)
+    set.mockRestore(); clear.mockRestore(); err.mockRestore()
   })
 
   test('a dashboard started without a worker port refuses to make an invite (409) and makes none', async () => {
@@ -2233,5 +2346,17 @@ describe('a signed call is not accepted from before this process began', () => {
     const restarted = createNonceCache(100_000, t0)
     expect(verifyWorkerSignature(keys.publicKey, req(call(t0 - 60_000)), t0 + 1_000, restarted)).toBe('stale')
     expect(verifyWorkerSignature(keys.publicKey, req(call(t0 + 500)), t0 + 1_000, restarted)).toBe('ok')
+  })
+})
+
+describe('workerBindHost', () => {
+  const net = (ips: string[] | null): import('../src/lib/access/host-credential.ts').Tailnet => ({ whois: async () => null, status: async () => (ips ? { self: { ...PRIMARY, ips }, peers: [] } : null) })
+  test('never loopback: waits while Tailscale is down, says so when it is not installed, binds the tailnet address when up', async () => {
+    const ask = async (o: Parameters<typeof workerBindHost>[0]) => { const h = workerBindHost(o); return typeof h === 'function' ? h() : h }
+    expect(await ask({ env: {}, tailnet: net(null), installed: () => true })).toBeNull()
+    expect(await ask({ env: {}, tailnet: net([]), installed: () => true })).toBeNull()
+    expect(await ask({ env: {}, tailnet: net(['100.64.0.9']), installed: () => false })).toMatchObject({ waiting: expect.stringContaining('not installed') })
+    expect(await ask({ env: {}, tailnet: net(['fd7a::1', '100.64.0.9']), installed: () => true })).toBe('100.64.0.9')
+    expect(await ask({ env: { SEEYOURAI_WORKER_HOST: ' 192.0.2.7 ' }, tailnet: net(null), installed: () => false })).toBe('192.0.2.7')
   })
 })
