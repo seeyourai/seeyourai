@@ -101,7 +101,6 @@ function FullTerminal({ name }: { name: string }) {
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const box = useRef<HTMLDivElement | null>(null)
   const [full, setFull] = useState(false)
-  const vv = useVisualViewport(full)
 
   const frame = (m: object) => {
     const ws = sock.current
@@ -213,8 +212,7 @@ function FullTerminal({ name }: { name: string }) {
   return (
     <div
       ref={box}
-      className={full ? 'full-term term-full fixed left-0 right-0 z-50 flex flex-col gap-2 p-2 bg-[#0d1017]' : 'full-term'}
-      style={full ? { top: vv.top, height: vv.height } : undefined}
+      className={full ? 'full-term term-full fixed left-0 right-0 top-(--vv-top,0px) h-(--vvh,100dvh) z-50 flex flex-col gap-2 bg-[#0d1017] pt-[calc(8px+var(--safe-top))] pr-[max(8px,var(--safe-right))] pb-[max(8px,var(--safe-bottom))] pl-[max(8px,var(--safe-left))]' : 'full-term'}
     >
       <div className={`row between gap-2 flex-wrap ${full ? '' : 'mb-2'}`}>
         <span className="tiny faint row gap-1.5">
@@ -269,25 +267,4 @@ function FullTerminal({ name }: { name: string }) {
       )}
     </div>
   )
-}
-
-/** The part of the layout viewport the person can see: shrinks when a phone's keyboard opens. */
-function useVisualViewport(on: boolean): { top: number; height: number } {
-  const read = () => ({ top: visualViewport?.offsetTop ?? 0, height: visualViewport?.height ?? innerHeight })
-  const [v, setV] = useState(read)
-  useEffect(() => {
-    if (!on) return
-    const vp = visualViewport
-    const update = () => setV(read())
-    update()
-    vp?.addEventListener('resize', update)
-    vp?.addEventListener('scroll', update)
-    addEventListener('resize', update)
-    return () => {
-      vp?.removeEventListener('resize', update)
-      vp?.removeEventListener('scroll', update)
-      removeEventListener('resize', update)
-    }
-  }, [on])
-  return v
 }

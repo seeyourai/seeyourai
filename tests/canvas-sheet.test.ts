@@ -43,6 +43,7 @@ describe('the snap points', () => {
   test('lowest first, in pixels; the strip is lifted clear of the message box', () => {
     expect(S.snapPoints(0, 844)).toEqual(['60px', '591px', '780px'])
     expect(S.snapPoints(65, 844)).toEqual(['125px', '591px', '780px'])
+    expect(S.snapPoints(65, 844, 59)).toEqual(['125px', '591px', '721px'])
   })
   test('a short window keeps them in order and apart', () => {
     const [p, h, f] = S.snapPoints(300, 400).map(x => parseInt(x))

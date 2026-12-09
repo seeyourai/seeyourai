@@ -41,7 +41,8 @@ export function loginPage(opts: { ownerName?: string | null } = {}): string {
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body {
-    margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px;
+    margin: 0; min-height: var(--vvh, 100dvh); display: grid; place-items: center;
+    padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px));
     background: #0a0a0a; color: #e8e8e8;
     font: 15px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
@@ -450,6 +451,15 @@ $('askForm').onsubmit = async (ev) => {
 $('cancelAsk').onclick = () => endWait('', '');
 $('showPassword').onclick = () => { show('pwbox'); $('sub').textContent = 'Sign in with your password'; };
 $('showRecovery').onclick = () => { show('recbox'); $('sub').textContent = 'Recover access'; };
+
+function fitVvh() {
+  const vv = window.visualViewport;
+  const h = vv && Math.abs(vv.scale - 1) < 0.01 ? Math.round(vv.height) : window.innerHeight;
+  document.documentElement.style.setProperty('--vvh', h + 'px');
+}
+fitVvh();
+window.visualViewport?.addEventListener('resize', fitVvh);
+window.addEventListener('resize', fitVvh);
 
 init();
 </script>

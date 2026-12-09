@@ -198,7 +198,7 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
-          className="w-(--sidebar-width) touch-pan-y overflow-x-hidden overscroll-contain bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+          className="w-(--sidebar-width) top-(--vv-top,0px)! h-(--vvh,100dvh)! touch-pan-y overflow-x-hidden overscroll-contain bg-sidebar p-0 text-sidebar-foreground pt-(--safe-top)! pb-(--safe-bottom)! [&>button]:hidden"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,

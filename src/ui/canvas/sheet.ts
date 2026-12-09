@@ -47,22 +47,22 @@ export const handleLabel = (snap: Snap): string => (snap === 'peek' ? 'Open the 
  * The snap points vaul takes, in pixels visible from the screen's foot, lowest first: peek is the strip's height plus
  * whatever lifts it clear of the message box (`dock`); half is most of the window; full leaves the top bar.
  */
-export function snapPoints(dock: number, windowHeight: number): [string, string, string] {
+export function snapPoints(dock: number, windowHeight: number, safeTop = 0): [string, string, string] {
   const peek = PEEK_PX + Math.max(0, Math.round(dock))
-  const full = Math.max(peek + 2, Math.round(windowHeight) - FULL_TOP_PX)
+  const full = Math.max(peek + 2, Math.round(windowHeight) - FULL_TOP_PX - Math.max(0, Math.round(safeTop)))
   const half = Math.min(full - 1, Math.max(peek + 1, Math.round(windowHeight * HALF_SHARE)))
   return [`${peek}px`, `${half}px`, `${full}px`]
 }
 
 /** Which position a snap point vaul reports is (the same list as `snapPoints`); half when it is none of them. */
-export function snapOf(point: string | number | null | undefined, dock: number, windowHeight: number): Snap {
-  const [p, h, f] = snapPoints(dock, windowHeight)
+export function snapOf(point: string | number | null | undefined, dock: number, windowHeight: number, safeTop = 0): Snap {
+  const [p, h, f] = snapPoints(dock, windowHeight, safeTop)
   return point === f ? 'full' : point === p ? 'peek' : point === h ? 'half' : 'half'
 }
 
 /** The snap point of a position. */
-export function pointOf(snap: Snap, dock: number, windowHeight: number): string {
-  const [p, h, f] = snapPoints(dock, windowHeight)
+export function pointOf(snap: Snap, dock: number, windowHeight: number, safeTop = 0): string {
+  const [p, h, f] = snapPoints(dock, windowHeight, safeTop)
   return snap === 'peek' ? p : snap === 'half' ? h : f
 }
 

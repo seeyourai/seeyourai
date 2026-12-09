@@ -22,6 +22,7 @@ import type { ImperativePanelHandle } from 'react-resizable-panels'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDownIcon, ChevronUpIcon, Loader2Icon, RefreshCwIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
+import { visibleViewportBox } from '../visible-viewport.ts'
 import { checkViewPath, embedSrc } from '../../lib/channels/canvas-view.ts'
 import { validateA2ui } from '../../lib/channels/canvas-a2ui.ts'
 import type { CanvasState } from '../../lib/channels/canvas.ts'
@@ -264,15 +265,18 @@ function CallContent({ bot, thread, canvas, close, showChat }: { bot: string; th
  * Where the strip sits: how far the message box's top edge is above the bottom of the window (sheet.ts dockFrom),
  * and the window's height. Measured again when the window, the keyboard or the message box changes size.
  */
-function useWindowDock(on: boolean): { dock: number; height: number } {
-  const [m, setM] = useState({ dock: 0, height: typeof innerHeight === 'number' ? innerHeight : 800 })
+function useWindowDock(on: boolean): { dock: number; height: number; safeTop: number } {
+  const [m, setM] = useState({ dock: 0, height: typeof innerHeight === 'number' ? innerHeight : 800, safeTop: 0 })
   useLayoutEffect(() => {
     if (!on) return
     const measure = () => {
       // The message box with the note above it (a permission question) when the page has one box of its own, else the bare box.
       const el = [document.querySelector('.chat-dock'), document.querySelector('.chat-composer')].find(e => e && e.getBoundingClientRect().height > 0)
-      const dock = dockFrom(el ? el.getBoundingClientRect().top : null, innerHeight)
-      setM(old => (old.dock === dock && old.height === innerHeight ? old : { dock, height: innerHeight }))
+      const vv = window.visualViewport
+      const box = visibleViewportBox({ layoutHeight: innerHeight, height: vv?.height, offsetTop: vv?.offsetTop, scale: vv?.scale })
+      const dock = dockFrom(el ? el.getBoundingClientRect().top : null, box.top + box.height)
+      const safeTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0
+      setM(old => (old.dock === dock && old.height === box.height && old.safeTop === safeTop ? old : { dock, height: box.height, safeTop }))
     }
     measure()
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
@@ -328,7 +332,7 @@ function SheetBar({ bot, thread, canvas, snap, isNew, setSnap, close, wasTap }: 
 export function CanvasSheet({ bot, thread }: { bot: string | null; thread: string }) {
   const { canvas, visible, snap, isNew, setSnap, close } = useCanvas(bot)
   const on = !!bot && !!canvas && visible
-  const { dock, height } = useWindowDock(on)
+  const { dock, height, safeTop } = useWindowDock(on)
   // The strip's clip waits for the sheet to finish coming down; a drag shows the whole sheet.
   const [settled, setSettled] = useState(true)
   const [dragging, setDragging] = useState(false)
@@ -354,7 +358,7 @@ export function CanvasSheet({ bot, thread }: { bot: string | null; thread: strin
     return () => { removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
   }, [dragging])
   if (!on || !bot || !canvas) return null
-  const points = snapPoints(dock, height)
+  const points = snapPoints(dock, height, safeTop)
   const peek = snap === 'peek'
   return (
     <>
@@ -365,8 +369,8 @@ export function CanvasSheet({ bot, thread }: { bot: string | null; thread: strin
         modal={false}
         dismissible={false}
         snapPoints={points}
-        activeSnapPoint={pointOf(snap, dock, height)}
-        setActiveSnapPoint={p => { const next = snapOf(p, dock, height); if (next !== snap) setSnap(next) }}
+        activeSnapPoint={pointOf(snap, dock, height, safeTop)}
+        setActiveSnapPoint={p => { const next = snapOf(p, dock, height, safeTop); if (next !== snap) setSnap(next) }}
         snapToSequentialPoint
       >
         <DrawerContent
@@ -375,7 +379,7 @@ export function CanvasSheet({ bot, thread }: { bot: string | null; thread: strin
           data-snap={snap}
           // The element is as tall as the window, as vaul wants; only the top of it shows (its snap point), the rest is below the screen.
           // At peek only the strip is drawn (clipped), so the message box under the rest of it stays in reach.
-          className={cn('canvas-pane h-dvh max-h-none! gap-0 border-t-2 border-t-brand shadow-2xl motion-reduce:transition-none!', LAYER)}
+          className={cn('canvas-pane h-(--vvh,100dvh) max-h-none! gap-0 border-t-2 border-t-brand shadow-2xl motion-reduce:transition-none!', LAYER)}
           style={peek && settled && !dragging ? { clipPath: `inset(-24px 0 calc(100% - ${PEEK_PX}px) 0)` } : undefined}
           onPointerDown={e => { downAt.current = { x: e.clientX, y: e.clientY }; setDragging(true) }}
           onEscapeKeyDown={e => { e.preventDefault(); setSnap(stepDown(snap)) }}
@@ -383,7 +387,7 @@ export function CanvasSheet({ bot, thread }: { bot: string | null; thread: strin
         >
           <SheetBar bot={bot} thread={thread} canvas={canvas} snap={snap} isNew={isNew} setSnap={setSnap} close={close} wasTap={wasTap} />
           {/* The visible part of the sheet is what is above the screen's foot: the body is as tall as that, so the status line stays in view. */}
-          <div className="flex min-h-0 flex-col" style={{ height: 'calc(100dvh - var(--snap-point-height, 0px) - 3.75rem - 2px)' }} inert={peek}>
+          <div className="flex min-h-0 flex-col" style={{ height: 'calc(var(--vvh, 100dvh) - var(--snap-point-height, 0px) - 3.75rem - 2px)' }} inert={peek}>
             <FreshBody bot={bot} thread={thread} canvas={canvas} />
           </div>
         </DrawerContent>
@@ -398,7 +402,7 @@ function FreshBody({ bot, thread, canvas }: { bot: string; thread: string; canva
   return (
     <>
       <FreshNote fresh={fresh} />
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain pb-[env(safe-area-inset-bottom)]"><Body bot={bot} thread={thread} canvas={canvas} /></div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain pb-(--safe-bottom)"><Body bot={bot} thread={thread} canvas={canvas} /></div>
     </>
   )
 }

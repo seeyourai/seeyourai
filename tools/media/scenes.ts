@@ -65,10 +65,11 @@ import { scenes as updateBanner } from './scenes/update-banner.ts'
 import { scenes as whatsNew } from './scenes/whats-new.ts'
 import { scenes as tlsSelfSigned } from './scenes/tls-self-signed.ts'
 import { scenes as httpsOnly } from './scenes/https-only.ts'
+import { scenes as iphoneSafeArea } from './scenes/iphone-safe-area.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...harnessSwitch, ...grok, ...codex, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatAttach, ...chatReply, ...chatEdit, ...chatDecision, ...chatCode, ...chatMarkdown, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...about, ...speechProvider, ...leadBot, ...brainFolder, ...boards, ...botGroups, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull, ...botUsername, ...skills, ...whatsNew, ...devices, ...tlsSelfSigned, ...httpsOnly, ...accessLock, ...pairingOnly]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...harnessSwitch, ...grok, ...codex, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatAttach, ...chatReply, ...chatEdit, ...chatDecision, ...chatCode, ...chatMarkdown, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...about, ...speechProvider, ...leadBot, ...brainFolder, ...boards, ...botGroups, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull, ...botUsername, ...skills, ...whatsNew, ...devices, ...tlsSelfSigned, ...httpsOnly, ...iphoneSafeArea, ...accessLock, ...pairingOnly]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {

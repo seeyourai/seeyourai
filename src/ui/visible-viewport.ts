@@ -40,3 +40,25 @@ export function visibleViewportBox(input: VisualViewportInput): ViewportBox {
     : 0
   return { top, height }
 }
+
+/** Minimum height reduction (px) that indicates a software keyboard rather than browser chrome. */
+export const KEYBOARD_MIN_DELTA_PX = 120
+
+/**
+ * Reports whether the visual viewport has shrunk enough relative to the layout viewport
+ * to indicate an on-screen software keyboard (which covers the bottom home-indicator inset).
+ */
+export function isSoftwareKeyboardOpen(input: VisualViewportInput): boolean {
+  const layoutH = Number.isFinite(input.layoutHeight) && input.layoutHeight > 0 ? Math.round(input.layoutHeight) : 0
+  const scale = input.scale ?? 1
+  if (
+    layoutH <= 0
+    || Math.abs(scale - 1) >= 0.01
+    || input.height === undefined
+    || !Number.isFinite(input.height)
+    || input.height <= 0
+  ) {
+    return false
+  }
+  return layoutH - Math.round(input.height) >= KEYBOARD_MIN_DELTA_PX
+}

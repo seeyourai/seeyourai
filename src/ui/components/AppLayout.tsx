@@ -14,7 +14,7 @@ import type { Route } from '../App.tsx'
 import { botTabHref } from '../bot-tabs.ts'
 import { navigate } from '../hooks.ts'
 import { pageOf } from '../nav.ts'
-import { visibleViewportBox } from '../visible-viewport.ts'
+import { isSoftwareKeyboardOpen, visibleViewportBox } from '../visible-viewport.ts'
 import { useBotList } from '../useBotList.ts'
 import { useReplyAlert } from '../useReplyAlert.ts'
 import { Link } from './bot-parts.tsx'
@@ -85,24 +85,29 @@ function ReplyAlert({ route }: { route: Route }) {
 /** A bot's Chat tab is the window's height, not a page: header and tabs on top, the composer at the foot, only the list scrolls (.chat-shell). */
 export const isChatShell = (route: Route): boolean => route.kind === 'bot' && !!route.bot && (route.botTab ?? 'chat') === 'chat'
 
-/** Pins `.chat-shell` to the visual viewport (`--vvh` and `--vv-top`) and locks document scroll, so iOS keyboards neither push `.topbar` out of view nor leave a gap under the composer. */
-function useVisibleViewport(on: boolean): void {
+/** Keeps `--vvh`, `--vv-top`, and `html.vv-keyboard` synced with the visual viewport for every screen,
+ *  and locks document scroll when a fixed-viewport shell (`chat-shell` or mobile `talk-shell`) is active. */
+function useVisibleViewport(mode: 'none' | 'chat' | 'talk'): void {
   useEffect(() => {
-    if (!on) return
     const root = document.documentElement
-    root.classList.add('chat-shell-on')
+    root.classList.toggle('chat-shell-on', mode === 'chat')
+    root.classList.toggle('talk-shell-on', mode === 'talk')
     const vv = typeof window !== 'undefined' ? window.visualViewport : null
     const apply = () => {
       const cur = typeof window !== 'undefined' ? window.visualViewport : null
-      const box = visibleViewportBox({
+      const input = {
         layoutHeight: window.innerHeight,
         height: cur?.height,
         offsetTop: cur?.offsetTop,
         scale: cur?.scale,
-      })
+      }
+      const box = visibleViewportBox(input)
       root.style.setProperty('--vvh', `${box.height}px`)
       root.style.setProperty('--vv-top', `${box.top}px`)
-      if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0)
+      root.classList.toggle('vv-keyboard', isSoftwareKeyboardOpen(input))
+      if ((mode === 'chat' || (mode === 'talk' && window.innerWidth <= 859)) && (window.scrollY !== 0 || window.scrollX !== 0)) {
+        window.scrollTo(0, 0)
+      }
     }
     apply()
     vv?.addEventListener('resize', apply)
@@ -110,7 +115,7 @@ function useVisibleViewport(on: boolean): void {
     addEventListener('resize', apply)
     addEventListener('scroll', apply)
     return () => {
-      root.classList.remove('chat-shell-on')
+      root.classList.remove('chat-shell-on', 'talk-shell-on', 'vv-keyboard')
       vv?.removeEventListener('resize', apply)
       vv?.removeEventListener('scroll', apply)
       removeEventListener('resize', apply)
@@ -118,7 +123,7 @@ function useVisibleViewport(on: boolean): void {
       root.style.removeProperty('--vvh')
       root.style.removeProperty('--vv-top')
     }
-  }, [on])
+  }, [mode])
 }
 
 /** The column's open/folded state as this device left it (shadcn's cookie); open when there is none. */
@@ -127,7 +132,8 @@ const openOnLoad = (): boolean => (typeof document === 'undefined' ? true : side
 /** `signOut` is given on a shared (short sign-in) device. */
 export function AppLayout({ route, signOut, embed = false, children }: { route: Route; signOut: (() => void) | null; embed?: boolean; children: ReactNode }) {
   const chatShell = isChatShell(route)
-  useVisibleViewport(chatShell && !embed)
+  const talkShell = route.tab === 'talk'
+  useVisibleViewport(embed ? 'none' : chatShell ? 'chat' : talkShell ? 'talk' : 'none')
   // In the agent canvas's frame (embed.ts): the page, with none of the dashboard's own navigation around it.
   if (embed) return <div className="shell embed"><div className="app">{children}</div></div>
   // Setup: one thing to do, so no list and no menu; the brand leads Home.

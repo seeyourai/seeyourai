@@ -160,7 +160,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
     const bar = 'call-end h-14 min-w-[104px] flex-none rounded-[999px] border-0 bg-err px-5 text-[#fff] text-lg font-bold flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2'
     return (
       <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${shown}`} data-testid="call-screen"
-        className={`call-screen call-shared box-border fixed inset-0 z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden h-dvh px-3 pt-[max(12px,env(safe-area-inset-top))] pb-[max(12px,env(safe-area-inset-bottom))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
+        className={`call-screen call-shared box-border fixed left-0 right-0 top-(--vv-top,0px) h-(--vvh,100dvh) z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden pt-[calc(12px+var(--safe-top))] pr-[max(12px,var(--safe-right))] pb-[max(12px,var(--safe-bottom))] pl-[max(12px,var(--safe-left))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
         style={colors}>
         <div className="flex w-full max-w-[440px] min-h-0 flex-1 flex-col gap-2">
           {/* One line: how long, who, and what it is doing. */}
@@ -220,7 +220,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
 
   return (
     <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${shown}`} data-testid="call-screen"
-      className={`call-screen box-border fixed inset-0 z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden h-dvh px-5 pt-[max(20px,env(safe-area-inset-top))] pb-[max(20px,env(safe-area-inset-bottom))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
+      className={`call-screen box-border fixed left-0 right-0 top-(--vv-top,0px) h-(--vvh,100dvh) z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden pt-[calc(20px+var(--safe-top))] pr-[max(20px,var(--safe-right))] pb-[max(20px,var(--safe-bottom))] pl-[max(20px,var(--safe-left))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
       style={colors}>
       <div className="w-full max-w-[440px] flex-1 min-h-0 flex flex-col items-center overflow-hidden">
         {/* The top: how long (or "Calling…"), the name large, what it is doing. */}

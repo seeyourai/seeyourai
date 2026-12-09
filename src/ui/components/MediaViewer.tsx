@@ -89,8 +89,8 @@ export function MediaViewer({ items, index, onIndex, onClose, over }: MediaViewe
         </Button>
         <Button type="button" variant="ghost" className={`chat-viewer-btn ${BAR_BTN}`} onClick={onClose} aria-label="Close" title="Close (Esc)">✕ Close</Button>
       </div>
-      {hasPrev && <Button type="button" variant="ghost" className={`chat-viewer-nav prev ${NAV_BTN} left-[max(8px,env(safe-area-inset-left))]`} onClick={() => go(-1)} aria-label="Previous" title="Previous">‹</Button>}
-      {hasNext && <Button type="button" variant="ghost" className={`chat-viewer-nav next ${NAV_BTN} right-[max(8px,env(safe-area-inset-right))]`} onClick={() => go(1)} aria-label="Next" title="Next">›</Button>}
+      {hasPrev && <Button type="button" variant="ghost" className={`chat-viewer-nav prev ${NAV_BTN} left-[max(8px,var(--safe-left))]`} onClick={() => go(-1)} aria-label="Previous" title="Previous">‹</Button>}
+      {hasNext && <Button type="button" variant="ghost" className={`chat-viewer-nav next ${NAV_BTN} right-[max(8px,var(--safe-right))]`} onClick={() => go(1)} aria-label="Next" title="Next">›</Button>}
       {over && <div className="chat-viewer-over">{over}</div>}
     </div>
   )

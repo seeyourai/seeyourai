@@ -130,24 +130,10 @@ export function TalkView() {
       // Escape closes the picture viewer / bot list first.
       if (e.key === 'Escape' && !document.querySelector('.chat-viewer, .talk-picker-list, .talk-menu-list, .call-screen')) exitFull()
     }
-    // Follow the visible viewport, so the composer rides above the Android
-    // keyboard (which shrinks the visual viewport, not 100dvh, by default).
-    const vv = window.visualViewport
-    const fitVv = () => {
-      const el = fullRef.current
-      if (!el || !vv) return
-      el.style.height = `${Math.round(vv.height)}px`
-      el.style.top = `${Math.round(vv.offsetTop)}px`
-    }
-    fitVv()
-    vv?.addEventListener('resize', fitVv)
-    vv?.addEventListener('scroll', fitVv)
     addEventListener('keydown', onKey)
     return () => {
       root.classList.remove('talk-full-on')
       if (meta && prevTheme !== null) meta.content = prevTheme
-      vv?.removeEventListener('resize', fitVv)
-      vv?.removeEventListener('scroll', fitVv)
       removeEventListener('keydown', onKey)
     }
   }, [full, exitFull])

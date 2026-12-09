@@ -96,7 +96,7 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
     )
   }
   const open = (
-    <aside className={beside ? 'absolute inset-0 flex flex-col gap-4 overflow-y-auto overscroll-contain pb-3' : 'sticky top-3 flex max-h-[calc(100dvh-24px)] w-75 flex-none flex-col gap-4 overflow-y-auto overscroll-contain pb-3'} aria-label={`What ${botLabel(bot)} is doing`} data-testid="right-now" data-collapsed="false">
+    <aside className={beside ? 'absolute inset-0 flex flex-col gap-4 overflow-y-auto overscroll-contain pb-3' : 'sticky top-3 flex max-h-[calc(var(--vvh,100dvh)-24px)] w-75 flex-none flex-col gap-4 overflow-y-auto overscroll-contain pb-3'} aria-label={`What ${botLabel(bot)} is doing`} data-testid="right-now" data-collapsed="false">
       <div className="flex items-center justify-between pl-1">
         <h2 className="m-0 text-sm font-semibold">Right now</h2>
         <Button type="button" variant="ghost" size="icon-sm" onClick={onToggle} aria-expanded={true} aria-label={`Hide what ${botLabel(bot)} is doing`} title="Hide Right now" data-testid="right-now-toggle">
