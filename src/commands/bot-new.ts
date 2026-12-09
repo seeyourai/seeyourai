@@ -35,6 +35,7 @@ import { newSpace } from '../lib/bot/board-manage.ts'
 import { getBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { findTemplate, SCOPE_SECTION, type BotTemplate } from '../lib/bot/bot-templates.ts'
 import { isCodexEffort } from '../lib/harness/codex-models.ts'
+import { CODEX_CONFIG_FILE } from '../lib/harness/codex.ts'
 import { isModelId } from '../lib/harness/model-choices.ts'
 import { applyHarnessToEnv, type HarnessProbe, type RunsOn } from './bot-harness.ts'
 
@@ -321,7 +322,8 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   else if (runsOn === 'grok') will.push('Run it on Grok Build')
   else if (runsOn === 'codex') will.push(r.model && !errors.model ? `Run it on Codex with ${r.model}` : 'Run it on Codex')
   else if (ollama && r.model) will.push(`Run it on ${r.model}${r.noThinking ? ', with thinking off' : ''}`)
-  will.push(ollama ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
+  if (runsOn === 'codex') will.push(`Set up its Mail, Chat and Talk channels in its ${CODEX_CONFIG_FILE}`)
+  else will.push(ollama ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
   will.push(`Declare it in ${envPath}`)
   will.push(r.board === 'own' ? `Make a board of its own for it, named ${name}` : 'Put it on the shared board (the default)')
   if (d.shortcut && !errors.name) {

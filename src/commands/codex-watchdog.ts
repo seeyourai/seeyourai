@@ -11,12 +11,13 @@ import { makeLogger, type Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { channelServerSpec } from '../lib/channels/channel-setup.ts'
 import { capturePane, hasSession, sendEnter, sendKeysLiteral, tmuxAvailable } from '../lib/system/tmux.ts'
+import { shellQuote } from '../lib/system/tmux-attach.ts'
 import { exitLine, lastWords } from '../lib/bot/last-exit.ts'
 import { noteRunning } from '../lib/bot/provider.ts'
 import { launchFastExitsPath } from './notify.ts'
 import { readPending } from './agy-hook.ts'
 import { filesUnder, harnessSkillFiles, runWakeLoop, watchWake, type AgyOnceOpts } from './agy-watchdog.ts'
-import { AGENT_INBOX, agyLinksNeeded } from '../lib/harness/antigravity.ts'
+import { AGENT_INBOX, START_LINE, agyLinksNeeded } from '../lib/harness/antigravity.ts'
 import {
   CODEX_CHANNELS, CODEX_SCREEN_SAYS, CODEX_SKILLS_DIR, CODEX_STATE, codexScreenOf, renderCodexFiles,
   type CodexScreen,
@@ -70,7 +71,6 @@ export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { la
   return changed
 }
 
-export const CODEX_START_AFTER_MS = 5_000
 export const CODEX_WAKE_POLL_MS = 1_000
 
 export interface CodexOnceOpts extends Omit<AgyOnceOpts, 'staggerMs'> {
@@ -89,7 +89,9 @@ export async function runCodexOnce(ctx: BotContext, log: Logger, fastExits = 0, 
   noteRunning(ctx)
   const now = o.now ?? Date.now
   const launchedAt = now()
-  const child = o.spawn ? o.spawn(ctx.botCmd) : Bun.spawn(['sh', '-c', ctx.botCmd], { cwd: ctx.botDir, env: ctx.childEnv, stdio: ['inherit', 'inherit', 'inherit'] })
+  // A positional prompt opens a fresh session in the bot's cwd. With no prompt, Codex can open the command center.
+  const cmd = `${ctx.botCmd} ${shellQuote(START_LINE)}`
+  const child = o.spawn ? o.spawn(cmd) : Bun.spawn(['sh', '-c', cmd], { cwd: ctx.botDir, env: ctx.childEnv, stdio: ['inherit', 'inherit', 'inherit'] })
   let running = true
   void child.exited.then(() => {
     running = false
@@ -114,7 +116,7 @@ export async function runCodexOnce(ctx: BotContext, log: Logger, fastExits = 0, 
         screen: o.paneNow ?? (async () => (tmuxAvailable() ? capturePane(ctx.tmuxSession) : null)),
         tool: { name: 'codex', screenOf: codexScreenOf, says: k => CODEX_SCREEN_SAYS[k as CodexScreen] },
         launchedAt,
-        startAfterMs: CODEX_START_AFTER_MS,
+        startsWithPrompt: true,
         pollMs: o.pollMs ?? CODEX_WAKE_POLL_MS,
         log: fileLog,
       })

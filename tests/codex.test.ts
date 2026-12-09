@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { harnessOf } from '../src/lib/harness/harness.ts'
 import {
-  applyCodexEnv, CODEX_CONFIG_FILE, CODEX_HOOKS_FILE, CODEX_SKILLS_DIR, CODEX_STATE,
+  applyCodexEnv, CODEX_CONFIG_FILE, CODEX_HOOKS_FILE, CODEX_SCREEN_SAYS, CODEX_SKILLS_DIR, CODEX_STATE,
   codexModelOf, codexScreenOf, decideCodexHook, decideCodexNotify, renderCodexConfig, renderCodexFiles,
 } from '../src/lib/harness/codex.ts'
 import { readPending } from '../src/commands/agy-hook.ts'
 import { runCodexHook, runCodexNotify } from '../src/commands/codex-hook.ts'
-import { CODEX_START_AFTER_MS, CODEX_WAKE_POLL_MS, provisionCodexFolder, runCodexOnce } from '../src/commands/codex-watchdog.ts'
+import { provisionCodexFolder, runCodexOnce } from '../src/commands/codex-watchdog.ts'
 import { dropForAgent } from '../channels/agent-inbox.ts'
 import { AGENT_INBOX, parseAgyState, START_LINE, WAKE_LINE } from '../src/lib/harness/antigravity.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
@@ -21,7 +21,8 @@ import { OTHER_TOOL_CODEX, readPermissionState } from '../src/commands/bot-permi
 import { insightRoutes } from '../src/commands/insight-routes.ts'
 import { codexLimits, parseCodexLimits } from '../src/lib/harness/codex-limits.ts'
 import { codexEffortOf, createCodexModelCache, withCodexEffort } from '../src/lib/harness/codex-models.ts'
-import { CODEX_CATALOG, CODEX_USAGE, writeFakeCodex } from './fake-codex.ts'
+import { CODEX_CATALOG, CODEX_STARTUP_SCREENS, CODEX_USAGE, writeFakeCodex } from './fake-codex.ts'
+import { shellQuote } from '../src/lib/system/tmux-attach.ts'
 import { readHarnessState } from '../src/commands/bot-harness.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
@@ -187,16 +188,39 @@ describe('launch, delivery, and idle signal with fake codex', () => {
     expect(ctx.childEnv.BOT_CHANNEL_DELIVERY).toBe('hook')
   })
 
-  test('runCodexOnce launches fake codex, wakes on idle + inbox message, and exits cleanly', async () => {
+  test('runCodexOnce passes a single initial prompt and preserves flags and cwd', async () => {
+    const botDir = join(dir, 'demo project')
+    mkdirSync(botDir)
+    const bin = writeFakeCodex(join(dir, 'demo bin'))
+    const launchLog = join(dir, 'codex-launch.json')
+    const botCmd = `${shellQuote(bin)} --no-alt-screen -m demo-mini -c 'demo="with spaces"' --oss`
+    const stateDir = join(botDir, '.watchdog')
+    const ctx = makeTestCtx('helperbot', {
+      botDir, stateDir, botCmd, harnessDir: process.cwd(), logFile: join(stateDir, 'harness.log'),
+      childEnv: { DEMO_CODEX_LAUNCH_LOG: launchLog },
+    })
+    const typed: string[] = []
+    const code = await runCodexOnce(ctx, async () => {}, 0, {
+      now: () => 1000,
+      sleep: async () => {},
+      wake: async line => { typed.push(line) },
+      paneNow: async () => '› Ask Codex anything',
+      screen: async () => null,
+    })
+    expect(code).toBe(0)
+    expect(typed).toEqual([])
+    expect(JSON.parse(readFileSync(launchLog, 'utf8'))).toEqual({
+      cwd: botDir,
+      args: ['--no-alt-screen', '-m', 'demo-mini', '-c', 'demo="with spaces"', '--oss', START_LINE],
+    })
+    expect(ctx.botCmd).toBe(botCmd)
+  })
+
+  test('runCodexOnce still wakes on idle + inbox message', async () => {
     const botDir = join(dir, 'bot')
     const home = join(dir, 'home')
-    const binDir = join(dir, 'bin')
     mkdirSync(botDir, { recursive: true })
     mkdirSync(home, { recursive: true })
-    mkdirSync(binDir, { recursive: true })
-    const argsLog = join(dir, 'codex-args.txt')
-    writeFileSync(join(binDir, 'codex'), `#!/bin/sh\necho "$@" > "${argsLog}"\nexit 0\n`)
-    chmodSync(join(binDir, 'codex'), 0o755)
 
     const ctx = await makeTestCtx('helperbot', {
       botDir,
@@ -205,7 +229,7 @@ describe('launch, delivery, and idle signal with fake codex', () => {
       stateDir: join(botDir, '.watchdog'),
       logFile: join(botDir, '.watchdog', 'harness.log'),
       botName: 'helperbot',
-      botCmd: `${join(binDir, 'codex')} --dangerously-bypass-approvals-and-sandbox --no-alt-screen -m gpt-5.4`,
+      botCmd: 'codex --dangerously-bypass-approvals-and-sandbox --no-alt-screen -m gpt-5.4',
     })
     const inbox = join(ctx.stateDir, AGENT_INBOX)
     dropForAgent(inbox, 'web', { content: 'hello codex', meta: {} })
@@ -213,18 +237,17 @@ describe('launch, delivery, and idle signal with fake codex', () => {
     runCodexNotify(botDir, JSON.stringify({ type: 'agent-turn-complete', 'thread-id': 'th-1' }), 1000)
 
     const woken: string[] = []
-    let release!: () => void
-    const hold = new Promise<void>(r => (release = r))
+    let finish!: (code: number) => void
+    const exited = new Promise<number>(resolve => { finish = resolve })
+    let polls = 0
     const logs: string[] = []
     const code = await runCodexOnce(ctx, async m => { logs.push(m) }, 0, {
       now: () => 1000,
-      pollMs: 1,
-      sleep: () => new Promise(r => queueMicrotask(r)),
-      wake: async line => {
-        woken.push(line)
-        release()
+      sleep: async () => {
+        if (++polls === 2) finish(0)
       },
-      spawn: () => ({ exited: hold.then(() => 0) }),
+      wake: async line => { woken.push(line) },
+      spawn: () => ({ exited }),
       screen: async () => null,
       paneNow: async () => null,
     })
@@ -246,29 +269,47 @@ describe('UI labels and permissions', () => {
   })
 })
 
-test('starts an uninitialized Codex session after five seconds of watchdog time', async () => {
+test.each([
+  ['normal prompt', '› Ask Codex anything'],
+  ...Object.entries(CODEX_STARTUP_SCREENS),
+] as const)('never types into Codex at startup on %s', async (kind, pane) => {
+  const ownScreen = kind === 'normal prompt' ? null : kind as keyof typeof CODEX_STARTUP_SCREENS
+  expect(codexScreenOf(pane)).toBe(ownScreen)
   const botDir = join(dir, 'bot')
   const stateDir = join(botDir, '.watchdog')
   mkdirSync(stateDir, { recursive: true })
   const ctx = await makeTestCtx('helperbot', { botDir, stateDir, logFile: join(stateDir, 'watchdog.log'), seeyouraiHome: dir, harnessDir: process.cwd() })
-  let now = 0
+  dropForAgent(join(stateDir, AGENT_INBOX), 'web', { content: 'hello codex', meta: {} })
+  let now = 1000
+  let polls = 0
+  const typed: string[] = []
+  let waitingBeforeHook = false
   let finish!: (code: number) => void
   const exited = new Promise<number>(resolve => { finish = resolve })
   await runCodexOnce(ctx, async () => {}, 0, {
     now: () => now,
     sleep: async ms => {
-      expect(ms).toBe(CODEX_WAKE_POLL_MS)
       now += ms
+      if (++polls === 8 && ownScreen) {
+        waitingBeforeHook = existsSync(ctx.logFile) && readFileSync(ctx.logFile, 'utf8').includes(CODEX_SCREEN_SAYS[ownScreen])
+        // A pending message is eligible for a wake as soon as a hook reports idle.
+        runCodexNotify(botDir, JSON.stringify({ type: 'agent-turn-complete' }), now)
+      }
+      if (polls === 10) finish(0)
     },
     spawn: () => ({ exited }),
-    wake: async line => {
-      expect(line).toBe(START_LINE)
-      finish(0)
-    },
-    paneNow: async () => null,
+    wake: async line => { typed.push(line) },
+    paneNow: async () => pane,
     screen: async () => null,
   })
-  expect(now).toBe(CODEX_START_AFTER_MS)
+  expect(typed).toEqual([])
+  if (ownScreen) {
+    expect(waitingBeforeHook).toBe(true)
+    const logs = readFileSync(ctx.logFile, 'utf8').split('\n')
+    const waiting = logs.filter(line => line.includes(CODEX_SCREEN_SAYS[ownScreen]))
+    expect(waiting).toHaveLength(1)
+    expect(waiting[0]).toContain('until the owner does')
+  }
 })
 
 test('Codex model route lists visible models and saves or clears their reasoning override', async () => {

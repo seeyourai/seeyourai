@@ -29,8 +29,11 @@ BOT_HARNESS=codex
 ```
 
 Then restart the agent. With no `BOT_CMD` it runs
-`codex --dangerously-bypass-approvals-and-sandbox --no-alt-screen`. Claude Code's auto mode does
-not apply. Choose a model in New agent or Settings. **System default** lets Codex choose.
+`codex --dangerously-bypass-approvals-and-sandbox --no-alt-screen`. The watchdog appends a starter
+prompt at launch so Codex opens a fresh session in the agent's folder. The watchdog leaves the
+Agent command center and working-directory resume prompt for the owner if either appears.
+Claude Code's auto mode does not apply. Choose a model in New agent or Settings.
+**System default** lets Codex choose.
 The model goes into `BOT_CMD` as `-m <id>` and an explicit effort goes in as
 `-c model_reasoning_effort=<level>`. The picker offers the reasoning levels reported for the selected
 model. The CLI can fall back to a cached or bundled catalog when a refresh fails.
@@ -58,8 +61,7 @@ and web servers write each message to `.watchdog/agent-inbox/`, and `.codex/hook
 hands them over. `notify` in `.codex/config.toml` (`agent-turn-complete`) and the lifecycle hooks
 record `busy` / `idle` in `.watchdog/codex-state.json`, so the watchdog types the wake line when
 messages wait and the session is idle. File changes wake the watchdog immediately and it checks
-once a second as a fallback. If no hook has run five seconds after launch, it tries a starter turn
-to bring up the channels. Codex starts independently of the launch queue for Claude's plugin cache.
+once a second as a fallback. Codex starts independently of the launch queue for Claude's plugin cache.
 
 ## Switching from Settings
 

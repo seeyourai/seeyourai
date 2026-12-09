@@ -100,7 +100,12 @@ export async function botNow(bot: DeclaredBot, deps: ReadyDeps = {}): Promise<Bo
     const log = up ? logSince(tailFile(bot.raw.LOG_FILE ? expandTilde(bot.raw.LOG_FILE) : join(bot.dir, '.watchdog', 'harness.log')), createdMs) : ''
     const pane = up && (tool.kind === 'antigravity' || tool.kind === 'grok' || tool.kind === 'codex') ? await (deps.capture ?? (s => capturePane(s)))(bot.session) : null
     const shown = tool.kind === 'grok' ? grokScreenOf(pane) : tool.kind === 'codex' ? codexScreenOf(pane) : tool.kind === 'antigravity' ? agyScreenOf(pane) : null
-    const ownScreen = shown ? { kind: shown === 'terms' ? ('first-run' as const) : shown, says: tool.kind === 'grok' ? GROK_SCREEN_SAYS[shown as 'trust' | 'login'] : tool.kind === 'codex' ? CODEX_SCREEN_SAYS[shown as 'trust' | 'login'] : AGY_SCREEN_SAYS[shown as keyof typeof AGY_SCREEN_SAYS] } : null
+    const ownScreen = shown ? {
+      kind: shown === 'trust' || shown === 'login' ? shown : shown === 'terms' ? 'first-run' : 'prompt',
+      says: tool.kind === 'grok' ? GROK_SCREEN_SAYS[shown as keyof typeof GROK_SCREEN_SAYS]
+        : tool.kind === 'codex' ? CODEX_SCREEN_SAYS[shown as keyof typeof CODEX_SCREEN_SAYS]
+          : AGY_SCREEN_SAYS[shown as keyof typeof AGY_SCREEN_SAYS],
+    } as const : null
     return { ...classifyOtherTool({ bot: bot.name, sessionUp: up, ...(missing ? { missingBinary: missing } : {}), log, label: tool.label, ownScreen }), session: bot.session, ageSec, channels: [] }
   }
   const channels = up ? await (deps.channels ?? observedChannels)(bot) : expectedChannels(bot).map(c => ({ name: c.name, health: 'not-connected' as const }))

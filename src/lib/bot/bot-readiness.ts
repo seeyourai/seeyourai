@@ -167,7 +167,7 @@ export function classify(o: Observed): Readiness {
  * once it has a message: a running session is as much as can be said, unless it keeps exiting
  * or shows one of the tool's own questions (trust, terms, sign-in), which only a person answers.
  */
-export function classifyOtherTool(o: Pick<Observed, 'bot' | 'sessionUp' | 'missingBinary' | 'log'> & { label: string; ownScreen?: { kind: 'trust' | 'login' | 'first-run'; says: string } | null }): Readiness {
+export function classifyOtherTool(o: Pick<Observed, 'bot' | 'sessionUp' | 'missingBinary' | 'log'> & { label: string; ownScreen?: { kind: 'trust' | 'login' | 'first-run' | 'prompt'; says: string } | null }): Readiness {
   if (o.missingBinary) {
     return { state: o.sessionUp ? 'stuck' : 'stopped', stuck: 'claude-missing', detail: `'${o.missingBinary}' is not installed, or not where bots look for it.`, fix: { text: `Install ${o.label}, then start the bot again.` } }
   }
