@@ -32,7 +32,7 @@ export interface WorkerServiceOpts {
   now?: () => number
 }
 
-async function defaultBotDirs(home: string): Promise<string[]> {
+export async function defaultBotDirs(home: string): Promise<string[]> {
   const homes = process.env.SEEYOURAI_TEST_SANDBOX === '1' ? [home] : [...new Set([home, join(homedir(), '.seeyourai')])]
   const dirs: string[] = []
   for (const h of homes) for (const r of await botRefs({ seeyouraiHome: h, includeDeclared: true }).catch(() => [])) dirs.push(r.dir)

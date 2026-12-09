@@ -63,6 +63,7 @@ export const STAGES = {
   computers: { host: 'demo-host', port: 4392, about: 'this computer, one that answers, one offline since 3h 5m, one hidden' },
   'worker-management': { module: 'computers', arg: 'workers', host: 'demo-host', port: 4392, about: 'the Computers page with an enrolled worker instance' },
   'worker-busy': { module: 'computers', arg: 'worker-busy', host: 'demo-host', port: 4392, about: 'an example worker refusing maintenance while running a job' },
+  'local-jobs': { module: 'computers', arg: 'local-jobs', host: 'demo-host', port: 4392, about: 'an example computer that runs jobs itself: switched on, two at once, two runs' },
   'whats-new': { host: 'demo-host', port: 4392, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'two bots, an update on offer for this computer and for another, demo-mac' },
   fixes: { host: 'demo-host', port: 4398, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'a running bot and a stopped one, both on Telegram' },
   'talk-http': { host: 'demo-host', port: 4399, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'a Claude bot and a local-model bot, opened over plain http' },

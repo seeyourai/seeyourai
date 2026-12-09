@@ -46,3 +46,8 @@ export function withRunRecord<T extends RunRecordJob>(j: T): T {
   const runner = j.runner ?? runnerOf(j.harness)
   return { ...j, ...(runner ? { runner } : {}), ...(agent ? { agent } : {}), ...(outcome ? { outcome } : {}) }
 }
+
+/** The worker name of this computer's own job runner (a valid worker name, never enrollable): jobs on the primary itself. */
+export const LOCAL_WORKER = 'this-computer'
+/** What a page calls the computer a job ran on. */
+export const computerLabel = (worker: string): string => (worker === LOCAL_WORKER ? 'this computer' : worker)

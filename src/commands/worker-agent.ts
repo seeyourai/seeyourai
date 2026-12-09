@@ -258,6 +258,12 @@ export interface RunDeps {
   userHome: string
   /** Bots' folders on this computer: a job may not read them, and cleanup never touches them. */
   botDirs: string[]
+  /** Where this job's folder goes (default `<home>/jobs`); the runner for this computer's own jobs gives each slot its own root. */
+  jobsRoot?: string
+  /** More places the job may not read (the local runner: the job store and the other slots' folders). */
+  extraPrivate?: string[]
+  /** Only these harnesses may run (the local runner: claude and ollama); any other fails the job. */
+  onlyHarnesses?: readonly string[]
   now?: () => number
   /** Call `fn` every so often (default every 10 s); returns how to stop. A test calls it by hand. */
   beat?: (fn: () => void) => () => void
@@ -298,7 +304,18 @@ function oneLine(s: string, max = 140): string {
   return line.length > max ? `${line.slice(0, max)}…` : line
 }
 
-interface WorkerJobPayload {
+/**
+ * How a running job talks to the computer that owns it: events out (which is also the heartbeat),
+ * and the end. A worker does it over its pinned HTTPS; this computer's own runner (local-jobs.ts)
+ * calls the job service directly. The sandbox that runs the job is the same either way.
+ */
+export interface JobLink {
+  /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
+  report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
+  finish(body: { status: string; result: string; exitCode: number | null }): Promise<void>
+}
+
+export interface WorkerJobPayload {
   id: string
   prompt: string
   timeoutSec: number
@@ -379,7 +396,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       }
       let out: Awaited<ReturnType<typeof runJob>>
       try {
-        out = await runJob({
+        const payload: WorkerJobPayload = {
           id: j.id,
           prompt: j.prompt,
           timeoutSec: typeof j.timeoutSec === 'number' ? j.timeoutSec : 1800,
@@ -388,7 +405,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
           ...(harness ? { harness } : {}),
           ...(typeof j.model === 'string' ? { model: j.model } : {}),
-        }, primary, { ...d, signal: loopAc.signal }, log)
+        }
+        out = await runJob(payload, primaryLink(primary, payload, d), { ...d, signal: loopAc.signal }, log)
       } finally { release() }
       done++
       if (out === 'revoked') { setOutcome({ stopped: 'revoked' }); return }
@@ -463,11 +481,26 @@ async function resolveJobHarness(harness: JobHarness, d: RunDeps): Promise<{ ok:
   }
 }
 
-async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
-  const now = d.now ?? Date.now
+/** The link of a worker: its calls to the primary it joined. */
+function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDeps, 'fetch'>): JobLink {
   const f = primaryFetch(primary, d.fetch)
   const headers = { 'content-type': 'application/json', 'x-job-key': job.jobKey }
   const base = `${primary.url}/api/worker/jobs/${job.id}`
+  return {
+    report: async batch => {
+      const res = await f(`${base}/events`, { method: 'POST', headers, body: JSON.stringify(batch), signal: AbortSignal.timeout(20_000) })
+      if (res.status === 401) return 'revoked'
+      if (res.status === 404 || res.status === 403) return 'gone'
+      const b = (await res.json().catch(() => null)) as { cancel?: unknown } | null
+      return { cancel: b?.cancel === true }
+    },
+    finish: async body => { await f(`${base}/finish`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) }) },
+  }
+}
+
+/** Run one job in its own folder, sandboxed, and report through `link`. Returns 'revoked' when the link says the worker is no longer accepted. */
+export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
+  const now = d.now ?? Date.now
   const settingsFile = join(runDir(d.home), `${job.id}.settings.json`)
   const ollamaConfigDir = join(runDir(d.home), `${job.id}.claude`)
   const harness: JobHarness = job.harness ?? 'claude'
@@ -476,10 +509,14 @@ async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, l
 
   const failEarly = async (msg: string) => {
     log(`job ${job.id}: failed — ${oneLine(msg, 160)}`)
-    await f(`${base}/finish`, { method: 'POST', headers, body: JSON.stringify({ status: 'failed', result: msg, exitCode: null }), signal: AbortSignal.timeout(20_000) }).catch(() => {})
+    await link.finish({ status: 'failed', result: msg, exitCode: null }).catch(() => {})
     d.onState?.({ job: job.id, state: 'finished', detail: 'failed' })
   }
 
+  if (d.onlyHarnesses && !d.onlyHarnesses.includes(harness)) {
+    await failEarly(`${harness} jobs have no sandbox on this computer (only ${d.onlyHarnesses.join(' or ')} run here)`)
+    return 'ok'
+  }
   const resolved = await resolveJobHarness(harness, d)
   if (!resolved.ok) {
     await failEarly(resolved.error)
@@ -488,7 +525,7 @@ async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, l
 
   let dir: string
   try {
-    dir = await makeJobDir(d.home, job.id)
+    dir = await makeJobDir(d.home, job.id, d.jobsRoot)
   } catch (e) {
     await failEarly(`the worker could not make the job's folder: ${e instanceof Error ? e.message : String(e)}`)
     return 'ok'
@@ -508,7 +545,7 @@ async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, l
     }
 
     const real = async (p: string) => realpath(p).catch(() => p)
-    const privateDirs = privatePlaces({ jobDir: dir, userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: d.botDirs })
+    const privateDirs = privatePlaces({ jobDir: dir, userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? [])] })
     await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
     await writeFileAtomic(settingsFile, JSON.stringify(jobSettings({ jobDir: dir, privateDirs }), null, 2), { mode: 0o600 })
     if (harness === 'ollama') await mkdir(ollamaConfigDir, { recursive: true, mode: 0o700 })
@@ -548,13 +585,12 @@ async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, l
     const send = async (): Promise<void> => {
       if (!batch) batch = { seq: ++seq, events: queue.splice(0, 200) }
       try {
-        const res = await f(`${base}/events`, { method: 'POST', headers, body: JSON.stringify(batch), signal: AbortSignal.timeout(20_000) })
-        if (res.status === 401) { revoked = true; kill('revoked'); return }
-        if (res.status === 404 || res.status === 403) { kill('cancel'); batch = null; return }
-        const b = (await res.json().catch(() => null)) as { cancel?: unknown } | null
+        const res = await link.report(batch)
+        if (res === 'revoked') { revoked = true; kill('revoked'); return }
+        if (res === 'gone') { kill('cancel'); batch = null; return }
         batch = null
         d.onState?.({ job: job.id, state: 'reported' })
-        if (b?.cancel === true) kill('cancel')
+        if (res.cancel) kill('cancel')
       } catch (e) {
         log(`job ${job.id}: could not report (${e instanceof Error ? e.message : String(e)}); will send again`)
       }
@@ -635,14 +671,14 @@ async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, l
           : `${harness} printed nothing; is it signed in / installed?`
       const result = hasOutput ? text : (status === 'failed' ? failMsg : '')
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      await f(`${base}/finish`, { method: 'POST', headers, body: JSON.stringify({ status, result, exitCode: code }), signal: AbortSignal.timeout(20_000) })
+      await link.finish({ status, result, exitCode: code })
         .catch(e => log(`job ${job.id}: could not report the end (${e instanceof Error ? e.message : String(e)})`))
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }
   } finally {
     await rm(settingsFile, { force: true }).catch(() => {})
     if (harness === 'ollama') await rm(ollamaConfigDir, { recursive: true, force: true }).catch(() => {})
-    const r = await removeJobDir(d.home, job.id, d.botDirs)
+    const r = await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
     if (!r.removed) log(`job ${job.id}: left its folder in place: ${r.why}`)
     if (cloneDir) await pruneJobWorktree(cloneDir, d.gitExec)
     d.onState?.({ job: job.id, state: 'cleaned', detail: r.removed ? 'removed' : r.why })

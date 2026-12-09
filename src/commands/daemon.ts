@@ -49,6 +49,8 @@ import { createWorkerVerifier, isWorkerPath } from '../lib/jobs/worker-auth.ts'
 import { loadWorkers } from '../lib/jobs/worker-tokens.ts'
 import { probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { ensureWorkerCert, probeCert } from '../lib/jobs/worker-trust.ts'
+import { RESERVED_WORKER_NAMES } from '../lib/jobs/local-jobs.ts'
+import { createLocalJobRunner, type LocalJobRunner } from './local-jobs.ts'
 import { createWorkerService, type DaemonWorkerService, type WorkerServiceOpts } from './worker-service.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { checkShortSignIn } from '../lib/access/short-signin.ts'
@@ -62,7 +64,7 @@ import type { ServerWebSocket } from 'bun'
 
 
 
-export interface DaemonOpts extends Omit<DashboardOpts, 'workerService'> {
+export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'localRunner'> {
   version: string
   /** How often open sockets are asked whether they would still be let in (ms). */
   socketSweepMs?: number
@@ -112,6 +114,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService'> {
   startedOn?: string | null
   /** Background worker loop: false = off; or overrides for tests. */
   workerService?: false | Partial<WorkerServiceOpts> | DaemonWorkerService
+  /** This computer's own job runner: false = none; or one (tests pass a fake). Default: one on this home, taking jobs only when the owner has turned it on. */
+  localRunner?: false | LocalJobRunner
   /**
    * The worker port: worker traffic only, over HTTPS with this home's own self-signed
    * certificate, whose key a join link pins (lib/jobs/worker-trust.ts). Unset or null = none
@@ -234,7 +238,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const push = opts.push ?? localPush(opts, chatFeed)
   push.start()
   // Jobs on worker computers: one service, swept on a timer so a lost worker's job ends.
-  const jobs = opts.jobs ?? localJobs(opts)
+  let localRunnerRef: LocalJobRunner | undefined
+  const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false })
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
   const jobTimer = setInterval(() => {
@@ -279,6 +284,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
             ...(opts.workerService ?? {}),
           })
         : undefined
+  const localRunner: LocalJobRunner | undefined = opts.localRunner === false ? undefined : (opts.localRunner ?? (opts.seeyouraiHome ? createLocalJobRunner({ home: opts.seeyouraiHome, jobs }) : undefined))
+  localRunnerRef = localRunner
   let tlsServer: { stop: (force?: boolean) => void; port?: number } | undefined
   const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
   let workerServer: { stop: (force?: boolean) => void; port?: number } | undefined
@@ -291,7 +298,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const joinEndpoint = probedEndpoint(async () => (quietChecks = 0, workerServer?.port || (await startWorkerPort()))
     ? workerEndpoint({ authDirPath: authDir(opts.seeyouraiHome), tailnet: opts.tailnet ?? localTailnet, port: workerServer!.port! })()
     : { error: workerWaiting ?? 'this computer is not serving workers (its worker port is off or did not start; see the dashboard log)' }, opts.workerProbe ?? probeCert)
-  const web = webRoute({ ...opts, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workerCommands, identifyNode, terminals, workerService, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
+  const web = webRoute({ ...opts, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workerCommands, identifyNode, terminals, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -750,6 +757,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const port = server.port ?? opts.port
   // Awaited so the loop is running when startDaemon returns; a failure here must not stop the dashboard.
   await workerService?.startIfReady().catch(err => console.error('worker service did not start:', err))
+  // A worker already enrolled under a name this computer's runner uses would be confused with it: say so, and stay off.
+  const clash = opts.seeyouraiHome ? (await loadWorkers(authDir(opts.seeyouraiHome)).catch(() => null))?.workers.filter(w => RESERVED_WORKER_NAMES.includes(w.name)).map(w => w.name) ?? [] : []
+  if (clash.length) console.error(`daemon: LOCAL JOBS stay off: a worker is enrolled as ${clash.join(', ')}, a name reserved for this computer's own runner (seeyourai worker revoke ${clash[0]})`)
+  else await localRunner?.startIfReady().catch(err => console.error('local jobs did not start:', err))
   return {
     port,
     url: `http://localhost:${port}`,
@@ -769,6 +780,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       chatFeed.stop()
       stopRegistry?.()
       void workerService?.stop()
+      void localRunner?.stop()
       stopWorkerRetry?.()
       workerCommands.close()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')

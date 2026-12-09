@@ -53,7 +53,18 @@ const busy: Omit<Shot, 'size'> = {
   final: text(WORKER_BUSY),
 }
 
+// Jobs on this computer itself: on, two at once, one run done and one running.
+const localJobs = {
+  ...still,
+  path: '/machines',
+  init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+  ready: `!!document.querySelector('[data-testid="local-runs"] [data-testid="run-j-0000000003"]') && !!document.querySelector('[data-testid="local-runs"] [data-testid="run-j-0000000002"]')`,
+  clip: '[data-testid="local-jobs"]',
+}
+
 export const scenes: Scene[] = [
+  shot('machines-local-jobs-phone', 'Jobs on this computer itself, on a phone: the switch, how many at once, and its runs', 'local-jobs', { ...localJobs, size: [390, 844] }),
+  shot('machines-local-jobs-desktop', 'Jobs on this computer itself, on desktop', 'local-jobs', { ...localJobs, size: [1280, 880] }),
   shot('machines-worker-phone', 'Computers with an enrolled worker instance on a phone', 'worker-management', { ...workers, size: [390, 844] }),
   shot('machines-worker-desktop', 'Computers with an enrolled worker instance on desktop', 'worker-management', { ...workers, size: [1280, 880] }),
   shot('machines-add-worker-phone', 'Add worker on a phone: one join link to copy to the new worker', 'worker-management', { ...addWorker, size: [390, 844] }),

@@ -9,6 +9,7 @@
 
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
+import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { boardBot } from './board-cli.ts'
 
 export interface JobCliDeps {
@@ -19,6 +20,8 @@ export interface JobCliDeps {
   write: (s: string) => void
   fetch?: (url: string, init?: RequestInit) => Promise<Response>
   owner?: (port: number, home: string) => Promise<DaemonOwner>
+  /** A job on this computer is the owner's hand only (a bot or a plain loopback call is refused): create it as the owner signed in at the terminal. */
+  createAsOwner?: (body: object) => Promise<{ ok: true; job: Job } | { ok: false; error: string }>
   /** Seconds each long poll waits (default 25; tests less). */
   waitS?: number
 }
@@ -83,7 +86,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       if (f.v.ref && !f.v.repo) throw new Stop('--ref requires --repo <url>')
       let bot = f.v.bot ?? d.env.BOT_NAME
       if (f.v.card && !bot) bot = (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
-      const r = await api('POST', '/api/jobs', {
+      const body = {
         on, prompt,
         ...(f.v.card ? { card: f.v.card } : {}),
         ...(bot ? { bot } : {}),
@@ -92,8 +95,14 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.ref ? { ref: f.v.ref } : {}),
         ...(f.v.harness ? { harness: f.v.harness } : {}),
         ...(f.v.model ? { model: f.v.model } : {}),
-      })
-      const job = r.job as Job
+      }
+      let job: Job
+      if (['local', 'this', LOCAL_WORKER].includes(on.toLowerCase())) {
+        if (!d.createAsOwner) throw new Stop('a job on this computer is for the owner: run this at your own terminal')
+        const made = await d.createAsOwner(body)
+        if (!made.ok) throw new Stop(made.error)
+        job = made.job
+      } else job = (await api('POST', '/api/jobs', body)).job as Job
       if (f.b.has('detach')) {
         d.write(`${job.id}\n`)
         return 0

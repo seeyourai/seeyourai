@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { digest, randomToken, timingSafeEqual } from '../access/auth-store.ts'
 import { withMachineLock } from '../system/machine-lock.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
+import { RESERVED_WORKER_NAMES } from './local-jobs.ts'
 import { isJoinToken, newJoinToken, parseWorkerPublicKey } from './worker-trust.ts'
 
 export interface Worker {
@@ -132,6 +133,7 @@ function change<T>(authDirPath: string, fn: (f: WorkerFile) => Promise<{ file: W
 export async function createInvite(authDirPath: string, name: string, now = Date.now()): Promise<{ ok: true; token: string; expiresAt: number } | { ok: false; error: string }> {
   const n = name.trim().toLowerCase()
   if (!WORKER_NAME_RE.test(n)) return { ok: false, error: `'${name}' is not a worker name (letters, digits and '-', like demo-linux)` }
+  if (RESERVED_WORKER_NAMES.includes(n)) return { ok: false, error: `'${n}' is the name of this computer's own job runner: pick another name` }
   const token = newJoinToken()
   const codeHash = await digest(token)
   type Out = { ok: true; token: string; expiresAt: number } | { ok: false; error: string }

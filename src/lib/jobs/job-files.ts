@@ -14,6 +14,7 @@ import { digest, randomToken, timingSafeEqual } from '../access/auth-store.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { changeBoard } from '../bot/board.ts'
 import { loadWorkers } from './worker-tokens.ts'
+import { LOCAL_WORKER } from './local-jobs.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import {
   claim, finish, isFinal, JOB_ID_RE, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
@@ -25,6 +26,8 @@ export interface JobServiceOpts {
   authDirPath: string
   /** The folder of a bot on this computer, for writing on its board; null = no such bot. */
   botDir: (bot: string) => Promise<string | null>
+  /** Is this computer's own runner on (lib/jobs/local-jobs.ts)? Then it counts as an enrolled worker. */
+  localEnabled?: () => Promise<boolean>
   now?: () => number
   log?: (line: string) => void
 }
@@ -48,7 +51,7 @@ export interface JobService {
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   cancel(id: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. */
-  claimNext(worker: string, waitMs?: number): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number): Promise<{ job: Job; jobKey: string } | null>
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
   finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown }): Promise<Step>
   /** Time's effects on every open job (lost, timed out, revoked), and late card notes. */
@@ -149,7 +152,11 @@ export function createJobService(o: JobServiceOpts): JobService {
     if (swept !== job) { await save(swept); wake() }
     return toCard(swept)
   }
-  const enrolledNow = async () => new Set((await loadWorkers(o.authDirPath)).workers.map(w => w.name))
+  const enrolledNow = async () => {
+    const names = new Set((await loadWorkers(o.authDirPath)).workers.map(w => w.name))
+    if (await o.localEnabled?.().catch(() => false)) names.add(LOCAL_WORKER)
+    return names
+  }
 
   const svc: JobService = {
     create: c => serial(async () => {
@@ -192,15 +199,15 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (next !== job) { await save(next); wake() }
       return toCard(next)
     }),
-    claimNext: (worker, waitMs = 0) => waitUntil(waitMs, () => serial(async () => {
+    claimNext: (worker, waitMs = 0, cap = 1) => waitUntil(waitMs, () => serial(async () => {
       const enrolled = await enrolledNow()
       if (!enrolled.has(worker)) return null
       const open = (await all()).filter(j => j.worker === worker && !isFinal(j.status))
-      // One job at a time per worker.
+      // One job at a time per worker (this computer's own runner may be allowed more).
       for (const j of open) await settle(j, enrolled)
       const still = (await all()).filter(j => j.worker === worker && !isFinal(j.status))
-      if (still.some(j => j.status !== 'queued')) return null
-      const job = still[0]
+      if (still.filter(j => j.status !== 'queued').length >= Math.max(1, cap)) return null
+      const job = still.find(j => j.status === 'queued')
       if (!job) return null
       const jobKey = randomToken(24)
       const step = claim(job, worker, await digest(jobKey), now())
