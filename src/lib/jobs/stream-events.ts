@@ -1,7 +1,7 @@
-// Claude Code's `--output-format stream-json` lines, as a job's typed events (job-store.ts).
-// Pure: one line in, what it means out. The model's words become `progress` (they go on the card,
-// joined and rate-limited); tool calls become `tool` (shown in the stream, never on the card);
-// the final `result` record is the job's answer.
+// Claude Code and Antigravity (`agy`) `--output-format stream-json` lines, as a job's typed
+// events (job-store.ts). Pure: one line in, what it means out. The model's words become
+// `progress` (they go on the card, joined and rate-limited); tool calls become `tool` (shown
+// in the stream, never on the card); the final `result` record is the job's answer.
 
 import type { JobEvent } from './job-store.ts'
 
@@ -43,6 +43,27 @@ export function parseStreamLine(line: string): StreamLine {
     const ok = o.is_error !== true && o.subtype === 'success'
     const events: JobEvent[] = ok ? linksIn(text) : [{ type: 'error', text: cut(`claude reported ${String(o.subtype)}: ${text}`) }]
     return { kind: 'result', ok, text, events }
+  }
+  if (o.event === 'step_update') {
+    const s = o.step_update as Record<string, unknown> | undefined
+    if (s && typeof s === 'object' && s.step_type === 'agent_response' && typeof s.text_delta === 'string' && s.text_delta.trim()) {
+      return { kind: 'events', events: [{ type: 'progress', text: cut(s.text_delta) }] }
+    }
+    return { kind: 'none' }
+  }
+  if (o.event === 'result') {
+    const r = o.result as Record<string, unknown> | undefined
+    if (!r || typeof r !== 'object') return { kind: 'none' }
+    const ok = r.status === 'SUCCESS'
+    const text = typeof r.response === 'string' ? r.response : (typeof r.error === 'string' ? r.error : '')
+    const events: JobEvent[] = ok
+      ? linksIn(text)
+      : [{ type: 'error', text: cut(`antigravity reported ${String(r.status ?? 'error')}${text ? `: ${text}` : ''}`) }]
+    return { kind: 'result', ok, text, events }
+  }
+  if (o.event === 'error') {
+    const msg = typeof o.error === 'string' ? o.error : (typeof o.message === 'string' ? o.message : '')
+    return msg ? { kind: 'events', events: [{ type: 'error', text: cut(msg) }] } : { kind: 'none' }
   }
   return { kind: 'none' }
 }

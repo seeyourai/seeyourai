@@ -188,7 +188,7 @@ export function buildJobCommand(o: {
     case 'antigravity':
       return {
         args: [o.bin, '--dangerously-skip-permissions', '--output-format', 'stream-json', ...(o.model ? ['--model', o.model] : []), `--print=${o.prompt}`],
-        env: jobEnv(o.ambient),
+        env: { ...jobEnv(o.ambient), AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
       }
     case 'grok':
       return {

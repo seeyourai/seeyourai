@@ -157,6 +157,21 @@ describe('claude stream-json lines', () => {
   })
 })
 
+describe('antigravity stream-json lines', () => {
+  test('step_update text_delta is progress, result is the answer with its links, init is ignored', () => {
+    expect(parseStreamLine(JSON.stringify({ event: 'init', conversation_id: 'c1', init: { cwd: '/tmp' } }))).toEqual({ kind: 'none' })
+    expect(parseStreamLine(JSON.stringify({ event: 'step_update', step_update: { step_index: 0, state: 'DONE', step_type: 'user_input' } }))).toEqual({ kind: 'none' })
+    expect(parseStreamLine(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Checking files' } })))
+      .toEqual({ kind: 'events', events: [{ type: 'progress', text: 'Checking files' }] })
+    expect(parseStreamLine(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: '\n' } })))
+      .toEqual({ kind: 'none' })
+    expect(parseStreamLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Done, see https://example.com/pr/9.\n' } })))
+      .toEqual({ kind: 'result', ok: true, text: 'Done, see https://example.com/pr/9.\n', events: [{ type: 'link', url: 'https://example.com/pr/9' }] })
+    expect(parseStreamLine(JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'not signed in' } })))
+      .toEqual({ kind: 'result', ok: false, text: 'not signed in', events: [{ type: 'error', text: 'antigravity reported ERROR: not signed in' }] })
+  })
+})
+
 describe('the card', () => {
   const withCard = (j: Job): Job => ({ ...j, card: { bot: 'helperbot', id: 'TASK-7', written: 0, noteAt: 0, started: false, closed: false } })
   const apply = (j: Job, events: JobEvent[], now: number) => {

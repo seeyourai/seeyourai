@@ -374,6 +374,25 @@ async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, l
     let resultText = ''
     let resultOk: boolean | null = null
     const plainOut: string[] = []
+    const handleLine = (line: string): boolean => {
+      const p = parseStreamLine(line)
+      if (p.kind !== 'none') {
+        if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultOk = p.ok }
+        for (const ev of p.events) {
+          if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(ev.text, 200)}`)
+          else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(ev.text, 200)}`)
+        }
+        queue.push(...p.events)
+        return p.events.length > 0
+      }
+      if (harness !== 'claude' && harness !== 'ollama' && line.trim() && !line.trimStart().startsWith('{')) {
+        plainOut.push(line)
+        log(`job ${job.id}: ${oneLine(line, 200)}`)
+        queue.push({ type: 'progress', text: line.slice(0, 6000) })
+        return true
+      }
+      return false
+    }
     let partial = ''
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
@@ -384,21 +403,7 @@ async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, l
       while ((nl = partial.indexOf('\n')) >= 0) {
         const line = partial.slice(0, nl)
         partial = partial.slice(nl + 1)
-        const p = parseStreamLine(line)
-        if (p.kind !== 'none') {
-          if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultOk = p.ok }
-          for (const ev of p.events) {
-            if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(ev.text, 200)}`)
-            else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(ev.text, 200)}`)
-          }
-          queue.push(...p.events)
-          got ||= p.events.length > 0
-        } else if (harness !== 'claude' && harness !== 'ollama' && line.trim() && !line.trimStart().startsWith('{')) {
-          plainOut.push(line)
-          log(`job ${job.id}: ${oneLine(line, 200)}`)
-          queue.push({ type: 'progress', text: line.slice(0, 6000) })
-          got = true
-        }
+        if (handleLine(line)) got = true
       }
       if (got) void flush()
     })
@@ -418,13 +423,24 @@ async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, l
     const code = await exited
     stopBeat()
     d.signal?.removeEventListener('abort', onAbort)
+    if (partial) {
+      handleLine(partial)
+      partial = ''
+    }
     if (inFlight) await inFlight
     if (!revoked && (queue.length || batch)) await flush()
     if (!revoked) {
-      const ok = resultOk !== null ? resultOk && code === 0 : code === 0
-      const status = killedFor ? (killedFor === 'timeout' ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
       const text = resultText || (plainOut.length ? plainOut.join('\n').slice(0, MAX_RESULT_BYTES) : '')
-      const result = text || (status === 'failed' ? `${harness} exited ${code ?? 'abnormally'}${stderrTail.trim() ? `: ${stderrTail.trim().slice(-500)}` : ''}` : '')
+      const hasOutput = text.trim().length > 0
+      const ok = !killedFor && (resultOk !== null ? resultOk && code === 0 : code === 0) && hasOutput
+      const status = killedFor ? (killedFor === 'timeout' ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
+      const tail = stderrTail.trim().slice(-500)
+      const failMsg = code !== 0
+        ? `${harness} exited ${code ?? 'abnormally'}${tail ? `: ${tail}` : ''}`
+        : tail
+          ? `${harness} printed nothing: ${tail}`
+          : `${harness} printed nothing; is it signed in / installed?`
+      const result = hasOutput ? text : (status === 'failed' ? failMsg : '')
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
       await f(`${base}/finish`, { method: 'POST', headers, body: JSON.stringify({ status, result, exitCode: code }), signal: AbortSignal.timeout(20_000) })
         .catch(e => log(`job ${job.id}: could not report the end (${e instanceof Error ? e.message : String(e)})`))
