@@ -15,6 +15,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, computerState, relative, type HiddenComputer, type Peer, type WorkerInstance, type WorkerInstanceInfo, type WorkerInviteResult } from '../api.ts'
 import { copyText } from '../copy-text.ts'
+import { newestKnown, workerUpdateLine, workerUpdateResult } from '../update-home.ts'
+import { useSelfUpdate } from '../components/HomeUpdate.tsx'
+import { WhatsNew } from '../components/WhatsNew.tsx'
 import { usePoll } from '../hooks.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -161,7 +164,7 @@ const HARNESS_LABELS: readonly { key: keyof WorkerInstanceInfo['harnesses']; lab
   { key: 'ollama', label: 'ollama' },
 ]
 
-export function WorkerCard({ worker, isOwner, onChanged }: { worker: WorkerInstance; isOwner: boolean; onChanged: () => void }) {
+export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { worker: WorkerInstance; isOwner: boolean; newest?: string | null; onChanged: () => void }) {
   const [confirmKind, setConfirmKind] = useState<'update' | 'restart' | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [auditWarning, setAuditWarning] = useState(false)
@@ -203,11 +206,7 @@ export function WorkerCard({ worker, isOwner, onChanged }: { worker: WorkerInsta
         setNote({ tone: 'err', text: cmd.error ?? `${kind} failed` })
       } else if (cmd.status === 'done') {
         if (kind === 'update') {
-          const r = (cmd.result ?? {}) as { oldVersion?: string; newVersion?: string; updated?: boolean; summary?: string }
-          const text = r.oldVersion && r.newVersion
-            ? (r.updated === false ? `Already up to date (v${r.newVersion})` : `Updated v${r.oldVersion} → v${r.newVersion}`)
-            : (r.summary ?? 'Updated')
-          setNote({ tone: 'ok', text })
+          setNote(workerUpdateResult(cmd))
         } else if (request.kind === 'agent') {
           setNote({ tone: 'ok', text: `${request.action === 'start' ? 'Started' : 'Stopped'} ${request.agent}` })
         } else {
@@ -239,6 +238,15 @@ export function WorkerCard({ worker, isOwner, onChanged }: { worker: WorkerInsta
             <Badge variant="dashed">worker</Badge>
           )}
         </div>
+        {(() => {
+          const offer = workerUpdateLine(worker, newest, isOwner)
+          return offer && (
+            <div className="small mt-1.5 flex flex-wrap items-center gap-2" data-testid="worker-behind">
+              <span className="text-warn">{offer.text}</span>
+              <WhatsNew from={offer.from} to={offer.to} />
+            </div>
+          )
+        })()}
         <div className="small muted mt-1.5">
           {worker.connected ? 'Connected' : worker.lastSeen ? `Last seen ${relative(new Date(worker.lastSeen).toISOString())}` : 'Waiting for worker'}
           {worker.job && <> · running job <span className="mono-sm">{worker.job}</span></>}
@@ -493,6 +501,8 @@ export function MachinesView() {
   const { hostOf } = useHostMap()
   const [open, setOpen] = useState<string | null>(null)
   const workerList = workers.data?.workers ?? []
+  const selfUpdate = useSelfUpdate()
+  const newest = newestKnown([...(peers.data?.peers ?? []), ...workerList.map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const invites = workers.data?.invites ?? []
   const isOwner = workers.data?.isOwner === true
   const [adding, setAdding] = useState(false)
@@ -554,7 +564,7 @@ export function MachinesView() {
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,380px),1fr))] gap-3">
               {[...workerList]
                 .sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name))
-                .map(w => <WorkerCard key={w.name} worker={w} isOwner={isOwner} onChanged={workers.reload} />)}
+                .map(w => <WorkerCard key={w.name} worker={w} isOwner={isOwner} newest={newest} onChanged={workers.reload} />)}
             </div>
           ) : (
             <Empty>No workers yet. A worker is another of your computers that runs jobs for this one.</Empty>

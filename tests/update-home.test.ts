@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { compareVersions } from '../src/lib/core/release-version.ts'
-import { newestKnown, peerUpdateLine, selfUpdateLine, type UpdateFacts, type UpdatePhase } from '../src/ui/update-home.ts'
+import { newestKnown, peerUpdateLine, selfUpdateLine, workerUpdateLine, workerUpdateResult, type UpdateFacts, type UpdatePhase } from '../src/ui/update-home.ts'
 
 // Imported by a computed name: browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
@@ -111,5 +111,41 @@ describe('other computers', () => {
     expect(html.match(/<button/g)).toHaveLength(1)
     expect(html).toContain('data-testid="whats-new"')
     expect(html).not.toMatch(/>Update(<| now)/)
+  })
+})
+
+describe('an enrolled worker', () => {
+  const w = (version: string | null, connected = true) => ({ name: 'demo-linux', connected, info: version ? { version } : null })
+
+  test('behind the newest release: "from → newest", and the Update button for the owner while it is connected', () => {
+    expect(workerUpdateLine(w('2026.12.10'), '2026.12.15', true)).toEqual({ text: 'Update available: 2026.12.10 → 2026.12.15', canUpdate: true, from: '2026.12.10', to: '2026.12.15' })
+    expect(workerUpdateLine(w('2026.12.10'), '2026.12.15', false)!.canUpdate).toBe(false)
+    expect(workerUpdateLine(w('2026.12.10', false), '2026.12.15', true)!.canUpdate).toBe(false)
+  })
+
+  test('up to date, ahead, unknown or a dev build: nothing to say', () => {
+    expect(workerUpdateLine(w('2026.12.15'), '2026.12.15', true)).toBeNull()
+    expect(workerUpdateLine(w('2026.12.16'), '2026.12.15', true)).toBeNull()
+    expect(workerUpdateLine(w(null), '2026.12.15', true)).toBeNull()
+    expect(workerUpdateLine(w('2026.12.10-dev+abc'), '2026.12.15', true)).toBeNull()
+    expect(workerUpdateLine(w('2026.12.10'), null, true)).toBeNull()
+  })
+
+  test('what the worker reports back', () => {
+    expect(workerUpdateResult({ status: 'done', result: { oldVersion: '2026.12.10', newVersion: '2026.12.15', updated: true } })).toEqual({ tone: 'ok', text: 'Updated v2026.12.10 → v2026.12.15' })
+    expect(workerUpdateResult({ status: 'done', result: { oldVersion: '2026.12.15', newVersion: '2026.12.15', updated: false } }).text).toBe('Already up to date (v2026.12.15)')
+    expect(workerUpdateResult({ status: 'failed', error: 'busy, a job is running' })).toEqual({ tone: 'err', text: 'busy, a job is running' })
+    expect(workerUpdateResult({ status: 'running' }).tone).toBe('err')
+  })
+
+  test('the page: an Update button and the notes, no address or version to choose', async () => {
+    const { WorkerUpdate } = (await ui('components/HomeUpdate.tsx')) as { WorkerUpdate: (p: object) => ReturnType<typeof createElement> }
+    const html = renderToStaticMarkup(createElement(WorkerUpdate as never, { worker: w('2026.12.10'), newest: '2026.12.15', isOwner: true, onChanged: () => {} }))
+    expect(html).toContain('Update available: 2026.12.10 → 2026.12.15')
+    expect(html).toMatch(/>Update</)
+    expect(html).not.toContain('<input')
+    // Not the owner: no button, and it says who can.
+    const other = renderToStaticMarkup(createElement(WorkerUpdate as never, { worker: w('2026.12.10'), newest: '2026.12.15', isOwner: false, onChanged: () => {} }))
+    expect(other).not.toMatch(/>Update</)
   })
 })

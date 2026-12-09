@@ -62,11 +62,13 @@ const deps = (o: { fail?: boolean } = {}): UpdateRouteDeps => ({
   now: () => clock,
 })
 const opts = (d = deps()) => ({ harnessDir: harness, seeyouraiHome: home, port: 4399, runner: ['/x/bin/seeyourai'], deps: d })
-const call = async (method: string, path = '/api/harness/update', access?: 'full' | 'login' | 'host', d?: UpdateRouteDeps, o: { body?: unknown; origin?: string } = {}) => {
+/** The Owner's own signed-in session, sign-in required: what starting an update needs. */
+const OWNER = { via: 'session', signIn: true, scope: 'owner' } as const
+const call = async (method: string, path = '/api/harness/update', access: 'full' | 'login' | 'host' | undefined = 'full', d?: UpdateRouteDeps, o: { body?: unknown; origin?: string } = {}) => {
   const url = new URL(`http://127.0.0.1${path}`)
   const headers: Record<string, string> = { host: '127.0.0.1', ...(o.origin ? { origin: o.origin } : {}) }
   const body = method === 'POST' ? JSON.stringify(o.body ?? { expect: NEW }) : undefined
-  const r = (await updateRoutes(new Request(url.href, { method, headers, body }), url, { access }, opts(d)))!
+  const r = (await updateRoutes(new Request(url.href, { method, headers, body }), url, { access, ...(access === 'full' ? OWNER : {}) }, opts(d)))!
   return { status: r.status, body: (await r.json()) as any }
 }
 /** A pid that is not running any more. */
@@ -167,6 +169,20 @@ describe('GET', () => {
     const r = await call('GET')
     expect(r.body).toMatchObject({ updating: true, run: { id: 'r3', interrupted: false } })
     expect(plans).toEqual([])
+  })
+})
+
+describe('POST needs the Owner session', () => {
+  test('Full, a network-only caller, sign-in off, a loopback program and another computer are refused; nothing starts', async () => {
+    const url = new URL('http://127.0.0.1/api/harness/update')
+    const post = async (ctx: object) => (await updateRoutes(new Request(url.href, { method: 'POST', headers: { host: '127.0.0.1' }, body: JSON.stringify({ expect: NEW }) }), url, ctx, opts()))!.status
+    expect(await post({ access: 'full', via: 'session', signIn: true, scope: 'full' })).toBe(403)
+    expect(await post({ access: 'full', via: 'perimeter', signIn: false })).toBe(403)
+    expect(await post({ access: 'full', via: 'session', signIn: false, scope: 'owner' })).toBe(403)
+    expect(await post({ access: 'full', via: 'loopback' })).toBe(403)
+    expect(await post({ access: 'full', via: 'host' })).toBe(403)
+    expect(spawned).toEqual([])
+    expect(await post({ access: 'full', ...OWNER })).toBe(202)
   })
 })
 
@@ -275,10 +291,10 @@ describe('through the daemon', () => {
         expect([origin, r.status]).toEqual([origin, 403])
       }
       expect(spawned).toEqual([])
-      // Our own page may.
+      // Our own page, but with no signed-in Owner session (a local program): refused too.
       const ok = await fetch(base, { method: 'POST', headers: { origin: `http://127.0.0.1:${server.port}`, 'content-type': 'application/json' }, body: JSON.stringify({ expect: NEW }) })
-      expect(ok.status).toBe(202)
-      expect(spawned).toHaveLength(1)
+      expect(ok.status).toBe(403)
+      expect(spawned).toEqual([])
       expect((await fetch(base, { headers: { origin: 'https://evil.example' } })).status).toBe(403)
     } finally {
       if (env === undefined) delete process.env.SEEYOURAI_TLS_PORT
@@ -435,7 +451,7 @@ describe('a binary install', () => {
   const bcall = async (method: string, o: { body?: unknown; path?: string } = {}) => {
     const url = new URL(`http://127.0.0.1${o.path ?? '/api/harness/update'}`)
     const body = method === 'POST' ? JSON.stringify(o.body ?? { version: 'v2026.12.2' }) : undefined
-    const r = (await updateRoutes(new Request(url.href, { method, headers: { host: '127.0.0.1' }, body }), url, { access: 'full' }, { ...opts(bdeps()), binary: bin }))!
+    const r = (await updateRoutes(new Request(url.href, { method, headers: { host: '127.0.0.1' }, body }), url, { access: 'full', ...OWNER }, { ...opts(bdeps()), binary: bin }))!
     return { status: r.status, body: (await r.json()) as any }
   }
 
@@ -477,7 +493,7 @@ describe('a binary install', () => {
   test('POST from another page or a device without full access starts nothing, as for a checkout', async () => {
     const url = new URL('http://127.0.0.1/api/harness/update')
     const post = (access: 'full' | 'login', origin?: string) =>
-      updateRoutes(new Request(url.href, { method: 'POST', headers: { host: '127.0.0.1', ...(origin ? { origin } : {}) }, body: JSON.stringify({ version: 'v2026.12.2' }) }), url, { access }, { ...opts(bdeps()), binary: bin })
+      updateRoutes(new Request(url.href, { method: 'POST', headers: { host: '127.0.0.1', ...(origin ? { origin } : {}) }, body: JSON.stringify({ version: 'v2026.12.2' }) }), url, { access, ...(access === 'full' ? OWNER : {}) }, { ...opts(bdeps()), binary: bin })
     expect((await post('full', 'https://evil.example'))!.status).toBe(403)
     expect((await post('login'))!.status).toBe(403)
     expect((await post('full', 'null'))!.status).toBe(403)

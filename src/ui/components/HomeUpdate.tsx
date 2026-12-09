@@ -2,11 +2,13 @@
 // update `seeyourai update` does, through GET and POST /api/harness/update (the Computers page's
 // panel, HarnessPanel, uses the same route). The button asks twice, in place: "Update" then
 // "Update now?". The update restarts this dashboard, so the page keeps asking until it answers
-// again with the run done; bots keep running. Another computer's line is a link to its own page.
+// again with the run done; bots keep running. An enrolled worker's Update tells that worker, over
+// its own connection, to take the newest official release (POST /api/workers/<name>/update: no
+// version or address goes with it). Any other computer's line is a link to its own page.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type HarnessUpdateInfo } from '../api.ts'
-import { comparable, peerUpdateLine, selfUpdateLine, type UpdatePhase } from '../update-home.ts'
+import { comparable, peerUpdateLine, selfUpdateLine, workerUpdateLine, workerUpdateResult, type UpdatePhase, type WorkerFacts } from '../update-home.ts'
 import { WhatsNew } from './WhatsNew.tsx'
 import type { PeerAddr } from '../work-links.ts'
 
@@ -104,6 +106,49 @@ export function PeerUpdate({ peer, newest, peers }: { peer: { name: string; vers
       <span>{line.text}</span>
       {comparable(peer.version) && comparable(newest) && <WhatsNew from={peer.version} to={newest} />}
       {line.href ? <a className="btn slim ghost" href={line.href} target="_blank" rel="noopener noreferrer">Open its dashboard</a> : <span className="faint">update it on that computer</span>}
+    </div>
+  )
+}
+
+/**
+ * An enrolled worker's line, with Update for the owner: two taps, then the command is followed
+ * until the worker reports back (it updates and restarts its own dashboard, so this can take minutes).
+ */
+export function WorkerUpdate({ worker, newest, isOwner, onChanged }: { worker: WorkerFacts; newest: string | null; isOwner: boolean; onChanged: () => void }) {
+  const [phase, setPhase] = useState<'idle' | 'confirming' | 'running'>('idle')
+  const [note, setNote] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+  useEffect(() => {
+    if (phase !== 'confirming') return
+    const t = setTimeout(() => setPhase('idle'), CONFIRM_MS)
+    return () => clearTimeout(t)
+  }, [phase])
+  const line = workerUpdateLine(worker, newest, isOwner)
+  if (!line && !note) return null
+
+  const run = async () => {
+    setPhase('running'); setNote(null)
+    try {
+      let { command } = await api.workerUpdate(worker.name)
+      for (let i = 0; i < 41 && command.status !== 'done' && command.status !== 'failed'; i++) command = (await api.workerCommand(worker.name, command.id, 15)).command
+      setNote(workerUpdateResult(command))
+      onChanged()
+    } catch (e) {
+      setNote({ tone: 'err', text: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setPhase('idle')
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-[12.5px] text-dim" data-testid="worker-update">
+      {phase === 'running' ? <span role="status">Updating {worker.name}… it restarts its dashboard when done.</span> : note ? <span role="status" className={TONE[note.tone]}>{note.text}</span> : line && <span>{phase === 'confirming' ? `${line.text}. Its dashboard restarts; agents keep running.` : line.text}</span>}
+      {line && !note && phase !== 'running' && (
+        <>
+          {line.canUpdate
+            ? <button className="btn slim" onClick={() => (phase === 'confirming' ? void run() : setPhase('confirming'))}>{phase === 'confirming' ? 'Update now?' : 'Update'}</button>
+            : <span className="faint">{worker.connected ? 'the owner can update it' : 'not connected'}</span>}
+          <WhatsNew from={line.from} to={line.to} />
+        </>
+      )}
     </div>
   )
 }

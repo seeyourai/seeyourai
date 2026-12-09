@@ -28,7 +28,19 @@ const sheet = `${offer} && !!document.querySelector('[data-testid=release-2026\\
 const open = async (page: Page) => { await exampleOffer(page); await page.waitForFunction(offer); await page.locator('[data-testid=host-self] [data-testid=whats-new]').click() }
 const base = { motion: 'reduce', clock: 'fixed', path: '/', ready: `!!document.querySelector('.app')` } as const
 
+// An enrolled worker on an older release: demo-mac, a worker of this computer (the stage's peer), so its line
+// has an Update button that tells it to take the newest release, instead of a link to its own dashboard.
+const workerOffer = async (page: Page) => {
+  await exampleOffer(page)
+  await page.route('**/api/workers', r => r.fulfill({ json: { isOwner: true, legacyWorkers: 0, invites: [], workers: [{ name: 'demo-mac', createdAt: 1, job: null, connected: true, lastSeen: 1, info: { version: '2026.12.19', os: { platform: 'darwin', release: '25.0', arch: 'arm64' }, cpuCores: 8, memory: { totalBytes: 17179869184, freeBytes: 8589934592 }, disk: null, harnesses: { claude: true, antigravity: false, grok: false, codex: false, ollama: false }, agents: [{ name: 'buildbot', status: 'RUNNING' }], uptimeSec: 86400, collectedAt: 1 } }] } }))
+  await page.reload()
+}
+const workerLine = `!!document.querySelector('[data-testid=worker-update] [data-testid=whats-new]')?.textContent.includes('2 versions') && [...document.querySelectorAll('[data-testid=worker-update] button')].some(b => b.textContent === 'Update')`
+
 export const scenes: Scene[] = [
+  shot('worker-update-phone', 'Home on a phone: the Update for this computer, and an enrolled worker (demo-mac) on an older release with its own "Update available: 2026.12.19 → 2026.12.21" and Update button', 'whats-new', {
+    ...base, size: [390, 844], act: workerOffer, then: workerLine,
+  }),
   shot('whats-new-offer-phone', 'Home on a phone: "Update available: 2026.12.18 → 2026.12.21" with Update and What\'s new (3 versions), and another computer\'s line with What\'s new (2 versions)', 'whats-new', {
     ...base, size: [390, 844], act: exampleOffer, then: offer,
   }),

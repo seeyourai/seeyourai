@@ -1321,6 +1321,33 @@ describe('the primary instance manages its worker instances', () => {
     } finally { svc.close() }
   })
 
+  test('update goes only to an enrolled worker, and carries nothing the caller chose: a plain peer is refused, a version or address is dropped', async () => {
+    const home = await authHome(true)
+    const dir = authDir(home)
+    const invite = await createInvite(dir, 'worker-box')
+    if (!invite.ok) throw new Error(invite.error)
+    const enrolled = await consumeInvite(dir, invite.token, { nodeId: 'nw', publicKey: KEY.publicKey })
+    if (!enrolled.ok) throw new Error(enrolled.error)
+    const svc = createWorkerCommandService({ home, authDirPath: dir, log: () => {} })
+    try {
+      // Another computer on the tailnet that was never enrolled: no command, no queue entry.
+      expect(await svc.enqueue({ worker: 'demo-peer', kind: 'update' })).toMatchObject({ ok: false, status: 404 })
+      const smuggled = { worker: 'worker-box', kind: 'update', version: 'v1.0.0', url: 'https://example.invalid/x', expect: 'a'.repeat(40) } as never
+      const queued = await svc.enqueue(smuggled)
+      if (!queued.ok) throw new Error(queued.error)
+      expect(queued.command).not.toHaveProperty('version')
+      expect(queued.command).not.toHaveProperty('url')
+      expect(queued.command).not.toHaveProperty('expect')
+      const claimed = (await svc.claimNext('worker-box', enrolled.worker.tokenHash))!
+      expect(claimed).toMatchObject({ kind: 'update', worker: 'worker-box' })
+      expect(Object.keys(claimed).sort()).not.toContain('url')
+      // The worker reports back what it did: the status the page shows.
+      expect(await svc.authorize('worker-box', claimed.enrollment, { id: claimed.id, kind: 'update' }, claimed.deliveryNonce!)).toBe(true)
+      const done = await svc.finish(claimed.id, 'worker-box', claimed.enrollment, { nonce: claimed.deliveryNonce, ok: true, result: { oldVersion: '2026.12.1', newVersion: '2026.12.2', updated: true } })
+      expect(done).toMatchObject({ ok: true, command: { status: 'done', result: { newVersion: '2026.12.2' } } })
+    } finally { svc.close() }
+  })
+
   test('a worker refuses an agent command after the primary revokes a delivered claim', async () => {
     await withPair(async h => {
       await enrolPair(h)

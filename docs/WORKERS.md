@@ -192,6 +192,7 @@ seeyourai worker agent demo-linux start helperbot
 - `update` always runs the worker's own `seeyourai update` to the newest official release with its
   existing release checks. The primary instance cannot supply a URL, file, or ref. If the worker's
   harness is a submodule of an agent repo, commit the submodule bump in that repo to persist the pin.
+- Home shows each enrolled worker that runs an older release than the newest known ("Update available: 2026.12.10 → 2026.12.15", with What's new and its count), and the owner's Update button there sends this same command. A computer that is not an enrolled worker only gets a link to its own dashboard.
 - Every management action is logged on both sides (`<home>/worker-commands/audit.log` on the primary
   instance, `<home>/worker/manage.log` on the worker instance).
 
