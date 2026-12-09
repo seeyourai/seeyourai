@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { androidLink } from '../src/ui/android-app.ts'
-import { appNotice, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readUpdateInfo, type NoticeInput } from '../src/ui/app-notice.ts'
+import { appNotice, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readInstallEvent, readUpdateInfo, type NoticeInput } from '../src/ui/app-notice.ts'
 
 const latest = androidLink({ versionCode: 9, versionName: '2026.12.17' })
 const inApp = { inApp: true, canCheck: true, canInstall: false, installed: '2026.12.16' }
@@ -88,6 +88,23 @@ describe('the Update button', () => {
     expect(f.button).toBe('Update')
     expect(f.disabled).toBe(false)
     expect(f.line).not.toBe(V)
+    expect(installView(true, 'failed', V, 'Install permission was not granted')).toEqual({
+      button: 'Update',
+      disabled: false,
+      line: 'Install permission was not granted',
+    })
+  })
+  test('app.install events update or reset the row', () => {
+    expect(readInstallEvent({ state: 'downloading' })).toEqual({ phase: 'started', message: null })
+    expect(readInstallEvent({ state: 'installing' })).toEqual({ phase: 'started', message: null })
+    expect(readInstallEvent({ state: 'idle' })).toEqual({ phase: 'idle', message: null })
+    expect(readInstallEvent({ state: 'busy' })).toEqual({ phase: 'busy', message: null })
+    expect(readInstallEvent({ state: 'failed', message: 'install permission was not granted' })).toEqual({
+      phase: 'failed',
+      message: 'Install permission was not granted',
+    })
+    expect(readInstallEvent({ state: 'failed' })).toEqual({ phase: 'failed', message: null })
+    for (const x of [null, {}, { state: 'unknown' }, { state: 1 }]) expect(readInstallEvent(x)).toBeNull()
   })
   test('each reply of app.install', () => {
     expect(installOutcome({ started: true, versionName: '1', versionCode: 2 })).toEqual({ phase: 'started', hide: false })

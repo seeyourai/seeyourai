@@ -150,6 +150,21 @@ class AppInstallFromPageTest {
         assertEquals(2, SHELL_CAPABILITIES["update"])
         assertTrue(bridgeScript().contains("\"update\":2"))
     }
+
+    @Test fun resumeAfterPermissionContinuesWhenGrantedAndStopsWhenDenied() {
+        assertEquals(PermissionResume.Nothing, resumeAfterPermission(null, canInstall = true, installed = 7, busy = false))
+        assertEquals(PermissionResume.Nothing, resumeAfterPermission(build, canInstall = true, installed = 7, busy = true))
+        assertEquals(PermissionResume.Continue(build), resumeAfterPermission(build, canInstall = true, installed = 7, busy = false))
+        assertEquals(PermissionResume.Denied, resumeAfterPermission(build, canInstall = false, installed = 7, busy = false))
+        assertEquals(PermissionResume.AlreadyInstalled, resumeAfterPermission(build, canInstall = true, installed = build.versionCode, busy = false))
+        assertEquals(PermissionResume.AlreadyInstalled, resumeAfterPermission(build, canInstall = false, installed = build.versionCode + 1, busy = false))
+    }
+
+    @Test fun installEventsCarryStateAndOptionalMessage() {
+        assertEquals(mapOf<String, Any?>("state" to "downloading"), installEventToPage("downloading"))
+        assertEquals(mapOf<String, Any?>("state" to "downloading"), installEventToPage("downloading", "  "))
+        assertEquals(mapOf<String, Any?>("state" to "failed", "message" to "permission denied"), installEventToPage("failed", "permission denied"))
+    }
 }
 
 class UpdateScheduleTest {

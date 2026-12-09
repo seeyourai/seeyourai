@@ -48,6 +48,10 @@ class AppUpdater(context: Context, private val server: String) : AppUpdates {
     /** The newer build the last answered check found (null: none). Main thread. */
     private var offered: LatestBuild? = null
 
+    /** A build whose install paused to open Android's "install unknown apps" settings. Main thread. */
+    private var awaitingPermission: LatestBuild? = null
+    private var awaitingStep: ((Step) -> Unit)? = null
+
     /** The screen's way to run an install the page asked for (shows its prompt, then [install]). Main thread. */
     var onInstall: ((LatestBuild) -> Unit)? = null
 
@@ -98,17 +102,50 @@ class AppUpdater(context: Context, private val server: String) : AppUpdates {
         data class Failed(val why: String) : Step
     }
 
+    fun cancelPendingPermission() {
+        awaitingPermission = null
+        awaitingStep = null
+    }
+
+    /** The app came back to the foreground: continue an install that was waiting for permission. Main thread. */
+    fun resumeInstall() {
+        val build = awaitingPermission
+        val step = awaitingStep
+        when (val decision = resumeAfterPermission(build, app.packageManager.canRequestPackageInstalls(), installedVersion(), busy)) {
+            PermissionResume.Nothing -> Unit
+            PermissionResume.AlreadyInstalled -> {
+                cancelPendingPermission()
+                step?.invoke(Step.Failed("this version is already installed"))
+            }
+            is PermissionResume.Continue -> {
+                cancelPendingPermission()
+                install(decision.build, step ?: {})
+            }
+            PermissionResume.Denied -> {
+                cancelPendingPermission()
+                step?.invoke(Step.Failed("install permission was not granted"))
+            }
+        }
+    }
+
     /** Download, check and install [build]. [step] runs on the main thread. */
     fun install(build: LatestBuild, step: (Step) -> Unit) {
         if (busy) return
+        cancelPendingPermission()
         if (!isUpdate(build.versionCode, installedVersion())) { step(Step.Failed("this version is already installed")); return }
         if (!app.packageManager.canRequestPackageInstalls()) {
+            awaitingPermission = build
+            awaitingStep = step
             step(Step.NeedsPermission)
-            runCatching {
+            val opened = runCatching {
                 app.startActivity(
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
+            }.isSuccess
+            if (!opened) {
+                cancelPendingPermission()
+                step(Step.Failed("could not open Android's install settings"))
             }
             return
         }
