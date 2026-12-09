@@ -917,7 +917,7 @@ A page that is closed cannot show any of this; that needs push messages, which t
 ## Signing in
 
 Off by default. `seeyourai auth pin`, then `auth require watch` and `auth require on`,
-ask every device but this machine for a PIN, once per browser for 90 days. Other hosts
+ask every device but this machine for a PIN, once per browser for 30 days. Other hosts
 running seeyourai cannot type one: on each, `seeyourai auth hosts add <the other>`
 or their mail is refused, and with `--chat` their chats work too
 ([what that lets in](SECURITY.md#sign-in)). **Access** in the dashboard shows the state and the

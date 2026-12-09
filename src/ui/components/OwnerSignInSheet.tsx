@@ -81,8 +81,8 @@ export function OwnerSignInSheet() {
     <Sheet open={refusal !== null} onOpenChange={o => { if (!o) finishOwnerSignIn(false) }}>
       <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-xl" data-testid="owner-signin-sheet">
         <SheetHeader>
-          <SheetTitle>Sign in to {refusal?.action ?? 'do this'}</SheetTitle>
-          <SheetDescription>Only the owner can do this. Sign in, and it carries on.</SheetDescription>
+          <SheetTitle>{refusal?.reason === 'confirm-it-is-you' ? `Confirm it's you to ${refusal.action}` : `Sign in to ${refusal?.action ?? 'do this'}`}</SheetTitle>
+          <SheetDescription>{refusal?.reason === 'confirm-it-is-you' ? 'You are signed in, but this is too important to rest on a browser left open. Sign in again now, and it carries on.' : 'Only the owner can do this. Sign in, and it carries on.'}</SheetDescription>
         </SheetHeader>
         {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} />}
       </SheetContent>

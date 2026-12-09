@@ -72,7 +72,7 @@ and the short sign-in list's routes need the owner, a signed-in full-access brow
 `*.local`, this machine's name, or one listed in `SEEYOURAI_DASHBOARD_HOSTS`.
 The Host check blocks DNS rebinding.
 
-When approving (on `/approve?id=...`, the Access page, or `seeyourai auth devices approve <code> --scope <full|no-terminal|chat>`), the owner chooses the session's scope (`no-terminal` by default). The scope is stored on the session and can be changed or revoked later on the Access page.
+When approving (on `/approve?id=...`, the Access page, or `seeyourai auth devices approve <code> --scope <owner|full|no-terminal|chat>`; Owner needs a fresh sign-in and the https address, and lasts 30 days, see [SECURITY](SECURITY.md)), the owner chooses the session's scope (`no-terminal` by default). The scope is stored on the session and can be changed or revoked later on the Access page.
 
 ## Short sign-in devices
 

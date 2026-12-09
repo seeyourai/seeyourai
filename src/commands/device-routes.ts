@@ -10,11 +10,18 @@
 //     POST /api/devices/approve  { id }
 //     POST /api/devices/deny     { id }
 //     POST /api/devices/revoke   { id }          → a session handle (request id, or s-… for a login)
+//                                                  Closes that browser's open chats and terminals at once.
 //     POST /api/devices/capability { id, name, on } → one of that session's capabilities
 //                                                  (lib/access/capabilities); a signed-in session only, never
 //                                                  this machine's loopback, so a bot cannot change it.
 //                                                  Terminal off ends that browser's open terminals.
 //     GET  /api/devices/names                    → { names: { <device id>: <display name> } }, for the chat
+//
+//   OWNER GRANTS (the owner's session AND a fresh proof: a sign-in under 5 minutes old, route-kit requireFreshProof):
+//     POST /api/devices/approve  { id, scope: 'owner' }   approve a request straight to Owner (HTTPS only, 30 days)
+//     POST /api/devices/grant-owner  { id }               raise an approved device to Owner
+//     POST /api/devices/revoke-owners {}                  sign out every Owner device (this one too)
+//   Every grant tells the other Owner devices and the owner's alert channel (lib/access/owner-notice).
 //
 //   THE OWNER'S OWN SESSION ONLY (route-kit requireOwnerSession: not this machine, not a bot):
 //     POST /api/devices/rename   { id, name }    → an approved device's display name; its id stays
@@ -28,10 +35,12 @@
 // routes also refuse a Host header that only DNS rebinding would produce.
 
 import { digest, loadAuth, signInMode } from '../lib/access/auth-store.ts'
-import { cleanDeviceName, deviceNames, ensureDeviceFor, isDeviceId, renameDevice } from '../lib/access/devices.ts'
+import { cleanDeviceName, defaultDeviceName, deviceNames, ensureDeviceFor, isDeviceId, renameDevice } from '../lib/access/devices.ts'
 import {
   createDeviceRequestStore,
   DEVICE_SESSION_TTL_MS,
+  grantOwnerByHandle,
+  revokeOwnerSessions,
   ID_RE,
   isTrustedHostHeader,
   listSessions,
@@ -48,14 +57,15 @@ import {
   type SeenTracker,
 } from '../lib/access/device-requests.ts'
 import { CAPABILITIES, isCapability } from '../lib/access/capabilities.ts'
-import { DEFAULT_DEVICE_SCOPE, isGrantableScope } from '../lib/access/scope-policy.ts'
+import { DEFAULT_DEVICE_SCOPE, isGrantableScope, isSessionScope } from '../lib/access/scope-policy.ts'
+import { queueOwnerNotice } from '../lib/access/owner-notice.ts'
 import type { DeviceNotifier } from '../lib/access/device-notifier.ts'
 import { normalizeIp } from '../lib/access/peer-access.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SHORT_SESSION_TTL_MS, shortSignInFor } from '../lib/access/short-signin.ts'
 import { inspectTlsSummary, type TlsSummary } from '../lib/access/tls-cert.ts'
 import type { Throttle } from '../lib/access/throttle.ts'
 import { parseCookies, SESSION_COOKIE, sessionCookie } from './auth-routes.ts'
-import { hasFullAccess, NO_STORE, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { hasFullAccess, NO_STORE, requireFreshProof, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export { createDeviceRequestStore }
 
@@ -82,6 +92,8 @@ export type DeviceRouteDeps = {
   tlsInfo?: () => Promise<TlsSummary>
   /** Clock for tests; defaults to Date.now. */
   now?: () => number
+  /** Tells the waiting Owner-grant notices (lib/access/owner-notice), now: the daemon's sender. Absent = they wait for its next sweep. */
+  ownerNotices?: { drain(): Promise<unknown> }
 }
 
 const json = (body: unknown, status = 200, extra?: Headers) => {
@@ -134,6 +146,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
       name: n.name,
       device: summarizeUserAgent(req.headers.get('user-agent')),
       shortSignIn: await shortSignInFor(deps.authDirPath, ip),
+      https: deps.secure,
     }, now())
     if (out.kind === 'limited') {
       log(`daemon: DEVICE REQUEST refused from ${ip} — ${out.scope === 'ip' ? 'this address' : 'everyone'} hit the hourly limit`)
@@ -165,7 +178,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     const body = (await req.json().catch(() => null)) as { id?: unknown; secret?: unknown } | null
     const id = typeof body?.id === 'string' ? body.id : ''
     const secret = typeof body?.secret === 'string' ? body.secret : ''
-    const c = await deps.store.claim(id, secret, now())
+    const c = await deps.store.claim(id, secret, now(), { https: deps.secure })
     if (c.kind === 'not-found') {
       const f = deps.throttle.fail(ip, 'device')
       return json({ error: 'no such request', ...(f.locked ? { retryAfterSec: f.retryAfterSec } : {}) }, 404)
@@ -174,20 +187,27 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     if (c.kind === 'denied') return json({ status: 'denied' })
     if (c.kind === 'expired') return json({ status: 'expired' })
     if (c.kind === 'claimed') return json({ status: 'claimed', error: 'this approval was already used' }, 410)
+    // Owner is handed out only on the HTTPS address. This try ended the approval (its secret crossed plain http), so ask again from https.
+    if (c.kind === 'needs-https') return json({ status: 'needs-https', error: 'this device was approved as Owner, and Owner is only granted on the HTTPS address. That approval is now cancelled: open this dashboard at its https address, ask for access again from there, and have it approved again.' }, 409)
     deps.throttle.succeed(ip, 'device')
     // A listed address gets the same 2-hour rule a password login there gets —
     // whether it asked from there or collects from there. (Not the login-only
     // networks: there the owner looked at this one device and said yes.)
     const shortSignIn = !!c.request.shortSignIn || (await shortSignInFor(deps.authDirPath, ip)) !== null
     const ttlMs = shortSignIn ? SHORT_SESSION_TTL_MS : DEVICE_SESSION_TTL_MS
-    const minted = await mintDeviceSession(deps.authDirPath, c.request, { shortSignIn, ttlMs, now: now() })
+    const minted = await mintDeviceSession(deps.authDirPath, c.request, { shortSignIn, ttlMs, now: now(), secure: deps.secure })
     if (!minted) return json({ status: 'denied' })
+    if (c.request.scope === 'owner') {
+      log(`daemon: OWNER GRANTED to device ${c.request.code} (approved as Owner, signed in from ${ip}) for 30 days`)
+      await queueOwnerNotice(deps.authDirPath, { device: defaultDeviceName(c.request.name, c.request.device), handle: c.request.id, now: now() }).catch(() => {})
+      await deps.ownerNotices?.drain().catch(() => {})
+    }
     const { token, expiresAt } = minted
     log(`daemon: DEVICE ${c.request.code} signed in from ${ip} — ${shortSignIn ? '2 h (short sign-in)' : '90 day'} session`)
     return json(
       {
         status: 'approved', expiresAt, ttlSec: Math.floor(ttlMs / 1000), shortSignIn,
-        note: shortSignIn ? 'This device only gets a short sign-in, so the session lasts 2 hours.' : 'Signed in for 90 days.',
+        note: shortSignIn ? 'This device only gets a short sign-in, so the session lasts 2 hours.' : (c.request.scope === 'owner' ? 'Owner for 30 days, then Full until this device signs in again.' : 'Signed in for 90 days.'),
       },
       200,
       new Headers({ 'set-cookie': sessionCookie(token, deps.secure, Math.floor(ttlMs / 1000)) }),
@@ -294,16 +314,45 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   if (p === '/api/devices/approve' || p === '/api/devices/deny') {
     if (!ID_RE.test(id)) return json({ error: 'not a request id' }, 400)
     const verdict = p.endsWith('/approve') ? 'approved' : 'denied'
-    if (verdict === 'approved' && body?.scope !== undefined && !isGrantableScope(body.scope)) {
-      return json({ error: "scope must be 'full', 'no-terminal', or 'chat' (Owner is granted a different way)" }, 400)
+    if (verdict === 'approved' && body?.scope !== undefined && !isSessionScope(body.scope)) {
+      return json({ error: "scope must be 'owner', 'full', 'no-terminal', or 'chat'" }, 400)
     }
-    const scope = verdict === 'approved' ? (isGrantableScope(body?.scope) ? body.scope : DEFAULT_DEVICE_SCOPE) : undefined
+    // Owner is the one level that asks again: a sign-in under 5 minutes old, even from an Owner device.
+    if (verdict === 'approved' && body?.scope === 'owner') {
+      const stale = requireFreshProof(ctx, now(), 'make a device Owner')
+      if (stale) return stale
+    }
+    const scope = verdict === 'approved' ? (isSessionScope(body?.scope) ? body.scope : DEFAULT_DEVICE_SCOPE) : undefined
     const d = await deps.store.decide(id, verdict, now(), scope)
     if (d.kind === 'not-found') return json({ error: 'no such request' }, 404)
     if (d.kind === 'expired') return json({ error: 'that request has expired' }, 410)
     if (d.kind === 'already') return json({ error: `already ${d.status}`, status: d.status }, 409)
+    if (d.kind === 'not-https') return json({ error: 'That request was made over plain http, so it cannot be approved as Owner. Ask again from the https address (the person opens this dashboard at https and asks there), then approve it as Owner.', reason: 'needs-https' }, 409)
     log(`daemon: DEVICE ${d.request.code} ${verdict.toUpperCase()} by ${ip ?? 'local'} (request from ${d.request.ip}${scope ? `, scope ${scope}` : ''})`)
     return json({ ok: true, id, code: d.request.code, status: verdict, ...(scope ? { scope } : {}) })
+  }
+
+  if (p === '/api/devices/grant-owner') {
+    if (!/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(id)) return json({ error: 'not a session id' }, 400)
+    const stale = requireFreshProof(ctx, now(), 'make a device Owner')
+    if (stale) return stale
+    const r = await grantOwnerByHandle(deps.authDirPath, id, now())
+    if (r.kind === 'not-found') return json({ error: 'no such device' }, 404)
+    if (r.kind === 'not-a-device') return json({ error: 'only an approved device is raised to Owner; a sign-in on this computer is Owner already' }, 400)
+    if (r.kind === 'already-owner') return json({ error: 'that device is already Owner' }, 409)
+    if (r.kind === 'not-https') return json({ error: 'Owner is only granted to a device that is on the HTTPS address. Open this dashboard at its https address on that device, ask for access again from there, and approve it as Owner.', reason: 'needs-https' }, 409)
+    log(`daemon: OWNER GRANTED to ${r.device} (session ${id}) by ${ip ?? 'local'} for 30 days`)
+    await deps.ownerNotices?.drain().catch(() => {})
+    return json({ ok: true, id, scope: 'owner', ownerUntil: r.until })
+  }
+
+  if (p === '/api/devices/revoke-owners') {
+    const stale = requireFreshProof(ctx, now(), 'sign out every Owner device')
+    if (stale) return stale
+    const gone = await revokeOwnerSessions(deps.authDirPath, now())
+    for (const h of gone) deps.terminals?.closeHandle(h, 'signed out')
+    log(`daemon: ALL OWNER DEVICES SIGNED OUT by ${ip ?? 'local'} (${gone.length} session(s))`)
+    return json({ ok: true, revoked: gone.length })
   }
 
   if (p === '/api/devices/revoke') {
@@ -335,7 +384,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     const notOwner = requireOwnerSession(ctx)
     if (notOwner) return notOwner
     if (!/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(id)) return json({ error: 'not a session id' }, 400)
-    if (!isGrantableScope(body?.scope)) return json({ error: "scope must be 'full', 'no-terminal', or 'chat' (Owner is granted a different way)" }, 400)
+    if (!isGrantableScope(body?.scope)) return json({ error: "scope must be 'full', 'no-terminal', or 'chat' (Owner is granted with Make Owner, which asks you to confirm it is you)" }, 400)
     const n = await setScopeByHandle(deps.authDirPath, id, body.scope, now())
     if (!n) return json({ error: 'no such session' }, 404)
     log(`daemon: DEVICE SCOPE ${body.scope} for session ${id} by ${ip ?? 'local'}`)

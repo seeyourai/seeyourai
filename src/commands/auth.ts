@@ -35,8 +35,8 @@ import { inAgentSession } from '../lib/bot/lead-bot.ts'
 import { findHost, localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
 import { loopbackRisks } from '../lib/access/loopback-risks.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, shortSignInPath } from '../lib/access/short-signin.ts'
-import { DEFAULT_DEVICE_SCOPE, isGrantableScope, SCOPE_LABELS, type SessionScope } from '../lib/access/scope-policy.ts'
-import { createDeviceRequestStore, listSessions, revokeHandle } from '../lib/access/device-requests.ts'
+import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS, type SessionScope } from '../lib/access/scope-policy.ts'
+import { createDeviceRequestStore, grantOwnerByHandle, listSessions, ownerHandles, revokeHandle, revokeOwnerSessions } from '../lib/access/device-requests.ts'
 
 export type AuthCliDeps = {
   seeyouraiHome?: string
@@ -518,8 +518,8 @@ export async function authDevices(deps: AuthCliDeps = {}): Promise<string> {
 
 /** `seeyourai auth devices approve|deny <code|id>`. ok = it was done. */
 export async function authDeviceDecide(what: string, verdict: 'approved' | 'denied', deps: AuthCliDeps = {}, scope?: SessionScope): Promise<{ ok: boolean; text: string }> {
-  if (verdict === 'approved' && scope !== undefined && !isGrantableScope(scope)) {
-    return { ok: false, text: `Unknown scope '${scope}' — use full, no-terminal, or chat.\n` }
+  if (verdict === 'approved' && scope !== undefined && !isSessionScope(scope)) {
+    return { ok: false, text: `Unknown scope '${scope}' — use owner, full, no-terminal, or chat.\n` }
   }
   const store = createDeviceRequestStore(authDir(deps.seeyouraiHome))
   const now = deps.now ?? Date.now()
@@ -532,8 +532,9 @@ export async function authDeviceDecide(what: string, verdict: 'approved' | 'deni
   if (d.kind === 'not-found') return { ok: false, text: 'That request is gone.\n' }
   if (d.kind === 'expired') return { ok: false, text: 'That request has expired.\n' }
   if (d.kind === 'already') return { ok: false, text: `It is already ${d.status}.\n` }
+  if (d.kind === 'not-https') return { ok: false, text: 'Not changed: that request was made over plain http, so it cannot be approved as Owner. Have the person ask again from the https address, then approve it with --scope owner.\n' }
   const who = `${d.request.code}: ${d.request.name ? `"${d.request.name}" ` : ''}${d.request.device} from ${d.request.ip}`
-  return { ok: true, text: verdict === 'approved' ? `Approved ${who} (${SCOPE_LABELS[chosen!]}). That browser is let in when its page next asks.\n` : `Denied ${who}.\n` }
+  return { ok: true, text: verdict === 'approved' ? `Approved ${who} (${SCOPE_LABELS[chosen!]}). That browser is let in when its page next asks.${chosen === 'owner' ? '\nOwner is granted only on the https address, for 30 days, and the other Owner devices are told.' : ''}\n` : `Denied ${who}.\n` }
 }
 
 export async function authDeviceRevoke(id: string, deps: AuthCliDeps = {}): Promise<string> {
@@ -541,4 +542,45 @@ export async function authDeviceRevoke(id: string, deps: AuthCliDeps = {}): Prom
   const dir = authDir(deps.seeyouraiHome)
   const n = await revokeHandle(dir, createDeviceRequestStore(dir), id)
   return n ? `Revoked ${id}. That browser must sign in (or ask) again.\n` : `No live session ${id}.\n`
+}
+
+/** What `auth owner` says about when an Owner device's Owner ends. */
+const ownerLine = (s: { id: string; label: string; kind: string; ownerUntil?: number; expiresAt: number }) =>
+  `  · ${s.id}  ${s.label} — ${s.kind === 'device' ? `approved device, Owner until ${when(s.ownerUntil ?? s.expiresAt)}` : `signed in, until ${when(s.expiresAt)}`}`
+
+/**
+ * `seeyourai auth owner [grant <id> | revoke <id> | revoke --all]`: who is Owner, make an approved
+ * device Owner (30 days, HTTPS only), or take Owner away at once. The terminal's own proof (PIN,
+ * password, Touch ID) was asked by the caller; this computer's console is never an Owner session, so
+ * `revoke --all` cannot lock the owner out of it. The other Owner devices are told by the daemon.
+ */
+export async function authOwner(args: readonly string[], deps: AuthCliDeps = {}): Promise<{ ok: boolean; text: string }> {
+  const dir = authDir(deps.seeyouraiHome)
+  const now = deps.now ?? Date.now()
+  const [verb, what] = args
+  if (verb === 'grant') {
+    if (!what || !/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(what)) return { ok: false, text: 'usage: seeyourai auth owner grant <device id>   (see: seeyourai auth devices)\n' }
+    const r = await grantOwnerByHandle(dir, what, now)
+    switch (r.kind) {
+      case 'ok': return { ok: true, text: `${r.device} is now Owner until ${when(r.until)}. The other Owner devices and your alert channel are told.\n` }
+      case 'not-found': return { ok: false, text: `No live device ${what.slice(0, 40)}  (see: seeyourai auth devices)\n` }
+      case 'not-a-device': return { ok: false, text: 'Only an approved device is raised to Owner; a sign-in with the PIN, password or a passkey is Owner already.\n' }
+      case 'already-owner': return { ok: false, text: 'That device is already Owner.\n' }
+      case 'not-https': return { ok: false, text: 'Not changed: Owner is only granted to a device that is on the HTTPS address. Have it ask for access again from the https address, and approve it with --scope owner.\n' }
+    }
+  }
+  if (verb === 'revoke') {
+    if (what === '--all') {
+      const gone = await revokeOwnerSessions(dir, now)
+      return { ok: true, text: `Signed out ${gone.length} Owner session(s). No sign-in method was touched, so you can still sign in here.\n` }
+    }
+    if (!what || !/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(what)) return { ok: false, text: 'usage: seeyourai auth owner revoke <id> | --all\n' }
+    const wasOwner = ownerHandles(await loadAuth(dir), now).includes(what)
+    if (!wasOwner) return { ok: false, text: `${what.slice(0, 40)} is not an Owner session (see: seeyourai auth owner)\n` }
+    const n = await revokeHandle(dir, createDeviceRequestStore(dir), what)
+    return n ? { ok: true, text: `Signed out ${what}. That browser must sign in (or ask) again.\n` } : { ok: false, text: `No live session ${what}.\n` }
+  }
+  if (verb !== undefined) return { ok: false, text: 'usage: seeyourai auth owner [grant <id> | revoke <id> | revoke --all]\n' }
+  const owners = listSessions(await loadAuth(dir), undefined, now).filter(s => s.scope === 'owner')
+  return { ok: true, text: ['Owner sessions:', ...(owners.length ? owners.map(ownerLine) : ['  (none)']), '', 'Make a device Owner: seeyourai auth owner grant <id>.  Sign them out: seeyourai auth owner revoke <id> | --all\n'].join('\n') }
 }

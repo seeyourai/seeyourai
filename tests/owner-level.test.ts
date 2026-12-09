@@ -26,7 +26,7 @@ const session = (scope: SessionScope, over: Partial<RouteCtx> = {}): RouteCtx =>
 const EXPECT_OWNER: Record<SessionScope, boolean> = { owner: true, full: false, 'no-terminal': false, chat: false }
 
 describe('levels', () => {
-  test('four levels; Owner is never grantable by an approval', () => {
+  test('four levels; Owner is raised by Make Owner, not by the plain scope picker', () => {
     expect([...SESSION_SCOPES].sort()).toEqual(['chat', 'full', 'no-terminal', 'owner'])
     expect(isGrantableScope('owner')).toBe(false)
     expect(isGrantableScope('full')).toBe(true)
@@ -209,7 +209,7 @@ describe('never Owner', () => {
       expect(requireOwnerSession(ctx)?.status).toBe(403)
     })
   }
-  test('a signed-in Owner on the gate cannot be minted by an approval: approving as owner is refused', async () => {
+  test('approving as owner needs a fresh sign-in: an Owner session with no recent proof is told to confirm it is them', async () => {
     const h = await home()
     const aDir = authDir(h)
     const store = createDeviceRequestStore(aDir)
@@ -217,8 +217,8 @@ describe('never Owner', () => {
     if (made.kind !== 'created') throw new Error('expected created')
     const deps = { authDirPath: aDir, store, notifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: 'none' }) }, throttle: createThrottle(), polls: { check: () => ({ ok: true }) }, peerIp: '100.64.0.7', secure: false, now: () => NOW } as Parameters<typeof deviceRoutes>[3]
     const r = (await deviceRoutes(new Request('http://127.0.0.1:4300/api/devices/approve', { method: 'POST', headers: { 'content-type': 'application/json', host: '127.0.0.1:4300' }, body: JSON.stringify({ id: made.request.id, scope: 'owner' }) }), new URL('http://127.0.0.1:4300/api/devices/approve'), session('owner'), deps))!
-    expect(r.status).toBe(400)
-    expect(((await r.json()) as { error: string }).error).toContain('Owner is granted a different way')
+    expect(r.status).toBe(403)
+    expect(((await r.json()) as { reason: string }).reason).toBe('confirm-it-is-you')
   })
 })
 

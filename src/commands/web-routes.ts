@@ -40,6 +40,7 @@ import { chatFeedFor, type ChatFeed } from './chat-feed.ts'
 import { notifyRoutes } from './notify-routes.ts'
 import { createPush, type PushService } from './push.ts'
 import { pushRoutes } from './push-routes.ts'
+import { sessionHandleOf } from './session-handle.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
 import { insightRoutes } from './insight-routes.ts'
@@ -132,6 +133,8 @@ export interface DashboardOpts {
   identifyNode?: NodeIdentifier
   /** The daemon's open full terminals (commands/terminal-ws), so a switch turned off ends them at once. */
   terminals?: { closeHandle(handle: string, why: string): number }
+  /** The Owner-grant notices waiting to be told (lib/access/owner-notice): the daemon's sender, so a grant is told at once. */
+  ownerNotices?: { drain(): Promise<unknown> }
   /** Background worker loop control (commands/worker-service.ts). */
   workerService?: WorkerServiceControl
   /** This computer's own job runner (commands/local-jobs.ts); the daemon passes its own so it can start and stop it. */
@@ -245,12 +248,17 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
         notifier: deviceNotifier,
         throttle,
         peerIp: clientIp,
+        // Owner is granted only when this is true. It is true on the daemon's own https listener, and for a
+        // loopback caller that says x-forwarded-proto: https (how Tailscale Serve arrives). The two cannot be told
+        // apart, so a program on this computer can claim it too: it can collect only what the owner approved as
+        // Owner, with a fresh proof, for a request made over https, and the other Owner devices are told.
         secure: origin.startsWith('https://'),
         seen: opts.deviceSeen,
         polls: devicePolls,
         resolveHostname: opts.resolveHostname,
         extraHosts,
         terminals: opts.terminals,
+        ownerNotices: opts.ownerNotices,
         tlsDir: join(homeOf(opts), 'tls'),
       })
       if (r) return r
@@ -272,7 +280,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster, ...(opts.version ? { version: opts.version } : {}) })) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote })) ??
       (await notifyRoutes(req, url, ctx, { feed, settings: { home: homeOf(opts), bots: async () => (await botRefs(knownBots(opts))).map(r => r.name) } })) ??
-      (await pushRoutes(req, url, ctx, { push })) ??
+      (await pushRoutes(req, url, ctx, { push, handleOf: r => sessionHandleOf(aDir, r) })) ??
       (await botAdminRoutes(req, url, ctx, {
         seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: opts.botAdmin,
       })) ??

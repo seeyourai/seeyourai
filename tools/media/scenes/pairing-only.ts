@@ -39,6 +39,11 @@ const loginOwner = {
 }
 const levelsState = { ...devicesState, sessions: [loginOwner, ...devicesState.sessions], mine: loginOwner.id }
 
+// An approved device on https (can be made Owner), and one already Owner with its 30 days.
+const ownerPhone = { ...device('dev_k3j7q2m4xw5zr6tb2nvy7hcpda', 'Demo phone', 'Chrome on Android', 'owner', 12, 1, '1'.repeat(32)), secure: true, ownerUntil: NOW + 28 * DAY }
+const grantState = { ...devicesState, mine: loginOwner.id, sessions: [loginOwner, { ...devicesState.sessions[0]!, secure: true }, ...devicesState.sessions.slice(1)] }
+const ownersState = { ...devicesState, mine: loginOwner.id, sessions: [loginOwner, ownerPhone, ...devicesState.sessions.slice(1)] }
+
 const accessState = {
   profile: 'locked', signIn: 'on', terminal: true, configured: true, pin: true, password: false, passkeys: 1,
   remoteSignIn: { pin: false, password: false }, scope: 'full', owner: true, widened: [], ignored: [],
@@ -91,5 +96,19 @@ export const scenes: Scene[] = [
     ready: `${drawn} && document.querySelectorAll('[data-device-id]').length === 3`,
     clip: { js: `[...document.querySelectorAll('[data-device-id]')][0].closest('[data-slot=card]') ?? document.querySelector('[data-device-id]').parentElement` },
     pad: [34, 0, 16],
+  }),
+  shot('owner-grant-phone', 'Access page on a phone: an approved device on https with Make Owner beside Revoke (not offered to a device on plain http)', 'computers', {
+    path: '/access', size: [390, 1800], motion: 'reduce',
+    answer: { '**/api/access': { ...accessState, scope: 'owner' }, '**/api/devices': grantState, '**/api/devices/names': { names: {} } },
+    ready: `${drawn} && [...document.querySelectorAll('button')].some(b => b.textContent === 'Make Owner')`,
+    clip: { js: `document.querySelector('[data-device-id]').closest('[data-slot=card]')` },
+    pad: [34, 0, 16],
+  }),
+  shot('owner-list-phone', 'Access page on a phone: Owner devices with the day each Owner ends, and Sign out all Owner devices', 'computers', {
+    path: '/access', size: [390, 3000], motion: 'reduce',
+    answer: { '**/api/access': { ...accessState, scope: 'owner' }, '**/api/devices': ownersState, '**/api/devices/names': { names: {} } },
+    ready: `${drawn} && !!document.querySelector('[data-testid=owner-list]')`,
+    clip: { js: `document.querySelector('[data-testid=owner-list]')` },
+    pad: [16, 8, 16],
   }),
 ]

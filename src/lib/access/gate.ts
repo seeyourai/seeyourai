@@ -45,6 +45,8 @@ export type Admitted = {
   terminal?: boolean
   /** The session's scope (lib/access/scope-policy), when admitted via 'session'. */
   scope?: SessionScope
+  /** When this session was made by a PIN, password, passkey or recovery-code sign-in (not an approved device): the proof that it is the owner, and how old it is. */
+  proofAt?: number
   /** What this computer has to sign in with, for a refusal to tell (lib/access/sign-in-have). Describes, never grants. */
   signInHave?: SignInHave
 }
@@ -155,8 +157,8 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const token = d.tokenOf(req)
     const sessionRec = token ? await sessionRecord(auth, token, now()) : null
     const session = sessionRec ? token! : null
-    const scope: SessionScope | undefined = sessionRec ? sessionScope(sessionRec) : undefined
-    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}) })
+    const scope: SessionScope | undefined = sessionRec ? sessionScope(sessionRec, now()) : undefined
+    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
       if (scope && scope !== 'owner' && !scopeAllows(scope, req.method, url.pathname)) {
         return { response: scopeDeniedResponse(scope, req.method, url.pathname, signInHave(auth, isDirectLocal(req, peer))) }

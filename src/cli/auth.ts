@@ -3,9 +3,9 @@
 import { parseArgs } from '../lib/core/args.ts'
 import { publicDashboardUrl } from '../lib/access/tls-cert.ts'
 import { adminEnroll, adminShow } from '../commands/admin.ts'
-import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
+import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authOwner, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
 import { daemonTlsServing } from '../lib/access/daemon-proof.ts'
-import { DEFAULT_DEVICE_SCOPE, isGrantableScope, isSessionScope, SCOPE_LABELS } from '../lib/access/scope-policy.ts'
+import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS } from '../lib/access/scope-policy.ts'
 import { authDir } from '../lib/access/auth-store.ts'
 import { createDeviceRequestStore } from '../lib/access/device-requests.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME } from './context.ts'
@@ -18,7 +18,8 @@ const auth: Command = {
   help: [
     '  seeyourai auth [status|pin [--off]|require on|off|watch|enroll|password|recovery|remove NAME|logout-all]  [whole computer]',
     '  seeyourai auth hosts [add NAME [--chat] | remove NAME]   other hosts that may mail (with --chat: also chat with) the agents here when sign-in is required',
-    '  seeyourai auth devices [approve CODE [--scope full|no-terminal|chat] | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
+    '  seeyourai auth devices [approve CODE [--scope owner|full|no-terminal|chat] | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
+    '  seeyourai auth owner [grant ID | revoke ID | revoke --all]   who is Owner; make a device Owner (30 days, https only); sign Owner devices out at once',
     '  seeyourai auth short-signin [add IP [LABEL] | remove IP | init]   devices whose sign-ins last 2 hours',
     '  seeyourai auth profile [locked|home]   Locked: every browser signs in, this one too (the default for a new install)',
     '  seeyourai auth terminal [on|off]       the dashboard\'s Terminal tab (a shell as you)',
@@ -38,6 +39,13 @@ const auth: Command = {
  * sets or changes a secret, or loosens who can get in, needs a secret typed.
  */
 export async function touchIdActionFor(sub: string, positionals: string[], scope: string | undefined, deps: { seeyouraiHome: string }): Promise<string | null> {
+  if (sub === 'owner') {
+    const verb = positionals[1]
+    const target = (positionals[2] ?? '').slice(0, 40)
+    if (verb === 'revoke') return target === '' || target === '--all' ? 'sign out every Owner device' : `sign out the Owner device (session ${target})`
+    if (verb === 'grant') return `make the device (session ${target}) Owner for 30 days`
+    return null
+  }
   if (sub !== 'devices') return null
   const verb = positionals[1]
   const target = (positionals[2] ?? '').slice(0, 40)
@@ -52,7 +60,7 @@ export async function touchIdActionFor(sub: string, positionals: string[], scope
 }
 
 async function cmdAuth(args: string[]): Promise<void> {
-  const { positionals, bools, values } = parseArgs(args, { boolFlags: ['clear', 'off', 'chat'], valueFlags: ['scope'] })
+  const { positionals, bools, values } = parseArgs(args, { boolFlags: ['clear', 'off', 'chat', 'all'], valueFlags: ['scope'] })
   const sub = positionals[0] ?? 'status'
   // Where to finish enrolling (passkeys need the HTTPS name); null = cannot register one here.
   const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
@@ -62,9 +70,10 @@ async function cmdAuth(args: string[]): Promise<void> {
     tlsServing: () => daemonTlsServing(DAEMON_PORT, SEEYOURAI_HOME),
   }
   // Anything that changes who gets in: the owner, at a real terminal, with the PIN or password.
-  const changes = ['enroll', 'recovery', 'require', 'pin', 'password', 'hosts', 'devices', 'short-signin', 'remove', 'profile', 'terminal', 'remote-signin', 'https-only'].includes(sub) && !(
+  const changes = ['enroll', 'recovery', 'require', 'pin', 'password', 'hosts', 'devices', 'owner', 'short-signin', 'remove', 'profile', 'terminal', 'remote-signin', 'https-only'].includes(sub) && !(
     (sub === 'hosts' && positionals.length === 1)
     || (sub === 'devices' && positionals.length === 1)
+    || (sub === 'owner' && positionals.length === 1)
     || (sub === 'short-signin' && positionals.length === 1)
     || ((sub === 'profile' || sub === 'terminal' || sub === 'remote-signin' || sub === 'https-only') && positionals.length === 1))
   if (changes) {
@@ -141,7 +150,7 @@ async function cmdAuth(args: string[]): Promise<void> {
       if (positionals[1] === 'approve' || positionals[1] === 'deny') {
         const what = positionals[2] ?? die(`usage: seeyourai auth devices ${positionals[1]} <code>`)
         const rawScope = values.scope
-        if (rawScope !== undefined && !isGrantableScope(rawScope)) die("usage: --scope must be 'full', 'no-terminal', or 'chat'")
+        if (rawScope !== undefined && !isSessionScope(rawScope)) die("usage: --scope must be 'owner', 'full', 'no-terminal', or 'chat'")
         const r = await authDeviceDecide(what, positionals[1] === 'approve' ? 'approved' : 'denied', deps, rawScope)
         process.stdout.write(r.text)
         if (!r.ok) process.exitCode = 1
@@ -151,6 +160,12 @@ async function cmdAuth(args: string[]): Promise<void> {
       process.stdout.write(await authDevices(deps))
       return
     }
+    case 'owner': {
+      const r = await authOwner(positionals.slice(1).concat(bools.all ? ['--all'] : []), deps)
+      process.stdout.write(r.text)
+      if (!r.ok) process.exitCode = 1
+      return
+    }
     case 'short-signin': process.stdout.write(await authShortSignIn(positionals.slice(1), deps)); return
     case 'remove': {
       const name = positionals[1] ?? die('usage: seeyourai auth remove <name>')
@@ -158,7 +173,7 @@ async function cmdAuth(args: string[]): Promise<void> {
       return
     }
   }
-  die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|short-signin|profile|terminal|remote-signin|https-only)`)
+  die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|owner|short-signin|profile|terminal|remote-signin|https-only)`)
 }
 
 const admin: Command = {
