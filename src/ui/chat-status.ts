@@ -20,8 +20,8 @@ export const MAX_MS = 15 * 60_000
 
 // ---- your messages -------------------------------------------------------------------------------
 
-/** sending: not yet answered by the server. sent: the server has it (its id is known), its line is on the way. failed: did not go. */
-export type SendState = 'sending' | 'sent' | 'failed'
+/** sending: not yet answered by the server. waiting: queued offline to send when back. sent: the server has it (its id is known), its line is on the way. failed: did not go. */
+export type SendState = 'sending' | 'waiting' | 'sent' | 'failed'
 
 export interface Pending {
   /** Made here, before the server has said anything. */
@@ -37,13 +37,20 @@ export interface Pending {
   serverId?: string
   /** Line ids held when it was sent: a line already there is never its own. */
   before: readonly string[]
+  /** Optional reply target id, preserved across reloads while waiting. */
+  replyTo?: string
 }
 
 /** The least of a line this module reads. */
 export interface Seen { id: string; direction: 'in' | 'out'; text: string; ts: string }
 
-export function startSend(list: readonly Pending[], p: { cid: string; text: string; files?: number; at: number; before: readonly string[] }): Pending[] {
-  return [...list, { cid: p.cid, text: p.text, files: p.files ?? 0, state: 'sending', at: p.at, before: p.before }]
+export function startSend(list: readonly Pending[], p: { cid: string; text: string; files?: number; at: number; before: readonly string[]; replyTo?: string }): Pending[] {
+  return [...list, { cid: p.cid, text: p.text, files: p.files ?? 0, state: 'sending', at: p.at, before: p.before, ...(p.replyTo ? { replyTo: p.replyTo } : {}) }]
+}
+
+/** Queue a message immediately in the waiting state (offline). */
+export function startWaiting(list: readonly Pending[], p: { cid: string; text: string; files?: number; at: number; before: readonly string[]; replyTo?: string }): Pending[] {
+  return [...list, { cid: p.cid, text: p.text, files: p.files ?? 0, state: 'waiting', at: p.at, before: p.before, ...(p.replyTo ? { replyTo: p.replyTo } : {}) }]
 }
 
 const update = (list: readonly Pending[], cid: string, f: (p: Pending) => Pending): Pending[] => list.map(p => (p.cid === cid ? f(p) : p))
@@ -52,9 +59,16 @@ const update = (list: readonly Pending[], cid: string, f: (p: Pending) => Pendin
 export const markSent = (list: readonly Pending[], cid: string, serverId: string): Pending[] =>
   update(list, cid, p => ({ ...p, state: 'sent', serverId, error: undefined }))
 
+/** It did not go because the connection is down: keep it queued to send when back. */
+export const markWaiting = (list: readonly Pending[], cid: string): Pending[] =>
+  update(list, cid, p => ({ ...p, state: 'waiting', error: undefined, serverId: undefined }))
+
 /** It did not go: the text stays, with what went wrong. */
 export const markFailed = (list: readonly Pending[], cid: string, error: string): Pending[] =>
   update(list, cid, p => ({ ...p, state: 'failed', error }))
+
+/** Queued messages waiting to send, in FIFO order. */
+export const waitingItems = (list: readonly Pending[]): Pending[] => list.filter(p => p.state === 'waiting')
 
 /** Retry: sending again from now. */
 export const markRetry = (list: readonly Pending[], cid: string, at: number, before: readonly string[]): Pending[] =>
@@ -99,17 +113,17 @@ export function pendingLine(p: Pending, newestTs: string | undefined): Seen {
 
 /** The small word under a message of yours that is not plain yet; '' when there is none. */
 export function stateWord(p: Pick<Pending, 'state'>): string {
-  return p.state === 'sending' ? 'Sending…' : p.state === 'failed' ? 'Not sent' : ''
+  return p.state === 'sending' ? 'Sending…' : p.state === 'waiting' ? 'Waiting to send' : p.state === 'failed' ? 'Not sent' : ''
 }
 
 // ---- the working row -----------------------------------------------------------------------------
 
 /**
  * The message the bot is on: the newest line when it is yours, else (a pending one is newer than any
- * line) the newest pending one that is not failed. Null when the bot has answered, or nothing was sent.
+ * line) the newest pending one that is not failed or waiting. Null when the bot has answered, or nothing was sent.
  */
 export function awaiting(lines: readonly Seen[], pending: readonly Pending[]): { key: string; at: number } | null {
-  const live = pending.filter(p => p.state !== 'failed')
+  const live = pending.filter(p => p.state !== 'failed' && p.state !== 'waiting')
   const last = live[live.length - 1]
   if (last) return { key: last.cid, at: last.at }
   const newest = lines[lines.length - 1]
@@ -160,9 +174,12 @@ export function timersWanted(o: { awaiting: { at: number } | null; working: bool
   return { tick: on, ask: on }
 }
 
+/** True when the failure is a dropped connection rather than a server rejection. */
+export const isOfflineError = (e: unknown, offline = false): boolean => offline || e instanceof TypeError
+
 /** Why a send failed, in plain words, as the line under the message. A failed network call (fetch's TypeError, or offline) is "check your connection"; a server's own message is kept. */
 export function failureText(e: unknown, offline = false): string {
   const msg = e instanceof Error ? e.message.trim() : typeof e === 'string' ? e.trim() : ''
-  if (offline || e instanceof TypeError || !msg) return 'Not sent. Check your connection.'
+  if (isOfflineError(e, offline) || !msg) return 'Not sent. Check your connection.'
   return `Not sent: ${msg}`
 }

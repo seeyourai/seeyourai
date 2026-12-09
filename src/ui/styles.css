@@ -1105,6 +1105,7 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 
 /* Your message while it is not plain yet (chat-status.ts), and the bot's working row. */
 .chat-bubble.sending { opacity: .7; }
+.chat-bubble.waiting { opacity: .82; }
 .chat-row .chat-bubble.failed { border-color: var(--err); }
 .chat-working { align-items: center; }
 .chat-dots { flex-direction: row; align-items: center; gap: 8px; min-height: 30px; padding: 8px 14px; }

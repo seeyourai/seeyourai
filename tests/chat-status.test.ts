@@ -3,8 +3,9 @@
 
 import { describe, expect, test } from 'bun:test'
 import {
-  GRACE_MS, MAX_MS, NO_WORK_SEEN, awaiting, awaitingKey, discard, markFailed, markRetry, markSent, pendingLine, resolvePending, seeWork,
-  showsWorking, startSend, stateWord, timersWanted, failureText, type Pending, type Seen,
+  GRACE_MS, MAX_MS, NO_WORK_SEEN, awaiting, awaitingKey, discard, isOfflineError, markFailed, markRetry, markSent, markWaiting,
+  pendingLine, resolvePending, seeWork, showsWorking, startSend, startWaiting, stateWord, timersWanted, failureText, waitingItems,
+  type Pending, type Seen,
 } from '../src/ui/chat-status.ts'
 
 const T0 = Date.UTC(2026, 10, 1, 12, 0, 0)
@@ -182,5 +183,38 @@ describe('why a send failed', () => {
   test('a server\'s own message is kept', () => {
     expect(failureText(new Error('That bot is not running'))).toBe('Not sent: That bot is not running')
     expect(failureText('Too many messages')).toBe('Not sent: Too many messages')
+  })
+})
+
+describe('offline queue: waiting to send', () => {
+  test('starts waiting or moves to waiting on offline error, in FIFO order', () => {
+    let p: Pending[] = startWaiting([], { cid: 'c1', text: 'first', at: T0, before: ['m0'], replyTo: 'm0' })
+    p = startSend(p, { cid: 'c2', text: 'second', at: T0 + 1000, before: ['m0'] })
+    expect(stateWord(p[0]!)).toBe('Waiting to send')
+    expect(waitingItems(p).map(x => x.cid)).toEqual(['c1'])
+
+    p = markWaiting(p, 'c2')
+    expect(waitingItems(p).map(x => x.cid)).toEqual(['c1', 'c2'])
+    expect(stateWord(p[1]!)).toBe('Waiting to send')
+  })
+
+  test('waiting messages do not show the bot as working', () => {
+    const p = startWaiting([], { cid: 'c1', text: 'queued', at: T0, before: [] })
+    expect(awaiting([line('m1', 'out', 'hello', 0)], p)).toBeNull()
+  })
+
+  test('retry moves a waiting message back to sending; discard drops it', () => {
+    let p = startWaiting([], { cid: 'c1', text: 'queued', at: T0, before: [] })
+    p = markRetry(p, 'c1', T0 + 5000, ['m1'])
+    expect(p[0]!.state).toBe('sending')
+    expect(p[0]!.at).toBe(T0 + 5000)
+    expect(p[0]!.before).toEqual(['m1'])
+    expect(discard(p, 'c1')).toEqual([])
+  })
+
+  test('isOfflineError distinguishes connection drops from server errors', () => {
+    expect(isOfflineError(new TypeError('Failed to fetch'))).toBe(true)
+    expect(isOfflineError(new Error('HTTP 500'), true)).toBe(true)
+    expect(isOfflineError(new Error('HTTP 500'), false)).toBe(false)
   })
 })

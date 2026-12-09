@@ -21,7 +21,7 @@ export function composerButton(o: { text: string; staged: number; mic: boolean }
 }
 
 /** The message box is this many lines tall at most; past that it scrolls. */
-export const MAX_FIELD_LINES = 5
+export const MAX_FIELD_LINES = 6
 
 /** The pixel height of the message box: what its text needs, never under one line, never over MAX_FIELD_LINES. */
 export function fieldHeight(o: { content: number; line: number; padding: number }): number {
