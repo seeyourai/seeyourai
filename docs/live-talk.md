@@ -306,8 +306,9 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     the time (or "Calling…" while Live opens), the agent's name and `ORB_WORDS` for what it is doing,
     its avatar, the last line said, a row of the kit's buttons with `round` (Mute, Speaker, then
     its own Chat), and End call (`sdk.live.stop()`). Chat looks at the conversation and Live goes
-    on; a Return to call bar goes back. Which screen shows, the top line and the caption are plain
-    functions in `src/ui/talk-chat.ts` (`talkScreen`, `callTop`, `callCaption`). The protocol
+    on; a Return to call bar goes back. The dashboard keeps the call running when you open another
+    page. Use the agent's Call link to return to it. Which screen shows, the top line and the
+    caption are plain functions in `src/ui/talk-chat.ts` (`talkScreen`, `callTop`, `callCaption`). The protocol
     with the app is unchanged.
   - **Open mic / On the go.** A quiet switch above the buttons (remembered on this browser,
     `sya:talk-call-mic` = `open` | `go`; the earlier Hold to talk's `hold` reads as `go`, `readCallMic`;
@@ -335,8 +336,8 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     the mic goes back to muted. It never drops speech: Live's own `mute(true)` would throw the turn
     away, with nothing on the notification to say so. An unmute from anywhere else with nothing
     held (the chat view's Mute) still switches back to **Open mic** (`holdMicStep`), so there is
-    never an open mic hidden behind the big button. In a browser (not the app) an On the go call
-    with the mic off is a muted call, so it still ends after `mutedMaxMs` (30 min) with no turn.
+    never an open mic hidden behind the big button. Dashboard calls have no silence or mute
+    timeout and stay connected when the browser tab is hidden.
 
 ![The call screen with the app's Speaker button](media/talk-call-speaker.webp)
 ![The call screen, On the go: the mic off](media/talk-call-go.webp)

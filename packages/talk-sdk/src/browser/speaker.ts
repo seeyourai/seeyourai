@@ -84,6 +84,8 @@ export function createSpeaker(out: SpeechOutputs, clock: SpeakerClock = {}) {
     if (was !== active > 0) for (const fn of [...listeners]) { try { fn(active > 0) } catch { /* */ } }
   }
 
+  let primed = false
+
   return {
     get speaking() { return active > 0 },
     /** Called with true when speech starts and false when the queue empties. */
@@ -91,8 +93,13 @@ export function createSpeaker(out: SpeechOutputs, clock: SpeakerClock = {}) {
       listeners.add(fn)
       return () => { listeners.delete(fn) }
     },
-    prime(): void { try { out.prime() } catch { /* speech is a bonus */ } },
+    prime(): void {
+      primed = true
+      try { out.prime() } catch { /* speech is a bonus */ }
+    },
     hush(): HeardSoFar | null {
+      if (active === 0 && !primed) return null
+      primed = false
       let snapshot: HeardSoFar | null = null
       if (active > 0 && currentPlay && !currentPlay.allDone && currentPlay.finishedCount < currentPlay.pieces.length) {
         const p = currentPlay

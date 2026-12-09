@@ -44,6 +44,7 @@ export function useChatThread(
   bot: string | null,
   thread: string,
   ensure = true,
+  { inCall = false, viewing = true }: { inCall?: boolean; viewing?: boolean } = {},
 ): {
   lines: ChatLine[]; live: boolean; error: string | null; refresh: () => void
   /** Show a message's reactions now (e.g. from a react POST's answer), before the socket says so. */
@@ -60,6 +61,9 @@ export function useChatThread(
   const [lines, setLines] = useState<ChatLine[]>([])
   const [live, setLive] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const viewingRef = useRef(viewing)
+  viewingRef.current = viewing
+  const markReadRef = useRef<() => void>(() => {})
   const refreshRef = useRef<() => void>(() => {})
   const reactRef = useRef<(id: string, reactions: ReactionSummary[]) => void>(() => {})
   const [more, setMore] = useState<MoreState>('unknown')
@@ -69,6 +73,7 @@ export function useChatThread(
   const earlierRef = useRef<(limit?: number) => Promise<void>>(async () => {})
   const untilRef = useRef<(id: string) => Promise<boolean>>(async () => false)
 
+  // Give the call its own connection lifetime so End closes it even if Talk stays open.
   useEffect(() => {
     setLines([]); setLive(false); setError(null); setMore('unknown'); setLoadingEarlier(false); setEarlierFailed(false)
     setSeenAt(bot && thread === THREAD ? readSeen(deviceKV)[bot] : undefined)
@@ -86,7 +91,10 @@ export function useChatThread(
     let start = false // the first line of the thread is held
     // The newest line held, marked seen whenever the page is in view.
     let newest = ''
-    const markRead = () => { if (thread === THREAD && newest && !document.hidden) markSeen(deviceKV, bot, newest) }
+    const markRead = () => {
+      if (viewingRef.current && thread === THREAD && newest && !document.hidden) markSeen(deviceKV, bot, newest)
+    }
+    markReadRef.current = markRead
 
     const ingest = (msgs: ChatLine[], deletedInLook?: ReadonlySet<string>) => {
       if (closed) return
@@ -250,6 +258,7 @@ export function useChatThread(
 
     return () => {
       closed = true
+      markReadRef.current = () => {}
       refreshRef.current = () => {}
       reactRef.current = () => {}
       earlierRef.current = async () => {}
@@ -261,13 +270,14 @@ export function useChatThread(
       if (reconnect) clearTimeout(reconnect)
       if (ws) { ws.onclose = null; ws.close() }
     }
-  }, [bot, thread, ensure])
+  }, [bot, thread, ensure, inCall])
 
   useEffect(() => {
-    if (!bot || thread !== THREAD) return
+    if (!bot || thread !== THREAD || !viewing) return
+    markReadRef.current()
     tellAppViewing(bot)
     return () => tellAppViewing(null)
-  }, [bot, thread])
+  }, [bot, thread, viewing])
 
   const refresh = useCallback(() => refreshRef.current(), [])
   const setReactions = useCallback((id: string, reactions: ReactionSummary[]) => reactRef.current(id, reactions), [])

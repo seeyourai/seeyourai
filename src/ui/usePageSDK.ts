@@ -1,10 +1,10 @@
-// The dashboard's React side of the talk SDK: one SDK per mounted page, fed by the page's
-// own data (the bot, the roster) and by the live thread. Returns the SDK object
-// (call it directly) and its state (re-rendered on every change).
+// The SDK and conversation for a dashboard chat or the call provider. Idle chat follows the selected bot;
+// an active call keeps its own bot and connection across route changes.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from './api.ts'
 import { usePoll } from './hooks.ts'
+import { callThread } from './call-session.ts'
 import { useChatThread } from './useChatThread.ts'
 import type { ChatHistory } from './components/ChatThread.tsx'
 import { THREAD, type ChatLine } from '../../packages/talk-sdk/src/browser/conversation.ts'
@@ -55,15 +55,17 @@ function voiceHostOf(a: VoiceAvailability | null | undefined): VoiceHost {
 export function usePageSDK<B extends SdkBot = SdkBot>(o: UsePageSdkOptions<B>): PageSdkHandle<B> {
   const [{ sdk, host }] = useState(() => createPageSDK<B>({ ...domDeps(), profile: o.profile, bot: o.bot }))
   useEffect(() => () => host.dispose(), [host])
+  const state = useSyncExternalStore(sdk.subscribe, sdk.getState, sdk.getState)
+  const thread = callThread(state, o.bot)
 
   // Callbacks: always the latest, without re-creating anything.
   const cbRef = useRef(o)
   cbRef.current = o
 
   // The bot first, so the thread's lines below are never read against the old bot.
-  useEffect(() => { host.setBot(o.bot) }, [host, o.bot])
+  useEffect(() => { host.setBot(thread.bot) }, [host, thread.bot])
 
-  const { lines, live, error, refresh, setReactions, more, loadingEarlier, earlierFailed, loadEarlier, loadUntil, seenAt } = useChatThread(o.bot, THREAD)
+  const { lines, live, error, refresh, setReactions, more, loadingEarlier, earlierFailed, loadEarlier, loadUntil, seenAt } = useChatThread(thread.bot, THREAD, true, { inCall: thread.inCall, viewing: o.bot === thread.bot })
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
   host.setCallbacks({
@@ -92,6 +94,5 @@ export function usePageSDK<B extends SdkBot = SdkBot>(o: UsePageSdkOptions<B>): 
     }
   }, [host])
 
-  const state = useSyncExternalStore(sdk.subscribe, sdk.getState, sdk.getState)
   return { sdk, host, state, lines, live, chatHistory: { more, loading: loadingEarlier, failed: earlierFailed, load: loadEarlier, seenAt }, loadUntil, refreshThread: refresh, threadError: error, avail: avail.data, reloadAvail: avail.reload }
 }

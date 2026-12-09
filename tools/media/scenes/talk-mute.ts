@@ -232,3 +232,81 @@ export const scenes: Scene[] = [
     })()`,
   }),
 ]
+
+// Run the real dashboard router while an example call is speaking. The probes
+// record the browser's track and socket so a replacement cannot pass.
+const CALL_PROBE = `${MIC_STANDIN};
+(() => {
+  const probe = window.callProbe = { tracks: [], sockets: [] }
+  const devices = navigator.mediaDevices
+  const get = devices.getUserMedia.bind(devices)
+  devices.getUserMedia = async (...args) => {
+    const stream = await get(...args)
+    for (const track of stream.getTracks()) {
+      const stop = track.stop.bind(track)
+      const record = { track, stops: 0 }
+      track.stop = () => { record.stops++; stop() }
+      probe.tracks.push(record)
+    }
+    return stream
+  }
+  window.WebSocket = class extends WebSocket {
+    closeCalls = 0
+    constructor(...args) {
+      super(...args)
+      if (this.url.includes('/ws/chat/')) probe.sockets.push(this)
+    }
+    close(...args) { this.closeCalls++; return super.close(...args) }
+  }
+})()`
+const speaking = `document.querySelector('.call-screen')?.textContent.includes('Speaking')`
+const board = `location.pathname === '/bot/helperbot/board' && !document.querySelector('.call-screen')`
+
+for (const [form, size] of [['phone', [390, 844]], ['desktop', [1280, 800]]] as const) {
+  scenes.push(shot(`call-resumed-${form}`, 'An active call after visiting the agent’s Board', 'board', {
+    ...base, size: [...size], ready: `!!document.querySelector('.talk-call-btn:not([disabled])')`,
+    init: CALL_PROBE, maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000,
+    act: async page => {
+      const screen = page.getByTestId('call-screen')
+      await tapCall(page)
+      await until(page, LISTENING, true, 'the first call listening')
+      const connected = `window.callProbe.sockets.at(-1)?.readyState === WebSocket.OPEN`
+      await until(page, connected, true, 'the first call connection')
+      await page.evaluate(`window.callProbe.first = {
+        socket: window.callProbe.sockets.at(-1),
+        track: window.callProbe.tracks.at(-1)
+      }`)
+      await screen.getByRole('button', { name: 'End call' }).click()
+      await until(page, `(() => {
+        const { socket, track } = window.callProbe.first
+        return socket.readyState === WebSocket.CLOSED && socket.closeCalls === 1 && track.stops === 1
+      })()`, true, 'End releasing the call connection and microphone once')
+      await startLive(page)
+      await until(page, LISTENING, true, 'the next call listening')
+      await until(page, connected, true, 'the next call connection')
+      await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + SAY_AT)
+      await speak(page, ANSWER)
+      await until(page, speaking, true, 'the agent speaking')
+      await page.evaluate(`window.callProbe.current = {
+        socket: window.callProbe.sockets.at(-1),
+        track: window.callProbe.tracks.at(-1)
+      }`)
+      await screen.getByRole('button', { name: 'Chat: the whole conversation' }).click()
+      await page.getByTestId('return-to-call').waitFor()
+      await page.getByRole('button', { name: 'Agent menu' }).click()
+      await page.getByRole('menuitem', { name: 'Agent page' }).click()
+      await page.getByTestId('bot-menu-button').filter({ visible: true }).click()
+      await page.getByRole('menuitem', { name: 'Board' }).click()
+      await until(page, board, true, 'Board while the call is open')
+      await page.getByRole('link', { name: 'Call helperbot' }).filter({ visible: true }).click()
+      await until(page, speaking, true, 'the same reply after returning to Talk')
+      await until(page, `(() => {
+        const { current, tracks } = window.callProbe
+        return current.socket.readyState === WebSocket.OPEN && current.track.stops === 0 &&
+          tracks.at(-1) === current.track
+      })()`, true, 'the original call connection and microphone')
+    },
+    then: speaking,
+    final: speaking,
+  }))
+}

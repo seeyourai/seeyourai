@@ -25,7 +25,7 @@ export function useReplySound(): [boolean, (on: boolean) => void] {
   return [on, (v: boolean) => { writeSoundSetting(deviceKV, v); if (v) openAudio(); /* the tap that turns it on is the gesture */ window.dispatchEvent(new Event(SOUND_EVENT)) }]
 }
 
-// A call (Live) running on the Talk page: the bot speaks there, so no sound. TalkView says so.
+// A live call speaks its own replies. The call provider keeps the alert quiet across pages.
 let inCall = false
 export const setInCall = (v: boolean): void => { inCall = v }
 // The bot the Talk page has open (it picks one itself, so the layout cannot know): null off that page.

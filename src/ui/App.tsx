@@ -24,6 +24,7 @@ import { BotPage } from './views/BotPage.tsx'
 import { TaskPage } from './components/TaskPage.tsx'
 import { AccessView } from './views/AccessView.tsx'
 import { ApproveView } from './views/ApproveView.tsx'
+import { CallSessionProvider } from './CallSession.tsx'
 import { AppLayout } from './components/AppLayout.tsx'
 import { botTabOf, TASK_PARAM, taskHref, type BotTab } from './bot-tabs.ts'
 import { movedTo } from './links.ts'
@@ -118,17 +119,19 @@ export function App() {
     : null
 
   return (
-    <AppLayout route={route} signOut={signOut} embed={embed}>
-      {route.kind === 'bot' && route.bot
-        ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} />
-        : route.kind === 'task' && route.bot && route.task ? <TaskPage key={`${route.bot}/${route.task}`} bot={route.bot} id={route.task} />
-        : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
-        : route.kind === 'new' ? <NewBotView made={route.bot} />
-        : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
-        : route.kind === 'approve' ? <ApproveView requestId={route.requestId} />
-        : route.kind === 'moved' ? null
-        : <TabView tab={route.tab} />}
-    </AppLayout>
+    <CallSessionProvider pathname={pathname} talk={route.tab === 'talk'}>
+      <AppLayout route={route} signOut={signOut} embed={embed}>
+        {route.kind === 'bot' && route.bot
+          ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} />
+          : route.kind === 'task' && route.bot && route.task ? <TaskPage key={`${route.bot}/${route.task}`} bot={route.bot} id={route.task} />
+          : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
+          : route.kind === 'new' ? <NewBotView made={route.bot} />
+          : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
+          : route.kind === 'approve' ? <ApproveView requestId={route.requestId} />
+          : route.kind === 'moved' ? null
+          : <TabView tab={route.tab} />}
+      </AppLayout>
+    </CallSessionProvider>
   )
 }
 
