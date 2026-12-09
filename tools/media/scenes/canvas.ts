@@ -49,15 +49,20 @@ const dragTo = (toY: number, fromX = 120) => async (page: import('playwright-cor
 }
 /** A stand-in for the page's sockets, kept where a scene can reach them: a new canvas from the bot is a frame on the chat socket, and this lets a scene send one. */
 const SOCKETS = `(() => { const W = window.WebSocket; window.__sockets = []; const F = function (...a) { const s = new W(...a); window.__sockets.push(s); return s }; F.prototype = W.prototype; Object.assign(F, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }); window.WebSocket = F })()`
-/** The bot puts up another canvas: the one held, one rev newer and with a new title. */
-const botShowsAnother = async (page: import('playwright-core').Page) => {
-  await page.evaluate(async () => {
-    const r = await fetch('/api/bot/helperbot/canvas').then(x => x.json()) as { canvas: { rev: number; ts: string; title?: string } }
-    const next = { ...r.canvas, rev: r.canvas.rev + 1, ts: new Date(Date.parse(r.canvas.ts) + 60_000).toISOString(), title: 'Tomorrow morning' }
-    const s = (window as unknown as { __sockets: EventTarget[] }).__sockets.find(x => (x as WebSocket).url.includes('/ws') || true)
-    for (const sock of (window as unknown as { __sockets: EventTarget[] }).__sockets) sock.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'canvas', canvas: next }) }))
-    void s
-  })
+/** Deliver the demo stage's existing canvas as a new item, an update, or a main-view request. */
+async function canvasFrame(page: import('playwright-core').Page, change: 'new' | 'update' | 'board', offset = 1) {
+  await page.evaluate(async ({ bot, change, offset }) => {
+    const { canvas } = await fetch(`/api/bot/${bot}/canvas`).then(r => r.json()) as { canvas: { rev: number; epoch: number; ts: string; title?: string } }
+    const rev = canvas.rev + offset
+    const next = change === 'board'
+      ? { ...canvas, navigation: { rev: offset, view: 'board' } }
+      : { ...canvas, rev, epoch: canvas.epoch + Number(change === 'new'), ts: new Date(Date.parse(canvas.ts) + offset * 60_000).toISOString(), title: 'Tomorrow morning' }
+    const sockets = (window as unknown as { __sockets: WebSocket[] }).__sockets.filter(s => s.readyState === WebSocket.OPEN && new URL(s.url).pathname.startsWith(`/ws/chat/${bot}/`))
+    if (!sockets.length) throw new Error('The example chat socket is not connected')
+    for (const socket of sockets) socket.dispatchEvent(new MessageEvent('message', {
+      data: JSON.stringify({ type: 'canvas', canvas: next, openView: change === 'board' ? 'board' : undefined }),
+    }))
+  }, { bot: BOT, change, offset })
 }
 
 /** A Live call on the Talk page, expanded so the canvas takes the tile (the buddy moves with the live microphone, as in talk-mute.ts). */
@@ -107,6 +112,33 @@ const decisionShot = (name: string, about: string, size: [number, number], theme
 })
 
 export const scenes: Scene[] = [
+  ...([PHONE, [1280, 800]] as [number, number][]).map(size => {
+    const phone = size[0] === PHONE[0]
+    const visible = `${a2uiDrawn} && ${closeClear}${phone ? ` && ${phoneSheet}` : ''}`
+    return shot(`canvas-opens-full-chat-${phone ? 'phone' : 'desktop'}`, 'A new canvas item opens while the person is in full-screen chat', 'canvas-full-chat', {
+      ...base, path: `/talk?bot=${BOT}`, size, init: SOCKETS, storage: { 'sya:talk-full': '1' },
+      ready: `!!document.querySelector('.talk-full') && ${visible}`,
+      act: async page => {
+        await page.getByRole('button', { name: 'Close the canvas' }).click()
+        await canvasFrame(page, 'update')
+        await until(page, '!document.querySelector(".canvas-pane")', true, 'the updated item stays closed')
+        await canvasFrame(page, 'new', 2)
+      },
+      then: `${visible} && document.querySelector('.canvas-pane').innerText.includes('Tomorrow morning')`,
+    })
+  }),
+  shot('canvas-opens-board-desktop', 'The agent opens its Board from full-screen chat and Back returns to the conversation', 'canvas-full-chat', {
+    ...base, path: `/talk?bot=${BOT}`, size: [1280, 800], init: SOCKETS, storage: { 'sya:talk-full': '1' },
+    ready: `!!document.querySelector('.talk-full') && ${a2uiDrawn}`,
+    act: async page => {
+      await canvasFrame(page, 'board')
+      await page.getByRole('button', { name: `${BOT} opened Board Back` }).click()
+      await until(page, `!!document.querySelector('.talk-full') && ${a2uiDrawn}`, true, 'back in full-screen chat')
+      await page.clock.runFor(5100) // the page lets an agent move the view once in 5 seconds
+      await canvasFrame(page, 'board', 2)
+    },
+    then: `location.pathname === '/bot/${BOT}/board' && document.body.innerText.includes('${BOT} opened Board') && document.body.innerText.includes('Pick the plumber')`,
+  }),
   decisionShot('canvas-decision-phone', 'A decision card (phone): the question as a heading, the download before and after side by side, what Yes does, a link to the change, and one main button beside a quieter one', PHONE),
   decisionShot('canvas-decision-desktop', 'The same decision card beside the conversation (desktop)', [1280, 800]),
   decisionShot('canvas-decision-light-phone', 'The decision card in the light theme (phone)', PHONE, 'light'),
@@ -144,7 +176,7 @@ export const scenes: Scene[] = [
   }),
   shot('canvas-sheet-new-phone', 'The bot puts up another canvas while the sheet is a strip: it stays a strip, marked New, and does not open over the chat (phone)', 'canvas-a2ui', {
     ...live, path: `/bot/${BOT}`, size: PHONE, init: SOCKETS, ready: `${a2uiDrawn} && ${phoneSheet}`,
-    act: async page => { await collapse(page); await until(page, phoneChat, false, 'the strip'); await botShowsAnother(page) },
+    act: async page => { await collapse(page); await until(page, phoneChat, false, 'the strip'); await canvasFrame(page, 'new') },
     then: `${phoneChat} && !!document.querySelector('.canvas-new') && (document.querySelector('${SHEET}')?.innerText ?? '').includes('Tomorrow morning')`,
     final: `${phoneChat} && !!document.querySelector('.canvas-new')`,
   }),

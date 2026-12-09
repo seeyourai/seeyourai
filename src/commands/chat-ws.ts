@@ -10,8 +10,8 @@
 // when it changes on a message already sent, the socket sends { type: 'receipt', id, receipt }.
 //
 // The agent canvas (lib/channels/canvas.ts) rides the same socket: when the bot changes it, the
-// socket sends { type: 'canvas', canvas } with the whole (small) state. Nothing is sent for a
-// canvas that was never used; the page also reads GET /api/bot/<name>/canvas when it opens.
+// socket sends { type: 'canvas', canvas } with the whole (small) state and an optional openView
+// for a live navigation request. The page also reads GET /api/bot/<name>/canvas when it opens.
 
 import { watch, type FSWatcher } from 'node:fs'
 import { dirname } from 'node:path'
@@ -34,8 +34,10 @@ export interface ChatSocketData {
   resumeAfter?: string
   /** Per message id, the reactions and receipt this client was last sent (sigOf). */
   reacted?: Map<string, string>
-  /** The canvas's `rev` this client was last sent (0: nothing yet, which is also the empty canvas). */
+  /** Last canvas revision on this socket. Undefined until the initial snapshot. */
   canvasRev?: number
+  canvasTs?: string
+  navigationRev?: number
   watcher?: FSWatcher
   canvasWatcher?: FSWatcher
   timer?: ReturnType<typeof setInterval>
@@ -102,10 +104,20 @@ export function chatWebSocketHandler() {
   async function pushCanvas(ws: ServerWebSocket<ChatSocketData>): Promise<void> {
     const d = ws.data
     const canvas = await loadCanvas(d.home, d.bot)
-    if (canvas.rev === (d.canvasRev ?? 0)) return
-    d.canvasRev = canvas.rev
+    const previous = d.canvasRev
+    const changed = previous === undefined || canvas.rev > previous || canvas.ts > (d.canvasTs ?? '')
+    if (changed) {
+      d.canvasRev = canvas.rev
+      d.canvasTs = canvas.ts
+    }
+    // A main-view request is live only. A connection's initial snapshot never navigates.
+    const navRev = canvas.navigation?.rev ?? 0
+    // Any different count with a request is new: a lower one means canvas.json was recreated and counts again.
+    const openView = d.navigationRev !== undefined && navRev > 0 && navRev !== d.navigationRev ? canvas.navigation?.view : undefined
+    d.navigationRev = navRev
+    if (!openView && (!changed || canvas.rev === 0)) return
     try {
-      ws.send(JSON.stringify({ type: 'canvas', canvas }))
+      ws.send(JSON.stringify({ type: 'canvas', canvas, openView }))
     } catch {
       // socket closing — ignore
     }

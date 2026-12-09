@@ -210,6 +210,9 @@ numbers, a status list, a page of the dashboard. Decisions in conversation go in
 - `show` with `view` (a path of this dashboard, such as `/bot/<name>/board`, **or** `"browser"` for
   a live view of your headless browser; prefer `view` for anything the dashboard already has) **or**
   `a2ui` (A2UI 1.0 messages). `read` returns what is showing and their last taps; `clear` hides the pane.
+- A new canvas item opens beside your chat on desktop or as a bottom sheet on a phone.
+- Use `{"action":"open","main_view":"board"}` to switch the main dashboard for people viewing your chat.
+  Allowed views are `board`, `board-timeline`, `schedules`, and `activity`. Back returns them to chat.
 - **Browser live view**: open your browser with `seeyourai browser endpoint` (point Playwright /
   Playwright MCP at that CDP URL), then show it with `canvas` `{ "action": "show", "view": "browser" }`.
 - **Say aloud what you put up.** The card holds the numbers or the view; the reasons and the

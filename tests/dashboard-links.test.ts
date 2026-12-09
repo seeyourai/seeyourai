@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { Glob } from 'bun'
 import { webRoute } from '../src/commands/web-routes.ts'
+import { boardViewOf } from '../src/ui/bot-tabs.ts'
 import { detailsHref, detailsMenu, movedTo, talkHref } from '../src/ui/links.ts'
 import { mkdtempSync } from './tmp'
 
@@ -82,6 +83,18 @@ describe('links in the code', () => {
 })
 
 describe('routes', () => {
+  test('agent-opened views resolve to tabs of the agent who requested them', async () => {
+    const { canvasViewHref } = (await ui('canvas/navigation.ts')) as {
+      canvasViewHref(bot: string, view: import('../src/lib/channels/canvas-navigation.ts').CanvasView): string
+    }
+    for (const tab of ['board', 'schedules', 'activity'] as const) {
+      expect(parseRoute(canvasViewHref('helperbot', tab))).toMatchObject({ bot: 'helperbot', botTab: tab })
+    }
+    const timeline = canvasViewHref('helperbot', 'board-timeline')
+    expect(parseRoute(timeline)).toMatchObject({ bot: 'helperbot', botTab: 'board' })
+    expect(boardViewOf(timeline)).toBe('timeline')
+  })
+
   test('a page parses to itself; an address no page has is marked, and shows Home', () => {
     expect(parseRoute('/')).toEqual({ kind: 'tab', tab: 'home' })
     expect(parseRoute('/talk?bot=helperbot&mode=chat')).toEqual({ kind: 'tab', tab: 'talk' })

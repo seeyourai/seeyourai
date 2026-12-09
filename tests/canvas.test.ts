@@ -440,6 +440,38 @@ describe('the chat socket', () => {
       expect(frames(ws).at(-1)).toMatchObject({ kind: 'none', rev: 3 })
     } finally { close() }
   })
+  test('a main-view request reaches an existing socket once and is skipped on connect', async () => {
+    await mkdir(webDir(), { recursive: true })
+    const changes = new Changes()
+    const current = await open(changes)
+    try {
+      expect(runCanvas({ action: 'open', main_view: 'board' }, io()).isError).toBeUndefined()
+      runCanvas({ action: 'show', view: '/schedules' }, io(at(1000)))
+      await changes.until(() => frames(current.ws).at(-1)?.rev === 1, 'the request and subsequent show')
+      expect(current.ws.sent.flatMap(frame => frame.openView ?? [])).toEqual(['board'])
+      const later = await open(changes)
+      try {
+        expect(frames(later.ws).at(-1)?.rev).toBe(1)
+        expect(later.ws.sent.flatMap(frame => frame.openView ?? [])).toEqual([])
+      } finally { later.close() }
+    } finally { current.close() }
+  })
+  test('a main-view request still reaches a socket after canvas.json was deleted and counts again', async () => {
+    await mkdir(webDir(), { recursive: true })
+    const changes = new Changes()
+    const current = await open(changes)
+    try {
+      const seen = () => current.ws.sent.flatMap(f => f.openView ?? [])
+      runCanvas({ action: 'open', main_view: 'board' }, io())
+      await changes.until(() => seen().length >= 1, 'the first request')
+      runCanvas({ action: 'open', main_view: 'schedules' }, io())
+      await changes.until(() => seen().length >= 2, 'the second request')
+      await rm(join(webDir(), 'canvas.json'))
+      runCanvas({ action: 'open', main_view: 'activity' }, io(at(1000)))
+      await changes.until(() => current.ws.sent.flatMap(f => f.openView ?? []).length >= 3, 'a request after the reset')
+      expect(current.ws.sent.flatMap(f => f.openView ?? [])).toEqual(['board', 'schedules', 'activity'])
+    } finally { current.close() }
+  })
 })
 
 // ---------------------------------------------------------------- the real channel server
@@ -456,7 +488,7 @@ describe('over stdio, as Claude Code runs it', () => {
       expect(tools.map(t => t.name)).toEqual(['reply', 'react', 'ask', 'canvas'])
       const canvas = tools.find(t => t.name === 'canvas')!
       // The description teaches: say it aloud, glanceable, identifiers, prefer a view.
-      expect(canvas.description.split('\n').length).toBeLessThanOrEqual(10)
+      expect(canvas.description.split('\n').length).toBeLessThanOrEqual(11)
       for (const w of ['Say aloud', 'glanceable', 'IDENTIFIERS', 'Prefer it', 'canvas tap', 'Please refresh']) expect(canvas.description).toContain(w)
       const call = (args: object) => s.call('tools/call', { name: 'canvas', arguments: args }) as Promise<{ isError?: boolean; content: { text: string }[] }>
 
@@ -476,6 +508,17 @@ describe('over stdio, as Claude Code runs it', () => {
       await s.until(() => notes().length >= 1, 'the tap delivered to the bot')
       expect(notes()[0]!.content).toBe('[canvas tap: pick on b2 — {"item":"item2"}]')
       expect(notes()[0]!.meta).toMatchObject({ thread: 'voice' })
+
+      for (const main_view of ['board', 'board-timeline', 'schedules', 'activity']) {
+        expect((await call({ action: 'open', main_view })).isError).toBeUndefined()
+        expect(await loadCanvas(home, BOT)).toMatchObject({ kind: 'a2ui', rev: 1, epoch: 1, navigation: { view: main_view } })
+      }
+      for (const main_view of ['settings', '/bot/helperbot/board', 'https://example.com', undefined]) {
+        const rejected = await call({ action: 'open', main_view })
+        expect(rejected.isError).toBe(true)
+        expect(rejected.content[0]!.text).toContain('main_view must be one of: board, board-timeline, schedules, activity')
+      }
+      expect((await loadCanvas(home, BOT)).navigation?.view).toBe('activity')
 
       const read = JSON.parse((await call({ action: 'read' })).content[0]!.text) as { taps: { sourceComponentId: string }[] }
       expect(read.taps.map(t => t.sourceComponentId)).toEqual(['b2'])

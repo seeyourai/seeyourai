@@ -42,16 +42,20 @@ import { useBotChatShared } from '../components/ChatSharedSheet.tsx'
 import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
 import { BotConfigPanel, BotLinksPanel, BotSkillsPanel, ChannelStatusPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
 import { SchedulesPage } from './SchedulesPage.tsx'
+import type { CanvasView } from '../../lib/channels/canvas-navigation.ts'
 
 export { TerminalLink }
 import { RemoteBotPage } from './RemoteBotPage.tsx'
 
 /** A bot's page. A bot on another computer (`bot@host`) has what this computer can fetch for it (RemoteBotPage). */
-export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; initialPath: string }) {
-  return bot.includes('@') ? <RemoteBotPage bot={bot} tab={tab} /> : <LocalBotPage bot={bot} tab={tab} initialPath={initialPath} />
+type BotPageProps = { bot: string; tab: BotTab; initialPath: string; openedView?: CanvasView }
+
+export function BotPage(props: BotPageProps) {
+  const { bot, tab } = props
+  return bot.includes('@') ? <RemoteBotPage bot={bot} tab={tab} /> : <LocalBotPage {...props} />
 }
 
-function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; initialPath: string }) {
+function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   const state = usePoll(() => api.inventory(bot), 0, [bot])
   const { hostOf } = useHostMap()
   const host = hostOf(bot)
@@ -96,7 +100,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 {mine?.lead && <FleetRequestCards from={bot} />}
-                {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} />}
+                {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} openedView={openedView} />}
               </>
             )}
             {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}

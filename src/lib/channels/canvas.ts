@@ -19,6 +19,7 @@
 
 import { checkViewPath } from './canvas-view.ts'
 import { validateA2ui, type A2uiMessage } from './canvas-a2ui.ts'
+import { isCanvasView, type CanvasNavigation } from './canvas-navigation.ts'
 
 export const CANVAS_FILE = 'canvas.json'
 export const CANVAS_TAPS_FILE = 'canvas-taps.json'
@@ -43,6 +44,8 @@ export interface CanvasState {
   path?: string
   /** `a2ui`: the stored messages, checked (canvas-a2ui.ts). */
   messages?: A2uiMessage[]
+  /** The latest main-view request, independently numbered from canvas content. */
+  navigation?: CanvasNavigation
   /** When it was last changed, ISO. */
   ts: string
 }
@@ -53,7 +56,10 @@ export const emptyCanvas = (bot: string, now = new Date(0)): CanvasState => ({ v
 export function parseCanvas(raw: unknown, bot: string): CanvasState {
   const r = raw as Partial<CanvasState> | null
   if (!r || typeof r !== 'object' || r.v !== 1 || typeof r.rev !== 'number' || typeof r.epoch !== 'number' || typeof r.ts !== 'string') return emptyCanvas(bot)
-  const base = { v: 1 as const, bot: typeof r.bot === 'string' ? r.bot : bot, rev: r.rev, epoch: r.epoch, ts: r.ts }
+  const nav = r.navigation
+  const navigation = nav && isCanvasView(nav.view) && Number.isSafeInteger(nav.rev) && nav.rev > 0
+    ? { view: nav.view, rev: nav.rev } : undefined
+  const base = { v: 1 as const, bot: typeof r.bot === 'string' ? r.bot : bot, rev: r.rev, epoch: r.epoch, ts: r.ts, ...(navigation && { navigation }) }
   const title = typeof r.title === 'string' && r.title ? { title: r.title.slice(0, MAX_TITLE) } : {}
   if (r.kind === 'view' && typeof r.path === 'string') {
     const v = checkViewPath(r.path)
@@ -89,7 +95,7 @@ export function applyShow(prev: CanvasState, input: ShowInput, now: Date): Chang
   if (hasView === hasA2ui) return { ok: false, error: 'show needs exactly one of `view` (a path of this dashboard) or `a2ui` (a list of A2UI messages)' }
   const t = cleanTitle(input.title)
   if (!t.ok) return t
-  const base = { v: 1 as const, bot: prev.bot, rev: prev.rev + 1, ts: now.toISOString() }
+  const base = { v: 1 as const, bot: prev.bot, rev: prev.rev + 1, ts: now.toISOString(), ...(prev.navigation && { navigation: prev.navigation }) }
   if (hasView) {
     if (input.view === 'browser') {
       return {
@@ -130,7 +136,7 @@ export function applyShow(prev: CanvasState, input: ShowInput, now: Date): Chang
 
 /** `clear`: nothing showing; the pane hides. */
 export function applyClear(prev: CanvasState, now: Date): CanvasState {
-  return { v: 1, bot: prev.bot, rev: prev.rev + 1, epoch: prev.epoch + 1, kind: 'none', ts: now.toISOString() }
+  return { ...emptyCanvas(prev.bot, now), rev: prev.rev + 1, epoch: prev.epoch + 1, ...(prev.navigation && { navigation: prev.navigation }) }
 }
 
 // ---- taps

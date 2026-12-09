@@ -366,7 +366,7 @@ export function CanvasSheet({ bot, thread }: { bot: string | null; thread: strin
   return (
     <>
       {/* A light dim over the page behind the sheet; it takes no taps (the sheet is not modal). Not at peek: the chat is in use. */}
-      {!peek && <div className={'canvas-dim pointer-events-none fixed inset-0 z-40 bg-background/50'} aria-hidden="true" />}
+      {!peek && <div className="canvas-dim pointer-events-none fixed inset-0 z-40 bg-background/50 [html.talk-full-on_&]:z-101" aria-hidden="true" />}
       <Drawer
         open
         modal={false}
@@ -382,7 +382,7 @@ export function CanvasSheet({ bot, thread }: { bot: string | null; thread: strin
           data-snap={snap}
           // The element is as tall as the window, as vaul wants; only the top of it shows (its snap point), the rest is below the screen.
           // At peek only the strip is drawn (clipped), so the message box under the rest of it stays in reach.
-          className={cn('canvas-pane h-(--vvh,100dvh) max-h-none! gap-0 border-t-2 border-t-brand shadow-2xl motion-reduce:transition-none!', LAYER)}
+          className={cn('canvas-pane h-(--vvh,100dvh) max-h-none! gap-0 border-t-2 border-t-brand shadow-2xl motion-reduce:transition-none! [html.talk-full-on_&]:z-102', LAYER)}
           style={peek && settled && !dragging ? { clipPath: `inset(-24px 0 calc(100% - ${PEEK_PX}px) 0)` } : undefined}
           onPointerDown={e => { downAt.current = { x: e.clientX, y: e.clientY }; setDragging(true) }}
           onEscapeKeyDown={e => { e.preventDefault(); setSnap(stepDown(snap)) }}

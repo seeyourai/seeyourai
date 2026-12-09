@@ -4,8 +4,7 @@
 // exists, and so the rules below (what shows, what closing means) are tested without a DOM.
 //
 // SHOWING. A canvas is shown while it holds something and the person has not closed it since it
-// last changed. Closing remembers the `rev` it closed (per bot, on this device); the bot
-// changing anything raises `rev`, which shows it again.
+// was replaced. Closing remembers the item's epoch (per bot, on this device).
 //
 // A PHONE shows one thing at a time: the canvas, or the conversation (phone.ts). Choosing Chat
 // remembers the `rev` it was chosen at, for this visit only (not stored): the bot changing the
@@ -19,27 +18,38 @@ export const CLOSED_KEY = 'sya:canvas-closed'
 
 export const deviceKV: KV = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
 
-export function shown(state: CanvasState | undefined, closedRev: number): boolean {
-  return !!state && state.kind !== 'none' && state.rev > closedRev
+// Earlier dashboards saved a revision number; keep honoring those dismissals.
+// `rev` is what the item had when closed (absent in older saves).
+type ClosedCanvas = number | { epoch: number; ts: string; rev?: number }
+
+export function shown(state: CanvasState | undefined, closed: ClosedCanvas): boolean {
+  if (!state || state.kind === 'none') return false
+  if (typeof closed === 'number') return state.rev > closed
+  if (state.epoch > closed.epoch) return true
+  // A host that started over (canvas.json lost) counts again from a low epoch or rev, with a newer time.
+  // An in-place update of the closed item has a higher rev and stays hidden.
+  return state.ts > closed.ts && (state.epoch < closed.epoch || state.rev <= (closed.rev ?? -1))
 }
 
-export function readClosed(kv: KV, bot: string): number {
+export function readClosed(kv: KV, bot: string): ClosedCanvas {
   try {
-    const v = JSON.parse(kv.get(CLOSED_KEY) ?? '{}') as Record<string, unknown>
+    const v = JSON.parse(kv.get(CLOSED_KEY) ?? '{}') as Record<string, ClosedCanvas>
     const n = v?.[bot]
-    return typeof n === 'number' && Number.isFinite(n) ? n : 0
+    if (typeof n === 'number' && Number.isFinite(n)) return n
+    if (n && typeof n === 'object' && Number.isSafeInteger(n.epoch) && typeof n.ts === 'string') return n.rev !== undefined && !Number.isSafeInteger(n.rev) ? { epoch: n.epoch, ts: n.ts } : n
   } catch {
-    return 0
+    // Ignore unreadable preferences.
   }
+  return 0
 }
 
-export function writeClosed(kv: KV, bot: string, rev: number): void {
-  let all: Record<string, number> = {}
+export function writeClosed(kv: KV, bot: string, item: ClosedCanvas): void {
+  let all: Record<string, ClosedCanvas> = {}
   try {
     const v = JSON.parse(kv.get(CLOSED_KEY) ?? '{}') as unknown
-    if (v && typeof v === 'object' && !Array.isArray(v)) all = v as Record<string, number>
+    if (v && typeof v === 'object' && !Array.isArray(v)) all = v as Record<string, ClosedCanvas>
   } catch { /* start again */ }
-  all[bot] = rev
+  all[bot] = item
   // A few bots, never a long list.
   const keep = Object.entries(all).slice(-20)
   kv.set(CLOSED_KEY, JSON.stringify(Object.fromEntries(keep)))
@@ -49,7 +59,7 @@ export interface CanvasStore {
   get(bot: string): CanvasState | undefined
   /** A state from the host: kept if it is not older than the one held. */
   publish(bot: string, state: CanvasState): void
-  closedRev(bot: string): number
+  visible(bot: string): boolean
   close(bot: string): void
   /** The canvas rev at which the person chose Chat on a phone; 0 when they have not. */
   chatRev(bot: string): number
@@ -68,7 +78,7 @@ export interface CanvasStore {
 
 export function createCanvasStore(kv: KV = deviceKV): CanvasStore {
   const states = new Map<string, CanvasState>()
-  const closed = new Map<string, number>()
+  const closed = new Map<string, ClosedCanvas>()
   const chat = new Map<string, number>()
   const sheets = new Map<string, SheetMemo>()
   const subs = new Set<() => void>()
@@ -82,21 +92,22 @@ export function createCanvasStore(kv: KV = deviceKV): CanvasStore {
       // Same or older (an answer that crossed a newer frame): ignored. A host that started its count over (rev smaller, newer time) wins.
       if (have && state.rev === have.rev && state.ts === have.ts) return
       if (have && state.rev < have.rev && Date.parse(state.ts) <= Date.parse(have.ts)) return
-      const was = shown(have, store.closedRev(bot))
+      const was = store.visible(bot)
       states.set(bot, state)
-      setMemo(bot, onPublish(sheets.get(bot), was, shown(state, store.closedRev(bot)), state.rev))
+      setMemo(bot, onPublish(sheets.get(bot), was, store.visible(bot), state.rev))
       changed()
     },
-    closedRev(bot) {
+    visible(bot) {
       let c = closed.get(bot)
       if (c === undefined) { c = readClosed(kv, bot); closed.set(bot, c) }
-      return c
+      return shown(states.get(bot), c)
     },
     close(bot) {
       const s = states.get(bot)
       if (!s) return
-      closed.set(bot, s.rev)
-      writeClosed(kv, bot, s.rev)
+      const item = { epoch: s.epoch, ts: s.ts, rev: s.rev }
+      closed.set(bot, item)
+      writeClosed(kv, bot, item)
       sheets.delete(bot)
       changed()
     },
