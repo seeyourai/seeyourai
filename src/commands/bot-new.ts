@@ -73,7 +73,7 @@ export interface NewBotRequest {
   service?: boolean
   /** The person has read that the bot acts as them. */
   consent?: boolean
-  /** Its board: `shared` (or absent) = the install's default board; `own` = a new board named after it (lib/bot/board-manage.ts). */
+  /** Its board: `own` (or absent) = a new board named after it (lib/bot/board-manage.ts); `shared` = the install's default board. */
   board?: 'shared' | 'own'
 }
 
@@ -325,7 +325,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   if (runsOn === 'codex') will.push(`Set up its Mail, Chat and Talk channels in its ${CODEX_CONFIG_FILE}`)
   else will.push(ollama ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
   will.push(`Declare it in ${envPath}`)
-  will.push(r.board === 'own' ? `Make a board of its own for it, named ${name}` : 'Put it on the shared board (the default)')
+  will.push(r.board === 'shared' ? 'Put it on the shared board' : `Make a board of its own for it, named ${name}`)
   if (d.shortcut && !errors.name) {
     const taken = shadowed(name, d)
     will.push(taken ? `Make no '${name}' command: ${taken} is already one` : `Make a '${name}' command in ${d.shortcut.bindir}, to open its terminal`)
@@ -386,7 +386,7 @@ Save durable facts to \`memory/\`, one fact per file, with one line each in
 ## Your board
 
 Keep track of what you are doing and what is next on your board: one Markdown file per task, in
-the Backlog.md format. Unless you were given a board of your own, you share the install's board
+the Backlog.md format. Your board is your own. If you were not given one, you share the install's board
 (the \`default\` space in the brain's \`boards/\` folder) with other bots, so leave their cards alone
 unless you are asked. \`seeyourai board\` always finds your board; do not make a \`backlog/\` folder
 yourself. It shows on your page in the dashboard (the Board
@@ -532,8 +532,8 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   // Its display name goes where Settings > Name keeps it (commands/bot-rename.ts).
   if (r.displayName?.trim()) await renameBot(botsDir, name, r.displayName).catch(e => say(`warning: its display name was not saved: ${e instanceof Error ? e.message : e}`))
 
-  // A board of its own, when asked for; otherwise it shares the install's default one. A failure here is a warning: the bot is made.
-  if (r.board === 'own' && getBoardsRoot()) await newSpace(name).then(b => say(`made its board "${b.space}" (prefix ${b.prefix})`), e => say(`warning: its own board was not made, it uses the shared one: ${e instanceof Error ? e.message : e}`))
+  // A board of its own unless the shared one was asked for; no boards folder, no board here (it keeps the old per-agent backlog/). A failure here is a warning: the bot is made.
+  if (r.board !== 'shared' && getBoardsRoot()) await newSpace(name).then(b => say(`made its board "${b.space}" (prefix ${b.prefix})`), e => say(`warning: its own board was not made, it falls back to the shared one: ${e instanceof Error ? e.message : e}`))
 
   // The first bot on an install is the lead (lib/bot/lead-bot.ts) unless one was chosen: the agent that helps
   // set up the rest. Never with full scope; that stays the owner's to give.
