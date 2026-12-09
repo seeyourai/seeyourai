@@ -1,6 +1,7 @@
 // The bot list: the column down the left of a wide screen (components/BotSidebar.tsx) and Home's rows
 // say the same thing about a bot, in the same order (bot-list.ts), from one set of polls (shared-poll.ts).
 
+import { askingItems } from '../src/ui/home-list.ts'
 import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -38,6 +39,19 @@ describe('what a row knows', () => {
     expect(rowFacts(bot('a'), verdict('a', 'ready'), null, [])).toMatchObject({ needsYou: false })
     const away = bot('codebot@demo-mac', { remote: { host: 'demo-mac', bot: 'codebot', reachable: false, seenAt: iso(60) } })
     expect(rowFacts(away, null, null, [{ bot: 'codebot', host: 'demo-mac', title: 'x' }])).toMatchObject({ kind: 'offline', needsYou: false, waiting: 1 })
+  })
+
+  test('a bot asking to use a tool needs you, and reads that way even though its screen says working', () => {
+    const asking = rowFacts(bot('a', { permissionsWaiting: 2, working: true }), verdict('a', 'ready'), null, [])
+    expect(asking).toMatchObject({ needsYou: true, asking: 2 })
+    expect(rowMark({ ...asking, working: true })).toBe('needs')
+    expect(rowLine(bot('a'), asking)).toBe('Asks to use a tool (2): open its chat to answer')
+    expect(rowFacts(bot('a', { permissionsWaiting: 1, remote: { host: 'demo-mac', bot: 'a', reachable: true, seenAt: iso(1) } }), null, null, [])).toMatchObject({ asking: 0 })
+  })
+
+  test('Home\'s strip names each local bot that asks, and links to its chat', () => {
+    const items = askingItems([bot('helperbot', { permissionsWaiting: 1 }), bot('quietbot'), bot('far@demo-mac', { permissionsWaiting: 1, remote: { host: 'demo-mac', bot: 'far', reachable: true, seenAt: iso(1) } })], b => `/talk?bot=${b}`)
+    expect(items).toEqual([{ key: 'ask:helperbot', tone: 'err', title: 'helperbot is asking to use a tool', detail: 'It waits for your Allow or Deny.', action: { label: 'Answer', href: '/talk?bot=helperbot' } }])
   })
 
   test('the card it is on comes from its own board, a bot elsewhere matched by its computer too', () => {

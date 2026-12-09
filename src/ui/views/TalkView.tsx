@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ChatComposer, ChatThread, type ChatSender } from '../components/ChatThread.tsx'
 import { useChatVoice } from '../components/ChatVoice.tsx'
+import { PermissionPrompts } from '../components/PermissionPrompts.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { navigate, usePathname } from '../hooks.ts'
 import { setTalkBot } from '../useReplyAlert.ts'
@@ -392,7 +393,9 @@ export function TalkView() {
       lineFooter={l => (l.direction === 'out' ? speedFor(l.id, 'mt-0.5') : null)}
     />
   ) : null
-  const notesEl = (
+  // A tool permission prompt that arrives in the middle of a call: the same card, bigger. Allow stays behind See more, and nothing said aloud answers it.
+  const permEl = bot ? <PermissionPrompts bot={bot} big={liveOn} /> : null
+  const restNotes = (
     <>
       {callNote && <div className="talk-note warn">{callNote}</div>}
       {!listed && listError && <div className="talk-note warn">Couldn't list the agents: {listError}</div>}
@@ -413,6 +416,7 @@ export function TalkView() {
       {threadError && <ErrorBox error={`voice thread: ${threadError}`} />}
     </>
   )
+  const notesEl = <>{permEl}{restNotes}</>
   const onPick = (b: string) => {
     if (b === bot) return
     if (liveOn) navigate(botTabHref(b, 'chat'))
@@ -477,14 +481,14 @@ export function TalkView() {
     <div className={`talk${inChat ? ' is-call' : ''}`} inert={fullScreen || undefined}>
       {!full && returnEl}
       {!full && headerEl}
-      {!full && notesEl}
+      {!full && (fullScreen ? restNotes : notesEl)}
       {/* One wrapper either way, so the thread (a half-typed message, a staged
           picture, a recording) survives going in and out of full screen. */}
       <div className={`${full ? 'talk-full' : 'talk-body'} ${expanded ? 'is-expanded' : 'is-thread'}`} role={full ? 'dialog' : undefined}
         aria-label={full ? `Talk with ${bot ?? 'an agent'}` : undefined}>
         {full && returnEl}
         {full && headerEl}
-        {full && notesEl}
+        {full && (fullScreen ? restNotes : notesEl)}
         <CanvasSplit bot={bot} thread={THREAD} full={full} call={fullScreen || canvasInStage}>
           <div className="talk-main">
             {threadEl}

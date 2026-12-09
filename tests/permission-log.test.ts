@@ -128,3 +128,20 @@ describe('the file', () => {
     expect(() => appendPermissionLine(join(dir, 'p.jsonl'), { ...asked(P1), input_preview: 'x'.repeat(MAX_LINE_BYTES) } as PermissionLine)).toThrow('too large')
   })
 })
+
+describe('closed by the dashboard: answered elsewhere', () => {
+  const asked = JSON.stringify({ t: 'asked', pid: '0123456789abcdef0123456789abcdef', request_id: 'abcde', session: 's', tool: 'Bash', description: '', input_preview: '{}', elided: false, askedAt: '2026-12-02T14:53:00.000Z' })
+  const answer = JSON.stringify({ t: 'answer', pid: '0123456789abcdef0123456789abcdef', behavior: 'allow', by: { surface: 'chat', at: '2026-12-02T14:53:05.000Z' } })
+  const closed = (o: object) => JSON.stringify({ t: 'closed', pid: '0123456789abcdef0123456789abcdef', at: '2026-12-02T14:53:09.000Z', ...o })
+  test('elsewhere keeps what the transcript showed and drops an answer that decided nothing', () => {
+    const [r] = foldPermissions([asked, answer, closed({ reason: 'elsewhere', behavior: 'deny' })])
+    expect(r).toMatchObject({ state: 'closed', closed: { reason: 'elsewhere', behavior: 'deny' } })
+    expect(r!.behavior).toBeUndefined()
+    expect(foldPermissions(linesOf([r!]).map(l => JSON.stringify(l)))[0]).toEqual(r)
+  })
+  test('gone is a reason; a made-up reason or behavior is ignored', () => {
+    expect(foldPermissions([asked, closed({ reason: 'gone' })])[0]!.closed?.reason).toBe('gone')
+    expect(foldPermissions([asked, closed({ reason: 'nonsense' })])[0]!.state).toBe('pending')
+    expect(foldPermissions([asked, closed({ reason: 'elsewhere', behavior: 'maybe' })])[0]!.state).toBe('pending')
+  })
+})
