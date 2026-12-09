@@ -166,18 +166,25 @@ describe('the request', () => {
 })
 
 describe('the new bot\'s board', () => {
-  test('the plan says which board; "own" makes a board named after the bot, and the default makes none', async () => {
-    setBoardsRoot(join(bh, 'brain', 'boards'))
+  test('a new agent gets a board of its own by default; "shared" keeps it on the shared board; no boards folder, none made', async () => {
+    const boards = join(bh, 'brain', 'boards')
+    setBoardsRoot(boards)
     try {
-      expect((await planBot(req(), deps())).will).toContain('Put it on the shared board (the default)')
-      expect((await planBot(req({ board: 'own' }), deps())).will).toContain('Make a board of its own for it, named scout')
+      expect((await planBot(req(), deps())).will).toContain('Make a board of its own for it, named scout')
+      expect((await planBot(req({ board: 'shared' }), deps())).will).toContain('Put it on the shared board')
       await createBot(req(), deps())
-      expect(existsSync(join(bh, 'brain', 'boards', 'scout'))).toBe(false)
-      await createBot(req({ name: 'scout2', id: `bot_${'cd34'.repeat(8)}`, board: 'own' }), deps())
-      expect(existsSync(join(bh, 'brain', 'boards', 'scout2', 'config.yml'))).toBe(true)
+      expect(existsSync(join(boards, 'scout', 'config.yml'))).toBe(true)
+      await createBot(req({ name: 'scout2', id: `bot_${'cd34'.repeat(8)}`, board: 'shared' }), deps())
+      expect(existsSync(join(boards, 'scout2'))).toBe(false)
     } finally {
       setBoardsRoot(null)
     }
+  })
+
+  test('without a boards folder (an older setup) no board is made and the agent keeps working as before', async () => {
+    setBoardsRoot(null)
+    await createBot(req({ name: 'oldie', id: `bot_${'ef56'.repeat(8)}` }), deps())
+    expect(existsSync(join(bh, 'brain', 'boards'))).toBe(false)
   })
 })
 

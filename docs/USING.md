@@ -31,6 +31,8 @@ seeyourai agent new mybot --repo git@github.com:you/mybot-brain.git --git-sync o
 `AGENTS.md` and a few starter notes in `memory/`; it does not change the model or what the
 agent may do. `seeyourai agent new --template list` lists them; an unknown name is refused with the list.
 
+A new agent gets a board of its own, named after it with its own card prefix, so its cards are never mixed with another agent's; there is nothing to set up. The dashboard's New agent page can put it on the shared board instead. Agents made earlier keep the board they have (their own, or the shared one if they never had one); nothing is moved.
+
 It writes the declaration and the channels for Agent Mail and Talk, starts the agent in
 the background, and waits until it can be reached. Exit 0 = it can, 1 = nothing was made,
 2 = made, but not up (it says why). A folder that another agent uses, or that is inside the

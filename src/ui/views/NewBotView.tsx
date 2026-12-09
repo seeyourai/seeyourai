@@ -31,7 +31,7 @@ export function NewBotView({ made }: { made?: string }) {
   )
 }
 
-const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', repo: '', provider: 'claude', model: '', context: '', replies: 'fallback', remoteControl: true, service: false, board: 'shared' }
+const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', repo: '', provider: 'claude', model: '', context: '', replies: 'fallback', remoteControl: true, service: false, board: 'own' }
 
 // What was typed survives a failed try; agreeing to it does not.
 let draft = EMPTY
@@ -224,8 +224,8 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
 
         <Section title="Its board" className="mt-4">
           <div role="radiogroup" aria-label="Its board">
-            <Pick name="nb-board" hint="The one every agent shares unless told otherwise" checked={r.board !== 'own'} onChange={() => set({ board: 'shared' })}>Shared (default)</Pick>
-            <Pick name="nb-board" hint="A new board named after it, with its own card prefix" checked={r.board === 'own'} onChange={() => set({ board: 'own' })}>Its own new board</Pick>
+            <Pick name="nb-board" hint="The one board every agent that has none of its own works in" checked={r.board === 'shared'} onChange={() => set({ board: 'shared' })}>Shared</Pick>
+            <Pick name="nb-board" hint="A new board named after it, with its own card prefix" checked={r.board !== 'shared'} onChange={() => set({ board: 'own' })}>Its own new board (default)</Pick>
           </div>
         </Section>
 
