@@ -20,21 +20,26 @@ import { isOllamaModel } from '../lib/harness/ollama-models.ts'
 import { PROVIDER_KEYS, providerUrl } from '../lib/bot/provider.ts'
 import { DEFAULT_PERMISSION_ARGS, SKIP_FLAG, setPermissionMode } from '../lib/bot/permission-mode.ts'
 import { channelArgs, channelsOf, TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
+import { sdkAuthFileOf, sdkKeyConfigured } from '../lib/harness/sdk-auth.ts'
 import { listModels, ProviderSaveError, readProviderState, saveProvider, type ProviderPaths } from './bot-provider.ts'
 
 export const RUNS_ON = ['claude-code', 'antigravity', 'grok', 'codex', 'ollama'] as const
 export type RunsOn = (typeof RUNS_ON)[number]
+/** The choices in an existing agent's Runs on list: the above and the Agent SDK (an agent is not made on it: it needs a key first). */
+export const PICKS = ['claude-code', 'claude-agent-sdk', 'antigravity', 'grok', 'codex', 'ollama'] as const
+export type Picked = (typeof PICKS)[number]
 
-const LABEL: Record<RunsOn, string> = { 'claude-code': CLAUDE_CODE.label, antigravity: ANTIGRAVITY.label, grok: GROK.label, codex: CODEX.label, ollama: 'Ollama' }
-const BINARY: Partial<Record<RunsOn, string>> = { 'claude-code': 'claude', antigravity: 'agy', grok: 'grok', codex: 'codex' }
+const LABEL: Record<Picked, string> = { 'claude-code': CLAUDE_CODE.label, 'claude-agent-sdk': 'Agent SDK', antigravity: ANTIGRAVITY.label, grok: GROK.label, codex: CODEX.label, ollama: 'Ollama' }
+const BINARY: Partial<Record<Picked, string>> = { 'claude-code': 'claude', antigravity: 'agy', grok: 'grok', codex: 'codex' }
 
 /** What a tool does not do for a bot, from docs/ANTIGRAVITY.md, docs/GROK.md and docs/OLLAMA.md ("What works"). */
 export interface Lack { key: string; text: string }
 const TELEGRAM: Lack = { key: 'telegram', text: 'Telegram stops working for this bot.' }
 const USAGE: Lack = { key: 'usage', text: 'Cost, token use, plan limits and the signed-out alert are not shown.' }
 const PROMPTS: Lack = { key: 'prompts', text: 'Permission prompts do not reach the chat.' }
-const LACKS: Record<RunsOn, Lack[]> = {
+const LACKS: Record<Picked, Lack[]> = {
   'claude-code': [],
+  'claude-agent-sdk': [TELEGRAM],
   antigravity: [TELEGRAM, USAGE, PROMPTS],
   grok: [TELEGRAM, USAGE, PROMPTS],
   codex: [TELEGRAM, { ...USAGE, text: 'Per-agent cost, token use and the signed-out alert are not shown.' }, PROMPTS],
@@ -59,7 +64,7 @@ export const realProbe: HarnessProbe = {
 }
 
 export interface HarnessInfo {
-  id: RunsOn
+  id: Picked
   label: string
   available: boolean
   /** Why not, one line. */
@@ -68,21 +73,30 @@ export interface HarnessInfo {
 }
 
 export interface HarnessState {
-  current: RunsOn
+  current: Picked
   harnesses: HarnessInfo[]
   /** `@file` imports in its CLAUDE.md: Antigravity does not load them. */
   imports: string[]
   /** The bot uses Telegram today (a token, or a channel in its launch command). */
   usesTelegram: boolean
   /** Tools this bot has been on before, with the model it had: switching back restores it. */
-  previous: Partial<Record<RunsOn, { model: string | null; effort?: string }>>
+  previous: Partial<Record<Picked, { model: string | null; effort?: string }>>
 }
 
-export function currentOf(raw: EnvRecord): RunsOn {
+/** Which choice in the Runs on list an agent is on: the SDK is its own entry here (currentOf below folds it into Claude Code). */
+export function pickedOf(raw: EnvRecord): Picked {
+  if (!raw.BOT_PROVIDER?.trim() && harnessOf(raw).harness.kind === 'claude-agent-sdk') return 'claude-agent-sdk'
+  return currentOf(raw)
+}
+
+/** The SDK and Claude Code keep one BOT_CMD (the SDK never runs it), so a switch between them keeps it as it is. */
+const sameCmd = (a: Picked, b: Picked) => (a === 'claude-agent-sdk' ? 'claude-code' : a) === (b === 'claude-agent-sdk' ? 'claude-code' : b)
+
+export function currentOf(raw: EnvRecord): Exclude<Picked, 'claude-agent-sdk'> {
   if (raw.BOT_PROVIDER?.trim()) return 'ollama'
   const kind = harnessOf(raw).harness.kind
   // The Claude Agent SDK is the other half of the Claude Code pair (same BOT_CMD profile kept);
-  // choosing between the two is its own selector, not this list (docs/design/agent-sdk-harness.md).
+  // callers that only care about the tool's family use this; the picker uses pickedOf.
   return kind === 'claude-agent-sdk' ? 'claude-code' : kind
 }
 
@@ -91,7 +105,7 @@ export function currentOf(raw: EnvRecord): RunsOn {
 const WAS = /^# was ([a-z-]+): ([A-Z][A-Z0-9_]*=.*)$/
 
 /** The keys remembered for one tool. */
-export function recall(text: string, id: RunsOn): EnvRecord {
+export function recall(text: string, id: Picked): EnvRecord {
   const out: EnvRecord = {}
   for (const line of text.split('\n')) {
     const m = WAS.exec(line.replace(/\r$/, ''))
@@ -101,14 +115,14 @@ export function recall(text: string, id: RunsOn): EnvRecord {
 }
 
 /** Replace what is remembered for `id` with these keys (a null value is not remembered). */
-export function remember(text: string, id: RunsOn, kept: Record<string, string | null | undefined>): string {
+export function remember(text: string, id: Picked, kept: Record<string, string | null | undefined>): string {
   const rest = text.split('\n').filter(l => WAS.exec(l.replace(/\r$/, ''))?.[1] !== id).join('\n')
   const lines = Object.entries(kept).filter(([, v]) => v).map(([k, v]) => `# was ${id}: ${setLiveEnvLine('', k, v!).trim()}`)
   if (!lines.length) return rest
   return `${rest}${rest === '' || rest.endsWith('\n') ? '' : '\n'}${lines.join('\n')}\n`
 }
 
-const modelInCmd = (id: RunsOn, cmd: string | undefined): string | null => {
+const modelInCmd = (id: Picked, cmd: string | undefined): string | null => {
   if (!cmd) return null
   const m = id === 'grok' || id === 'codex' ? /(?:^|\s)(?:--model|-m)(?:=|\s+)('[^']*'|"[^"]*"|\S+)/.exec(cmd) : /(?:^|\s)--model(?:=|\s+)('[^']*'|"[^"]*"|\S+)/.exec(cmd)
   return m ? m[1]!.replace(/^['"]|['"]$/g, '') : null
@@ -128,12 +142,20 @@ export function claudeImports(dir: string): string[] {
   return out
 }
 
-export async function readHarnessState(text: string, probe: HarnessProbe, imports: string[] = []): Promise<HarnessState> {
+/**
+ * `sdkKey`: whether the agent has an Anthropic API key saved. Given, the Agent SDK is listed (its
+ * choice needs the key); left out (a new agent, no key yet), it is not listed.
+ */
+export async function readHarnessState(text: string, probe: HarnessProbe, imports: string[] = [], sdkKey?: boolean): Promise<HarnessState> {
   const raw = parseEnvFile(text)
-  const current = currentOf(raw)
+  const current = pickedOf(raw)
   const url = providerUrl(raw)
   const ollamaUp = raw.BOT_PROVIDER?.trim() ? true : url.error ? false : await probe.ollama(url.url)
-  const harnesses: HarnessInfo[] = RUNS_ON.map(id => {
+  const harnesses: HarnessInfo[] = PICKS.filter(id => id !== 'claude-agent-sdk' || sdkKey !== undefined || current === id).map(id => {
+    if (id === 'claude-agent-sdk') {
+      const ok = sdkKey === true || current === id
+      return { id, label: LABEL[id], available: ok, lacks: LACKS[id], ...(ok ? {} : { reason: 'Save an Anthropic API key for this agent first.' }) }
+    }
     const bin = BINARY[id]
     const available = bin ? probe.which(bin) !== null : ollamaUp
     return {
@@ -142,7 +164,7 @@ export async function readHarnessState(text: string, probe: HarnessProbe, import
     }
   })
   const previous: HarnessState['previous'] = {}
-  for (const id of RUNS_ON) {
+  for (const id of PICKS) {
     if (id === current) continue
     const kept = recall(text, id)
     if (Object.keys(kept).length) previous[id] = {
@@ -170,7 +192,7 @@ export interface HarnessChoice {
 
 const DEFAULT_CMD: Record<'antigravity' | 'grok' | 'codex', string> = { antigravity: ANTIGRAVITY.defaultCmd, grok: GROK.defaultCmd, codex: CODEX.defaultCmd }
 
-function withModel(id: RunsOn, cmd: string, model: string): string {
+function withModel(id: Picked, cmd: string, model: string): string {
   if (id === 'grok') return withGrokModel(cmd, model)
   if (id === 'codex') return withCodexModel(cmd, model)
   if (id === 'antigravity') return withModelFlag(cmd, '--model', model)
@@ -205,20 +227,20 @@ export function stockClaudeCmd(raw: EnvRecord): string {
  */
 export function applyHarnessToEnv(
   before: string,
-  to: RunsOn,
+  to: Picked,
   opts: { model?: string; effort?: string; remember?: boolean } = {},
 ): { text: string; notes: string[]; wasProvider: EnvRecord } {
   const raw = parseEnvFile(before)
-  const from = currentOf(raw)
+  const from = pickedOf(raw)
   const rememberPrev = opts.remember !== false
   const asked = opts.model?.trim()
   const notes: string[] = []
   let text = before
   // BOT_CMD is Claude Code's for both Claude Code and Ollama bots; Antigravity and Grok Build have their own.
-  const cmdOwner = (id: RunsOn): RunsOn => (id === 'ollama' ? 'claude-code' : id)
+  const cmdOwner = (id: Picked): Picked => (id === 'ollama' || id === 'claude-agent-sdk' ? 'claude-code' : id)
   const savedCmd = raw.BOT_CMD ?? null
   if (rememberPrev && to !== from) {
-    text = remember(text, cmdOwner(from), { BOT_CMD: savedCmd })
+    if (!sameCmd(from, to)) text = remember(text, cmdOwner(from), { BOT_CMD: savedCmd })
     if (from === 'ollama') text = remember(text, 'ollama', Object.fromEntries(['BOT_PROVIDER', ...PROVIDER_KEYS].map(k => [k, raw[k]])))
   }
   const was = rememberPrev ? recall(before, cmdOwner(to)) : {}
@@ -232,6 +254,10 @@ export function applyHarnessToEnv(
     cmd = cmd || DEFAULT_CMD[to]
     if (asked !== undefined) cmd = withModel(to, cmd, asked)
     if (to === 'codex' && opts.effort !== undefined) cmd = withCodexEffort(cmd, opts.effort)
+  } else if (to === 'claude-agent-sdk') {
+    // BOT_CMD stays Claude Code's profile (never run for the SDK), so going back finds it as it was.
+    set(HARNESS_KEY, to)
+    for (const k of ['BOT_PROVIDER', ...PROVIDER_KEYS]) set(k, null)
   } else {
     set(HARNESS_KEY, null)
     if (to === 'claude-code') {
@@ -260,9 +286,9 @@ export function applyHarnessToEnv(
  * Switch what a bot runs on. Synchronous from read to write, and undone if the last step (Ollama's
  * own checks) refuses. Applies at the next restart.
  */
-export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: HarnessProbe): Promise<{ changed: boolean; current: RunsOn; model: string | null; notes: string[] }> {
-  const to = RUNS_ON.find(id => id === c.harness)
-  if (!to) throw new HarnessError(`harness: one of ${RUNS_ON.join(', ')}`)
+export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: HarnessProbe): Promise<{ changed: boolean; current: Picked; model: string | null; notes: string[] }> {
+  const to = PICKS.find(id => id === c.harness)
+  if (!to) throw new HarnessError(`harness: one of ${PICKS.join(', ')}`)
   if (c.model !== undefined && typeof c.model !== 'string') throw new HarnessError('model must be text')
   const asked = typeof c.model === 'string' ? c.model.trim() : undefined
   if (asked && !(to === 'ollama' ? isOllamaModel(asked) : isModelId(asked))) throw new HarnessError(to === 'ollama' ? 'model: the name of a model installed in Ollama' : 'model: an id from the list, or "" for the default')
@@ -273,9 +299,10 @@ export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: H
   const file = realpathSync(p.envPath)
   const before = readFileSync(file, 'utf8')
   const raw = parseEnvFile(before)
-  const from = currentOf(raw)
-  const state = await readHarnessState(before, probe)
+  const from = pickedOf(raw)
+  const state = await readHarnessState(before, probe, [], await sdkKeyConfigured(sdkAuthFileOf(p.seeyouraiHome, p.bot, raw)))
   const info = state.harnesses.find(h => h.id === to)!
+  if (to === 'claude-agent-sdk' && asked) throw new HarnessError('The Agent SDK takes its model in its own setting, not here')
   if (!info.available) throw new HarnessError(info.reason ?? `${LABEL[to]} is not available on this computer`, 409)
   if (to === from && asked === undefined && effort === undefined) return { changed: false, current: to, model: null, notes: [] }
 
@@ -295,5 +322,5 @@ export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: H
     throw e
   }
   const after = parseEnvFile(readFileSync(file, 'utf8'))
-  return { changed: true, current: to, model: to === 'ollama' ? after.BOT_PROVIDER_MODEL ?? null : modelInCmd(to, after.BOT_CMD), notes }
+  return { changed: true, current: to, model: to === 'ollama' ? after.BOT_PROVIDER_MODEL ?? null : to === 'claude-agent-sdk' ? null : modelInCmd(to, after.BOT_CMD), notes }
 }

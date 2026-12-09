@@ -1,8 +1,8 @@
 // The Claude Agent SDK section of an agent's config (experimental): its Anthropic API key, shown
 // only as set or not set (it is never sent to this page, revealed or not), its optional workspace
 // ID, and how its runner is doing. The rules live on the server (commands/sdk-routes.ts,
-// lib/harness/sdk-auth.ts). Choosing between Claude Code and the SDK comes later; today an agent
-// is put on it with BOT_HARNESS=claude-agent-sdk.
+// lib/harness/sdk-auth.ts). The choice between Claude Code and the SDK
+// is the Runs on list in the Model panel (BotSettings.tsx).
 
 import { useEffect, useState } from 'react'
 import { api, type SdkState } from '../api.ts'
@@ -62,7 +62,7 @@ export function SdkPanel({ bot, edits, onChanged }: { bot: string; edits: number
       {err && <ErrorBox error={err} />}
       <div className="text-sm font-semibold">Claude Agent SDK <span className="text-xs font-normal text-faint">experimental</span></div>
       <div className="mt-1 text-xs text-dim">
-        {st.active ? 'This agent runs on the Claude Agent SDK with the API key below.' : 'Not in use: this agent runs on Claude Code. These settings wait until it is switched (BOT_HARNESS=claude-agent-sdk).'}
+        {st.active ? 'This agent runs on the Claude Agent SDK with the API key below.' : 'Not in use: this agent runs on Claude Code. These settings wait until you switch it to the Agent SDK under Runs on.'}
       </div>
 
       <Label htmlFor="sdk-key" className="mt-3 mb-1 text-sm text-dim">Anthropic API key <span className="tag ml-1">secret</span></Label>

@@ -245,12 +245,20 @@ export function ModelEffortPanel({ bot }: { bot: string }) {
 // be run here, the list holds its current model only and says why.
 const TOOLS = {
   'claude-code': { name: 'Claude Code', title: 'Model & effort', none: 'System default (no --model)', show: (id: string) => friendlyModel(id) },
+  // Runs on an API key with its own model setting (Agent SDK panel), so no model list here.
+  'claude-agent-sdk': { name: 'Agent SDK', title: 'Runs on', none: null, show: (id: string) => id },
   antigravity: { name: 'agy', title: 'Model & effort', none: 'System default (agy chooses)', show: (id: string) => agyModel(id).model || id },
   grok: { name: 'Grok Build', title: 'Model', none: 'System default (no -m)', show: (id: string) => id },
   codex: { name: 'Codex', title: 'Model & effort', none: 'System default (no -m)', show: (id: string) => id },
   // A bot on Ollama has no default: launch needs a model.
   ollama: { name: 'Ollama', title: 'Model', none: null, show: (id: string) => id },
 } as const
+
+/** What each choice of Runs on means, in one plain line. */
+const MEANS: Partial<Record<RunsOnId, string>> = {
+  'claude-code': 'An interactive session with channels (Telegram, mail), on your Claude plan.',
+  'claude-agent-sdk': 'Runs on an Anthropic API key. No Telegram.',
+}
 
 export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (label: string, value: ReactNode, note?: string) => ReactNode }) {
   const started: RunsOnId = m.provider ? 'ollama' : (m.harness ?? 'claude-code')
@@ -270,8 +278,11 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   // Which tools this computer has: only an owner with full access is told (the switch needs it too).
   useEffect(() => {
     let live = true
-    api.botHarness(bot).then(r => { if (live) setHs(r) }, () => { if (live) setHs(null) })
-    return () => { live = false }
+    const read = () => api.botHarness(bot).then(r => { if (live) setHs(r) }, () => { if (live) setHs(null) })
+    void read()
+    // A key saved in the Agent SDK panel below makes the Agent SDK choosable: re-read now and then.
+    const t = setInterval(() => { void read() }, 10_000)
+    return () => { live = false; clearInterval(t) }
   }, [bot, current])
   useEffect(() => {
     let live = true
@@ -329,7 +340,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
           <div role="radiogroup" aria-labelledby={`runs-on-${bot}`}>
             {hs.harnesses.map((h, i) => (
               <Pick key={h.id} name={`runs-on-${bot}`} value={String(i)} checked={target === h.id} disabled={busy || (!h.available && h.id !== current)}
-                hint={h.available || h.id === current ? hs.previous[h.id] ? `last used ${hs.previous[h.id]!.model ?? 'its default model'}` : undefined : h.reason}
+                hint={h.available || h.id === current ? <>{MEANS[h.id]}{hs.previous[h.id] && <> {MEANS[h.id] ? '· ' : ''}last used {hs.previous[h.id]!.model ?? 'its default model'}</>}</> : h.reason}
                 className={h.available || h.id === current ? undefined : 'opacity-60'} onChange={() => choose(h.id)}>
                 {h.label}{h.id === current && <span className="text-[11px] text-faint"> · now</span>}
               </Pick>
@@ -343,12 +354,12 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
       m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
       {current === 'claude-code' && !switching && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
       <div className="mt-1 flex flex-wrap items-end gap-2">
-        <Choice label="Model" value={options.find(o => same(o.value, pick))?.value ?? pick} options={options} onChange={value => {
+        {target !== 'claude-agent-sdk' && <Choice label="Model" value={options.find(o => same(o.value, pick))?.value ?? pick} options={options} onChange={value => {
           setPick(value)
           if (target === 'codex' && !listed.find(c => c.id === value)?.efforts?.includes(effort)) setEffort('')
-        }} />
+        }} />}
         {target === 'codex' && <Choice label="Reasoning effort" value={effort} options={effortOptions} onChange={setEffort} />}
-        <Button disabled={busy || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null)} onClick={save}>{busy ? '…' : switching ? `Switch to ${label(target)}` : 'Save'}</Button>
+        {(switching || target !== 'claude-agent-sdk') && <Button disabled={busy || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null && target !== 'claude-agent-sdk')} onClick={save}>{busy ? '…' : switching ? `Switch to ${label(target)}` : 'Save'}</Button>}
       </div>
       {loses.length > 0 && (
         <div className="mt-2 text-xs text-warn" data-testid="harness-warning">

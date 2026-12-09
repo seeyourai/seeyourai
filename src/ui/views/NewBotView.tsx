@@ -36,7 +36,7 @@ const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', rep
 // What was typed survives a failed try; agreeing to it does not.
 let draft = EMPTY
 
-const RUNS_ON_HINT: Record<RunsOnId, string> = {
+const RUNS_ON_HINT: Record<Exclude<RunsOnId, 'claude-agent-sdk'>, string> = {
   'claude-code': 'your login',
   antigravity: 'agy',
   grok: 'grok',
@@ -178,7 +178,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
 
         <Section title="Runs on" className="mt-4">
           <div role="radiogroup" aria-label="Runs on">
-            {availableHarnesses.map(h => (
+            {availableHarnesses.flatMap(h => (h.id === 'claude-agent-sdk' ? [] : [{ ...h, id: h.id }])).map(h => (
               <Pick key={h.id} name="nb-on" checked={runsOn === h.id} onChange={() => set({
                 provider: h.id === 'ollama' ? 'ollama' : 'claude',
                 harness: h.id === 'claude-code' || h.id === 'ollama' ? undefined : h.id,

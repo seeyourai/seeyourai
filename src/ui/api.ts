@@ -120,7 +120,7 @@ export interface BotModelInfo {
   configured: string | null
   effort: { level: string; source: string }
   /** An Antigravity or Grok Build bot (BOT_HARNESS): the model comes from its hooks. */
-  harness?: 'antigravity' | 'grok' | 'codex'
+  harness?: 'antigravity' | 'grok' | 'codex' | 'claude-agent-sdk'
   /** A bot on a provider (Ollama): `configured` is its BOT_PROVIDER_MODEL, and the list is what its Ollama has installed. */
   provider?: boolean
   /** With ?choices=1: the models its tool lists (lib/harness/model-choices.ts); error when the tool could not be run. */
@@ -128,7 +128,7 @@ export interface BotModelInfo {
 }
 
 /** Which tool a bot runs on, and which this computer can run (GET /api/bot/<name>/harness; commands/bot-harness.ts). */
-export type RunsOnId = 'claude-code' | 'antigravity' | 'grok' | 'codex' | 'ollama'
+export type RunsOnId = 'claude-code' | 'claude-agent-sdk' | 'antigravity' | 'grok' | 'codex' | 'ollama'
 export interface BotHarnessState {
   bot: string
   current: RunsOnId

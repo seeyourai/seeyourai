@@ -122,7 +122,7 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
     if (r.purpose === undefined && !(await planBot(r, d)).instructionsFile) await need('purpose', `What is it for? ${r.where === 'repo' ? '(Enter: the repository says) ' : ''}`, v => { r.purpose = v }, false)
     if (r.provider === undefined && r.model === undefined) {
       const hs = await readHarnessState('', d.probe ?? realProbe)
-      const choices = hs.harnesses.filter(h => h.id === 'claude-code' || h.available)
+      const choices = hs.harnesses.flatMap(h => (h.id === 'claude-agent-sdk' || !(h.id === 'claude-code' || h.available) ? [] : [{ ...h, id: h.id }]))
       say('Runs on?')
       choices.forEach((h, i) => say(`  ${i + 1}) ${h.label}${i === 0 ? '  (Enter)' : ''}`))
       let picked: (typeof choices)[number] | undefined
