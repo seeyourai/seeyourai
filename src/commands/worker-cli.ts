@@ -12,7 +12,7 @@ import { COMMAND_TIMEOUT_MS, isCommandFinal, type WorkerCommand, type WorkerComm
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
-import { cliOwnerRefusal } from '../lib/bot/lead-bot.ts'
+import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
 import { SESSION_COOKIE } from './auth-routes.ts'
 import type { WorkerServiceStatus } from './job-routes.ts'
 import { hasLegacyPrimary, isWorkerPaused, LEGACY_PRIMARY_NOTE, joinPrimary, leavePrimary, loadPrimary, runWorker, setWorkerPaused, type RunDeps } from './worker-agent.ts'
@@ -38,7 +38,8 @@ export interface WorkerCliDeps {
   env?: NodeJS.ProcessEnv
   terminal?: { isTTY: boolean; ask: (question: string) => Promise<string> }
   /** Owner check for creating an invite. */
-  ownerCheck?: () => Promise<string | null>
+  /** `action` is the sheet's phrase: it names the worker. */
+  ownerCheck?: (action: string) => Promise<string | null>
   /** The primary's worker port, for the join link (default SEEYOURAI_WORKER_PORT, else 4303). */
   workerPort?: number
   /** Join: check the primary's certificate against the pin (tests: a fake network). */
@@ -125,7 +126,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (env.BOT_NAME && verb && ['invite', 'join', 'leave', 'revoke', 'remove', 'rm'].includes(verb)) {
+  if (inAgentSession(env) && verb && ['invite', 'join', 'leave', 'revoke', 'remove', 'rm'].includes(verb)) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
@@ -136,7 +137,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const pos = rest.filter((_, k) => ai < 0 || (k !== ai && k !== ai + 1))
       const name = pos[0]
       if (!name || pos.length > 1 || (ai >= 0 && !address)) { d.write(USAGE); return 1 }
-      const why = d.ownerCheck ? await d.ownerCheck() : 'the owner must run this at a terminal'
+      const why = d.ownerCheck ? await d.ownerCheck(`create a join link for the worker "${name.slice(0, 60)}"`) : 'the owner must run this at a terminal'
       if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
       const base = workerEndpoint({ authDirPath: aDir, tailnet: d.tailnet, port: d.workerPort ?? workerPortFromEnv(env), address })
       // A link is only handed out if the running dashboard really answers there with this certificate.

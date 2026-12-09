@@ -3,7 +3,7 @@
 
 import { createInterface } from 'node:readline/promises'
 
-export { askHidden } from '../lib/core/ask-hidden.ts'
+export { askHidden, askEndedWithReturn } from '../lib/core/ask-hidden.ts'
 
 /** Is someone at a terminal to answer? */
 export const atTerminal = (): boolean => !!process.stdin.isTTY && !!process.stdout.isTTY

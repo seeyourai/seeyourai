@@ -319,7 +319,7 @@ describe('owner-only toggle: API and CLI', () => {
     }))
 
     // Non-TTY refused by ownerAtTerminal
-    const nonTty = await ownerAtTerminal({ seeyouraiHome: home }, { isTTY: false, ask: async () => '' })
+    const nonTty = await ownerAtTerminal({ seeyouraiHome: home }, { isTTY: false, env: {}, ask: async () => '' })
     expect(nonTty).toContain('Refusing:')
 
     // Cannot turn on without TLS serving

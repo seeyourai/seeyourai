@@ -31,6 +31,7 @@ import {
   ENROLL_TTL_MS,
   type AccessProfile,
 } from '../lib/access/auth-store.ts'
+import { inAgentSession } from '../lib/bot/lead-bot.ts'
 import { findHost, localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
 import { loopbackRisks } from '../lib/access/loopback-risks.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, shortSignInPath } from '../lib/access/short-signin.ts'
@@ -51,7 +52,22 @@ export type AuthCliDeps = {
 }
 
 /** What a terminal gives the owner check: is it a real one, and a way to ask without echoing. */
-export type OwnerTerminal = { isTTY: boolean; ask: (question: string) => Promise<string>; wait?: (ms: number) => Promise<void> }
+export type OwnerTerminal = {
+  isTTY: boolean
+  ask: (question: string) => Promise<string>
+  wait?: (ms: number) => Promise<void>
+  /**
+   * Touch ID, or the Mac login password, through the system's sign-in sheet; true = the owner passed
+   * it. Only given on a Mac that has it (lib/system/touch-id.ts); absent = the PIN, password or
+   * recovery code only. It is used only after the isTTY check, and its answer is never kept.
+   */
+  touchId?: (what: string) => Promise<boolean>
+  /** Did the answer just given end with the Return key? Ctrl-D or a closed input never opens the sheet. Absent = no. */
+  returned?: () => boolean
+  /** The environment to look in for an agent's markers (default: this process's). */
+  env?: Readonly<Record<string, string | undefined>>
+}
+
 
 /**
  * Before the CLI changes who can get in: the owner, at a real terminal, with the PIN, password or
@@ -60,20 +76,32 @@ export type OwnerTerminal = { isTTY: boolean; ask: (question: string) => Promise
  * terminal is enough (that is how the first PIN is set); with only passkeys, too (a passkey
  * cannot be checked here). null = go ahead; otherwise why not.
  */
-export async function ownerAtTerminal(deps: AuthCliDeps, t: OwnerTerminal): Promise<string | null> {
+export async function ownerAtTerminal(deps: AuthCliDeps, t: OwnerTerminal, action: string | null = null): Promise<string | null> {
   const refuse = 'Refusing: this changes who can get in to this computer, so only its owner does it, in a terminal on\n' +
     '  this computer, with its PIN, password or recovery code (whichever is set: seeyourai auth status). A bot or script cannot.\n' +
     '  From a browser: sign in on the dashboard and use its Access page.\n'
+  // An agent can get a terminal of its own (a pseudo-terminal), so a terminal alone proves nothing.
+  if (inAgentSession(t.env ?? process.env)) return refuse
   if (!t.isTTY) return refuse
   const state = await loadAuth(authDir(deps.seeyouraiHome))
   if (state.damaged) return 'Refusing: the sign-in file is damaged, so the PIN cannot be checked. See: seeyourai auth status\n'
   if (state.pinHash === null && state.passwordHash === null && state.recoveryHash === null) return null
-  const what = ownerAsk(state)
-  const said = (await t.ask(`${what.said}: `)).trim()
+  const sheet = action !== null && t.touchId !== undefined
+  const asked = ownerAsk(state, sheet)
+  const said = (await t.ask(`${asked.said}: `)).trim()
+  // Return alone, on a Mac with Touch ID: the system sheet. It grants what a right PIN grants here, nothing more.
+  // Return, not Ctrl-D or a closed input. A pseudo-terminal cannot tell a key press from a byte
+  // fed to it, so this is no guard against an agent: the environment, parent-process and tmux
+  // checks are (see lib/system/touch-id.ts), and the sheet names what it approves.
+  let sheetFailed = false
+  if (!said && sheet && t.returned?.() === true) {
+    if (await t.touchId!(action!).catch(() => false)) return null
+    sheetFailed = true
+  }
   if (said && ((await verifyPassword(said, state.pinHash)) || (await verifyPassword(said, state.passwordHash)) || (await verifyRecovery(state, said)))) return null
   // Slow down guessing by a program that found a terminal.
   await (t.wait ?? (ms => new Promise(r => setTimeout(r, ms))))(2000)
-  return `Not changed: that is not the ${what.names} here.\n`
+  return sheetFailed ? 'Not changed: Touch ID or the Mac password was not confirmed.\n' : `Not changed: that is not the ${asked.names} here.\n`
 }
 
 /**
@@ -82,15 +110,20 @@ export async function ownerAtTerminal(deps: AuthCliDeps, t: OwnerTerminal): Prom
  * missing); `names` finishes "that is not the ...". A passkey cannot be given at a terminal, so it
  * is named only to say so.
  */
-export function ownerAsk(state: Pick<AuthState, 'pinHash' | 'passwordHash' | 'recoveryHash'>): { said: string; names: string } {
+export function ownerAsk(state: Pick<AuthState, 'pinHash' | 'passwordHash' | 'recoveryHash'>, touchId = false): { said: string; names: string } {
   const have: string[] = []
   if (state.pinHash !== null) have.push('PIN')
   if (state.passwordHash !== null) have.push('password')
   if (state.recoveryHash !== null) have.push('recovery code')
-  const list = have.length > 1 ? `${have.slice(0, -1).join(', ')} or ${have[have.length - 1]}` : have[0]!
+  const join = (xs: string[]) => xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}` : xs[0]!
+  const list = join(have)
   const missing: string[] = []
   if (state.pinHash === null) missing.push('PIN')
   if (state.passwordHash === null) missing.push('password')
+  if (touchId) {
+    const lead = missing.length ? `This Mac has no ${missing.join(' or ')}. ` : ''
+    return { said: `${lead}Use ${join(['Touch ID', ...have])}, to confirm it is you. Press Return for Touch ID (or this Mac's login password), or type it`, names: list }
+  }
   const lead = missing.length ? `No ${missing.join(' or ')} is set on this computer. ` : ''
   return { said: `${lead}Your ${list}, to confirm it is you`, names: list }
 }

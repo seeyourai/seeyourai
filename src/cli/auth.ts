@@ -5,9 +5,12 @@ import { publicDashboardUrl } from '../lib/access/tls-cert.ts'
 import { adminEnroll, adminShow } from '../commands/admin.ts'
 import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
 import { daemonTlsServing } from '../lib/access/daemon-proof.ts'
-import { isSessionScope } from '../lib/access/scope-policy.ts'
+import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS } from '../lib/access/scope-policy.ts'
+import { authDir } from '../lib/access/auth-store.ts'
+import { createDeviceRequestStore } from '../lib/access/device-requests.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME } from './context.ts'
 import { askHidden } from './prompt.ts'
+import { cliOwnerTerminal } from './owner-terminal.ts'
 import type { Command } from './command.ts'
 
 const auth: Command = {
@@ -29,6 +32,25 @@ const auth: Command = {
 
 // Dashboard login: passkeys first, password fallback. `enroll` bootstraps: with no
 // credential yet, a shell on this host is the only voucher.
+/**
+ * What the system sheet says for this command, or null = no Touch ID, only the PIN, password or
+ * recovery code. Touch ID is for approving or removing a device and nothing else: anything that
+ * sets or changes a secret, or loosens who can get in, needs a secret typed.
+ */
+export async function touchIdActionFor(sub: string, positionals: string[], scope: string | undefined, deps: { seeyouraiHome: string }): Promise<string | null> {
+  if (sub !== 'devices') return null
+  const verb = positionals[1]
+  const target = (positionals[2] ?? '').slice(0, 40)
+  if (verb === 'revoke') return `sign a device out (session ${target})`
+  if (verb !== 'approve' && verb !== 'deny') return null
+  const asked = target.trim().toUpperCase()
+  const r = (await createDeviceRequestStore(authDir(deps.seeyouraiHome)).list(Date.now()).catch(() => [])).filter(x => x.id === target || x.code.toUpperCase() === asked)
+  if (r.length !== 1) return null
+  const calling = `code ${r[0]!.code} calling itself "${(r[0]!.name || r[0]!.device).slice(0, 60)}" (its own name for itself)`
+  // The scope comes before the name the device chose, so that name cannot pose as the scope.
+  return verb === 'deny' ? `deny the device with ${calling}` : `let in, with ${SCOPE_LABELS[isSessionScope(scope) ? scope : DEFAULT_DEVICE_SCOPE]}, the device with ${calling}`
+}
+
 async function cmdAuth(args: string[]): Promise<void> {
   const { positionals, bools, values } = parseArgs(args, { boolFlags: ['clear', 'off', 'chat'], valueFlags: ['scope'] })
   const sub = positionals[0] ?? 'status'
@@ -46,7 +68,7 @@ async function cmdAuth(args: string[]): Promise<void> {
     || (sub === 'short-signin' && positionals.length === 1)
     || ((sub === 'profile' || sub === 'terminal' || sub === 'remote-signin' || sub === 'https-only') && positionals.length === 1))
   if (changes) {
-    const why = await ownerAtTerminal(deps, { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden })
+    const why = await ownerAtTerminal(deps, cliOwnerTerminal(), await touchIdActionFor(sub, positionals, values.scope, deps))
     if (why) { process.stderr.write(why); process.exit(1) }
   }
   switch (sub) {
