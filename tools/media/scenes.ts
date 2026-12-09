@@ -10,6 +10,7 @@ import { scenes as harnessSwitch } from './scenes/harness-switch.ts'
 import { scenes as antigravity } from './scenes/antigravity.ts'
 import { scenes as grok } from './scenes/grok.ts'
 import { scenes as codex } from './scenes/codex.ts'
+import { scenes as ownerSignin } from './scenes/owner-signin.ts'
 import { scenes as appNotice } from './scenes/app-notice.ts'
 import { scenes as accessLock } from './scenes/access-lock.ts'
 import { scenes as pairingOnly } from './scenes/pairing-only.ts'
@@ -78,7 +79,7 @@ import { scenes as iphoneSafeArea } from './scenes/iphone-safe-area.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...runs, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...harnessSwitch, ...grok, ...codex, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...calendarEvents, ...talkOpen, ...talkChat, ...talkCallChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatShared, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatAttach, ...chatReply, ...chatEdit, ...chatDecision, ...chatTrimmed, ...chatCode, ...chatMarkdown, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...pictureImage, ...about, ...speechProvider, ...leadBot, ...brainFolder, ...boards, ...botGroups, ...ownAvatar, ...permissions, ...billTo, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull, ...browserView, ...botUsername, ...botContext, ...skills, ...whatsNew, ...devices, ...tlsSelfSigned, ...httpsOnly, ...iphoneSafeArea, ...accessLock, ...pairingOnly]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...runs, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...harnessSwitch, ...grok, ...codex, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...calendarEvents, ...talkOpen, ...talkChat, ...talkCallChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatShared, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatAttach, ...chatReply, ...chatEdit, ...chatDecision, ...chatTrimmed, ...chatCode, ...chatMarkdown, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...pictureImage, ...about, ...speechProvider, ...leadBot, ...brainFolder, ...boards, ...botGroups, ...ownAvatar, ...permissions, ...billTo, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull, ...browserView, ...botUsername, ...botContext, ...skills, ...whatsNew, ...devices, ...tlsSelfSigned, ...httpsOnly, ...iphoneSafeArea, ...accessLock, ...ownerSignin, ...pairingOnly]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {

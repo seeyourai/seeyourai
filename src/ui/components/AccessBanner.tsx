@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api, type AccessInfo } from '../api.ts'
+import { askOwnerSignIn, pageIsLocal, refusalFromAccess } from '../owner-signin.ts'
 import { BANNER_DISMISS_KEY, bannerLine, lockStep } from '../access-banner.ts'
 
 const readDismissed = (): boolean => { try { return localStorage.getItem(BANNER_DISMISS_KEY) === '1' } catch { return false } }
@@ -36,18 +37,26 @@ export function AccessBanner({ access, onChanged, dismissible = true }: { access
         <button type="button" className="flex-none w-11 min-h-11 border-0 bg-[transparent] cursor-pointer text-dim text-[16px]" aria-label="Hide this" title="Hide this"
           onClick={() => { try { localStorage.setItem(BANNER_DISMISS_KEY, '1') } catch { /* not remembered */ } setDismissed(true) }}>×</button>
       )}
-      <LockConfirm access={access} open={open} onOpenChange={setOpen} onLocked={a => { setOpen(false); onChanged(a) }} />
+      <LockConfirm access={access} open={open} onOpenChange={setOpen} onLocked={a => { setOpen(false); onChanged(a) }} onSignedIn={onChanged} />
     </div>
   )
 }
 
-export function LockConfirm({ access, open, onOpenChange, onLocked }: { access: AccessInfo; open: boolean; onOpenChange: (o: boolean) => void; onLocked: (a: AccessInfo) => void }) {
+export function LockConfirm({ access, open, onOpenChange, onLocked, onSignedIn }: { access: AccessInfo; open: boolean; onOpenChange: (o: boolean) => void; onLocked: (a: AccessInfo) => void; onSignedIn?: (a: AccessInfo) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const step = lockStep(access)
   const lock = async () => {
     setBusy(true); setError(null)
     try { onLocked(await api.setProfile('locked')) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  // Sign in here, on the spot, then ask again what the owner may now answer.
+  const signInHere = async () => {
+    onOpenChange(false)
+    if (await askOwnerSignIn(refusalFromAccess(access, 'lock this computer down', pageIsLocal(location.hostname)))) {
+      try { onSignedIn?.(await api.access()) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    }
+    onOpenChange(true)
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -62,7 +71,7 @@ export function LockConfirm({ access, open, onOpenChange, onLocked }: { access: 
         {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>{step.kind === 'confirm' ? 'Not now' : 'Close'}</Button>
-          {step.kind === 'sign-in' && <Button onClick={() => { try { location.assign(`/login?next=${encodeURIComponent(location.pathname)}`) } catch { /* */ } }}>Sign in</Button>}
+          {step.kind === 'sign-in' && <Button onClick={() => void signInHere()} data-testid="lock-sign-in">Sign in</Button>}
           {step.kind === 'confirm' && <Button onClick={() => void lock()} disabled={busy} data-testid="confirm-lock">Lock it down</Button>}
         </DialogFooter>
       </DialogContent>

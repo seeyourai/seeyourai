@@ -62,17 +62,37 @@ export type OwnerTerminal = { isTTY: boolean; ask: (question: string) => Promise
  */
 export async function ownerAtTerminal(deps: AuthCliDeps, t: OwnerTerminal): Promise<string | null> {
   const refuse = 'Refusing: this changes who can get in to this computer, so only its owner does it, in a terminal on\n' +
-    '  this computer, with the PIN or password. A bot or script cannot (and should not be asked to).\n' +
+    '  this computer, with its PIN, password or recovery code (whichever is set: seeyourai auth status). A bot or script cannot.\n' +
     '  From a browser: sign in on the dashboard and use its Access page.\n'
   if (!t.isTTY) return refuse
   const state = await loadAuth(authDir(deps.seeyouraiHome))
   if (state.damaged) return 'Refusing: the sign-in file is damaged, so the PIN cannot be checked. See: seeyourai auth status\n'
   if (state.pinHash === null && state.passwordHash === null && state.recoveryHash === null) return null
-  const said = (await t.ask('Your PIN or password (or recovery code), to confirm it is you: ')).trim()
+  const what = ownerAsk(state)
+  const said = (await t.ask(`${what.said}: `)).trim()
   if (said && ((await verifyPassword(said, state.pinHash)) || (await verifyPassword(said, state.passwordHash)) || (await verifyRecovery(state, said)))) return null
   // Slow down guessing by a program that found a terminal.
   await (t.wait ?? (ms => new Promise(r => setTimeout(r, ms))))(2000)
-  return 'Not changed: that is not the PIN, password or recovery code here.\n'
+  return `Not changed: that is not the ${what.names} here.\n`
+}
+
+/**
+ * What the owner prompt asks for, from what this computer really has: never a bare "PIN or
+ * password" when there is no PIN. `said` is the question (with a line before it when something is
+ * missing); `names` finishes "that is not the ...". A passkey cannot be given at a terminal, so it
+ * is named only to say so.
+ */
+export function ownerAsk(state: Pick<AuthState, 'pinHash' | 'passwordHash' | 'recoveryHash'>): { said: string; names: string } {
+  const have: string[] = []
+  if (state.pinHash !== null) have.push('PIN')
+  if (state.passwordHash !== null) have.push('password')
+  if (state.recoveryHash !== null) have.push('recovery code')
+  const list = have.length > 1 ? `${have.slice(0, -1).join(', ')} or ${have[have.length - 1]}` : have[0]!
+  const missing: string[] = []
+  if (state.pinHash === null) missing.push('PIN')
+  if (state.passwordHash === null) missing.push('password')
+  const lead = missing.length ? `No ${missing.join(' or ')} is set on this computer. ` : ''
+  return { said: `${lead}Your ${list}, to confirm it is you`, names: list }
 }
 
 const PROFILE_LINE: Record<AccessProfile, string> = {

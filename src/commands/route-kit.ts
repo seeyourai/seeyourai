@@ -22,6 +22,8 @@ export interface RouteCtx {
   terminal?: Admitted['terminal']
   /** The session's scope (lib/access/scope-policy), when admitted via 'session'. */
   scope?: Admitted['scope']
+  /** What this computer has to sign in with (lib/access/sign-in-have): refusals carry it so the page can offer it. */
+  signInHave?: Admitted['signInHave']
 }
 
 /**
@@ -65,6 +67,11 @@ export function requireFull(access: RequestAccess | undefined): Response | null 
   return hasFullAccess(access) ? null : no('not allowed from this device', 403)
 }
 
+/** The part of a refusal that says what this computer can sign in with; nothing when the gate did not look. */
+function signInPart(ctx: RouteCtx): { signIn?: { methods: string[]; setUp: { pin: boolean; password: boolean; passkeys: number }; text: string } } {
+  return ctx.signInHave ? { signIn: ctx.signInHave } : {}
+}
+
 /** Why requireOwnerSession refused: `sign-in-off` is the one a page can do something about. */
 export type OwnerRefusal = 'sign-in-off' | 'no-session'
 
@@ -90,8 +97,8 @@ export function requireOwnerSession(ctx: RouteCtx): Response | null {
   const why = ownerSessionRefusal(ctx)
   if (!why) return null
   return why === 'sign-in-off'
-    ? no('sign-in is off on this computer: turn it on to answer this here', 403, { reason: why })
-    : no('only a signed-in session may do this', 403, { reason: why })
+    ? no('sign-in is off on this computer: turn it on to answer this here', 403, { reason: why, ...signInPart(ctx) })
+    : no(`only a signed-in session may do this. ${ctx.signInHave?.text ?? ''}`.trim(), 403, { reason: why, ...signInPart(ctx) })
 }
 
 /**
@@ -106,7 +113,7 @@ export function requireOwnerSession(ctx: RouteCtx): Response | null {
  */
 export function requireOwner(ctx: RouteCtx): Response | null {
   if (isOwnerSession(ctx)) return null
-  return no('only the owner can change this: sign in on this dashboard (with the PIN, password or a passkey) and do it there', 403, { reason: 'owner-only' })
+  return no(`only the owner can change this: sign in on this dashboard and do it there. ${ctx.signInHave?.text ?? 'Use the PIN, password or a passkey if one is set.'}`, 403, { reason: 'owner-only', ...signInPart(ctx) })
 }
 
 /** Locked asks for the owner where Home asks for full access: the power routes (a shell, launch commands, secrets). */

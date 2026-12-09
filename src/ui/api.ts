@@ -10,6 +10,7 @@ import type { RunRecordJob as Job } from '../lib/jobs/run-record.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { Surface } from '../lib/channels/surface.ts'
 import { currentSurface } from './surface.ts'
+import { actionFor, askOwnerSignIn, hasOwnerSignInHost, ownerRefusalOf } from './owner-signin.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import type { ChatReceipt } from '../lib/channels/chat-receipts.ts'
 import type { SearchHit } from '../lib/channels/chat-search.ts'
@@ -773,7 +774,7 @@ export interface SdkState { bot: string; active: boolean; keyConfigured: boolean
 export interface SdkTranscriptEntry { at: number; kind: 'user' | 'assistant' | 'tool' | 'result' | 'note' | 'error'; text: string; turn?: string; source?: string; tool?: string; ok?: boolean; costUsd?: number }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly reason?: string) {
     super(message)
   }
 }
@@ -792,20 +793,37 @@ function signInIfAsked(status: number, body: unknown): void {
  */
 async function request(
   path: string,
-  o: { method?: 'GET' | 'POST' | 'PUT'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal } = {},
+  o: { method?: 'GET' | 'POST' | 'PUT'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal; /** What this does, for the sign-in sheet if the owner is asked for. */ action?: string } = {},
+): Promise<Response> {
+  const res = await send(path, o)
+  if (res.ok) return res
+  const body: unknown = await res.json().catch(() => null)
+  // "Only the owner can change this": sign in right here, then do what was tapped, once more.
+  // Only for something the person did (not a background read), and only where a sheet is mounted.
+  const refusal = (o.method ?? 'GET') !== 'GET' && hasOwnerSignInHost() ? ownerRefusalOf(res.status, body, o.action ?? actionFor(path)) : null
+  if (refusal && (await askOwnerSignIn(refusal))) {
+    const again = await send(path, o)
+    if (again.ok) return again
+    const body2: unknown = await again.json().catch(() => null)
+    signInIfAsked(again.status, body2)
+    throw new ApiError((body2 as { error?: string } | null)?.error || `HTTP ${again.status}`, again.status, (body2 as { reason?: string } | null)?.reason)
+  }
+  signInIfAsked(res.status, body)
+  throw new ApiError((body as { error?: string } | null)?.error || `HTTP ${res.status}`, res.status, (body as { reason?: string } | null)?.reason)
+}
+
+function send(
+  path: string,
+  o: { method?: 'GET' | 'POST' | 'PUT'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal },
 ): Promise<Response> {
   const type = o.json !== undefined ? 'application/json' : o.type
-  const res = await fetch(path, {
+  return fetch(path, {
     method: o.method ?? 'GET',
     ...(type ? { headers: { 'content-type': type } } : {}),
     ...(o.json !== undefined ? { body: JSON.stringify(o.json ?? {}) } : o.body !== undefined ? { body: o.body } : {}),
     cache: 'no-store',
     ...(o.signal ? { signal: o.signal } : {}),
   })
-  if (res.ok) return res
-  const body: unknown = await res.json().catch(() => null)
-  signInIfAsked(res.status, body)
-  throw new ApiError((body as { error?: string } | null)?.error || `HTTP ${res.status}`, res.status)
 }
 
 /** request(), and its answer as JSON. A 200 that carries an {error} is an error too. */
