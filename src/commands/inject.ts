@@ -165,23 +165,28 @@ export async function dropTurn(dir: string): Promise<void> {
   giveUpTurn(dir, t)
 }
 
+interface InputGuard {
+  inputBox: (screen: string) => InputBox
+  canType: () => Promise<boolean>
+}
+
 /** `stateDir` is the bot's providerStateDir; `configDir` its CLAUDE_CONFIG_DIR. */
-export async function injectText(target: Target, text: string, stateDir: string, configDir = join(stateDir, 'claude')): Promise<InjectResult> {
+export async function injectText(target: Target, text: string, stateDir: string, configDir = join(stateDir, 'claude'), guard?: InputGuard): Promise<InjectResult> {
   try {
-    return (await withInputLock(stateDir, () => injectLocked(target, text, stateDir, configDir))) ?? no('another message is being typed')
+    return (await withInputLock(stateDir, () => injectLocked(target, text, stateDir, configDir, guard))) ?? no('another message is being typed')
   } catch (e) {
     return no(failed(e))
   }
 }
 
-async function injectLocked(target: Target, text: string, dir: string, configDir: string): Promise<InjectResult> {
+async function injectLocked(target: Target, text: string, dir: string, configDir: string, guard?: InputGuard): Promise<InjectResult> {
   const mode = await paneInMode(target)
   if (mode === null) return no('the tmux session is not running')
   if (mode !== '0') return no('the pane is in copy mode (someone is scrolling it)')
 
   const look = async () => {
     const pane = await capturePane(target, { escapes: true })
-    return { pane: pane ?? '', box: pane === null ? ({ state: 'absent' } as InputBox) : inputBox(pane) }
+    return { pane: pane ?? '', box: pane === null ? ({ state: 'absent' } as InputBox) : (guard?.inputBox ?? inputBox)(pane) }
   }
   let pending = readPending(dir)
   const done = pending.done ?? []
@@ -197,9 +202,14 @@ async function injectLocked(target: Target, text: string, dir: string, configDir
   // Presses Enter on `body`, which must be what the box holds. A dialog can open at
   // any moment and would take Enter as "yes", so look right before every one.
   const submit = async (body: string): Promise<InjectResult> => {
-    for (let i = 0; i < 3; i++) { // Claude Code can swallow an Enter while it still handles the paste
+    for (let i = 0; i < 3; i++) { // The session can swallow an Enter while it still handles the paste.
+      const canType = guard ? await guard.canType() : true
       const { box } = await look()
       if (i > 0 && box.state === 'ready') return { ok: true }
+      // After our Enter, a guarded session that went busy (or shows its working line
+      // instead of a box) took the line: its turn runs, and nothing of ours is left.
+      if (i > 0 && guard && (!canType || box.state === 'absent')) { note(null); return { ok: true } }
+      if (!canType) return later
       if (box.state === 'absent') return no('a dialog is open, so Enter was not pressed')
       if (!boxHolds(box, body)) return no('the input box holds something else as well; not submitted')
       note({ ...pending, text: body, seen: true, entered: true })
@@ -265,6 +275,7 @@ async function injectLocked(target: Target, text: string, dir: string, configDir
   }
 
   if (await turnRunning(dir, (await look()).pane)) return later
+  if (guard && !(await guard.canType())) return later
   // That took a while, if it posted a notice.
   if ((await look()).box.state !== 'ready') return no('something else was typed, or a dialog opened, right before the paste')
   const c = clockNow()

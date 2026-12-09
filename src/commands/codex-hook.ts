@@ -2,13 +2,31 @@
 // a Codex bot's lifecycle hooks and `notify` command. Never a failure: whatever goes wrong,
 // codex gets `{}` (for hooks) or exit 0 (for notify), and messages stay in the inbox.
 
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { CODEX_HANDS_OVER, CODEX_STATE, decideCodexHook, decideCodexNotify } from '../lib/harness/codex.ts'
-import { runHook, type HookKind } from './agy-hook.ts'
+import { archivePending, runHook, type HookKind } from './agy-hook.ts'
 
-const CODEX_HOOKS: HookKind = { decide: decideCodexHook, stateFile: CODEX_STATE, handsOver: CODEX_HANDS_OVER }
+const CODEX_HOOKS: HookKind = {
+  decide: decideCodexHook, stateFile: CODEX_STATE, handsOver: CODEX_HANDS_OVER,
+  deferArchive: (inbox, payload) => {
+    const { turn_id: turn, session_id: session } = payload
+    if (typeof turn !== 'string' || typeof session !== 'string') return
+    const file = join(inbox, '.codex-handoff.json')
+    // Codex passed the continuation to the agent if Stop runs again in that turn.
+    // Until then the original files can be picked up after an interrupt or crash.
+    if (payload.stop_hook_active === true) {
+      let previous: { turn?: unknown; session?: unknown; names?: unknown } | undefined
+      try { previous = JSON.parse(readFileSync(file, 'utf8')) } catch { /* first handoff in this turn */ }
+      if (previous?.turn === turn && previous.session === session && Array.isArray(previous.names)) {
+        archivePending(inbox, previous.names.filter((name): name is string =>
+          typeof name === 'string' && /^[^./\\][^/\\]*\.json$/.test(name)))
+      }
+    }
+    return names => writeFileAtomicSync(file, JSON.stringify({ turn, session, names }))
+  },
+}
 
 export const runCodexHook = (event: string, botDir: string, stdin: string, now: number = Date.now()): string => runHook(CODEX_HOOKS, event, botDir, stdin, now)
 

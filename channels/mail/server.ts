@@ -32,15 +32,17 @@ import {
 import { loadGuardConfig, makeGuards, classifyInbound, VerbatimForwardGuard, bounceableReason, type Decision } from './loop-guard.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { exitWhenOrphaned, followDir } from '../follow.ts'
-import { pushToAgent } from '../agent-inbox.ts'
+import { agentInboxOf, dropForAgent, pushToAgent } from '../agent-inbox.ts'
 import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
 import { pastUsernameHint, resolveBot } from '../../src/lib/bot/bot-username.ts'
+import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 // Only stamps presence.host; the receiving daemon qualifies `from` from the tailnet peer.
 const SELF_HOST = process.env.BOT_MAIL_HOST || String(hostname()).split('.')[0]
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
 const MAIL_DIR = process.env.BOT_MAIL_DIR || join(HOME_DIR, 'mail')
+const AGENT_INBOX = agentInboxOf(process.env)
 
 // HISTORY_TO_REPO=on: each mail sent or delivered is also written to the bot's repo,
 // history/mail/<conversation>.jsonl (docs/SYNC.md). Never in the way of delivery: a failure is logged.
@@ -350,9 +352,30 @@ function err(msg: string) {
 // sleep (../delivery-gate.ts): a record claimed then is marked delivered and lost. A pull
 // (incoming_mail, deliver:false) is the session asking, so it is never held back.
 let clientReady = false
+// Retry the same accepted record without counting the failed spool write as another delivery.
+let retryHandoff: { file: string; raw: string; decision: ReturnType<typeof classifyInbound> } | undefined
 function drainInbox(opts: { deliver?: boolean } = {}): MailRecord[] {
   const deliver = opts.deliver !== false
   if (deliver && (!clientReady || goingToSleep())) return []
+  if (!AGENT_INBOX) return drainQueuedMail(deliver, null)
+  // Multiple Codex sessions can share this mailbox. Only one classifies and
+  // hands off its records at a time, including an explicit incoming_mail pull.
+  let release: (() => void) | null
+  try {
+    release = tryMachineLock(join(MAIL_DIR, SELF, '.drain.lock'))
+  } catch (e) {
+    process.stderr.write(`mail[${SELF}] could not lock the inbox (will retry): ${e}\n`)
+    return []
+  }
+  if (!release) return [] // the watch or the next sweep will pick up any remaining mail
+  try {
+    return drainQueuedMail(deliver, deliver ? AGENT_INBOX : null)
+  } finally {
+    release()
+  }
+}
+
+function drainQueuedMail(deliver: boolean, hookInbox: string | null): MailRecord[] {
   let files: string[]
   try {
     files = readdirSync(SELF_INBOX).filter(f => f.endsWith('.json') && !f.startsWith('.'))
@@ -399,34 +422,28 @@ function drainInbox(opts: { deliver?: boolean } = {}): MailRecord[] {
       continue
     }
 
-    // Claim by atomic rename into seen/<id>.json: exactly once under concurrent drains (the loser gets ENOENT).
+    // Channel notifications claim first. Hook delivery keeps the original until a
+    // durable copy exists, so a crash between the two writes can be retried.
     const seenName = id ? `${id}.json` : f
     const claimed = join(SELF_SEEN, seenName)
-    try { renameSync(full, claimed) } catch { continue }
+    if (!hookInbox) {
+      try { renameSync(full, claimed) } catch { continue }
+    }
 
     // Loop prevention (loop-guard.ts): a broken loop is moved seen to failed and surfaced, never discarded.
-    const decision = classifyInbound(rec, Date.now(), guards, GUARD)
+    const decision = retryHandoff?.file === f && retryHandoff.raw === raw
+      ? retryHandoff.decision
+      : classifyInbound(rec, Date.now(), guards, GUARD)
     if (!decision.deliver) {
-      try { renameSync(claimed, join(SELF_FAILED, seenName)) } catch {}
+      try { renameSync(hookInbox ? full : claimed, join(SELF_FAILED, seenName)) } catch {}
       if (decision.loud) alertOperator(decision.reason!, decision.detail ?? '', from)
       else process.stderr.write(`mail[${SELF}] dropped ${decision.reason} from ${from}: ${decision.detail}\n`)
       bounceToSender(rec, decision) // tell the SENDER too — never a silent drop from its side
       continue // not delivered to the agent, not returned by incoming_mail
     }
 
-    lastHopsByConversation.set(conversationId, hops)
-    // Remember this body so send_mail can refuse to forward it verbatim later.
-    verbatimGuard.remember(bodyOf(rec))
-    drained.push(rec)
-    keepMail({ ...rec, conversation_id: conversationId })
-
-    if (!deliver) continue
-
-    const content = renderMailContent(rec, { hot: !!decision.nudge, maxHops: MAX_HOPS })
-
-    // A notification for Claude Code; a file in the agent inbox for a hook-delivered tool (../agent-inbox.ts).
-    void pushToAgent(mcp, 'mail', {
-      content,
+    const message = {
+      content: renderMailContent(rec, { hot: !!decision.nudge, maxHops: MAX_HOPS }),
       meta: {
         from,
         to: SELF,
@@ -438,7 +455,34 @@ function drainInbox(opts: { deliver?: boolean } = {}): MailRecord[] {
         ...(rec.unverified ? { unverified: 'true' } : {}),
         ...(rec.in_reply_to ? { in_reply_to: String(rec.in_reply_to) } : {}),
       },
-    }).catch(e => process.stderr.write(`mail[${SELF}] could not hand ${id || f} to the agent: ${e}\n`))
+    }
+    if (hookInbox) {
+      try {
+        dropForAgent(hookInbox, 'mail', message, Number(f.match(/^\d+(?=-)/)?.[0]) || Date.parse(message.meta.ts) || 0, id || f)
+        try {
+          renameSync(full, claimed)
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'ENOENT' || existsSync(full)) throw e
+          // The source vanished during handoff. The keyed copy is already durable.
+          if (retryHandoff?.file === f) retryHandoff = undefined
+          continue
+        }
+      } catch (e) {
+        retryHandoff = { file: f, raw, decision }
+        process.stderr.write(`mail[${SELF}] could not hand ${id || f} to the agent: ${e}\n`)
+        break
+      }
+      process.stderr.write(`mail[${SELF}] queued ${id || f} for its delivery hook\n`)
+    }
+    if (retryHandoff?.file === f) retryHandoff = undefined
+    lastHopsByConversation.set(conversationId, hops)
+    // Remember this body so send_mail can refuse to forward it verbatim later.
+    verbatimGuard.remember(bodyOf(rec))
+    drained.push(rec)
+    keepMail({ ...rec, conversation_id: conversationId })
+    if (deliver && !AGENT_INBOX) {
+      void pushToAgent(mcp, 'mail', message).catch(e => process.stderr.write(`mail[${SELF}] could not hand ${id || f} to the agent: ${e}\n`))
+    }
   }
   return drained
 }

@@ -10,16 +10,17 @@ import type { BotContext } from '../lib/bot/config.ts'
 import { makeLogger, type Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { channelServerSpec } from '../lib/channels/channel-setup.ts'
-import { capturePane, hasSession, sendEnter, sendKeysLiteral, tmuxAvailable } from '../lib/system/tmux.ts'
+import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
 import { shellQuote } from '../lib/system/tmux-attach.ts'
 import { exitLine, lastWords } from '../lib/bot/last-exit.ts'
-import { noteRunning } from '../lib/bot/provider.ts'
+import { noteRunning, providerStateDir } from '../lib/bot/provider.ts'
+import { injectText, ownPane } from './inject.ts'
 import { launchFastExitsPath } from './notify.ts'
 import { readPending } from './agy-hook.ts'
 import { filesUnder, harnessSkillFiles, runWakeLoop, watchWake, type AgyOnceOpts } from './agy-watchdog.ts'
-import { AGENT_INBOX, START_LINE, agyLinksNeeded } from '../lib/harness/antigravity.ts'
+import { AGENT_INBOX, START_LINE, WAKE_LINE, agyLinksNeeded, atRest, parseAgyState } from '../lib/harness/antigravity.ts'
 import {
-  CODEX_CHANNELS, CODEX_SCREEN_SAYS, CODEX_SKILLS_DIR, CODEX_STATE, codexScreenOf, renderCodexFiles,
+  applyCodexEnv, CODEX_CHANNELS, CODEX_SCREEN_SAYS, CODEX_SKILLS_DIR, CODEX_STATE, codexInputBox, codexScreenOf, renderCodexFiles,
   type CodexScreen,
 } from '../lib/harness/codex.ts'
 
@@ -46,7 +47,28 @@ async function provisionCodexLinks(botDir: string, log: Logger): Promise<void> {
 /** Write the bot's `.codex/` (notify command, channel servers, hooks, harness skills); returns the files that changed. */
 export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { launcher?: string } = {}): Promise<string[]> {
   const launcher = o.launcher ?? launcherOf(ctx.harnessDir)
-  const servers = Object.fromEntries(CODEX_CHANNELS.map(name => [name, channelServerSpec(name, ctx.harnessDir)]))
+  // Codex filters stdio server environments. Bind each server to this bot even
+  // when the Codex app server was started outside the watchdog.
+  const env: Record<string, string> = {
+    BOT_NAME: ctx.botName,
+    BOT_DIR: ctx.botDir,
+    BOT_MAIL_DIR: ctx.botMailDir,
+    SEEYOURAI_HOME: ctx.seeyouraiHome,
+    BOT_RESTRICTED: ctx.restricted ? '1' : '0',
+    HISTORY_TO_REPO: ctx.childEnv.HISTORY_TO_REPO ?? 'off',
+    BOT_WEB_PERMISSIONS: 'off',
+  }
+  for (const [name, value] of Object.entries(ctx.childEnv)) {
+    if (name.startsWith('BOT_MAIL_') || name === 'SEEYOURAI_PORT' || name === 'NOTIFY_CMD' || name === 'TELEGRAM_ADMIN_CHAT_ID') {
+      env[name] = value
+    }
+  }
+  applyCodexEnv(env, ctx.stateDir)
+  const servers = Object.fromEntries(CODEX_CHANNELS.map(name => {
+    const spec = channelServerSpec(name, ctx.harnessDir)
+    const command = spec.command === 'bun' ? Bun.which('bun', { PATH: ctx.childEnv.PATH }) ?? 'bun' : spec.command
+    return [name, { ...spec, command, env }]
+  }))
   const files: Record<string, string> = {
     ...renderCodexFiles({ launcher, botDir: ctx.botDir, servers }),
     ...(await harnessSkillFiles(ctx.harnessDir, CODEX_SKILLS_DIR)),
@@ -100,21 +122,35 @@ export async function runCodexOnce(ctx: BotContext, log: Logger, fastExits = 0, 
   const fileLog = makeLogger(ctx.logFile)
   const inbox = join(ctx.stateDir, AGENT_INBOX)
   await mkdir(inbox, { recursive: true }).catch(() => {})
-  const wake = o.wake ?? (tmuxAvailable() ? async (line: string) => {
-    await sendKeysLiteral(ctx.tmuxSession, line)
-    await sendEnter(ctx.tmuxSession)
+  const readState = () => readFile(join(ctx.stateDir, CODEX_STATE), 'utf8').catch(() => null)
+  const pane = !o.wake && tmuxAvailable() ? await ownPane(ctx.tmuxSession, process.pid).catch(() => null) : null
+  const wake = o.wake ?? (pane ? async (line: string) => {
+    const result = await injectText(pane, line, providerStateDir(ctx.seeyouraiHome, ctx.botName), undefined, {
+      inputBox: codexInputBox,
+      canType: async () => {
+        const state = parseAgyState(await readState())
+        return running && !!state && state.at >= launchedAt && atRest(state, now())
+      },
+    })
+    if (!result.ok) return false
   } : null)
   const woken = wake
     ? runWakeLoop({
         alive: () => running,
         now,
-        readState: () => readFile(join(ctx.stateDir, CODEX_STATE), 'utf8').catch(() => null),
+        readState,
         pending: async () => readPending(inbox).length,
         wake,
         sleep: o.sleep ?? (ms => new Promise(r => setTimeout(r, ms))),
         watch: changed => watchWake(ctx.stateDir, inbox, changed, CODEX_STATE),
-        screen: o.paneNow ?? (async () => (tmuxAvailable() ? capturePane(ctx.tmuxSession) : null)),
+        screen: o.paneNow ?? (() => pane ? capturePane(pane, { escapes: true }) : Promise.resolve(null)),
         tool: { name: 'codex', screenOf: codexScreenOf, says: k => CODEX_SCREEN_SAYS[k as CodexScreen] },
+        readyToWake: screen => {
+          if (!screen) return false
+          const box = codexInputBox(screen)
+          // The injector only submits a draft if it has a record of pasting it.
+          return box.state === 'ready' || (box.state === 'draft' && box.text === WAKE_LINE)
+        },
         launchedAt,
         startsWithPrompt: true,
         pollMs: o.pollMs ?? CODEX_WAKE_POLL_MS,

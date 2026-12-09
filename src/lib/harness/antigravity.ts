@@ -18,7 +18,6 @@ export const PLUGIN = 'seeyourai'
 export const PLUGIN_DIR = `.agents/plugins/${PLUGIN}`
 export const AGY_STATE = 'agy-state.json'
 export const AGENT_INBOX = 'agent-inbox'
-export const DELIVERED = 'delivered'
 /** The one line the watchdog types to start a turn; the messages themselves come from the hook. */
 export const WAKE_LINE = 'New messages are waiting. Read them and answer each one.'
 /**
@@ -115,6 +114,11 @@ export function parseAgyState(text: string | null): AgyState | undefined {
 /** A busy state older than this is not believed: the hook that would have ended it may never have run (a crash). */
 export const BUSY_BELIEVED_MS = 30 * 60_000
 
+/** A missing completion hook can leave a busy state behind after the turn ends. */
+export function atRest(s: AgyState, now: number): boolean {
+  return s.state === 'idle' || (s.state === 'busy' && now - s.at > BUSY_BELIEVED_MS)
+}
+
 /** On a turn right now? true / false, or undefined when nothing says (no state yet, or a busy too old to trust). */
 export function agyWorking(s: AgyState | undefined, now: number): boolean | undefined {
   if (!s) return undefined
@@ -171,9 +175,7 @@ export function decideStart(o: { state: AgyState | undefined; starts: number; la
 export function decideWake(o: { state: AgyState | undefined; pending: number; lastWakeAt: number | null; now: number; launchedAt: number }): boolean {
   if (!o.pending) return false
   if (!o.state) return false
-  // A busy no hook ended in BUSY_BELIEVED_MS (a turn stopped with Esc runs no Stop hook) is not believed either.
-  const atRest = o.state.state === 'idle' || (o.state.state === 'busy' && o.now - o.state.at > BUSY_BELIEVED_MS)
-  if (!atRest) return false
+  if (!atRest(o.state, o.now)) return false
   // A state from before this launch says nothing about the agent running now.
   if (o.state.at < o.launchedAt) return false
   if (o.lastWakeAt === null) return true

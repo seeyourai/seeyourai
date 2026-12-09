@@ -109,12 +109,14 @@ export interface WakeDeps {
   /** How many messages wait in the agent inbox. */
   pending: () => Promise<number>
   /** Type this line (WAKE_LINE or START_LINE) and Enter into its session. */
-  wake: (line: string) => Promise<void>
+  wake: (line: string) => Promise<void | false>
   sleep: (ms: number) => Promise<void>
   /** Call back when the inbox or the state file changes; returns a stop. With one, the loop looks at once on a change and polls only as a fallback. */
   watch?: (changed: () => void) => () => void
   /** Its screen, read just before a line would be typed: on one of the tool's own screens (agyScreenOf) nothing is typed. */
   screen?: () => Promise<string | null>
+  /** A tool can require positive evidence of an idle composer as well as no known startup screen. */
+  readyToWake?: (screen: string | null) => boolean
   /** The tool's name for the log, and how it tells its own screens; default Antigravity's. */
   tool?: { name: string; screenOf: (screen: string | null | undefined) => string | null; says: (screen: string) => string }
   launchedAt: number
@@ -141,8 +143,9 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
   let shown: string | null = null
   const tool = d.tool ?? { name: 'antigravity', screenOf: agyScreenOf, says: (k: string) => AGY_SCREEN_SAYS[k as AgyScreen] }
   /** On one of the tool's own screens? Said in the log once per screen; a line typed now would answer it. */
-  const onItsOwnScreen = async (): Promise<boolean> => {
-    const now = tool.screenOf(d.screen ? await d.screen().catch(() => null) : null)
+  const readScreen = () => d.screen?.().catch(() => null) ?? Promise.resolve(null)
+  const onItsOwnScreen = async (screen: string | null): Promise<boolean> => {
+    const now = tool.screenOf(screen)
     if (now && now !== shown) await d.log?.(`${tool.name}: ${tool.says(now)} seeyourai does not answer it, so nothing is typed until the owner does, in its terminal`)
     if (!now && shown) await d.log?.(`${tool.name}: its own screen is gone`)
     shown = now
@@ -163,8 +166,8 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
         const state: AgyState | undefined = parseAgyState(await d.readState())
         const now = d.now()
         if (!d.startsWithPrompt && decideStart({ state, starts, lastStartAt, now, launchedAt: d.launchedAt, startAfterMs: d.startAfterMs })) {
-          if (await onItsOwnScreen()) continue
-          await d.wake(START_LINE)
+          if (await onItsOwnScreen(await readScreen())) continue
+          if (await d.wake(START_LINE) === false) continue
           lastStartAt = now
           starts++
           woke++
@@ -174,9 +177,11 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
         const pending = await d.pending()
         const shouldWake = decideWake({ state, pending, lastWakeAt, now, launchedAt: d.launchedAt })
         const watchingStartup = d.startsWithPrompt && (!state || state.at < d.launchedAt || shown !== null)
-        if ((watchingStartup || shouldWake) && await onItsOwnScreen()) continue
-        if (shouldWake) {
-          await d.wake(WAKE_LINE)
+        if (watchingStartup || shouldWake) {
+          const screen = await readScreen()
+          if (await onItsOwnScreen(screen)) continue
+          if (!shouldWake || d.readyToWake?.(screen) === false) continue
+          if (await d.wake(WAKE_LINE) === false) continue
           lastWakeAt = now
           woke++
           await d.log?.(`${tool.name}: ${pending} message(s) waiting and it is idle: woke it`)
@@ -196,7 +201,7 @@ export interface AgyOnceOpts {
   /** The bot's screen, read when the agent has exited. Default its tmux pane. */
   screen?: () => Promise<string | null>
   /** How a line is typed into it; default into its tmux session. */
-  wake?: (line: string) => Promise<void>
+  wake?: (line: string) => Promise<void | false>
   sleep?: (ms: number) => Promise<void>
   pollMs?: number
   /** Its screen while it runs, before a line is typed. Default its tmux pane. */

@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const CODEX_CATALOG = { models: [
-  { slug: 'demo-mini', display_name: 'Demo Mini', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }] },
+  { slug: 'demo-model', display_name: 'Demo Model', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }] },
   { slug: 'demo-hidden', display_name: 'Demo Hidden', visibility: 'hide' },
 ] }
 

@@ -4,6 +4,8 @@ import { describe, expect, test } from 'bun:test'
 import { unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { injectText, pasteMayStillCome } from '../src/commands/inject.ts'
+import { inputBox } from '../src/lib/bot/prompt-detect.ts'
+import { WAKE_LINE } from '../src/lib/harness/antigravity.ts'
 import { useInjectSandbox, f, read, submitted, until, dir, MSG, screen, start, unseen } from './inject-sandbox.ts'
 
 useInjectSandbox()
@@ -22,6 +24,24 @@ describe('typing into a session', () => {
     writeFileSync(f('on-enter'), 'swallow')
     expect(await injectText('pip', MSG, dir())).toEqual({ ok: true })
     expect(submitted()).toEqual([MSG])
+  }, 20000)
+
+  test('a guarded wake retries a swallowed Enter without repasting', async () => {
+    await start()
+    writeFileSync(f('on-enter'), 'swallow')
+    const guard = { inputBox, canType: async () => true }
+    expect(await injectText('pip', WAKE_LINE, dir(), undefined, guard)).toEqual({ ok: true })
+    expect(submitted()).toEqual([WAKE_LINE])
+    expect(JSON.parse(read(join(dir(), 'inject.json')))).toEqual({ done: [] })
+  }, 20000)
+
+  test('a guarded wake that turned busy after the Enter counts as submitted and leaves no record', async () => {
+    await start()
+    writeFileSync(f('on-enter'), 'swallow')
+    // Busy from the moment our Enter is on record, as a hook would say.
+    const guard = { inputBox, canType: async () => !read(join(dir(), 'inject.json')).includes('"entered":true') }
+    expect(await injectText('pip', WAKE_LINE, dir(), undefined, guard)).toEqual({ ok: true })
+    expect(JSON.parse(read(join(dir(), 'inject.json')))).toEqual({ done: [] })
   }, 20000)
 
   test('what a person types between two Enters gets no second one', async () => {
