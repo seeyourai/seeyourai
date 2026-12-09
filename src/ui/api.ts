@@ -6,6 +6,7 @@
 // Pure formatting lives in ./format.ts (no DOM) so server-side tests can import it;
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
+import type { RunRecordJob as Job } from '../lib/jobs/run-record.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { Surface } from '../lib/channels/surface.ts'
 import { currentSurface } from './surface.ts'
@@ -1414,6 +1415,9 @@ export const api = {
   hideComputer: (name: string, hidden: boolean) =>
     postJSON<{ ok: true; name: string; hidden: boolean }>(hidden ? '/api/peers/hide' : '/api/peers/unhide', { name }),
   workers: () => getJSON<WorkersResponse>('/api/workers'),
+  /** Runs (job records) of an agent, a card or a computer. */
+  jobs: (f: { agent?: string; card?: string; worker?: string }) =>
+    getJSON<{ jobs: Job[] }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
   workerInfo: (name: string) => postJSON<{ worker: string; info: WorkerInstanceInfo; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/info`, {}),
   workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
   workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),

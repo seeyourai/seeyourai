@@ -10,7 +10,7 @@
 //
 // THIS computer's routes, for its own bots (loopback) and its signed-in owner; never a worker
 // token, never another host:
-//   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=]  GET /api/jobs/<id>
+//   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=&agent=]  GET /api/jobs/<id>
 //   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
 //   GET  /api/workers   and, for the owner's full signed-in session only (a bot, this machine's
 //   programs and a limited device must not grant trust):
@@ -26,7 +26,7 @@ import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
 import { cardBrief } from '../lib/jobs/job-card.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
-import { DEFAULT_TIMEOUT_S, JOB_HARNESSES, JOB_ID_RE, type Job, type JobHarness } from '../lib/jobs/job-store.ts'
+import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
@@ -74,7 +74,7 @@ const waitOf = (url: URL) => Math.max(0, Math.min(MAX_WAIT_S, Number(url.searchP
 
 /** A job as this computer's own callers see it (no key hash). */
 export function jobView(j: Job): Omit<Job, 'jobKeyHash'> {
-  const { jobKeyHash: _k, ...rest } = j
+  const { jobKeyHash: _k, ...rest } = withRunRecord(j)
   return rest
 }
 
@@ -198,7 +198,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
     return r.ok ? Response.json({ cancel: r.job.cancel }, nostore) : no(r.error, r.status)
   }
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode })
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, blocked: b.blocked })
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }
 
@@ -363,7 +363,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
 
   if (p === '/api/jobs') {
     if (req.method === 'GET') {
-      const jobs = await o.jobs.list({ card: url.searchParams.get('card') ?? undefined, worker: url.searchParams.get('worker') ?? undefined })
+      const jobs = await o.jobs.list({ card: url.searchParams.get('card') ?? undefined, worker: url.searchParams.get('worker') ?? undefined, agent: url.searchParams.get('agent') ?? undefined })
       return Response.json({ jobs: jobs.map(jobView) }, nostore)
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
@@ -439,8 +439,14 @@ async function createJob(req: Request, o: JobRouteOpts): Promise<Response> {
     if (!vm.ok) return no(vm.error, 400)
     model = vm.model
   }
+  let billing: JobBilling | undefined
+  if (b.billing !== undefined) {
+    if (typeof b.billing !== 'string' || !(JOB_BILLINGS as readonly string[]).includes(b.billing)) return no(`billing must be one of ${JOB_BILLINGS.join(', ')}`, 400)
+    billing = b.billing as JobBilling
+  }
   const r = await o.jobs.create({
     worker, prompt, timeoutSec,
+    ...(billing ? { billing } : {}),
     ...(repo ? { repo } : {}),
     ...(ref ? { ref } : {}),
     ...(harness ? { harness } : {}),

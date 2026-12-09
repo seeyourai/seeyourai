@@ -1,0 +1,57 @@
+// A run (a job's record) as the Runs lists draw it, from the data only: the runner, what it was
+// billed to, what it cost, how long it took. A fact the record does not have is said to be unknown,
+// never filled in. Pure, so the tests compile it. (The record: lib/jobs/job-store.ts.)
+
+import { withRunRecord, type JobOutcome, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
+
+export const RUNNER_NAMES: Record<string, string> = {
+  'claude-code': 'Claude Code', 'agent-sdk': 'Agent SDK', antigravity: 'Antigravity', grok: 'Grok', codex: 'Codex', ollama: 'Ollama',
+}
+const BILLING_NAMES: Record<string, string> = { plan: 'plan', 'api-key': 'API key' }
+
+/** Newest first, each with its record filled in as far as the data allows. */
+export const runsOf = (jobs: Job[]): Job[] => jobs.map(withRunRecord).sort((a, b) => b.createdAt - a.createdAt)
+
+export function durationWords(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
+}
+
+export const costWords = (c: number | undefined): string => (typeof c === 'number' ? `$${c.toFixed(2)}` : 'cost unknown')
+
+/** How long it ran: start to end, or start to now while it is open; nothing when it never started. */
+export function runDuration(j: Job, now = Date.now()): string | null {
+  const from = j.startedAt ?? j.claimedAt
+  if (from === undefined) return null
+  return durationWords((j.endedAt ?? now) - from)
+}
+
+/** "Claude Code · plan · cost unknown · 14m" */
+export function runLine(j: Job, now = Date.now()): string {
+  const parts = [(j.runner && RUNNER_NAMES[j.runner]) || 'unknown runner', j.billing ? BILLING_NAMES[j.billing]! : 'billing unknown', costWords(j.costUsd)]
+  const d = runDuration(j, now)
+  if (d) parts.push(d)
+  return parts.join(' · ')
+}
+
+type Tone = 'ok' | 'warn' | 'destructive' | 'outline' | 'brand'
+export const OUTCOME_WORDS: Record<JobOutcome, string> = { done: 'Done', blocked: 'Blocked', failed: 'Failed', interrupted: 'Interrupted' }
+export const OUTCOME_TONE: Record<JobOutcome, Tone> = { done: 'ok', blocked: 'warn', failed: 'destructive', interrupted: 'outline' }
+
+/** The state to show: the outcome once it has ended, else where it is. */
+export function runState(j: Job): { text: string; tone: Tone } {
+  if (j.outcome) return { text: OUTCOME_WORDS[j.outcome], tone: OUTCOME_TONE[j.outcome] }
+  return { text: j.status === 'queued' ? 'Queued' : 'Running', tone: j.status === 'queued' ? 'outline' : 'brand' }
+}
+
+/** What the row names besides its state: only the facts the page does not already say. */
+export type RunHide = 'agent' | 'card' | 'card+agent' | 'computer'
+export function runWhat(j: Job, hide: RunHide): string[] {
+  const out: string[] = []
+  if (hide !== 'card' && hide !== 'card+agent' && j.card) out.push(j.card.id)
+  if (hide !== 'agent' && hide !== 'card+agent' && j.agent) out.push(j.agent)
+  if (hide !== 'computer') out.push(`on ${j.worker}`)
+  return out
+}

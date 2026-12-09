@@ -1,0 +1,48 @@
+// The RUN RECORD: what ran, where, and what it cost, as fields of a job (job-store.ts). Kept apart
+// and free of Node, so the dashboard's pages can use the types and the one helper. A record written
+// before these fields existed still reads: what can be worked out is worked out, billing and cost
+// are left absent. A cost is only ever a number a runner reported, never a guess.
+
+/** What a job ran with, as the record names it (the job's `harness` is the setting; this is the label). */
+export const JOB_RUNNERS = ['claude-code', 'agent-sdk', 'antigravity', 'grok', 'codex', 'ollama'] as const
+export type JobRunner = (typeof JOB_RUNNERS)[number]
+export const JOB_BILLINGS = ['plan', 'api-key'] as const
+export type JobBilling = (typeof JOB_BILLINGS)[number]
+export const JOB_OUTCOMES = ['done', 'blocked', 'failed', 'interrupted'] as const
+export type JobOutcome = (typeof JOB_OUTCOMES)[number]
+
+/** The parts of a job the record needs: a job, as the dashboard receives it, fits. */
+export interface RunRecordJob {
+  id: string
+  /** The computer it ran (or runs) on: the worker's name. */
+  worker: string
+  status: string
+  harness?: string
+  createdAt: number
+  claimedAt?: number
+  startedAt?: number
+  endedAt?: number
+  reason?: string
+  askedBy?: string
+  card?: { bot: string; id: string }
+  /** The agent the run is for: the one that asked, or owns the card. */
+  agent?: string
+  runner?: JobRunner
+  billing?: JobBilling
+  /** What the runner reported it cost, in US dollars; absent = not known. */
+  costUsd?: number
+  /** How it ended; absent while it is open. */
+  outcome?: JobOutcome
+}
+
+/** The record's runner label for a harness setting (none = Claude Code, the default); a harness it does not know is undefined, never guessed. */
+export const runnerOf = (h?: string): JobRunner | undefined => (!h || h === 'claude' ? 'claude-code' : ((JOB_RUNNERS as readonly string[]).includes(h) ? (h as JobRunner) : undefined))
+
+/** A job with its run fields filled in as far as the record allows (agent, runner, outcome); billing and cost stay absent unless set. */
+export function withRunRecord<T extends RunRecordJob>(j: T): T {
+  const agent = j.agent ?? j.askedBy ?? j.card?.bot
+  const ended = j.status === 'done' || j.status === 'failed' || j.status === 'cancelled'
+  const outcome = j.outcome ?? (ended ? (j.status === 'done' ? 'done' : j.status === 'failed' ? 'failed' : 'interrupted') : undefined)
+  const runner = j.runner ?? runnerOf(j.harness)
+  return { ...j, ...(runner ? { runner } : {}), ...(agent ? { agent } : {}), ...(outcome ? { outcome } : {}) }
+}

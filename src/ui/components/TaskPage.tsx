@@ -42,6 +42,7 @@ import { aboutMessage, conversationAbout, parseAbout } from '../../lib/channels/
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { useChatThread } from '../useChatThread.ts'
 import { TimelineView } from './Timeline.tsx'
+import { RunsList } from './RunsList.tsx'
 
 /** Which property's choices are open: one at a time. */
 type Open = 'status' | 'priority' | 'assignee' | 'labels' | null
@@ -217,6 +218,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
             <TimelineView bot={bot} statuses={statuses} id={task.id} version={feedVersion} />
             {!readOnly && <ReachBox bot={bot} task={task} act={act} />}
           </Section>
+          {!readOnly && <RunsList filter={{ agent: bot, card: task.id }} hide="card+agent" testid="task-runs" />}
           {task.comments.length > 0 && (
             <details>
               <summary className="flex min-h-11 cursor-pointer items-center text-sm text-muted-foreground">Every note on this card ({task.comments.length})</summary>

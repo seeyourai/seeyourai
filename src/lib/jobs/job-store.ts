@@ -6,6 +6,9 @@
 // ends at once; a claimed or running one is told on its next heartbeat reply and ends when the
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
+import { runnerOf, type JobBilling, type JobOutcome, type JobRunner } from './run-record.ts'
+export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobRunner } from './run-record.ts'
+
 export type JobStatus = 'queued' | 'claimed' | 'running' | 'done' | 'failed' | 'cancelled'
 export const FINAL: readonly JobStatus[] = ['done', 'failed', 'cancelled']
 export const isFinal = (s: JobStatus): boolean => FINAL.includes(s)
@@ -86,6 +89,15 @@ export interface Job {
   /** The bot that asked, if a bot did. */
   askedBy?: string
   card?: JobCard
+  // The run record (what ran, where, what it cost). All optional: records written before them still load.
+  /** The agent the run is for: the one that asked, or owns the card. */
+  agent?: string
+  runner?: JobRunner
+  billing?: JobBilling
+  /** What the runner reported it cost, in US dollars; absent = not known (never a guess). */
+  costUsd?: number
+  /** How it ended; absent while it is open. */
+  outcome?: JobOutcome
 }
 
 export type Step<T = Job> = { ok: true; job: T } | { ok: false; error: string; status: number }
@@ -105,6 +117,7 @@ export function newJob(
     timeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
+    billing?: JobBilling
   },
   now: number,
 ): Job {
@@ -118,6 +131,9 @@ export function newJob(
     ...(o.harness ? { harness: o.harness } : {}),
     ...(o.model ? { model: o.model } : {}),
     ...(o.askedBy ? { askedBy: o.askedBy } : {}),
+    ...(o.askedBy || o.card ? { agent: o.askedBy ?? o.card!.bot } : {}),
+    ...(runnerOf(o.harness) ? { runner: runnerOf(o.harness) } : {}),
+    ...(o.billing ? { billing: o.billing } : {}),
     ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false } } : {}),
   }
 }
@@ -190,11 +206,12 @@ export function requestCancel(job: Job, now: number, reason = 'cancelled'): Job 
 
 function end(job: Job, status: JobStatus, now: number, reason?: string, more: Partial<Job> = {}): Job {
   const { jobKeyHash: _gone, ...rest } = job
-  return { ...rest, ...more, status, endedAt: now, ...(reason ? { reason } : {}) }
+  const outcome: JobOutcome = status === 'done' ? 'done' : status === 'failed' ? 'failed' : 'interrupted'
+  return { ...rest, outcome, ...more, status, endedAt: now, ...(reason ? { reason } : {}) }
 }
 
 /** The worker reports the end. Asked to stop, anything short of done counts as cancelled. */
-export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -202,7 +219,10 @@ export function finish(job: Job, worker: string, o: { status?: unknown; result?:
   const status: JobStatus = job.cancelRequested && said !== 'done' ? 'cancelled' : said
   const result = typeof o.result === 'string' ? o.result.slice(0, MAX_RESULT_BYTES) : ''
   const exitCode = typeof o.exitCode === 'number' && Number.isInteger(o.exitCode) ? o.exitCode : null
-  return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? (said === 'failed' ? 'the job failed' : 'cancelled')), { result, exitCode }) }
+  // Cost only when the runner gave a real number; a blocked run is a done one that stopped on a question.
+  const costUsd = typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) && o.costUsd >= 0 && o.costUsd < 1e6 ? o.costUsd : undefined
+  const more: Partial<Job> = { result, exitCode, ...(costUsd !== undefined ? { costUsd } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}) }
+  return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 
 /**
