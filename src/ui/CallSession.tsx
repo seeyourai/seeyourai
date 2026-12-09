@@ -30,11 +30,18 @@ interface CallSession extends PageSdkHandle<TalkBot> {
   speedFor: (id: string | undefined, className?: string) => ReactNode
 }
 
-const CallContext = createContext<CallSession | null>(null)
+/** Exported for tests, which give a made-up session. */
+export const CallContext = createContext<CallSession | null>(null)
 export function useCallSession() {
   const session = useContext(CallContext)
   if (!session) throw new Error('The call session requires the dashboard provider')
   return session
+}
+
+/** The agent a call is live with, or null: for parts drawn anywhere (and in tests with no provider). */
+export function useLiveCallBot(): string | null {
+  const session = useContext(CallContext)
+  return session?.state.live.on ? session.bot : null
 }
 
 export function CallSessionProvider({ pathname, talk, children }: { pathname: string; talk: boolean; children: ReactNode }) {

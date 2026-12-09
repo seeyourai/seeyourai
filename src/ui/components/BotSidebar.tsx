@@ -11,6 +11,8 @@
 
 import { useEffect, type ReactNode } from 'react'
 import { ClipboardListIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
+import { useLiveCallBot } from '../CallSession.tsx'
+import { OnCallTag } from './CallFloat.tsx'
 import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
@@ -55,8 +57,11 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
   const unread = unreadCount(b.lastChat, seenTs)
   const tag = hostTag(b)
   const href = switchHref(b, route)
-  const current = isOpenBot(b, route)
-  const label = `${name}${tag ? `, on ${tag}` : ''}${isLead(b) ? ', your lead agent' : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
+  // A live call with this bot: a green handset on its row, wherever the page is; on Talk, its row is the open one.
+  const callBot = useLiveCallBot()
+  const onCall = !b.remote && callBot === b.bot
+  const current = isOpenBot(b, route) || (onCall && route.tab === 'talk')
+  const label = `${name}${onCall ? ', on a call' : ''}${tag ? `, on ${tag}` : ''}${isLead(b) ? ', your lead agent' : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
   const body = (
     <>
       <span className="relative flex-none">
@@ -69,8 +74,9 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
           <span className={`truncate text-[14px] font-semibold text-fg ${tag ? 'max-w-[60%] shrink-0' : ''}`} title={name !== id ? id : undefined} data-testid="sidebar-name">{name}</span>
           {tag && <span className="min-w-0 truncate text-[12px] font-normal text-faint" data-testid="sidebar-host">· {tag}</span>}
           {/* Working is said by the picture's mark too; beside a needs-you it would squeeze the name, so it gives way. */}
-          {f.working && !f.needsYou && !tag && <span className="flex-none text-[12px] text-ok">Working</span>}
-          {word && !(tag && (f.working || !b.remote?.reachable)) && <span className="flex-none text-[12px] text-faint">{word}</span>}
+          {onCall && <OnCallTag bot={b.bot} />}
+          {f.working && !f.needsYou && !tag && !onCall && <span className="flex-none text-[12px] text-ok">Working</span>}
+          {word && !onCall && !(tag && (f.working || !b.remote?.reachable)) && <span className="flex-none text-[12px] text-faint">{word}</span>}
           <span className="ml-auto flex flex-none items-center gap-1 pl-1 pointer-fine:group-focus-within/menu-item:opacity-0 pointer-fine:group-hover/menu-item:opacity-0">
             {unread > 0 && <span className="min-w-5 rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-(--on-brand)" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{badgeText(unread)}</span>}
             {f.needsYou && <Badge variant="attention">needs you</Badge>}

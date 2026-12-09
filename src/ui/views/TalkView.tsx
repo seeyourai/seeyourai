@@ -41,7 +41,7 @@ import { CanvasSplit, useCallCanvas } from '../canvas/CanvasPane.tsx'
 import { Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
 import { TalkHeader, useModelSub } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
-import { CallInChat } from '../components/call-in-chat.tsx'
+import { CallBar, CallInChat, HearingRow } from '../components/call-in-chat.tsx'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 import { BotName } from '../components/bot-badges.tsx'
 import { stripMarkers } from '../../lib/channels/chat-markers.ts'
@@ -344,9 +344,9 @@ export function TalkView() {
     speaker={speaker} onSpeaker={onSpeaker} />
   // The composer's round button while nothing is typed: the same hold-to-talk as the big button
   // (the Send arrow takes its place once there is text, ChatComposer). On the chat call, Mute and
-  // Speaker are the pill's, so the box stays a message box. On the go's chat (Return to call) the
-  // Mute stays: unmuting there is Open mic (holdMicStep).
-  const miniMic = liveOn ? (inChat && callMic === 'open' ? null : <><SpeakerButton small state={state} speaker={speaker} onToggle={onSpeaker} /><MuteButton small sdk={sdk} state={state} /></>) : mic
+  // Speaker are the call bar's, so the box stays a message box. On the go's chat (Return to call) the
+  // Mute stays by the box: unmuting there is Open mic (holdMicStep).
+  const miniMic = liveOn ? (inChat ? (callMic === 'open' ? null : <MuteButton small sdk={sdk} state={state} />) : <><SpeakerButton small state={state} speaker={speaker} onToggle={onSpeaker} /><MuteButton small sdk={sdk} state={state} /></>) : mic
   // Just above the composer: the Live sign, the recording bar, or what the page has to say. (What
   // the bot is doing is in the header, and a spoken reply has its own Stop speaking.)
   const miniStatus = liveOn ? <>{inChat && callMic === 'open' ? null : <LiveSign sdk={sdk} state={state} />}<LiveNews state={state} /></>
@@ -354,6 +354,12 @@ export function TalkView() {
     : voiceNote(hotkeyHintText) ?? (state.live.end ? <div className="psdk-mini-status"><LiveNews state={state} /></div> : null)
   // The mic-on sign stays in view over a full-screen picture.
   const viewerSign = liveOn ? <LiveSign sdk={sdk} state={state} /> : null
+  // On the chat call the controls are one bar just above the composer (thumb height), and it has the
+  // agent's Stop: no full-width Stop speaking bar as well.
+  const callBar = inChat ? (
+    <CallBar sdk={sdk} state={state} speaker={speaker} onSpeaker={onSpeaker} mic={callMic} onMic={chooseMic}
+      layout={callLayout} onLayout={setCallLayout} />
+  ) : null
   const chatEl = bot ? (
     <ChatThread
       bot={bot}
@@ -371,9 +377,10 @@ export function TalkView() {
       reactor={(id, emoji, remove) => sdk.chat.react(id, emoji, remove)}
       links={sdk.can('links')}
       composerMic={miniMic}
+      tail={inChat ? <HearingRow sdk={sdk} state={state} mic={callMic} /> : undefined}
       composerNote={(
         <>
-          <StopSpeaking sdk={sdk} state={state} />
+          {callBar ?? <StopSpeaking sdk={sdk} state={state} />}
           {settingUp && !micOn && why !== 'insecure' ? setupEl
             : why === 'no-whisper' && !micOn ? <Button type="button" variant="ghost" aria-label="Set up speech" onClick={() => setSettingUp(true)}>Set up speech</Button>
             : miniStatus ?? (why === 'insecure' ? <MicNote /> : null)}
@@ -415,8 +422,10 @@ export function TalkView() {
     else pickBot(b)
   }
   const modelSub = useModelSub(bot, botInfo)
-  // One header for the chat and the stage, in the page or (full screen) in the overlay.
-  const headerEl = (
+  // One header for the chat and the stage, in the page or (full screen) in the overlay. Not during a
+  // call on the chat: the call's band has the agent's one picture, its name, the time and what it is
+  // doing, and its bar the one End call (a header avatar and phone button would say it all twice).
+  const headerEl = inChat ? null : (
     <TalkHeader sdk={sdk} state={state} bots={listed} error={listError} bot={bot} ask={ask} onPick={onPick} model={modelSub}
       liveBlocked={blocked} expanded={expanded} onToggleExpanded={() => setExpanded(e => !e)} full={full} onToggleFull={full ? exitFull : enterFull} />
   )
@@ -441,9 +450,8 @@ export function TalkView() {
       speaker={speaker} onSpeaker={onSpeaker} onChat={() => setChatInCall(true)} notes={notesEl} mic={callMic} onMic={chooseMic} canvas={callCanvas.panel} canvasChip={callCanvas.chip} />
   ) : null
   const threadEl = inChat && bot && avatarEl ? (
-    <CallInChat sdk={sdk} state={state} bot={bot} name={<BotName bot={bot} />} colors={avatarStyle(bot)}
-      avatar={avatarEl} speaker={speaker} onSpeaker={onSpeaker} mic={callMic} onMic={chooseMic}
-      layout={callLayout} onLayout={setCallLayout}
+    <CallInChat sdk={sdk} state={state} bot={bot} colors={avatarStyle(bot)}
+      avatar={avatarEl} mic={callMic} layout={callLayout} onLayout={setCallLayout}
       canvas={canvasInStage ? callCanvas.panel : undefined} canvasChip={canvasInStage ? callCanvas.chip : undefined}>
       {chatEl}
     </CallInChat>

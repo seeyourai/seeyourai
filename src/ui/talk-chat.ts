@@ -232,7 +232,7 @@ export const goMic = (l: { held: boolean; latched: boolean }): GoMic => (!l.held
 
 /**
  * The quiet line under the name. `word` is the talk kit's word for what it is doing now (its
- * ORB_WORDS of the look: "Listening", "I hear you", "Thinking…", "Speaking"). Nothing while it is
+ * ORB_WORDS of the look: "Listening", "Hearing you", "Thinking…", "Speaking"). Nothing while it is
  * still calling. Open mic: "Muted" where it would say it listens. On the go: "Listening… tap to
  * send" while latched, "Listening… let go to send" while held, "Tap or hold to talk" where it would
  * say it listens, else what it is doing (Thinking…, Speaking).

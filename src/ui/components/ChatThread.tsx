@@ -174,6 +174,8 @@ export interface ChatThreadProps {
   composerMic?: ReactNode
   /** A line just above the composer (e.g. that mic's status). */
   composerNote?: ReactNode
+  /** A row after the last line, in the list (a call's "hearing you" bubble). */
+  tail?: ReactNode
   /** Stays on top of a full-screen picture. */
   viewerOver?: ReactNode
   /** Shown when the thread has no lines. */
@@ -1006,7 +1008,7 @@ const FIT_MIN_SHARE = 0.6
 
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
-  formatText, youLabel = 'you', botLabel: givenLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
+  formatText, youLabel = 'you', botLabel: givenLabel, onSent, sender, composerMic, composerNote, tail, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
 }: ChatThreadProps) {
   // The bot's display name (BOT_DISPLAY_NAME) unless the page names it itself; else its address.
@@ -1510,6 +1512,7 @@ export function ChatThread({
           )
         })}
         <BotStatusRow bot={bot} label={botLabel} grace={working} readOnly={!!readOnly} />
+        {tail}
       </div>
       {away && (
         <Button type="button" variant="outline" size="icon-lg" className="chat-jump border-primary text-foreground absolute right-3 bottom-3 rounded-full shadow-md" aria-label={missed ? `Jump to the newest message, ${missed} new` : 'Jump to the newest message'} onClick={jump}>
@@ -1520,7 +1523,7 @@ export function ChatThread({
       </div>
       {reactErr && <div className="chat-err small" role="alert">{reactErr}</div>}
       {live !== undefined && (
-        <div className="chat-status tiny faint">{live ? '● live' : '○ reconnecting'}</div>
+        <div className={`chat-status tiny faint${live ? ' is-live' : ''}`}>{live ? '● live' : '○ reconnecting'}</div>
       )}
       {/* The note and the composer stay together: in `fit` this dock is what sticks to the screen's
           bottom, so a note (a permission prompt, Stop speaking) is never under the composer. */}

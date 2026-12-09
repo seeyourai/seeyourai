@@ -198,6 +198,8 @@ code, pre, .mono { font-family: var(--mono); }
 .topbar-bot-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
 .topbar-bot-name { flex: 0 1 auto; min-width: 0; margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar:has(.topbar-bot) .wordmark .name, .topbar:has(.topbar-bot) .wordmark .sub { display: none; }
+/* A call on a phone puts its row in the bar (call-in-chat.tsx): the page's name gives way to it. */
+.topbar:has(.topbar-call) .nav-current, .topbar:has(.topbar-call) .spacer, .topbar:has(.topbar-call) .wordmark { display: none; }
 .nav-current {
   font-size: 15px; font-weight: 600; color: var(--text); min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -583,18 +585,24 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .talk-sign { position: sticky; bottom: max(8px, var(--safe-bottom)); z-index: 5; flex: none; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 
 .talk { display: flex; flex-direction: column; gap: 14px; max-width: 680px; margin: 0 auto; }
-/* A call on the chat (call-in-chat.tsx): the header's timer would repeat the one on the name pill. */
-.talk.is-call .talk-head .psdk-call-time { display: none; }
-/* The kit's mute and speaker, as icon circles in the call's pill. */
+/* While the agent speaks on a call, the newest of its lines (the one it is saying) has the speaking
+   blue edge, as its avatar's ring (call-in-chat.tsx). */
+.call-in-chat.is-speaking .chat-row.out:nth-last-child(1 of .chat-row) .chat-bubble { border-color: var(--info); box-shadow: 0 0 0 1px var(--info); }
+/* The kit's mute and speaker, as icon circles in the call's bar (call-in-chat.tsx CallBar). */
 .call-pill .psdk-mute, .call-pill .psdk-speaker {
-  width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0;
-  border: 0; border-radius: 999px; background: transparent;
+  width: 48px; height: 48px; min-width: 48px; min-height: 48px; padding: 0;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--raised);
 }
-.call-pill .psdk-mute.on { background: var(--warn); color: #1a1300; }
+.call-pill .psdk-mute.on, .call-float-mute .psdk-mute.on { border-color: var(--warn); background: var(--warn); color: #1a1300; }
+/* The same mute on the call float (CallFloat.tsx), as large as its red End call. */
+.call-float-mute .psdk-mute {
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
+}
 .call-pill .psdk-speaker.on { background: var(--psdk-speak-from); }
 .call-options > summary::-webkit-details-marker { display: none; }
-/* The pill sits on the tile's top corner (and the small avatar sits in that same right gutter),
-   so the title, the list and Close stop short of both without a blank band under the list.
+/* The small avatar sits in the tile's right gutter, so the title, the list and Close stop short of
+   it without a blank band under the list.
    Border-box, because a content-box padding is clipped by the tile (no preflight). */
 .call-stage .canvas-pane { box-sizing: border-box; padding-right: 76px; }
 @media (max-width: 859px) {
@@ -1124,6 +1132,20 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
 html.canvas-peek .chat-scroll { padding-bottom: 64px; }
 /* ...and so does the jump button, which sits above that strip rather than over it. */
 html.canvas-peek .chat-jump { bottom: 76px; }
+/* A call live on another page (CallFloat.tsx): the float sits over the foot of the page or the thread,
+   so both get room under their last line, and the jump arrow rises above it. */
+html.call-float-on .shell:not(.chat-shell) .app { padding-bottom: calc(84px + var(--safe-bottom)); }
+html.call-float-on .chat-scroll { padding-bottom: 72px; }
+html.call-float-on .chat-jump { bottom: 72px; }
+/* The float's green dot says the call is live; the thread's grey "● live" beside it would read as the
+   call's state. Reconnecting still shows. */
+html.call-float-on .chat-status.is-live { display: none; }
+/* During a call the box's round button is Send (the mic is the call's). Empty, it is a quiet outline,
+   not the brand gradient dimmed to brown, which read as broken. On the call and on any page under the float.
+   !important: this file is the legacy layer, under the utilities that draw the button's gradient. */
+.call-in-chat .chat-send:disabled, html.call-float-on .chat-send:disabled {
+  background: transparent !important; border-color: var(--border) !important; color: var(--text-faint) !important; opacity: 1 !important;
+}
 
 /* Your message while it is not plain yet (chat-status.ts), and the bot's working row. */
 .chat-bubble.sending { opacity: .7; }
@@ -1179,7 +1201,7 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 .attach-cmd { background: var(--raised); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
 
 /* A phone's chat is the whole screen: no box around the message list (it doubled the frame and
-   spent the narrow width on borders and gutters). */
+   spent the narrow width on borders and gutters). Talk's thread, and a call on it, the same. */
 @media (max-width: 859px) {
-  .chat-shell .chat-scroll { border: 0; border-radius: 0; background: transparent; padding-inline: 2px; }
+  .chat-shell .chat-scroll, .talk-shell .chat-scroll { border: 0; border-radius: 0; background: transparent; padding-inline: 2px; }
 }
