@@ -1,7 +1,7 @@
 // The Board tab (stages.ts `board`): a bot's lanes as the Queue (the order the work is done in, its
 // first lane numbered), with the sort control and each card's dates; the same in Priority order; and
 // a card's own page (the description rendered, criteria, the card's feed, the Status picker); and the
-// Timeline: Activity's Work view (the page's default) on its Status changes, a status row opened to its
+// Timeline: Activity's Tasks view (the page's default) on its Status changes, a status row opened to its
 // details, one bot's on its Board tab, and a bot with nothing yet.
 
 import { shot, text, type Scene } from '../scene-kit.ts'
@@ -13,6 +13,16 @@ const homeBoard = `${drawn} && !!document.querySelector('[data-testid="home-boar
 const homeDrawn = `${drawn} && !!document.querySelector('[data-testid="waiting-on-you"] button') && !!document.querySelector('[data-testid="queued-fold"] button')`
 /** The board has drawn its lanes and the control that orders them. */
 const onBoard = `${drawn} && !!document.querySelector('[data-testid="board-sort"]') && document.body.innerText.includes('Pick the plumber')`
+
+const timeline = `!!document.querySelector('[data-testid="timeline"] .tl-row')`
+const selected = (label: string) => `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent === ${JSON.stringify(label)}`
+const fits = `document.documentElement.scrollWidth === document.documentElement.clientWidth &&
+  [...document.querySelectorAll('[role="tablist"], .tl-row, [role="tabpanel"]:not([hidden])')].every(e => {
+    const { left, right } = e.getBoundingClientRect()
+    return left >= 0 && right <= document.documentElement.clientWidth
+  })`
+const agentOnly = `${timeline} && !document.querySelector('.tl-bot') &&
+  [...document.querySelectorAll('.tl-row a')].every(a => a.pathname.startsWith('/bot/helperbot/task/'))`
 
 export const scenes: Scene[] = [
   // The Queue, the default: To Do numbered in the order the work is done; each card has its priority
@@ -150,12 +160,14 @@ export const scenes: Scene[] = [
     then: `document.querySelectorAll('[data-testid="card-bot"]').length > 0`,
     final: `[...document.querySelectorAll('[data-testid="card-bot"] b')].every(b => b.textContent === 'researchbot') && document.querySelector('[data-testid="board-bots"] button[aria-pressed="true"]')?.getAttribute('aria-label').startsWith('researchbot')`,
   }),
-  // Activity opens on the Work view and its Status changes: the lines that tell where things stand, newest first,
+  // Activity opens on Tasks and its Status changes: the lines that tell where things stand, newest first,
   // by day, the card's title a link, the reason under the line it was given for. A row that has more to show has a Details button.
-  shot('board-timeline-phone', "Activity opens on Work, showing Status changes: every bot's card moves, newest first, a reason under the line it was given for (phone)", 'board', {
+  shot('board-timeline-phone', "Activity opens on Tasks, showing Status changes: every bot's card moves, newest first, a reason under the line it was given for (phone)", 'board', {
     path: '/activity', size: [390, 844], motion: 'reduce',
     ready: `${drawn} && !!document.querySelector('[data-testid="timeline"] .tl-row') && ${text('The soil sensors reported low batteries tonight.')}`,
-    final: `!document.querySelector('.tl-filter') && [...document.querySelectorAll('.tl-row')].every(r => r.dataset.kind === 'status') && document.querySelectorAll('.tl-row.is-status').length >= 4 && !!document.querySelector('.tl-expand[aria-expanded="false"]') && !!document.querySelector('.tl-row time[datetime][title]')`,
+    final: `${selected('Tasks')} && ${fits} && [...document.querySelectorAll('.tl-row')].every(r => r.dataset.kind === 'status' && r.querySelector('.tl-bot'))
+      && new Set([...document.querySelectorAll('.tl-bot')].map(b => b.textContent)).size >= 2
+      && !!document.querySelector('.tl-expand[aria-expanded="false"]') && !!document.querySelector('.tl-row time[datetime][title]')`,
   }),
   // Tapping Details on a status row shows the card's other lines since its last status change, in time order.
   shot('board-timeline-expanded-phone', 'A status row opened with Details: the note made on that card before it was started, in the smaller line (phone)', 'board', {
@@ -165,12 +177,29 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('.tl-details .tl-row') && ${text('An 8 pack is cheaper than two singles.')}`,
     final: `document.querySelector('.tl-expand')?.getAttribute('aria-expanded') === 'true' && document.querySelectorAll('.tl-details .tl-row').length >= 1`,
   }),
-  shot('board-timeline-bot-phone', "A bot's Board tab, switched to its Timeline: only that bot's changes, so no bot name on each line (phone)", 'board', {
-    path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce',
-    ready: onBoard,
-    act: async page => { await page.getByRole('tab', { name: 'Timeline', exact: true }).click() },
-    then: `!!document.querySelector('[data-testid="timeline"] .tl-row') && ${text('Water the tomatoes')}`,
-    final: `[...document.querySelectorAll('[role="tab"][aria-selected="true"]')].some(e => e.textContent === 'Timeline') && !document.querySelector('.tl-filter') && !document.querySelector('.tl-bot')`,
+  shot('agent-activity-tasks-phone', "An agent's Activity opens on Tasks, after visiting Messages and going back (phone)", 'board', {
+    path: '/bot/helperbot/activity', size: [390, 844], motion: 'reduce',
+    ready: `${agentOnly} && ${selected('Tasks')}`,
+    act: async page => {
+      await page.getByRole('tab', { name: 'Messages', exact: true }).click()
+      await page.waitForURL('**/bot/helperbot/activity?view=messages')
+      await page.waitForFunction(`${selected('Messages')} && ${fits} && !document.querySelector('[data-testid="timeline"]')`)
+      await page.goBack()
+      await page.evaluate(`document.activeElement?.blur()`)
+    },
+    then: agentOnly,
+    final: `${selected('Tasks')} && ${agentOnly} && ${fits} && location.search === ''`,
+  }),
+  shot('board-timeline-bot-phone', "An agent's Board Timeline opened from its chat menu (phone)", 'board', {
+    path: '/bot/helperbot', size: [390, 844], motion: 'reduce',
+    ready: `${drawn} && !!document.querySelector('[data-testid="topbar-bot"] [data-testid="bot-menu-button"]')`,
+    act: async page => {
+      await page.getByTestId('topbar-bot').getByRole('button', { name: 'Agent menu' }).click()
+      await page.getByRole('menuitem', { name: 'Timeline', exact: true }).click()
+      await page.waitForURL('**/bot/helperbot/board?view=timeline')
+    },
+    then: `${agentOnly} && ${text('Water the tomatoes')}`,
+    final: `${selected('Timeline')} && ${agentOnly} && ${fits} && !document.querySelector('[data-testid="board-lanes"]')`,
   }),
   shot('board-timeline-empty-phone', "A bot with no card changes yet: its Timeline says in one sentence what will show there (phone)", 'board', {
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce',
@@ -181,7 +210,7 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('[data-testid="timeline-empty"]')`,
     final: `!document.querySelector('.tl-row') && !document.querySelector('.tl-filter')`,
   }),
-  shot('board-timeline-desktop', "Activity's Work view on a computer: the same list at a comfortable width (desktop)", 'board', {
+  shot('board-timeline-desktop', "Activity's Tasks view on a computer: the same list at a comfortable width (desktop)", 'board', {
     path: '/activity', size: [1280, 800], motion: 'reduce',
     ready: `${drawn} && !!document.querySelector('[data-testid="timeline"] .tl-row') && ${text('The soil sensors reported low batteries tonight.')}`,
     final: `document.querySelectorAll('.tl-row').length >= 5`,

@@ -3,8 +3,8 @@
 // a link that opens that card's page; under it, why, when the one who did it said. A
 // status change is drawn stronger than a note or a field edit. Only the status changes are listed, and each
 // opens to the card's other lines since its last status change (one card's page lists every line).
-// The words are board-timeline.ts's. It is a bot's Board tab ("Timeline", `bot` given) and the Work
-// view on Activity (every bot on this computer). The feed is lib/bot/board-feed.ts.
+// The words are board-timeline.ts's. The list is shared by Board's Timeline and Activity's Tasks
+// view. The feed is lib/bot/board-feed.ts.
 
 import { useEffect, useId, useState } from 'react'
 import { api, type BoardFeedPage } from '../api.ts'
@@ -48,7 +48,7 @@ export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEve
       )}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-faint tabular-nums">
         <time className="whitespace-nowrap" dateTime={e.ts} title={stamp(e.ts)}>{clockOf(e.ts)}</time>
-        {showBot && <span className="tl-bot min-w-0 font-mono text-dim"><BotName bot={e.bot} picture /></span>}
+        {showBot && <span className="tl-bot min-w-0 max-w-full font-mono text-dim [&_.botname]:max-w-full"><BotName bot={e.bot} picture /></span>}
         {by && <Badge variant="outline" className="ml-auto text-dim" title={by.title}>{by.word}</Badge>}
       </div>
       <div className={cn('text-[13px] leading-snug text-dim [overflow-wrap:anywhere]', s.strong && 'text-[15px] font-semibold text-foreground', s.strong && s.tone === 'done' && 'text-ok')}>
@@ -97,7 +97,7 @@ export function Timeline({ events, now, showBot, statuses, cursor, onMore, busy 
   const shown = everyLine ? [...events] : statusEvents(events)
   const groups = groupByDay(shown, now)
   return (
-    <div className="tl min-[860px]:max-w-[760px]" data-testid="timeline">
+    <div className="tl min-w-0 desk:max-w-[760px]" data-testid="timeline">
       {events.length === 0 ? (
         <Empty><span data-testid="timeline-empty">{EMPTY_TEXT}</span></Empty>
       ) : groups.length === 0 ? (

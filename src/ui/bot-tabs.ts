@@ -43,6 +43,18 @@ export function botTabHref(bot: string, tab: BotTab, open = ''): string {
   return base
 }
 
+export type BoardViewId = 'board' | 'timeline'
+
+export function boardViewOf(address: string): BoardViewId {
+  const query = address.split('#')[0]?.split('?')[1]
+  return new URLSearchParams(query).get('view') === 'timeline' ? 'timeline' : 'board'
+}
+
+export function boardViewHref(bot: string, view: BoardViewId): string {
+  const base = botTabHref(bot, 'board')
+  return view === 'timeline' ? `${base}?view=timeline` : base
+}
+
 /** The task an old Board address names (`?task=`, decoded), or '' when it names none. */
 export function boardTaskOf(address: string): string {
   const q = address.split('?')[1] ?? ''

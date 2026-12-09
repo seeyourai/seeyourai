@@ -37,7 +37,7 @@ function OldBoardPage({ bot }: { bot: string }) {
     <SectionStack data-testid="boards-view">
       <BackToBoards />
       <div className="ph mb-0!"><h1>{bot}</h1></div>
-      <BoardTab bot={bot} />
+      <BoardTab bot={bot} viewHref={v => `/boards?bot=${encodeURIComponent(bot)}${v === 'timeline' ? '&view=timeline' : ''}`} />
     </SectionStack>
   )
 }

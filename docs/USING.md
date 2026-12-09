@@ -630,9 +630,10 @@ a card added, started, finished or moved, a note, a change of priority or place 
 accepted. Each line says in plain words what happened and has the card's title as a link to the
 card's page; under it is why, when whoever made the change said, and `agent` or `you` says who made it. It lists
 the status changes, the lines that tell where things stand; tap **Details** on one to see the other
-lines for that card since it last changed status and, on its newest status line, any since (notes, edits, the reasons). A card with no status change loaded has no line to open, so its notes and edits are on the card's own page. **Load older** goes further back. The same list for every agent on this computer is what
-**Activity** opens on (its **Work** view; **Messages & system** is next to it), and Home's
-**Working on now** has a **Timeline** link to it.
+lines for that card since it last changed status and, on its newest status line, any since (notes, edits, the reasons). A card with no status change loaded has no line to open, so its notes and edits are on the card's own page. **Load older** goes further back. **Activity** opens on **Tasks**. The computer's Activity shows every agent's changes and names
+the agent on each row. An agent's Activity shows its own changes. **Messages** opens the chat,
+mail, schedule runs and system events. The chat header's **⋯** menu has a **Timeline** shortcut
+to that agent's Board, and Home's **Working on now** links to the computer's timeline.
 
 **A card's page** (`/bot/<name>/task/<id>`) is read first: the title, then a block of properties
 (**Status**, **Priority**, **Assignee**, including **You** for "waiting on you", **Labels**, the dates),
@@ -781,7 +782,8 @@ no formatting, and characters that hide or reverse text show as ⍰.
 The terminal, Telegram and any other channel that relays prompts keep working; the first answer
 from any of them wins. An answer given elsewhere is not seen by the dashboard yet: the card stays until
 the agent restarts, and answering it then does nothing. A card left over when the agent restarts says
-"Agent restarted". The **Activity** tab of an agent's page has a **Permission log** with the last 20
+"Agent restarted". The **Activity** tab of an agent's page has a **Permission log** under **Messages** (Activity opens on
+**Tasks**) with the last 20
 prompts, what was answered, by which signed-in browser and when.
 
 Only a browser signed in with the PIN can see or answer prompts, so this needs

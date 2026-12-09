@@ -5,10 +5,10 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  CheckIcon, ClockIcon, EllipsisIcon, FolderIcon, HistoryIcon, ImagesIcon, InfoIcon, KanbanIcon,
+  CheckIcon, ClockIcon, EllipsisIcon, FolderIcon, HistoryIcon, ImagesIcon, InfoIcon, KanbanIcon, ListIcon,
   MessageSquareIcon, PanelRightIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon,
 } from 'lucide-react'
-import { BOT_TABS, botTabHref, remoteTabs, type BotTab } from '../bot-tabs.ts'
+import { BOT_TABS, boardViewHref, botTabHref, remoteTabs, type BotTab } from '../bot-tabs.ts'
 import { FILTERS, filterLabel, parseFilter } from '../chat-timeline.ts'
 import type { ChatChannels } from './ChatChannels.tsx'
 import type { BotChatSearch } from './ChatSearchBar.tsx'
@@ -194,6 +194,14 @@ export function BotPageMenu({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
+        )}
+        {tab === 'chat' && (
+          <DropdownMenuItem asChild className="min-h-10 gap-2.5 px-2.5 text-sm">
+            <Link to={boardViewHref(bot, 'timeline')}>
+              <ListIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+              <span>Timeline</span>
+            </Link>
+          </DropdownMenuItem>
         )}
         {navTabs.map(t => {
           const Icon = TAB_ICON[t.id]

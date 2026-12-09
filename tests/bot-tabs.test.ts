@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BOT_TABS, boardTaskOf, botTabHref, botTabOf, REMOTE_TABS, remoteParts, remoteReachNote, remoteTabNote, remoteTabs, taskHref, type BotTab } from '../src/ui/bot-tabs.ts'
+import { BOT_TABS, boardTaskOf, boardViewHref, boardViewOf, botTabHref, botTabOf, REMOTE_TABS, remoteParts, remoteReachNote, remoteTabNote, remoteTabs, taskHref, type BotTab } from '../src/ui/bot-tabs.ts'
 import { calendarFor } from '../src/ui/bot-calendar.ts'
 
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
@@ -95,6 +95,15 @@ describe('the agent menu and sub-view bar', () => {
     expect(html).not.toContain('role="tablist"')
     expect(html).not.toContain('bot-tabs')
     expect(renderToStaticMarkup(createElement(BotPageMenu, { bot: 'helperbot', tab: 'chat', disabled: true }))).toBe('')
+  })
+  test('the Timeline shortcut deep-links into the same agent’s Board', () => {
+    for (const bot of ['helperbot', 'helperbot@demo-mac']) {
+      const href = boardViewHref(bot, 'timeline')
+      expect(href).toBe(`/bot/${encodeURIComponent(bot)}/board?view=timeline`)
+      expect(parseRoute(href)).toMatchObject({ kind: 'bot', bot, botTab: 'board' })
+      expect(boardViewOf(href)).toBe('timeline')
+      expect(boardViewOf(boardViewHref(bot, 'board'))).toBe('board')
+    }
   })
   test('sub-views (Board, Activity, Schedules, etc.) have a clear Back to chat link', () => {
     const html = renderToStaticMarkup(createElement(BotBackToChat, { bot: 'helperbot', tab: 'board' }))

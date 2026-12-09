@@ -206,9 +206,10 @@ export const scenes: Scene[] = [
     ...still, path: '/bot/homebot', clock: 'paused', maxChanged: COMPOSER_NOISE,
     ready: `${onTab('Chat')} && !!document.querySelector('[data-testid="bot-help"] button')`,
   }),
-  ...pair('bot-tabs-activity', "A bot's Activity tab, its Telegram and mail folded in", 'bots', {
-    ...still, path: '/bot/helperbot/activity',
-    ready: `${onTab('Activity')} && !!document.querySelector('.act-row[data-kind="telegram"]') && !!document.querySelector('.act-row[data-kind="mail"]')`,
+  ...pair('bot-tabs-activity', "An agent's Activity on Messages, with Telegram and mail", 'bots', {
+    ...still, path: '/bot/helperbot/activity?view=messages',
+    ready: `${drawn} && !!document.querySelector('[data-testid="bot-subview-bar"]') && !!document.querySelector('.act-row[data-kind="telegram"]') && !!document.querySelector('.act-row[data-kind="mail"]')`,
+    final: `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent === 'Messages'`,
   }),
   ...pair('bot-tabs-schedules', "A bot's Schedules tab", 'bots', {
     ...still, path: '/bot/helperbot/schedules',

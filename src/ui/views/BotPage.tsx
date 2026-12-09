@@ -27,7 +27,8 @@ import { useBots } from '../useBotList.ts'
 import { statusOfState } from '../bot-status.ts'
 import { useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../bot-tabs.ts'
-import { BotActivityTab, BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
+import { ActivityView } from './ActivityView.tsx'
+import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
 import { BotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
 import { BotRuns } from '../components/BotRuns.tsx'
@@ -100,7 +101,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
             )}
             {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}
             {tab === 'board' && <BoardTab bot={bot} />}
-            {tab === 'activity' && <BotActivityTab bot={bot} />}
+            {tab === 'activity' && <ActivityView bot={bot} />}
             {tab === 'schedules' && <AgendaView bot={bot} />}
             {tab === 'memory' && (
               <>
