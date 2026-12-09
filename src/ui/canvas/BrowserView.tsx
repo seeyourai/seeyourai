@@ -9,6 +9,7 @@ import { cn } from 'cn'
 import { browserSocketUrl } from '../api.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { containRect, createSizeReporter, requestedSize } from './browser-size.ts'
 
 interface BrowserStateMsg {
   t: 'state'
@@ -68,12 +69,14 @@ export function BrowserBody({ bot }: { bot: string }) {
     const img = imgRef.current
     if (!img) return null
     const rect = img.getBoundingClientRect()
-    if (rect.width <= 0 || rect.height <= 0) return null
+    // The picture fills the pane and letterboxes inside it, so map against where it is really drawn.
+    const drawn = containRect({ width: rect.width, height: rect.height }, { width: img.naturalWidth, height: img.naturalHeight })
+    if (!drawn) return null
     return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      displayWidth: rect.width,
-      displayHeight: rect.height,
+      x: e.clientX - rect.left - drawn.x,
+      y: e.clientY - rect.top - drawn.y,
+      displayWidth: drawn.width,
+      displayHeight: drawn.height,
     }
   }
 
@@ -81,6 +84,20 @@ export function BrowserBody({ bot }: { bot: string }) {
     let gone = false
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
     let openedOnce = false
+
+    // The pane's size in device pixels. The first goes out on connect, later ones once resizing settles.
+    const reporter = createSizeReporter({
+      send: size => send({ t: 'size', ...size }),
+      schedule: (fn, ms) => setTimeout(fn, ms),
+      cancel: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+      debounceMs: 200,
+    })
+    const measure = () => {
+      const el = stageRef.current
+      if (!el) return
+      const size = requestedSize(el.clientWidth, el.clientHeight, window.devicePixelRatio)
+      if (size) reporter.report(size)
+    }
 
     const connect = () => {
       if (gone) return
@@ -93,19 +110,11 @@ export function BrowserBody({ bot }: { bot: string }) {
       ws.binaryType = 'blob'
       wsRef.current = ws
 
-      const sendSize = () => {
-        const el = stageRef.current
-        if (!el || ws.readyState !== WebSocket.OPEN) return
-        const rect = el.getBoundingClientRect()
-        if (rect.width > 0 && rect.height > 0) {
-          ws.send(JSON.stringify({ t: 'size', width: Math.round(rect.width), height: Math.round(rect.height) }))
-        }
-      }
-
       ws.addEventListener('open', () => {
         openedOnce = true
         setDenied(null)
-        sendSize()
+        reporter.reset()
+        measure()
       })
 
       ws.addEventListener('message', ev => {
@@ -175,12 +184,9 @@ export function BrowserBody({ bot }: { bot: string }) {
 
     const ro = typeof ResizeObserver !== 'undefined' && stageRef.current
       ? new ResizeObserver(entries => {
-          const ws = wsRef.current
-          if (!ws || ws.readyState !== WebSocket.OPEN) return
           const r = entries[0]?.contentRect
-          if (r && r.width > 0 && r.height > 0) {
-            ws.send(JSON.stringify({ t: 'size', width: Math.round(r.width), height: Math.round(r.height) }))
-          }
+          const size = r ? requestedSize(r.width, r.height, window.devicePixelRatio) : null
+          if (size) reporter.report(size)
         })
       : null
     if (ro && stageRef.current) ro.observe(stageRef.current)
@@ -190,7 +196,8 @@ export function BrowserBody({ bot }: { bot: string }) {
       if (!controllingRef.current) return
       e.preventDefault()
       const point = imagePoint(e)
-      if (!point) return
+      // A wheel over the letterbox (outside the drawn picture) does nothing, like a click there.
+      if (!point || point.x < 0 || point.y < 0 || point.x > point.displayWidth || point.y > point.displayHeight) return
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? stage?.clientHeight || 600 : 1
       send({ t: 'wheel', ...point, deltaX: e.deltaX * unit, deltaY: e.deltaY * unit })
     }
@@ -200,6 +207,7 @@ export function BrowserBody({ bot }: { bot: string }) {
       gone = true
       if (reconnectTimer) clearTimeout(reconnectTimer)
       ro?.disconnect()
+      reporter.dispose()
       stage?.removeEventListener('wheel', onWheel)
       wsRef.current?.close()
       wsRef.current = null
@@ -348,7 +356,7 @@ export function BrowserBody({ bot }: { bot: string }) {
         {notice && <p className="px-1 text-xs text-destructive" role="status">{notice}</p>}
       </div>
 
-      <div ref={stageRef} className="relative flex min-h-60 flex-1 items-center justify-center overflow-hidden bg-muted/30 p-2">
+      <div ref={stageRef} className="relative flex min-h-60 flex-1 items-center justify-center overflow-hidden bg-muted/30">
         {denied ? (
           <p className="px-4 text-center text-sm text-muted-foreground" role="status">{denied}</p>
         ) : !running ? (
@@ -364,7 +372,7 @@ export function BrowserBody({ bot }: { bot: string }) {
               src={frameSrc}
               alt={title || url || `${bot} browser`}
               draggable={false}
-              className="pointer-events-none max-h-full max-w-full rounded-sm border border-border object-contain shadow-xs"
+              className="pointer-events-none size-full object-contain"
             />
             {canDrive && (
               <input

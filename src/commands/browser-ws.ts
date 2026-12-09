@@ -73,6 +73,8 @@ interface BotRelay {
   meta: ScreencastMeta
   lastFrame: Uint8Array | null
   frame: ViewportFrame | null
+  /** The newest size a viewer reported (device pixels). Used to start the screencast and kept for restarts. */
+  size: { width: number; height: number; scale: number } | null
 }
 
 interface ControlHold {
@@ -116,7 +118,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
   const getRelay = (bot: string): BotRelay => {
     let r = relays.get(bot)
     if (!r) {
-      r = { session: null, starting: false, meta: { url: '', title: '' }, lastFrame: null, frame: null }
+      r = { session: null, starting: false, meta: { url: '', title: '' }, lastFrame: null, frame: null, size: null }
       relays.set(bot, r)
     }
     return r
@@ -220,6 +222,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     r.starting = false
     r.lastFrame = null
     r.frame = null
+    r.size = null
     r.meta = { url: '', title: '' }
     if (s) s.close()
   }
@@ -234,6 +237,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     try {
       const session = await startCast({
         wsEndpoint,
+        ...(r.size ? { viewer: r.size } : {}),
         ...(opts.connectCdp ? { connect: opts.connectCdp } : {}),
         now,
         schedule,
@@ -269,6 +273,8 @@ export function createBrowserHub(opts: BrowserHubOpts) {
         return
       }
       r.session = session
+      // A viewer may have reported its size while CDP was connecting.
+      if (r.size) await session.resize(r.size.width, r.size.height, r.size.scale)
       r.meta = session.meta()
       broadcastState(bot, true, r.meta)
     } catch (err) {
@@ -327,8 +333,11 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     if (m.t === 'size') {
       const width = finite(m.width)
       const height = finite(m.height)
-      const s = relays.get(bot)?.session
-      if (s && width !== null && height !== null) await s.resize(width, height)
+      if (width === null || height === null || width <= 0 || height <= 0) return
+      const r = getRelay(bot)
+      const scale = finite(m.scale)
+      r.size = { width: Math.round(width), height: Math.round(height), scale: scale !== null && scale >= 1 ? Math.min(scale, 3) : 1 }
+      if (r.session) await r.session.resize(r.size.width, r.size.height, r.size.scale)
       return
     }
 

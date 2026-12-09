@@ -374,3 +374,74 @@ describe('daemon /ws/browser/<bot> live view', () => {
     }
   })
 })
+
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+
+describe('viewer-sized page', () => {
+  const open = async (viewer?: { width: number; height: number; scale?: number }) => {
+    const cdp = createFakeCdp()
+    const session = await startScreencastSession({
+      wsEndpoint: 'ws://127.0.0.1:1234/devtools/browser/test',
+      connect: async () => cdp.transport,
+      minFrameIntervalMs: 0,
+      ...(viewer ? { viewer } : {}),
+      onFrame: () => {},
+      onMeta: () => {},
+      log: () => {},
+    })
+    return { cdp, session }
+  }
+  const methods = (cdp: ReturnType<typeof createFakeCdp>) => cdp.sent.map(m => m.method)
+
+  test('the page viewport takes the pane size, so the picture has the pane\'s shape', async () => {
+    const { cdp, session } = await open({ width: 780, height: 1000, scale: 2 })
+    const set = cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!
+    expect(set.params).toEqual({ width: 390, height: 500, deviceScaleFactor: 2, mobile: false })
+    expect(set.sessionId).toBe('sess-page-1')
+    const cast = cdp.sent.find(m => m.method === 'Page.startScreencast')!
+    expect(cast.params?.maxWidth).toBe(780)
+    expect(cast.params?.maxHeight).toBe(1000)
+    expect(methods(cdp).indexOf('Emulation.setDeviceMetricsOverride')).toBeLessThan(methods(cdp).indexOf('Page.startScreencast'))
+    session.close()
+  })
+
+  test('a huge pane is shrunk as a whole, keeping its shape, and a tiny one is raised to a minimum', async () => {
+    const big = await open({ width: 4000, height: 2000, scale: 1 })
+    const set = big.cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!
+    expect(set.params).toMatchObject({ width: 1440, height: 720 })
+    big.session.close()
+    const tiny = await open({ width: 10, height: 10 })
+    expect(tiny.cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!.params).toMatchObject({ width: 200, height: 150 })
+    tiny.session.close()
+  })
+
+  test('a later resize moves the viewport and restarts the screencast; the same size does nothing', async () => {
+    const { cdp, session } = await open({ width: 800, height: 600 })
+    const count = () => cdp.sent.filter(m => m.method === 'Emulation.setDeviceMetricsOverride').length
+    expect(count()).toBe(1)
+    await session.resize(800, 600, 1)
+    expect(count()).toBe(1)
+    await session.resize(1000, 500, 1)
+    expect(count()).toBe(2)
+    expect(cdp.sent.filter(m => m.method === 'Emulation.setDeviceMetricsOverride').at(-1)!.params).toMatchObject({ width: 1000, height: 500 })
+    expect(cdp.sent.filter(m => m.method === 'Page.startScreencast').at(-1)!.params?.maxWidth).toBe(1000)
+    session.close()
+  })
+
+  test('closing gives the page its own size back before detaching', async () => {
+    const { cdp, session } = await open({ width: 800, height: 600 })
+    session.close()
+    await flush()
+    const m = methods(cdp)
+    expect(m).toContain('Emulation.clearDeviceMetricsOverride')
+    expect(m.indexOf('Emulation.clearDeviceMetricsOverride')).toBeLessThan(m.indexOf('Target.detachFromTarget'))
+    expect(cdp.sent.find(x => x.method === 'Emulation.clearDeviceMetricsOverride')!.sessionId).toBe('sess-page-1')
+  })
+
+  test('without a viewer size the page is never resized', async () => {
+    const { cdp, session } = await open()
+    session.close()
+    await flush()
+    expect(methods(cdp).some(m => m.startsWith('Emulation.'))).toBe(false)
+  })
+})

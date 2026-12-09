@@ -7,6 +7,20 @@
 // stages may share a port. The port is fixed because some pages show it, and it is never a
 // real dashboard's (4300-4302) nor the demo kit's (4390).
 
+import { findHeadlessShell } from '../../src/lib/browser/agent-browser.ts'
+
+/**
+ * The agent browser's chrome-headless-shell, found with the real home: the stage's own HOME is a
+ * throwaway folder, so it could not look there. SEEYOURAI_BROWSER_BIN wins when set.
+ */
+function headlessShell(): string {
+  try {
+    return findHeadlessShell()
+  } catch {
+    return ''
+  }
+}
+
 export interface StageDef {
   /** stages/<module>.ts; the stage's own name when absent. */
   module?: string
@@ -91,7 +105,7 @@ export const STAGES = {
   'lead-bot': { host: 'demo-host', port: 4389, about: 'gardenbot is the lead bot, helperbot is shown as "Garden helper" (letters GH), tripbot is plain' },
   'terminal-attach': { host: 'demo-host', port: 4389, about: 'helperbot running with a short pane, and the command to open its tmux session on this computer' },
   'terminal-full': { host: 'demo-host', port: 4389, about: 'helperbot stopped at a question with a picker, for the full terminal; sign-in off, so every device has it' },
-  'browser-view': { host: 'demo-host', port: 4391, env: () => ({ SEEYOURAI_BROWSER_BIN: process.env.SEEYOURAI_MEDIA_CHROME ?? '' }), about: 'helperbot with a live headless browser viewing an example order page, owner session signed in' },
+  'browser-view': { host: 'demo-host', port: 4391, env: () => ({ SEEYOURAI_BROWSER_BIN: headlessShell() }), about: 'helperbot with a live headless browser viewing an example order page, owner session signed in' },
   'lead-bot-scope': { module: 'lead-bot', arg: 'scope', host: 'demo-host', port: 4390, about: 'gardenbot is the lead bot with full scope, and has asked to change the model of Garden helper and tripbot to sonnet' },
   settings: { host: 'demo-host', port: 4389, about: 'bots in their own colours, and Telegram set up on one, off on another' },
   'picture-image': { module: 'settings', arg: 'picture-image', host: 'demo-host', port: 4387, about: "alphabot's picture is an uploaded image, and a short chat shows it in the sidebar, the Talk header and the thread" },
