@@ -1,9 +1,12 @@
-// CDP Page.startScreencast relay for an agent's headless browser.
+// CDP session for an agent's headless browser.
 //
 // Connects to the browser's DevTools WebSocket (127.0.0.1), discovers the active page target,
 // attaches with flattened sessions, and relays JPEG screencast frames (~2-5 fps, scaled to
-// the panel) plus current URL/title metadata. Uses an injectable CDP transport and clock so
+// the panel) plus current URL/title metadata. The same session navigates, goes back and
+// forward, reloads, and dispatches input. Uses an injectable CDP transport and clock so
 // tests can drive it with a fake CDP without sockets or sleeps.
+
+import { checkNavigateUrl, jpegSize, viewportFromScreencast, type ControlResult, type ViewportFrame } from './controls.ts'
 
 export interface CdpTransport {
   send: (data: string) => void
@@ -69,13 +72,41 @@ export interface ScreencastOpts {
   cancelSchedule?: (t: unknown) => void
   onFrame: (jpeg: Uint8Array) => void
   onMeta: (meta: ScreencastMeta) => void
+  /** Latest viewport for mapping a point on the picture onto the page. */
+  onFrameInfo?: (info: ViewportFrame) => void
+  /** A page dialog was shown to the owner and dismissed so input is not stuck behind it. */
+  onDialog?: (message: string) => void
   onClose?: () => void
   log?: (line: string) => void
+}
+
+export interface MouseInput {
+  type: 'mousePressed' | 'mouseReleased' | 'mouseMoved' | 'mouseWheel'
+  x: number
+  y: number
+  deltaX?: number
+  deltaY?: number
+}
+
+export interface KeyInput {
+  type: 'keyDown' | 'keyUp'
+  key: string
+  code: string
+  keyCode?: number
+  modifiers?: number
+  text?: string
 }
 
 export interface ScreencastSession {
   meta: () => ScreencastMeta
   resize: (width: number, height: number) => Promise<void>
+  navigate: (url: string) => Promise<ControlResult & { url?: string }>
+  back: () => Promise<ControlResult>
+  forward: () => Promise<ControlResult>
+  reload: () => Promise<ControlResult>
+  mouse: (ev: MouseInput) => Promise<ControlResult>
+  key: (ev: KeyInput) => Promise<ControlResult>
+  insertText: (text: string) => Promise<ControlResult>
   close: () => void
 }
 
@@ -85,6 +116,33 @@ const clampDim = (n: number, lo: number, hi: number, dflt: number) => {
 }
 
 export const DEFAULT_MIN_FRAME_INTERVAL_MS = 200
+
+/** How long one CDP command may sit unanswered before that call is given up. */
+export const CDP_CALL_TIMEOUT_MS = 10_000
+
+/** How long close() waits for Chrome to answer the detach before it closes the socket anyway. */
+export const DETACH_WAIT_MS = 1_000
+
+const PAGE_DID_NOT_ANSWER = 'The page did not answer in time.'
+
+/** Shown in place of a file:, blob:, chrome:, or other non-http address. The raw address is not kept. */
+export const NOT_A_WEB_PAGE = 'Not a web page'
+
+/** http(s) only. Anything else must not stay in the address bar, and must not be shown raw. */
+function isHttpUrl(url: string): boolean {
+  try {
+    const protocol = new URL(url).protocol
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function presentMeta(url: string, title: string): ScreencastMeta {
+  if (!url || url === 'about:blank') return { url: '', title: '' }
+  if (!isHttpUrl(url)) return { url: '', title: NOT_A_WEB_PAGE }
+  return { url, title }
+}
 
 export async function startScreencastSession(opts: ScreencastOpts): Promise<ScreencastSession> {
   const connect = opts.connect ?? defaultCdpConnector
@@ -98,6 +156,8 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
 
   const transport = await connect(opts.wsEndpoint)
   let closed = false
+  /** close() has sent its detach and is waiting for Chrome's answer before the socket goes. */
+  let closing = false
   let nextId = 1
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   let ackTimer: unknown = null
@@ -106,20 +166,56 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   let activeTargetId: string | null = null
   let activeSessionId: string | null = null
   let currentMeta: ScreencastMeta = { url: '', title: '' }
+  let deviceScaleFactor = 1
+  /** Left button bit. A move during a drag has to say the button is still down. */
+  let buttonsDown = 0
   const targets = new Map<string, TargetInfo>()
+
+  const noPage = (): ControlResult => ({ ok: false, error: 'The browser is not showing a page.' })
+
+  const withSession = async (fn: (sid: string) => Promise<ControlResult>): Promise<ControlResult> => {
+    const sid = activeSessionId
+    if (closed || !sid) return noPage()
+    try {
+      return await fn(sid)
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
 
   const call = <T = unknown>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> => {
     if (closed) return Promise.reject(new Error('CDP session closed'))
     const id = nextId++
+    let timer: unknown = null
+    let settled = false
     return new Promise<T>((resolve, reject) => {
-      pending.set(id, { resolve: resolve as (v: unknown) => void, reject })
+      const cancel = () => {
+        if (timer === null) return
+        cancelSchedule(timer)
+        timer = null
+      }
+      const settle = (fn: () => void) => {
+        if (settled) return
+        settled = true
+        cancel()
+        pending.delete(id)
+        fn()
+      }
+      pending.set(id, {
+        resolve: v => settle(() => resolve(v as T)),
+        reject: e => settle(() => reject(e)),
+      })
+      // A dialog (alert) makes Input.dispatchMouseEvent sit forever. Give the call up
+      // so one stuck input cannot hold the next one.
+      timer = schedule(() => {
+        settle(() => reject(new Error(PAGE_DID_NOT_ANSWER)))
+      }, CDP_CALL_TIMEOUT_MS)
       const msg: Record<string, unknown> = { id, method, params }
       if (sessionId) msg.sessionId = sessionId
       try {
         transport.send(JSON.stringify(msg))
       } catch (err) {
-        pending.delete(id)
-        reject(err instanceof Error ? err : new Error(String(err)))
+        settle(() => reject(err instanceof Error ? err : new Error(String(err))))
       }
     })
   }
@@ -133,8 +229,10 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   }
 
   const emitMeta = (url: string, title: string) => {
-    if (currentMeta.url === url && currentMeta.title === title) return
-    currentMeta = { url, title }
+    const safeTitle = title === NOT_A_WEB_PAGE ? '' : title
+    const next = presentMeta(url, safeTitle)
+    if (currentMeta.url === next.url && currentMeta.title === next.title) return
+    currentMeta = next
     opts.onMeta(currentMeta)
   }
 
@@ -153,6 +251,13 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
     activeSessionId = res.sessionId
     emitMeta(target.url ?? '', target.title ?? '')
     await call('Page.enable', {}, activeSessionId).catch(() => {})
+    const evaluated = await call<{ result?: { value?: unknown } }>(
+      'Runtime.evaluate',
+      { expression: 'window.devicePixelRatio', returnByValue: true },
+      activeSessionId,
+    ).catch(() => null)
+    const dpr = Number(evaluated?.result?.value)
+    if (Number.isFinite(dpr) && dpr > 0) deviceScaleFactor = dpr
     await call(
       'Page.startScreencast',
       { format: 'jpeg', quality, maxWidth, maxHeight, everyNthFrame: 1 },
@@ -167,7 +272,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
       cancelSchedule(ackTimer)
       ackTimer = null
     }
-    for (const p of pending.values()) p.reject(new Error('CDP transport closed'))
+    for (const p of [...pending.values()]) p.reject(new Error('CDP transport closed'))
     pending.clear()
     opts.onClose?.()
   }
@@ -218,12 +323,33 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
           else emitMeta('', '')
         }
       }
+    } else if (msg.method === 'Page.frameNavigated' && msg.sessionId === activeSessionId) {
+      const frame = params.frame as { url?: string; parentId?: string } | undefined
+      if (frame && !frame.parentId && typeof frame.url === 'string') emitMeta(frame.url, currentMeta.title)
+    } else if (msg.method === 'Page.navigatedWithinDocument' && msg.sessionId === activeSessionId) {
+      if (typeof params.url === 'string') emitMeta(params.url, currentMeta.title)
+    } else if (msg.method === 'Page.javascriptDialogOpening' && msg.sessionId === activeSessionId) {
+      const message = typeof params.message === 'string' ? params.message : ''
+      // Accept an alert (its only button). Dismiss confirm, prompt, and beforeunload.
+      const accept = params.type === 'alert'
+      opts.onDialog?.(message)
+      void call('Page.handleJavaScriptDialog', { accept }, activeSessionId).catch(() => {})
     } else if (msg.method === 'Page.screencastFrame' && msg.sessionId === activeSessionId) {
       const data = params.data as string | undefined
       const frameSessionId = params.sessionId as number | undefined
       if (typeof data === 'string') {
         const bytes = Uint8Array.from(Buffer.from(data, 'base64'))
         opts.onFrame(bytes)
+        const size = jpegSize(bytes)
+        if (size) {
+          const info = viewportFromScreencast({
+            metadata: params.metadata,
+            frameWidth: size.width,
+            frameHeight: size.height,
+            deviceScaleFactor,
+          })
+          if (info) opts.onFrameInfo?.(info)
+        }
       }
       if (typeof frameSessionId === 'number' && activeSessionId) {
         const sid = activeSessionId
@@ -251,8 +377,76 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   const initial = pickBestPage()
   if (initial) await attachToPage(initial)
 
+  const historyStep = (direction: -1 | 1): Promise<ControlResult> => withSession(async sid => {
+    const hist = await call<{ currentIndex?: number; entries?: { id?: number }[] }>('Page.getNavigationHistory', {}, sid)
+    const entries = hist?.entries ?? []
+    const next = (hist?.currentIndex ?? 0) + direction
+    const entry = next >= 0 ? entries[next] : undefined
+    if (!entry || typeof entry.id !== 'number') {
+      return { ok: false, error: direction < 0 ? 'No page to go back to.' : 'No page to go forward to.' }
+    }
+    await call('Page.navigateToHistoryEntry', { entryId: entry.id }, sid)
+    return { ok: true }
+  })
+
   return {
     meta: () => currentMeta,
+    async navigate(url: string) {
+      const checked = checkNavigateUrl(url)
+      if (!checked.ok) return checked
+      return withSession(async sid => {
+        const res = await call<{ errorText?: string }>('Page.navigate', { url: checked.url }, sid)
+        if (res?.errorText) return { ok: false, error: res.errorText }
+        return { ok: true, url: checked.url }
+      })
+    },
+    back: () => historyStep(-1),
+    forward: () => historyStep(1),
+    reload: () => withSession(async sid => {
+      await call('Page.reload', {}, sid)
+      return { ok: true }
+    }),
+    mouse: ev => withSession(async sid => {
+      const params: Record<string, unknown> = { type: ev.type, x: ev.x, y: ev.y }
+      if (ev.type === 'mouseWheel') {
+        params.deltaX = ev.deltaX ?? 0
+        params.deltaY = ev.deltaY ?? 0
+      } else if (ev.type === 'mousePressed') {
+        buttonsDown = 1
+        params.button = 'left'
+        params.buttons = buttonsDown
+        params.clickCount = 1
+      } else if (ev.type === 'mouseReleased') {
+        buttonsDown = 0
+        params.button = 'left'
+        params.buttons = 0
+        params.clickCount = 1
+      } else {
+        params.button = 'none'
+        params.buttons = buttonsDown
+      }
+      await call('Input.dispatchMouseEvent', params, sid)
+      return { ok: true }
+    }),
+    key: ev => withSession(async sid => {
+      const params: Record<string, unknown> = {
+        type: ev.type,
+        key: ev.key,
+        code: ev.code,
+        modifiers: ev.modifiers ?? 0,
+      }
+      if (typeof ev.keyCode === 'number') {
+        params.windowsVirtualKeyCode = ev.keyCode
+        params.nativeVirtualKeyCode = ev.keyCode
+      }
+      if (ev.text) params.text = ev.text
+      await call('Input.dispatchKeyEvent', params, sid)
+      return { ok: true }
+    }),
+    insertText: text => withSession(async sid => {
+      await call('Input.insertText', { text }, sid)
+      return { ok: true }
+    }),
     async resize(width: number, height: number) {
       const nextW = clampDim(width, 240, 1440, maxWidth)
       const nextH = clampDim(height, 180, 1080, maxHeight)
@@ -268,12 +462,32 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
       }
     },
     close() {
-      if (closed) return
-      if (activeSessionId) {
-        void call('Page.stopScreencast', {}, activeSessionId).catch(() => {})
+      if (closed || closing) return
+      const sid = activeSessionId
+      const finish = () => {
+        cleanup()
+        transport.close()
       }
-      cleanup()
-      transport.close()
+      if (!sid) {
+        finish()
+        return
+      }
+      // Detach first. Chrome treats every pipe client as one connection, so closing the
+      // socket alone leaves the target attached. Keep the socket open until Chrome has
+      // answered (or a short time has passed), so the detach is not cut off by the close.
+      closing = true
+      let done = false
+      const once = () => {
+        if (done) return
+        done = true
+        if (timer !== null) cancelSchedule(timer)
+        finish()
+      }
+      let timer: unknown = schedule(once, DETACH_WAIT_MS)
+      void Promise.allSettled([
+        call('Page.stopScreencast', {}, sid),
+        call('Target.detachFromTarget', { sessionId: sid }),
+      ]).then(once)
     },
   }
 }

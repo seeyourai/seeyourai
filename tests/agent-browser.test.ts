@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   browserProfileDir,
   createAgentBrowserManager,
   findHeadlessShell,
+  launchHeadlessShell,
   type SpawnedBrowser,
 } from '../src/lib/browser/agent-browser.ts'
 import type { CdpTransport } from '../src/lib/browser/cdp-screencast.ts'
+import { OWNER_USING_BROWSER } from '../src/lib/browser/controls.ts'
 
 const temps: string[] = []
 const makeTemp = () => {
@@ -40,6 +42,68 @@ describe('findHeadlessShell', () => {
     writeFileSync(newBin, '')
 
     expect(findHeadlessShell({ PLAYWRIGHT_BROWSERS_PATH: cache, PATH: '' })).toBe(newBin)
+  })
+})
+
+describe('launchHeadlessShell', () => {
+  test('passes --mute-audio and serves CDP on the pipe, with no debugging port', async () => {
+    const dir = makeTemp()
+    const argsFile = join(dir, 'args')
+    const bin = join(dir, 'chrome-headless-shell')
+    // A stand-in for chrome-headless-shell: record argv, answer CDP on fds 3 and 4.
+    writeFileSync(bin, `#!/usr/bin/env bun
+import { readSync, writeFileSync, writeSync } from 'node:fs'
+writeFileSync(${JSON.stringify(argsFile)}, process.argv.slice(2).join('\\n'))
+const scratch = Buffer.alloc(65536)
+let got = Buffer.alloc(0)
+while (true) {
+  const n = readSync(3, scratch, 0, scratch.length, null)
+  if (n <= 0) break
+  got = Buffer.concat([got, scratch.subarray(0, n)])
+  let cut = got.indexOf(0)
+  while (cut >= 0) {
+    const msg = JSON.parse(got.subarray(0, cut).toString())
+    got = got.subarray(cut + 1)
+    writeSync(4, Buffer.from(JSON.stringify({ id: msg.id, result: { ok: true } }) + '\\0'))
+    cut = got.indexOf(0)
+  }
+}
+`)
+    chmodSync(bin, 0o755)
+    const browser = await launchHeadlessShell({ binary: bin, profileDir: join(dir, 'profile'), timeoutMs: 3_000 })
+    let agent: WebSocket | undefined
+    try {
+      const args = readFileSync(argsFile, 'utf8').split('\n').filter(Boolean)
+      expect(args).toContain('--mute-audio')
+      expect(args).toContain('--headless')
+      expect(args).toContain('--remote-debugging-pipe')
+      expect(args.some(a => a.startsWith('--remote-debugging-port'))).toBe(false)
+      expect(browser.wsEndpoint).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-f-]{36}$/)
+
+      const bare = browser.wsEndpoint.replace(/\/devtools\/browser\/[^/]+$/, '/devtools/browser')
+      const refused = new WebSocket(bare)
+      const refusal = await new Promise<'open' | 'fail'>(resolve => {
+        refused.addEventListener('open', () => resolve('open'), { once: true })
+        refused.addEventListener('error', () => resolve('fail'), { once: true })
+      })
+      refused.close()
+      expect(refusal).toBe('fail')
+
+      agent = new WebSocket(browser.wsEndpoint)
+      await new Promise<void>((resolve, reject) => {
+        agent!.addEventListener('open', () => resolve(), { once: true })
+        agent!.addEventListener('error', () => reject(new Error('pipe socket failed')), { once: true })
+      })
+      const reply = new Promise<unknown>(resolve => {
+        agent!.addEventListener('message', ev => resolve(JSON.parse(String(ev.data))), { once: true })
+      })
+      agent.send(JSON.stringify({ id: 7, method: 'Runtime.evaluate', params: { expression: '1' } }))
+      expect(await reply).toEqual({ id: 7, result: { ok: true } })
+    } finally {
+      agent?.close()
+      browser.kill()
+      await browser.exited
+    }
   })
 })
 
@@ -235,5 +299,78 @@ describe('createAgentBrowserManager', () => {
     expect(existsSync(replacement!.profileDir)).toBe(false)
     expect(existsSync(join(browserProfileDir(home, 'helperbot'), 'active'))).toBe(true)
     await beforeCrash.stopAll()
+  })
+
+  test('a takeover closes the open agent connection, and a new one is refused until hand back', async () => {
+    const seen: string[] = []
+    const chrome = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      idleTimeout: 0,
+      fetch(req, server) {
+        if (server.upgrade(req)) return
+        return new Response('', { status: 426 })
+      },
+      websocket: {
+        message(ws, msg) {
+          const text = typeof msg === 'string' ? msg : Buffer.from(msg).toString('utf8')
+          seen.push(text)
+          const id = (JSON.parse(text) as { id: number }).id
+          ws.send(JSON.stringify({ id, result: { forwarded: true } }))
+        },
+      },
+    })
+    chrome.unref?.()
+    let resolveExit!: (code: number) => void
+    const mgr = createAgentBrowserManager({
+      seeyouraiHome: makeTemp(),
+      spawn: async () => ({
+        wsEndpoint: `ws://127.0.0.1:${chrome.port}/devtools/browser/helperbot`,
+        exited: new Promise<number>(r => { resolveExit = r }),
+        kill: () => resolveExit(0),
+      }),
+      log: () => {},
+    })
+    let agent: WebSocket | undefined
+    try {
+      const started = await mgr.ensure('helperbot')
+      expect(started.wsEndpoint).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-f-]{36}$/)
+      expect(started.wsEndpoint).not.toContain(String(chrome.port))
+
+      agent = new WebSocket(started.wsEndpoint)
+      await new Promise<void>((resolve, reject) => {
+        agent!.addEventListener('open', () => resolve(), { once: true })
+        agent!.addEventListener('error', () => reject(new Error('agent socket failed')), { once: true })
+      })
+      const next = () => new Promise<unknown>(resolve => {
+        agent!.addEventListener('message', ev => resolve(JSON.parse(String(ev.data))), { once: true })
+      })
+
+      agent.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: '1' } }))
+      expect(await next()).toEqual({ id: 1, result: { forwarded: true } })
+      expect(seen).toHaveLength(1)
+
+      const closed = new Promise<void>(resolve => agent!.addEventListener('close', () => resolve(), { once: true }))
+      mgr.setOwnerControlled('helperbot', true)
+      await closed
+
+      agent = new WebSocket(started.wsEndpoint)
+      await new Promise<void>((resolve, reject) => {
+        agent!.addEventListener('open', () => resolve(), { once: true })
+        agent!.addEventListener('error', () => reject(new Error('agent socket failed')), { once: true })
+      })
+      agent.send(JSON.stringify({ id: 2, method: 'Input.dispatchMouseEvent', params: { type: 'mousePressed', x: 1, y: 1 } }))
+      expect(await next()).toEqual({ id: 2, error: { code: -32000, message: OWNER_USING_BROWSER } })
+      expect(seen).toHaveLength(1)
+
+      mgr.setOwnerControlled('helperbot', false)
+      agent.send(JSON.stringify({ id: 3, method: 'Runtime.evaluate', params: { expression: '2' } }))
+      expect(await next()).toEqual({ id: 3, result: { forwarded: true } })
+      expect(seen).toHaveLength(2)
+    } finally {
+      agent?.close()
+      await mgr.stopAll()
+      chrome.stop(true)
+    }
   })
 })

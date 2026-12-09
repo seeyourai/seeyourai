@@ -156,7 +156,7 @@ describe('browserRoutes access control', () => {
       o,
     )
     expect(statusOwner?.status).toBe(200)
-    expect(await statusOwner?.json()).toEqual({ bot: 'helperbot', running: false, url: '', title: '' })
+    expect(await statusOwner?.json()).toEqual({ bot: 'helperbot', running: false, url: '', title: '', ownerControlled: false })
 
     // Remote caller cannot fetch CDP endpoint
     const epRemote = await browserRoutes(
@@ -175,11 +175,11 @@ describe('browserRoutes access control', () => {
       o,
     )
     expect(epLocal?.status).toBe(200)
-    expect(await epLocal?.json()).toEqual({
-      bot: 'helperbot',
-      wsEndpoint: 'ws://127.0.0.1:45678/devtools/browser/helperbot',
-      running: true,
-    })
+    const epBody = await epLocal?.json() as { bot: string; wsEndpoint: string; running: boolean }
+    expect(epBody.bot).toBe('helperbot')
+    expect(epBody.running).toBe(true)
+    expect(epBody.wsEndpoint).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-f-]{36}$/)
+    expect(epBody.wsEndpoint).not.toBe('ws://127.0.0.1:45678/devtools/browser/helperbot')
 
     // Proxied request arriving from 127.0.0.1 (e.g. Tailscale Serve) is REFUSED
     const epForwarded = await browserRoutes(
@@ -364,7 +364,10 @@ describe('daemon /ws/browser/<bot> live view', () => {
 
     try {
       const cli = { home, env: { BOT_NAME: 'helperbot' }, cwd: home, port: daemon.port }
-      expect(await runBrowserCli(['endpoint'], cli)).toEqual({ text: wsEndpoint, code: 0 })
+      const started = await runBrowserCli(['endpoint'], cli)
+      expect(started.code).toBe(0)
+      expect(started.text).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-f-]{36}$/)
+      expect(started.text).not.toBe(wsEndpoint)
       expect(await runBrowserCli(['stop'], cli)).toEqual({ text: 'stopped browser for helperbot', code: 0 })
     } finally {
       daemon.stop()

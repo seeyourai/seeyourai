@@ -8,6 +8,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
+import { openCdpGate, type CdpGate } from './cdp-gate.ts'
+import { launchOnPipe } from './cdp-pipe.ts'
+import { OWNER_USING_BROWSER } from './controls.ts'
 import { hasAttachedCdpClient, type CdpConnector } from './cdp-screencast.ts'
 
 export const DEFAULT_IDLE_MS = 10 * 60 * 1000
@@ -70,9 +73,7 @@ export interface SpawnedBrowser {
   kill: (signal?: NodeJS.Signals) => void
 }
 
-const DEVTOOLS_RE = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/\S+)/
-
-/** Spawn `chrome-headless-shell` on 127.0.0.1 with an ephemeral debugging port and wait for its CDP WS URL. */
+/** Spawn `chrome-headless-shell` with a debugging pipe (no TCP port) and a loopback CDP socket. */
 export async function launchHeadlessShell(opts: {
   binary?: string
   profileDir: string
@@ -82,79 +83,22 @@ export async function launchHeadlessShell(opts: {
   const binary = opts.binary ?? findHeadlessShell(opts.env)
   const timeoutMs = opts.timeoutMs ?? 10_000
   mkdirSync(opts.profileDir, { recursive: true })
-
-  const proc = Bun.spawn(
-    [
-      binary,
+  // No --remote-debugging-port: Chrome's own port would let an already-connected agent
+  // keep driving the page while the owner has control. The pipe has no such port.
+  return launchOnPipe({
+    binary,
+    timeoutMs,
+    args: [
       '--headless',
-      '--remote-debugging-address=127.0.0.1',
-      '--remote-debugging-port=0',
+      '--mute-audio',
+      '--remote-debugging-pipe',
       `--user-data-dir=${opts.profileDir}`,
       '--no-first-run',
       '--no-default-browser-check',
       '--disable-background-networking',
       '--hide-scrollbars',
     ],
-    {
-      stdin: 'ignore',
-      stdout: 'ignore',
-      stderr: 'pipe',
-    },
-  )
-
-  const kill = (signal: NodeJS.Signals = 'SIGTERM') => {
-    try { proc.kill(signal) } catch { /* already exited */ }
-  }
-
-  const wsEndpoint = await new Promise<string>((resolve, reject) => {
-    let settled = false
-    let buf = ''
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      reject(new Error(`chrome-headless-shell did not report a DevTools endpoint within ${timeoutMs}ms`))
-    }, timeoutMs)
-
-    const fail = (err: unknown) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      reject(err instanceof Error ? err : new Error(String(err)))
-    }
-
-    void proc.exited.then(code => {
-      fail(new Error(`chrome-headless-shell exited early with code ${code}${buf ? `: ${buf.slice(-300)}` : ''}`))
-    })
-
-    const reader = proc.stderr.getReader()
-    const dec = new TextDecoder()
-    const pump = async () => {
-      try {
-        while (!settled) {
-          const { value, done } = await reader.read()
-          if (done) break
-          buf += dec.decode(value, { stream: true })
-          const m = DEVTOOLS_RE.exec(buf)
-          if (m) {
-            settled = true
-            clearTimeout(timer)
-            void reader.cancel().catch(() => {})
-            resolve(m[1]!)
-            return
-          }
-          if (buf.length > 32_768) buf = buf.slice(-16_384)
-        }
-      } catch (err) {
-        fail(err)
-      }
-    }
-    void pump()
-  }).catch(async err => {
-    await terminateBrowser({ exited: proc.exited, kill }, scheduleStopGrace)
-    throw err
   })
-
-  return { wsEndpoint, pid: proc.pid, exited: proc.exited, kill }
 }
 
 type StopGrace = (expire: () => void) => () => void
@@ -197,6 +141,10 @@ function reserveProfile(root: string): { profileDir: string; release: () => void
 interface Entry {
   bot: string
   browser: SpawnedBrowser
+  /** What the agent's tools connect to. Commands fail here while `hold.on` is set. */
+  gate: CdpGate
+  /** Shared with the gate so a connection that is already open sees the change at once. */
+  hold: { on: boolean }
   lastActivityAt: number
   viewerCount: number
 }
@@ -229,6 +177,7 @@ export function createAgentBrowserManager(opts: AgentBrowserManagerOpts) {
   const removeIfSame = (bot: string, entry: Entry) => {
     if (running.get(bot) !== entry) return
     running.delete(bot)
+    entry.gate.close()
     opts.onStop?.(bot)
   }
 
@@ -240,8 +189,9 @@ export function createAgentBrowserManager(opts: AgentBrowserManagerOpts) {
     }
     const existing = running.get(bot)
     if (existing) {
+      if (existing.hold.on) throw new Error(OWNER_USING_BROWSER)
       existing.lastActivityAt = now()
-      return { wsEndpoint: existing.browser.wsEndpoint, running: true }
+      return { wsEndpoint: existing.gate.url, running: true }
     }
     const pending = inflight.get(bot)
     if (pending) return pending
@@ -255,7 +205,17 @@ export function createAgentBrowserManager(opts: AgentBrowserManagerOpts) {
         releaseProfile()
         throw err
       })
-      const entry: Entry = { bot, browser, lastActivityAt: now(), viewerCount: 0 }
+      const hold = { on: false }
+      // The owner's screencast keeps `browser.wsEndpoint` (Chrome itself). Agents get the gate.
+      let gate: CdpGate
+      try {
+        gate = openCdpGate({ upstream: browser.wsEndpoint, blocked: () => hold.on })
+      } catch (err) {
+        releaseProfile()
+        await terminateBrowser(browser, opts.scheduleStopGrace ?? scheduleStopGrace)
+        throw err
+      }
+      const entry: Entry = { bot, browser, gate, hold, lastActivityAt: now(), viewerCount: 0 }
       running.set(bot, entry)
       void browser.exited.then(() => {
         releaseProfile()
@@ -264,9 +224,9 @@ export function createAgentBrowserManager(opts: AgentBrowserManagerOpts) {
           removeIfSame(bot, entry)
         }
       })
-      log(`daemon: BROWSER STARTED ${bot} (${browser.wsEndpoint})`)
+      log(`daemon: BROWSER STARTED ${bot} (${gate.url})`)
       opts.onStart?.(bot, browser.wsEndpoint)
-      return { wsEndpoint: browser.wsEndpoint, running: true as const }
+      return { wsEndpoint: gate.url, running: true as const }
     })().finally(() => {
       inflight.delete(bot)
     })
@@ -292,6 +252,21 @@ export function createAgentBrowserManager(opts: AgentBrowserManagerOpts) {
     e.lastActivityAt = now()
   }
 
+  function isOwnerControlled(bot: string): boolean {
+    return running.get(bot)?.hold.on === true
+  }
+
+  function setOwnerControlled(bot: string, on: boolean): void {
+    const e = running.get(bot)
+    if (!e) return
+    e.hold.on = on
+    if (on) {
+      e.lastActivityAt = now()
+      // Debugger state the agent set (breakpoints, pause on exceptions) would freeze the owner's page.
+      e.gate.dropAgents()
+    }
+  }
+
   async function stop(bot: string): Promise<boolean> {
     const activeStop = stopping.get(bot)
     if (activeStop) return activeStop
@@ -314,7 +289,7 @@ export function createAgentBrowserManager(opts: AgentBrowserManagerOpts) {
 
   async function sweepIdle(): Promise<string[]> {
     const stopped: string[] = []
-    const isIdle = (entry: Entry) => entry.viewerCount === 0 && now() - entry.lastActivityAt >= idleMs
+    const isIdle = (entry: Entry) => entry.viewerCount === 0 && !entry.hold.on && now() - entry.lastActivityAt >= idleMs
     for (const [bot, e] of [...running.entries()]) {
       if (!isIdle(e)) continue
       const attached = await hasAttachedCdpClient(e.browser.wsEndpoint, opts.connectCdp)
@@ -338,5 +313,5 @@ export function createAgentBrowserManager(opts: AgentBrowserManagerOpts) {
     return [...running.keys()]
   }
 
-  return { ensure, get, touch, setViewerCount, stop, sweepIdle, stopAll, list }
+  return { ensure, get, touch, setViewerCount, isOwnerControlled, setOwnerControlled, stop, sweepIdle, stopAll, list }
 }

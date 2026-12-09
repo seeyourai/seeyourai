@@ -2,11 +2,17 @@
 
 Each agent can run an on-demand headless Chromium (`chrome-headless-shell`) owned by the daemon, so the owner can watch what the agent is doing live in the dashboard's side panel (desktop) or bottom sheet (phone).
 
-View-only in v1: the dashboard displays the current page title, URL, a **Live** indicator, and live JPEG frames (`~2–5 fps`) over an owner-only WebSocket.
+The dashboard shows the current page title, a **Live** indicator, and live JPEG frames (`~2–5 fps`) over an owner-only WebSocket. The owner can **Take over** that same connection: an address bar, Back, Forward, Reload, and clicks, scrolling, and typing on the picture (mouse and keyboard on a desktop, touch on a phone). **Hand back** returns the browser to the agent. Control also ends when that viewer disconnects, or after a minute with no input.
+
+Only `http` and `https` addresses can be opened. `file:`, `javascript:`, `chrome:`, `data:`, and every other scheme are refused.
+
+While the owner has control, `seeyourai browser endpoint` answers **the owner is using this browser**. A CDP connection the agent already has open gets that same answer on each command, and the command is not sent to the page, until the owner hands the browser back. Events on that connection are not delivered either, and a reply to a command sent before the takeover is replaced by the same answer.
+
+**This shuts the agent's CDP connection, not code already in the page.** A script the agent put there earlier (an injected script, a pending evaluation, a listener) keeps running in the same page and profile, and can see what the owner types. Do not type passwords or other secrets into an agent's browser. The gate and the pipe also refuse connections that carry an `Origin` header or a non-loopback `Host`, and refuse `Target.exposeDevToolsProtocol` and `Target.sendMessageToTarget`.
 
 ## How an agent uses it
 
-1. Get the agent's CDP WebSocket endpoint (starts `chrome-headless-shell` on demand on `127.0.0.1` with a per-agent profile under `~/.seeyourai/data/<agent>/browser/`):
+1. Get the agent's CDP WebSocket endpoint (starts `chrome-headless-shell` on demand on `127.0.0.1`, with audio muted, and a per-agent profile under `~/.seeyourai/data/<agent>/browser/`). The address is a loopback gate in front of the browser:
 
    ```sh
    WS=$(seeyourai browser endpoint)
@@ -41,7 +47,10 @@ View-only in v1: the dashboard displays the current page title, URL, a **Live** 
 
 ## Security model
 
-- The headless browser binds its remote debugging port to `127.0.0.1` only.
+- The headless browser has no debugging port of its own. It speaks CDP on a pipe. The loopback socket in front of that pipe uses an unguessable path, so a program that only finds the open port cannot speak to the browser. The address given to an agent is a gate on `127.0.0.1`, whose path is also a random per-start secret.
+- **The gate does not authenticate local callers.** The secret path only stops a program that scans ports. `POST /api/bot/<name>/browser/endpoint` hands the full address to any program on this computer, so any local user or process that can reach the loopback route can drive the agent's browser. This is the same trust level as before; the gate is not an access control against other local users.
 - `POST /api/bot/<name>/browser/endpoint` is restricted to direct loopback connections with a loopback `Host` and no forwarding headers.
-- Any program on this computer (including other local agents or processes) can reach an agent's browser via `POST /api/bot/<name>/browser/endpoint` or its local `127.0.0.1` CDP port.
+- At takeover the gate closes the agent's open connections, so Chrome drops the debugger state they set (breakpoints, pause on exceptions, interception) and the owner's page cannot freeze. `seeyourai browser stop` from the agent is refused with 409 while the owner holds the browser; only the owner's session can stop it then. While the owner has control, the route and every command on a gate connection (a new one) both answer that the owner is using the browser. Events from the browser are not forwarded on that connection while the owner has control. A request the agent had paused is continued, and a tab or frame Chrome holds for a debugger is released, so the page does not stall. Because the agent misses target events (a tab opened or closed, a detached session) during a takeover, the gate closes that connection at the first message after hand back. The agent's tools reconnect and read the browser afresh, instead of failing with "session not found".
+- One window holds control at a time. A second dashboard window that asks to take over is refused until the first hands back, disconnects or idles out.
 - `GET /api/bot/<name>/browser` and `/ws/browser/<name>` are **owner-only** (`requireOwner`): they require a signed-in full-access owner session and a same-origin dashboard request. Loopback alone and limited-scope sessions are refused.
+- Input on that WebSocket (navigation, clicks, keys, take-over) is checked against the owner rules again, not only when the socket opens. A take-over always re-checks; other messages reuse a passing check for under two seconds, so a session that loses full access can no longer drive the page within that time. A socket that sends more than 200 messages a second has the extra ones dropped (Hand back is never dropped). Input that arrives while one call is in flight is queued in order (only wheel and pointer-move events are merged), up to 256 messages.
