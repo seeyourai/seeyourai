@@ -11,6 +11,7 @@ import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { ChatThread } from './ChatThread.tsx'
 import { ChatSearchBar, ChatSearchButton, type BotChatSearch } from './ChatSearchBar.tsx'
+import { ChatSharedButton, ChatSharedSheet, type BotChatShared } from './ChatSharedSheet.tsx'
 import { ChatFilterMenu, type ChatChannels } from './ChatChannels.tsx'
 import { ActivityFeed } from './ActivityFeed.tsx'
 import { CanvasSplit } from '../canvas/CanvasPane.tsx'
@@ -63,7 +64,7 @@ export function BotTabBar({ bot, tab, tabs = BOT_TABS, end }: { bot: string; tab
  * the chat on a wide screen and nothing elsewhere (components/RightNow.tsx). `fill`: the page is the window's
  * height (AppLayout), the list is the only thing that scrolls.
  */
-export function BotChatTab({ bot, channels, chatSearch, filterHere = false, rightNow = false, fill = false }: { bot: string; channels: ChatChannels; chatSearch: BotChatSearch; filterHere?: boolean; rightNow?: boolean; fill?: boolean }) {
+export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere = false, rightNow = false, fill = false }: { bot: string; channels: ChatChannels; chatSearch: BotChatSearch; chatShared?: BotChatShared; filterHere?: boolean; rightNow?: boolean; fill?: boolean }) {
   const { lines, live, error, refresh, more, loadingEarlier, earlierFailed, loadEarlier, loadUntil, seenAt } = useChatThread(bot, THREAD)
   // Search in this chat: the bar, and the message it has stepped to (ChatThread scrolls to it and marks it).
   const { search, open: searching, close: closeSearch } = chatSearch
@@ -97,6 +98,7 @@ export function BotChatTab({ bot, channels, chatSearch, filterHere = false, righ
         : filterHere && (
           <div className="bot-chat-bar mb-1.5 flex items-center justify-end gap-1">
             {channels.can && <ChatFilterMenu channels={channels} />}
+            {chatShared && <ChatSharedButton bot={bot} shared={chatShared} />}
             <ChatSearchButton bot={bot} chat={chatSearch} />
           </div>
         )}
@@ -130,6 +132,18 @@ export function BotChatTab({ bot, channels, chatSearch, filterHere = false, righ
         // A tool permission prompt waiting for an answer: from its own API only, never from a message.
         composerNote={<PermissionPrompts bot={bot} />}
       />
+      {chatShared && (
+        <ChatSharedSheet
+          bot={bot}
+          lines={lines}
+          open={chatShared.open}
+          onOpenChange={chatShared.setOpen}
+          onJump={id => { chatShared.close(); void goTo(id) }}
+          more={more}
+          loadingEarlier={loadingEarlier}
+          onLoadEarlier={loadEarlier}
+        />
+      )}
     </CanvasSplit>
   )
   return rightNow ? <RightNowSplit bot={bot} full={fill}>{chat}</RightNowSplit> : chat

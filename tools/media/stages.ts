@@ -61,6 +61,7 @@ export const STAGES = {
   grok: { host: 'demo-host', port: 4397, about: 'a Claude Code bot, and one on Grok Build that is on a turn' },
   ollama: { host: 'demo-host', port: 4397, about: 'a Claude Code bot, and one on Ollama with a stand-in Ollama listing three models' },
   'chat-media': { host: 'demo-host', port: 4388, env: () => ({ SEEYOURAI_MEDIA_FFMPEG: Bun.which('ffmpeg') ?? '' }), about: 'one bot whose chat has an album of four pictures, a short video and a PDF' },
+  'chat-shared': { host: 'demo-host', port: 4388, env: () => ({ SEEYOURAI_MEDIA_FFMPEG: Bun.which('ffmpeg') ?? '' }), about: 'one bot whose chat has photos, a video, files and links for the Shared view' },
   'telegram-media': { host: 'demo-host', port: 4388, about: "one bot whose Telegram messages carry pictures and a PDF, and one file that was cleared" },
   'chat-status': { host: 'demo-host', port: 4388, about: 'one bot with a short chat, to send a message into: the sending, working and not-sent signs' },
   'chat-ticks': { host: 'demo-host', port: 4388, about: 'one bot with a short chat about a garden: ticks on the messages (picked up, reached, waiting) and the working row' },
