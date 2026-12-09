@@ -12,7 +12,9 @@
 // possibly missing.
 
 import { useState } from 'react'
-import { api, type DeviceRequestInfo, type DevicesState, type SessionInfo, type SessionScope, type ShortSignInInfo, type SignInInfo, type TlsInfo } from '../api.ts'
+import { GRANTABLE_LEVELS, levelOf } from '../access-levels.ts'
+import { LevelName } from '../components/LevelName.tsx'
+import { api, type DeviceRequestInfo, type DevicesState, type SessionInfo, type GrantableScope, type SessionScope, type ShortSignInInfo, type SignInInfo, type TlsInfo } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -118,7 +120,7 @@ function DevicesPanel() {
   const st = usePoll(() => api.devices(), 5000)
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
-  const [pendingScopes, setPendingScopes] = useState<Record<string, SessionScope>>({})
+  const [pendingScopes, setPendingScopes] = useState<Record<string, GrantableScope>>({})
   // One of a session's capabilities (lib/access/capabilities), e.g. its Terminal switch.
   const setCapability = async (id: string, name: string, on: boolean, label: string) => {
     setBusy(id); setNote(null)
@@ -178,11 +180,9 @@ function DevicesPanel() {
                 className="h-8 rounded-ctl border border-line bg-surface px-2 text-xs text-fg"
                 disabled={busy === r.id}
                 value={pendingScopes[r.id] ?? 'no-terminal'}
-                onChange={e => setPendingScopes(prev => ({ ...prev, [r.id]: e.target.value as SessionScope }))}
+                onChange={e => setPendingScopes(prev => ({ ...prev, [r.id]: e.target.value as GrantableScope }))}
               >
-                <option value="no-terminal">No Terminal</option>
-                <option value="chat">Chat only</option>
-                <option value="full">Full</option>
+                {GRANTABLE_LEVELS.map(l => <option key={l.value} value={l.value}>{l.label} ({l.github})</option>)}
               </select>
               <Button size="sm" disabled={busy === r.id} onClick={() => void act(r.id, 'approve', String(r.code ?? ''))}>Approve</Button>
               <Button variant="outline" size="sm" disabled={busy === r.id} onClick={() => void act(r.id, 'deny', String(r.code ?? ''))}>Deny</Button>
@@ -193,6 +193,12 @@ function DevicesPanel() {
             Approving lets that one browser in (not its address) for 90 days — 2 hours on a short sign-in device.
             Check the code matches what the person sees. Notifications: {String(d?.notifier?.describe ?? '…')}.
           </p>
+        </Card>
+      </Section>
+      <Section title="Access levels">
+        <Card className="gap-2 px-4">
+          {(['chat', 'no-terminal', 'full', 'owner'] as const).map(l => <div className="small" key={l}><LevelName level={l} about /></div>)}
+          <p className="tiny faint">Only Owner decides who gets in. Signing in at this computer makes a browser Owner. This computer's own programs never are.</p>
         </Card>
       </Section>
       <Section title="Approved devices">
@@ -218,7 +224,7 @@ function DevicesPanel() {
 
 /** What the devices page calls each capability the server lists (lib/access/capabilities). */
 const CAPABILITY_LABEL: Record<string, string> = { terminal: 'Terminal' }
-const SCOPE_LABEL: Record<SessionScope, string> = { full: 'Full', 'no-terminal': 'No Terminal', chat: 'Chat only' }
+const SCOPE_LABEL: Record<SessionScope, string> = { owner: 'Owner', full: 'Full', 'no-terminal': 'No Terminal', chat: 'Chat only' }
 
 /**
  * An approved device: its display name with Edit (renames it; the id stays), then its short id,
@@ -230,8 +236,8 @@ export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, on
   rename?: (id: string, name: string) => Promise<unknown>
 }) {
   const id = String(s.deviceId ?? '')
-  const scope: SessionScope = s.scope === 'no-terminal' || s.scope === 'chat' ? s.scope : 'full'
-  const caps = scope === 'full' && s.capabilities && typeof s.capabilities === 'object' ? Object.entries(s.capabilities).filter(([, v]) => typeof v === 'boolean') : []
+  const scope: SessionScope = levelOf(s.scope)
+  const caps = (scope === 'full' || scope === 'owner') && s.capabilities && typeof s.capabilities === 'object' ? Object.entries(s.capabilities).filter(([, v]) => typeof v === 'boolean') : []
   const name = String(s.name ?? s.device ?? 'Device')
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(name)
@@ -281,9 +287,8 @@ export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, on
           value={scope}
           onChange={e => onScope(e.target.value as SessionScope)}
         >
-          <option value="no-terminal">No Terminal</option>
-          <option value="chat">Chat only</option>
-          <option value="full">Full</option>
+          {scope === 'owner' && <option value="owner" disabled>Owner (Admin)</option>}
+          {GRANTABLE_LEVELS.map(l => <option key={l.value} value={l.value}>{scope === 'owner' ? 'Lower to ' : ''}{l.label} ({l.github})</option>)}
         </select>
       )}
       {onCapability && caps.map(([cap, on]) => (
@@ -301,8 +306,8 @@ export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, on
 
 function SessionRow({ s, mine, busy, onRevoke, onCapability, onScope }: { s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onCapability: (name: string, on: boolean) => void; onScope?: (scope: SessionScope) => void }) {
   const where = [s.ip ? String(s.ip) : '', s.hostname ? `(${String(s.hostname)})` : ''].filter(Boolean).join(' ')
-  const scope: SessionScope = s.scope === 'no-terminal' || s.scope === 'chat' ? s.scope : 'full'
-  const caps = scope === 'full' && s.capabilities && typeof s.capabilities === 'object' ? Object.entries(s.capabilities).filter((e): e is [string, boolean] => typeof e[1] === 'boolean') : []
+  const scope: SessionScope = levelOf(s.scope)
+  const caps = (scope === 'full' || scope === 'owner') && s.capabilities && typeof s.capabilities === 'object' ? Object.entries(s.capabilities).filter((e): e is [string, boolean] => typeof e[1] === 'boolean') : []
   return (
     <div className="access-row">
       <span className="small flex-[1_1_240px]">
@@ -320,9 +325,8 @@ function SessionRow({ s, mine, busy, onRevoke, onCapability, onScope }: { s: Ses
           value={scope}
           onChange={e => onScope(e.target.value as SessionScope)}
         >
-          <option value="no-terminal">No Terminal</option>
-          <option value="chat">Chat only</option>
-          <option value="full">Full</option>
+          {scope === 'owner' && <option value="owner" disabled>Owner (Admin)</option>}
+          {GRANTABLE_LEVELS.map(l => <option key={l.value} value={l.value}>{scope === 'owner' ? 'Lower to ' : ''}{l.label} ({l.github})</option>)}
         </select>
       )}
       {caps.map(([name, on]) => (

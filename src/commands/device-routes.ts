@@ -48,7 +48,7 @@ import {
   type SeenTracker,
 } from '../lib/access/device-requests.ts'
 import { CAPABILITIES, isCapability } from '../lib/access/capabilities.ts'
-import { DEFAULT_DEVICE_SCOPE, isSessionScope } from '../lib/access/scope-policy.ts'
+import { DEFAULT_DEVICE_SCOPE, isGrantableScope } from '../lib/access/scope-policy.ts'
 import type { DeviceNotifier } from '../lib/access/device-notifier.ts'
 import { normalizeIp } from '../lib/access/peer-access.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SHORT_SESSION_TTL_MS, shortSignInFor } from '../lib/access/short-signin.ts'
@@ -294,10 +294,10 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   if (p === '/api/devices/approve' || p === '/api/devices/deny') {
     if (!ID_RE.test(id)) return json({ error: 'not a request id' }, 400)
     const verdict = p.endsWith('/approve') ? 'approved' : 'denied'
-    if (verdict === 'approved' && body?.scope !== undefined && !isSessionScope(body.scope)) {
-      return json({ error: "scope must be 'full', 'no-terminal', or 'chat'" }, 400)
+    if (verdict === 'approved' && body?.scope !== undefined && !isGrantableScope(body.scope)) {
+      return json({ error: "scope must be 'full', 'no-terminal', or 'chat' (Owner is granted a different way)" }, 400)
     }
-    const scope = verdict === 'approved' ? (isSessionScope(body?.scope) ? body.scope : DEFAULT_DEVICE_SCOPE) : undefined
+    const scope = verdict === 'approved' ? (isGrantableScope(body?.scope) ? body.scope : DEFAULT_DEVICE_SCOPE) : undefined
     const d = await deps.store.decide(id, verdict, now(), scope)
     if (d.kind === 'not-found') return json({ error: 'no such request' }, 404)
     if (d.kind === 'expired') return json({ error: 'that request has expired' }, 410)
@@ -335,11 +335,11 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     const notOwner = requireOwnerSession(ctx)
     if (notOwner) return notOwner
     if (!/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(id)) return json({ error: 'not a session id' }, 400)
-    if (!isSessionScope(body?.scope)) return json({ error: "scope must be 'full', 'no-terminal', or 'chat'" }, 400)
+    if (!isGrantableScope(body?.scope)) return json({ error: "scope must be 'full', 'no-terminal', or 'chat' (Owner is granted a different way)" }, 400)
     const n = await setScopeByHandle(deps.authDirPath, id, body.scope, now())
     if (!n) return json({ error: 'no such session' }, 404)
     log(`daemon: DEVICE SCOPE ${body.scope} for session ${id} by ${ip ?? 'local'}`)
-    if (body.scope !== 'full') deps.terminals?.closeHandle(id, 'Terminal is not allowed for this device')
+    if (body.scope !== 'full' && body.scope !== 'owner') deps.terminals?.closeHandle(id, 'Terminal is not allowed for this device')
     return json({ ok: true, id, scope: body.scope })
   }
 

@@ -744,7 +744,7 @@ export interface PermissionModeState {
   warning?: string
   /** May this page turn bypass on (the owner's signed-in session)? */
   bypassHere: boolean
-  bypassRefusal: 'sign-in-off' | 'no-session' | null
+  bypassRefusal: 'sign-in-off' | 'no-session' | 'needs-owner' | null
 }
 
 // Mirrors commands/bot-telegram.ts. The token itself never comes back.
@@ -1074,7 +1074,9 @@ export function browserSocketUrl(bot: string): string {
 export type TermAccess = { allowed: true } | { allowed: false; reason: 'no-session' | 'device-off'; error: string }
 
 /** Device approval (GET /api/devices). */
-export type SessionScope = 'full' | 'no-terminal' | 'chat'
+export type SessionScope = 'owner' | 'full' | 'no-terminal' | 'chat'
+/** What an approval may grant: Owner is not offered yet (a later change). */
+export type GrantableScope = Exclude<SessionScope, 'owner'>
 export interface DeviceRequestInfo {
   id: string; code: string; ip: string; hostname: string | null; device: string; name: string
   shortSignIn: { label: string } | null
@@ -1269,7 +1271,7 @@ export const api = {
   setLeadFullScope: (bot: string, fullScope: boolean) =>
     postJSON<{ ok: true; bot: string; lead: string | null; fullScope: boolean }>(`/api/bot/${encodeURIComponent(bot)}/lead`, { fullScope }),
   /** Fleet changes waiting for the owner's OK (commands/fleet-routes.ts); `refusal` = why this device may not answer. */
-  fleetRequests: () => getJSON<{ requests: FleetRequestView[]; refusal: null | 'sign-in-off' | 'no-session' }>('/api/fleet/requests'),
+  fleetRequests: () => getJSON<{ requests: FleetRequestView[]; refusal: null | 'sign-in-off' | 'no-session' | 'needs-owner' }>('/api/fleet/requests'),
   answerFleetRequest: (id: string, approve: boolean) =>
     postJSON<{ ok: true; request: FleetRequestView }>(`/api/fleet/requests/${encodeURIComponent(id)}`, { approve }),
   permissionMode: (bot: string) => getJSON<PermissionModeState>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`),
@@ -1405,7 +1407,7 @@ export const api = {
   setTerminal: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/terminal', { on }),
   setRemoteSignIn: (body: { pin?: boolean; password?: boolean }) => postJSON<AccessInfo & { ok: true }>('/api/access/remote-signin', body),
   setHttpsOnly: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/https-only', { on }),
-  deviceApprove: (id: string, scope?: SessionScope) => postJSON<{ ok: true }>('/api/devices/approve', scope ? { id, scope } : { id }),
+  deviceApprove: (id: string, scope?: GrantableScope) => postJSON<{ ok: true }>('/api/devices/approve', scope ? { id, scope } : { id }),
   deviceScope: (id: string, scope: SessionScope) => postJSON<{ ok: true; id: string; scope: SessionScope }>('/api/devices/scope', { id, scope }),
   deviceDeny: (id: string) => postJSON<{ ok: true }>('/api/devices/deny', { id }),
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),

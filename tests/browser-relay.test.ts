@@ -152,7 +152,7 @@ describe('browserRoutes access control', () => {
     const statusOwner = await browserRoutes(
       new Request('http://localhost/api/bot/helperbot/browser'),
       new URL('http://localhost/api/bot/helperbot/browser'),
-      { peerIp: '100.64.0.2', access: 'full', via: 'session', scope: 'full' },
+      { peerIp: '100.64.0.2', access: 'full', via: 'session', scope: 'owner' },
       o,
     )
     expect(statusOwner?.status).toBe(200)
@@ -162,7 +162,7 @@ describe('browserRoutes access control', () => {
     const epRemote = await browserRoutes(
       new Request('http://localhost/api/bot/helperbot/browser/endpoint', { method: 'POST' }),
       new URL('http://localhost/api/bot/helperbot/browser/endpoint'),
-      { peerIp: '100.64.0.2', access: 'full', via: 'session', scope: 'full' },
+      { peerIp: '100.64.0.2', access: 'full', via: 'session', scope: 'owner' },
       o,
     )
     expect(epRemote?.status).toBe(403)
@@ -216,7 +216,7 @@ describe('daemon /ws/browser/<bot> live view', () => {
     // Configure sign-in with an owner full session and a limited no-terminal session
     const aDir = authDir(home)
     const ownerTok = await createSession(aDir, 'Owner Mac', {
-      meta: { scope: 'full' },
+      meta: { scope: 'owner' },
       also: s => ({ ...s, enforce: true }),
     })
     expect(ownerTok).toBeTruthy()
@@ -302,7 +302,7 @@ describe('daemon /ws/browser/<bot> live view', () => {
     const home = makeTemp()
     setupBotHome(home)
     const aDir = authDir(home)
-    const token = await createSession(aDir, 'Demo owner', { meta: { scope: 'full' } })
+    const token = await createSession(aDir, 'Demo owner', { meta: { scope: 'owner' } })
     if (!token) throw new Error('could not create owner session')
     let sweep!: () => void
     const daemon = await startDaemon({

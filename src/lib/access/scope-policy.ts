@@ -1,7 +1,12 @@
 // Scoped device sessions: what a paired device may do once signed in.
 //
-// Three scopes, chosen by the owner when approving a pairing request:
-//   - 'full'        : everything (subject to normal owner/terminal checks)
+// Four levels (named after GitHub's roles in the UI):
+//   - 'owner'       : Admin. Everything, including who gets in: approve/deny/revoke devices, change
+//                     levels, the profile, Terminal switch, remote sign-in, HTTPS-only, bypass mode,
+//                     add workers, local jobs, Bill to. Only a PIN, password, passkey or recovery-code
+//                     sign-in on this computer makes one. Never granted to an approved device here.
+//   - 'full'        : Maintain. Terminal, launch command, secrets, answering permission prompts; NOT
+//                     the owner-only list above.
 //   - 'no-terminal' : everything except Terminal (and owner-only trust changes)
 //   - 'chat'        : view the dashboard and chat with agents; no settings, no restarts,
 //                     no config/BOT_CMD/schedules/file writes, no Terminal
@@ -9,23 +14,55 @@
 // Limited scopes ('no-terminal' and 'chat') are enforced with an ALLOWLIST:
 // any route not explicitly classified here is DENIED by default.
 
-export type SessionScope = 'full' | 'no-terminal' | 'chat'
+export type SessionScope = 'owner' | 'full' | 'no-terminal' | 'chat'
 
-export const SESSION_SCOPES: readonly SessionScope[] = ['full', 'no-terminal', 'chat']
+export const SESSION_SCOPES: readonly SessionScope[] = ['owner', 'full', 'no-terminal', 'chat']
+/** What an approval (or a change) may grant. Owner is not here: a device becomes Owner only through the grant flow (a later change). */
+export const GRANTABLE_SCOPES: readonly SessionScope[] = ['full', 'no-terminal', 'chat']
 export const DEFAULT_DEVICE_SCOPE: SessionScope = 'no-terminal'
 
 export const SCOPE_LABELS: Record<SessionScope, string> = {
+  owner: 'Owner',
   full: 'Full',
   'no-terminal': 'No Terminal',
   chat: 'Chat only',
 }
 
+/** GitHub's name for each level, shown in grey beside ours. */
+export const SCOPE_GITHUB_NAMES: Record<SessionScope, string> = {
+  owner: 'Admin',
+  full: 'Maintain',
+  'no-terminal': 'Write',
+  chat: 'Read',
+}
+
+/** One line on what each level means, for the Access page and wherever a level is picked. */
+export const SCOPE_MEANINGS: Record<SessionScope, string> = {
+  owner: 'Decides who gets in: approves devices, changes levels and the profile, adds computers',
+  full: 'Everything an agent can do: Terminal, launch command, secrets, permission prompts',
+  'no-terminal': 'Runs agents and changes settings, but has no Terminal',
+  chat: 'Talks to agents and reads the dashboard, nothing else',
+}
+
 export function isSessionScope(v: unknown): v is SessionScope {
+  return v === 'owner' || v === 'full' || v === 'no-terminal' || v === 'chat'
+}
+
+export function isGrantableScope(v: unknown): v is SessionScope {
   return v === 'full' || v === 'no-terminal' || v === 'chat'
 }
 
-export function sessionScope(s: { scope?: unknown } | null | undefined): SessionScope {
-  return isSessionScope(s?.scope) ? s.scope : 'full'
+/**
+ * A session's level. MIGRATION: a stored session with no scope is a browser that signed in with the
+ * PIN, password, a passkey or the recovery code, and those are Owner. An approved device always
+ * stored its scope, so one at Full stays Full (it can no longer approve others). An approved device
+ * record with no scope (older) is Full, never Owner.
+ */
+export function sessionScope(s: { scope?: unknown; kind?: unknown } | null | undefined): SessionScope {
+  if (isSessionScope(s?.scope)) return s.scope
+  // Only a MISSING scope is the old sign-in shape. A value we do not know is the lowest level.
+  if (s?.scope !== undefined && s?.scope !== null) return 'chat'
+  return s?.kind === 'device' ? 'full' : 'owner'
 }
 
 export type RouteScopeRule = {
@@ -53,10 +90,10 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'full', methods: '*', match: /^\/ws\/terminal\/.+$/, label: 'terminal websocket' },
   { minScope: 'full', methods: '*', match: new RegExp(`^/api/bot/${BOT}/send-command$`), label: 'bot send-command (tmux)' },
 
-  // ---- Owner-only trust / auth / device / MCP / browser routes: 'full' only ----
-  { minScope: 'full', methods: ['POST'], match: /^\/api\/access\/(?:profile|terminal|remote-signin|https-only)$/, label: 'access trust settings' },
-  { minScope: 'full', methods: ['POST'], match: /^\/api\/devices\/(?:approve|deny|revoke|capability|scope|rename|short-signin\/(?:add|remove|init))$/, label: 'device management' },
-  { minScope: 'full', methods: ['POST'], match: /^\/auth\/(?:pin|password|login\/begin|login\/finish|register\/begin|register\/finish)$/, label: 'auth credentials' },
+  // ---- Owner-only trust / device routes: 'owner' only. MCP and the agent browser stay at 'full'. ----
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/access\/(?:profile|terminal|remote-signin|https-only)$/, label: 'access trust settings' },
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/devices\/(?:approve|deny|revoke|capability|scope|rename|short-signin\/(?:add|remove|init))$/, label: 'device management' },
+  { minScope: 'owner', methods: ['POST'], match: /^\/auth\/register\/(?:begin|finish)$/, label: 'passkey enrolment' },
   { minScope: 'full', methods: '*', match: /^\/mcp(?:\/.*)?$/, label: 'MCP endpoint' },
   { minScope: 'full', methods: '*', match: /^\/ws\/browser\/.+$/, label: 'agent browser live view websocket' },
   { minScope: 'full', methods: '*', match: new RegExp(`^/api/bot/${BOT}/browser(?:/.*)?$`), label: 'agent browser routes' },
@@ -66,6 +103,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'chat', methods: ['GET', 'HEAD'], match: /^\/healthz$/, label: 'healthz' },
   { minScope: 'chat', methods: ['GET'], match: /^\/auth\/state$/, label: 'auth state' },
   { minScope: 'chat', methods: ['POST'], match: /^\/auth\/logout$/, label: 'logout' },
+  // Credential checks that mint a FRESH session: a Full device signs in here to become Owner.
+  { minScope: 'chat', methods: ['POST'], match: /^\/auth\/(?:pin|password|login\/begin|login\/finish)$/, label: 'sign-in credential checks' },
   { minScope: 'chat', methods: ['POST'], match: /^\/api\/devices\/(?:request|status)$/, label: 'device pairing request/status' },
   { minScope: 'chat', methods: ['POST'], match: /^\/api\/applog$/, label: 'client error log' },
 
@@ -114,6 +153,7 @@ const SCOPE_RANK: Record<SessionScope, number> = {
   chat: 0,
   'no-terminal': 1,
   full: 2,
+  owner: 3,
 }
 
 export function classifyRoute(method: string, pathname: string): SessionScope | null {
@@ -126,8 +166,20 @@ export function classifyRoute(method: string, pathname: string): SessionScope | 
 }
 
 export function scopeAllows(scope: SessionScope, method: string, pathname: string): boolean {
-  if (scope === 'full') return true
+  if (scope === 'owner') return true
   const required = classifyRoute(method, pathname)
   if (!required) return false // default-deny
   return SCOPE_RANK[scope] >= SCOPE_RANK[required]
+}
+
+/**
+ * The 403 for a level that does not allow a route. When the route needs Owner, it says so (reason
+ * `owner-only`, which the page answers with its sign-in sheet); otherwise `scope-denied`.
+ */
+export function scopeDeniedResponse(scope: SessionScope, method: string, pathname: string, signIn?: unknown): Response {
+  const headers = { 'cache-control': 'no-store' }
+  if (classifyRoute(method, pathname) === 'owner') {
+    return Response.json({ error: `this needs Owner: this device is ${SCOPE_LABELS[scope]}. Sign in with the PIN, password or a passkey to do it.`, reason: 'owner-only', scope, ...(signIn ? { signIn } : {}) }, { status: 403, headers })
+  }
+  return Response.json({ error: "this device's access scope does not allow this", reason: 'scope-denied', scope }, { status: 403, headers })
 }

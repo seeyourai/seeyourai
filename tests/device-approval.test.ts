@@ -464,9 +464,12 @@ describe('device approval, end to end through the daemon', () => {
       const fleet = (await fetch(`${lan}/api/fleet`, { headers: { cookie } }).then(r => r.json())) as { bots?: { dir: string }[] }
       for (const bt of fleet.bots ?? []) expect(bt.dir.startsWith(join(home, '..'))).toBe(true)
 
-      // A login-only caller WITH that admin session may decide others' requests.
+      // Only an Owner session decides others' requests.
       const r3 = (await (await post(`${lan}/api/devices/request`, { name: 'second' })).json()) as Created
-      expect((await post(`${lan}/api/devices/deny`, { id: r3.id }, { cookie })).status).toBe(200)
+      // An approved device at Full is not Owner: it may not decide others' requests.
+      const fullDeny = await post(`${lan}/api/devices/deny`, { id: r3.id }, { cookie })
+      expect([fullDeny.status, ((await fullDeny.json()) as { reason?: string }).reason]).toEqual([403, 'owner-only'])
+      expect((await post(`${full}/api/devices/deny`, { id: r3.id }, owner)).status).toBe(200)
       const denied = (await (await post(`${lan}/api/devices/status`, { id: r3.id, secret: r3.secret })).json()) as { status: string }
       expect(denied.status).toBe('denied')
       // …and sees itself listed as an approved device (and as "this browser").
@@ -562,8 +565,8 @@ describe('device approval, end to end through the daemon', () => {
       expect(ok.status).toBe(200)
       const cookie = `${SESSION_COOKIE}=${valueOf(cookieOf(ok))}`
       expect((await fetch(`${outsider}/api/fleet`, { headers: { cookie } })).status).toBe(200)
-      // With that session the outsider is full access, so it may approve others.
-      expect((await post(`${outsider}/api/devices/deny`, { id: 'e'.repeat(32) }, { cookie })).status).toBe(404)
+      // An approved device at Full is not Owner, so it may not decide others' requests.
+      expect((await post(`${outsider}/api/devices/deny`, { id: 'e'.repeat(32) }, { cookie })).status).toBe(403)
     }, { held: false })
   })
 

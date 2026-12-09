@@ -289,20 +289,20 @@ describe('owner-only toggle: API and CLI', () => {
     expect((await call({ access: 'full', via: 'session', signIn: true, scope: 'chat' }, { on: true }))!.status).toBe(403)
 
     // 3. Sign-in-off session -> 403
-    expect((await call({ access: 'full', via: 'session', signIn: false, scope: 'full' }, { on: true }))!.status).toBe(403)
+    expect((await call({ access: 'full', via: 'session', signIn: false, scope: 'owner' }, { on: true }))!.status).toBe(403)
 
     // 4. Owner session without TLS serving -> 409 no-tls
-    const noTls = await call({ access: 'full', via: 'session', signIn: true, scope: 'full' }, { on: true }, false)
+    const noTls = await call({ access: 'full', via: 'session', signIn: true, scope: 'owner' }, { on: true }, false)
     expect(noTls!.status).toBe(409)
     expect(((await noTls!.json()) as { reason?: string }).reason).toBe('no-tls')
 
     // 5. Owner session with TLS serving -> 200, toggles on and off
-    const onRes = await call({ access: 'full', via: 'session', signIn: true, scope: 'full' }, { on: true }, true)
+    const onRes = await call({ access: 'full', via: 'session', signIn: true, scope: 'owner' }, { on: true }, true)
     expect(onRes!.status).toBe(200)
     expect(((await onRes!.json()) as { httpsOnly: boolean }).httpsOnly).toBe(true)
     expect(httpsOnlyOn(await loadAuth(authDir(home)))).toBe(true)
 
-    const offRes = await call({ access: 'full', via: 'session', signIn: true, scope: 'full' }, { on: false }, true)
+    const offRes = await call({ access: 'full', via: 'session', signIn: true, scope: 'owner' }, { on: false }, true)
     expect(offRes!.status).toBe(200)
     expect(((await offRes!.json()) as { httpsOnly: boolean }).httpsOnly).toBe(false)
     expect(httpsOnlyOn(await loadAuth(authDir(home)))).toBe(false)

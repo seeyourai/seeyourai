@@ -1,5 +1,5 @@
 // Agent browser HTTP routes:
-//   GET  /api/bot/<name>/browser            status (running, url, title) — OWNER ONLY (requireOwner)
+//   GET  /api/bot/<name>/browser            status (running, url, title) — Full or Owner only (requireFullDevice)
 //   POST /api/bot/<name>/browser/endpoint   ensure running & return wsEndpoint — LOOPBACK ONLY
 //   POST /api/bot/<name>/browser/stop       stop the agent's browser — OWNER OR LOOPBACK
 
@@ -8,7 +8,7 @@ import { isDirectLocal } from '../lib/access/caller.ts'
 import type { AgentBrowserManager } from '../lib/browser/agent-browser.ts'
 import { OWNER_USING_BROWSER } from '../lib/browser/controls.ts'
 import type { BrowserHub } from './browser-ws.ts'
-import { botFromPath, isOwnerSession, knownBots, no, nostore, requireOwner, type RouteCtx } from './route-kit.ts'
+import { botFromPath, isFullSession, knownBots, no, nostore, requireFullDevice, type RouteCtx } from './route-kit.ts'
 
 export interface BrowserRouteOpts {
   botsDir?: string
@@ -30,7 +30,7 @@ export async function browserRoutes(
   if (!o.browserManager) return null
 
   if (STATUS_RE.test(url.pathname) && req.method === 'GET') {
-    const notOwner = requireOwner(ctx)
+    const notOwner = requireFullDevice(ctx)
     if (notOwner) return notOwner
     const name = botFromPath(url.pathname, 'browser')
     if (!name) return no('bad bot name', 400)
@@ -64,7 +64,7 @@ export async function browserRoutes(
   }
 
   if (STOP_RE.test(url.pathname) && req.method === 'POST') {
-    if (!isOwnerSession(ctx) && !isDirectLocal(req, ctx.peerIp)) {
+    if (!isFullSession(ctx) && !isDirectLocal(req, ctx.peerIp)) {
       return no('only the owner or this machine may stop the agent browser', 403, { reason: 'owner-only' })
     }
     const name = botFromPath(url.pathname, 'browser/stop')
@@ -72,7 +72,7 @@ export async function browserRoutes(
     const ref = await resolveBotRef(name, knownBots(o))
     if (!ref) return no(`unknown bot '${name}'`, 404)
     // The agent is a loopback caller too: it must not end a takeover (and win back a fresh browser).
-    if (!isOwnerSession(ctx) && o.browserManager.isOwnerControlled(ref.name)) {
+    if (!isFullSession(ctx) && o.browserManager.isOwnerControlled(ref.name)) {
       return no(OWNER_USING_BROWSER, 409, { reason: 'owner-controlled' })
     }
     const stopped = await o.browserManager.stop(ref.name)

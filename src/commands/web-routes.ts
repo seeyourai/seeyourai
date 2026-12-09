@@ -66,7 +66,7 @@ import { jobRoutes, type WorkerServiceControl } from './job-routes.ts'
 import type { WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { accessRoutes } from './access-routes.ts'
 import type { PeerAccessOpts } from '../lib/access/peer-access.ts'
-import { scopeAllows } from '../lib/access/scope-policy.ts'
+import { scopeAllows, scopeDeniedResponse } from '../lib/access/scope-policy.ts'
 
 export interface DashboardOpts {
   /** Network perimeter rules; defaults to the environment (see lib/access/peer-access). */
@@ -223,8 +223,8 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
       if (!(await checkSession(authState, token ?? null))) return Response.json({ error: 'sign-in is required', login: '/login' }, { status: 401 })
     }
-    if (ctx.scope && ctx.scope !== 'full' && !scopeAllows(ctx.scope, req.method, url.pathname)) {
-      return Response.json({ error: "this device's access scope does not allow this", reason: 'scope-denied', scope: ctx.scope }, { status: 403, headers: NO_STORE })
+    if (ctx.scope && ctx.scope !== 'owner' && !scopeAllows(ctx.scope, req.method, url.pathname)) {
+      return scopeDeniedResponse(ctx.scope, req.method, url.pathname, ctx.signInHave)
     }
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
     // goes no further than this.

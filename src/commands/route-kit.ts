@@ -72,8 +72,10 @@ function signInPart(ctx: RouteCtx): { signIn?: { methods: string[]; setUp: { pin
   return ctx.signInHave ? { signIn: ctx.signInHave } : {}
 }
 
+const NEEDS_OWNER_TEXT = 'this needs Owner: this device is signed in, but not as Owner. Sign in with the PIN, password or a passkey to do it.'
+
 /** Why requireOwnerSession refused: `sign-in-off` is the one a page can do something about. */
-export type OwnerRefusal = 'sign-in-off' | 'no-session'
+export type OwnerRefusal = 'sign-in-off' | 'no-session' | 'needs-owner' | 'needs-full'
 
 /**
  * Stricter than requireFull, for what must be the owner's own hand (answering a bot's tool
@@ -82,14 +84,51 @@ export type OwnerRefusal = 'sign-in-off' | 'no-session'
  * (`loopback`: any local process, a bot included), another computer (`host`), the sign-in
  * pages (`login`), or a request no gate looked at. Null = allowed.
  */
-/** Is this a full-access signed-in owner session (never a limited-scope device)? */
+/**
+ * Is this a signed-in session at Full or Owner? (Terminal, launch command, secrets, answering
+ * an agent's permission prompts.) A request no gate looked at counts, as before.
+ */
+export function isFullSession(ctx: RouteCtx): boolean {
+  return ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'full' || ctx.scope === 'owner')
+}
+
+/** Is this a signed-in session at Owner (the owner scope)? Full no longer means owner. */
 export function isOwnerSession(ctx: RouteCtx): boolean {
-  return ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'full')
+  return ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'owner')
+}
+
+/** The refusal for a Full-only action, as ownerSessionRefusal is for Owner: sign-in must be required. */
+export function fullSessionRefusal(ctx: RouteCtx): OwnerRefusal | null {
+  if (isFullSession(ctx) && ctx.signIn === true) return null
+  if (ctx.via === 'perimeter' || (ctx.via === 'session' && ctx.signIn === false)) return 'sign-in-off'
+  // A signed-in device below Full: a session, but not a Full one.
+  return ctx.via === 'session' ? 'needs-full' : 'no-session'
+}
+
+/** Any signed-in browser (a session at any level), as the scope table allows; `signInRequired` also wants sign-in to be required here. */
+export function requireSignedInSession(ctx: RouteCtx, signInRequired = false, reason?: 'owner-only'): Response | null {
+  if (ctx.access === 'full' && ctx.via === 'session' && (!signInRequired || ctx.signIn === true)) return null
+  if (reason) return no(`only a signed-in browser can change this: sign in on this dashboard and do it there. ${ctx.signInHave?.text ?? 'Use the PIN, password or a passkey if one is set.'}`, 403, { reason, ...signInPart(ctx) })
+  return ctx.via === 'perimeter' || (ctx.via === 'session' && ctx.signIn === false)
+    ? no('sign-in is off on this computer: turn it on to do this here', 403, { reason: 'sign-in-off', ...signInPart(ctx) })
+    : no(`only a signed-in browser may do this. ${ctx.signInHave?.text ?? ''}`.trim(), 403, { reason: 'no-session', ...signInPart(ctx) })
+}
+
+/** Answering an agent's permission prompt: a signed-in Full or Owner session, sign-in required. Null = allowed. */
+export function requireFullSession(ctx: RouteCtx): Response | null {
+  const why = fullSessionRefusal(ctx)
+  if (!why) return null
+  if (why === 'needs-full') return no('this needs Full: this device is signed in at a lower level. Sign in with the PIN, password or a passkey to do it.', 403, { reason: 'owner-only', ...signInPart(ctx) })
+  return why === 'sign-in-off'
+    ? no('sign-in is off on this computer: turn it on to answer this here', 403, { reason: why, ...signInPart(ctx) })
+    : no(`only a signed-in session may do this. ${ctx.signInHave?.text ?? ''}`.trim(), 403, { reason: why, ...signInPart(ctx) })
 }
 
 export function ownerSessionRefusal(ctx: RouteCtx): OwnerRefusal | null {
   if (isOwnerSession(ctx) && ctx.signIn === true) return null
-  return ctx.via === 'perimeter' || (ctx.via === 'session' && ctx.signIn === false) ? 'sign-in-off' : 'no-session'
+  if (ctx.via === 'perimeter' || (ctx.via === 'session' && ctx.signIn === false)) return 'sign-in-off'
+  // A signed-in Full (or lower) device: a session, but not Owner.
+  return ctx.via === 'session' ? 'needs-owner' : 'no-session'
 }
 
 /** The refusal for ownerSessionRefusal, or null when it is the owner's session. */
@@ -98,7 +137,9 @@ export function requireOwnerSession(ctx: RouteCtx): Response | null {
   if (!why) return null
   return why === 'sign-in-off'
     ? no('sign-in is off on this computer: turn it on to answer this here', 403, { reason: why, ...signInPart(ctx) })
-    : no(`only a signed-in session may do this. ${ctx.signInHave?.text ?? ''}`.trim(), 403, { reason: why, ...signInPart(ctx) })
+    : why === 'needs-owner'
+      ? no(NEEDS_OWNER_TEXT, 403, { reason: 'owner-only', ...signInPart(ctx) })
+      : no(`only a signed-in session may do this. ${ctx.signInHave?.text ?? ''}`.trim(), 403, { reason: why, ...signInPart(ctx) })
 }
 
 /**
@@ -113,12 +154,18 @@ export function requireOwnerSession(ctx: RouteCtx): Response | null {
  */
 export function requireOwner(ctx: RouteCtx): Response | null {
   if (isOwnerSession(ctx)) return null
-  return no(`only the owner can change this: sign in on this dashboard and do it there. ${ctx.signInHave?.text ?? 'Use the PIN, password or a passkey if one is set.'}`, 403, { reason: 'owner-only', ...signInPart(ctx) })
+  return no(`${ctx.via === 'session' ? NEEDS_OWNER_TEXT : 'only the owner can change this: sign in on this dashboard and do it there.'} ${ctx.signInHave?.text ?? 'Use the PIN, password or a passkey if one is set.'}`, 403, { reason: 'owner-only', ...signInPart(ctx) })
 }
 
-/** Locked asks for the owner where Home asks for full access: the power routes (a shell, launch commands, secrets). */
+/** A signed-in session at Full or Owner (sign-in need not be required): the shell, launch command and secrets in Locked. */
+export function requireFullDevice(ctx: RouteCtx): Response | null {
+  if (isFullSession(ctx)) return null
+  return no(`only a signed-in Full or Owner device can do this: sign in on this dashboard and do it there. ${ctx.signInHave?.text ?? 'Use the PIN, password or a passkey if one is set.'}`, 403, { reason: 'owner-only', ...signInPart(ctx) })
+}
+
+/** Locked asks for a signed-in Full device where Home asks for full access: the power routes (a shell, launch commands, secrets). */
 export function requirePower(ctx: RouteCtx): Response | null {
-  return requireFull(ctx.access) ?? (ctx.profile === 'locked' ? requireOwner(ctx) : null)
+  return requireFull(ctx.access) ?? (ctx.profile === 'locked' ? requireFullDevice(ctx) : null)
 }
 
 /**

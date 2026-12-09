@@ -358,7 +358,7 @@ describe('joining: the link, the pin, https only', () => {
 // ------------------------------------------------------------------ who may add a worker
 
 describe('Add worker: only the owner’s full signed-in session, from any device', () => {
-  const owner = { access: 'full' as const, via: 'session' as const, signIn: true, scope: 'full' as const, peerIp: '100.64.0.7' }
+  const owner = { access: 'full' as const, via: 'session' as const, signIn: true, scope: 'owner' as const, peerIp: '100.64.0.7' }
   async function rig() {
     const home = await authHome(true)
     const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null })
@@ -2138,7 +2138,7 @@ describe('the worker port opens only when something needs it', () => {
     const ticks: (() => Promise<void>)[] = []
     const home = await authHome(o.signIn)
     if (o.invite) { const r = await createInvite(authDir(home), 'worker-box'); if (!r.ok) throw new Error(r.error) }
-    const cookie = `sya_session=${await createSession(authDir(home), 'owner', { meta: { scope: 'full' } })}`
+    const cookie = `sya_session=${await createSession(authDir(home), 'owner', { meta: { scope: 'owner' } })}`
     const err = spyOn(console, 'error').mockImplementation(() => {})
     const s = await startDaemon({
       port: 0, hostname: '::', version: 'test', seeyouraiHome: home, hasSession: async () => false, tailnet: selfNet,

@@ -9,11 +9,11 @@ const NOW = Date.UTC(2026, 11, 2, 14, 53)
 const DAY = 24 * 60 * 60 * 1000
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 
-const device = (id: string, name: string, kind: string, scope: 'full' | 'no-terminal' | 'chat', approvedDaysAgo: number, seenMinutesAgo: number, handle: string) => ({
+const device = (id: string, name: string, kind: string, scope: 'owner' | 'full' | 'no-terminal' | 'chat', approvedDaysAgo: number, seenMinutesAgo: number, handle: string) => ({
   id: handle, kind: 'device', label: `"${name}" — ${kind} (approved, code K7P2)`,
   createdAt: NOW - approvedDaysAgo * DAY, expiresAt: NOW + (90 - approvedDaysAgo) * DAY,
   ip: '192.0.2.44', hostname: 'demo-host.lan', device: kind, lastSeenAt: NOW - seenMinutesAgo * 60_000,
-  capabilities: { terminal: scope === 'full' },
+  capabilities: { terminal: scope === 'full' || scope === 'owner' },
   scope,
   deviceId: id, name, approvedAt: NOW - approvedDaysAgo * DAY,
 })
@@ -30,6 +30,14 @@ const devicesState = {
   mine: '1'.repeat(32),
   signIn: { mode: 'on', pin: true, password: false, passkeys: 1, hosts: [] },
 }
+
+// A PIN sign-in is Owner. Shown beside an approved device at Full, which is not.
+const loginOwner = {
+  id: 's-4f2a9c71b3d80e65', kind: 'login', label: 'PIN · Chrome on macOS',
+  createdAt: NOW - 3 * DAY, expiresAt: NOW + 27 * DAY, ip: '192.0.2.10', hostname: 'demo-host.lan', device: 'Chrome on macOS',
+  lastSeenAt: NOW - 2 * 60_000, capabilities: { terminal: true }, scope: 'owner', deviceId: null, name: null, approvedAt: null,
+}
+const levelsState = { ...devicesState, sessions: [loginOwner, ...devicesState.sessions], mine: loginOwner.id }
 
 const accessState = {
   profile: 'locked', signIn: 'on', terminal: true, configured: true, pin: true, password: false, passkeys: 1,
@@ -63,8 +71,22 @@ export const scenes: Scene[] = [
     },
     ready: `!!document.querySelector('#waitQr svg path') && /Pair this device/.test(document.body.innerText)`,
   }),
+  shot('access-levels-phone', 'Access page on a phone: the four access levels (Chat only, No Terminal, Full, Owner) with GitHub\'s name in grey, and who has which', 'computers', {
+    path: '/access', size: [390, 1800], motion: 'reduce',
+    answer: { '**/api/access': { ...accessState, scope: 'owner' }, '**/api/devices': levelsState, '**/api/devices/names': { names: {} } },
+    ready: `${drawn} && document.querySelectorAll('[data-device-id]').length === 3 && !!document.querySelector('[data-level=owner]')`,
+    clip: { js: `document.querySelector('section[aria-label="Access levels"]')` },
+    pad: [20, 0, 16],
+  }),
+  shot('access-owner-row-phone', 'Access page on a phone: a PIN sign-in is Owner, and an Owner can lower its level (the picker offers lower levels only)', 'computers', {
+    path: '/access', size: [390, 2800], motion: 'reduce',
+    answer: { '**/api/access': { ...accessState, scope: 'owner' }, '**/api/devices': { ...levelsState, mine: '' }, '**/api/devices/names': { names: {} } },
+    ready: `${drawn} && document.querySelectorAll('[data-device-id]').length === 3 && !!document.querySelector('select[aria-label^="Scope for PIN"]')`,
+    clip: { js: `document.querySelector('select[aria-label^="Scope for PIN"]').closest('[data-slot=card]')` },
+    pad: [16, 0, 16],
+  }),
   shot('pairing-access-scopes-phone', 'Access page on a phone showing approved devices with their scopes (Full, No Terminal, Chat only)', 'computers', {
-    path: '/access', size: [390, 1200], motion: 'reduce',
+    path: '/access', size: [390, 1800], motion: 'reduce',
     answer: { '**/api/access': accessState, '**/api/devices': devicesState, '**/api/devices/names': { names: {} } },
     ready: `${drawn} && document.querySelectorAll('[data-device-id]').length === 3`,
     clip: { js: `[...document.querySelectorAll('[data-device-id]')][0].closest('[data-slot=card]') ?? document.querySelector('[data-device-id]').parentElement` },

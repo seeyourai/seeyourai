@@ -8,7 +8,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { api, type DeviceRequestInfo, type SessionScope } from '../api.ts'
+import { api, type DeviceRequestInfo, type GrantableScope } from '../api.ts'
+import { GRANTABLE_LEVELS } from '../access-levels.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Property, PropertyList } from '../components/PropertyList.tsx'
 import { navigate } from '../hooks.ts'
@@ -25,11 +26,7 @@ const safeTime = (ms: unknown): string => {
   try { return typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '' } catch { return '' }
 }
 
-const SCOPE_CHOICES: readonly { value: SessionScope; label: string; about: string }[] = [
-  { value: 'no-terminal', label: 'No Terminal', about: 'Everything except Terminal' },
-  { value: 'chat', label: 'Chat only', about: 'View dashboard & chat with agents' },
-  { value: 'full', label: 'Full', about: 'Everything, including Terminal' },
-]
+const SCOPE_CHOICES = GRANTABLE_LEVELS
 
 export function ApproveView({ requestId }: { requestId?: string }) {
   const id = (requestId ?? '').trim()
@@ -39,7 +36,7 @@ export function ApproveView({ requestId }: { requestId?: string }) {
   const [loading, setLoading] = useState(validId)
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [scope, setScope] = useState<SessionScope>('no-terminal')
+  const [scope, setScope] = useState<GrantableScope>('no-terminal')
 
   const load = useCallback(async () => {
     if (!validId) { setLoading(false); return }
@@ -176,10 +173,10 @@ export function ApproveView({ requestId }: { requestId?: string }) {
                     role="radio"
                     aria-checked={active}
                     disabled={busy !== null}
-                    onClick={() => setScope(c.value)}
-                    className={`flex items-center justify-between rounded-ctl border px-3 py-2 text-left transition-colors ${active ? 'border-brand bg-raised text-fg' : 'border-line bg-surface text-dim hover:bg-raised'}`}
+                    onClick={() => setScope(c.value as GrantableScope)}
+                    className={`flex flex-col items-start gap-0.5 rounded-ctl border px-3 py-2 text-left transition-colors ${active ? 'border-brand bg-raised text-fg' : 'border-line bg-surface text-dim hover:bg-raised'}`}
                   >
-                    <span className="text-sm font-medium">{c.label}</span>
+                    <span className="text-sm font-medium">{c.label} <span className="font-normal text-faint">{c.github}</span></span>
                     <span className="text-xs text-faint">{c.about}</span>
                   </button>
                 )

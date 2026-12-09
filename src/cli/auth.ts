@@ -5,7 +5,7 @@ import { publicDashboardUrl } from '../lib/access/tls-cert.ts'
 import { adminEnroll, adminShow } from '../commands/admin.ts'
 import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
 import { daemonTlsServing } from '../lib/access/daemon-proof.ts'
-import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS } from '../lib/access/scope-policy.ts'
+import { DEFAULT_DEVICE_SCOPE, isGrantableScope, isSessionScope, SCOPE_LABELS } from '../lib/access/scope-policy.ts'
 import { authDir } from '../lib/access/auth-store.ts'
 import { createDeviceRequestStore } from '../lib/access/device-requests.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME } from './context.ts'
@@ -141,7 +141,7 @@ async function cmdAuth(args: string[]): Promise<void> {
       if (positionals[1] === 'approve' || positionals[1] === 'deny') {
         const what = positionals[2] ?? die(`usage: seeyourai auth devices ${positionals[1]} <code>`)
         const rawScope = values.scope
-        if (rawScope !== undefined && !isSessionScope(rawScope)) die("usage: --scope must be 'full', 'no-terminal', or 'chat'")
+        if (rawScope !== undefined && !isGrantableScope(rawScope)) die("usage: --scope must be 'full', 'no-terminal', or 'chat'")
         const r = await authDeviceDecide(what, positionals[1] === 'approve' ? 'approved' : 'denied', deps, rawScope)
         process.stdout.write(r.text)
         if (!r.ok) process.exitCode = 1
