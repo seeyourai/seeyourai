@@ -11,6 +11,15 @@ export type JobBilling = (typeof JOB_BILLINGS)[number]
 export const JOB_OUTCOMES = ['done', 'blocked', 'failed', 'interrupted'] as const
 export type JobOutcome = (typeof JOB_OUTCOMES)[number]
 
+/** What the record keeps of the agent package a job was sent (the package itself is deleted with the job folder). */
+export interface JobPackage {
+  /** SHA-256 of the .tar.gz, as the worker checked it. */
+  sha256: string
+  files: number
+  /** The files' bytes together. */
+  bytes: number
+}
+
 /** The parts of a job the record needs: a job, as the dashboard receives it, fits. */
 export interface RunRecordJob {
   id: string
@@ -33,6 +42,8 @@ export interface RunRecordJob {
   costUsd?: number
   /** How it ended; absent while it is open. */
   outcome?: JobOutcome
+  /** The agent package it was sent, when it had one. */
+  package?: JobPackage
 }
 
 /** The record's runner label for a harness setting (none = Claude Code, the default); a harness it does not know is undefined, never guessed. */

@@ -104,7 +104,7 @@ async function exampleLocalJobs(home: string, now: number) {
   mkdirSync(jobsDir(home), { recursive: true })
   const put = (j: { id: string } & Record<string, unknown>) => writeFileSync(join(jobsDir(home), `${j.id}.json`), JSON.stringify(j))
   const done = newJob({ id: 'j-0000000002', worker: LOCAL_WORKER, prompt: 'Tidy the example notes.', harness: 'claude', askedBy: 'helperbot' }, now - 50 * MIN)
-  put({ ...done, status: 'done', claimedAt: now - 49 * MIN, startedAt: now - 49 * MIN, endedAt: now - 44 * MIN, outcome: 'done', billing: 'plan' })
+  put({ ...done, status: 'done', claimedAt: now - 49 * MIN, startedAt: now - 49 * MIN, endedAt: now - 44 * MIN, outcome: 'done', billing: 'plan', package: { sha256: '3fa9c1d2e4b5'.padEnd(64, '0'), files: 7, bytes: 12_400 } })
   const running = newJob({ id: 'j-0000000003', worker: LOCAL_WORKER, prompt: 'Summarize the example garden notes.', harness: 'claude', askedBy: 'helperbot' }, now - 3 * MIN)
   put({ ...running, status: 'running', claimedAt: now - 2 * MIN, startedAt: now - 2 * MIN, beatAt: now })
   return { jobs: createJobService({ home, authDirPath: dir, botDir: async () => null, now: () => now, localEnabled: async () => true }) }

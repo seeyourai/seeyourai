@@ -44,20 +44,30 @@ export function findHarnessBin(bin: string, pathEnv: string | undefined = proces
   return Bun.which(bin, { PATH: [pathEnv, join(userHome, '.local', 'bin')].filter(Boolean).join(':') })
 }
 
-/** The exact command line for Claude Code. The prompt goes on stdin; the settings by file. */
-export function jobArgs(claudeBin: string, settingsFile: string, model?: string): string[] {
+/**
+ * The exact command line for Claude Code. The prompt goes on stdin; the settings by file.
+ *
+ * Always `--safe-mode` and `--setting-sources ''`: no CLAUDE.md/AGENTS.md, skills, plugins, hooks,
+ * MCP, custom agents, and no settings but the file below, so nothing in the job's own (writable)
+ * folder can change how the job is loaded. An agent package (lib/jobs/agent-package.ts) is given
+ * the one safe way: `--append-system-prompt-file` naming a file in a READ-ONLY folder outside the
+ * job's folder (checked against Claude Code 2.1.341: it works with --safe-mode, and nothing else
+ * from that folder is read as configuration).
+ */
+export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string): string[] {
   return [
     claudeBin, '-p',
     '--output-format', 'stream-json', '--verbose',
-    '--safe-mode', // no CLAUDE.md/AGENTS.md, skills, plugins, hooks, MCP, custom agents
+    '--safe-mode',
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-    '--setting-sources', '', // no user, project or local settings: only the file below
+    '--setting-sources', '', // none: only the file below
     '--settings', settingsFile,
     '--tools', JOB_TOOLS,
     '--permission-mode', 'dontAsk',
     '--permission-prompts', 'none',
     '--no-session-persistence',
     '--no-chrome',
+    ...(promptFile ? ['--append-system-prompt-file', promptFile] : []),
     ...(model ? ['--model', model] : []),
   ]
 }
@@ -115,12 +125,14 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
  * The job's settings: the Bash sandbox on and required (no running outside it), writes only in
  * the job folder, and the worker's private places (privatePlaces) unreadable by every tool.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[] }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageDir?: string }): Record<string, unknown> {
   const deny = o.privateDirs.flatMap(d => [`Read(${abs(d)})`, `Edit(${abs(d)})`, `Write(${abs(d)})`])
+  // The agent package: readable, never writable (permissions and sandbox both say so).
+  if (o.packageDir) deny.push(`Edit(${abs(o.packageDir)})`, `Write(${abs(o.packageDir)})`)
   return {
     permissions: {
       defaultMode: 'dontAsk',
-      allow: ['Bash', `Read(${abs(o.jobDir)})`, `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, 'Glob', 'Grep'],
+      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, 'Glob', 'Grep'],
       deny,
     },
     sandbox: {
@@ -130,6 +142,7 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[] }): Recor
       allowUnsandboxedCommands: false,
       filesystem: {
         allowWrite: [o.jobDir],
+        ...(o.packageDir ? { denyWrite: [o.packageDir] } : {}),
         denyRead: o.privateDirs,
       },
     },
@@ -175,13 +188,15 @@ export function buildJobCommand(o: {
   model?: string
   ambient: Record<string, string | undefined>
   ollama?: { url: string; configDir: string }
+  /** The agent package's system prompt file, in a read-only folder outside the job's (claude and ollama only). */
+  promptFile?: string
 }): { args: string[]; env: Record<string, string>; stdin?: string } {
   switch (o.harness) {
     case 'claude':
-      return { args: jobArgs(o.bin, o.settingsFile, o.model), env: jobEnv(o.ambient), stdin: o.prompt }
+      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile), env: jobEnv(o.ambient), stdin: o.prompt }
     case 'ollama':
       return {
-        args: jobArgs(o.bin, o.settingsFile, o.model),
+        args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile),
         env: ollamaJobEnv(o.ambient, { url: o.ollama?.url ?? DEFAULT_OLLAMA_URL, configDir: o.ollama!.configDir, model: o.model }),
         stdin: o.prompt,
       }

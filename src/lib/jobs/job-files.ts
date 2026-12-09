@@ -7,7 +7,7 @@
 // and turns events into notes on the job's card (job-card.ts) with the board code that already
 // exists (lib/bot/board.ts changeBoard), signed as the job.
 
-import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { digest, randomToken, timingSafeEqual } from '../access/auth-store.ts'
@@ -16,6 +16,7 @@ import { changeBoard } from '../bot/board.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { planCard, jobAuthor } from './job-card.ts'
+import type { BuiltPackage } from './agent-package.ts'
 import {
   claim, finish, isFinal, JOB_ID_RE, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
   type Job, type JobBilling, type JobEvent, type JobHarness, type Step,
@@ -44,6 +45,8 @@ export interface JobService {
     askedBy?: string
     card?: { bot: string; id: string }
     billing?: JobBilling
+    /** Makes the agent package for the job once its id is known; an error refuses the job (nothing is saved). */
+    buildPackage?: (jobId: string) => Promise<BuiltPackage>
   }): Promise<Step>
   get(id: string): Promise<Job | null>
   list(o?: { card?: string; worker?: string; agent?: string }): Promise<Job[]>
@@ -51,7 +54,9 @@ export interface JobService {
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   cancel(id: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. */
-  claimNext(worker: string, waitMs?: number, cap?: number): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean }): Promise<{ job: Job; jobKey: string } | null>
+  /** The package of a job, for the worker it is on and only with the job's key; null when there is none (any more). */
+  getPackage(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
   finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown }): Promise<Step>
   /** Time's effects on every open job (lost, timed out, revoked), and late card notes. */
@@ -67,6 +72,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   const log = o.log ?? ((l: string) => process.stderr.write(`daemon: jobs: ${l}\n`))
   const file = (id: string) => join(dir, `${id}.json`)
   const evFile = (id: string) => join(dir, `${id}.events.jsonl`)
+  const pkgFile = (id: string) => join(dir, `${id}.package.tar.gz`)
 
   // One change at a time.
   let chain: Promise<unknown> = Promise.resolve()
@@ -102,6 +108,8 @@ export function createJobService(o: JobServiceOpts): JobService {
   const save = async (job: Job) => {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await writeFileAtomic(file(job.id), `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 })
+    // The package lives as long as the job is open; the record keeps only its hash.
+    if (isFinal(job.status)) await rm(pkgFile(job.id), { force: true }).catch(() => {})
   }
   const allEvents = async (id: string): Promise<JobEvent[]> => {
     const text = await readFile(evFile(id), 'utf8').catch(() => '')
@@ -165,8 +173,18 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (Buffer.byteLength(c.prompt) > MAX_PROMPT_BYTES) return { ok: false, error: `the prompt is over ${MAX_PROMPT_BYTES / 1024} KB`, status: 400 }
       let id = newJobId()
       while (await read(id)) id = newJobId()
-      const job = newJob({ id, ...c }, now())
-      await save(job)
+      let built: BuiltPackage | undefined
+      if (c.buildPackage) {
+        try { built = await c.buildPackage(id) } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e), status: 422 } }
+      }
+      const { buildPackage: _b, ...rest } = c
+      const job = newJob({ id, ...rest, ...(built ? { package: built.record } : {}) }, now())
+      if (built) {
+        await mkdir(dir, { recursive: true, mode: 0o700 })
+        await writeFile(pkgFile(id), built.gz, { mode: 0o600 })
+      }
+      // No package file without a saved job: if the save fails, the file goes too.
+      try { await save(job) } catch (e) { await rm(pkgFile(id), { force: true }).catch(() => {}); throw e }
       wake()
       return { ok: true, job }
     }),
@@ -199,7 +217,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (next !== job) { await save(next); wake() }
       return toCard(next)
     }),
-    claimNext: (worker, waitMs = 0, cap = 1) => waitUntil(waitMs, () => serial(async () => {
+    claimNext: (worker, waitMs = 0, cap = 1, features = {}) => waitUntil(waitMs, () => serial(async () => {
       const enrolled = await enrolledNow()
       if (!enrolled.has(worker)) return null
       const open = (await all()).filter(j => j.worker === worker && !isFinal(j.status))
@@ -212,10 +230,21 @@ export function createJobService(o: JobServiceOpts): JobService {
       const jobKey = randomToken(24)
       const step = claim(job, worker, await digest(jobKey), now())
       if (!step.ok) return null
+      // A worker that does not say it reads agent packages would drop one without a word: end the job with the reason instead.
+      if (step.job.package && features.package === false) {
+        const ended = finish(step.job, worker, { status: 'failed', result: 'this job carries an agent package, and this worker is too old to read one: update it (seeyourai update) and run the job again', exitCode: null }, now())
+        if (ended.ok) { await save(ended.job); wake() }
+        return null
+      }
       await save(step.job)
       wake()
       return { job: await toCard(step.job), jobKey }
     })),
+    getPackage: (id, worker, jobKey) => serial(async () => {
+      const job = await read(id)
+      if (!job || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return null
+      return readFile(pkgFile(id)).catch(() => null)
+    }),
     report: (id, worker, jobKey, seq, events) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }

@@ -26,3 +26,14 @@ export function maskSecrets(s: string): string {
   for (const { re, label } of SECRET_PATTERNS) out = out.replace(re, label)
   return out
 }
+
+/** What kinds of secret `s` holds, by name (never the value): for a check that must stop, not mask. */
+export function secretKinds(s: string): string[] {
+  const kinds = new Set<string>()
+  for (const { re, label } of SECRET_PATTERNS) {
+    re.lastIndex = 0
+    if (re.test(s)) kinds.add(label.startsWith('$1') ? 'key, token or password assignment' : label.replace(/^\[redacted: /, '').replace(/\]$/, ''))
+    re.lastIndex = 0
+  }
+  return [...kinds]
+}

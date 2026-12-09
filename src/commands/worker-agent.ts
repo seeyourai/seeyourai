@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { appendFile, mkdir, readdir, readFile, realpath, rm, statfs } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
 import { arch, cpus, freemem, platform, release, totalmem, uptime } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -22,11 +22,12 @@ import { createNodeIdentifier, type Tailnet } from '../lib/access/host-credentia
 import { newWorkerKeys, parseJoinLink, pinnedTls, probeCert, signWorkerRequest } from '../lib/jobs/worker-trust.ts'
 import { DEFAULT_OLLAMA_URL, providerUrl } from '../lib/bot/provider.ts'
 import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jobSettings } from '../lib/jobs/job-command.ts'
-import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from '../lib/jobs/job-store.ts'
+import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPackage } from '../lib/jobs/job-store.ts'
+import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '../lib/jobs/agent-package.ts'
 import { commandProof, COMMAND_NONCE_RE, describeCommand, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
-import { makeJobDir, removeJobDir } from '../lib/jobs/workspace.ts'
+import { makeJobDir, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { machineLockHeld, tryMachineLock, withMachineLock } from '../lib/system/machine-lock.ts'
 import { hasSession } from '../lib/system/tmux.ts'
@@ -313,6 +314,8 @@ export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
   report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
   finish(body: { status: string; result: string; exitCode: number | null }): Promise<void>
+  /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
+  fetchPackage?(): Promise<Buffer | null>
 }
 
 export interface WorkerJobPayload {
@@ -324,6 +327,8 @@ export interface WorkerJobPayload {
   ref?: string
   harness?: JobHarness
   model?: string
+  /** The agent package the job comes with: its hash is checked on arrival. */
+  package?: Pick<JobPackage, 'sha256' | 'files' | 'bytes'>
 }
 
 /** `seeyourai worker run`: ask for work, run it, report, until revoked or stopped. */
@@ -335,6 +340,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   catch { return { error: 'the primary no longer matches the enrolled Tailscale node' } }
   const f = primaryFetch(primary, d.fetch)
   const jobLock = workerJobLockPath(d.home)
+  if (!machineLockHeld(jobLock)) await sweepLeftovers(d, log)
 
   const loopAc = new AbortController()
   const onParentAbort = () => loopAc.abort(d.signal?.reason)
@@ -367,7 +373,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (!await stillPrimary()) return
       let res: Response
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { signal: loopAc.signal })
+        res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { signal: loopAc.signal, headers: { 'x-worker-features': 'package' } })
       } catch (e) {
         if (loopAc.signal.aborted) return
         log(`cannot reach the primary (${e instanceof Error ? e.message : String(e)}); trying again in 15 s`)
@@ -378,7 +384,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (res.status === 401) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; harness?: unknown; model?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; harness?: unknown; model?: unknown; package?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -405,6 +411,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
           ...(harness ? { harness } : {}),
           ...(typeof j.model === 'string' ? { model: j.model } : {}),
+          ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
         }
         out = await runJob(payload, primaryLink(primary, payload, d), { ...d, signal: loopAc.signal }, log)
       } finally { release() }
@@ -481,6 +488,13 @@ async function resolveJobHarness(harness: JobHarness, d: RunDeps): Promise<{ ok:
   }
 }
 
+/** The package fields of a job as the primary sent them, or undefined. */
+function packageOf(raw: unknown): WorkerJobPayload['package'] | undefined {
+  const p = raw as Record<string, unknown> | null
+  if (!p || typeof p.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(p.sha256)) return undefined
+  return { sha256: p.sha256, files: Number(p.files) || 0, bytes: Number(p.bytes) || 0 }
+}
+
 /** The link of a worker: its calls to the primary it joined. */
 function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDeps, 'fetch'>): JobLink {
   const f = primaryFetch(primary, d.fetch)
@@ -495,6 +509,48 @@ function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDep
       return { cancel: b?.cancel === true }
     },
     finish: async body => { await f(`${base}/finish`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) }) },
+    fetchPackage: async () => {
+      const res = await f(`${base}/package`, { method: 'GET', headers: { 'x-job-key': job.jobKey }, signal: AbortSignal.timeout(30_000) })
+      if (!res.ok) return null
+      const len = Number(res.headers.get('content-length'))
+      if (len > PACKAGE_LIMITS.totalBytes + 64 * 1024) return null
+      const buf = Buffer.from(await res.arrayBuffer())
+      return buf.length > PACKAGE_LIMITS.totalBytes + 64 * 1024 ? null : buf
+    },
+  }
+}
+
+/** Where agent packages are unpacked: `.package/` in the jobs root (a name no job id can have). */
+export const packageRoot = (d: Pick<RunDeps, 'home' | 'jobsRoot'>): string => join(d.jobsRoot ?? workerJobsRoot(d.home), '.package')
+
+/** Remove one unpacked package (read-only, so unlocked first), by the same exact-folder rules as a job's folder. */
+async function removePackageDir(d: RunDeps, id: string, log: (l: string) => void): Promise<void> {
+  const root = packageRoot(d)
+  if (await refuseRemoval(d.home, id, d.botDirs, root)) return
+  await unlockForRemoval(join(root, id)).catch(() => {})
+  const r = await removeJobDir(d.home, id, d.botDirs, root)
+  if (!r.removed && r.why !== 'not there') log(`job ${id}: left its package folder in place: ${r.why}`)
+  await rmdir(root).catch(() => {}) // only when empty
+}
+
+/**
+ * Folders (and packages, and settings files) a worker that was stopped hard left behind: nothing
+ * runs yet, so every job-id folder in the jobs root is old. Skipped while another run holds the
+ * machine's job lock.
+ */
+export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Promise<void> {
+  const root = d.jobsRoot ?? workerJobsRoot(d.home)
+  for (const [base, isPkg] of [[root, false], [join(root, '.package'), true]] as const) {
+    for (const name of await readdir(base).catch(() => [] as string[])) {
+      if (!JOB_ID_RE.test(name)) continue
+      if (isPkg) await unlockForRemoval(join(base, name)).catch(() => {})
+      const r = await removeJobDir(d.home, name, d.botDirs, base)
+      if (r.removed) log(`removed a folder left by an earlier run: ${join(base, name)}`)
+      else if (r.why !== 'not there') log(`could not remove ${join(base, name)}: ${r.why}`)
+    }
+  }
+  for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
+    if (/^j-[a-z0-9]+\.(settings\.json|claude)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -533,6 +589,9 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
 
   let cloneDir: string | null = null
   let revoked = false
+  // Where an agent package is unpacked: read-only, beside the jobs' folders and never inside one.
+  const pkgRoot = packageRoot(d)
+  let pkgDir: string | null = null
   try {
     if (job.repo) {
       try {
@@ -544,10 +603,32 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
       }
     }
 
+    // The agent package: fetched over the same link, its hash checked, then written into a
+    // READ-ONLY folder outside the job's own and given to Claude Code as extra system prompt.
+    let promptFile: string | undefined
+    if (job.package) {
+      if (job.repo || (harness !== 'claude' && harness !== 'ollama')) {
+        await failEarly('an agent package is only sent to jobs without a repo, run by Claude Code or Ollama')
+        return 'ok'
+      }
+      try {
+        const gz = await link.fetchPackage?.()
+        if (!gz) throw new PackageError('the package could not be fetched from the primary')
+        pkgDir = await makeJobDir(d.home, job.id, pkgRoot)
+        const done = await unpackPackage(gz, { sha256: job.package.sha256, jobId: job.id, destDir: pkgDir, now: now() })
+        promptFile = done.promptFile
+        pkgDir = done.dest
+        log(`job ${job.id}: package ${done.files} files, ${done.bytes} bytes, ${job.package.sha256.slice(0, 12)}`)
+      } catch (e) {
+        await failEarly(`the agent package was refused: ${e instanceof Error ? e.message : String(e)}`)
+        return 'ok'
+      }
+    }
+
     const real = async (p: string) => realpath(p).catch(() => p)
     const privateDirs = privatePlaces({ jobDir: dir, userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? [])] })
     await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
-    await writeFileAtomic(settingsFile, JSON.stringify(jobSettings({ jobDir: dir, privateDirs }), null, 2), { mode: 0o600 })
+    await writeFileAtomic(settingsFile, JSON.stringify(jobSettings({ jobDir: dir, privateDirs, ...(pkgDir ? { packageDir: pkgDir } : {}) }), null, 2), { mode: 0o600 })
     if (harness === 'ollama') await mkdir(ollamaConfigDir, { recursive: true, mode: 0o700 })
 
     const cmd = buildJobCommand({
@@ -557,6 +638,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
       settingsFile,
       model: job.model,
       ambient: d.env,
+      promptFile,
       ollama: harness === 'ollama' ? { url: resolved.ollamaUrl!, configDir: ollamaConfigDir } : undefined,
     })
     const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: dir, env: cmd.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -678,6 +760,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
   } finally {
     await rm(settingsFile, { force: true }).catch(() => {})
     if (harness === 'ollama') await rm(ollamaConfigDir, { recursive: true, force: true }).catch(() => {})
+    if (pkgDir) await removePackageDir(d, job.id, log)
     const r = await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
     if (!r.removed) log(`job ${job.id}: left its folder in place: ${r.why}`)
     if (cloneDir) await pruneJobWorktree(cloneDir, d.gitExec)

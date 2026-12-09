@@ -2,7 +2,8 @@
 // computer's OWN daemon on loopback (commands/job-routes.ts). It never starts or restarts a
 // daemon, and it only talks to the daemon of its own home (lib/access/daemon-proof.ts).
 //
-//   run --on <worker> [--card <id>] [--bot <name>] [--timeout 30m] [--detach] "<prompt>"
+//   run --on <worker> [--card <id>] [--memory a,b] [--bot <name>] [--timeout 30m] [--detach] "<prompt>"
+//   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
 //   logs <id> [--follow]     status <id>     cancel <id>     list [--card <id>] [--worker <name>]
 //
 // Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
@@ -10,6 +11,7 @@
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
+import { packageWords } from '../lib/jobs/agent-package.ts'
 import { boardBot } from './board-cli.ts'
 
 export interface JobCliDeps {
@@ -79,16 +81,18 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   const api = await client(d)
   switch (verb) {
     case 'run': {
-      const f = flags(rest, ['on', 'card', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model'], ['detach'])
+      const f = flags(rest, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model'], ['detach'])
       const on = f.v.on ?? (() => { throw new Stop('which worker? --on <name> (seeyourai worker list)') })()
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
       if (f.v.ref && !f.v.repo) throw new Stop('--ref requires --repo <url>')
+      if (f.v.memory && !(f.v.bot ?? d.env.BOT_NAME)) throw new Stop('--memory needs the asking agent: --bot <name>')
       let bot = f.v.bot ?? d.env.BOT_NAME
-      if (f.v.card && !bot) bot = (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
+      if ((f.v.card || f.v.memory) && !bot) bot = (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
       const body = {
         on, prompt,
         ...(f.v.card ? { card: f.v.card } : {}),
+        ...(f.v.memory ? { memory: f.v.memory } : {}),
         ...(bot ? { bot } : {}),
         ...(f.v.timeout ? { timeoutSec: parseTimeout(f.v.timeout) } : {}),
         ...(f.v.repo ? { repo: f.v.repo } : {}),
@@ -108,6 +112,13 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         return 0
       }
       return follow(api, job.id, d)
+    }
+    case 'package': {
+      const f = flags(rest, ['card', 'memory'], [])
+      const agent = f.pos[0] ?? d.env.BOT_NAME ?? (() => { throw new Stop('which agent? seeyourai job package <agent> [--card ID] [--memory a,b]') })()
+      const r = await api('POST', '/api/jobs/package', { bot: agent, ...(f.v.card ? { card: f.v.card } : {}), ...(f.v.memory ? { memory: f.v.memory } : {}) })
+      d.write(String(r.text))
+      return 0
     }
     case 'logs': {
       const f = flags(rest, [], ['follow'])
@@ -143,13 +154,14 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
   }
-  throw new Stop(`job: unknown verb '${verb}' (run|logs|status|cancel|list)`)
+  throw new Stop(`job: unknown verb '${verb}' (run|package|logs|status|cancel|list)`)
 }
 
 export function statusLine(j: Job): string {
   const card = j.card ? ` card ${j.card.id}` : ''
   const why = j.reason && j.status !== 'done' ? ` (${j.reason})` : ''
-  return `${j.id}  ${j.status}${why}  on ${j.worker}${card}  ${new Date(j.createdAt).toISOString().replace('T', ' ').slice(0, 16)}`
+  const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
+  return `${j.id}  ${j.status}${why}  on ${j.worker}${card}  ${new Date(j.createdAt).toISOString().replace('T', ' ').slice(0, 16)}${pkg}`
 }
 
 type Api = (method: string, path: string, body?: unknown) => Promise<Record<string, unknown>>

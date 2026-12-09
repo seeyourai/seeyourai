@@ -147,6 +147,38 @@ A job there runs as the same user as the dashboard service, so its only walls ar
 (below). Its folder is under `<home>/local-jobs/` (one per slot), apart from the job store, and it cannot read
 the job store or another running job's folder. Turning it off stops the runner, ends the job running now, and fails jobs still waiting.
 
+## What an agent sends with a job (the agent package)
+
+A job asked for by an agent (`--bot`, or from a card) goes with a small package of that agent: one `.tar.gz`
+of its instructions (`AGENTS.md`, with the files it imports written in, inside its own folder only; any other
+`@path` is made inert), its own skills, the card (title, description, acceptance, the last 10 notes, links) and
+the memory notes the rules below pick. The job record keeps the package's SHA-256; the worker fetches the package
+over its pinned connection with the job's key, checks the hash, and unpacks it into a **read-only folder outside the
+job's own** (`<jobs>/.package/<job id>/`, files 0400, folders 0500, and denied for writing by the job's permissions and
+sandbox). The job's own folder starts empty. When the job ends both are deleted, and the record keeps only the hash,
+shown on the run as "Package: 7 files, 12 KB, 3fa9c1d2e4b5". A package is good for 3 hours from when it is built. A worker
+clears any folder an earlier run left behind when it starts. A worker too old to read packages is not handed the job:
+it ends with a message to update it.
+
+Which notes go in is decided by rules, not a model: a note with `package: always` in its front matter, a note the
+card links as `[[slug]]`, and notes named with `--memory slug,slug` (`shared:slug` for the shared tier; not the
+`MEMORY` index). Never a restart handoff, never a note marked `private: true`, never a link (`CLAUDE.md` may be a link
+to `AGENTS.md` beside it) or a file outside the agent's folder.
+Limits: 1 MB in all, and 200 KB or 40 notes of memory. Over a limit, or a file that looks like a secret
+(token patterns), and the job does not start: the error names the part or the file, never the secret.
+
+```
+seeyourai job package helperbot --card HELP-7 --memory tomato-plan   # list what would be sent; nothing is sent
+seeyourai job run --on demo-linux --bot helperbot --card HELP-7 --memory tomato-plan
+```
+
+How it loads: the job runs exactly as any other (safe mode, no settings source: nothing in its own folder counts as
+settings, hooks, agents or instructions, so it cannot change how it is loaded), plus the agent's instructions as extra
+system prompt from the read-only file. The agent's skills are listed there by name and description with the path of
+each; the job Reads one when it needs it. They are written instructions, not Claude Code skills: no Skill tool, and a
+`!command` in one is only text. A job with a `--repo`, or run by another tool than Claude Code or Ollama, goes without a
+package, as before.
+
 ## What a job can and cannot do
 
 A job **can**:
@@ -163,8 +195,8 @@ A job **cannot**:
 - see the worker's environment, apart from a short list it needs to run (`HOME`, `PATH`, the
   locale, proxy settings, Claude Code's login). In particular, no bot tokens, no `SEEYOURAI_*`
   settings, no `GH_TOKEN` and no API keys,
-- load `CLAUDE.md`, skills, plugins, hooks or MCP servers. That means no Telegram, no mail and no
-  dashboard tools,
+- load `CLAUDE.md` or skills of the worker or its agents, or any plugins, hooks or MCP servers (only the
+  agent's own package, above, as text). That means no Telegram, no mail and no dashboard tools,
 - ask anyone for permission (anything not allowed is refused), use the web tools (WebFetch, WebSearch), or keep a session.
 
 When a job ends, its folder is deleted, and only that exact folder. The worker refuses to delete

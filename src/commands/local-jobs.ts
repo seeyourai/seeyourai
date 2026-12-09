@@ -3,6 +3,7 @@
 // timeout, cancel and run record: it is worker-agent.ts's runJob, linked straight to the job
 // service instead of over the worker port. Off until the owner turns it on; `max` at once.
 
+import { unlockForRemoval } from '../lib/jobs/agent-package.ts'
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -87,6 +88,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       return r.status === 404 || r.status === 403 ? 'gone' : { cancel: false }
     },
     finish: async body => { await o.jobs.finish(id, LOCAL_WORKER, jobKey, body) },
+    fetchPackage: () => o.jobs.getPackage(id, LOCAL_WORKER, jobKey),
   })
 
   const pidDir = join(o.home, 'local-jobs', 'pids')
@@ -128,6 +130,14 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         const r = await removeJobDir(o.home, id, botDirs, root)
         if (!r.removed && r.why !== 'not there') log(`left ${id} in place: ${r.why}`)
       }
+      // And the read-only agent packages beside them.
+      const pk = join(root, '.package')
+      for (const id of await readdir(pk).catch(() => [] as string[])) {
+        if (!JOB_ID_RE.test(id)) continue
+        await unlockForRemoval(join(pk, id)).catch(() => {})
+        const r = await removeJobDir(o.home, id, botDirs, pk)
+        if (!r.removed && r.why !== 'not there') log(`left the package of ${id} in place: ${r.why}`)
+      }
     }
   }
 
@@ -166,6 +176,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
           ...(job.ref ? { ref: job.ref } : {}),
           ...(harness ? { harness } : {}),
           ...(job.model ? { model: job.model } : {}),
+          ...(job.package ? { package: job.package } : {}),
         }, link, {
           tailnet: localTailnet, env: process.env, userHome: homedir(),
           ...o.deps, home: o.home, signal, botDirs: await (o.botDirs ?? (() => defaultBotDirs(o.home)))(),
