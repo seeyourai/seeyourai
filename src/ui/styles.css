@@ -268,7 +268,7 @@ code, pre, .mono { font-family: var(--mono); }
   .topbar, .shell.bare .topbar { margin: 0 -14px 12px; padding: calc(6px + var(--safe-top)) max(14px, var(--safe-right)) 6px max(14px, var(--safe-left)); }
   /* The descriptor beside the name is desktop chrome; on a phone the current view earns the space. */
   .wordmark .sub { display: none; }
-  /* The week grid is for a wide screen; a phone has the list (/schedules/week still opens). */
+  /* Day, week, and month fit this width: the week is seven columns, not a sideways scroll. */
   /* Talk (the chat) is pinned to the visible viewport just like chat-shell: the page does not scroll,
      the message list does, and the composer rides directly above the software keyboard. */
   html.talk-shell-on, html.talk-shell-on body { overflow: hidden; overscroll-behavior: none; }

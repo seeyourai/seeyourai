@@ -15,7 +15,7 @@ import { ActivityView } from './ActivityView.tsx'
 import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
 import { BotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
-import { AgendaView } from './AgendaView.tsx'
+import { SchedulesPage } from './SchedulesPage.tsx'
 import { useChatChannels } from '../components/ChatChannels.tsx'
 import { useBotChatSearch } from '../components/ChatSearchBar.tsx'
 import { useBotChatShared } from '../components/ChatSharedSheet.tsx'
@@ -88,7 +88,7 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
             <div className="mb-3"><ReadOnlyNote host={host} /></div>
             {tab === 'board' ? <BoardTab bot={bot} readOnly />
               : tab === 'activity' ? <ActivityView bot={bot} readOnly />
-              : tab === 'schedules' ? <AgendaView bot={bot} readOnly />
+              : tab === 'schedules' ? <SchedulesPage bot={bot} readOnly />
               : null}
           </>
         )

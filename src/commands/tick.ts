@@ -11,12 +11,13 @@ import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
 import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { cronMatches } from '../lib/bot/cron.ts'
-import { markCronRun, markOneTime } from '../lib/bot/schedule-edit.ts'
-import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseWhen, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
+import { markCronRun, markOneTime, markWindowEnded, markWindowStart } from '../lib/bot/schedule-edit.ts'
+import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, parseWindowEndedFrontmatter, parseWindowStartFrontmatter, tickStamp, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
+import { parseRepeat, repeatMatches, repeatProblem, windowCloseDue, windowEndPrompt } from '../lib/bot/schedule-repeat.ts'
 import { localDateKey, onceWords, parseAtDate, parseCountValue, parseLocalDate, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { opsAlert } from './ops-alert.ts'
 import { reconcileCheck } from './reconcile-check.ts'
-import { runSchedule, runWaitingSchedules } from './run-schedule.ts'
+import { runSchedule, runWaitingSchedules, type PreparedRun } from './run-schedule.ts'
 import { recordWaitingCheck, type WhenJob } from '../lib/bot/schedule-check.ts'
 import { isCheckApproved } from '../lib/bot/schedule-check-approval.ts'
 import { launchWhenCheck } from './schedule-check.ts'
@@ -41,7 +42,8 @@ export async function tickOne(
     autosync: () => Promise<void>
     log: Logger
     alert?: (message: string) => Promise<boolean>
-    run?: (ctx: BotContext, name: string, log: Logger) => Promise<boolean>
+    /** `prepared` is a prompt already written, such as the window's wrap-up. A 3-argument run still fits. */
+    run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>
     graceMs?: number
   },
   now = new Date(),
@@ -113,70 +115,119 @@ export async function tickOne(
   }
 
   const graceMs = deps.graceMs ?? ONE_TIME_GRACE_MS
-  const runFn = deps.run ?? ((c, n, l) => runSchedule(c, n, l))
+  const runFn = deps.run ?? ((c, n, l, prepared) => runSchedule(c, n, l, undefined, prepared?.prompt ? prepared : undefined))
   const alertFn = deps.alert ?? (msg => opsAlert(ctx.seeyouraiHome, ctx.harnessDir, msg, { dedupKey: `schedules_${ctx.botName}`, cooldownMs: 0, log }))
 
-  const due: { name: string; oneTime: boolean; countTarget?: number }[] = []
+  const due: { name: string; oneTime: boolean; countTarget?: number; windowed?: boolean }[] = []
   const gated: { name: string; command: string; timeoutSec: number; oneTime: boolean; countTarget?: number }[] = []
+  const closes: { name: string; end: Date }[] = []
   const today = localDateKey(now)
+  const dueMinute = new Date(now)
+  dueMinute.setSeconds(0, 0)
   for (const f of files) {
     const text = await Bun.file(join(ctx.schedulesDir, f)).text()
     if (isPaused(text)) continue
     const cron = parseCronFrontmatter(text)
     const atRaw = parseAtFrontmatter(text)
+    const repeatRaw = parseRepeatFrontmatter(text)
     const name = basename(f, '.md')
-    if (cron && atRaw) {
-      await log(`schedule ${name} skipped: has both cron and at`)
+    const kinds = [cron, atRaw, repeatRaw].filter(Boolean)
+    if (kinds.length > 1) {
+      await log(cron && atRaw && !repeatRaw
+        ? `schedule ${name} skipped: has both cron and at`
+        : `schedule ${name} skipped: has more than one of cron, at, and repeat`)
       continue
     }
     const when = parseWhen(text)
-    if (cron) {
-      const starts = parseStartsFrontmatter(text)?.trim() || null
-      const ends = parseEndsFrontmatter(text)?.trim() || null
-      const countRaw = parseCountFrontmatter(text)
+    const starts = parseStartsFrontmatter(text)?.trim() || null
+    const ends = parseEndsFrontmatter(text)?.trim() || null
+    const countRaw = parseCountFrontmatter(text)
+    const untilRaw = parseUntilFrontmatter(text)?.trim() || null
+    const ran = parseRanFrontmatter(text)
+    const missed = parseMissedFrontmatter(text)
+    let count: number | null = null
+    let runs = 0
+    let boundsOk = true
+    if (cron || repeatRaw) {
       if (starts && !parseLocalDate(starts)) {
         await log(`schedule ${name} skipped: invalid starts (${starts})`)
-        continue
-      }
-      if (ends && !parseLocalDate(ends)) {
+        boundsOk = false
+      } else if (ends && !parseLocalDate(ends)) {
         await log(`schedule ${name} skipped: invalid ends (${ends})`)
-        continue
+        boundsOk = false
+      } else if (countRaw !== null) {
+        count = parseCountValue(countRaw)
+        if (count === null) {
+          await log(`schedule ${name} skipped: invalid count (${countRaw})`)
+          boundsOk = false
+        }
       }
-      const count = countRaw !== null ? parseCountValue(countRaw) : null
-      if (countRaw !== null && count === null) {
-        await log(`schedule ${name} skipped: invalid count (${countRaw})`)
-        continue
+      runs = parseRunsValue(parseRunsFrontmatter(text)) ?? 0
+    }
+    if (repeatRaw && boundsOk) {
+      const bad = repeatProblem(repeatRaw, { starts })
+      if (bad) {
+        await log(`schedule ${name} skipped: ${bad}`)
+        boundsOk = false
       }
-      const runs = parseRunsValue(parseRunsFrontmatter(text)) ?? 0
-      if (starts && today < starts) continue
-      if (ends && today > ends) continue
-      if (count !== null && runs >= count) continue
-      if (cronMatches(cron, now)) {
-        await log(`firing: ${name} (${cron}) for ${ctx.botName}`)
-        const item = { name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined }
+    }
+
+    const withinBounds = boundsOk && !(starts && today < starts) && !(ends && today > ends) && !(count !== null && runs >= count)
+    if (boundsOk && withinBounds && repeatRaw) {
+      const rule = parseRepeat(repeatRaw)
+      if (rule && repeatMatches(rule, now, starts)) {
+        await log(`firing: ${name} (${repeatRaw}) for ${ctx.botName}`)
+        const item = { name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined, windowed: !!untilRaw }
         if (when) gated.push({ ...item, command: when, timeoutSec: whenTimeoutSec(text) })
         else due.push(item)
       }
-      continue
-    }
-    if (atRaw) {
-      if (parseRanFrontmatter(text) || parseMissedFrontmatter(text)) continue
+    } else if (boundsOk && withinBounds && cron) {
+      if (cronMatches(cron, now)) {
+        await log(`firing: ${name} (${cron}) for ${ctx.botName}`)
+        const item = { name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined, windowed: !!untilRaw }
+        if (when) gated.push({ ...item, command: when, timeoutSec: whenTimeoutSec(text) })
+        else due.push(item)
+      }
+    } else if (atRaw && !ran && !missed) {
       const atDate = parseAtDate(atRaw)
       if (!atDate) {
         await log(`schedule ${name} skipped: invalid at (${atRaw})`)
-        continue
-      }
-      const lateMs = now.getTime() - atDate.getTime()
-      if (lateMs < 0) continue
-      if (lateMs <= graceMs) {
-        await log(`firing: ${name} (once at ${atRaw}) for ${ctx.botName}`)
-        if (when) gated.push({ name, command: when, timeoutSec: whenTimeoutSec(text), oneTime: true })
-        else due.push({ name, oneTime: true })
       } else {
-        await markOneTime(ctx.botDir, name, 'missed', now.toISOString())
-        const msg = `⚠️ ${ctx.botName}: schedule "${name}" missed (was due ${onceWords(atDate)})`
-        await log(`schedule ${name} MISSED: was due ${atRaw}`)
-        await alertFn(msg)
+        const lateMs = now.getTime() - atDate.getTime()
+        if (lateMs >= 0 && lateMs <= graceMs) {
+          await log(`firing: ${name} (once at ${atRaw}) for ${ctx.botName}`)
+          if (when) gated.push({ name, command: when, timeoutSec: whenTimeoutSec(text), oneTime: true })
+          else due.push({ name, oneTime: true })
+        } else if (lateMs > graceMs) {
+          await markOneTime(ctx.botDir, name, 'missed', now.toISOString())
+          const msg = `⚠️ ${ctx.botName}: schedule "${name}" missed (was due ${onceWords(atDate)})`
+          await log(`schedule ${name} MISSED: was due ${atRaw}`)
+          await alertFn(msg)
+        }
+      }
+    }
+
+    // Decided from the file as it was read, before ran / runs / window_ended are stamped,
+    // so a start and its close can both be queued on the same tick.
+    if (boundsOk && untilRaw && (cron || atRaw || repeatRaw)) {
+      const close = windowCloseDue({
+        now,
+        until: untilRaw,
+        cron,
+        at: atRaw,
+        repeat: repeatRaw,
+        starts,
+        ends,
+        ran,
+        missed,
+        lastStart: parseWindowStartFrontmatter(text),
+        gated: !!when,
+        windowEnded: parseWindowEndedFrontmatter(text),
+        graceMs,
+      })
+      if (close) {
+        await log(`firing window end: ${name}`)
+        closes.push({ name, end: close.end })
       }
     }
   }
@@ -189,7 +240,11 @@ export async function tickOne(
   for (const d of due) {
     if (d.oneTime) await markOneTime(ctx.botDir, d.name, 'ran', now.toISOString())
     else if (d.countTarget !== undefined) await markCronRun(ctx.botDir, d.name, d.countTarget)
+    // The start is delivered (or tried) now: only a window that began is closed. A `when:` check stamps it itself, if it passes.
+    if (d.windowed) await markWindowStart(ctx.botDir, d.name, dueMinute.toISOString())
   }
+  // Before the send, like `ran`: a wrap-up is said once even when the send fails.
+  for (const c of closes) await markWindowEnded(ctx.botDir, c.name, c.end.toISOString())
 
   // One schedule does not wait on another, but the tick waits for the ones with no check.
   const ran = await Promise.allSettled(due.map(d => runFn(ctx, d.name, log)))
@@ -221,6 +276,14 @@ export async function tickOne(
       ...(g.countTarget !== undefined ? { countTarget: g.countTarget } : {}),
     }, log, hooks)
     if (how === 'busy') await log(`schedule ${g.name}: check already running`)
+  }
+
+  for (const c of closes) {
+    try {
+      await runFn(ctx, c.name, log, { prompt: windowEndPrompt(c.name, tickStamp(c.end)), kind: 'window-end' })
+    } catch (e) {
+      await log(`schedule ${c.name} window end FAILED: ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   // Opt-in idle cleanup (IDLE_CLEAR_MINUTES in the bot's .env). Runs AFTER

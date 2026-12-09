@@ -39,7 +39,7 @@ async function fillOnceSchedule(page: Page): Promise<void> {
 }
 /** Open `/schedules` on a phone, run `act` to open a Select, wait for `[role=listbox]`, and screenshot without firing `resize`. */
 async function openSelectShot(env: SceneEnv, act: (page: Page) => Promise<void>): Promise<Uint8Array> {
-  const page = await env.page({ url: `${env.url}/schedules`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
+  const page = await env.page({ url: `${env.url}/schedules?view=list`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
   await until(page, READY, true, 'schedules list')
   await act(page)
   await until(page, `!!document.querySelector('[role=listbox]')`, true, 'select open')
@@ -52,18 +52,18 @@ const PAUSED_DETAIL = `!!document.querySelector('[data-testid=schedule-actions]'
 const CHECK_DETAIL = `!!document.querySelector('[data-testid=check-approval-card]') && !!document.querySelector('[data-testid=approve-check]')`
 
 export const scenes: Scene[] = [
-  shot('schedule-runs', 'Schedules: did each schedule run today, and why not', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [1340, 1200], ready: READY, final: CHECKS, clip: '[data-slot=card]:has(.runs-summary)', pad: [40, 12, 12] }),
+  shot('schedule-runs', 'Schedules: did each schedule run today, and why not', 'schedule-runs', { motion: 'reduce', path: '/schedules?view=list', size: [1340, 1200], ready: READY, final: CHECKS, clip: '[data-slot=card]:has(.runs-summary)', pad: [40, 12, 12] }),
   // Width stays a phone (390). The window is taller than a phone so the clip, which is a viewport
   // shot, can hold the whole runs card: wrapped rows and the footer run past 844px.
-  shot('schedule-runs-phone', 'Did they run, on a phone', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [390, 1900], ready: READY, final: CHECKS, clip: '[data-slot=card]:has(.runs-summary)', pad: [12, 8, 8] }),
+  shot('schedule-runs-phone', 'Did they run, on a phone', 'schedule-runs', { motion: 'reduce', path: '/schedules?view=list', size: [390, 1900], ready: READY, final: CHECKS, clip: '[data-slot=card]:has(.runs-summary)', pad: [12, 8, 8] }),
   shot('schedule-list-desktop', 'Schedules: one bot, problems first (desktop)', 'schedule-runs', {
-    motion: 'reduce', path: '/schedules', size: [1100, 980], storage: LIST_PREFS,
+    motion: 'reduce', path: '/schedules?view=list', size: [1100, 980], storage: LIST_PREFS,
     ready: `document.querySelectorAll('.run-row').length === 10 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]')`,
     final: `[...document.querySelectorAll('.run-name')].map(e => e.textContent).slice(0, 3).join() === 'feed-check,inbox-digest,nightly-backup'`,
     trim: true,
   }),
   shot('schedule-list-phone', 'Schedules: one bot, problems first (phone)', 'schedule-runs', {
-    motion: 'reduce', path: '/schedules', size: [390, 1600], storage: LIST_PREFS,
+    motion: 'reduce', path: '/schedules?view=list', size: [390, 1600], storage: LIST_PREFS,
     ready: `document.querySelectorAll('.run-row').length === 10 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]') && !!document.querySelector('[data-testid=ended-badge]') && !!document.querySelector('[data-testid=check-approval-badge]')`,
     trim: true,
   }),
@@ -74,15 +74,15 @@ export const scenes: Scene[] = [
     motion: 'reduce', path: '/schedules/helperbot/tidy-notes', size: [390, 1740], ready: DETAIL, trim: true,
   }),
   shot('schedule-new-desktop', 'New schedule: the form on a computer, with the time in words and the next three times', 'schedule-runs', {
-    motion: 'reduce', path: '/schedules', size: [1100, 860], ready: READY, act: fillNewSchedule, then: FORM_READY,
+    motion: 'reduce', path: '/schedules?view=list', size: [1100, 860], ready: READY, act: fillNewSchedule, then: FORM_READY,
     final: `!!document.querySelector('[data-testid=sf-save]')`,
   }),
   shot('schedule-new-phone', 'New schedule: the form on a phone', 'schedule-runs', {
-    motion: 'reduce', path: '/schedules', size: [390, 844], ready: READY, act: fillNewSchedule, then: FORM_READY,
+    motion: 'reduce', path: '/schedules?view=list', size: [390, 844], ready: READY, act: fillNewSchedule, then: FORM_READY,
     final: `!!document.querySelector('[data-testid=sf-save]')`,
   }),
   shot('schedule-once-phone', 'New schedule: Does not repeat with date and time picker (phone)', 'schedule-runs', {
-    motion: 'reduce', path: '/schedules', size: [390, 844], ready: READY, act: fillOnceSchedule, then: ONCE_READY,
+    motion: 'reduce', path: '/schedules?view=list', size: [390, 844], ready: READY, act: fillOnceSchedule, then: ONCE_READY,
     final: `!!document.querySelector('[data-testid=sf-save]')`,
   }),
   {

@@ -2,13 +2,18 @@
 // day-by-day calendar the dashboard draws. Pure: commands/schedules.ts gathers the data.
 
 import { nextRuns, runsBetween } from './cron.ts'
+import { parseRepeat, repeatRunsBetween, windowEnd } from './schedule-repeat.ts'
 import type { LastRun } from './schedule-runs.ts'
-import { parseLocalDate } from './schedule-when.ts'
+import { localDateKey, parseAtDate, parseLocalDate } from './schedule-when.ts'
 
 export interface ScheduleInfo {
   /** schedule id = the file's basename without .md (what `schedule <bot> <name>` takes) */
   name: string
   cron: string | null
+  /** Calendar repeat rule (`repeat:`), when that is the trigger instead of cron or at. */
+  repeat?: string | null
+  /** Local clock the run's window closes (`until:`), when it has one. */
+  until?: string | null
   /** One-time schedule target (`at:` in frontmatter), if any. */
   at?: string | null
   /** ISO timestamp when a one-time schedule ran, if done. */
@@ -57,7 +62,7 @@ export function formatSchedulesText(data: BotSchedules[], now = new Date()): str
       lines.push('    (no schedules)')
     } else {
       for (const s of bot.schedules) {
-        const whenCol = (s.cron ?? (s.at ? 'once' : '—')).padEnd(16)
+        const whenCol = (s.cron ?? (s.repeat ? 'repeat' : s.at ? 'once' : '—')).padEnd(16)
         const status = s.invalid
           ? `invalid: ${s.invalid}`
           : s.ran
@@ -97,6 +102,10 @@ function formatRun(r: LastRun): string {
 
 export interface CalendarEvent {
   iso: string
+  /** When the window closes, if the run has one. Absent for a point in time. */
+  endIso?: string
+  /** The run started on an earlier day and this row is the rest of the window. */
+  continued?: boolean
   bot: string
   schedule: string
   cron: string
@@ -144,8 +153,35 @@ export interface Calendar {
 
 const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-const localKey = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const localKey = localDateKey
+
+/**
+ * The days of a view a run overlaps. A point occupies its own minute. A window
+ * that runs past midnight is `continued` on every later day. One place decides
+ * this, for the list and for the week.
+ */
+export function eventDays(iso: string, endIso: string | undefined, viewFrom: Date, days: number): { key: string; continued: boolean }[] {
+  const start = new Date(iso)
+  if (!Number.isFinite(start.getTime())) return []
+  const endMs = endIso ? new Date(endIso).getTime() : start.getTime() + 1
+  if (!Number.isFinite(endMs) || endMs <= start.getTime()) return []
+  const viewStart = new Date(viewFrom)
+  viewStart.setHours(0, 0, 0, 0)
+  const viewEnd = new Date(viewStart)
+  viewEnd.setDate(viewStart.getDate() + days)
+  const startKey = localKey(start)
+  const out: { key: string; continued: boolean }[] = []
+  const cursor = new Date(start)
+  cursor.setHours(0, 0, 0, 0)
+  while (cursor.getTime() < endMs && cursor.getTime() < viewEnd.getTime()) {
+    if (cursor.getTime() >= viewStart.getTime()) {
+      const key = localKey(cursor)
+      out.push({ key, continued: key !== startKey })
+    }
+    cursor.setDate(cursor.getDate() + 1)
+  }
+  return out
+}
 
 // A routine is "recurring" (summarized, not enumerated) if it fires more than
 // this many times in the first 24h — i.e. more often than hourly-ish.
@@ -214,9 +250,30 @@ function activeDays(cron: string, from: Date, days: number): string[] {
   return out
 }
 
-export function buildCalendar(bots: BotSchedules[], from: Date, days = 7): Calendar {
+function placeRun(byDay: Map<string, CalendarEvent[]>, t: Date, s: ScheduleInfo, bot: string, cron: string, viewFrom: Date, viewDays: number): void {
+  const end = s.until ? windowEnd(t, s.until) : null
+  const ev: CalendarEvent = {
+    iso: t.toISOString(),
+    ...(end ? { endIso: end.toISOString() } : {}),
+    bot,
+    schedule: s.name,
+    cron,
+    human: s.human,
+    body: s.body,
+  }
+  for (const day of eventDays(ev.iso, ev.endIso, viewFrom, viewDays)) {
+    const row: CalendarEvent = day.continued ? { ...ev, continued: true } : ev
+    const arr = byDay.get(day.key)
+    if (arr) arr.push(row)
+    else byDay.set(day.key, [row])
+  }
+}
+
+export function buildCalendar(bots: BotSchedules[], from: Date, days = 7, now: Date = from): Calendar {
   const dayMs = 86_400_000
   const until = new Date(from.getTime() + days * dayMs)
+  // A window that started yesterday can still cover today. Point runs before `from` do not land on a shown day.
+  const lookback = new Date(from.getTime() - dayMs)
 
   const recurring: CalendarRecurring[] = []
   const byDay = new Map<string, CalendarEvent[]>()
@@ -224,27 +281,36 @@ export function buildCalendar(bots: BotSchedules[], from: Date, days = 7): Calen
   for (const bot of bots) {
     for (const s of bot.schedules) {
       if (s.paused || s.invalid || s.ended) continue
-      if (s.at && !s.ran && !s.missed && s.next[0]) {
-        const t = new Date(s.next[0])
-        if (t.getTime() >= from.getTime() && t.getTime() < until.getTime()) {
-          const ev: CalendarEvent = { iso: t.toISOString(), bot: bot.bot, schedule: s.name, cron: 'once', human: s.human, body: s.body }
-          const key = localKey(t)
-          const arr = byDay.get(key)
-          if (arr) arr.push(ev)
-          else byDay.set(key, [ev])
-        }
+      if (s.at && !s.missed) {
+        const t = parseAtDate(s.at)
+        if (t) placeRun(byDay, t, s, bot.bot, 'once', from, days)
         continue
       }
-      if (!s.cron) continue
-      const cron = s.cron
+      if (!s.cron && !s.repeat) continue
       const startBound = s.starts ? parseLocalDate(s.starts)?.date : undefined
       const endBound = s.ends ? parseLocalDate(s.ends)?.date : undefined
       const winFrom = startBound && startBound.getTime() > from.getTime() ? startBound : from
       const endLimit = endBound ? new Date(endBound.getFullYear(), endBound.getMonth(), endBound.getDate() + 1, 0, 0, 0, 0) : undefined
       const winUntil = endLimit && endLimit.getTime() < until.getTime() ? endLimit : until
-      if (winFrom.getTime() >= winUntil.getTime()) continue
+      const scanFrom = startBound && startBound.getTime() > lookback.getTime() ? startBound : lookback
+      if (winFrom.getTime() >= winUntil.getTime() && scanFrom.getTime() >= winFrom.getTime()) continue
       const remaining = s.count !== undefined && s.count !== null ? Math.max(0, s.count - (s.runs ?? 0)) : 200
       if (remaining <= 0) continue
+
+      if (s.repeat && parseRepeat(s.repeat)) {
+        const repeat = s.repeat
+        const bounds = { starts: s.starts, ends: s.ends }
+        const future = winFrom.getTime() < winUntil.getTime() ? repeatRunsBetween(repeat, winFrom, winUntil, bounds, Math.min(200, remaining)) : []
+        const prior = s.until ? repeatRunsBetween(repeat, scanFrom, winFrom, bounds, 50).filter(t => {
+          const end = windowEnd(t, s.until!)
+          return !!end && end.getTime() > from.getTime()
+        }) : []
+        for (const t of [...prior, ...future]) placeRun(byDay, t, s, bot.bot, repeat, from, days)
+        continue
+      }
+      if (!s.cron) continue
+      const cron = s.cron
+      if (winFrom.getTime() >= winUntil.getTime()) continue
 
       const firstDayEnd = new Date(Math.min(winUntil.getTime(), winFrom.getTime() + dayMs))
       const firstDayFires = runsBetween(cron, winFrom, firstDayEnd, FREQUENT_PER_DAY + 1)
@@ -261,27 +327,29 @@ export function buildCalendar(bots: BotSchedules[], from: Date, days = 7): Calen
         })
         continue
       }
-      for (const t of runsBetween(cron, winFrom, winUntil, Math.min(200, remaining))) {
-        const ev: CalendarEvent = { iso: t.toISOString(), bot: bot.bot, schedule: s.name, cron, human: s.human, body: s.body }
-        const key = localKey(t)
-        const arr = byDay.get(key)
-        if (arr) arr.push(ev)
-        else byDay.set(key, [ev])
-      }
+      const future = runsBetween(cron, winFrom, winUntil, Math.min(200, remaining))
+      const prior = s.until ? runsBetween(cron, scanFrom, winFrom, 50).filter(t => {
+        const end = windowEnd(t, s.until!)
+        return !!end && end.getTime() > from.getTime()
+      }) : []
+      for (const t of [...prior, ...future]) placeRun(byDay, t, s, bot.bot, cron, from, days)
     }
   }
 
   const start = new Date(from)
   start.setHours(0, 0, 0, 0)
+  const todayKey = localKey(now)
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  const tomorrowKey = localKey(tomorrow)
   const daysOut: CalendarDay[] = []
   for (let i = 0; i < days; i++) {
     const d = new Date(start)
     d.setDate(start.getDate() + i)
     const key = localKey(d)
-    const events = (byDay.get(key) ?? []).sort((a, b) => a.iso.localeCompare(b.iso))
+    const events = (byDay.get(key) ?? []).sort((a, b) => a.iso.localeCompare(b.iso) || a.schedule.localeCompare(b.schedule))
     daysOut.push({
       key,
-      label: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : WEEKDAYS[d.getDay()]![0]! + WEEKDAYS[d.getDay()]!.slice(1).toLowerCase(),
+      label: key === todayKey ? 'Today' : key === tomorrowKey ? 'Tomorrow' : WEEKDAYS[d.getDay()]![0]! + WEEKDAYS[d.getDay()]!.slice(1).toLowerCase(),
       weekday: WEEKDAYS[d.getDay()]!,
       day: d.getDate(),
       month: MONTHS[d.getMonth()]!,

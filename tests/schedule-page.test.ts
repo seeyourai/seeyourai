@@ -140,10 +140,9 @@ describe("a schedule's address", () => {
       expect(r.unknown).toBeUndefined()
     }
   })
-  test('sits under Schedules in the navigation, and the Week page is still its own page', () => {
+  test('sits under Schedules, and the old week address opens the week view', () => {
     expect(destOf(parseRoute(scheduleHref('alpha', 'plant-check')))).toBe(destOf(parseRoute('/schedules')))
-    expect(parseRoute('/schedules/week').kind).toBe('tab')
-    expect(parseRoute('/schedules/week').tab).not.toBe('schedules')
+    expect(parseRoute('/schedules/week')).toMatchObject({ kind: 'moved', tab: 'schedules', to: '/schedules?view=week' })
     expect(parseRoute('/schedules')).toMatchObject({ kind: 'tab', tab: 'schedules' })
   })
 })

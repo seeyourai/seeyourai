@@ -50,6 +50,8 @@ export function ScheduleActions({ d, onChanged, onRemoved }: { d: ScheduleDetail
         name: d.name,
         initialCron: src.cron ?? '',
         initialAt: src.at ?? '',
+        initialRepeat: src.repeat ?? '',
+        initialUntil: src.until ?? null,
         initialStarts: src.starts ?? null,
         initialEnds: src.ends ?? null,
         initialCount: src.count ?? null,

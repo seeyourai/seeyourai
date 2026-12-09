@@ -25,7 +25,9 @@ import { tmuxAvailable, hasSession, sendKeysLiteral, sendEnter, pasteBlock } fro
 import { providerStateDir, sessionConfigDir, typeWithCare } from '../lib/bot/provider.ts'
 import { injectText } from './inject.ts'
 import { advanceRuns, followsRuns, queueRun } from './schedule-channel.ts'
-import { scheduleBody, tickStamp } from '../lib/bot/schedule-file.ts'
+import { parseAtFrontmatter, parseUntilFrontmatter, scheduleBody, tickStamp } from '../lib/bot/schedule-file.ts'
+import { parseAtDate } from '../lib/bot/schedule-when.ts'
+import { windowNote } from '../lib/bot/schedule-repeat.ts'
 import { runTag } from '../lib/bot/schedule-runs.ts'
 import { mapImagePaths } from '../../channels/web/inject.ts'
 
@@ -35,10 +37,10 @@ export { tickStamp }
 // the file, followed by the inline instruction body. Falls back to the header
 // alone if the body is empty (malformed/frontmatter-only file), which still
 // points the agent at the file. `id` names a run that is followed (lib/bot/schedule-runs.ts).
-export function buildSchedulePrompt(name: string, body: string, stamp: string, id?: string): string {
+export function buildSchedulePrompt(name: string, body: string, stamp: string, id?: string, windowNoteText?: string): string {
   const header =
     `[scheduled-tick ${stamp}${id ? `, ${runTag(id)}` : ''}] Time to run the "${name}" schedule — its full ` +
-    `instructions follow (also saved in schedules/${name}.md). Execute them now.`
+    `instructions follow (also saved in schedules/${name}.md). Execute them now.${windowNoteText ?? ''}`
   const trimmed = body.trim()
   return trimmed ? `${header}\n\n${trimmed}` : header
 }
@@ -65,6 +67,32 @@ const isFile = (path: string) => {
 const waitingDir = (ctx: BotContext) => join(providerStateDir(ctx.seeyouraiHome, ctx.botName), 'waiting')
 const MAX_WAIT_MS = 60 * 60_000
 
+/** A wrap-up waits under its own name, so a start that is still waiting does not swallow it. */
+const WINDOW_WAIT = '--window-end'
+
+function readWait(dir: string, name: string): { at: number; prompt?: string; schedule: string } {
+  const schedule = name.endsWith(WINDOW_WAIT) ? name.slice(0, -WINDOW_WAIT.length) : name
+  let raw = ''
+  try {
+    raw = readFileSync(join(dir, name), 'utf8')
+  } catch {
+    return { at: 0, schedule }
+  }
+  if (raw.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as { at?: unknown; prompt?: unknown }
+      return {
+        at: typeof parsed.at === 'number' ? parsed.at : 0,
+        ...(typeof parsed.prompt === 'string' ? { prompt: parsed.prompt } : {}),
+        schedule,
+      }
+    } catch {
+      return { at: 0, schedule }
+    }
+  }
+  return { at: Number(raw) || 0, schedule }
+}
+
 /** Called each tick: one that waits longer than an hour is dropped, and logged. */
 export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Date.now()): Promise<void> {
   const dir = waitingDir(ctx)
@@ -74,34 +102,36 @@ export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Da
   } catch {
     return
   }
-  const since = (name: string) => {
+  const due = names.map(name => ({ file: name, ...readWait(dir, name) })).sort((a, b) => a.at - b.at)
+  for (const { file, at, prompt, schedule } of due) {
     try {
-      return Number(readFileSync(join(dir, name), 'utf8')) || 0
-    } catch {
-      return 0
-    }
-  }
-  const due = names.map(name => ({ name, at: since(name) })).sort((a, b) => a.at - b.at)
-  for (const { name, at } of due) {
-    try {
-      if (now - at > MAX_WAIT_MS) await log(`schedule ${name} NOT delivered: the bot was busy, or not running, for an hour`)
-      else if (!(await runSchedule(ctx, name, log, new Date(at)))) return
-      rmSync(join(dir, name), { force: true })
+      const prepared = prompt ? { prompt } : undefined
+      if (now - at > MAX_WAIT_MS) await log(`schedule ${schedule} NOT delivered: the bot was busy, or not running, for an hour`)
+      else if (!(await runSchedule(ctx, schedule, log, new Date(at), prepared))) return
+      rmSync(join(dir, file), { force: true })
     } catch (e) {
       // It goes on waiting, but not the ones behind it.
-      await log(`waiting schedule ${name} failed: ${e instanceof Error ? e.message : String(e)}`)
+      await log(`waiting schedule ${schedule} failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 }
 
-/** A check that already ran: wake the agent with this prompt, under this run id. */
+/** A check that already ran, or a window wrap-up: wake the agent with this prompt. */
 export interface PreparedRun {
-  id: string
+  /** Blank counts as none: a wrap-up has no run id of its own. */
+  id?: string
   prompt: string
+  /** A window's wrap-up, not a start: it waits under its own key. Never guessed from the text. */
+  kind?: 'window-end'
 }
 
 /** False = it has been waiting since `due`, and still does. `prepared` is set when a `when:` check found work. */
 export async function runSchedule(ctx: BotContext, name: string, log: Logger, due?: Date, prepared?: PreparedRun): Promise<boolean> {
+  // `<name>--window-end` is the key a waiting wrap-up is filed under: a schedule called that would collide.
+  if (name.endsWith(WINDOW_WAIT)) {
+    await log(`schedule ${name} skipped: a name cannot end in ${WINDOW_WAIT}`)
+    return true
+  }
   const schedFile = join(ctx.schedulesDir, `${name}.md`)
   if (!(await Bun.file(schedFile).exists())) {
     await log(`no schedule file: ${schedFile}`)
@@ -128,10 +158,16 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     return true
   }
 
-  const body = scheduleBody(await Bun.file(schedFile).text())
-  const prompt = prepared?.prompt ?? buildSchedulePrompt(name, body, tickStamp(due), prepared?.id)
+  const text = await Bun.file(schedFile).text()
+  const body = scheduleBody(text)
+  const atDate = parseAtDate(parseAtFrontmatter(text) ?? '')
+  const start = atDate ?? due ?? new Date()
+  const note = prepared ? undefined : windowNote(parseUntilFrontmatter(text), start)
+  const prompt = prepared?.prompt ?? buildSchedulePrompt(name, body, tickStamp(due), prepared?.id, note)
+  // A wrap-up waits apart from the start, or the start's wait file would drop it.
+  const waitKey = prepared?.kind === 'window-end' ? `${name}${WINDOW_WAIT}` : name
 
-  if (!due && existsSync(join(waitingDir(ctx), name))) {
+  if (!due && existsSync(join(waitingDir(ctx), waitKey))) {
     await log(`schedule ${name} is waiting already`)
     return true
   }
@@ -144,7 +180,8 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     if (r.ok && due) await log(`schedule ${name} delivered after a wait`)
     if (!r.ok && !due && r.wait && name === basename(name)) {
       mkdirSync(waitingDir(ctx), { recursive: true, mode: 0o700 })
-      writeFileSync(join(waitingDir(ctx), name), String(Date.now()), { mode: 0o600 })
+      const body = waitKey.endsWith(WINDOW_WAIT) ? JSON.stringify({ at: Date.now(), prompt }) : String(Date.now())
+      writeFileSync(join(waitingDir(ctx), waitKey), body, { mode: 0o600 })
       await log(`schedule ${name} waits: ${r.reason}`)
     } else if (!r.ok && !due) await log(`schedule ${name} NOT delivered: ${r.reason}`)
     return r.ok || !due

@@ -16,7 +16,7 @@ export const scenes: Scene[] = [
     final: `${noControls} && ${text("Read-only here. Open demo-mac's dashboard to change it.")}`,
   }),
   shot('remote-schedules-phone', "A bot on another computer, its Schedules read from there: the read-only line, did they run, the day's firings, no New schedule (phone)", 'remote-tabs', {
-    path: '/bot/codebot%40demo-mac/schedules', size: [390, 844], motion: 'reduce',
+    path: '/bot/codebot%40demo-mac/schedules?view=list', size: [390, 844], motion: 'reduce',
     ready: `${drawn} && ${readOnly} && document.querySelectorAll('.run-row').length === 3`,
     final: `${noControls} && !document.querySelector('a.run-row')`,
   }),

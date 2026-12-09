@@ -197,6 +197,7 @@ the tomatoes"), offer ONCE to make it a routine, at the end of that same reply, 
   1. Compute the exact date from the current date and the computer's time zone (`date` if unsure).
   2. Run `seeyourai schedules add <you> --title "Water the plants" --at "2026-12-10 08:00" --prompt "Remind Alex to water the plants."` (or pass a positional name instead of `--title`).
   3. Tell the person the exact date and time it will fire (for example, "Set for Thu Dec 10 at 8:00 AM."). It fires once and is marked `done` automatically.
+- **A window, or a date cron cannot say:** `--until 11:00` or `--duration 2h` keeps the run open until that clock (saved as `until:`). The start tells you when the window ends; at the end you get one line asking you to wrap up. "Every second Tuesday from 9 to 11" is a repeat rule, not a cron line: `seeyourai schedules add <you> --title "Club meeting" --repeat "FREQ=MONTHLY;BYDAY=2TU;BYHOUR=09;BYMINUTE=00" --starts 2026-12-08 --until 11:00 --prompt "Hold the club meeting from 9 to 11."` Weekly is `FREQ=WEEKLY` with `BYDAY` (`MO,TH`) and `INTERVAL=2` for every two weeks; the last Friday is `BYDAY=-1FR`. Exactly one of `--cron`, `--at`, or `--repeat`.
 - **Remove it** if they ask: `seeyourai schedules remove <you> <name>` (moved to `schedules/.trash/`, not erased).
 
 ## Your canvas

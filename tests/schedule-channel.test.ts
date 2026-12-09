@@ -1360,6 +1360,17 @@ describe('tracked: typed, and followed', () => {
     expect(b.alerts[0]).toContain('schedule "brief": has waited for an hour: Enter did not submit it')
   })
 
+  test('a window wrap-up queues beside a start that is still waiting', async () => {
+    const b = bot({ raw: { SCHEDULE_DELIVERY: 'tracked' } })
+    await b.queue()
+    const wrap = '[scheduled-tick 2026-12-08 17:00] The window for "brief" has ended. Wrap up and note where you got to.'
+    await queueRun(b.ctx, 'brief', b.log, b.deps, { prompt: wrap })
+    await b.tick()
+    const runs = readRuns(b.dir).filter(r => r.schedule === 'brief')
+    expect(runs).toHaveLength(2)
+    expect(runs.some(r => r.prompt === wrap)).toBe(true)
+  })
+
   test('refused, and the schedule edited meanwhile: the same text again', async () => {
     const b = bot({ raw: { SCHEDULE_DELIVERY: 'tracked' } })
     const got: string[] = []

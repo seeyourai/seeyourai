@@ -11,7 +11,7 @@
 
 import { frontmatter } from './inspect.ts'
 import { maskSecrets } from '../core/mask-secrets.ts'
-import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, scheduleBody } from './schedule-file.ts'
+import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, scheduleBody } from './schedule-file.ts'
 import { describeTrigger, parseCountValue, parseRunsValue } from './schedule-when.ts'
 import type { ScheduleHistory, RunView, Tally } from './schedule-history.ts'
 import type { Delivery, LastRun } from './schedule-runs.ts'
@@ -138,7 +138,7 @@ const KNOWN: Record<string, (value: string) => { label: string; text: string }> 
   }),
 }
 
-const TRIGGER_KEYS = new Set(['cron', 'at', 'ran', 'missed', 'starts', 'ends', 'count', 'runs'])
+const TRIGGER_KEYS = new Set(['cron', 'at', 'repeat', 'until', 'ran', 'missed', 'starts', 'ends', 'count', 'runs', 'window_ended'])
 
 /** The lines of the frontmatter other than `cron`/`at`/`ran`/`missed`, each in plain words. */
 export function settingsOf(fm: Record<string, string>): ScheduleSetting[] {
@@ -174,6 +174,8 @@ export function buildScheduleDetail(i: DetailInput): ScheduleDetail {
   const t = describeTrigger({
     cron: parseCronFrontmatter(i.text),
     at: parseAtFrontmatter(i.text),
+    repeat: parseRepeatFrontmatter(i.text),
+    until: parseUntilFrontmatter(i.text),
     ran: parseRanFrontmatter(i.text),
     missed: parseMissedFrontmatter(i.text),
     starts: parseStartsFrontmatter(i.text),

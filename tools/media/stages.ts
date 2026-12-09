@@ -56,6 +56,7 @@ export const STAGES = {
   'new-bot-codex': { module: 'new-bot', arg: 'codex', host: 'demo-host', port: 4393, about: 'no bot yet, Codex available in Runs on' },
   'schedule-runs': { host: 'demo-host', port: 4394, about: 'two bots with twelve schedules: ran, no reply, an error, never reached, a quiet check, a check error, one paused, one ended, and two one-time; one has a prompt and options' },
   'schedule-timeline': { host: 'demo-host', port: 4394, about: 'two bots whose schedules fired this afternoon: a morning brief, a sprinkler check every five minutes, a compost reminder that was skipped' },
+  'calendar-events': { host: 'demo-host', port: 4395, about: "helperbot's week: desk hours 9 to 5, a club meeting on the first Wednesday, bins every two weeks" },
   'talk-open': { host: 'demo-host', port: 4397, about: 'three bots, one on another computer, and a chat beside Telegram, mail and schedules' },
   'home-channels': { host: 'demo-host', port: 4397, about: 'three bots whose last word was on Telegram, mail and web chat, and another computer with two more' },
   antigravity: { host: 'demo-host', port: 4397, about: 'a Claude Code bot, and one on the Antigravity CLI that is on a turn' },

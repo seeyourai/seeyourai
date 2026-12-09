@@ -27,8 +27,8 @@ const phone = (path: string, ready: string, more: Partial<Shot> = {}): Shot => (
 export const scenes: Scene[] = [
   shot('bot', "One bot's page: what it is doing, its chat, and its tabs", 'demo', desk('/bot/gardenbot', 'gardenbot', { clock: 'paused', maxChanged: COMPOSER_NOISE })),
   shot('talk', 'Talk: push to talk with a bot', 'demo', desk('/talk', 'gardenbot', { storage: talk('talk'), clock: 'paused', maxChanged: COMPOSER_NOISE })),
-  shot('schedule', 'Schedules: what runs today and in the next 7 days', 'demo', desk('/schedules', 'Today')),
-  shot('grid', 'The week, hour by hour', 'demo', desk('/schedules/week', 'price-check')),
+  shot('schedule', 'Schedules: what runs today and in the next 7 days', 'demo', desk('/schedules?view=list', 'Today')),
+  shot('grid', 'The week, hour by hour', 'demo', desk('/schedules?view=week', 'price-check')),
   shot('activity', 'Activity: every bot, one list', 'demo', desk('/activity?view=messages', 'gardenbot')),
   shot('machines', 'Machines: this computer and what it has', 'demo', desk('/machines', 'demo-mac')),
   shot('insights', 'Tool calls: what the bots ran, and what it cost', 'demo', desk('/insights', 'Bash', { maxChanged: INSIGHTS_NOISE })),

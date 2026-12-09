@@ -1,86 +1,110 @@
-// Grid: the week as seven day columns and hour rows, each scheduled firing placed at its
-// time and colored by bot. Drawn by hand, with no calendar library: /api/calendar already
-// carries ISO times, and the bundle stays free of it.
+// The day and the week: hour rows, and each run as a block. A window (until:) spans
+// its hours; a point is a short block. The toolbar (Today, arrows, Day|Week|Month|List)
+// lives in SchedulesPage. This grid has no sideways page scroll: a phone week uses
+// seven equal columns.
 
 import { useMemo, type CSSProperties } from 'react'
-import { api, clock, type CalDay, type CalEvent } from '../api.ts'
+import type { CalDay, CalEvent, Recurring } from '../api.ts'
 import { botColor } from '../bot-identity.ts'
-import { usePoll } from '../hooks.ts'
-import { Panel } from '../components/basics.tsx'
-import { Badge } from '@/components/ui/badge'
-import { Section } from '../components/Section.tsx'
+import { parseLocalDate } from '../../lib/bot/schedule-when.ts'
 import { cn } from '@/lib/utils'
 
 const HOUR_PX = 44
-const BLOCK_PX = 26
+const POINT_PX = 26
+const MIN_RANGE_PX = 20
 
 interface Placed {
   ev: CalEvent
   top: number
+  height: number
   lane: number
   lanes: number
 }
 
-// Lane-pack a day's fires so ones close in time sit side by side instead of
-// overlapping. Fires are instants, so two collide when their fixed-height blocks
-// would overlap vertically; greedy first-fit keeps it stable and simple.
-function placeDay(events: CalEvent[], startHour: number): Placed[] {
-  const withTop = events
-    .map(ev => {
-      const d = new Date(ev.iso)
-      return { ev, top: (d.getHours() + d.getMinutes() / 60 - startHour) * HOUR_PX }
-    })
-    .sort((a, b) => a.top - b.top)
+function dayBounds(key: string): { start: Date; end: Date } | null {
+  const p = parseLocalDate(key)
+  if (!p) return null
+  return { start: p.date, end: new Date(p.year, p.month - 1, p.day + 1) }
+}
 
-  const laneEnds: number[] = [] // bottom-most y used by each lane so far
-  const placed = withTop.map(({ ev, top }) => {
-    let lane = laneEnds.findIndex(end => end <= top)
+/** Where a run sits in this day's hour grid, clipped to the day and the visible hours. */
+function blockOf(ev: CalEvent, dayKey: string, startHour: number, endHour: number): { top: number; height: number } | null {
+  const bounds = dayBounds(dayKey)
+  if (!bounds) return null
+  const start = new Date(ev.iso)
+  const end = ev.endIso ? new Date(ev.endIso) : new Date(start.getTime() + 60_000)
+  const visStart = new Date(bounds.start.getFullYear(), bounds.start.getMonth(), bounds.start.getDate(), startHour, 0, 0, 0)
+  const visEnd = new Date(bounds.start.getFullYear(), bounds.start.getMonth(), bounds.start.getDate(), Math.min(endHour, 24), 0, 0, 0)
+  const aMs = Math.max(start.getTime(), bounds.start.getTime(), visStart.getTime())
+  const bMs = Math.min(end.getTime(), bounds.end.getTime(), visEnd.getTime())
+  if (bMs <= aMs) return null
+  const a = new Date(aMs)
+  const b = new Date(bMs)
+  const pos = (d: Date, atEnd: boolean) => (atEnd ? Math.min(endHour, 24) : d.getHours() + d.getMinutes() / 60) - startHour
+  const top = pos(a, false) * HOUR_PX
+  const bottom = pos(b, b.getTime() >= bounds.end.getTime()) * HOUR_PX
+  const height = Math.max(ev.endIso ? MIN_RANGE_PX : POINT_PX, bottom - top)
+  return { top: Math.max(0, top), height }
+}
+
+function placeDay(events: CalEvent[], dayKey: string, startHour: number, endHour: number): Placed[] {
+  const withBox = events
+    .map(ev => ({ ev, box: blockOf(ev, dayKey, startHour, endHour) }))
+    .filter((x): x is { ev: CalEvent; box: { top: number; height: number } } => !!x.box)
+    .sort((a, b) => a.box.top - b.box.top || b.box.height - a.box.height)
+  const laneEnds: number[] = []
+  const placed = withBox.map(({ ev, box }) => {
+    let lane = laneEnds.findIndex(end => end <= box.top + 0.5)
     if (lane === -1) { lane = laneEnds.length; laneEnds.push(0) }
-    laneEnds[lane] = top + BLOCK_PX
-    return { ev, top, lane }
+    laneEnds[lane] = box.top + box.height
+    return { ev, top: box.top, height: box.height, lane }
   })
   const lanes = Math.max(1, laneEnds.length)
   return placed.map(p => ({ ...p, lanes }))
 }
 
-function DayColumn({ day, startHour, endHour, recurringCount }: {
+function hourLabel(h: number): string {
+  const n = h % 12 === 0 ? 12 : h % 12
+  return `${n}${h < 12 ? 'a' : 'p'}`
+}
+
+function DayColumn({ day, startHour, endHour, recurringCount, onDay, compact }: {
   day: CalDay
   startHour: number
   endHour: number
   recurringCount: number
+  onDay: (key: string) => void
+  compact: boolean
 }) {
-  const placed = useMemo(() => placeDay(day.events, startHour), [day.events, startHour])
+  const placed = useMemo(() => placeDay(day.events, day.key, startHour, endHour), [day.events, day.key, startHour, endHour])
   const height = (endHour - startHour) * HOUR_PX
   const isToday = day.label === 'Today'
 
   return (
-    <div className="flex-1 min-w-[116px]">
-      <div className="mb-1.5 flex items-center justify-between px-0.5">
-        <span className={cn('text-xs', isToday ? 'font-bold text-fg' : 'font-normal text-dim')}>
-          {day.weekday} {day.day}
+    <div className="min-w-0">
+      <button type="button" className="mb-1 flex w-full min-w-0 items-center justify-between gap-0.5 px-0.5 text-left" onClick={() => onDay(day.key)}>
+        <span className={cn('truncate text-[11px]', isToday ? 'font-bold text-fg' : 'font-normal text-dim')}>
+          {compact ? `${day.weekday.slice(0, 1)} ${day.day}` : `${day.weekday} ${day.day}`}
         </span>
-        {recurringCount > 0 && <Badge variant="outline" title="always-on routines firing this day">{recurringCount}∞</Badge>}
-      </div>
+        {recurringCount > 0 && <span className="text-[10px] text-faint" title="always-on routines firing this day">∞</span>}
+      </button>
       <div
-        className={`relative h-(--h) border border-line rounded-ctl ${isToday ? 'bg-[color-mix(in_srgb,var(--brand)_5%,transparent)]' : 'bg-surface'}`}
+        className={`relative h-(--h) overflow-hidden rounded-ctl border border-line ${isToday ? 'bg-[color-mix(in_srgb,var(--brand)_5%,transparent)]' : 'bg-surface'}`}
         style={{ '--h': `${height}px` } as CSSProperties}
       >
-        {/* hour gridlines */}
         {Array.from({ length: endHour - startHour }, (_, i) => (
-          <div key={i} className="absolute top-(--t) left-0 right-0 h-px bg-line-soft" style={{ '--t': `${i * HOUR_PX}px` } as CSSProperties} />
+          <div key={i} className="absolute top-(--t) right-0 left-0 h-px bg-line-soft" style={{ '--t': `${i * HOUR_PX}px` } as CSSProperties} />
         ))}
-        {/* event blocks */}
         {placed.map((p, i) => {
           const w = 100 / p.lanes
           return (
             <div
               key={`${p.ev.iso}-${p.ev.schedule}-${i}`}
-              title={`${clock(p.ev.iso)} · ${p.ev.schedule} · ${p.ev.bot}`}
-              className="absolute top-(--t) left-(--l) w-(--w) h-[26px] bg-raised border-l-3 border-l-(color:--c) rounded-[4px] py-0.5 px-[5px] overflow-hidden text-[10.5px] leading-[1.15] cursor-default"
-              style={{ '--t': `${Math.max(0, p.top)}px`, '--l': `calc(${p.lane * w}% + 2px)`, '--w': `calc(${w}% - 4px)`, '--c': botColor(p.ev.bot) } as CSSProperties}
+              title={`${p.ev.schedule} · ${p.ev.bot}`}
+              className="absolute top-(--t) left-(--l) h-(--h) w-(--w) overflow-hidden rounded-[4px] border-l-3 border-l-(color:--c) bg-raised px-0.5 py-0.5 text-[10px] leading-[1.15]"
+              style={{ '--t': `${p.top}px`, '--h': `${p.height}px`, '--l': `calc(${p.lane * w}% + 1px)`, '--w': `calc(${w}% - 2px)`, '--c': botColor(p.ev.bot) } as CSSProperties}
             >
-              <div className="font-mono text-[9px] text-faint">{clock(p.ev.iso)}</div>
-              <div className="overflow-hidden text-ellipsis whitespace-nowrap">{p.ev.schedule}</div>
+              <div className="truncate">{p.ev.schedule}</div>
             </div>
           )
         })}
@@ -89,41 +113,37 @@ function DayColumn({ day, startHour, endHour, recurringCount }: {
   )
 }
 
-export function GridView() {
-  const state = usePoll(() => api.calendar(), 30_000)
-  return (
-    <Panel state={state} what="Reading the week">
-      {cal => {
-        const hours = cal.days.flatMap(d => d.events.map(e => new Date(e.iso).getHours()))
-        // Window fits the events, clamped so a normal day still looks normal.
-        const startHour = hours.length ? Math.min(6, Math.min(...hours)) : 6
-        const endHour = hours.length ? Math.max(22, Math.max(...hours) + 1) : 22
-        const recurringByDay = (key: string) => cal.recurring.filter(r => r.daysActive.includes(key)).length
+/** Hour rows for one day or a Sunday week. `onDay` opens that day. */
+export function TimeGrid({ days, recurring, mode, onDay }: {
+  days: CalDay[]
+  recurring: Recurring[]
+  mode: 'day' | 'week'
+  onDay: (key: string) => void
+}) {
+  const span = days.flatMap(d => d.events.map(e => {
+    const start = new Date(e.iso)
+    const end = e.endIso ? new Date(e.endIso) : null
+    const startH = e.continued ? 0 : start.getHours()
+    const endH = !end ? startH + 1 : end.toDateString() !== start.toDateString() || e.continued ? 24 : end.getHours() + (end.getMinutes() > 0 ? 1 : 0)
+    return [startH, Math.max(startH + 1, endH)] as const
+  }))
+  const startHour = span.length ? Math.min(6, ...span.map(s => s[0])) : 6
+  const endHour = span.length ? Math.min(24, Math.max(22, ...span.map(s => s[1]))) : 22
+  const cols = mode === 'day' ? 'grid-cols-[2.5rem_minmax(0,1fr)]' : 'grid-cols-[2rem_repeat(7,minmax(0,1fr))]'
+  const recurringByDay = (key: string) => recurring.filter(r => r.daysActive.includes(key)).length
 
-        return (
-          <Section title="This week">
-            <div className="overflow-x-auto">
-              <div className="flex min-w-[760px] items-start gap-1.5">
-                {/* hour gutter */}
-                <div className="flex-none w-10 pt-6.5">
-                  {Array.from({ length: endHour - startHour }, (_, i) => (
-                    <div key={i} className="h-[44px] text-[9px] text-faint font-mono text-right pr-1 -translate-y-[5px]">
-                      {((startHour + i) % 12 === 0 ? 12 : (startHour + i) % 12) + (startHour + i < 12 ? 'a' : 'p')}
-                    </div>
-                  ))}
-                </div>
-                {cal.days.map(d => (
-                  <DayColumn key={d.key} day={d} startHour={startHour} endHour={endHour} recurringCount={recurringByDay(d.key)} />
-                ))}
-              </div>
-            </div>
-            <div className="mt-0.5 text-[11px] text-faint">
-              Discrete firings are placed at their time. The <b>N∞</b> chip counts always-on routines
-              firing throughout that day — see Schedule for their cadence.
-            </div>
-          </Section>
-        )
-      }}
-    </Panel>
+  return (
+    <div className={`grid min-w-0 max-w-full gap-1 overflow-x-hidden ${cols}`} data-testid={mode === 'day' ? 'cal-day' : 'cal-week'}>
+      <div className="pt-6">
+        {Array.from({ length: endHour - startHour }, (_, i) => (
+          <div key={i} className="h-[44px] -translate-y-[5px] pr-0.5 text-right font-mono text-[9px] text-faint">
+            {hourLabel(startHour + i)}
+          </div>
+        ))}
+      </div>
+      {days.map(d => (
+        <DayColumn key={d.key} day={d} startHour={startHour} endHour={endHour} recurringCount={recurringByDay(d.key)} onDay={onDay} compact={mode === 'week'} />
+      ))}
+    </div>
   )
 }

@@ -118,7 +118,7 @@ Each device has a Terminal switch on Sign-in & devices; a device with it off is 
 
 ## Schedules
 
-Prompts that run on a cron line, as a list and as a week.
+Prompts that run on a cron line, once, or on a calendar repeat, as a day, a week, a month, or a list.
 
 ![Schedule and week pages](https://seeyour.ai/media/schedules.gif)
 
@@ -133,6 +133,12 @@ One schedule's page: the prompt, when it runs, and how its runs went.
 ![A schedule's page on a phone](media/schedule-detail-phone.webp)
 
 ![Week grid](media/grid.webp)
+
+![The week on a phone](media/calendar-week-phone.webp)
+
+![One day](media/calendar-day-desktop.webp)
+
+![The month on a phone](media/calendar-month-phone.webp)
 
 ## Agent mail: between your agents
 

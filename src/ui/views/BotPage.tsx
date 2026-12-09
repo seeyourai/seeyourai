@@ -41,7 +41,7 @@ import { useBotChatSearch } from '../components/ChatSearchBar.tsx'
 import { useBotChatShared } from '../components/ChatSharedSheet.tsx'
 import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
 import { BotConfigPanel, BotLinksPanel, BotSkillsPanel, ChannelStatusPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
-import { AgendaView } from './AgendaView.tsx'
+import { SchedulesPage } from './SchedulesPage.tsx'
 
 export { TerminalLink }
 import { RemoteBotPage } from './RemoteBotPage.tsx'
@@ -102,7 +102,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
             {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}
             {tab === 'board' && <BoardTab bot={bot} />}
             {tab === 'activity' && <ActivityView bot={bot} />}
-            {tab === 'schedules' && <AgendaView bot={bot} />}
+            {tab === 'schedules' && <SchedulesPage bot={bot} />}
             {tab === 'memory' && (
               <>
                 <InventoryBlocks inv={inv} />
