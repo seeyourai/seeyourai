@@ -1,13 +1,16 @@
-// The Schedules page. helperbot has five schedules, one of them paused (`enabled: false`: photo-sort), and one example transcript: yesterday every one
-// ran; today one ran this morning, one was sent and never answered, one got an error answer
-// (logged out), and one never reached it. alpha has two: one ran, one never reached it. Its
-// tidy-notes has a prompt of some length and `ack: required`, for the schedule's own page.
+// The Schedules page. helperbot has ten schedules: six repeating, two one-time, and two with a
+// check. One repeating schedule is paused (`enabled: false`: photo-sort) and one has ended.
+// Yesterday every repeating one ran. Today one ran, one was sent and never answered, one got an
+// error answer (logged out), one never reached it, one check found nothing new, and one check
+// could not start. alpha has two: one ran, one never reached it. tidy-notes has a prompt and
+// `ack: required`.
 
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 import { runsBetween } from '../../../src/lib/bot/cron.ts'
 import { tickStamp } from '../../../src/lib/bot/schedule-file.ts'
+import { writeChecks } from '../../../src/lib/bot/schedule-check.ts'
 import { hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const DAY = 86_400_000
@@ -105,9 +108,19 @@ function exampleMachine(root: string, host: string, now: number): void {
   yesterday.setHours(9, 30, 0, 0)
   const twoWeeksAgo = new Date(now - 14 * DAY)
   const twoDaysAgo = new Date(now - 2 * DAY)
+  const helperCrons: Record<string, string> = {
+    'morning-brief': daily(now, 4, 0),
+    'inbox-digest': daily(now, 2, 30),
+    'tidy-notes': daily(now, 1, 15),
+    'nightly-backup': daily(now, 7, 0),
+    'photo-sort': daily(now, 9, 15),
+    'holiday-lights': daily(now, 6, 0),
+    'feed-check': daily(now, 6, 10),
+    'pr-watch': daily(now, 8, 20),
+  }
   writeBot(root, botsDir, now, {
     name: 'helperbot',
-    crons: { 'morning-brief': daily(now, 4, 0), 'inbox-digest': daily(now, 2, 30), 'tidy-notes': daily(now, 1, 15), 'nightly-backup': daily(now, 7, 0), 'photo-sort': daily(now, 9, 15), 'holiday-lights': daily(now, 6, 0) },
+    crons: helperCrons,
     once: {
       'dentist-reminder': { at: localIso(inTwoDays.getTime()), body: 'Remind Alex about the dentist appointment.\n' },
       'renew-passport': { at: localIso(yesterday.getTime()), ran: new Date(yesterday.getTime() + 1500).toISOString(), body: 'Check if the passport renewal form was mailed.\n' },
@@ -116,9 +129,16 @@ function exampleMachine(root: string, host: string, now: number): void {
       'tidy-notes': { head: 'ack: required\n', body: TIDY_PROMPT },
       'photo-sort': { head: 'enabled: false\n', body: 'Sort the photos from the camera folder into one folder per month.\n' },
       'holiday-lights': { head: `starts: "${localIso(twoWeeksAgo.getTime()).slice(0, 10)}"\nends: "${localIso(twoDaysAgo.getTime()).slice(0, 10)}"\n`, body: 'Check the outdoor lights timer.\n' },
+      'pr-watch': { head: 'when: gh pr list --search "review-requested:@me" --json number | grep -q number\nwhen_timeout: 30\n', body: 'Review pull requests assigned to you and tell Alex which ones need a look.\n' },
     },
     today: { ran: ['morning-brief'], noReply: ['inbox-digest'], error: ['tidy-notes'] },
   })
+  const due = (name: string) => lastSlot(helperCrons[name]!, now)
+  const id = (name: string, n: number) => `${due(name).toString(36)}-${n.toString(16).padStart(8, '0')}`
+  writeChecks(join(root, '.seeyourai'), 'helperbot', [
+    { id: id('feed-check', 1), schedule: 'feed-check', due: due('feed-check'), startedAt: due('feed-check'), finishedAt: due('feed-check') + 400, state: 'error', error: 'cannot start: ./scripts/new-mail.sh' },
+    { id: id('pr-watch', 2), schedule: 'pr-watch', due: due('pr-watch'), startedAt: due('pr-watch'), finishedAt: due('pr-watch') + 200, state: 'nothing' },
+  ])
   writeBot(root, botsDir, now, {
     name: 'alpha',
     crons: { 'plant-check': daily(now, 5, 0), 'bin-day': daily(now, 3, 30) },

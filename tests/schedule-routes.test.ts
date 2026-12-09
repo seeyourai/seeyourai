@@ -7,6 +7,8 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { scheduleNotice, scheduleRoutes, type ScheduleRouteOpts } from '../src/commands/schedule-routes.ts'
+import { insightRoutes } from '../src/commands/insight-routes.ts'
+import { checkCommandHash, isCheckApproved } from '../src/lib/bot/schedule-check-approval.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { authDir, enforceMarkerPath, saveAuth, type AuthState, loadAuth } from '../src/lib/access/auth-store.ts'
 import { gatherScheduleDetail, gatherSchedules } from '../src/commands/schedules.ts'
@@ -211,6 +213,46 @@ test('the notice lines', () => {
   expect(scheduleNotice('created', 'brief', { cron: '*/10 * * * *' })).toBe('The human added a schedule "brief": Every 10 minutes. The file is schedules/brief.md.')
   expect(scheduleNotice('changed', 'brief', { what: 'its prompt' })).toBe('The human changed your schedule "brief" (its prompt). The file is schedules/brief.md.')
   expect(scheduleNotice('resumed', 'brief', { cron: '0 9 1 * *' })).toContain('"brief"')
+  expect(scheduleNotice('created', 'pr-watch', { cron: '*/15 * * * *', checkPending: true })).toContain("waits for the owner's OK")
+  expect(scheduleNotice('changed', 'pr-watch', { cron: '*/15 * * * *', what: 'its time', checkPending: true })).toContain("waits for the owner's OK")
+})
+
+describe('check approval route', () => {
+  test('refuses without full access, refuses on hash mismatch (409), and approves on matching hash', async () => {
+    await machine(async ({ home, dir, call }) => {
+      const cmd = 'gh pr list --search "review-requested:@me" --json number | grep -q number'
+      await writeFile(join(dir('helperbot'), 'schedules', 'pr-watch.md'), `---\ncron: "*/15 * * * *"\nwhen: ${cmd}\nwhen_timeout: 30\n---\nReview PRs.\n`)
+      const hash = checkCommandHash(cmd, 30)
+
+      // Read-only / non-full access is refused (403)
+      for (const access of ['login', 'host']) {
+        const res = await call('POST', '/api/schedules/check-approval', { bot: 'helperbot', name: 'pr-watch', hash, decision: 'approved' }, access)
+        expect(res.status).toBe(403)
+      }
+      expect(isCheckApproved(home, 'helperbot', 'pr-watch', cmd, 30)).toBe(false)
+
+      // Detail route shows command and canApprove: false for read-only
+      const detailRO = await insightRoutes(
+        new Request('http://x/api/schedules/detail?bot=helperbot&name=pr-watch'),
+        new URL('http://x/api/schedules/detail?bot=helperbot&name=pr-watch'),
+        { access: 'login' as never },
+        { seeyouraiHome: home, botsDir: join(home, 'bots'), hasSession: async () => true, remote: {} as never },
+      )
+      expect(detailRO?.status).toBe(200)
+      const bodyRO = await detailRO!.json() as { check: { command: string; timeoutSec: number; status: string; canApprove: boolean } }
+      expect(bodyRO.check).toMatchObject({ command: cmd, timeoutSec: 30, status: 'pending', canApprove: false })
+
+      // Hash mismatch (e.g. command changed after page loaded) -> 409
+      const mismatch = await call('POST', '/api/schedules/check-approval', { bot: 'helperbot', name: 'pr-watch', hash: 'deadbeef', decision: 'approved' }, 'full')
+      expect(mismatch.status).toBe(409)
+      expect(isCheckApproved(home, 'helperbot', 'pr-watch', cmd, 30)).toBe(false)
+
+      // Matching hash with full access -> 200 and approved
+      const ok = await call('POST', '/api/schedules/check-approval', { bot: 'helperbot', name: 'pr-watch', hash, decision: 'approved' }, 'full')
+      expect(ok.status).toBe(200)
+      expect(isCheckApproved(home, 'helperbot', 'pr-watch', cmd, 30)).toBe(true)
+    })
+  })
 })
 
 test('through the whole router, a signed-out request is refused before any route sees it, and nothing is written', async () => {

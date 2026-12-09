@@ -28,7 +28,10 @@ const view = (outcome: RunView['outcome'], minAgo = 60, extra: Partial<RunView> 
 const names = (rs: { name: string }[]) => rs.map(r => r.name)
 
 /** alpha: plant-check (ran), bin-day (missed), tide-table (nothing yet). helperbot: mail-sort (error), tidy-notes (ran), water-bill (no reply). */
-const sched = (name: string, last: RunView | null) => ({ name, cron: null, human: '', last, counts: tally(), lastDay: tally(last ? { [{ ran: 'ran', running: 'running', 'no-reply': 'noReply', error: 'error', missed: 'missed' }[last.outcome]]: 1 } : {}), recent: [] })
+const OUTCOME_KEY: Record<RunView['outcome'], keyof RunTally> = {
+  ran: 'ran', running: 'running', 'no-reply': 'noReply', error: 'error', missed: 'missed', checked: 'checked', 'check-error': 'checkError', 'check-waiting': 'checkWaiting',
+}
+const sched = (name: string, last: RunView | null) => ({ name, cron: null, human: '', last, counts: tally(), lastDay: tally(last ? { [OUTCOME_KEY[last.outcome]]: 1 } : {}), recent: [] })
 const runs = {
   generatedAt: iso(0),
   days: 7,
@@ -46,9 +49,9 @@ describe('the list', () => {
     expect(rows[0]).toEqual({ bot: 'alpha', name: 'bin-day', last: runs.bots[0]!.schedules[0]!.last })
   })
 
-  test('missed, error and no reply are problems; ran, running and nothing yet are not', () => {
-    expect((['missed', 'error', 'no-reply'] as const).map(o => isProblem(view(o)))).toEqual([true, true, true])
-    expect((['ran', 'running'] as const).map(o => isProblem(view(o)))).toEqual([false, false])
+  test('missed, error, no reply and a check error are problems; ran, running, a quiet check and nothing yet are not', () => {
+    expect((['missed', 'error', 'no-reply', 'check-error'] as const).map(o => isProblem(view(o)))).toEqual([true, true, true, true])
+    expect((['ran', 'running', 'checked'] as const).map(o => isProblem(view(o)))).toEqual([false, false, false])
     expect(isProblem(null)).toBe(false)
   })
 
@@ -161,6 +164,19 @@ describe('every place a schedule is listed links to its page', () => {
     expect(html).toContain('error: Login expired')
   })
 
+  test('a quiet check and a check error are named, and the output path is text because the row is already a link', () => {
+    const quiet = sched('pr-watch', view('checked', 15))
+    const bad = sched('feed-check', view('check-error', 20, { error: 'cannot start: ./scripts/new-mail.sh' }))
+    const found = sched('inbox-watch', view('ran', 10, { payload: 'data/helperbot/runs/k7ab-0123abcd.txt', payloadId: 'k7ab-0123abcd' }))
+    const data = { ...runs, bots: [{ bot: 'helperbot', running: true, schedules: [quiet, bad, found] }] }
+    const shown = listRows(data)
+    const html = render(createElement(agenda.RunHistory!, { data, rows: shown }))
+    expect(html).toContain('checked, nothing new')
+    expect(html).toContain('check error: cannot start: ./scripts/new-mail.sh')
+    expect(html).toContain('data/helperbot/runs/k7ab-0123abcd.txt')
+    expect(html).not.toContain('/api/schedules/payload')
+  })
+
   test('says so when the filter keeps nothing, and keeps the summary line', () => {
     const html = render(createElement(agenda.RunHistory!, { data: runs, rows: [] }))
     expect(html).toContain('No schedule matches.')
@@ -255,6 +271,13 @@ describe("a schedule's page", () => {
     const h = html()
     for (const w of ['error: Login expired · Please run /login', 'took 1m 36s', 'missed · was due', 'run-err', 'run-ok', 'run-warn', 'Last 24 h: 1 of 2 ran']) expect(h).toContain(w)
     expect(html({ ...detail, runs: [] })).toContain('Nothing was due, and nothing ran')
+    const linked = html({
+      ...detail,
+      runs: [view('ran', 30, { payload: 'data/alpha/runs/k7ab-0123abcd.txt', payloadId: 'k7ab-0123abcd' }), view('checked', 90), view('check-error', 120, { error: 'timed out after 60s' })],
+    })
+    expect(linked).toContain('href="/api/schedules/payload?bot=alpha&amp;id=k7ab-0123abcd"')
+    expect(linked).toContain('checked, nothing new')
+    expect(linked).toContain('check error: timed out after 60s')
   })
 
   test('is built from the shared components: sections, property rows and cards, none of the old classes', () => {

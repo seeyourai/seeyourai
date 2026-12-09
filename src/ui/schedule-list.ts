@@ -18,6 +18,7 @@ export interface ListRow {
   ended?: boolean
   invalid?: string | null
   human?: string
+  checkStatus?: 'pending' | 'declined'
 }
 
 /** The part of GET /api/schedules/runs read here (api.ts ScheduleRuns has it). */
@@ -36,12 +37,14 @@ interface RunsShape {
       ended?: boolean
       invalid?: string | null
       human?: string
+      checkStatus?: 'pending' | 'declined'
     }[]
   }[]
 }
 
-/** What went wrong in the newest run or slot: missed, an error, or no reply. Still running is not. */
-export const isProblem = (r: Pick<RunView, 'outcome'> | null): boolean => r?.outcome === 'missed' || r?.outcome === 'error' || r?.outcome === 'no-reply'
+/** What went wrong in the newest run or slot: missed, an error, no reply, or a check that failed. Still running, and a check that found nothing, are not. */
+export const isProblem = (r: Pick<RunView, 'outcome'> | null): boolean =>
+  r?.outcome === 'missed' || r?.outcome === 'error' || r?.outcome === 'no-reply' || r?.outcome === 'check-error'
 
 /** Whether a schedule row has a problem (bad run, missed one-time, or invalid file). */
 export const rowIsProblem = (r: Pick<ListRow, 'last' | 'missed' | 'invalid'>): boolean => isProblem(r.last) || !!r.missed || !!r.invalid
@@ -60,6 +63,7 @@ export function listRows(data: RunsShape): ListRow[] {
       ...(s.ended ? { ended: true } : {}),
       ...(s.invalid ? { invalid: s.invalid } : {}),
       ...(s.human ? { human: s.human } : {}),
+      ...(s.checkStatus ? { checkStatus: s.checkStatus } : {}),
     })),
   )
 }
@@ -104,9 +108,15 @@ export function botChips(rows: readonly ListRow[]): { bot: string; count: number
 export function runsOfBot<D extends RunsShape>(data: D, bot: string): D {
   const bots = data.bots.filter(b => b.bot === bot)
   const lastDay: RunTally = { ran: 0, running: 0, noReply: 0, error: 0, missed: 0 }
+  let checked = 0
+  let checkError = 0
   for (const s of bots.flatMap(b => b.schedules)) {
-    for (const k of Object.keys(lastDay) as (keyof RunTally)[]) lastDay[k] += s.lastDay[k]
+    for (const k of ['ran', 'running', 'noReply', 'error', 'missed'] as const) lastDay[k] += s.lastDay[k] ?? 0
+    checked += s.lastDay.checked ?? 0
+    checkError += s.lastDay.checkError ?? 0
   }
+  if (checked) lastDay.checked = checked
+  if (checkError) lastDay.checkError = checkError
   return { ...data, bots, lastDay }
 }
 

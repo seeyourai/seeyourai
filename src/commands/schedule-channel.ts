@@ -190,12 +190,13 @@ async function load(ctx: BotContext, log: Logger): Promise<Store> {
 /** Said it is done, or may still. */
 const ackOpen = (r: ScheduleRun, now: number) => !!r.ackRequired && r.way === 'channel' && !r.ackAt && !!r.inSessionAt && now - past(r.inSessionAt, now) < DAY
 
-/** A due schedule: a file for the next pass. No lock, so that a slow pass does not lose it. */
-export async function queueRun(ctx: BotContext, name: string, log: Logger, deps: RunDeps = {}): Promise<string> {
+/** A due schedule: a file for the next pass. No lock, so that a slow pass does not lose it.
+ *  `prepared` is a check that already found work: the same id and the short prompt. */
+export async function queueRun(ctx: BotContext, name: string, log: Logger, deps: RunDeps = {}, prepared?: { id: string; prompt: string }): Promise<string> {
   const now = (deps.now ?? Date.now)()
-  const id = `${now.toString(36)}-${randomBytes(4).toString('hex')}`
+  const id = prepared?.id ?? `${now.toString(36)}-${randomBytes(4).toString('hex')}`
   mkdirSync(join(dirOf(ctx), 'due'), { recursive: true, mode: 0o700 })
-  writePrivate(join(dirOf(ctx), 'due', `${id}.json`), JSON.stringify({ schedule: name, at: now }))
+  writePrivate(join(dirOf(ctx), 'due', `${id}.json`), JSON.stringify({ schedule: name, at: now, ...(prepared ? { prompt: prepared.prompt } : {}) }))
   await log(`schedule ${name} is due (run ${id})`)
   return id
 }
@@ -207,10 +208,12 @@ async function takeDue(dir: string, store: Store, now: number, log: Logger): Pro
   for (const f of files) {
     const id = f.slice(0, -5)
     try {
-      const { schedule, at } = JSON.parse(readFileSync(join(dir, 'due', f), 'utf8')) as { schedule: string; at: number }
+      const parsed = JSON.parse(readFileSync(join(dir, 'due', f), 'utf8')) as { schedule: string; at: number; prompt?: unknown }
+      const { schedule, at } = parsed
       if (typeof schedule !== 'string' || !Number.isFinite(at)) throw new Error('no schedule in it')
+      const prompt = typeof parsed.prompt === 'string' ? keepImagePaths(parsed.prompt) : undefined
       const open = store.runs.find(r => r.schedule === schedule && (r.state === 'queued' || r.state === 'delivered'))
-      if (!open) store.runs.push({ id, schedule, queuedAt: at, state: 'queued', attempts: 0 })
+      if (!open) store.runs.push({ id, schedule, queuedAt: at, state: 'queued', attempts: 0, ...(prompt ? { prompt } : {}) })
       else {
         if (open.state === 'queued') open.dueAt = at
         await log(`schedule ${schedule} is waiting already (run ${open.id})`)
@@ -533,7 +536,7 @@ export async function advanceRuns(ctx: BotContext, log: Logger, over: RunDeps = 
       async function send(r: ScheduleRun, s: { body: string; ack: boolean }): Promise<void> {
         handed(r, s, 'channel')
         const content = [
-          buildSchedulePrompt(r.schedule, s.body, tickStamp(new Date(r.dueAt ?? r.queuedAt))),
+          r.prompt ?? buildSchedulePrompt(r.schedule, s.body, tickStamp(new Date(r.dueAt ?? r.queuedAt))),
           ...(s.ack ? [`When it is finished, call schedule_done with id "${r.id}" and one line on the result.`] : []),
           ...second(r),
         ].join('\n\n')

@@ -12,11 +12,12 @@ import { cmdGrokHook } from '../commands/grok-hook.ts'
 import { runWatchdogLoop } from '../commands/watchdog.ts'
 import { switchDefaultBypassAt } from '../commands/bot-permissions.ts'
 import { notifyRestart } from '../commands/notify.ts'
-import { DAEMON_PORT, die, harnessVersion, SELF_HARNESS } from './context.ts'
+import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import type { Command } from './command.ts'
 import { runLimitsContext } from './plan.ts'
 import { runJournalWorker } from './schedules.ts'
+import { runWhenWorker } from '../commands/schedule-check.ts'
 import { runDaemon } from './dashboard.ts'
 import { assets } from '../lib/core/assets.ts'
 import { CHANNEL_SERVERS } from '../lib/channels/channel-setup.ts'
@@ -24,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'channel', 'asset', 'daemon-unit'].includes(args[0] ?? ''),
+  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'channel', 'asset', 'daemon-unit', 'schedule-check'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -112,6 +113,14 @@ async function cmdInternal(args: string[]): Promise<void> {
   // The detached talk-journal worker the tick starts; names its bot explicitly.
   if (sub === 'journal') {
     await runJournalWorker(args[1] ?? die('usage: seeyourai internal journal <bot>'))
+    return
+  }
+
+  // A schedule's `when:` check. The tick starts it and moves on; this process records the result.
+  if (sub === 'schedule-check') {
+    const bot = args[1] ?? die('usage: seeyourai internal schedule-check <bot> <run-id>')
+    const runId = args[2] ?? die('usage: seeyourai internal schedule-check <bot> <run-id>')
+    await runWhenWorker(SEEYOURAI_HOME, SELF_HARNESS, bot, runId)
     return
   }
 

@@ -27,6 +27,56 @@ const RUN_TONE: Record<string, string> = { ok: 'run-ok text-ok', warn: 'run-warn
 
 const MONO = 'font-mono text-xs'
 
+function CheckApproval({ d, onChanged }: { d: ScheduleDetail; onChanged?: () => void }) {
+  const c = d.check
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!c) return null
+
+  const decide = async (decision: 'approved' | 'declined') => {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.approveScheduleCheck({ bot: d.bot, name: d.name, hash: c.hash, decision })
+      onChanged?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Section title="Check before it runs">
+      <Card className="gap-3 px-4" data-testid="check-approval-card">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {c.status === 'pending' && <Badge variant="warn" data-testid="check-status-badge">Check needs your OK</Badge>}
+            {c.status === 'approved' && <Badge variant="ok" data-testid="check-status-badge">Approved</Badge>}
+            {c.status === 'declined' && <Badge variant="outline" data-testid="check-status-badge">Declined</Badge>}
+            <span className="text-xs text-dim">Time limit: {c.timeoutSec} seconds</span>
+          </div>
+        </div>
+        <div className="text-xs text-dim">
+          Runs as a shell command in {d.bot}'s folder before waking the agent. Exit 0 wakes the agent; any other exit skips the run.
+        </div>
+        <pre className="m-0 rounded-ctl border border-line-soft bg-surface p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-(--code-text)" data-testid="check-command">{c.command}</pre>
+        {c.canApprove && (
+          <div className="flex flex-wrap items-center gap-2" data-testid="check-approval-buttons">
+            {c.status !== 'approved' && (
+              <Button size="sm" onClick={() => decide('approved')} disabled={busy} data-testid="approve-check">Approve</Button>
+            )}
+            {c.status !== 'declined' && (
+              <Button variant="outline" size="sm" onClick={() => decide('declined')} disabled={busy} data-testid="decline-check">Decline</Button>
+            )}
+          </div>
+        )}
+        {error && <ErrorBox error={error} />}
+      </Card>
+    </Section>
+  )
+}
+
 function Prompt({ d }: { d: ScheduleDetail }) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   const onCopy = () => copyText(d.prompt).then(() => setCopy('copied'), () => setCopy('failed'))
@@ -47,7 +97,7 @@ function Prompt({ d }: { d: ScheduleDetail }) {
 }
 
 function Runs({ d, now }: { d: ScheduleDetail; now: number }) {
-  const total = d.counts.ran + d.counts.running + d.counts.noReply + d.counts.error + d.counts.missed
+  const total = d.counts.ran + d.counts.running + d.counts.noReply + d.counts.error + d.counts.missed + (d.counts.checked ?? 0) + (d.counts.checkError ?? 0) + (d.counts.checkWaiting ?? 0)
   return (
     <Section title={`Recent runs · last ${d.days} days`}>
       <Card className="gap-1.5 px-4">
@@ -68,6 +118,7 @@ function Runs({ d, now }: { d: ScheduleDetail; now: number }) {
                     <span className={cn('min-w-0 text-xs [overflow-wrap:anywhere]', w.tone && RUN_TONE[w.tone])} title={v.errorKind}>
                       <span className="run-mark inline-block w-[1em] text-center font-bold">{w.mark}</span> {w.text}
                       {v.way && <span className="text-faint"> · {v.way === 'channel' ? 'by channel' : 'typed'}</span>}
+                      {v.payloadId && <> · <a className="text-faint underline" href={`/api/schedules/payload?bot=${encodeURIComponent(d.bot)}&id=${encodeURIComponent(v.payloadId)}`}>{v.payload ?? 'check output'}</a></>}
                     </span>
                   </Item>
                 )
@@ -80,7 +131,7 @@ function Runs({ d, now }: { d: ScheduleDetail; now: number }) {
   )
 }
 
-export function Detail({ d, actions }: { d: ScheduleDetail; actions?: React.ReactNode }) {
+export function Detail({ d, actions, onChanged }: { d: ScheduleDetail; actions?: React.ReactNode; onChanged?: () => void }) {
   const now = Date.parse(d.generatedAt)
   const used = d.settings.filter(s => s.used)
   const unused = d.settings.filter(s => !s.used)
@@ -95,6 +146,8 @@ export function Detail({ d, actions }: { d: ScheduleDetail; actions?: React.Reac
           {!d.paused && d.missed && <Badge variant="destructive" data-testid="missed-badge">missed</Badge>}
           {!d.paused && d.ended && <Badge variant="outline" data-testid="ended-badge">ended</Badge>}
           {!d.paused && d.at && !d.ran && !d.missed && <Badge variant="outline" data-testid="once-badge">once</Badge>}
+          {d.check?.status === 'pending' && <Badge variant="warn" data-testid="check-approval-badge">Check needs your OK</Badge>}
+          {d.check?.status === 'declined' && <Badge variant="outline" data-testid="check-declined-badge">Check declined</Badge>}
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
           on <Link className="text-info" to={botTabHref(d.bot, 'schedules')}>{d.bot}</Link>
@@ -105,6 +158,8 @@ export function Detail({ d, actions }: { d: ScheduleDetail; actions?: React.Reac
         {d.lead && <div className="mt-2.5 text-[14px] text-dim [overflow-wrap:anywhere]">{d.lead}</div>}
         {actions}
       </Card>
+
+      <CheckApproval d={d} onChanged={onChanged} />
 
       <Section title="When it runs">
         <PropertyList>
@@ -179,7 +234,7 @@ export function ScheduleDetailView({ bot, name }: { bot: string; name: string })
   return (
     <>
       {state.error && <div className="mb-2.5"><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
-      <Detail d={state.data} actions={<ScheduleActions d={state.data} onChanged={state.reload} onRemoved={setRemoved} />} />
+      <Detail d={state.data} onChanged={state.reload} actions={<ScheduleActions d={state.data} onChanged={state.reload} onRemoved={setRemoved} />} />
     </>
   )
 }

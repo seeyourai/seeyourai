@@ -131,8 +131,8 @@ export const shortModel = (m: string | null): string =>
 
 // --- schedule runs (GET /api/schedules/runs, lib/bot/schedule-history.ts) ---
 
-/** How a run went. */
-export type RunOutcome = 'ran' | 'running' | 'no-reply' | 'error' | 'missed'
+/** How a run went. `checked` and `check-error` come from a `when:` check, which pastes nothing. */
+export type RunOutcome = 'ran' | 'running' | 'no-reply' | 'error' | 'missed' | 'checked' | 'check-error' | 'check-waiting'
 export interface RunView {
   outcome: RunOutcome
   at: string
@@ -141,8 +141,24 @@ export interface RunView {
   error?: string
   errorKind?: string
   way?: 'typed' | 'channel'
+  /** Check output, relative to the seeyourai home. */
+  payload?: string
+  /** The id the payload link asks for. */
+  payloadId?: string
 }
-export interface RunTally { ran: number; running: number; noReply: number; error: number; missed: number }
+export interface RunTally {
+  ran: number
+  running: number
+  noReply: number
+  error: number
+  missed: number
+  /** Left out when zero. Not part of "of N ran". */
+  checked?: number
+  /** Left out when zero. A check that could not finish; it counts as not ran. */
+  checkError?: number
+  /** Left out when zero. A check waiting for the owner's OK. */
+  checkWaiting?: number
+}
 
 /** "2m 14s", "45s", "1h 3m". */
 export function took(ms: number): string {
@@ -162,6 +178,9 @@ export function describeRunView(r: RunView, now = Date.now()): { mark: string; t
     case 'no-reply': return { mark: '⚠', tone: 'warn', text: `no reply · sent ${ago}` }
     case 'error': return { mark: '✕', tone: 'err', text: `error: ${r.error ?? 'unknown'} · ${ago}` }
     case 'missed': return { mark: '○', tone: 'warn', text: `missed · was due ${ago}` }
+    case 'checked': return { mark: '–', tone: '', text: `checked, nothing new · ${ago}` }
+    case 'check-error': return { mark: '✕', tone: 'err', text: `check error: ${r.error ?? 'the check failed'} · ${ago}` }
+    case 'check-waiting': return { mark: '⏸', tone: 'warn', text: `check waiting for your OK · ${ago}` }
   }
 }
 
@@ -176,11 +195,14 @@ export const DELIVERY_WORDS: Record<'type' | 'tracked' | 'channel', string> = {
   channel: 'Sent as a channel message when the agent is idle, and followed to the end.',
 }
 
-/** "Last 24 h: 4 of 5 ran", not counting what is still running. */
+/** "Last 24 h: 4 of 5 ran", not counting what is still running or a check that found nothing. */
 export function lastDayLine(t: RunTally): string {
-  const done = t.ran + t.noReply + t.error + t.missed
-  if (!done && !t.running) return 'Last 24 h: nothing was due'
-  return `Last 24 h: ${t.ran} of ${done} ran${t.running ? ` · ${t.running} running now` : ''}`
+  const done = t.ran + t.noReply + t.error + t.missed + (t.checkError ?? 0)
+  const quiet = t.checked ?? 0
+  if (!done && !t.running && !quiet) return 'Last 24 h: nothing was due'
+  if (!done && !t.running) return `Last 24 h: ${quiet} checked, nothing new`
+  const extra = [t.running ? `${t.running} running now` : '', quiet ? `${quiet} checked, nothing new` : ''].filter(Boolean).join(' · ')
+  return `Last 24 h: ${t.ran} of ${done} ran${extra ? ` · ${extra}` : ''}`
 }
 
 /** A computer's state in words: "Online", or "Offline · last seen 3h 12m ago" for one seen before that is not answering. */

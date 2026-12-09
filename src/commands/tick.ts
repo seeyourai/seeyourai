@@ -12,11 +12,14 @@ import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { cronMatches } from '../lib/bot/cron.ts'
 import { markCronRun, markOneTime } from '../lib/bot/schedule-edit.ts'
-import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter } from '../lib/bot/schedule-file.ts'
+import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseWhen, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import { localDateKey, onceWords, parseAtDate, parseCountValue, parseLocalDate, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { opsAlert } from './ops-alert.ts'
 import { reconcileCheck } from './reconcile-check.ts'
 import { runSchedule, runWaitingSchedules } from './run-schedule.ts'
+import { recordWaitingCheck, type WhenJob } from '../lib/bot/schedule-check.ts'
+import { isCheckApproved } from '../lib/bot/schedule-check-approval.ts'
+import { launchWhenCheck } from './schedule-check.ts'
 import { advanceRuns, alertsSent, runInFlight } from './schedule-channel.ts'
 import { mailOwnershipCheck } from './mail-ownership-check.ts'
 import { idleClear, noteActive } from './idle-clear.ts'
@@ -25,6 +28,12 @@ import { typedMailNotice } from './typed-mail-notice.ts'
 
 /** How late a one-time schedule may still fire (e.g. after sleep) before being marked missed. */
 export const ONE_TIME_GRACE_MS = 12 * 60 * 60_000
+
+/** Lets a test run the `when:` check itself. The real tick starts a detached worker and does not wait. */
+export interface TickHooks {
+  now?: () => number
+  startCheck?: (job: WhenJob) => void | Promise<unknown>
+}
 
 export async function tickOne(
   ctx: BotContext,
@@ -36,6 +45,7 @@ export async function tickOne(
     graceMs?: number
   },
   now = new Date(),
+  hooks?: TickHooks,
 ): Promise<void> {
   const { autosync, log } = deps
 
@@ -107,6 +117,7 @@ export async function tickOne(
   const alertFn = deps.alert ?? (msg => opsAlert(ctx.seeyouraiHome, ctx.harnessDir, msg, { dedupKey: `schedules_${ctx.botName}`, cooldownMs: 0, log }))
 
   const due: { name: string; oneTime: boolean; countTarget?: number }[] = []
+  const gated: { name: string; command: string; timeoutSec: number; oneTime: boolean; countTarget?: number }[] = []
   const today = localDateKey(now)
   for (const f of files) {
     const text = await Bun.file(join(ctx.schedulesDir, f)).text()
@@ -118,6 +129,7 @@ export async function tickOne(
       await log(`schedule ${name} skipped: has both cron and at`)
       continue
     }
+    const when = parseWhen(text)
     if (cron) {
       const starts = parseStartsFrontmatter(text)?.trim() || null
       const ends = parseEndsFrontmatter(text)?.trim() || null
@@ -141,7 +153,9 @@ export async function tickOne(
       if (count !== null && runs >= count) continue
       if (cronMatches(cron, now)) {
         await log(`firing: ${name} (${cron}) for ${ctx.botName}`)
-        due.push({ name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined })
+        const item = { name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined }
+        if (when) gated.push({ ...item, command: when, timeoutSec: whenTimeoutSec(text) })
+        else due.push(item)
       }
       continue
     }
@@ -156,7 +170,8 @@ export async function tickOne(
       if (lateMs < 0) continue
       if (lateMs <= graceMs) {
         await log(`firing: ${name} (once at ${atRaw}) for ${ctx.botName}`)
-        due.push({ name, oneTime: true })
+        if (when) gated.push({ name, command: when, timeoutSec: whenTimeoutSec(text), oneTime: true })
+        else due.push({ name, oneTime: true })
       } else {
         await markOneTime(ctx.botDir, name, 'missed', now.toISOString())
         const msg = `⚠️ ${ctx.botName}: schedule "${name}" missed (was due ${onceWords(atDate)})`
@@ -168,13 +183,15 @@ export async function tickOne(
 
   // A one-time schedule is stamped `ran` BEFORE it is handed over: it must happen at most once, so a run
   // that fails is reported, never retried on the next tick (that would fire it every minute for 12 hours).
-  // Likewise, a repeating schedule with `count:` increments `runs:` before handover.
+  // Likewise, a repeating schedule with `count:` increments `runs:` before handover. A `when:` check is
+  // not a handover: `count:` is stamped only when the check finds work (the worker does that), and a
+  // one-time check is stamped when the approved check is launched, so it is not checked every minute.
   for (const d of due) {
     if (d.oneTime) await markOneTime(ctx.botDir, d.name, 'ran', now.toISOString())
     else if (d.countTarget !== undefined) await markCronRun(ctx.botDir, d.name, d.countTarget)
   }
 
-  // One schedule does not wait on another, but the tick waits for all of them.
+  // One schedule does not wait on another, but the tick waits for the ones with no check.
   const ran = await Promise.allSettled(due.map(d => runFn(ctx, d.name, log)))
   for (const [i, r] of ran.entries()) {
     const d = due[i]!
@@ -182,6 +199,28 @@ export async function tickOne(
       await log(`schedule ${d.name} FAILED: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`)
       if (d.oneTime) await alertFn(`⚠️ ${ctx.botName}: one-time schedule "${d.name}" failed to run and will not run again`)
     }
+  }
+
+  // A `when:` check runs without the tick waiting, so one slow check does not hold the other bots.
+  // The minute is what the run list matches a slot to.
+  const dueAt = new Date(now)
+  dueAt.setSeconds(0, 0)
+  for (const g of gated) {
+    if (!isCheckApproved(ctx.seeyouraiHome, ctx.botName, g.name, g.command, g.timeoutSec)) {
+      const checkNow = (hooks?.now ?? (() => now.getTime()))()
+      recordWaitingCheck(ctx.seeyouraiHome, ctx.botName, g.name, dueAt.getTime(), checkNow)
+      await log(`schedule ${g.name}: check waiting for your OK`)
+      continue
+    }
+    if (g.oneTime) await markOneTime(ctx.botDir, g.name, 'ran', now.toISOString())
+    const how = launchWhenCheck(ctx, {
+      schedule: g.name,
+      command: g.command,
+      timeoutSec: g.timeoutSec,
+      due: dueAt.getTime(),
+      ...(g.countTarget !== undefined ? { countTarget: g.countTarget } : {}),
+    }, log, hooks)
+    if (how === 'busy') await log(`schedule ${g.name}: check already running`)
   }
 
   // Opt-in idle cleanup (IDLE_CLEAR_MINUTES in the bot's .env). Runs AFTER
@@ -207,6 +246,7 @@ export async function tickAll(
   selfHarnessDir: string,
   log: Logger,
   autosyncFn: (ctx: BotContext) => Promise<void> = async () => {},
+  hooks?: TickHooks,
 ): Promise<void> {
   const files = await declaredFiles(botsDirOf(seeyouraiHome), { sort: false })
   if (files === null) return
@@ -228,7 +268,7 @@ export async function tickAll(
       }
       if (!isDir) continue // not cloned yet — skip, matching bash's `[ -d "$BOT_DIR" ] || exit 0`
 
-      await tickOne(ctx, { autosync: () => autosyncFn(ctx), log }, now)
+      await tickOne(ctx, { autosync: () => autosyncFn(ctx), log }, now, hooks)
     } catch (err) {
       // One bad bot must not stop the others' schedules; the caller still hears of it.
       const msg = `${name}: ${err instanceof Error ? err.message : String(err)}`
