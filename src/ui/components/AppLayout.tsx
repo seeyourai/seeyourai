@@ -148,7 +148,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
           <BotMenuProvider>
           <ReplyAlert route={route} />
           <CallBubble talkPage={route.tab === 'talk'} embed={false} />
-          <ListSplit sidebar={<BotSidebar route={route} signOut={signOut && <SignOut onSignOut={signOut} />} />}>
+          <ListSplit sidebar={<BotSidebar route={route} />}>
           <div className="app min-w-0">
             <header className="topbar">
               <MenuButton />

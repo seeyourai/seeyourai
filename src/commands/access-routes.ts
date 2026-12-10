@@ -48,6 +48,8 @@ export function accessSummary(state: AuthState, ctx: RouteCtx, env: PeerAccessOp
     scope: ctx.scope ?? 'full',
     /** This browser is signed in as the full-access owner, so it may use the switches. */
     owner: isOwnerSession(ctx),
+    /** This browser holds a session (so the page offers Sign out). */
+    session: ctx.via === 'session' || ctx.sessionKey !== undefined,
     /** Settings in the environment that widen who gets in: honoured in Home, ignored in Locked. */
     widened: profile === 'home' ? widened : [],
     ignored: profile === 'locked' ? widened : [],

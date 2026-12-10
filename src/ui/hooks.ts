@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { startPolling } from './poll.ts'
 import { keepEmbed } from './embed.ts'
+import { ACCESS_CHANGED, ACCESS_UNKNOWN, accessFrom, type AccessState, type Scope } from './access-state.ts'
 
 export interface Async<T> {
   data: T | null
@@ -153,19 +154,25 @@ export function useDismiss(open: boolean, box: RefObject<HTMLElement | null>, cl
   }, [open, box])
 }
 
-/** Current session's access scope from GET /api/access (defaults to 'owner' until loaded). */
-export function useSessionScope(): 'owner' | 'full' | 'no-terminal' | 'chat' {
-  const [scope, setScope] = useState<'owner' | 'full' | 'no-terminal' | 'chat'>('owner')
+/** What GET /api/access says about this browser; asked again whenever a sign-in changes it (ACCESS_CHANGED). */
+export function useAccess(): AccessState {
+  const [state, setState] = useState<AccessState>(ACCESS_UNKNOWN)
   useEffect(() => {
     let live = true
-    fetch('/api/access', { headers: { accept: 'application/json' } })
-      .then(r => (r.ok ? r.json() : null))
-      .then((d: { scope?: unknown } | null) => {
-        if (!live || !d) return
-        if (d.scope === 'no-terminal' || d.scope === 'chat' || d.scope === 'full' || d.scope === 'owner') setScope(d.scope)
-      })
-      .catch(() => { /* keep default */ })
-    return () => { live = false }
+    const load = () => {
+      fetch('/api/access', { headers: { accept: 'application/json' } })
+        .then(r => (r.ok ? r.json() : null))
+        .then((d: unknown) => { if (live && d) setState(accessFrom(d)) })
+        .catch(() => { /* keep what we had */ })
+    }
+    load()
+    addEventListener(ACCESS_CHANGED, load)
+    return () => { live = false; removeEventListener(ACCESS_CHANGED, load) }
   }, [])
-  return scope
+  return state
+}
+
+/** Current session's access scope from GET /api/access (defaults to 'owner' until loaded). */
+export function useSessionScope(): Scope {
+  return useAccess().scope
 }

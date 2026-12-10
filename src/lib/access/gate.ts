@@ -18,7 +18,7 @@
 // program here still counts as this machine). With sign-in off, a request that reaches us
 // through a proxy here is judged by the address the proxy saw, never as this machine.
 
-import { accessProfile, digest, isConfigured, loadAuth, sessionRecord, signInMode, terminalOn, type AccessProfile, type AuthState } from './auth-store.ts'
+import { accessProfile, digest, loadAuth, sessionRecord, signInMode, terminalOn, type AccessProfile, type AuthState } from './auth-store.ts'
 import { FRESH_PROOF_MS, scopeAllows, scopeDeniedResponse, sessionScope, type SessionScope } from './scope-policy.ts'
 import { ignoredWideningNote, looksLikeBrowser, peerAccessFor } from './access-profile.ts'
 import { clientAddress, isDirectLocal } from './caller.ts'
@@ -105,11 +105,24 @@ const isNavigation = (req: Request) =>
   req.method === 'GET' &&
   (req.headers.get('sec-fetch-mode') === 'navigate' || (req.headers.get('accept') ?? '').includes('text/html'))
 
-const toLogin = (url: URL) =>
+/** `confirm`: the browser has a session, too old or too low for this page: the sign-in page asks again instead of passing it on. */
+const toLogin = (url: URL, o: { confirm?: boolean } = {}) =>
   new Response(null, {
     status: 302,
-    headers: { location: `/login?next=${encodeURIComponent(url.pathname + url.search)}`, 'cache-control': 'no-store' },
+    headers: { location: `/login?next=${encodeURIComponent(url.pathname + url.search)}${o.confirm ? '&confirm=1' : ''}`, 'cache-control': 'no-store' },
   })
+
+/** What a session that is too old at localhost keeps at the computer itself: everything but Terminal-level and Owner. */
+export const STALE_LOCAL_SCOPE: SessionScope = 'no-terminal'
+const RANK: Record<SessionScope, number> = { chat: 0, 'no-terminal': 1, full: 2, owner: 3 }
+const lowerOf = (a: SessionScope, b: SessionScope): SessionScope => (RANK[a] <= RANK[b] ? a : b)
+
+/** Signing in and confirming it is you: never refused for the session a browser already holds. The one-time link and its passkey steps only at this computer itself. */
+export function isSignInRoute(path: string, directLocal: boolean, auth: AuthState): boolean {
+  // Adding a passkey is not signing in: it adds a way in, which is the owner's (scope-policy, route-kit).
+  if (path.startsWith('/auth/register/')) return false
+  return path === '/login' || onSurface(INSIDE_SURFACE, path, auth) || (directLocal && path.startsWith('/auth/local/'))
+}
 
 /** `held`: asked again for a socket already open, which was fresh when it opened: a localhost session's age is not held against it (revocation, sign-out and expiry still are). */
 export type GateOptions = { held?: boolean }
@@ -140,7 +153,8 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     }
     // This Mac's one-time link page and its passkey steps (the route itself refuses anything but this Mac's own browser).
     if (onSurface(INSIDE_SURFACE, url.pathname, auth) || (url.pathname.startsWith('/auth/local/') && isDirectLocal(req, peer))) return { access: 'login', via: 'login', signIn: true }
-    if (isNavigation(req) && isConfigured(auth)) return { response: toLogin(url), why: 'no sign-in' }
+    // A page loaded in the address bar always lands on the sign-in page (which says what to set up when nothing is), never on JSON.
+    if (isNavigation(req)) return { response: toLogin(url), why: 'no sign-in' }
     const error = auth.damaged ? 'sign-in is required, and the sign-in file on this host is damaged: see `seeyourai auth status` there'
       : verdict.kind === 'unlisted' ? `sign-in is required here, and this host does not know '${verdict.name}' yet. On this host run: seeyourai auth hosts add ${verdict.name}`
       : verdict.kind === 'listed' && !grant ? `host '${verdict.name}' is listed here for mail, not for chat. On this host run: seeyourai auth hosts add ${verdict.name} --chat`
@@ -165,13 +179,26 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const token = d.tokenOf(req)
     const sessionRec = token ? await sessionRecord(auth, token, now()) : null
     const session = sessionRec ? token! : null
-    // A session made at localhost has a cookie every localhost port is sent: once its sign-in is over 5 minutes old it is chat-level only, until the person signs in again.
+    // A session made at localhost has a cookie every localhost port is sent: once its sign-in is over 5 minutes old it
+    // may not do the Terminal-level and Owner things until the person signs in again (route-kit asks them to confirm).
+    // At the computer itself it keeps everything else (No Terminal, never more than it had): the person at the machine is
+    // never left with less than a program here gets. Only where this machine is trusted: with SEEYOURAI_TRUST_LOOPBACK=0 a
+    // program here gets nothing, and the cookie (sent to every localhost port, so any local server can replay it) must not
+    // give it more. Used from anywhere else, or forwarded by a proxy here, the same cookie is chat-level only.
+    const directLocal = isDirectLocal(req, peer)
+    const atComputer = directLocal && d.peerAccess.trustLoopback !== false
     const staleLocal = !o?.held && !!sessionRec?.local && !(now() - sessionRec.createdAt >= 0 && now() - sessionRec.createdAt < FRESH_PROOF_MS)
-    const scope: SessionScope | undefined = sessionRec ? (staleLocal ? 'chat' : sessionScope(sessionRec, now())) : undefined
+    const ownScope = sessionRec ? sessionScope(sessionRec, now()) : undefined
+    const scope: SessionScope | undefined = !ownScope ? undefined : !staleLocal ? ownScope : atComputer ? lowerOf(ownScope, STALE_LOCAL_SCOPE) : 'chat'
     const sessionKey = sessionRec ? await digest(token!) : undefined
     const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}), ...(sessionRec?.local ? { local: true as const } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
+      // Signing in, confirming it is you and the one-time link from \`seeyourai auth browser\` work whatever session the
+      // browser already has: they are how a session that is too old, or too low, is replaced.
+      if (isSignInRoute(url.pathname, directLocal, auth)) return stamp({ access: 'full', via: 'session', signIn })
       if (scope && scope !== 'owner' && !scopeAllows(scope, req.method, url.pathname)) {
+        // A page loaded in the address bar is never answered with raw JSON: it goes to the sign-in page, which asks to confirm.
+        if (isNavigation(req)) return { response: toLogin(url, { confirm: true }) }
         // A stale localhost session is no dead end: the page opens its sign-in sheet (Touch ID, PIN or password) and tries again.
         if (staleLocal) return { response: Response.json({ error: 'confirm it is you: this browser signed in on this computer more than 5 minutes ago. Sign in again with the PIN, password or a passkey to do this. It only counts if it is less than 5 minutes old.', reason: 'confirm-it-is-you', scope, signIn: signInHave(auth, isDirectLocal(req, peer)) }, { status: 403, headers: { 'cache-control': 'no-store' } }) }
         return { response: scopeDeniedResponse(scope, req.method, url.pathname, signInHave(auth, isDirectLocal(req, peer))) }
@@ -212,7 +239,15 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     // 2. Sign-in. Off: the network decides, but a browser that signed in anyway is a session
     // (what only the owner may do asks for one, route-kit requireOwner).
     if (mode === 'off') {
-      if (session) { await d.touched?.(session); return admitSession(false) }
+      if (session) {
+        await d.touched?.(session)
+        // At the computer itself a session that is too old, or below Full, never leaves the person with less than no
+        // cookie at all would: they are let in as the network lets everyone here in.
+        if (!(atComputer && (staleLocal || lowerOf(scope!, 'full') !== 'full'))) return admitSession(false)
+        if (isSignInRoute(url.pathname, directLocal, auth)) return admitSession(false)
+        // Still a session the browser holds (its key stays, so /api/access offers Sign out); its scope does not lower this.
+        return { ...stamp({ access: 'full', via: 'perimeter', signIn: false }), scope: undefined }
+      }
       return stamp({ access: 'full', via: 'perimeter', signIn: false })
     }
     const r = await signedIn(req, url, peer, auth, session)
