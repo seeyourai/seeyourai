@@ -65,6 +65,8 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   // Started or stopped: what is connected has to be asked again.
   const life = live.state?.state ?? ''
   const embed = typeof location !== 'undefined' && isEmbed(location.search)
+  const checkTerminal = tab === 'chat' && !embed
+  const terminalAccess = usePoll(() => checkTerminal ? api.termAccess() : Promise.resolve(null), checkTerminal ? 30_000 : 0)
   // The shared list registers each bot's picture and feeds the sidebar too; the nudge reads it so saving hides it at once.
   const list = useBots()
   const mine = list.data?.bots.find(b => b.bot === bot)
@@ -79,6 +81,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   const menuConfig: BotMenuConfig = {
     bot,
     tab,
+    terminalAllowed: !terminalAccess.error && terminalAccess.data?.allowed === true,
     chatSearch,
     chatShared,
     channels,

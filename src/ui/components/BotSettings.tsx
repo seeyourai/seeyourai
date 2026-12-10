@@ -4,6 +4,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, modelMix, modelNotes, money, relative, shortModel, type BotHarnessState, type BotModelInfo, type ConfigEntry, type RunsOnId } from '../api.ts'
 import { agyModel } from '../run-label.ts'
+import { botTerminalHref } from '../bot-tabs.ts'
 import { sameOllamaModel } from '../../lib/harness/ollama-models.ts'
 import { usePoll } from '../hooks.ts'
 import { bytes as sizeText } from '../format.ts'
@@ -760,7 +761,7 @@ export function TerminalLink({ bot }: { bot: string }) {
   return (
     <Card className="mb-4.5 flex-row flex-wrap items-center justify-between gap-3 p-4" data-testid="bot-terminal">
       <span className="text-sm text-muted-foreground">Type a command into {bot}'s live session.</span>
-      <Button asChild variant="outline"><Link to={`/terminal?bot=${encodeURIComponent(bot)}`}>Terminal</Link></Button>
+      <Button asChild variant="outline"><Link to={botTerminalHref(bot)}>Terminal</Link></Button>
     </Card>
   )
 }
