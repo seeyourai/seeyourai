@@ -21,6 +21,7 @@ const SHELL_NAMES = new Set(['chrome-headless-shell', 'chrome-headless-shell.exe
 const CACHE_SUBPATHS = [
   'chrome-headless-shell-mac-arm64/chrome-headless-shell',
   'chrome-headless-shell-mac-x64/chrome-headless-shell',
+  'chrome-headless-shell-linux64/chrome-headless-shell',
   'chrome-headless-shell-linux/chrome-headless-shell',
   'chrome-linux64/chrome-headless-shell',
   'chrome-linux/chrome-headless-shell',
