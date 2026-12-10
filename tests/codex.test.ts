@@ -2,7 +2,7 @@
 // hooks & notify idle signal, message delivery, folder provisioning, and fake-codex execution.
 // Uses injected clocks and a fake `codex` binary in a temp dir; never sleeps or calls a model.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, unlinkSync, watch, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { harnessOf } from '../src/lib/harness/harness.ts'
@@ -28,7 +28,6 @@ import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
 import { startChannelServer } from './channel-server.ts'
 import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
-import { Changes } from './wait.ts'
 
 let dir: string
 beforeEach(() => {
@@ -306,10 +305,12 @@ describe('launch, delivery, and idle signal with fake codex', () => {
   test('the generated Codex mail server honors declared guard settings and runs the operator notifier', async () => {
     const botDir = join(dir, 'bot')
     const home = join(dir, 'home')
-    const notice = join(dir, 'notice')
+    // The notifier writes into a FIFO the test reads: the write blocks until the reader has it, so
+    // nothing here depends on a file-watch event that can be late (or lost) on a loaded machine.
+    const notice = join(dir, 'notice.fifo')
+    Bun.spawnSync(['mkfifo', notice])
     const notifier = join(dir, 'demo-notify')
-    const staged = shellQuote(`${notice}.tmp`)
-    writeFileSync(notifier, `#!/bin/sh\nprintf '%s\\n' "$1" > ${staged} && mv ${staged} ${shellQuote(notice)}\n`, { mode: 0o755 })
+    writeFileSync(notifier, `#!/bin/sh\nprintf '%s\\n' "$1" > ${shellQuote(notice)}\n`, { mode: 0o755 })
     const envPath = join(dir, 'helperbot.env')
     const adminId = String(10 ** 8 + 1)
     writeFileSync(envPath, [
@@ -333,19 +334,22 @@ describe('launch, delivery, and idle signal with fake codex', () => {
     writeFileSync(join(mailbox, 'inbox', '1000-deep.json'), JSON.stringify({
       id: 'deep', from: 'gardenbot', to: 'helperbot', subject: 'Garden update', body: 'Nearly there', hops: 2,
     }))
-    const changes = new Changes()
-    const watcher = watch(dir, () => changes.ping())
     const mail = startChannelServer('channels/mail/server.ts', env)
+    const reader = Bun.spawn(['cat', notice], { stdout: 'pipe', stderr: 'ignore' })
     try {
       await mail.handshake()
       await mail.logged('hops=2 exceeds ceiling 1')
-      const alert = await changes.until(() =>
-        existsSync(notice) && readFileSync(notice, 'utf8').trim(), 'the configured operator alert')
+      // `cat` ends when the notifier has written and closed; the bound only turns a notifier that
+      // never runs into a failure that says so.
+      const alert = (await Promise.race([
+        new Response(reader.stdout).text(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the notifier never ran')), 20_000).unref()),
+      ])).trim()
       expect(alert).toContain('DEAD-LETTERED mail (hop-limit) from gardenbot')
       expect(readdirSync(join(mailbox, 'failed'))).toEqual(['deep.json'])
       expect(readPending(join(ctx.stateDir, AGENT_INBOX))).toEqual([])
     } finally {
-      watcher.close()
+      reader.kill()
       await mail.stop()
     }
   })

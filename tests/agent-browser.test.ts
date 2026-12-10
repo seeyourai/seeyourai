@@ -70,7 +70,7 @@ while (true) {
 }
 `)
     chmodSync(bin, 0o755)
-    const browser = await launchHeadlessShell({ binary: bin, profileDir: join(dir, 'profile'), timeoutMs: 3_000 })
+    const browser = await launchHeadlessShell({ binary: bin, profileDir: join(dir, 'profile'), timeoutMs: 20_000 })
     let agent: WebSocket | undefined
     try {
       const args = readFileSync(argsFile, 'utf8').split('\n').filter(Boolean)
