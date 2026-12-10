@@ -226,7 +226,7 @@ describe('switching back to Claude Code never leaves it without its channels', (
     expect(cmd).toBe(stockClaudeCmd(parseEnvFile(t)))
     expect(cmd).toContain('server:mail')
     expect(cmd).toContain('server:web')
-    expect(cmd).toContain('plugin:telegram@claude-plugins-official')
+    expect(cmd).toContain('server:telegram')
     expect(hasSplitChannelFlags(cmd)).toBe(false)
     expect(r.notes.join(' ')).toContain('standard one')
     expect(stockClaudeCmd({})).not.toContain('telegram')
@@ -238,7 +238,7 @@ describe('switching back to Claude Code never leaves it without its channels', (
     expect(cmd).toContain('--model opus')
     expect(applyHarnessToEnv(t, 'claude-code', { model: 'opus' }).notes.join(' ')).toContain('--model opus')
     expect(cmd).toContain('server:mail')
-    expect(cmd).toContain('plugin:telegram@claude-plugins-official')
+    expect(cmd).toContain('server:telegram')
   })
 
   test('the commented line: last one wins, needs channels, never brings back bypass mode', () => {

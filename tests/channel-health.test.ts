@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'bun:test'
@@ -17,6 +17,7 @@ import {
   alertDeafLaunchOnce,
 } from '../src/lib/channels/channel-health.ts'
 import { descendantPids, type ProcRow } from '../src/lib/system/proc.ts'
+import { claudeCacheRoot, cwdSlugs } from '../src/lib/claude/mcp-logs.ts'
 
 /** The columns these checks read. */
 type Row = Pick<ProcRow, 'pid' | 'ppid' | 'command'>
@@ -281,6 +282,73 @@ describe('channelRecovery', () => {
     expect(next.action).toBe('restart')
     expect(next.delayMs).toBe(CHANNEL_SETTLE_MS) // back to a full settled attempt
   })
+})
+
+test.each(['checkout', 'binary'])('built-in Telegram (%s) needs a live server process', async form => {
+  const home = mkdtempSync(join(tmpdir(), 'telegram-health-'))
+  const botDir = join(home, 'helperbot')
+  const env = { ...process.env, HOME: home, XDG_CACHE_HOME: join(home, 'cache') }
+  const cacheRoot = claudeCacheRoot({ home, env })
+  const invocation = form === 'checkout'
+    ? [join(home, 'channels', 'telegram', 'server.ts')]
+    : [join(home, 'channel.ts'), 'internal', 'channel', 'telegram']
+  const agent = join(home, 'agent.ts')
+  mkdirSync(botDir)
+  mkdirSync(join(home, 'channels', 'telegram'), { recursive: true })
+  const logDir = join(cacheRoot, cwdSlugs(botDir)[0]!, 'mcp-logs-telegram')
+  mkdirSync(logDir, { recursive: true })
+  const timestamp = '2026-01-02T00:00:00.001Z'
+  const logLines = ['Starting connection with timeout of 30000ms', 'Successfully connected to server']
+    .map(debug => JSON.stringify({ debug, timestamp, sessionId: '00000000-0000-4000-8000-000000000001', cwd: botDir }))
+  writeFileSync(join(logDir, '2026-01-02T00-00-00-001Z.jsonl'), logLines.join('\n') + '\n')
+  writeFileSync(invocation[0]!, 'console.log(process.pid); setInterval(() => {}, 1000)\n')
+  writeFileSync(agent, `
+    process.stdin.resume()
+    const worker = Bun.spawn([process.execPath, ...${JSON.stringify(invocation)}], {
+      stdout: 'inherit', stderr: 'inherit',
+    })
+    await worker.exited
+    console.log('exited')
+  `)
+  const child = Bun.spawn([process.execPath, agent], { cwd: botDir, env, stdin: 'pipe', stdout: 'pipe' })
+  let pid = 0
+  try {
+    const reader = child.stdout.getReader()
+    const { value } = await reader.read()
+    pid = Number(new TextDecoder().decode(value).trim())
+    expect(pid).toBeGreaterThan(1)
+
+    const checked: string[] = []
+    const run = () => verifyChannelsAfterLaunch(
+      'claude --dangerously-load-development-channels server:mail server:web server:telegram',
+      child.pid,
+      async line => void checked.push(line),
+      {
+        waitMs: 0,
+        streak: { restarts: 0, gaveUp: false },
+        wait: async () => void checked.push('settling for restart'),
+        onHealthy: async () => void checked.push('healthy'),
+      },
+    )
+    await run()
+    expect(checked).toEqual(['healthy'])
+    expect(process.kill(child.pid, 0)).toBe(true)
+
+    process.kill(pid)
+    pid = 0
+    expect(new TextDecoder().decode((await reader.read()).value).trim()).toBe('exited')
+    expect(process.kill(child.pid, 0)).toBe(true)
+    checked.length = 0
+    await run()
+    expect(checked[0]).toContain('server:telegram never spawned')
+    expect(checked[1]).toBe('settling for restart')
+    expect(await child.exited).toBe(143)
+  } finally {
+    if (pid) process.kill(pid)
+    child.kill()
+    await child.exited
+    rmSync(home, { recursive: true, force: true })
+  }
 })
 
 describe('hasSplitChannelFlags', () => {

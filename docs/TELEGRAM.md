@@ -22,21 +22,7 @@ Telegram needs an agent that runs on Claude. An agent on a local model ([Ollama]
    ```bash
    seeyourai agent config <agent> set TELEGRAM_BOT_TOKEN=123456:ABC...
    ```
-2. **Enable the channel** in the agent's launch command (`BOT_CMD` in its `.env`):
-   `--channels plugin:telegram@claude-plugins-official`. If the agent also loads
-   mail or another development channel, put Telegram in *that* flag instead (see
-   [MAIL.md](MAIL.md#enabling-mail-on-a-agent)).
-
-   > ⚠️ **Install the plugin first — it is NOT bundled.** On a fresh machine no
-   > plugins are installed, and `--channels plugin:telegram@…` then **silently
-   > no-ops**: the agent launches, `--remote-control` works, but nothing polls
-   > Telegram, so DMs are never received (and `seeyourai agent access <agent> list`
-   > shows no pending code no matter how many times you message it). Install once
-   > per machine, then confirm:
-   > ```bash
-   > claude plugin install telegram@claude-plugins-official
-   > claude plugin list   # -> telegram@claude-plugins-official ... enabled
-   > ```
+2. **Enable the channel** in the dashboard or add `server:telegram` to the `--dangerously-load-development-channels` list in `BOT_CMD`.
 3. **Set the operator** — who gets the "back online" ping and the harness's alerts
    (see below). Once per machine, and before the agent starts, or its own poller may
    take the code:
@@ -59,7 +45,7 @@ Telegram needs an agent that runs on Claude. An agent on a local model ([Ollama]
 `server:telegram` is seeyourai's own copy of the plugin, patched
 ([channels/README.md](../channels/README.md#telegram-servertelegram)): nothing to install, one
 poller per token, no message lost at startup, permission prompts only to the admin. Messages,
-tools, pairing and `access.json` stay as they are.
+pairing and `access.json` stay as they are. The dashboard leaves enabled plugin setups in place.
 
 Switch **one agent at a time**, and let it settle before the next. Never restart a fleet as a
 wave.
@@ -79,8 +65,10 @@ wave.
    `.claude/settings.local.json` (your other keys stay). That matters when the plugin is enabled
    globally in `~/.claude/settings.json`: Claude Code would still start it as a plain server that is
    not in `--channels`, it would win the Telegram poller, and its messages would be dropped.
-3. Check it: DM the agent, and look for `polling as @<username>` in its MCP log. The agent's
-   `Channels:` line in `seeyourai info` lists the `server:` channels too.
+3. DM the agent and confirm it replies. The agent's `Channels:` line in `seeyourai info`
+   lists the `server:` channels too.
+
+The watchdog uses the same retry and alert flow for both channels when the channel process is missing.
 
 If the plugin does run for a `server:telegram` agent anyway (the agent's `agent.pid` names it, or
 Telegram keeps answering 409), the channel logs it, tells the operator on Telegram once, and names
@@ -96,6 +84,7 @@ the agent's `TELEGRAM_CHAT_ID`, if that chat is paired. A `permission-chats` fil
 terminal. One difference in tool names: Claude Code prefixes a plugin's tools
 `mcp__plugin_telegram_telegram__…` and this server's `mcp__telegram__…`, so a permission rule
 that names the old prefix needs the new one.
+On restart, seeyourai updates its Claude rule to name the reply tool for the configured channel.
 
 ## Access is per-agent (multi-agent isolation)
 
@@ -145,13 +134,11 @@ The reason is that the two directions use different credentials paths:
 - **Outbound** (the restart ping, `notify`) calls the Agent API `sendMessage`
   directly using `TELEGRAM_BOT_TOKEN` from the agent's environment. Works as soon
   as the token is set.
-- **Inbound** is done by the Telegram channel **plugin**, which Claude Code runs
+- **Inbound** is done by the Telegram channel, which Claude Code runs
   as a **separate subprocess**. That subprocess does **not** inherit the agent's
   environment block — by design. Its `server.ts` reads the token from
   **`$TELEGRAM_STATE_DIR/.env`** and, if it isn't there, `exit(1)`s. When that
-  happens the plugin still registers its tools (so the session *looks* like it
-  has Telegram), but the `getUpdates` poller never starts — no `agent.pid` is
-  written and nothing is ever received.
+  happens the session may still list Telegram tools, but the `getUpdates` poller never starts.
 
 **The harness provisions this file for you.** On every launch, for any agent whose
 `BOT_CMD` uses the telegram channel and has a `TELEGRAM_BOT_TOKEN`, the watchdog
@@ -161,16 +148,15 @@ writes `$TELEGRAM_STATE_DIR/.env` (mode `0600`) containing the token (and
 **Diagnosing** an agent that pings but doesn't hear you:
 
 ```sh
-# Is the poller alive? A live PID here means it's consuming getUpdates.
+# Which process started the Telegram server?
 cat "$TELEGRAM_STATE_DIR/bot.pid"          # e.g. ~/.seeyourai/channels/<agent>/telegram/bot.pid
 # Is the token file present?
 ls -l "$TELEGRAM_STATE_DIR/.env"
-# Is there a telegram plugin subprocess under the agent?
-pgrep -af "plugins/cache/claude-plugins-official/telegram"
+# Is there a Telegram channel process?
+pgrep -af 'channels/telegram/server.ts|internal channel telegram|plugins/cache/.*/telegram'
 ```
 
-No `agent.pid` / no plugin subprocess ⇒ the poller exited, almost always because
-`$TELEGRAM_STATE_DIR/.env` was missing.
+If there is no channel process, check for a missing `$TELEGRAM_STATE_DIR/.env`.
 
 ---
 

@@ -203,7 +203,7 @@ session).
 > `--dangerously-load-development-channels` are both present, Claude Code keeps the
 > second list and drops the first without saying so. An agent on Telegram and mail
 > needs
-> `--dangerously-load-development-channels plugin:telegram@claude-plugins-official server:mail`.
+> `--dangerously-load-development-channels server:telegram server:mail`.
 
 The harness exports `BOT_NAME` and `BOT_MAIL_DIR` into the session.
 

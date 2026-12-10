@@ -455,10 +455,9 @@ ollama` leaves both auto and bypass out: [OLLAMA](OLLAMA.md).)
 
 **Telegram.** The `server:telegram` channel sends a prompt to the admin chat only, with Allow,
 Deny and See more buttons (or a `yes <id>` / `no <id>` reply); the first answer, from any
-surface, wins. The third-party plugin (`plugin:telegram@claude-plugins-official`, what `agent
-telegram on` adds) sends it to **every** allowlisted chat, and any of them can approve. On an agent
+surface, wins. The third-party plugin (`plugin:telegram@claude-plugins-official`) sends it to **every** allowlisted chat, and any of them can approve. On an agent
 whose Telegram allowlist holds anyone but you, switch it to `server:telegram`
-([TELEGRAM](TELEGRAM.md#switching-a-agent-to-servertelegram)). A prompt answered in the web Chat
+([TELEGRAM](TELEGRAM.md#switching-an-agent-to-servertelegram)). A prompt answered in the web Chat
 or the terminal is not marked on Telegram, and a later tap there changes nothing.
 
 An agent's web channel sends its tool prompts to the dashboard, where they can be answered

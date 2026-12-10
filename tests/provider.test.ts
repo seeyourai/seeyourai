@@ -127,6 +127,8 @@ describe('a provider bot', () => {
     // Other channels stay.
     expect((await resolve([...OLLAMA, `BOT_CMD='claude --dangerously-load-development-channels ${tg} server:web'`])).botCmd)
       .toBe('claude --dangerously-load-development-channels server:web --permission-mode default')
+    expect((await resolve([...OLLAMA, "BOT_CMD='claude --dangerously-load-development-channels server:telegram server:web'"])).botCmd)
+      .toBe('claude --dangerously-load-development-channels server:web --permission-mode default')
   })
 
   test('takes its own URL and config dir', async () => {

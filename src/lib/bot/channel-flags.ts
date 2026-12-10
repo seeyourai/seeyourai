@@ -29,6 +29,9 @@ export function channelArgs(channels: readonly string[]): string[] {
 /** `plugin:telegram@a` and `plugin:telegram@b` are the same channel from another marketplace. */
 const sameChannel = (a: string, b: string): boolean => a.replace(/@.*$/, '') === b.replace(/@.*$/, '')
 
+export const isTelegramChannel = (spec: string): boolean =>
+  spec === OWN_TELEGRAM_CHANNEL || sameChannel(spec, TELEGRAM_CHANNEL)
+
 const unquote = (v: string): string => v.replace(/^['"]|['"]$/g, '')
 
 /** BOT_CMD's words, with the channels taken out and the place where they stood. */
@@ -79,4 +82,10 @@ export function setChannel(cmd: string, spec: string, on: boolean): string {
   const next = on ? [...channels, spec] : channels.filter(c => !sameChannel(c, spec))
   words.splice(at < 0 ? words.length : at, 0, ...channelArgs(next))
   return words.join(' ')
+}
+
+/** New setups use the built-in server. An already enabled plugin stays in place. */
+export function setTelegramChannel(cmd: string, on: boolean): string {
+  if (!on) return setChannel(setChannel(cmd, TELEGRAM_CHANNEL, false), OWN_TELEGRAM_CHANNEL, false)
+  return channelsOf(cmd).some(isTelegramChannel) ? cmd : setChannel(cmd, OWN_TELEGRAM_CHANNEL, true)
 }
