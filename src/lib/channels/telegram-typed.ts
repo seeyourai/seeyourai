@@ -2,7 +2,9 @@
 // The channel server (channels/telegram/typed.ts) types each allowed message into the session;
 // this is the way back. When the turn ends without the model calling Telegram's `reply`, the
 // reply-fallback hook (src/commands/reply-fallback.ts) sends the turn's final text with the Bot
-// API, to every chat the turn was given a message from.
+// API, to the chat the turn was given a message from. A turn that holds messages from more than
+// one origin sends no text at all (each sender is told to send again), so an answer never reaches
+// a chat it was not meant for.
 //
 // Only a chat the channel's own access.json still allows is ever sent to: the same file and the
 // same rules (allowlist, group policy) as the channel's inbound gate. Nothing here logs a token
@@ -18,7 +20,12 @@ export const telegramThread = (chat: string): string => `telegram:${chat}`
 export const telegramChatOf = (thread: string): string | null => /^telegram:(-?\d{1,20})$/.exec(thread)?.[1] ?? null
 
 /** What reaches Telegram: swapped by a test. */
-export const telegramOut = { fetch: (url: string, init?: RequestInit): Promise<Response> => fetch(url, init) }
+export const telegramOut = {
+  fetch: (url: string, init?: RequestInit): Promise<Response> => fetch(url, init),
+  /** Where a warning goes (the hook points it at its log). */
+  log: (_line: string): void => {},
+}
+let warnedRoot = false
 
 const MAX = 4096
 const DEFAULT_ROOT = 'https://api.telegram.org'
@@ -71,7 +78,12 @@ export function telegramTarget(env: Record<string, string | undefined>): { token
   if (!token) return null
   // TELEGRAM_API_ROOT is for tests: honoured only for a loopback http address, so the token can never be sent elsewhere.
   const override = env.TELEGRAM_API_ROOT
-  const root = override && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/.test(override) ? override : DEFAULT_ROOT
+  const loopback = !!override && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/.test(override)
+  if (override && !loopback && !warnedRoot) {
+    warnedRoot = true
+    telegramOut.log('TELEGRAM_API_ROOT is set but ignored: only an http loopback address is used (the token is never sent elsewhere)')
+  }
+  const root = loopback ? override! : DEFAULT_ROOT
   return { token, stateDir, root: root.replace(/\/+$/, '') }
 }
 
