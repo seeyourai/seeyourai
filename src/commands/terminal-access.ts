@@ -18,7 +18,7 @@
 import { digest, loadAuth, signInMode } from '../lib/access/auth-store.ts'
 import { capabilityOn } from '../lib/access/capabilities.ts'
 import { sessionHandle } from '../lib/access/device-requests.ts'
-import { sessionScope } from '../lib/access/scope-policy.ts'
+import { FRESH_PROOF_MS, sessionScope } from '../lib/access/scope-policy.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { hasFullAccess, type RouteCtx } from './route-kit.ts'
 
@@ -51,6 +51,8 @@ export async function terminalPermission(req: Request, ctx: RouteCtx, authDirPat
   const key = await digest(token)
   const s = Object.hasOwn(state.sessions, key) ? state.sessions[key] : undefined
   if (!s || s.expiresAt <= now) return refuse('no-session')
+  // Made at localhost, its cookie reaches every localhost port: the shell needs a sign-in under 5 minutes old.
+  if (s.local && !(now - s.createdAt >= 0 && now - s.createdAt < FRESH_PROOF_MS)) return refuse('no-session')
   const level = sessionScope(s)
   if (level !== 'full' && level !== 'owner') return refuse('device-off')
   if (!capabilityOn(s, 'terminal')) return refuse('device-off')

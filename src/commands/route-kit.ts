@@ -27,6 +27,8 @@ export interface RouteCtx {
   proofAt?: Admitted['proofAt']
   /** Which session this is (a digest, lib/access/gate), when admitted via 'session'. */
   sessionKey?: Admitted['sessionKey']
+  /** Made at http://localhost: Owner needs fresh proof (see isOwnerSession). */
+  local?: Admitted['local']
   /** What this computer has to sign in with (lib/access/sign-in-have): refusals carry it so the page can offer it. */
   signInHave?: Admitted['signInHave']
 }
@@ -93,13 +95,17 @@ export type OwnerRefusal = 'sign-in-off' | 'no-session' | 'needs-owner' | 'needs
  * Is this a signed-in session at Full or Owner? (Terminal, launch command, secrets, answering
  * an agent's permission prompts.) A request no gate looked at counts, as before.
  */
-export function isFullSession(ctx: RouteCtx): boolean {
-  return ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'full' || ctx.scope === 'owner')
+export function isFullSession(ctx: RouteCtx, now: number = Date.now()): boolean {
+  if (!(ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'full' || ctx.scope === 'owner'))) return false
+  // A session made on localhost: its cookie goes to every localhost port, so the shell and the like want a fresh sign-in too.
+  return !ctx.local || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
 }
 
 /** Is this a signed-in session at Owner (the owner scope)? Full no longer means owner. */
-export function isOwnerSession(ctx: RouteCtx): boolean {
-  return ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'owner')
+export function isOwnerSession(ctx: RouteCtx, now: number = Date.now()): boolean {
+  if (!(ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'owner'))) return false
+  // A session made on localhost has a cookie every localhost port is sent: it is Owner only while its sign-in is fresh.
+  return !ctx.local || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
 }
 
 /** The refusal for a Full-only action, as ownerSessionRefusal is for Owner: sign-in must be required. */

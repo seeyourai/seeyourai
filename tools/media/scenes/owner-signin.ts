@@ -4,6 +4,7 @@
 // has (a PIN here; a password there) and says what is missing.
 
 import { shot, type Scene } from '../scene-kit.ts'
+import { localLinkPage } from '../../../src/commands/local-link-page.ts'
 
 const ACCESS = { profile: 'home', signIn: 'off', terminal: true, configured: true, pin: true, password: false, passkeys: 0, owner: false, widened: [], ignored: [] }
 const drawn = `!!document.querySelector('[data-testid=access-banner]') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
@@ -21,5 +22,17 @@ export const scenes: Scene[] = [
   shot('owner-signin-password-phone', 'The same sheet on a computer with no PIN: it says no PIN is set on this computer and asks for the password', 'home-channels', {
     ...base, answer: { '**/api/access': { ...ACCESS, pin: false, password: true } },
     then: `!!document.querySelector('[data-testid=owner-signin]')`,
+  }),
+  // The Mac's own browser (lib/access/local-link): at localhost, with a Touch ID passkey set up, the sheet says so.
+  shot('owner-signin-touch-id-local-phone', "The same sheet in the browser on the computer itself, once a Touch ID passkey is set up for localhost: the button reads Sign in here with Touch ID", 'home-channels', {
+    ...base, answer: { '**/api/access': { ...ACCESS, pin: false, passkeys: 1 } },
+    then: `!!document.querySelector('[data-testid=owner-signin]')`,
+    final: `document.querySelector('[data-testid=owner-signin]').innerText.includes('Sign in here with Touch ID')`,
+  }),
+  // The page the one-time link opens: the code to match with the terminal's, then the passkey step.
+  shot('local-link-page-phone', "A phone-size window on the page the one-time link opens in the Mac's own browser: the code to match with the terminal, and the button to sign in", 'home-channels', {
+    motion: 'reduce', size: [390, 640], path: '/login', ready: 'true',
+    act: async page => { await page.setContent(localLinkPage({ code: '482 913', token: 'a'.repeat(43) })) },
+    then: `!!document.getElementById('go')`,
   }),
 ]

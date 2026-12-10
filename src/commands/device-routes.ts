@@ -34,7 +34,8 @@
 // text/plain POST needs no preflight, a JSON one does), and the full-access
 // routes also refuse a Host header that only DNS rebinding would produce.
 
-import { digest, loadAuth, signInMode } from '../lib/access/auth-store.ts'
+import { digest, loadAuth, signInMode, updateAuth } from '../lib/access/auth-store.ts'
+import { localPasskeys, remotePasskeys } from '../lib/access/local-link.ts'
 import { cleanDeviceName, defaultDeviceName, deviceNames, ensureDeviceFor, isDeviceId, renameDevice } from '../lib/access/devices.ts'
 import {
   createDeviceRequestStore,
@@ -268,7 +269,9 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
         mode: signInMode(state),
         pin: state.pinHash !== null,
         password: state.passwordHash !== null,
-        passkeys: state.credentials.length,
+        passkeys: remotePasskeys(state).length,
+        // The passkeys that sign in this computer's own browser at localhost (lib/access/local-link): listed so the owner can remove one.
+        ...(localPasskeys(state).length ? { localPasskeys: localPasskeys(state).map(c => ({ id: c.id, label: c.label, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt })) } : {}),
         hosts: state.hosts.map(h => ({ name: h.name, chat: h.chat === true })),
         ...(state.damaged ? { damaged: true } : {}),
       },
@@ -307,6 +310,19 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     if (error) return json({ error }, 400)
     log(`daemon: SHORT SIGN-IN LIST ${short[1]} by ${ip ?? 'local'}`)
     return json({ ok: true, shortSignIn: await loadShortSignIn(deps.authDirPath) })
+  }
+
+  if (p === '/api/devices/remove-local-passkey') {
+    const cid = typeof body?.id === 'string' ? body.id : ''
+    let gone = false
+    await updateAuth(deps.authDirPath, s => {
+      gone = s.credentials.some(c => c.id === cid && c.localOnly === true)
+      // The sessions made at localhost (by that passkey or by the link) end with it.
+      return gone ? { ...s, credentials: s.credentials.filter(c => !(c.id === cid && c.localOnly === true)), sessions: Object.fromEntries(Object.entries(s.sessions).filter(([, v]) => v.local !== true)) } : null
+    })
+    if (!gone) return json({ error: 'no such passkey for this computer\'s browser' }, 404)
+    log(`daemon: LOCALHOST PASSKEY REMOVED by ${ip ?? 'local'}`)
+    return json({ ok: true })
   }
 
   const id = typeof body?.id === 'string' ? body.id : ''

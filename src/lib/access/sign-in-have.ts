@@ -10,7 +10,7 @@ export type { SignInHave, SignInMethod }
 /** What `state` has, for a request that is (`local`) or is not from this computer itself. */
 export function signInHave(state: Pick<AuthState, 'pinHash' | 'passwordHash' | 'credentials' | 'remoteSignIn'>, local: boolean): SignInHave {
   const remote = remoteSignInMethods(state)
-  const setUp = { pin: state.pinHash !== null, password: state.passwordHash !== null, passkeys: state.credentials.length }
+  const setUp = { pin: state.pinHash !== null, password: state.passwordHash !== null, passkeys: state.credentials.filter(c => c.localOnly !== true || local).length }
   const methods: SignInMethod[] = []
   if (setUp.passkeys > 0) methods.push('passkey')
   if (setUp.pin && (local || remote.pin)) methods.push('pin')

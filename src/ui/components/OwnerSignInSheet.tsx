@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from 'react'
 import { KeyRoundIcon } from 'lucide-react'
-import { finishOwnerSignIn, offeredMethods, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
+import { finishOwnerSignIn, offeredMethods, pageIsLocal, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
 import { browserHasPasskeys, signInWithPasskey } from '../passkey-signin.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -15,6 +15,8 @@ export interface OwnerSignInViewProps {
   refusal: OwnerRefusal
   /** Whether this browser can use a passkey (a secure address). */
   passkeys: boolean
+  /** The page is on this Mac itself (localhost): the passkey is its Touch ID one. */
+  thisMac?: boolean
   /** The way picked, or null for the first of those offered. */
   method?: SignInMethod | null
   busy?: boolean
@@ -26,7 +28,7 @@ export interface OwnerSignInViewProps {
 const LABEL: Record<SignInMethod, string> = { passkey: 'Passkey', pin: 'PIN', password: 'Password' }
 
 /** The sheet's content. */
-export function OwnerSignInView({ refusal, passkeys, method, busy = false, error, onPick, onSubmit }: OwnerSignInViewProps) {
+export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, busy = false, error, onPick, onSubmit }: OwnerSignInViewProps) {
   const offered = offeredMethods(refusal, { passkeys })
   const chosen = method && offered.includes(method) ? method : offered[0] ?? null
   const [secret, setSecret] = useState('')
@@ -43,7 +45,7 @@ export function OwnerSignInView({ refusal, passkeys, method, busy = false, error
       )}
       {chosen === 'passkey' && (
         <Button type="button" size="lg" disabled={busy} onClick={() => onSubmit?.('passkey', '')}>
-          <KeyRoundIcon aria-hidden="true" /> Use your passkey
+          <KeyRoundIcon aria-hidden="true" /> {thisMac ? 'Sign in here with Touch ID' : 'Use your passkey'}
         </Button>
       )}
       {(chosen === 'pin' || chosen === 'password') && (
@@ -84,7 +86,7 @@ export function OwnerSignInSheet() {
           <SheetTitle>{refusal?.reason === 'confirm-it-is-you' ? `Confirm it's you to ${refusal.action}` : `Sign in to ${refusal?.action ?? 'do this'}`}</SheetTitle>
           <SheetDescription>{refusal?.reason === 'confirm-it-is-you' ? 'You are signed in, but this is too important to rest on a browser left open. Sign in again now, and it carries on.' : 'Only the owner can do this. Sign in, and it carries on.'}</SheetDescription>
         </SheetHeader>
-        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} />}
+        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} thisMac={pageIsLocal(window.location.hostname)} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} />}
       </SheetContent>
     </Sheet>
   )

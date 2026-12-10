@@ -9,6 +9,7 @@
 // bot asked in chat to "let that computer in" has no route here that does it.
 
 import { accessProfile, authDir, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
+import { remotePasskeys } from '../lib/access/local-link.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
 import { isOwnerSession, no, nostore, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
@@ -39,7 +40,7 @@ export function accessSummary(state: AuthState, ctx: RouteCtx, env: PeerAccessOp
     configured: isConfigured(state),
     pin: state.pinHash !== null,
     password: state.passwordHash !== null,
-    passkeys: state.credentials.length,
+    passkeys: remotePasskeys(state).length,
     remoteSignIn: remoteSignInMethods(state),
     httpsOnly: httpsOnlyOn(state),
     ...(opts.tlsServing !== undefined ? { tlsServing: opts.tlsServing } : {}),

@@ -81,7 +81,7 @@ export const pageIsLocal = (hostname: string): boolean => hostname === 'localhos
 export function actionFor(path: string): string {
   const p = path.split('?')[0]!
   const known: Record<string, string> = {
-    '/api/devices/approve': 'approve this device', '/api/devices/grant-owner': 'make this device Owner', '/api/devices/revoke-owners': 'sign out every Owner device', '/api/devices/deny': 'deny this device', '/api/devices/revoke': 'sign this device out',
+    '/api/devices/approve': 'approve this device', '/api/devices/grant-owner': 'make this device Owner', '/api/devices/revoke-owners': 'sign out every Owner device', '/api/devices/deny': 'deny this device', '/api/devices/revoke': 'sign this device out', '/api/devices/remove-local-passkey': "remove this Mac's Touch ID passkey",
     '/api/devices/scope': 'change what this device can do', '/api/devices/capability': 'change what this device can do',
     '/api/access/profile': 'change the access profile', '/api/access/terminal': 'switch Terminal on or off',
     '/api/access/https-only': 'change HTTPS-only', '/api/access/remote-signin': 'change remote sign-in',
