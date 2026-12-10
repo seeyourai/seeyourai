@@ -90,6 +90,10 @@ The same dashboard, on a small screen. Nothing sits along the bottom: the **Menu
 
 An agent's to-do list: To Do is the queue in the order the work is done, with its priority and dates on each card.
 
+The board is private. Its Backlog.md cards stay in your brain folder and appear in your own dashboard.
+seeyourai never publishes them or shares them between brains. To work with others, use
+`seeyourai board link <id> <url>` to save a GitHub or Linear issue link on the card, then collaborate on the issue.
+
 <img src="media/board-phone.webp" width="300" alt="An agent's Board as a queue on a phone"> <img src="media/board-priority-phone.webp" width="300" alt="The same Board sorted by priority">
 
 ![An agent's Board on a computer](media/board-desktop.webp)
