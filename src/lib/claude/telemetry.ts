@@ -31,6 +31,7 @@ export interface TelemetryEvent {
   ok: boolean | null // from tool_result.is_error; null if no result found
   durationMs: number | null // result_ts − call_ts
   title: string // short, secret-masked human summary of the call
+  error?: string // a failed call: the first line of what it said (short, secret-masked)
   isSidechain: boolean // true when the call came from a subagent
 }
 
@@ -94,11 +95,22 @@ function titleFor(tool: string, input: unknown): string {
   return tool
 }
 
+// The first line of a failed tool result's content (a string, or text blocks), secret-masked and short.
+function errorOf(content: unknown): string {
+  const text = typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? content.map(b => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('\n')
+      : ''
+  const line = text.split('\n').map(l => l.trim()).find(Boolean) ?? ''
+  return line ? clip(maskSecrets(line), 160) : ''
+}
+
 // What one transcript contributes inside the window, kept between calls so the next call parses
 // only the bytes appended since (lib/claude/transcript-cache.ts). The tool input is reduced to
 // its title at parse time: the raw input can be a whole file's contents.
 interface FileTool { id: string; ts: string; name: string; title: string; model: string | null; session: string; isSidechain: boolean }
-interface FileResult { id: string; ts: string; isError: boolean }
+interface FileResult { id: string; ts: string; isError: boolean; error?: string }
 interface FileMessage { key: string | null; ts: string; model: string; tokensIn: number; tokensOut: number; costUsd: number }
 interface FileTelemetry {
   floorMs: number // nothing older than this was kept
@@ -175,7 +187,7 @@ const telemetryFold: TranscriptFold<FileTelemetry, Window> = {
       for (const block of (msg.content as Record<string, unknown>[]) ?? []) {
         if (block?.type === 'tool_result') {
           const id = block.tool_use_id as string
-          if (id) f.results.push({ id, ts, isError: !!block.is_error })
+          if (id) f.results.push({ id, ts, isError: !!block.is_error, ...(block.is_error ? { error: errorOf(block.content) } : {}) })
         }
       }
     }
@@ -244,7 +256,7 @@ export async function gatherTelemetry(opts: TelemetryOpts = {}): Promise<Telemet
   for (const b of wanted) for (const k of cwdKeys(b.dir)) byEncoded.set(k, b.name)
 
   const tools: RawTool[] = []
-  const resultById = new Map<string, { ts: string; isError: boolean }>()
+  const resultById = new Map<string, { ts: string; isError: boolean; error?: string }>()
   const modelAgg = new Map<string, ModelStat>()
   const seen = new Set<string>() // dedupe tool_use ids across resumed transcripts
   const seenMsg = new Set<string>() // dedupe assistant messages for token/cost
@@ -298,7 +310,7 @@ export async function gatherTelemetry(opts: TelemetryOpts = {}): Promise<Telemet
         seen.add(t.id)
         tools.push({ ...t, bot: botName })
       }
-      for (const r of ft.results) if (inWindow(r) && !resultById.has(r.id)) resultById.set(r.id, { ts: r.ts, isError: r.isError })
+      for (const r of ft.results) if (inWindow(r) && !resultById.has(r.id)) resultById.set(r.id, { ts: r.ts, isError: r.isError, ...(r.error ? { error: r.error } : {}) })
     }
   }
 
@@ -319,6 +331,7 @@ export async function gatherTelemetry(opts: TelemetryOpts = {}): Promise<Telemet
       ok: res ? !res.isError : null,
       durationMs: durationMs !== null && durationMs >= 0 ? durationMs : null,
       title: t.title,
+      ...(res?.isError && res.error ? { error: res.error } : {}),
       isSidechain: t.isSidechain,
     }
   })

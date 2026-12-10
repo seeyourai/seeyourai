@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { encodeProjectDir } from '../src/commands/usage.ts'
 import { gatherActivity, LOG_TAIL_BYTES, MAIL_STALE_MS, parseHarnessLog, parseTickLog, problemOf } from '../src/commands/activity.ts'
 import { mkdtemp } from './tmp'
 
@@ -280,5 +281,33 @@ describe('schedule runs from the tick log', () => {
     const s = a.events.filter(e => e.kind === 'schedule')
     expect(s.map(e => [e.bot, e.schedule])).toEqual([['alpha', 'solo']])
     expect((await gatherActivity({ seeyouraiHome: home, hasSession: async () => false, bot: 'beta' })).events.some(e => e.kind === 'schedule')).toBe(false)
+  })
+})
+
+describe('gatherActivity · failed tool calls', () => {
+  const NOW = new Date('2026-01-22T12:00:00Z')
+  const at = (min: number) => new Date(NOW.getTime() - min * 60_000).toISOString()
+  const use = (ts: string, id: string, name: string, input: unknown) =>
+    JSON.stringify({ type: 'assistant', timestamp: ts, sessionId: 'sess1234', message: { id: `m-${id}`, model: 'claude-opus-4-8', usage: { input_tokens: 1, output_tokens: 1 }, content: [{ type: 'tool_use', id, name, input }] } })
+  const result = (ts: string, id: string, isError: boolean, content: unknown) =>
+    JSON.stringify({ type: 'user', timestamp: ts, message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content }] } })
+
+  test('a failed call is a problem line naming the tool and its error; a good one is not shown', async () => {
+    const botDir = await setup()
+    const projects = join(home, 'projects')
+    await mkdir(join(projects, encodeProjectDir(botDir)), { recursive: true })
+    await writeFile(join(projects, encodeProjectDir(botDir), 's.jsonl'), [
+      use(at(30), 'tu1', 'Bash', { command: 'make build' }),
+      result(at(29), 'tu1', true, 'make: *** No rule to make target\nsecond line'),
+      use(at(20), 'tu2', 'Read', { file_path: '/tmp/x.txt' }),
+      result(at(20), 'tu2', false, 'fine'),
+      use(at(10), 'tu3', 'mcp__web__reply', {}),
+      result(at(10), 'tu3', true, [{ type: 'text', text: 'thread not found' }]),
+    ].join('\n') + '\n')
+    const { events } = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false, now: NOW, claudeProjectsDir: projects })
+    const tools = events.filter(e => e.kind === 'tool')
+    expect(tools.map(e => e.text)).toEqual(['web reply failed: thread not found', 'Bash failed: make: *** No rule to make target'])
+    expect(tools.every(e => e.bot === BOT && e.problem === 'Tool failed')).toBe(true)
+    expect(tools[1]!.ts).toBe(at(30))
   })
 })

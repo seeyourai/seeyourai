@@ -1,4 +1,4 @@
-// The Links, Machines, Capacity, Usage and Insights pages are built from components/ui:
+// The Links, Machines, Capacity and Usage pages are built from components/ui:
 // render the page frames and selected cards with example data.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
@@ -45,11 +45,10 @@ describe('pages on shadcn components', () => {
     expect(render(false)).not.toContain('aria-label="Start helperbot"')
   })
 
-  test('Links, Capacity, Usage, Insights: they draw their loading line before data', async () => {
+  test('Links, Capacity, Usage: they draw their loading line before data', async () => {
     expect(await html('views/LinksView.tsx', 'LinksView')).toContain('Loading links')
     expect(await html('views/CapacityView.tsx', 'CapacityView')).toContain('Reading agents')
     expect(await html('views/UsageView.tsx', 'UsageView')).toContain('Reading usage')
-    expect(await html('views/InsightsView.tsx', 'InsightsView')).toContain('Reading telemetry')
   })
 
   test('Usage: Spend and Agents and limits are Tabs, and the address picks one', async () => {

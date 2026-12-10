@@ -6,6 +6,7 @@
 //   - system : the tail of each bot's watchdog log (.watchdog/harness.log) — launches,
 //              restarts, crashes, channel failures, git sync, auto-accepted prompts,
 //              schedule injections — and its auth watch (.watchdog/auth-health.json)
+//   - tool   : a tool call that failed (the tool and the first line of its error), from the transcripts
 //   - fleet  : a model / effort / restart change the lead bot asked for and the owner answered
 //              (commands/fleet-change.ts), shown as a system line on each bot it touched
 // Merged and sorted newest-first so you can watch the fleet live. An event that is
@@ -20,10 +21,11 @@ import { readTail } from '../lib/claude/transcript.ts'
 import { listThreads, readThread } from './chat.ts'
 import { bodyOf, gatherMail, subjectOf } from './mail.ts'
 import { fleetChangeEvents } from './fleet-change.ts'
+import { gatherTelemetry } from '../lib/claude/telemetry.ts'
 
 /** Where an event came from. A new source adds its kind here, and its look in the dashboard's
  *  src/ui/activity-rows.ts (an unknown kind still shows, under its own name). */
-export type ActivityKind = 'mail' | 'chat' | 'system' | 'schedule'
+export type ActivityKind = 'mail' | 'chat' | 'system' | 'schedule' | 'tool'
 export interface ActivityEvent {
   ts: string // ISO
   bot: string
@@ -55,6 +57,8 @@ export interface ActivityOpts extends RosterOpts {
   bot?: string
   /** The clock (tests). */
   now?: Date
+  /** Where the transcripts are (tests; default the real ones). */
+  claudeProjectsDir?: string
 }
 
 const trunc = (s: string) => oneLine(s, 140)
@@ -289,6 +293,27 @@ async function authEvents(dir: string, bot: string): Promise<ActivityEvent[]> {
   }
 }
 
+/** Failed tool calls shown at most (newest first): a bad hour can fail hundreds. */
+export const TOOL_FAILURE_LIMIT = 40
+
+// A tool call that failed, read from the bot's transcripts (the same read the usage pages use, cached):
+// "Bash failed: command not found". A failure looks into the last 24 hours unless a window is asked for.
+async function toolFailureEvents(bots: { name: string; dir: string }[], now: Date, sinceHours: number, claudeProjectsDir?: string): Promise<ActivityEvent[]> {
+  try {
+    const t = await gatherTelemetry({ bots, now, sinceHours, maxEvents: 100_000, ...(claudeProjectsDir ? { claudeProjectsDir } : {}) })
+    return t.events
+      .filter(e => e.ok === false)
+      .slice(0, TOOL_FAILURE_LIMIT * Math.max(1, bots.length))
+      .map(e => {
+        const name = e.mcpServer ? `${e.mcpServer} ${e.tool}` : e.tool
+        const what = e.error || e.title
+        return { ts: e.ts, bot: e.bot, kind: 'tool' as const, text: oneLine(`${name} failed${what ? `: ${what}` : ''}`, PROBLEM_TEXT), problem: 'Tool failed' }
+      })
+  } catch {
+    return []
+  }
+}
+
 export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
   const now = opts.now ?? new Date()
   const home = opts.seeyouraiHome ?? defaultHarnessHome()
@@ -306,6 +331,7 @@ export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
     ...bots.map(b => authEvents(b.dir, b.name)),
     scheduleEvents(home, all.map(b => ({ name: b.name, dir: b.dir })), opts.bot),
     fleetChangeEvents(home, opts.bot).filter(e => local.has(e.bot)),
+    toolFailureEvents(bots.map(b => ({ name: b.name, dir: b.dir })), now, opts.sinceHours ?? 24, opts.claudeProjectsDir),
   ])
   let events = parts.flat().filter(e => e.ts)
   if (cutoff) events = events.filter(e => new Date(e.ts).getTime() >= cutoff)

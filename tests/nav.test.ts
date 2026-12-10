@@ -39,7 +39,7 @@ const OLD: [string, { tab?: string; kind?: string; to?: string }][] = [
   ['/more', { to: '/notifications' }],
   ['/notifications', { tab: 'notifications' }],
   ['/appearance', { tab: 'appearance' }],
-  ['/insights', { tab: 'insights' }],
+  ['/insights', { to: '/activity' }],
   ['/boards', { tab: 'boards' }],
   ['/agenda', { to: '/schedules' }],
   ['/grid', { to: '/schedules?view=week' }],
@@ -118,7 +118,7 @@ describe('the three places', () => {
     expect(lit(detailsHref('helperbot')!)).toBe('bots')
     expect(lit('/new')).toBe('bots')
     expect(lit('/schedules/week')).toBe('schedules')
-    for (const href of ['/machines', '/usage', '/usage?tab=agents&window=week', '/access', '/links', '/insights', '/terminal?bot=helperbot', '/setup', '/notifications', '/appearance']) expect(lit(href)).toBe('other')
+    for (const href of ['/machines', '/usage', '/usage?tab=agents&window=week', '/access', '/links', '/terminal?bot=helperbot', '/setup', '/notifications', '/appearance']) expect(lit(href)).toBe('other')
   })
 })
 
@@ -390,7 +390,7 @@ describe('Back, Forward and Reload', () => {
 describe('Other', () => {
   test('lists every page under Other, each once, in a fixed order, Notifications near the top', () => {
     expect(OTHER_ITEMS.map(i => pageOf(i.page).label)).toEqual([
-      'Notifications', 'Computers', 'Usage', 'Sign-in & devices', 'Links', 'Tool calls', 'Terminal', 'Appearance', 'Set up this computer',
+      'Notifications', 'Computers', 'Usage', 'Sign-in & devices', 'Links', 'Terminal', 'Appearance', 'Set up this computer',
     ])
     const under = PAGES.filter(p => p.dest === 'other').map(p => p.id).sort()
     expect(OTHER_ITEMS.map(i => i.page).sort()).toEqual(under)
