@@ -28,6 +28,7 @@ import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/b
 import { HOLD_MAX_MS } from '../../../packages/talk-sdk/src/browser/live.ts'
 import { CallTimer, LiveNews, MicIcon, MicOffIcon, MUTE_WORDS, MuteButton, MutedBanner, ORB_WORDS, SpeakerButton, useHoldToTalk, useOrbLook, useWaitClock, type SpeakerState } from '../../../packages/talk-sdk/src/ui.ts'
 import { CALL_MIC_WORDS, CALLING, callControls, callStatus, callTop, captionAtEnd, goButtonWords, goHint, goMic, type CallCaption, type CallMic } from '../talk-chat.ts'
+import { Button } from './ui/button.tsx'
 
 /** Chat: a speech bubble. */
 const chatIcon = (
@@ -158,7 +159,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
   // corner, the name and what it is doing are one line on top, and every control is one row at the bottom.
   if (canvas) {
     const tileRing = muted ? 'shadow-[0_0_0_3px_var(--warn)] [&>*]:grayscale-[.6]' : on ? 'shadow-[0_0_0_3px_var(--ok)]' : 'shadow-[0_4px_14px_rgb(0_0_0/.45)]'
-    const bar = 'call-end h-14 min-w-[104px] flex-none rounded-[999px] border-0 bg-err px-5 text-[#fff] text-lg font-bold flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2'
+    const bar = 'call-end h-14 min-w-[104px] flex-none rounded-[999px] border-0 bg-err! px-5 text-[#fff]! text-lg font-bold flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] hover:bg-err/90! focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2'
     return (
       <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${shown}`} data-testid="call-screen"
         className={`call-screen call-shared box-border fixed left-0 right-0 top-(--vv-top,0px) h-(--vvh,100dvh) z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden pt-[calc(12px+var(--safe-top))] pr-[max(12px,var(--safe-right))] pb-[max(12px,var(--safe-bottom))] pl-[max(12px,var(--safe-left))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
@@ -212,7 +213,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
               </>
             )}
             {chatBtn}
-            <button type="button" className={bar} onClick={end}>{hangUpIcon}<span>End call</span></button>
+            <Button type="button" variant="destructive" className={bar} onClick={end}>{hangUpIcon}<span>End call</span></Button>
           </div>
         </div>
       </div>
@@ -230,7 +231,12 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
             {top === 'calling' ? CALLING : <CallTimer state={state} />}
           </div>
           <h2 className="m-0 text-[34px] leading-[1.15] font-semibold max-w-full overflow-hidden text-ellipsis whitespace-nowrap">{name ?? shown}</h2>
-          <div className={`text-lg min-h-[24px] ${muted && doing === MUTE_WORDS.muted ? 'text-warn font-semibold' : on ? 'text-ok font-semibold' : 'text-dim'}`} aria-live={go ? 'polite' : 'off'}>{doing}</div>
+          <div className={`text-lg min-h-[24px] ${muted && doing === MUTE_WORDS.muted ? 'text-warn font-semibold' : on ? 'text-ok font-semibold' : 'text-dim'}`} aria-live={go ? 'polite' : 'off'}>
+            {look === 'speaking' || state.speaking || state.phase === 'speaking' || (live.on && live.phase === 'speaking') ? (
+              <button type="button" data-testid="speaking-indicator" className="border-0 bg-transparent p-0 font-inherit text-inherit cursor-pointer hover:underline"
+                aria-label="Stop speaking" title="Tap to stop speaking" onClick={() => void Promise.resolve(sdk.hush()).catch(() => {})}>{doing}</button>
+            ) : doing}
+          </div>
         </div>
 
         {/* The avatar: as big as the room left, never more than a hand's width; it is what gives way on a short screen. */}
@@ -282,10 +288,10 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
             </button>
             <div className="call-row flex justify-between items-start gap-4 w-full mt-3 [@media(max-height:700px)]:mt-1">
               {speaker?.available && live.on ? <SpeakerButton state={state} speaker={speaker} onToggle={onSpeaker} round /> : <span className="min-w-[80px]" aria-hidden="true" />}
-              <button type="button" className="call-end flex-1 max-w-[180px] h-14 mt-1 rounded-[999px] border-0 bg-err text-[#fff] text-lg font-bold flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2"
+              <Button type="button" variant="destructive" className="call-end flex-1 max-w-[180px] h-14 mt-1 rounded-[999px] border-0 bg-err! text-[#fff]! hover:bg-err/90! text-lg font-bold flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2"
                 onClick={end}>
                 {hangUpIcon}<span>End call</span>
-              </button>
+              </Button>
               {chatBtn}
             </div>
           </>
@@ -296,10 +302,10 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
               <SpeakerButton state={state} speaker={speaker} onToggle={onSpeaker} round />
               {chatBtn}
             </div>
-            <button type="button" className="call-end w-full h-16 rounded-[999px] border-0 bg-err text-[#fff] text-xl font-bold flex items-center justify-center gap-3 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2"
+            <Button type="button" variant="destructive" className="call-end w-full h-16 rounded-[999px] border-0 bg-err! text-[#fff]! hover:bg-err/90! text-xl font-bold flex items-center justify-center gap-3 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2"
               onClick={end}>
               {hangUpIcon}<span>End call</span>
-            </button>
+            </Button>
           </>
         )}
       </div>

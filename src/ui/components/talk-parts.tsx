@@ -11,10 +11,9 @@ import { stripSuffix } from '../../../packages/talk-sdk/src/browser/conversation
 import { FEATURED_VOICES, isKokoro, HIGH_PITCH, prettyVoice, speechEngineSentence } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
 import type { HoldGesture } from '../../../packages/talk-sdk/src/browser/hold-gesture.ts'
-import { Conversation, HoldButton, LiveButton, LiveNews, LockHint, MUTE_WORDS, MuteButton, MutedBanner, Orb, ORB_WORDS, OrbWord, RecordingBar, SpeakerButton, StopIcon, useHoldGesture, type SpeakerState } from '../../../packages/talk-sdk/src/ui.ts'
+import { Conversation, HoldButton, LiveButton, LiveNews, LockHint, MUTE_WORDS, MuteButton, MutedBanner, Orb, ORB_WORDS, OrbWord, RecordingBar, SpeakerButton, useHoldGesture, type SpeakerState } from '../../../packages/talk-sdk/src/ui.ts'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 import { PictureImageFrame, usePictureLook } from './BotPicture.tsx'
-import { showStopSpeaking } from '../talk-chat.ts'
 
 // ---------------------------------------------------------------- explainers
 
@@ -191,17 +190,6 @@ function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, on
 function NameTo({ bot, details }: { bot: string; details?: string | null }) {
   const name = <b><BotName bot={bot} /></b>
   return details ? <Link className="talk-name-link" to={details}>{name}<span className="talk-name-go" aria-hidden="true">›</span></Link> : name
-}
-
-/** Above the composer while a reply is being spoken: one tap stops the voice of THIS reply. The next
- *  reply is spoken as before (that is the Speak replies switch in the ⋮ menu). */
-export function StopSpeaking({ sdk, state }: { sdk: PageSDK<SdkBot>; state: SdkState }) {
-  if (!showStopSpeaking(state)) return null
-  return (
-    <button type="button" className="talk-stop-speaking" onClick={() => void sdk.hush().catch(() => { /* */ })}>
-      <StopIcon /><span>Stop speaking</span>
-    </button>
-  )
 }
 
 // ---------------------------------------------------------------- panels

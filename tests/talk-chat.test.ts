@@ -2,7 +2,7 @@
 // header's quiet line, the ⋮ menu, when "Stop speaking" shows, and the message box's height.
 
 import { describe, expect, test } from 'bun:test'
-import { autoCallFailed, autoCallStep, callButton, CALL_LAYOUT_KEY, CALL_MIC_WORDS, CALLING, callCaption, callPlace, captionAtEnd, callControls, callStatus, callTop, talkScreen, composerButton, fieldHeight, GO_WORDS, goButtonWords, goHint, goMic, goMuteStep, headerStatus, HOLD_WARN_MS, holdMicStep, readCallLayout, routeCallMute, MAX_FIELD_LINES, readCallMic, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
+import { autoCallFailed, autoCallStep, callButton, CALL_LAYOUT_KEY, CALL_MIC_WORDS, CALLING, callCaption, callPlace, captionAtEnd, callControls, callStatus, callTop, talkScreen, composerButton, fieldHeight, GO_WORDS, goButtonWords, goHint, goMic, goMuteStep, headerStatus, HOLD_WARN_MS, holdMicStep, readCallLayout, routeCallMute, MAX_FIELD_LINES, readCallMic, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
 
 describe('composerButton: the microphone or Send', () => {
   test('empty and nothing attached: the microphone', () => {
@@ -58,16 +58,6 @@ describe('headerStatus: the line under the name', () => {
     expect(headerStatus(on('busy'))).toBe('Thinking…')
     expect(headerStatus(on('speaking'))).toBe('Speaking…')
     expect(headerStatus(on('listening', true))).toBe('Mic muted')
-  })
-})
-
-describe('showStopSpeaking', () => {
-  test('on while a reply is spoken, off otherwise', () => {
-    expect(showStopSpeaking({ speaking: true, phase: 'speaking' })).toBe(true)
-    expect(showStopSpeaking({ speaking: false, phase: 'speaking' })).toBe(true)
-    expect(showStopSpeaking({ speaking: true, phase: 'idle' })).toBe(true)
-    expect(showStopSpeaking({ speaking: false, phase: 'idle' })).toBe(false)
-    expect(showStopSpeaking({ speaking: false, phase: 'waiting' })).toBe(false)
   })
 })
 

@@ -40,7 +40,7 @@ import {
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
 import { CanvasSplit, useCallCanvas } from '../canvas/CanvasPane.tsx'
 import { useCanvasNavigation } from '../canvas/navigation.ts'
-import { Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
+import { Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, VoicePanel } from '../components/talk-parts.tsx'
 import { TalkHeader, useModelSub } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
 import { CallInChat } from '../components/call-in-chat.tsx'
@@ -378,7 +378,6 @@ export function TalkView() {
       composerMic={miniMic}
       composerNote={(
         <>
-          <StopSpeaking sdk={sdk} state={state} />
           {settingUp && !micOn && why !== 'insecure' ? setupEl
             : why === 'no-whisper' && !micOn ? <Button type="button" variant="ghost" aria-label="Set up speech" onClick={() => setSettingUp(true)}>Set up speech</Button>
             : miniStatus ?? (why === 'insecure' ? <MicNote /> : null)}
@@ -426,7 +425,7 @@ export function TalkView() {
   // One header for the chat and the stage, in the page or (full screen) in the overlay.
   const headerEl = (
     <TalkHeader sdk={sdk} state={state} bots={listed} error={listError} bot={bot} ask={ask} onPick={onPick} model={modelSub}
-      liveBlocked={blocked} expanded={expanded} onToggleExpanded={() => setExpanded(e => !e)} full={full} onToggleFull={full ? exitFull : enterFull} />
+      liveBlocked={blocked} expanded={expanded} onToggleExpanded={() => setExpanded(e => !e)} full={full} onToggleFull={full ? exitFull : enterFull} hideCall={inChat} />
   )
 
   // On the go, looking at the chat: one bar leads back to the big mic. Open mic has no second page.
@@ -459,7 +458,6 @@ export function TalkView() {
     <>
       {stageEl}
       <Captions lines={lines} bot={bot} onOpen={() => setExpanded(false)} />
-      <StopSpeaking sdk={sdk} state={state} />
       {bot && (
         <ChatComposer
           className="talk-type"

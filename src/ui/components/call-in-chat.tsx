@@ -69,14 +69,16 @@ export function CallInChat({ sdk, state, bot, name, avatar, speaker, onSpeaker, 
   const top = callTop(live.phase)
   const doing = top === 'calling' ? CALLING : callStatus({ calling: false, mode: mic, look, word: ORB_WORDS[look], muted, mic: m, mutedWord: MUTE_WORDS.muted })
   const end = () => { void Promise.resolve(sdk.live.stop()).catch(() => { /* already off */ }) }
+  const hush = () => { void Promise.resolve(sdk.hush()).catch(() => { /* */ }) }
+  const isSpeaking = look === 'speaking' || state.speaking || state.phase === 'speaking' || (live.on && live.phase === 'speaking')
   const ring = muted ? 'shadow-[0_0_0_4px_var(--warn)] [&_.bot-avatar]:grayscale-[.6]' : on ? 'shadow-[0_0_0_4px_var(--ok)]' : 'shadow-[0_8px_30px_rgb(0_0_0/.35)]'
   const statusTone = muted && doing === MUTE_WORDS.muted ? 'text-warn font-semibold' : 'text-dim'
 
   // The rail lives in the avatar's band (or on the tile). It is not a column beside the thread.
   const pill = (
     <div className="call-pill z-30 flex flex-col items-center gap-1 rounded-full border border-line bg-card/90 p-1 shadow-lg backdrop-blur-sm" data-testid="call-pill">
-      <Button type="button" variant="ghost" size="icon" data-testid="call-hangup" aria-label="End call" title="End call"
-        className="call-end rounded-full bg-err text-[#fff] hover:bg-err hover:text-[#fff]" onClick={end}>
+      <Button type="button" variant="destructive" size="icon-lg" data-testid="call-hangup" aria-label="End call" title="End call"
+        className="call-end size-11 rounded-full bg-err! text-[#fff]! hover:bg-err/90! hover:text-[#fff]!" onClick={end}>
         {hangUpIcon}
       </Button>
       {controls.mute && <MuteButton small sdk={sdk} state={state} />}
@@ -115,9 +117,12 @@ export function CallInChat({ sdk, state, bot, name, avatar, speaker, onSpeaker, 
         <span className="min-w-0 truncate">{name ?? shown}</span>
         {top === 'timer' && <CallTimer state={state} className="text-dim font-semibold" />}
       </div>
-      {doing && (
+      {doing && (isSpeaking ? (
+        <button type="button" data-testid="call-status" onClick={hush} aria-label="Stop speaking" title="Tap to stop speaking"
+          className={`pointer-events-auto max-w-full truncate rounded-full bg-card/80 px-2 text-xs border-0 cursor-pointer hover:bg-card ${statusTone}`} aria-live={go ? 'polite' : 'off'}>{doing}</button>
+      ) : (
         <div data-testid="call-status" className={`max-w-full truncate rounded-full bg-card/80 px-2 text-xs ${statusTone}`} aria-live={go ? 'polite' : 'off'}>{doing}</div>
-      )}
+      ))}
       {!go && <MutedBanner state={state} className="mt-1" />}
     </div>
   )

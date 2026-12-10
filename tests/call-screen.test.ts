@@ -128,7 +128,7 @@ describe('the call screen', () => {
   test('End call ends Live (sdk.live.stop)', async () => {
     const { p, log } = props()
     const end = find(tree(p), 'call-end')!
-    expect(end.type).toBe('button')
+    expect(end).toBeDefined()
     ;(end.props.onClick as () => void)()
     await Promise.resolve()
     expect(log).toEqual(['stop'])

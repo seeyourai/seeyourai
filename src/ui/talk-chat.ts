@@ -54,9 +54,6 @@ export function headerStatus(s: TalkLook): string | null {
   }
 }
 
-/** "Stop speaking" is on screen exactly while a reply is being spoken. */
-export const showStopSpeaking = (s: Pick<TalkLook, 'speaking' | 'phase'>): boolean => s.speaking || s.phase === 'speaking'
-
 // ---------------------------------------------------------------- the Call button
 
 export interface CallInput {
