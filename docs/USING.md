@@ -763,7 +763,7 @@ computer, that computer must be up to date; if it is not, the page says search i
 For scripts: `GET /api/chat/<bot>/threads/<thread>/search?q=<words>&limit=<n>` answers `{ hits, more }`, newest first;
 each hit has `id`, `direction`, `ts` and a short `snippet`.
 
-![The magnifying glass in the tab row, search closed](media/chat-search-closed-phone.webp)
+![Search in the agent menu, search closed](media/chat-search-closed-phone.webp)
 ![Searching a chat on a phone](media/chat-search-phone.webp)
 ![The same on a desktop](media/chat-search-desktop.webp)
 
