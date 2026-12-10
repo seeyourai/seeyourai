@@ -111,7 +111,10 @@ const toLogin = (url: URL) =>
     headers: { location: `/login?next=${encodeURIComponent(url.pathname + url.search)}`, 'cache-control': 'no-store' },
   })
 
-export function createGate(d: GateDeps): (req: Request, url: URL, peer: string | null | undefined) => Promise<GateResult> {
+/** `held`: asked again for a socket already open, which was fresh when it opened: a localhost session's age is not held against it (revocation, sign-out and expiry still are). */
+export type GateOptions = { held?: boolean }
+
+export function createGate(d: GateDeps): (req: Request, url: URL, peer: string | null | undefined, o?: GateOptions) => Promise<GateResult> {
   const now = d.now ?? Date.now
   const log = d.log ?? ((l: string) => process.stderr.write(l + '\n'))
   const sayDaily = dailyLog(log, now)
@@ -151,7 +154,7 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     }
   }
 
-  return async (req, url, peer) => {
+  return async (req, url, peer, o) => {
     const auth = await loadAuth(d.authDirPath)
     const mode = signInMode(auth)
     const profile = accessProfile(auth)
@@ -163,12 +166,14 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const sessionRec = token ? await sessionRecord(auth, token, now()) : null
     const session = sessionRec ? token! : null
     // A session made at localhost has a cookie every localhost port is sent: once its sign-in is over 5 minutes old it is chat-level only, until the person signs in again.
-    const staleLocal = !!sessionRec?.local && !(now() - sessionRec.createdAt >= 0 && now() - sessionRec.createdAt < FRESH_PROOF_MS)
+    const staleLocal = !o?.held && !!sessionRec?.local && !(now() - sessionRec.createdAt >= 0 && now() - sessionRec.createdAt < FRESH_PROOF_MS)
     const scope: SessionScope | undefined = sessionRec ? (staleLocal ? 'chat' : sessionScope(sessionRec, now())) : undefined
     const sessionKey = sessionRec ? await digest(token!) : undefined
     const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}), ...(sessionRec?.local ? { local: true as const } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
       if (scope && scope !== 'owner' && !scopeAllows(scope, req.method, url.pathname)) {
+        // A stale localhost session is no dead end: the page opens its sign-in sheet (Touch ID, PIN or password) and tries again.
+        if (staleLocal) return { response: Response.json({ error: 'confirm it is you: this browser signed in on this computer more than 5 minutes ago. Sign in again with the PIN, password or a passkey to do this. It only counts if it is less than 5 minutes old.', reason: 'confirm-it-is-you', scope, signIn: signInHave(auth, isDirectLocal(req, peer)) }, { status: 403, headers: { 'cache-control': 'no-store' } }) }
         return { response: scopeDeniedResponse(scope, req.method, url.pathname, signInHave(auth, isDirectLocal(req, peer))) }
       }
       return stamp({ access: 'full', via: 'session', signIn })

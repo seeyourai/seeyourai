@@ -29,6 +29,18 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('[data-testid=owner-signin]')`,
     final: `document.querySelector('[data-testid=owner-signin]').innerText.includes('Sign in here with Touch ID')`,
   }),
+  // A browser on this computer itself, signed in more than 5 minutes ago: what it asked for is refused with "confirm it is you", and the page opens the sheet instead of a dead end.
+  shot('owner-signin-confirm-local-phone', "A phone-size window on the computer itself, signed in earlier: Lock it down is answered 'confirm it is you' and the sheet opens, titled Confirm it's you, with the PIN to type", 'home-channels', {
+    motion: 'reduce', size: [390, 844], storage: { 'sya:access-banner-dismissed': '0' }, path: '/', ready: drawn,
+    answer: { '**/api/access': { ...ACCESS, owner: true, signIn: 'on' } },
+    act: async page => {
+      await page.route('**/api/access/profile', r => r.fulfill({ status: 403, json: { error: 'confirm it is you: this browser signed in on this computer more than 5 minutes ago.', reason: 'confirm-it-is-you', scope: 'chat', signIn: { methods: ['pin'], setUp: { pin: true, password: false, passkeys: 0 }, text: 'Use your PIN.' } } }))
+      await page.click('[data-testid=lock-it-down]')
+      await page.click('[data-testid=confirm-lock]')
+    },
+    then: `!!document.querySelector('[data-testid=owner-signin]')`,
+    final: `document.body.innerText.includes('Confirm it')`,
+  }),
   // The page the one-time link opens: the code to match with the terminal's, then the passkey step.
   shot('local-link-page-phone', "A phone-size window on the page the one-time link opens in the Mac's own browser: the code to match with the terminal, and the button to sign in", 'home-channels', {
     motion: 'reduce', size: [390, 640], path: '/login', ready: 'true',
