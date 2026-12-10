@@ -51,7 +51,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   const [r, setR] = useState<NewBotRequest>({ ...draft, ...(settled ? { ...settled, where: 'new' as const, repo: '', gitSync: undefined } : {}), consent: false })
   /** Once the username is edited by hand it is no longer filled in from the name. */
   const [userEdited, setUserEdited] = useState(false)
-  const [id] = useState(() => `bot_${crypto.randomUUID().replaceAll('-', '')}`) // the shape of lib/bot/bot-id.ts, which needs node:crypto
+  const [id] = useState(() => `agent_${crypto.randomUUID().replaceAll('-', '')}`) // the shape of lib/bot/bot-id.ts, which needs node:crypto
   const [info, setInfo] = useState<NewBotInfo | null>(null)
   const [plan, setPlan] = useState<NewBotPlan | null>(null)
   /** What `plan` is about: a field typed in since is not called wrong for what it was. */
@@ -174,7 +174,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         </Field>
 
         {!settled && <>
-        <div className="small muted mt-3" data-testid="where-path">Its folder will be inside your brain folder: {info?.botsFolder ?? '~/brain/bots'}/bot_… · <Link to="/machines#brain-folder">Change in Brain folder</Link></div>
+        <div className="small muted mt-3" data-testid="where-path">Its folder will be inside your brain folder: {info?.botsFolder ?? '~/brain/bots'}/agent_… · <Link to="/machines#brain-folder">Change in Brain folder</Link></div>
 
         <Section title="Runs on" className="mt-4">
           <div role="radiogroup" aria-label="Runs on">

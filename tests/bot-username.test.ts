@@ -207,6 +207,7 @@ describe('bot IDs', () => {
     const a = /^BOT_ID=(.*)$/m.exec(renderBotEnvScaffold('helperbot'))![1]!
     const b = /^BOT_ID=(.*)$/m.exec(renderBotEnvScaffold('helperbot'))![1]!
     expect(a).toMatch(BOT_ID_RE)
+    expect(a.startsWith('agent_')).toBe(true)
     expect(a).not.toBe(b)
   })
 
@@ -224,6 +225,7 @@ describe('bot IDs', () => {
     expect(r[0]!.status).toBe('applied')
     const id = /^BOT_ID=(.*)$/m.exec(envOf('helperbot'))![1]!
     expect(id).toMatch(BOT_ID_RE)
+    expect(id.startsWith('agent_')).toBe(true)
     expect(envOf('gardenbot')).toBe(`BOT_ID=${ID}\n`)
     expect(envOf('helperbot')).toContain("BOT_CMD='claude'")
     expect(snapshot().filter(f => !String(f).startsWith('brain'))).toEqual(files)

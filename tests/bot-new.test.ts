@@ -11,6 +11,7 @@ import { newBotRequest } from '../src/cli/bot-new-cli.ts'
 import type { MachineCheck } from '../src/commands/machine-check.ts'
 import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
 import { trustAgyWorkspace } from '../src/lib/harness/agy-trust.ts'
+import { AGENT_ID_RE, BOT_ID_RE, newAgentId, newBotId } from '../src/lib/bot/bot-id.ts'
 import { mkdtempSync } from './tmp'
 
 let root: string
@@ -172,6 +173,31 @@ describe('the request', () => {
     const p = await planBot(req(), deps())
     expect(p.instructionsFile).toBeNull()
     expect(p.will).toContain('Write AGENTS.md there, from what you said')
+  })
+})
+
+describe('agent IDs', () => {
+  const wide = /^(agent|bot)_[0-9a-f]{32}$/
+  test('a new-style agent_ ID and an old bot_ ID are both accepted and kept as given', async () => {
+    const fresh = `agent_${'12ab'.repeat(8)}`
+    const old = `bot_${'34cd'.repeat(8)}`
+    expect(fresh).toMatch(AGENT_ID_RE)
+    expect(old).toMatch(BOT_ID_RE)
+    expect('agent_xyz').not.toMatch(AGENT_ID_RE)
+    expect('host_' + 'ab'.repeat(16)).not.toMatch(AGENT_ID_RE)
+    expect((await planBot(req({ id: fresh }), deps())).id).toBe(fresh)
+    expect((await planBot(req({ id: old }), deps())).id).toBe(old)
+    await createBot(req({ name: 'olddie', id: old }), deps())
+    expect(envOf('olddie').BOT_ID).toBe(old)
+    await createBot(req({ name: 'newbie', id: fresh }), deps())
+    expect(envOf('newbie').BOT_ID).toBe(fresh)
+  })
+  test('with no usable ID, a new agent_ one is made', async () => {
+    const p = await planBot(req({ id: 'nonsense' }), deps())
+    expect(p.id).toMatch(wide)
+    expect(p.id.startsWith('agent_')).toBe(true)
+    expect(newAgentId()).toMatch(/^agent_[0-9a-f]{32}$/)
+    expect(newBotId().startsWith('agent_')).toBe(true)
   })
 })
 
@@ -727,7 +753,7 @@ describe('seeyourai bot new', () => {
     const r = await newBotRequest([], deps(), o)
     expect(r).toMatchObject({ name: 'scout', where: 'new', purpose: 'Keeps notes.', provider: 'claude', consent: true })
     expect(o.said.join('\n')).toContain('auto mode')
-    expect(o.said.join('\n')).toMatch(/Make the folder .*\/brain\/bots\/bot_[0-9a-f]{32}/)
+    expect(o.said.join('\n')).toMatch(/Make the folder .*\/brain\/bots\/agent_[0-9a-f]{32}/)
   })
 
   test('a service: asked for or a flag, and in what it will do', async () => {
