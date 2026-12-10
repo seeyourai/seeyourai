@@ -19,18 +19,19 @@ import { RIGHT_NOW_RAIL, RIGHT_NOW_WIDTH, clampWidth, rightNowMax, readWidth, re
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable.tsx'
 import { CheckIcon, ChevronRightIcon, LoaderCircleIcon, PanelRightCloseIcon, PanelRightOpenIcon } from 'lucide-react'
 import { api } from '../api.ts'
+import { useSessionScope } from '../hooks.ts'
 import type { Board } from '../../lib/bot/board-model.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { useBotBoard } from '../useBotBoard.ts'
 import { useCanvas } from '../canvas/useCanvas.ts'
 import { useDesk } from '../canvas/useDesk.ts'
 import { useNow } from '../canvas/useRefresh.ts'
-import { hasAnything, readCollapsed, rightNowOf, whenText, writeCollapsed, type RightNow, type RightNowCard } from '../right-now.ts'
+import { hasAnything, readCollapsed, readRunningOpen, rightNowOf, runningOf, shortAgo, whenText, writeCollapsed, writeRunningOpen, type RightNow, type RightNowCard, type RunningItem } from '../right-now.ts'
 import { Link } from './bot-parts.tsx'
 import { holdFocus, previewCard, setPaneBot, usePreview } from '../card-preview.ts'
 import { CardPreviewPane } from './CardPreview.tsx'
 import { Badge } from '@/components/ui/badge'
-import { HelpersSheet } from './HelpersSheet.tsx'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx'
 import { NeedsYouChip } from './board-chips.tsx'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -83,10 +84,69 @@ function Row({ bot, c, now, icon }: { bot: string; c: RightNowCard; now: number;
 }
 
 /**
+ * "Running now": a line that says how many things run for the bot, and opens (tap) to the live list right under it:
+ * its helpers and jobs, each with a short label, which agent or computer, and how long it has run. Closed by default;
+ * the choice is remembered on this device. With nothing running it says so and does not open. `items` null (a
+ * chat-only device may not read the list) leaves just the count, not tappable. `open` set = controlled (tests, pictures).
+ */
+export function RunningNow({ bot, items, count, now, open, onOpenChange }: { bot: string; items: RunningItem[] | null; count: number; now: number; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+  const [own, setOwn] = useState(() => readRunningOpen())
+  const isOpen = open ?? own
+  const change = (v: boolean) => { setOwn(v); writeRunningOpen(v); onOpenChange?.(v) }
+  if (count === 0) {
+    return (
+      <Item size="xs" role="listitem" data-testid="right-now-idle">
+        <ItemContent><ItemTitle className="font-normal text-muted-foreground">Nothing running</ItemTitle></ItemContent>
+      </Item>
+    )
+  }
+  const title = `${count} running`
+  if (!items) {
+    return (
+      <Item size="xs" role="listitem" data-testid="right-now-helpers">
+        <ItemMedia><LoaderCircleIcon className="size-4 text-ok motion-safe:animate-spin" aria-hidden="true" /></ItemMedia>
+        <ItemContent>
+          <ItemTitle className="font-normal">{count === 1 ? '1 helper at work' : `${count} helpers at work`}</ItemTitle>
+          <ItemDescription className="text-xs">Sub-agents in its session</ItemDescription>
+        </ItemContent>
+      </Item>
+    )
+  }
+  return (
+    <Collapsible open={isOpen} onOpenChange={change} data-testid="right-now-collapsible">
+      <CollapsibleTrigger asChild>
+        <Item asChild size="xs" role="listitem">
+          <button type="button" className="group/run w-full text-left" data-testid="right-now-helpers" aria-label={`${title}: ${isOpen ? 'hide' : 'show'} the list`}>
+            <ItemMedia><LoaderCircleIcon className="size-4 text-ok motion-safe:animate-spin" aria-hidden="true" /></ItemMedia>
+            <ItemContent>
+              <ItemTitle className="font-normal">{title}</ItemTitle>
+              <ItemDescription className="text-xs">{isOpen ? 'Tap to hide' : `Tap to see what ${botLabel(bot)} is running`}</ItemDescription>
+            </ItemContent>
+            <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-data-[state=open]/run:rotate-90" aria-hidden="true" />
+          </button>
+        </Item>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <ItemGroup className="gap-0 pl-4" data-testid="right-now-running-list">
+          {items.map(i => (
+            <Item key={i.id} size="xs" role="listitem" data-testid="right-now-running-item" data-kind={i.kind}>
+              <ItemContent className="min-w-0 gap-0">
+                <ItemTitle className="line-clamp-2 font-normal">{i.label}</ItemTitle>
+                <ItemDescription className="text-xs">{i.who} · running {shortAgo(i.since, now)}</ItemDescription>
+              </ItemContent>
+            </Item>
+          ))}
+        </ItemGroup>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+/**
  * The panel, drawn from known data (tests and pictures draw it the same way). Each section shows only
  * when it has something; `collapsed` leaves a rail with the button that opens it again.
  */
-export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = false }: { bot: string; data: RightNow; now: number; collapsed: boolean; onToggle: () => void; beside?: boolean }) {
+export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = false, runningOpen, onRunningOpenChange }: { bot: string; data: RightNow; now: number; collapsed: boolean; onToggle: () => void; beside?: boolean; runningOpen?: boolean; onRunningOpenChange?: (open: boolean) => void }) {
   if (collapsed) {
     return (
       <aside className="sticky top-3 flex w-11 flex-none flex-col items-center" aria-label={`What ${botLabel(bot)} is doing`} data-testid="right-now" data-collapsed="true">
@@ -132,35 +192,9 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
           ))}
         </Section>
       )}
-      {data.running > 0 && (
-        <Section title="Running now" count={String(data.running)} testid="right-now-running">
-          <ItemGroup className="gap-0">
-            <HelpersSheet
-              bot={bot} side="right"
-              plain={(
-                <Item size="xs" role="listitem">
-                  <ItemMedia><LoaderCircleIcon className="size-4 text-ok motion-safe:animate-spin" aria-hidden="true" /></ItemMedia>
-                  <ItemContent>
-                    <ItemTitle className="font-normal">{data.running === 1 ? '1 helper at work' : `${data.running} helpers at work`}</ItemTitle>
-                    <ItemDescription className="text-xs">Sub-agents in its session</ItemDescription>
-                  </ItemContent>
-                </Item>
-              )}
-            >
-              <Item asChild size="xs" role="listitem">
-                <button type="button" className="w-full text-left" data-testid="right-now-helpers">
-                  <ItemMedia><LoaderCircleIcon className="size-4 text-ok motion-safe:animate-spin" aria-hidden="true" /></ItemMedia>
-                  <ItemContent>
-                    <ItemTitle className="font-normal">{data.running === 1 ? '1 helper at work' : `${data.running} helpers at work`}</ItemTitle>
-                    <ItemDescription className="text-xs">Tap to see what they are doing</ItemDescription>
-                  </ItemContent>
-                  <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-                </button>
-              </Item>
-            </HelpersSheet>
-          </ItemGroup>
-        </Section>
-      )}
+      <Section title="Running now" count={data.running > 0 ? String(data.running) : undefined} testid="right-now-running">
+        <RunningNow bot={bot} items={data.runningItems} count={data.running} now={now} open={runningOpen} onOpenChange={onRunningOpenChange} />
+      </Section>
       {data.finished.length > 0 && (
         <Section title="Just finished" count={`${data.finishedCount} today`} testid="right-now-finished">
           <ItemGroup className="gap-0">
@@ -210,7 +244,13 @@ function OpenPanel({ bot, board, onToggle }: { bot: string; board: Board | null;
   // The same count as the 🤖 chip on Settings: sub-agents run in-process and are in no process table.
   const fleet = useSharedPoll('fleet', api.fleet, FLEET_MS)
   const agents = fleet.data?.bots.find(b => b.bot === bot)?.activeAgents ?? 0
-  const data = rightNowOf(bot, board, now, { feed: feed.data?.events, agents })
+  // The live list: the session's helpers (10 s, the same read as the helpers sheet) and the jobs workers run for it.
+  // A chat-only device may not read them, so it keeps the fleet's count.
+  const chatOnly = useSessionScope() === 'chat'
+  const helpers = useSharedPoll(chatOnly ? 'helpers-off' : `helpers:${bot}`, () => (chatOnly ? Promise.resolve(null) : api.helpers(bot)), 10_000)
+  const jobs = useSharedPoll(chatOnly ? 'jobs-off' : `jobs-running:${bot}`, () => (chatOnly ? Promise.resolve(null) : api.jobs({ agent: bot })), 15_000)
+  const items = runningOf(helpers.data?.helpers ?? null, jobs.data?.jobs ?? null)
+  const data = rightNowOf(bot, board, now, { feed: feed.data?.events, agents, items })
   return <RightNowPanel bot={bot} data={data} now={now} collapsed={false} onToggle={onToggle} beside />
 }
 

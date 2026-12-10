@@ -45,8 +45,8 @@ const FEED: FeedEvent[] = [
   { ts: new Date(NOW - 3 * 60 * MIN).toISOString(), bot: 'helperbot', id: 'task-2', title: 'Order new soil sensor batteries', kind: 'status', from: 'Done', to: 'In Progress', by: 'bot' },
 ]
 
-const panel = (data: ReturnType<typeof rn.rightNowOf>, collapsed = false) =>
-  renderToStaticMarkup(createElement(RightNowPanel, { bot: 'helperbot', data, now: NOW, collapsed, onToggle: () => {} }))
+const panel = (data: ReturnType<typeof rn.rightNowOf>, collapsed = false, runningOpen?: boolean) =>
+  renderToStaticMarkup(createElement(RightNowPanel as never, { bot: 'helperbot', data, now: NOW, collapsed, onToggle: () => {}, runningOpen }))
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(m => m[1]!)
 
 describe('what the panel reads from the board', () => {
@@ -106,7 +106,11 @@ describe('the panel', () => {
   test('a section with nothing in it is left out', () => {
     const h = panel(rn.rightNowOf('helperbot', board([task('task-3', 'Pick the plumber', 'To Do')]), NOW))
     expect(h).toContain('data-testid="right-now-next"')
-    for (const s of ['right-now-working', 'right-now-running', 'right-now-finished']) expect(h).not.toContain(`data-testid="${s}"`)
+    for (const s of ['right-now-working', 'right-now-finished']) expect(h).not.toContain(`data-testid="${s}"`)
+    // Running now is always there on an open panel: it says so when nothing runs, and cannot be opened.
+    expect(h).toContain('Nothing running')
+    expect(h).not.toContain('right-now-collapsible')
+    expect(h).not.toContain('aria-expanded="false"')
   })
   test('folded: only the button that opens it again, nothing of the lists', () => {
     const h = panel(rn.rightNowOf('helperbot', BUSY, NOW), true)
@@ -128,6 +132,76 @@ describe('the panel', () => {
     expect(rn.readCollapsed({ getItem: () => 'yes' })).toBe(false)
     expect(rn.readCollapsed({ getItem: () => { throw new Error('no storage') } })).toBe(false)
     expect(rn.readCollapsed(null)).toBe(false)
+  })
+})
+
+const helper = (id: string, description: string | null, agentType: string | null, startedMinAgo: number, running = true) =>
+  ({ id, description, agentType, startedAt: new Date(NOW - startedMinAgo * MIN).toISOString(), running })
+const job = (o: Partial<import('../src/lib/jobs/run-record.ts').RunRecordJob>) =>
+  ({ id: 'job-1', worker: 'demo-linux', status: 'running', createdAt: NOW - 30 * MIN, ...o }) as import('../src/lib/jobs/run-record.ts').RunRecordJob
+
+describe('Running now: the live list', () => {
+  test('helpers and jobs that run, longest-running first; finished, queued and ended ones left out', () => {
+    const items = rn.runningOf(
+      [helper('a1', 'Check the soil sensors', 'general-purpose', 12), helper('a2', 'Old chore', null, 90, false), helper('a3', null, 'Explore', 3)],
+      [job({ id: 'j1', card: { bot: 'helperbot', id: 'task-2' }, startedAt: NOW - 25 * MIN }), job({ id: 'j2', status: 'queued' }), job({ id: 'j3', status: 'done', outcome: 'done' }), job({ id: 'j4', status: 'claimed', worker: 'this-computer', claimedAt: NOW - 1 * MIN })],
+    )!
+    expect(items.map(i => i.id)).toEqual(['job:j1', 'helper:a1', 'helper:a3', 'job:j4'])
+    expect(items[0]).toMatchObject({ kind: 'job', label: 'Job for task-2', who: 'on demo-linux', since: NOW - 25 * MIN })
+    expect(items[1]).toMatchObject({ kind: 'helper', label: 'Check the soil sensors', who: 'general-purpose' })
+    expect(items[2]).toMatchObject({ label: 'Explore', who: 'Explore' })
+    expect(items[3]!.who).toBe('on this computer')
+  })
+  test('helpers not readable: the list is unknown (null), not empty', () => {
+    expect(rn.runningOf(null, [job({})])).toBeNull()
+    expect(rn.runningOf([], null)).toEqual([])
+  })
+  test('the count is the list when there is one, else the fleet count', () => {
+    const items = rn.runningOf([helper('a1', 'x', null, 5)], [job({})])!
+    expect(rn.rightNowOf('helperbot', BUSY, NOW, { agents: 0, items }).running).toBe(2)
+    expect(rn.rightNowOf('helperbot', BUSY, NOW, { agents: 3 }).running).toBe(3)
+    expect(rn.rightNowOf('helperbot', BUSY, NOW, { agents: 3, items: [] }).running).toBe(0)
+    expect(rn.hasAnything(rn.rightNowOf('helperbot', board([]), NOW, { items }))).toBe(true)
+  })
+  const data = () => rn.rightNowOf('helperbot', BUSY, NOW, { items: rn.runningOf([helper('a1', 'Check the soil sensors', 'general-purpose', 12)], [job({ startedAt: NOW - 5 * MIN })]) })
+  test('collapsed: a button that says how many and can open; the list is not drawn', () => {
+    const h = panel(data(), false, false)
+    expect(h).toMatch(/<button[^>]*aria-expanded="false"[^>]*data-testid="right-now-helpers"|<button[^>]*data-testid="right-now-helpers"[^>]*aria-expanded="false"/)
+    expect(h).toContain('2 running')
+    expect(h).not.toContain('Check the soil sensors')
+    expect(h).not.toContain('right-now-running-item')
+  })
+  test('open: the list sits right under the line, a label, which agent, how long', () => {
+    const h = panel(data(), false, true)
+    expect(h).toMatch(/aria-expanded="true"/)
+    expect(h).toContain('Check the soil sensors')
+    expect(h).toContain('general-purpose · running 12 min')
+    expect(h).toContain('on demo-linux · running 5 min')
+    expect((h.match(/data-testid="right-now-running-item"/g) ?? []).length).toBe(2)
+    expect(h.indexOf('right-now-helpers')).toBeLessThan(h.indexOf('Check the soil sensors'))
+  })
+  test('nothing running: "Nothing running", no button', () => {
+    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { items: [] }), false, true)
+    expect(h).toContain('Nothing running')
+    expect(h).not.toContain('right-now-helpers')
+  })
+  test('list not readable: just the fleet count, not tappable', () => {
+    const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { agents: 2 }), false, true)
+    expect(h).toContain('2 helpers at work')
+    expect(h).not.toContain('right-now-running-item')
+    expect(h).not.toContain("right-now-collapsible")
+  })
+  test('closed unless opened; the choice is remembered on the device, junk reads as closed', () => {
+    const m = new Map<string, string>()
+    const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }
+    expect(rn.readRunningOpen(store)).toBe(false)
+    rn.writeRunningOpen(true, store)
+    expect(m.get(rn.RUNNING_OPEN_KEY)).toBe('open')
+    expect(rn.readRunningOpen(store)).toBe(true)
+    rn.writeRunningOpen(false, store)
+    expect(m.has(rn.RUNNING_OPEN_KEY)).toBe(false)
+    expect(rn.readRunningOpen({ getItem: () => 'maybe' })).toBe(false)
+    expect(rn.readRunningOpen({ getItem: () => { throw new Error('no storage') } })).toBe(false)
   })
 })
 

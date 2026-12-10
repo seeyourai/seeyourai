@@ -7,6 +7,7 @@ import { isDone, isWaitingOnYou, type Board } from '../lib/bot/board-model.ts'
 import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
 import { updatedAt } from './board-sort.ts'
 import { botTabHref, taskHref } from './bot-tabs.ts'
+import { computerLabel, type RunRecordJob } from '../lib/jobs/run-record.ts'
 
 /** Rows "Up next" and "Just finished" show. */
 export const NEXT_ROWS = 3
@@ -25,11 +26,66 @@ export interface RightNowCard {
   at?: { kind: 'started' | 'updated' | 'finished'; ms: number }
 }
 
+/** The parts of a helper (api.ts Helper) the list reads. */
+export interface HelperLike { id: string; description: string | null; agentType: string | null; startedAt: string; running: boolean }
+
+/** One thing running for the bot right now: a helper (sub-agent) in its session, or a job on a computer. */
+export interface RunningItem {
+  id: string
+  kind: 'helper' | 'job'
+  /** What it is doing, in a few words. */
+  label: string
+  /** Which agent or computer: a helper's kind of agent, a job's "on <computer>". */
+  who: string
+  /** When it started (ms). */
+  since: number
+}
+
+/** One browser-wide key: the "Running now" list opened on this device (closed unless opened). */
+export const RUNNING_OPEN_KEY = 'sya:right-now-running'
+
+/**
+ * The live list from the bot's helpers (what its session is running) and its jobs (what workers run for it).
+ * `helpers` null = not readable (a chat-only device, or not answered): the list is unknown, so null.
+ * Finished and queued work is left out; the longest-running is first.
+ */
+export function runningOf(helpers: readonly HelperLike[] | null, jobs: readonly RunRecordJob[] | null): RunningItem[] | null {
+  if (helpers === null) return null
+  const out: RunningItem[] = []
+  for (const h of helpers) {
+    if (!h.running) continue
+    const since = Date.parse(h.startedAt)
+    out.push({ id: `helper:${h.id}`, kind: 'helper', label: h.description ?? h.agentType ?? 'Helper', who: h.agentType ?? 'helper', since: Number.isFinite(since) ? since : 0 })
+  }
+  for (const j of jobs ?? []) {
+    if (j.outcome || (j.status !== 'claimed' && j.status !== 'running')) continue
+    out.push({ id: `job:${j.id}`, kind: 'job', label: j.card ? `Job for ${j.card.id}` : 'Job', who: `on ${computerLabel(j.worker)}`, since: j.startedAt ?? j.claimedAt ?? j.createdAt })
+  }
+  return out.sort((a, b) => a.since - b.since)
+}
+
+export function readRunningOpen(store?: Pick<Storage, 'getItem'> | null): boolean {
+  try {
+    const s = store === undefined ? (typeof localStorage === 'undefined' ? null : localStorage) : store
+    return s?.getItem(RUNNING_OPEN_KEY) === 'open'
+  } catch { return false }
+}
+
+export function writeRunningOpen(open: boolean, store?: Pick<Storage, 'setItem' | 'removeItem'> | null): void {
+  try {
+    const s = store === undefined ? (typeof localStorage === 'undefined' ? null : localStorage) : store
+    if (open) s?.setItem(RUNNING_OPEN_KEY, 'open')
+    else s?.removeItem(RUNNING_OPEN_KEY)
+  } catch { /* not remembered */ }
+}
+
 export interface RightNow {
   /** In Progress, in the board's order. */
   working: RightNowCard[]
-  /** Sub-agents running in its session, as the fleet counts them (0 when not known). */
+  /** How many things are running for it: the live list's length, else the fleet's sub-agent count (0 when not known). */
   running: number
+  /** The live list, or null when it could not be read (then only the count is known). */
+  runningItems: RunningItem[] | null
   /** Done today (the viewer's day), newest first, capped at FINISHED_ROWS. */
   finished: RightNowCard[]
   /** How many were finished today in all. */
@@ -64,10 +120,12 @@ function startedAt(feed: readonly FeedEvent[] | undefined): Map<string, number> 
  * Home's "Working on now" and "Queue" read (lib/bot/board-work.ts): In Progress and To Do by name,
  * and Done as the board defines it.
  */
-export function rightNowOf(bot: string, board: Board | null, now: number, o: { feed?: readonly FeedEvent[]; agents?: number } = {}): RightNow {
+export function rightNowOf(bot: string, board: Board | null, now: number, o: { feed?: readonly FeedEvent[]; agents?: number; items?: RunningItem[] | null } = {}): RightNow {
   const boardHref = botTabHref(bot, 'board')
-  const empty: RightNow = { working: [], running: 0, finished: [], finishedCount: 0, next: [], queued: 0, boardHref }
-  if (!board) return { ...empty, running: Math.max(0, o.agents ?? 0) }
+  const items = o.items ?? null
+  const running = items ? items.length : Math.max(0, o.agents ?? 0)
+  const empty: RightNow = { working: [], running, runningItems: items, finished: [], finishedCount: 0, next: [], queued: 0, boardHref }
+  if (!board) return empty
   const card = (t: Board['tasks'][number], at?: RightNowCard['at']): RightNowCard => ({ id: t.id, title: t.title, href: taskHref(bot, t.id), ...(isWaitingOnYou(t) ? { waiting: true as const } : {}), ...(at ? { at } : {}) })
   const started = startedAt(o.feed)
   const working = board.tasks.filter(t => lane(t.status) === 'in progress').map(t => {
@@ -83,7 +141,8 @@ export function rightNowOf(bot: string, board: Board | null, now: number, o: { f
     .sort((a, b) => b.ms - a.ms)
   return {
     working,
-    running: Math.max(0, o.agents ?? 0),
+    running,
+    runningItems: items,
     finished: done.slice(0, FINISHED_ROWS).map(x => card(x.t, { kind: 'finished', ms: x.ms })),
     finishedCount: done.length,
     next: queue.slice(0, NEXT_ROWS).map(t => card(t)),
