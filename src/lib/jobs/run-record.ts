@@ -55,6 +55,7 @@ export interface RunRecordJob {
   claimedAt?: number
   startedAt?: number
   endedAt?: number
+  cancelRequested?: boolean
   reason?: string
   askedBy?: string
   card?: { bot: string; id: string }

@@ -15,10 +15,13 @@ import { inQuietHours, minutesWords, noticeKind, noticeText, prOf, repoKey, summ
 import { cardWorker, inProgressLane } from '../src/lib/jobs/card-where.ts'
 import type { Job, JobEvent } from '../src/lib/jobs/job-store.ts'
 import { LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
+import { consumeInvite, createInvite } from '../src/lib/jobs/worker-tokens.ts'
+import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
 import { readThread } from '../src/commands/chat.ts'
 import { jobNotifier } from '../src/commands/job-notice-send.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { runJobCli } from '../src/commands/job-cli.ts'
+import { webRoute } from '../src/commands/web-routes.ts'
 import { jobOfCard, jobWords, runsOnWords } from '../src/ui/run-now.ts'
 
 const temps: string[] = []
@@ -76,6 +79,51 @@ async function setup(opts: { quiet?: (ms: number) => boolean; tell?: (agent: str
   }
   return { home, botDir, cardId, otherId, jobs, make, post, told, mailed, logs, start, runToEnd, advance: (ms: number) => { now += ms }, set: (t: number) => { now = t } }
 }
+
+describe('Cancel a card job (the route)', () => {
+  test('chat-only scope cannot cancel, and full scope can', async () => {
+    const t = await setup()
+    const job = await t.start()
+    const route = webRoute({ port: 0, seeyouraiHome: t.home, jobs: t.jobs, hasSession: async () => false, identifyNode: async () => null })
+    const cancel = (scope: 'chat' | 'full') => route(
+      new Request(`http://x/api/jobs/${job.id}/cancel`, { method: 'POST' }),
+      { access: 'full', via: 'session', signIn: true, scope },
+    )
+
+    const refused = (await cancel('chat'))!
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ reason: 'scope-denied' })
+    expect((await t.jobs.get(job.id))?.status).toBe('queued')
+
+    const allowed = (await cancel('full'))!
+    expect(allowed.status).toBe(200)
+    expect(await allowed.json()).toMatchObject({ job: { id: job.id, status: 'cancelled' } })
+  })
+
+  test('cancelling an offline worker’s queued job frees the card for another job', async () => {
+    const t = await setup({ labels: ['on:demo-host'] })
+    const aDir = authDir(t.home)
+    const invite = await createInvite(aDir, 'demo-host', START)
+    if (!invite.ok) throw new Error(invite.error)
+    const enrolled = await consumeInvite(aDir, invite.token, { nodeId: 'demo-host', publicKey: newWorkerKeys().publicKey }, START)
+    if (!enrolled.ok) throw new Error(enrolled.error)
+
+    const job = await t.start()
+    expect(job).toMatchObject({ worker: 'demo-host', status: 'queued' })
+    const run = () => t.post('/api/jobs/run-now', { bot: 'helperbot', card: t.cardId })
+    expect((await run()).status).toBe(409)
+
+    const cancelled = await t.post(`/api/jobs/${job.id}/cancel`, {})
+    expect(cancelled.status).toBe(200)
+    expect(await cancelled.json()).toMatchObject({ job: { id: job.id, status: 'cancelled' } })
+
+    const next = await run()
+    expect(next.status).toBe(201)
+    const nextJob = ((await next.json()) as { job: Job }).job
+    expect(nextJob.id).not.toBe(job.id)
+    expect(nextJob).toMatchObject({ worker: 'demo-host', status: 'queued', card: { bot: 'helperbot', id: t.cardId } })
+  })
+})
 
 describe('Run now (the route)', () => {
   test('the owner presses it: the job is queued on this computer, the card moves to In Progress, and it is told about once', async () => {
