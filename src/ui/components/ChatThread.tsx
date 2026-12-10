@@ -113,16 +113,16 @@ export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false
         if (p.kind === 'text') {
           return splitCode(p.text).map((c, j) => c.kind === 'code'
             ? <CodeBlock key={`${i}.${j}`} code={c.code} copy={c.copy} lang={c.lang} />
-            : <div key={`${i}.${j}`} className="chat-text"><LinkedText text={c.text} links={links} bot={bot} /></div>)
+            : <div key={`${i}.${j}`} className="chat-text min-w-0 wrap-anywhere"><LinkedText text={c.text} links={links} bot={bot} /></div>)
         }
         if (p.kind === 'image') return <PictureBlock key={i} part={p} {...media} />
         if (p.kind === 'video') return <VideoBlock key={i} part={p} {...media} />
         if (p.kind === 'audio') {
           // preload="metadata" fetches only enough for the length. The link is the fallback for an unsupported codec.
           return (
-            <div key={i} className="chat-audio" onClick={e => e.stopPropagation()}>
+            <div key={i} className="chat-audio min-w-0 max-w-full overflow-x-auto" onClick={e => e.stopPropagation()}>
               <audio controls preload="metadata" src={p.url} />
-              <a className="chat-file tiny" href={p.url} download={safeDownloadName(labelOf(p), p.name)}>⬇ {labelOf(p)}</a>
+              <a className="chat-file tiny truncate" href={p.url} download={safeDownloadName(labelOf(p), p.name)}>⬇ {labelOf(p)}</a>
             </div>
           )
         }
@@ -874,7 +874,7 @@ function MessageRow({
             onCopy={text.trim() ? () => { onPicker(false); void copyText(text).catch(() => { /* */ }) } : undefined} />
         )}
         <div className="chat-bubble-wrap">
-          <div className={`chat-bubble${pending ? ` ${pending.state}` : ''}${isWaiting ? ' cursor-pointer' : ''}`}
+          <div className={`chat-bubble min-w-0 wrap-anywhere${pending ? ` ${pending.state}` : ''}${isWaiting ? ' cursor-pointer' : ''}`}
             {...gestures}
             onClick={isWaiting ? e => {
               if (ownGesture(e.target) || selectionInside(e.currentTarget)) return
@@ -937,7 +937,7 @@ export function DeviceBadge({ device, via, auth, deviceId, names }: { device?: u
   if (!s?.device) return null
   const shown = deviceDisplay(s.device, s.device_id, names !== undefined ? names : live)
   const more = [s.via && s.via !== THIS_COMPUTER ? `through ${s.via}` : '', s.auth ? `signed in: ${s.auth}` : '', s.device_id ? `device ${shortDeviceId(s.device_id)}${shown.removed ? ' (removed device)' : ''}` : ''].filter(Boolean).join(' · ')
-  return <Badge variant="dashed" className="mr-1 h-4 max-w-[11rem] truncate px-1.5 text-[10px]" data-device={shown.label} title={more ? `${shown.label} · ${more}` : shown.label}>{shown.label}</Badge>
+  return <Badge variant="dashed" className="mr-1 h-4 max-w-[min(100%,11rem)] px-1.5 text-[10px]" data-device={shown.label} title={more ? `${shown.label} · ${more}` : shown.label}><span className="min-w-0 truncate">{shown.label}</span></Badge>
 }
 
 /** Where a message was, as small tags: "Web", "Telegram", or both. Nothing when the chat shows one channel. */
@@ -955,7 +955,7 @@ export function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken
   return (
     <div className={`chat-row ${item.direction}`}>
       <div className="chat-col">
-        <div className="chat-bubble">
+        <div className="chat-bubble min-w-0 wrap-anywhere">
           {item.text && <RichText text={item.text} bot={bot} markdown={item.direction === 'out'} />}
           {parts.length > 0 && <MediaParts parts={parts} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} />}
           {gone.length > 0 && <div className="chat-other-files tiny faint">{gone.map(m => `📎 ${m.name} ${goneNote(m)}`).join(', ')}</div>}
@@ -976,14 +976,14 @@ function EventRow({ bot, item, you }: { bot: string; item: ChannelItem; you: str
   const p = partiesOf(item, bot, you)
   return (
     <div className={`chat-event src-${item.source}${open ? ' open' : ''}`}>
-      <button type="button" className="chat-event-line tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <button type="button" className="chat-event-line min-w-0 tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         <span className="chat-src">{SOURCE_LABEL[item.source]}</span>
-        <span className="chat-event-who">{whoOf(item, bot, you)}</span>
-        {!open && <span className="chat-event-text">{previewOf(item)}</span>}
+        <span className="chat-event-who min-w-0 truncate">{whoOf(item, bot, you)}</span>
+        {!open && <span className="chat-event-text min-w-0 truncate">{previewOf(item)}</span>}
         <span className="chat-event-time">{timeOf(item.ts)}</span>
       </button>
       {open && (
-        <div className="chat-event-body small">
+        <div className="chat-event-body small wrap-anywhere">
           <div className="chat-event-between tiny faint">{p.from} → {p.to}</div>
           {item.subject && <div className="chat-other-subject">{item.subject}</div>}
           {item.text && <RichText text={item.text} bot={bot} />}
@@ -1028,7 +1028,7 @@ function ScheduleRow({ bot, items }: { bot: string; items: readonly ChannelItem[
   }, [bot, name, remote])
   return (
     <div className={`chat-event chat-schedule src-schedule${open ? ' open' : ''}`} data-testid="chat-schedule-row">
-      <button type="button" className="chat-event-line tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <button type="button" className="chat-event-line min-w-0 tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         <span aria-hidden="true">⏰</span>
         <span className="chat-event-who">{name} · {runsLine(items.map(i => timeOf(i.ts)))}</span>
       </button>
@@ -1040,7 +1040,7 @@ function ScheduleRow({ bot, items }: { bot: string; items: readonly ChannelItem[
         </div>
       )}
       {open && (
-        <div className="chat-event-body small">
+        <div className="chat-event-body small wrap-anywhere">
           {many && <div className="chat-event-between tiny faint">{items.map(i => timeOf(i.ts)).filter(Boolean).join(', ')}</div>}
           {promptOf(last) && <RichText text={promptOf(last)} bot={bot} />}
         </div>
@@ -1053,9 +1053,9 @@ function ScheduleRow({ bot, items }: { bot: string; items: readonly ChannelItem[
 function TapRow({ text, ts, source = 'Canvas' }: { text: string; ts: string; source?: string }) {
   return (
     <div className="chat-event chat-tap" role="note">
-      <div className="chat-event-line tiny">
+      <div className="chat-event-line min-w-0 tiny">
         <span className="chat-src">{source}</span>
-        <span className="chat-event-text">{text}</span>
+        <span className="chat-event-text min-w-0 truncate">{text}</span>
         <span className="chat-event-time">{timeOf(ts)}</span>
       </div>
     </div>
@@ -1067,9 +1067,9 @@ function FoldRow({ bot, items, you }: { bot: string; items: readonly ChannelItem
   const [open, setOpen] = useState(false)
   return (
     <div className={`chat-fold${open ? ' open' : ''}`}>
-      <button type="button" className="chat-event-line chat-fold-line tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <button type="button" className="chat-event-line chat-fold-line min-w-0 tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         <span className="chat-fold-sign" aria-hidden="true">{open ? '▾' : '▸'}</span>
-        <span>{foldLabel(items.length)}</span>
+        <span className="min-w-0 truncate">{foldLabel(items.length)}</span>
       </button>
       {open && items.map(it => <EventRow key={it.key} bot={bot} item={it} you={you} />)}
     </div>
@@ -1516,10 +1516,10 @@ export function ChatThread({
   }, [fit])
 
   return (
-    <div ref={rootRef} className={`chat-thread${fit ? ' fit' : ''}${dropping ? ' drop-hot' : ''}${className ? ` ${className}` : ''}`}>
+    <div ref={rootRef} className={`chat-thread min-w-0 max-w-full${fit ? ' fit' : ''}${dropping ? ' drop-hot' : ''}${className ? ` ${className}` : ''}`}>
       {dropping && <div className="chat-drop" aria-hidden="true">Drop to attach</div>}
-      <div className="chat-scroll-wrap">
-      <div className="chat-scroll" ref={scrollRef} onScroll={onScroll} onWheel={touched} onTouchMove={touched} onPointerDown={touched} onKeyDown={touched}>
+      <div className="chat-scroll-wrap min-w-0">
+      <div className="chat-scroll min-w-0 overflow-x-hidden" ref={scrollRef} onScroll={onScroll} onWheel={touched} onTouchMove={touched} onPointerDown={touched} onKeyDown={touched}>
         {history && more === 'more' && (
           <Button type="button" variant="ghost" size="sm" className="self-center" disabled={history.loading} onClick={loadOlder}>
             {history.loading ? <><LoaderCircleIcon className="animate-spin" aria-hidden="true" /> Loading earlier messages</>

@@ -25,7 +25,7 @@ export function FileBubble({ part }: { part: FilePart }) {
       onClick={e => e.stopPropagation()} title={`Download ${label}`}>
       <span className="chat-fileb-icon" aria-hidden="true">{fileIcon(label)}</span>
       <span className="chat-fileb-text">
-        <span className="chat-fileb-name">{label}</span>
+        <span className="chat-fileb-name truncate">{label}</span>
         <span className="chat-fileb-size tiny faint">{part.size !== undefined ? bytes(part.size) : extLabel(label)}</span>
       </span>
       <span className="chat-fileb-dl" aria-hidden="true">⬇</span>
@@ -44,9 +44,11 @@ export function PictureBlock({ part, onOpen, onLoad, onBroken }: { part: ImagePa
   const [bad, setBad] = useState(false)
   if (bad) return <FileBubble part={part} />
   return (
-    <button type="button" className="chat-img" onClick={e => { e.stopPropagation(); onOpen?.(part.url) }} title="Tap to enlarge">
-      <img src={part.url} alt={labelOf(part)} loading="lazy" onLoad={onLoad} onError={() => { setBad(true); onBroken?.(part.url) }} />
-    </button>
+    <div className="chat-picture min-w-0 max-w-full overflow-x-auto rounded-card">
+      <button type="button" className="chat-img" onClick={e => { e.stopPropagation(); onOpen?.(part.url) }} title="Tap to enlarge">
+        <img src={part.url} alt={labelOf(part)} loading="lazy" onLoad={onLoad} onError={() => { setBad(true); onBroken?.(part.url) }} />
+      </button>
+    </div>
   )
 }
 
@@ -82,7 +84,7 @@ export function VideoBlock({ part, onOpen, onLoad, onBroken }: { part: Attachmen
   const [soundOnly, setSoundOnly] = useState(false)
   if (bad) return <FileBubble part={part} />
   return (
-    <div className={`chat-video${soundOnly ? ' sound-only' : ''}`} onClick={e => e.stopPropagation()}>
+    <div className={`chat-video min-w-0 max-w-full overflow-x-auto${soundOnly ? ' sound-only' : ''}`} onClick={e => e.stopPropagation()}>
       <video controls playsInline preload="metadata" src={part.url} aria-label={labelOf(part)}
         onLoadedMetadata={e => { setSoundOnly(e.currentTarget.videoWidth === 0); onLoad?.() }}
         onError={() => { setBad(true); onBroken?.(part.url) }} />
@@ -106,7 +108,7 @@ export function TextPreviewBody({ name, kind, text, cut, expanded, onToggle, own
   const expandable = short.more
   return (
     <div className={`chat-textprev${expanded ? ' open' : ''}`}>
-      <div className="chat-textprev-body">
+      <div className="chat-textprev-body min-w-0 max-w-full overflow-x-auto wrap-anywhere">
         {kind === 'markdown'
           ? <Markdown text={shown} compact remoteImages="tap" ownBot={ownBot} />
           : <CodeBlock code={shown} copy={text} lang={kind === 'code' ? codeLang(name) || undefined : undefined} wrap={kind === 'text'} />}

@@ -123,12 +123,12 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
   const talkShell = route.tab === 'talk'
   useVisibleViewport(embed ? 'none' : chatShell ? 'chat' : talkShell ? 'talk' : 'none')
   // In the agent canvas's frame (embed.ts): the page, with none of the dashboard's own navigation around it.
-  if (embed) return <div className="shell embed"><div className="app">{children}</div></div>
+  if (embed) return <div className="shell embed"><div className="app min-w-0">{children}</div></div>
   // Setup: one thing to do, so no list and no menu; the brand leads Home.
   if (route.kind === 'setup') {
     return (
       <div className="shell bare">
-        <div className="app">
+        <div className="app min-w-0">
           <header className="topbar">
             <Wordmark />
             <span className="nav-current">· {currentLabel(route)}</span>
@@ -149,7 +149,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
           <ReplyAlert route={route} />
           <CallBubble talkPage={route.tab === 'talk'} embed={false} />
           <ListSplit sidebar={<BotSidebar route={route} signOut={signOut && <SignOut onSignOut={signOut} />} />}>
-          <div className="app">
+          <div className="app min-w-0">
             <header className="topbar">
               <MenuButton />
               <Wordmark />

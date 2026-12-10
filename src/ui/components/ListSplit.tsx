@@ -76,7 +76,8 @@ export function ListSplit({ sidebar, children, wide }: { sidebar: ReactNode; chi
         onDoubleClick={() => setWidth(resetWidth(deviceKV, LIST_WIDTH))}
         onDragging={dragging => { if (!dragging) setWidth(w => saveWidth(deviceKV, LIST_WIDTH, w)) }}
       />
-      <ResizablePanel id="page" order={2} defaultSize={100 - toPercent(shown, total)} className="flex overflow-visible!">
+      {/* Visible overflow keeps overlays usable. Let the panel shrink below the content’s intrinsic width. */}
+      <ResizablePanel id="page" order={2} defaultSize={100 - toPercent(shown, total)} className="flex min-w-0 overflow-visible!">
         {children}
       </ResizablePanel>
     </ResizablePanelGroup>
