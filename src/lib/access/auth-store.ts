@@ -28,6 +28,10 @@ export type StoredCredential = {
   lastUsedAt: number | null
   /** Authenticator signature counter; 0 when the authenticator does not use one. */
   signCount: number
+  /** Made for `localhost` (the Mac's own browser, lib/access/local-link): it signs in there and nowhere else. */
+  localOnly?: true
+  /** A localhost passkey stops signing in at this time (lib/access/local-link): the terminal step is needed again. */
+  expiresAt?: number
 }
 
 /**
@@ -64,6 +68,8 @@ export type SessionRecord = {
   ownerUntil?: number
   /** Whether the browser got its cookie on the HTTPS address (Secure). Owner is granted only to a session that did. */
   secure?: boolean
+  /** Made at http://localhost (the Mac's own browser): its cookie goes to every localhost port, so it lives 12 hours and Owner actions want fresh proof. */
+  local?: true
 }
 
 /** A grant waiting to be told to the other Owner devices (lib/access/owner-notice). */
@@ -131,6 +137,8 @@ export type AuthState = {
   httpsOnly?: boolean
   /** Owner grants not yet told to the other Owner devices and the operator (lib/access/owner-notice). */
   ownerNotices?: OwnerNotice[]
+  /** The one-time link for this Mac's own browser (lib/access/local-link): its token's digest, when it ends, the code to match. */
+  localLinks?: Record<string, { expiresAt: number; code: string; /** When it was spent: it is then dead, and only remembered. */ usedAt?: number }>
   /** Set by loadAuth, never stored: the file is there and cannot be read, so nothing in it is known. */
   damaged?: true
 }
@@ -255,6 +263,7 @@ const looksLikeState = fits({
   profile: opt(v => v === 'locked' || v === 'home'), terminal: opt(bool),
   remoteSignIn: opt(fits({ pin: opt(bool), password: opt(bool) })),
   httpsOnly: opt(bool),
+  localLinks: opt(mapOf({ expiresAt: num, code: text, usedAt: opt(num) })),
   ownerNotices: opt(listOf({ id: text, at: num, device: text, handle: text, tries: opt(num) })),
 })
 
@@ -322,7 +331,7 @@ export function updateAuth(dir: string, change: (now: AuthState) => AuthState | 
 
 /** Is any login method configured? Until one is, the dashboard cannot be locked. */
 export function isConfigured(s: AuthState): boolean {
-  return s.credentials.length > 0 || s.passwordHash !== null || s.pinHash !== null
+  return s.credentials.some(c => !c.localOnly) || s.passwordHash !== null || s.pinHash !== null
 }
 
 // base64url everywhere, as WebAuthn uses it on the wire.

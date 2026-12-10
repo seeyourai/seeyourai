@@ -7,6 +7,8 @@
 import {
   checkSession,
   consumeEnrollment,
+  sessionRecord,
+  updateAuth,
   createSession,
   SESSION_TTL_MS,
   digest,
@@ -23,30 +25,37 @@ import {
   verifyRecovery,
   type StoredCredential,
 } from '../lib/access/auth-store.ts'
-import { rpIdFromOrigin, SUPPORTED_ALGORITHMS, verifyAssertion, isSupportedAlgorithm } from '../lib/access/webauthn.ts'
+import { bytesEqual, parseAuthenticatorData, rpIdFromOrigin, SUPPORTED_ALGORITHMS, verifyAssertion, verifyClientData, isSupportedAlgorithm } from '../lib/access/webauthn.ts'
 import { createThrottle, type Throttle } from '../lib/access/throttle.ts'
 import type { PinGuard } from '../lib/access/pin-guard.ts'
 import { createPasswordGuard, type PasswordGuard } from '../lib/access/password-guard.ts'
 import { summarizeUserAgent } from '../lib/access/device-requests.ts'
 import { SHORT_SESSION_TTL_MS, shortSignInFor } from '../lib/access/short-signin.ts'
 import { isDirectLocal } from '../lib/access/caller.ts'
+import { consumeLocalLink, isThisMacBrowser, LOCAL_LINK_METHOD, LOCAL_PASSKEY_LABEL, LOCAL_PASSKEY_TTL_MS, LOCAL_SESSION_TTL_MS, LOCAL_TOKEN_RE, localPasskeys, peekLocalLink, remotePasskeys, spentLocalLinkAt, usableLocalPasskeys } from '../lib/access/local-link.ts'
+import { localLinkPage } from './local-link-page.ts'
+import { sessionHandle } from '../lib/access/device-requests.ts'
+import { queueOwnerNotice } from '../lib/access/owner-notice.ts'
+
+/** HH:MM on this computer's clock. */
+const hhmm = (t: number): string => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 import { NO_STORE, type RouteCtx } from './route-kit.ts'
 
 export const SESSION_COOKIE = 'sya_session'
 const CHALLENGE_TTL_MS = 5 * 60 * 1000
 
 /** Live challenges, in memory only: one that outlived the process would be a replay window. Deleted on use, so single-use. */
-const challenges = new Map<string, { madeAt: number; expiresAt: number; kind: 'register' | 'login'; session?: string }>()
+const challenges = new Map<string, { madeAt: number; expiresAt: number; kind: 'register' | 'login'; session?: string; local: boolean }>()
 
-/** `session`: the signed-in browser it is for, as a digest. */
-function newChallenge(kind: 'register' | 'login', session?: string, now = Date.now()): string {
+/** `session`: the signed-in browser it is for, as a digest. `local`: begun by this Mac's own browser, for a localhost passkey. */
+function newChallenge(kind: 'register' | 'login', session?: string, now = Date.now(), local = false): string {
   for (const [k, v] of challenges) if (v.expiresAt <= now) challenges.delete(k)
   const c = randomToken(32)
-  challenges.set(c, { madeAt: now, expiresAt: now + CHALLENGE_TTL_MS, kind, session })
+  challenges.set(c, { madeAt: now, expiresAt: now + CHALLENGE_TTL_MS, kind, session, local })
   return c
 }
 
-function takeChallenge(c: string, kind: 'register' | 'login', now = Date.now()): { madeAt: number; session?: string } | null {
+function takeChallenge(c: string, kind: 'register' | 'login', now = Date.now()): { madeAt: number; session?: string; local: boolean } | null {
   const rec = challenges.get(c)
   if (!rec || rec.expiresAt <= now || rec.kind !== kind) return null
   challenges.delete(c)
@@ -141,20 +150,123 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
   const state = await loadAuth(dir)
   const throttle = deps.throttle ?? defaultThrottle
   const ip = deps.peerIp ?? null
-  const local = isDirectLocal(req, _ctx.peerIp !== undefined ? _ctx.peerIp : deps.peerIp)
+  const peer = _ctx.peerIp !== undefined ? _ctx.peerIp : deps.peerIp
+  const local = isDirectLocal(req, peer)
+  // This Mac's own browser, by name: the only place a localhost passkey or its one-time link works.
+  const thisMac = isThisMacBrowser(req, peer) && rpIdFromOrigin(deps.origin).ok && (rpIdFromOrigin(deps.origin) as { rpId: string }).rpId === 'localhost'
   const remote = remoteSignInMethods(state)
   const shortSignIn = (await shortSignInFor(dir, ip, deps.loginOnlyCidrs)) !== null
   // Every login mints one of these. From a shared device it is short-lived.
   const ttlMs = shortSignIn ? SHORT_SESSION_TTL_MS : SESSION_TTL_MS
+  // A session made at localhost is short (12 hours) and marked: its cookie reaches every localhost port (lib/access/local-link).
+  const sessionTtl = local ? Math.min(LOCAL_SESSION_TTL_MS, ttlMs) : ttlMs
   const mint = (label: string, method: string, o: Pick<NonNullable<Parameters<typeof createSession>[2]>, 'allowed' | 'also'>) =>
-    createSession(dir, shortSignIn ? `${label} (short sign-in)` : label, { ttlMs, meta: { method }, ...o })
-  const loginCookie = (token: string) => sessionCookie(token, secure, Math.floor(ttlMs / 1000))
+    createSession(dir, shortSignIn ? `${label} (short sign-in)` : label, { ttlMs: sessionTtl, meta: { method, ...(local ? { local: true as const } : {}) }, ...o })
+  const loginCookie = (token: string) => sessionCookie(token, secure, Math.floor(sessionTtl / 1000))
+
+
+  // ---- This Mac's own browser (lib/access/local-link) ----
+  if (url.pathname.startsWith('/auth/local/')) {
+    // From this Mac's own browser only. The same plain answer for anything else, so it says nothing about links.
+    if (!thisMac) return json({ error: 'this link only works in the browser on the Mac it was made on, at http://localhost' }, 403)
+    const rest = url.pathname.slice('/auth/local/'.length).split('/')
+    const sameSite = (req.headers.get('origin') ?? deps.origin) === deps.origin
+    const sessionKey = async () => {
+      const t = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
+      const rec = t ? await sessionRecord(state, t) : null
+      return t && rec ? { key: await digest(t), rec } : null
+    }
+
+    if (rest.length === 1 && req.method === 'GET' && LOCAL_TOKEN_RE.test(rest[0]!)) {
+      const linkKey = await digest(rest[0]!)
+      const link = peekLocalLink(state, linkKey)
+      const usedAt = link ? null : spentLocalLinkAt(state, linkKey)
+      return new Response(localLinkPage(link ? { code: link.code, token: rest[0]! } : null, usedAt === null ? null : hhmm(usedAt)), {
+        status: link ? 200 : 404,
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'" },
+      })
+    }
+
+    // Sign this browser in as Owner on this computer: the link is spent here, once.
+    if (rest.length === 2 && rest[1] === 'signin' && req.method === 'POST' && LOCAL_TOKEN_RE.test(rest[0]!)) {
+      if (!sameSite) return json({ error: 'not from this page' }, 403)
+      const t = throttle.check(ip)
+      if (t.locked) return lockedOut(t.retryAfterSec)
+      if (!(await consumeLocalLink(dir, await digest(rest[0]!)))) {
+        throttle.fail(ip, 'admin')
+        return json({ error: 'this link was used or has expired: make a new one with seeyourai auth browser' }, 403)
+      }
+      throttle.succeed(ip, 'admin')
+      const spentAt = Date.now()
+      const token = await createSession(dir, 'This Mac (one-time link)', { ttlMs: LOCAL_SESSION_TTL_MS, meta: { method: LOCAL_LINK_METHOD, scope: 'owner', local: true, ...(ip ? { ip } : {}) } })
+      if (!token) return json({ error: 'try again' }, 403)
+      // Another Owner device is told the moment the link is spent, whether or not a passkey follows.
+      const spentState = await loadAuth(dir)
+      const spentRec = await sessionRecord(spentState, token)
+      if (spentRec) await queueOwnerNotice(dir, { device: `This Mac's browser (one-time link used at ${hhmm(spentAt)})`, handle: sessionHandle(await digest(token), spentRec), now: spentAt })
+      return json({ ok: true }, 200, { 'set-cookie': sessionCookie(token, false, Math.floor(LOCAL_SESSION_TTL_MS / 1000)) })
+    }
+
+    // Add the localhost passkey: only the browser that just used the link, and only here.
+    if (rest.length === 2 && rest[0] === 'passkey' && req.method === 'POST' && sameSite && (rest[1] === 'begin' || rest[1] === 'finish')) {
+      const me = await sessionKey()
+      if (!me || me.rec.method !== LOCAL_LINK_METHOD) return json({ error: 'open the one-time link first (seeyourai auth browser)' }, 403)
+      if (rest[1] === 'begin') {
+        return json({
+          challenge: newChallenge('register', me.key, Date.now(), true),
+          rpId: 'localhost',
+          rpName: 'See Your AI',
+          userId: toB64Url(new TextEncoder().encode('operator')),
+          userName: 'operator',
+          algorithms: SUPPORTED_ALGORITHMS,
+          excludeCredentials: localPasskeys(state).map(c => c.id),
+        })
+      }
+      const body = (await req.json().catch(() => null)) as { id?: string; publicKey?: string; algorithm?: number; challenge?: string; clientDataJSON?: string; authenticatorData?: string } | null
+      const str = (v: unknown) => typeof v === 'string' && v !== ''
+      if (!body || !str(body.id) || !str(body.publicKey) || typeof body.algorithm !== 'number' || !str(body.challenge) || !str(body.clientDataJSON)) return json({ error: 'malformed registration' }, 400)
+      const begun = takeChallenge(body.challenge!, 'register')
+      if (!begun || !begun.local || begun.session !== me.key) return json({ error: 'stale or unknown challenge' }, 400)
+      if (!isSupportedAlgorithm(body.algorithm)) return json({ error: `this authenticator uses an unsupported algorithm (${body.algorithm})` }, 400)
+      // The browser says which page made the passkey: it must be this one, at localhost.
+      const cd = verifyClientData(new TextDecoder().decode(fromB64Url(body.clientDataJSON!)), { type: 'webauthn.create', challenge: body.challenge!, origin: deps.origin })
+      if (!cd.ok) return json({ error: cd.reason }, 400)
+      // The authenticator's own data: made for localhost, the person present and verified (Touch ID or the Mac password).
+      // A software authenticator can set these flags, so this is a check on the honest path, not a proof (docs/SECURITY.md).
+      const ad = str(body.authenticatorData) ? parseAuthenticatorData(fromB64Url(body.authenticatorData!)) : null
+      if (!ad) return json({ error: 'this browser did not send what the authenticator said: update it, or use another browser' }, 400)
+      if (!bytesEqual(ad.rpIdHash, new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('localhost'))))) return json({ error: 'this passkey was not made for localhost' }, 400)
+      if (!ad.userPresent || !ad.userVerified) return json({ error: 'the passkey was not confirmed with Touch ID or the Mac password' }, 400)
+      try {
+        await crypto.subtle.importKey('spki', new Uint8Array(fromB64Url(body.publicKey!)) as Uint8Array<ArrayBuffer>, body.algorithm === -7 ? { name: 'ECDSA', namedCurve: 'P-256' } : { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify'])
+      } catch { return json({ error: 'the public key from this authenticator could not be read' }, 400) }
+      const now = Date.now()
+      const cred: StoredCredential = { id: body.id!, publicKeySpki: body.publicKey!, algorithm: body.algorithm, label: LOCAL_PASSKEY_LABEL, createdAt: now, lastUsedAt: null, signCount: 0, localOnly: true, expiresAt: now + LOCAL_PASSKEY_TTL_MS }
+      let done = false
+      await updateAuth(dir, s => {
+        const rec = Object.hasOwn(s.sessions, me.key) ? s.sessions[me.key] : undefined
+        if (!rec || rec.expiresAt <= now || begun.madeAt <= s.logoutAllAt) return null
+        done = true
+        // Another Owner device is told, as for every new Owner way in (lib/access/owner-notice).
+        return {
+          ...s,
+          credentials: [...s.credentials.filter(c => c.id !== cred.id), cred],
+          ownerNotices: [...(s.ownerNotices ?? []), { id: toB64Url(crypto.getRandomValues(new Uint8Array(9))), at: now, device: "This Mac's browser (Touch ID passkey)", handle: sessionHandle(me.key, rec) }],
+        }
+      })
+      if (!done) return json({ error: 'you were signed out meanwhile: make a new link' }, 403)
+      return json({ ok: true, label: cred.label })
+    }
+    return json({ error: 'not found' }, 404)
+  }
 
   if (url.pathname === '/auth/state' && req.method === 'GET') {
     const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
     return json({
       configured: isConfigured(state),
-      passkeys: state.credentials.length,
+      passkeys: remotePasskeys(state).length,
+      // This Mac's own browser has a passkey for localhost: the sign-in sheet offers "Sign in here with Touch ID".
+      localPasskey: thisMac && usableLocalPasskeys(state).length > 0,
       hasPassword: state.passwordHash !== null,
       hasPin: state.pinHash !== null,
       authenticated: await checkSession(state, token ?? null),
@@ -173,6 +285,8 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     const body = (await req.json().catch(() => null)) as { code?: string } | null
     const rp = rpIdFromOrigin(deps.origin)
     if (!rp.ok) return json({ error: rp.reason }, 400)
+    // A passkey for localhost has its own way in: a one-time link made at the terminal.
+    if (rp.rpId === 'localhost') return json({ error: "a passkey for this Mac's browser is set up from the terminal: run seeyourai auth browser" }, 403)
 
     // Registering a new credential needs an enrollment code or an existing session,
     // or anyone inside the perimeter could add their own passkey.
@@ -199,7 +313,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       userName: 'operator',
       algorithms: SUPPORTED_ALGORITHMS,
       // Stops the same authenticator silently enrolling twice.
-      excludeCredentials: state.credentials.map(c => c.id),
+      excludeCredentials: remotePasskeys(state).map(c => c.id),
     })
   }
 
@@ -217,7 +331,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       return json({ error: 'malformed registration' }, 400)
     }
     const begun = takeChallenge(body.challenge!, 'register')
-    if (!begun) return json({ error: 'stale or unknown challenge' }, 400)
+    if (!begun || begun.local) return json({ error: 'stale or unknown challenge' }, 400)
     if (!isSupportedAlgorithm(body.algorithm)) {
       return json({ error: `this authenticator uses an unsupported algorithm (${body.algorithm})` }, 400)
     }
@@ -262,11 +376,13 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
   if (url.pathname === '/auth/login/begin' && req.method === 'POST') {
     const rp = rpIdFromOrigin(deps.origin)
     if (!rp.ok) return json({ error: rp.reason }, 400)
-    if (state.credentials.length === 0) return json({ error: 'no passkeys are registered' }, 400)
+    // On localhost only the localhost passkeys are listed, and everywhere else only the others.
+    const usable = thisMac ? usableLocalPasskeys(state) : remotePasskeys(state)
+    if (usable.length === 0) return json({ error: thisMac ? "no passkey is set up for this Mac's browser (or it expired): run seeyourai auth browser" : 'no passkeys are registered' }, 400)
     return json({
-      challenge: newChallenge('login'),
+      challenge: newChallenge('login', undefined, Date.now(), thisMac),
       rpId: rp.rpId,
-      allowCredentials: state.credentials.map(c => c.id),
+      allowCredentials: usable.map(c => c.id),
     })
   }
 
@@ -281,9 +397,13 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     if (!body?.id || !body.clientDataJSON || !body.authenticatorData || !body.signature || !body.challenge) {
       return json({ error: 'malformed assertion' }, 400)
     }
-    if (!takeChallenge(body.challenge, 'login')) return json({ error: 'stale or unknown challenge' }, 400)
+    const taken = takeChallenge(body.challenge, 'login')
+    if (!taken) return json({ error: 'stale or unknown challenge' }, 400)
     const cred = state.credentials.find(c => c.id === body.id)
     if (!cred) return json({ error: 'unknown credential' }, 403)
+    // A localhost passkey signs in on localhost only, and nothing else does there: the origin is checked again below.
+    if ((cred.localOnly === true) !== (thisMac && taken.local)) return json({ error: cred.localOnly ? 'this passkey only works in the browser on this Mac, at http://localhost' : 'this passkey does not work at localhost' }, 403)
+    if (cred.localOnly && cred.expiresAt !== undefined && cred.expiresAt <= Date.now()) return json({ error: "this Mac's browser passkey expired: run seeyourai auth browser at the terminal" }, 403)
     const rp = rpIdFromOrigin(deps.origin)
     if (!rp.ok) return json({ error: rp.reason }, 400)
 
@@ -327,10 +447,10 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       if (r.kind === 'wrong') return json({ error: 'wrong PIN' }, 403)
       return lockedOut(r.retryAfterSec, r.scope === 'everyone' ? 'too many wrong PINs were tried here, so PIN sign-in is closed for everyone' : 'too many wrong PINs from here')
     }
-    const ttl = shortSignIn ? SHORT_SESSION_TTL_MS : PIN_SESSION_TTL_MS
+    const ttl = local ? Math.min(LOCAL_SESSION_TTL_MS, shortSignIn ? SHORT_SESSION_TTL_MS : PIN_SESSION_TTL_MS) : shortSignIn ? SHORT_SESSION_TTL_MS : PIN_SESSION_TTL_MS
     const device = summarizeUserAgent(req.headers.get('user-agent'))
     const token = await createSession(dir, shortSignIn ? 'PIN (short sign-in)' : `PIN · ${device}`, {
-      ttlMs: ttl, meta: { device, method: 'PIN', ...(ip ? { ip } : {}) }, allowed: s => s.pinHash === state.pinHash,
+      ttlMs: ttl, meta: { device, method: 'PIN', ...(local ? { local: true as const } : {}), ...(ip ? { ip } : {}) }, allowed: s => s.pinHash === state.pinHash,
     })
     if (!token) return json({ error: 'the PIN was just changed, try again' }, 403)
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie(token, secure, Math.floor(ttl / 1000)) })

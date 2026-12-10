@@ -19,7 +19,7 @@
 // through a proxy here is judged by the address the proxy saw, never as this machine.
 
 import { accessProfile, digest, isConfigured, loadAuth, sessionRecord, signInMode, terminalOn, type AccessProfile, type AuthState } from './auth-store.ts'
-import { scopeAllows, scopeDeniedResponse, sessionScope, type SessionScope } from './scope-policy.ts'
+import { FRESH_PROOF_MS, scopeAllows, scopeDeniedResponse, sessionScope, type SessionScope } from './scope-policy.ts'
 import { ignoredWideningNote, looksLikeBrowser, peerAccessFor } from './access-profile.ts'
 import { clientAddress, isDirectLocal } from './caller.ts'
 import { isLoopback } from './request-guard.ts'
@@ -49,6 +49,8 @@ export type Admitted = {
   proofAt?: number
   /** Which session it is (the digest of its token: never the token), so something kept for it (a push subscription) can be checked against it later. */
   sessionKey?: string
+  /** The session was made at http://localhost: its cookie reaches every localhost port, so Owner actions from it want fresh proof (commands/route-kit). */
+  local?: true
   /** What this computer has to sign in with, for a refusal to tell (lib/access/sign-in-have). Describes, never grants. */
   signInHave?: SignInHave
 }
@@ -133,7 +135,8 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
       // Discovery asks this machine about itself by its tailnet address.
       if (called && verdict.kind === 'self' && route === 'describe') return { access: 'host', via: 'host', host: { name: verdict.name, aliases: [] }, signIn: true }
     }
-    if (onSurface(INSIDE_SURFACE, url.pathname, auth)) return { access: 'login', via: 'login', signIn: true }
+    // This Mac's one-time link page and its passkey steps (the route itself refuses anything but this Mac's own browser).
+    if (onSurface(INSIDE_SURFACE, url.pathname, auth) || (url.pathname.startsWith('/auth/local/') && isDirectLocal(req, peer))) return { access: 'login', via: 'login', signIn: true }
     if (isNavigation(req) && isConfigured(auth)) return { response: toLogin(url), why: 'no sign-in' }
     const error = auth.damaged ? 'sign-in is required, and the sign-in file on this host is damaged: see `seeyourai auth status` there'
       : verdict.kind === 'unlisted' ? `sign-in is required here, and this host does not know '${verdict.name}' yet. On this host run: seeyourai auth hosts add ${verdict.name}`
@@ -159,9 +162,11 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const token = d.tokenOf(req)
     const sessionRec = token ? await sessionRecord(auth, token, now()) : null
     const session = sessionRec ? token! : null
-    const scope: SessionScope | undefined = sessionRec ? sessionScope(sessionRec, now()) : undefined
+    // A session made at localhost has a cookie every localhost port is sent: once its sign-in is over 5 minutes old it is chat-level only, until the person signs in again.
+    const staleLocal = !!sessionRec?.local && !(now() - sessionRec.createdAt >= 0 && now() - sessionRec.createdAt < FRESH_PROOF_MS)
+    const scope: SessionScope | undefined = sessionRec ? (staleLocal ? 'chat' : sessionScope(sessionRec, now())) : undefined
     const sessionKey = sessionRec ? await digest(token!) : undefined
-    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}) })
+    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}), ...(sessionRec?.local ? { local: true as const } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
       if (scope && scope !== 'owner' && !scopeAllows(scope, req.method, url.pathname)) {
         return { response: scopeDeniedResponse(scope, req.method, url.pathname, signInHave(auth, isDirectLocal(req, peer))) }

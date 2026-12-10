@@ -28,7 +28,7 @@ async function routes(): Promise<string[]> {
     for (const m of text.matchAll(/(['"`])(\/[A-Za-z][^'"`\s<>{}$\\]*)\1/g)) paths.add(m[2]!)
   }
   for (const p of ['/', '/bot/alphabot', '/fleet', '/api/terminal/alphabot', '/api/terminal/alphabot/send', '/api/chat/alphabot/threads', '/api/bot/alphabot/config', '/api/bot/alphabot/board', '/api/bot/alphabot/start', '/ws/chat/alphabot/voice', '/mcp', '/healthz/x', '/anything']) paths.add(p)
-  const open = new Set(['/healthz', '/login', '/auth/state', '/auth/pin', '/auth/password', '/auth/logout', '/auth/login/begin', '/auth/login/finish', '/auth/register/begin', '/auth/register/finish', '/icon.svg', '/manifest.webmanifest', '/api/devices/request', '/api/devices/status'])
+  const open = new Set(['/healthz', '/login', '/auth/state', '/auth/pin', '/auth/password', '/auth/logout', '/auth/login/begin', '/auth/login/finish', '/auth/register/begin', '/auth/register/finish', '/auth/local/', '/icon.svg', '/manifest.webmanifest', '/api/devices/request', '/api/devices/status'])
   return [...paths].filter(p => !open.has(p) && !p.startsWith('/api/app'))
 }
 
@@ -86,7 +86,7 @@ describe('the gate, on both listeners', () => {
 })
 
 describe('the PIN', () => {
-  test('once, for thirty days, in a cookie a page cannot read', async () => {
+  test('once, for 12 hours here (this computer is loopback), in a cookie a page cannot read', async () => {
     await withDaemon({ mode: 'on', ...DEVICE }, async h => {
       expect(await (await get(`${h.http}/auth/state`)).json()).toMatchObject({ configured: true, hasPin: true, hasPassword: false, authenticated: false })
       for (const bad of [{}, { pin: 482913 }, { pin: '12345' }, { pin: 'abcdef' }, null]) expect([bad, (await post(`${h.http}/auth/pin`, bad)).status]).toEqual([bad, 400])
@@ -97,12 +97,13 @@ describe('the PIN', () => {
       const set = r.headers.get('set-cookie')!
       expect(set).toContain('HttpOnly')
       expect(set).toMatch(/SameSite=(Lax|Strict)/)
-      expect(set).toContain(`Max-Age=${30 * 24 * 3600}`)
+      expect(set).toContain(`Max-Age=${12 * 3600}`)
       expect(set).not.toContain('Secure')
       expect((await post(`${h.https}/auth/pin`, { pin: PIN })).headers.get('set-cookie')).toContain('Secure')
       const cookie = cookieOf(r)
       const s = Object.values((await loadAuth(authDir(h.home))).sessions)[0]!
-      expect(Math.round((s.expiresAt - s.createdAt) / 86_400_000)).toBe(30)
+      expect(s.expiresAt - s.createdAt).toBe(12 * 3600_000)
+      expect(s.local).toBe(true)
       const d = (await (await get(`${h.http}/api/devices`, { headers: { cookie } })).json()) as { signIn: unknown; sessions: { label: string }[] }
       expect(d.signIn).toEqual({ mode: 'on', pin: true, password: false, passkeys: 0, hosts: [] })
       expect(d.sessions[0]!.label).toContain('PIN')

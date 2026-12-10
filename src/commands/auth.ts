@@ -33,6 +33,7 @@ import {
 } from '../lib/access/auth-store.ts'
 import { inAgentSession } from '../lib/bot/lead-bot.ts'
 import { findHost, localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
+import { createLocalLink } from '../lib/access/local-link.ts'
 import { loopbackRisks } from '../lib/access/loopback-risks.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, shortSignInPath } from '../lib/access/short-signin.ts'
 import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS, type SessionScope } from '../lib/access/scope-policy.ts'
@@ -49,6 +50,8 @@ export type AuthCliDeps = {
   risks?: () => Promise<string[]>
   /** Whether the daemon's TLS listener is currently serving; injectable so tests never probe ports. */
   tlsServing?: () => Promise<boolean> | boolean
+  /** The dashboard's plain-http port on this computer: where the one-time link for its own browser points. */
+  port?: number
 }
 
 /** What a terminal gives the owner check: is it a real one, and a way to ask without echoing. */
@@ -76,7 +79,7 @@ export type OwnerTerminal = {
  * terminal is enough (that is how the first PIN is set); with only passkeys, too (a passkey
  * cannot be checked here). null = go ahead; otherwise why not.
  */
-export async function ownerAtTerminal(deps: AuthCliDeps, t: OwnerTerminal, action: string | null = null): Promise<string | null> {
+export async function ownerAtTerminal(deps: AuthCliDeps, t: OwnerTerminal, action: string | null = null, o: { sheetAlways?: boolean } = {}): Promise<string | null> {
   const refuse = 'Refusing: this changes who can get in to this computer, so only its owner does it, in a terminal on\n' +
     '  this computer, with its PIN, password or recovery code (whichever is set: seeyourai auth status). A bot or script cannot.\n' +
     '  From a browser: sign in on the dashboard and use its Access page.\n'
@@ -85,7 +88,12 @@ export async function ownerAtTerminal(deps: AuthCliDeps, t: OwnerTerminal, actio
   if (!t.isTTY) return refuse
   const state = await loadAuth(authDir(deps.seeyouraiHome))
   if (state.damaged) return 'Refusing: the sign-in file is damaged, so the PIN cannot be checked. See: seeyourai auth status\n'
-  if (state.pinHash === null && state.passwordHash === null && state.recoveryHash === null) return null
+  if (state.pinHash === null && state.passwordHash === null && state.recoveryHash === null) {
+    // Nothing set up: a terminal is enough, except where the action must always ask (sign-in for this Mac's browser): there the sheet is it.
+    if (!(o.sheetAlways && action !== null)) return null
+    if (t.touchId === undefined) return 'Refusing: this needs Touch ID or a PIN or password, and neither is available here. Set a PIN or password first (seeyourai auth pin), or run this in a normal Terminal window with Touch ID.\n'
+    return (await t.touchId(action).catch(() => false)) ? null : 'Not done: Touch ID or the Mac password was not confirmed.\n'
+  }
   const sheet = action !== null && t.touchId !== undefined
   const asked = ownerAsk(state, sheet)
   const said = (await t.ask(`${asked.said}: `)).trim()
@@ -102,6 +110,23 @@ export async function ownerAtTerminal(deps: AuthCliDeps, t: OwnerTerminal, actio
   // Slow down guessing by a program that found a terminal.
   await (t.wait ?? (ms => new Promise(r => setTimeout(r, ms))))(2000)
   return sheetFailed ? 'Not changed: Touch ID or the Mac password was not confirmed.\n' : `Not changed: that is not the ${asked.names} here.\n`
+}
+
+/**
+ * `seeyourai auth browser`, after the owner check: a one-time link for the browser on this Mac,
+ * good for 2 minutes and once, with a code to match on the page (lib/access/local-link).
+ */
+export async function authBrowser(deps: AuthCliDeps = {}): Promise<string> {
+  const link = await createLocalLink(authDir(deps.seeyouraiHome), deps.now ?? Date.now())
+  return [
+    "Sign-in for this Mac's browser. Open this link in the browser on THIS Mac, within 2 minutes (it works once):",
+    '',
+    `  http://localhost:${deps.port ?? 4300}/auth/local/${link.token}`,
+    '',
+    `The page shows the code ${link.code}. Continue only if they match.`,
+    'There, press "Add a passkey (Touch ID)". After that this browser signs in with Touch ID at localhost.',
+    '',
+  ].join('\n')
 }
 
 /**
@@ -232,7 +257,7 @@ export async function authStatus(deps: AuthCliDeps = {}): Promise<string> {
   out.push(`Login: configured — ${state.pinHash ? 'PIN, ' : ''}${state.credentials.length} passkey(s)${state.passwordHash ? ' + password fallback' : ''}`)
   for (const c of state.credentials) {
     const used = c.lastUsedAt ? new Date(c.lastUsedAt).toISOString().slice(0, 16).replace('T', ' ') : 'never used'
-    out.push(`  · ${c.label} — added ${new Date(c.createdAt).toISOString().slice(0, 10)}, ${used}`)
+    out.push(`  · ${c.label}${c.localOnly ? ' (localhost only)' : ''} — added ${new Date(c.createdAt).toISOString().slice(0, 10)}, ${used}`)
   }
   if (!state.recoveryHash && state.credentials.length > 0) {
     // Worth nagging about: a passkey lives in one device's secure enclave, so
@@ -285,7 +310,7 @@ export async function authSetPassword(password: string | null, deps: AuthCliDeps
   const dir = authDir(deps.seeyouraiHome)
   if (password === null) {
     // Removing the only way in is a foot-gun worth refusing outright.
-    const only = (s: AuthState) => s.credentials.length === 0 && !s.pinHash
+    const only = (s: AuthState) => !s.credentials.some(c => !c.localOnly) && !s.pinHash
     const state = await updateAuth(dir, s => (only(s) ? null : { ...s, passwordHash: null }))
     if (only(state)) return 'Refusing: that is the only login method configured — you would lock yourself out.\n'
     return state.pinHash ? 'Password fallback removed. The PIN still works.\n' : 'Password fallback removed. Passkeys only.\n'
@@ -371,7 +396,7 @@ export async function authRequire(want: 'on' | 'off' | 'watch', deps: AuthCliDep
     'Sign-in is now REQUIRED on every device but this machine itself.',
     'Browsers already signed in stay so, and so do open chat connections until they reconnect.',
     'End sign-ins with: seeyourai auth logout-all',
-    ...(state.pinHash && !state.passwordHash && !state.credentials.length ? [
+    ...(state.pinHash && !state.passwordHash && !state.credentials.some(c => !c.localOnly) ? [
       '⚠ The PIN is the only way in. Ten wrong ones a day, by anybody who can reach the sign-in page, close it for everyone for a while;',
       '  away from this machine you would then need a device approval from someone here, and asking for one can be used up too. Set a second way: seeyourai auth password',
     ] : []),
@@ -384,7 +409,7 @@ export async function authRequire(want: 'on' | 'off' | 'watch', deps: AuthCliDep
 
 function whyNotRequire(s: AuthState): string {
   if (!isConfigured(s)) return 'Refusing: no PIN, password or passkey is set up, so no other device could get in.\n  Run: seeyourai auth pin\n'
-  if (s.credentials.length > 0 && !s.recoveryHash && !s.passwordHash && !s.pinHash) {
+  if (s.credentials.some(c => !c.localOnly) && !s.recoveryHash && !s.passwordHash && !s.pinHash) {
     return [
       'Refusing: your only way in would be a passkey on a single device, with no',
       'PIN, recovery code or password. Lose or wipe that device and the dashboard is',
@@ -453,7 +478,7 @@ export async function authRemove(label: string, deps: AuthCliDeps = {}): Promise
     if (match.length === 0) { said = `No passkey matching "${label}".\n`; return null }
     if (match.length > 1) { said = `"${label}" matches ${match.length} passkeys: ${match.map(m => m.label).join(', ')}. Be more specific.\n`; return null }
     const remaining = s.credentials.filter(c => c.id !== match[0]!.id)
-    if (remaining.length === 0 && !s.passwordHash && !s.pinHash) {
+    if (!match[0]!.localOnly && !remaining.some(c => !c.localOnly) && !s.passwordHash && !s.pinHash) {
       said = 'Refusing: that is the last passkey and there is no PIN or password — you would lock yourself out.\n  Set one first: seeyourai auth pin\n'
       return null
     }

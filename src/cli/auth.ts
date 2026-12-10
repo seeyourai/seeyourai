@@ -3,7 +3,7 @@
 import { parseArgs } from '../lib/core/args.ts'
 import { publicDashboardUrl } from '../lib/access/tls-cert.ts'
 import { adminEnroll, adminShow } from '../commands/admin.ts'
-import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authOwner, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
+import { authBrowser, authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authOwner, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
 import { daemonTlsServing } from '../lib/access/daemon-proof.ts'
 import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS } from '../lib/access/scope-policy.ts'
 import { authDir } from '../lib/access/auth-store.ts'
@@ -20,6 +20,7 @@ const auth: Command = {
     '  seeyourai auth hosts [add NAME [--chat] | remove NAME]   other hosts that may mail (with --chat: also chat with) the agents here when sign-in is required',
     '  seeyourai auth devices [approve CODE [--scope owner|full|no-terminal|chat] | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
     '  seeyourai auth owner [grant ID | revoke ID | revoke --all]   who is Owner; make a device Owner (30 days, https only); sign Owner devices out at once',
+    "  seeyourai auth browser   a one-time link (2 minutes) to sign in this Mac's own browser and add a Touch ID passkey for localhost",
     '  seeyourai auth short-signin [add IP [LABEL] | remove IP | init]   devices whose sign-ins last 2 hours',
     '  seeyourai auth profile [locked|home]   Locked: every browser signs in, this one too (the default for a new install)',
     '  seeyourai auth terminal [on|off]       the dashboard\'s Terminal tab (a shell as you)',
@@ -39,6 +40,7 @@ const auth: Command = {
  * sets or changes a secret, or loosens who can get in, needs a secret typed.
  */
 export async function touchIdActionFor(sub: string, positionals: string[], scope: string | undefined, deps: { seeyouraiHome: string }): Promise<string | null> {
+  if (sub === 'browser') return "set up sign-in for this Mac's browser"
   if (sub === 'owner') {
     const verb = positionals[1]
     const target = (positionals[2] ?? '').slice(0, 40)
@@ -68,16 +70,17 @@ async function cmdAuth(args: string[]): Promise<void> {
     seeyouraiHome: SEEYOURAI_HOME,
     dashboardUrl: await publicDashboardUrl(DAEMON_PORT, tlsPort).catch(() => null),
     tlsServing: () => daemonTlsServing(DAEMON_PORT, SEEYOURAI_HOME),
+    port: DAEMON_PORT,
   }
   // Anything that changes who gets in: the owner, at a real terminal, with the PIN or password.
-  const changes = ['enroll', 'recovery', 'require', 'pin', 'password', 'hosts', 'devices', 'owner', 'short-signin', 'remove', 'profile', 'terminal', 'remote-signin', 'https-only'].includes(sub) && !(
+  const changes = ['enroll', 'recovery', 'require', 'pin', 'password', 'hosts', 'devices', 'owner', 'browser', 'short-signin', 'remove', 'profile', 'terminal', 'remote-signin', 'https-only'].includes(sub) && !(
     (sub === 'hosts' && positionals.length === 1)
     || (sub === 'devices' && positionals.length === 1)
     || (sub === 'owner' && positionals.length === 1)
     || (sub === 'short-signin' && positionals.length === 1)
     || ((sub === 'profile' || sub === 'terminal' || sub === 'remote-signin' || sub === 'https-only') && positionals.length === 1))
   if (changes) {
-    const why = await ownerAtTerminal(deps, cliOwnerTerminal(), await touchIdActionFor(sub, positionals, values.scope, deps))
+    const why = await ownerAtTerminal(deps, cliOwnerTerminal(), await touchIdActionFor(sub, positionals, values.scope, deps), { sheetAlways: sub === 'browser' })
     if (why) { process.stderr.write(why); process.exit(1) }
   }
   switch (sub) {
@@ -108,6 +111,7 @@ async function cmdAuth(args: string[]): Promise<void> {
       if (!r.ok) process.exitCode = 1
       return
     }
+    case 'browser': process.stdout.write(await authBrowser(deps)); return
     case 'enroll': process.stdout.write(await authEnroll(deps)); return
     case 'recovery': process.stdout.write(await authRecovery(deps)); return
     case 'logout-all': process.stdout.write(await authLogoutAll(deps)); return

@@ -1121,7 +1121,7 @@ export interface DevicesState {
   tls?: TlsInfo
 }
 /** Whether sign-in is required here, and what there is to sign in with. Changed on the machine only. */
-export interface SignInInfo { mode: 'off' | 'watch' | 'on'; pin: boolean; password: boolean; passkeys: number; hosts: { name: string; chat: boolean }[]; damaged?: boolean }
+export interface SignInInfo { mode: 'off' | 'watch' | 'on'; pin: boolean; password: boolean; passkeys: number; /** The passkeys that sign in this computer's own browser at localhost. */ localPasskeys?: { id: string; label: string; createdAt: number; lastUsedAt: number | null }[]; hosts: { name: string; chat: boolean }[]; damaged?: boolean }
 /** Devices whose sign-ins last 2 hours. Not 'ok' = the list is missing or damaged, and EVERY sign-in is short. */
 export interface ShortSignInInfo { state: 'ok' | 'missing' | 'corrupt'; devices?: { ip: string; label: string }[]; error?: string }
 import type { AccessInfo } from './access-banner.ts'
@@ -1416,6 +1416,7 @@ export const api = {
   setRemoteSignIn: (body: { pin?: boolean; password?: boolean }) => postJSON<AccessInfo & { ok: true }>('/api/access/remote-signin', body),
   setHttpsOnly: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/https-only', { on }),
   deviceGrantOwner: (id: string) => postJSON<{ ok: true; id: string; scope: 'owner'; ownerUntil: number }>('/api/devices/grant-owner', { id }),
+  deviceRemoveLocalPasskey: (id: string) => postJSON<{ ok: true }>('/api/devices/remove-local-passkey', { id }),
   deviceRevokeOwners: () => postJSON<{ ok: true; revoked: number }>('/api/devices/revoke-owners', {}),
   deviceApprove: (id: string, scope?: SessionScope) => postJSON<{ ok: true }>('/api/devices/approve', scope ? { id, scope } : { id }),
   deviceScope: (id: string, scope: SessionScope) => postJSON<{ ok: true; id: string; scope: SessionScope }>('/api/devices/scope', { id, scope }),

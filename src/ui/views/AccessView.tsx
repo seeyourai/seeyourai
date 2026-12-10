@@ -184,7 +184,7 @@ function DevicesPanel() {
   const logins = sessions.filter(s => s && s.kind !== 'device')
   return (
     <>
-      {d?.signIn && <SignInPanel info={d.signIn} tls={d.tls} />}
+      {d?.signIn && <SignInPanel info={d.signIn} tls={d.tls} reload={st.reload} />}
       <Section title="Device requests">
         <Card className="gap-2 px-4">
           {!d && (st.error ? <ErrorBox error={st.error} /> : <Loading what="Loading requests" />)}
@@ -415,7 +415,13 @@ function TlsNote({ tls }: { tls: TlsInfo }) {
   )
 }
 
-function SignInPanel({ info, tls }: { info: SignInInfo; tls?: TlsInfo }) {
+function SignInPanel({ info, tls, reload }: { info: SignInInfo; tls?: TlsInfo; reload?: () => void }) {
+  const [removing, setRemoving] = useState<string | null>(null)
+  const removeLocal = async (id: string) => {
+    if (!confirm("Remove this Mac's Touch ID passkey? Its browser will need a new one-time link (seeyourai auth browser) to sign in with Touch ID again.")) return
+    setRemoving(id)
+    try { await api.deviceRemoveLocalPasskey(id); reload?.() } catch (e) { alert(e instanceof Error ? e.message : String(e)) } finally { setRemoving(null) }
+  }
   const hosts = Array.isArray(info.hosts) ? info.hosts.map(h => `${String(h?.name)} (${h?.chat ? 'mail and chat' : 'mail'})`) : []
   return (
     <Section title="Sign-in">
@@ -425,6 +431,14 @@ function SignInPanel({ info, tls }: { info: SignInInfo; tls?: TlsInfo }) {
         <p className="small muted">
           PIN {info.pin ? 'set' : 'not set'} · password {info.password ? 'set' : 'not set'} · {Number(info.passkeys) || 0} passkey(s) · other hosts: {hosts.length ? hosts.join(', ') : 'none listed'}
         </p>
+        {(info.localPasskeys ?? []).map(k => (
+          <div className="access-row" key={k.id} data-testid="local-passkey">
+            <span className="small">{k.label} · works only in this Mac's browser, at localhost · added {ago(k.createdAt)}{k.lastUsedAt ? `, used ${ago(k.lastUsedAt)}` : ', never used'}</span>
+            <span className="spacer flex-1" />
+            <Button size="sm" variant="outline" disabled={removing === k.id} onClick={() => removeLocal(k.id)}>Remove</Button>
+          </div>
+        ))}
+        {(info.localPasskeys ?? []).length === 0 && <p className="tiny faint">This Mac's own browser: at a terminal on this Mac run <code>seeyourai auth browser</code> to sign it in with Touch ID.</p>}
         {tls && <TlsNote tls={tls} />}
         <p className="tiny faint">
           Changed by you on the machine, in a terminal (each asks for the PIN or password): <code>seeyourai auth pin</code>, <code>seeyourai auth require watch</code> / <code>on</code> / <code>off</code>, <code>seeyourai auth hosts</code>, <code>seeyourai auth profile</code>.
