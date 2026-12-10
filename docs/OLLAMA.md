@@ -181,7 +181,7 @@ its usual `<channel source="web" …>` envelope and presses Enter.
 The envelope's attributes are `thread`, `id` and `ts`, plus `surface` when the person's
 page said where they typed it: `android-app`, `phone-browser` or `computer`. It is one
 channel with one set of threads; the label is a hint from the page (nothing checks it,
-so it never decides who may do what) and is left out when unknown.
+so it never decides who may do what) and is left out when unknown. A message relayed by another app can also carry `source_app`, `source_place`, `source_conversation` and `source_label`, claimed by that app (see "Messages from another app" in USING.md).
 
 - It only types into the pane it is itself running in, and only when Claude Code's
   empty input box is on screen: not into a dialog, a menu, someone's half-typed

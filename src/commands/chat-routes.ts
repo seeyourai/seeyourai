@@ -24,6 +24,7 @@ import {
   type StoredAttachment,
 } from './chat.ts'
 import { parseSurface } from '../lib/channels/surface.ts'
+import { parseSource, SourceError, sourceThreadId, type MessageSource } from '../lib/channels/message-source.ts'
 import { senderOf } from '../lib/channels/sender-request.ts'
 import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import type { RemoteServices } from './remote-services.ts'
@@ -43,13 +44,13 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
   //   POST /api/chat/<bot>/threads          create a thread  ({ id? })
   //   GET  /api/chat/<bot>/threads/<tid>    messages in a thread (?before=<id>&limit=<n>: one page, older first)
   //   GET  /api/chat/<bot>/threads/<tid>/search?q=&limit=  messages that contain q, newest first ({ hits, more })
-  //   POST /api/chat/<bot>/threads/<tid>/send   send ({ text })
+  //   POST /api/chat/<bot>/threads/<tid>/send   send ({ text, source? })
   //   POST /api/chat/<bot>/threads/<tid>/attach multipart: file[] + optional text
   //   POST /api/chat/<bot>/threads/<tid>/edit   edit ({ id, text })
   //   POST /api/chat/<bot>/threads/<tid>/delete delete ({ id })
   //   POST /api/chat/<bot>/threads/<tid>/answer a tap on a decision card ({ card, choice })
   //   GET  /api/chat/<bot>/attachments/<id>     serve a stored attachment
-  //   GET  /api/chat/<bot> and POST /api/chat/<bot>/send   aliases for the "main" thread
+  //   GET  /api/chat/<bot> and POST /api/chat/<bot>/send   aliases for the "main" thread (a send that names a `source` goes to that conversation's own thread instead)
   const chatMatch = url.pathname.match(/^\/api\/chat\/([^/]+)(?:\/(.*))?$/)
   if (chatMatch) {
     let botName: string
@@ -75,12 +76,19 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
     try {
       const ref = await resolveBotRef(botName, { ...knownBots(o), seeyouraiHome: home })
       if (!ref) return Response.json({ error: `unknown agent '${botName}' (unknown bot)` }, { status: 404 })
-      const sendInto = async (thread: string): Promise<Response> => {
+      // `perSource`: the "main" alias, where a message that names its source goes to that conversation's own thread.
+      const sendInto = async (thread: string, perSource = false): Promise<Response> => {
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
-        const body = (await req.json().catch(() => ({}))) as { text?: string; surface?: unknown; replyTo?: unknown }
+        const body = (await req.json().catch(() => ({}))) as { text?: string; surface?: unknown; replyTo?: unknown; source?: unknown }
         const text = String(body.text ?? '')
         if (!text) return Response.json({ error: 'text required' }, { status: 400 })
-        const rec = await appendMessage(home, botName, thread, 'in', text, fromHost, parseSurface(body.surface), body.replyTo, await senderFor())
+        let source: MessageSource | undefined
+        try { source = parseSource(body.source) } catch (err) {
+          if (err instanceof SourceError) return Response.json({ error: err.message }, { status: 400 })
+          throw err
+        }
+        if (source && perSource) thread = sourceThreadId(source)
+        const rec = await appendMessage(home, botName, thread, 'in', text, fromHost, parseSurface(body.surface), body.replyTo, await senderFor(), source)
         return Response.json({ ok: true, id: rec.id, thread }, nostore)
       }
 
@@ -237,7 +245,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
           : await readThread(home, botName, tid)
         return Response.json({ bot: botName, thread: tid, messages }, nostore)
       }
-      if (rest === 'send') return sendInto('main')
+      if (rest === 'send') return sendInto('main', true)
       if (rest === '') {
         return Response.json({ bot: botName, thread: 'main', messages: await readThread(home, botName, 'main') }, nostore)
       }

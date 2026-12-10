@@ -785,6 +785,33 @@ thread; anything else is ignored), and so does `…/attach` as a form field. A r
 ![A chat with a reply from each side](media/chat-reply-quoted-phone.webp)
 ![Reply chosen: the strip above the box](media/chat-replying-phone.webp)
 
+### Messages from another app
+
+An app that relays messages to an agent (a chat app, for example) can say where each one was written. Add a `source`
+to the send call:
+
+```json
+POST /api/chat/<bot>/send
+{ "text": "Can you check the build?",
+  "source": { "app": "buzz", "place": "channel", "conversation": "C0123:general", "label": "general" } }
+```
+
+- `app`: a short lowercase name, up to 24 characters (letters, digits, hyphen).
+- `place`: `dm`, `channel`, `thread` (a reply inside a channel thread) or `call` (spoken on a voice call).
+- `conversation`: the app's own id for the conversation, 1 to 128 characters (letters, digits and `. _ : @ / = + ! ~ -`).
+  It is only compared, never read.
+- `label`: an optional name for the conversation, shortened to 80 characters.
+
+Each conversation gets its own thread. Send to `/send` (the shortcut for the "main" thread) and the same `app` and
+`conversation` always land in the same thread, with an id made from them. If you send to `/threads/<thread>/send`
+instead, the thread you named is used and the `source` is just stored with the message. A bad `source` is refused with a
+400 and nothing is stored.
+
+The agent sees `source_app`, `source_place`, `source_conversation` and `source_label` on the message. These are
+**claimed by the app that posted it**: nothing checks them, so they tell the agent where its reply will land and how to
+pitch it, and never decide who may do what. They are separate from `device`, `via` and `auth`, which the server works
+out from the request and a message body cannot set. For an agent on another computer, both that computer and the one relaying the message must be up to date: an older one drops the `source`.
+
 ## When you send a message, and while the agent works
 
 - **Your message shows at once**, a little dimmed with "Sending...", and turns plain when the dashboard has it. It is never shown twice.

@@ -9,6 +9,7 @@
 
 import { MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
 import { parseSurface, type Surface } from './surface.ts'
+import { parseSource, SourceError, sourceThreadId, type MessageSource } from './message-source.ts'
 import { senderHeader, type Sender } from './sender.ts'
 import { isReplyTo } from './chat-reply.ts'
 import { foldMessages, isReactionEmoji } from './chat-reactions.ts'
@@ -305,7 +306,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
         if (m !== 'GET') throw new ProxyError(405, 'GET only')
         return Response.json({ bot: addr.address, host: peer.name, thread: 'main', messages: await readThread(peer, addr.bot, 'main') }, { headers: nostore })
       }
-      if (segs.length === 1 && segs[0] === 'send') return await send(peer, addr, 'main', req, sender)
+      if (segs.length === 1 && segs[0] === 'send') return await send(peer, addr, 'main', req, sender, true)
       throw new ProxyError(404, `unknown chat path '${rest}'`)
     } catch (err) {
       if (err instanceof ProxyError) return jsonError(err.status, err.message, { remote: addr.address, ...err.extra })
@@ -313,23 +314,32 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     }
   }
 
-  async function send(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request, sender?: Sender): Promise<Response> {
+  async function send(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request, sender?: Sender, perSource = false): Promise<Response> {
     if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
     const raw = await readCapped(req, PROXY_LIMITS.jsonBytes)
+    let source: MessageSource | undefined
     let text = ''
     let surface: Surface | undefined
     let replyTo: string | undefined
+    let rawSource: unknown
     try {
-      const b = JSON.parse(new TextDecoder().decode(raw)) as { text?: unknown; surface?: unknown; replyTo?: unknown }
+      const b = JSON.parse(new TextDecoder().decode(raw)) as { text?: unknown; surface?: unknown; replyTo?: unknown; source?: unknown }
       text = String(b.text ?? '')
+      rawSource = b.source
       surface = parseSurface(b.surface)
       // A malformed id is dropped, as the host would; a well-formed one the host checks against its thread.
       replyTo = isReplyTo(b.replyTo) ? b.replyTo : undefined
     } catch { throw new ProxyError(400, 'expected JSON { text }') }
+    // Outside the try above, so the real reason comes back, not "expected JSON".
+    try { source = parseSource(rawSource) } catch (err) {
+      if (err instanceof SourceError) throw new ProxyError(400, err.message)
+      throw err
+    }
     if (!text) throw new ProxyError(400, 'text required')
-    // Re-serialised so only `text` (and a known surface, and a well-formed replyTo) crosses.
+    if (source && perSource) tid = sourceThreadId(source)
+    // Re-serialised so only `text` (and a known surface, a well-formed replyTo, a clean source) crosses.
     const res = await call(peer, addr.bot, ['threads', tid, 'send'], {
-      method: 'POST', headers: { 'content-type': 'application/json', ...senderHeader(sender) }, body: JSON.stringify({ text, ...(surface ? { surface } : {}), ...(replyTo ? { replyTo } : {}) }), timeout: writeTimeoutMs,
+      method: 'POST', headers: { 'content-type': 'application/json', ...senderHeader(sender) }, body: JSON.stringify({ text, ...(surface ? { surface } : {}), ...(replyTo ? { replyTo } : {}), ...(source ? { source } : {}) }), timeout: writeTimeoutMs,
     })
     const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })

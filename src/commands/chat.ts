@@ -21,6 +21,7 @@ import { readTail } from '../lib/claude/transcript.ts'
 import { spokenText } from '../lib/talk/talk-journal.ts'
 import { parseSurface, type Surface } from '../lib/channels/surface.ts'
 import { parseSender, type Sender } from '../lib/channels/sender.ts'
+import { readSource, type MessageSource } from '../lib/channels/message-source.ts'
 import { PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
 import { validReplyTo } from '../lib/channels/chat-reply.ts'
 import { answerText, cardState, parseDecision } from '../lib/channels/chat-decision.ts'
@@ -44,6 +45,8 @@ export interface ChatMessage {
   auth?: Sender['auth']
   /** The approved device's id (lib/access/devices.ts), "dev_…" or "dev_…@<computer>" when relayed. Absent = not an approved device. */
   device_id?: string
+  /** Where an outside app SAYS it was written (lib/channels/message-source.ts): claimed by the poster, never checked, never an access fact. */
+  source?: MessageSource
   /** Ids of the messages this "out" line answers because the bot never called `reply` (reply-fallback.ts). */
   fallback_for?: string[]
   /** Folded from the thread's reaction lines; absent when there are none. */
@@ -425,10 +428,11 @@ export async function appendMessage(
   surface?: Surface,
   replyTo?: unknown,
   sender?: Sender,
+  source?: MessageSource,
 ): Promise<ChatMessage> {
   // Only a message that is in this thread; anything else is dropped without a word.
   const reply = replyTo === undefined || replyTo === null || replyTo === '' ? undefined : validReplyTo(replyTo, await readThread(home, bot, threadId, 0))
-  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}), ...parseSender(sender), ...(reply ? { replyTo: reply } : {}) }
+  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}), ...parseSender(sender), ...(readSource(source) ? { source: readSource(source) } : {}), ...(reply ? { replyTo: reply } : {}) }
   return appendThreadLine(home, bot, threadId, rec)
 }
 
