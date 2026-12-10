@@ -1,9 +1,14 @@
 import { join } from 'node:path'
+import { mkdtempSync } from '../tmp.ts'
 import type { BotContext } from '../../src/lib/bot/config.ts'
 
-const scratch = '/tmp/syai-tests'
-
+/**
+ * Every call gets its OWN empty scratch folder (removed after the test file by the preload),
+ * so a log, state file or mailbox left by an earlier test or an earlier run can never satisfy
+ * an assertion in this one.
+ */
 export function makeTestCtx(session: string, overrides: Partial<BotContext> = {}): BotContext {
+  const scratch = mkdtempSync('/tmp/syai-tests-')
   const botDir = join(scratch, session)
   return {
     seeyouraiHome: scratch,
