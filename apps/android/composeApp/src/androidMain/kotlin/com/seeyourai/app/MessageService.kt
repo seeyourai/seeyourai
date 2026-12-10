@@ -81,7 +81,7 @@ class MessageService : Service() {
         running = true
         NotifyHub.setState(this, FeedState.Connecting)
         val cm = getSystemService(ConnectivityManager::class.java)
-        usable = cm.activeNetwork != null
+        usable = runCatching { cm.activeNetwork != null }.getOrDefault(true)
         network = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network) {
                 // A network (back, or a new one): the read in progress may be on the old one.
