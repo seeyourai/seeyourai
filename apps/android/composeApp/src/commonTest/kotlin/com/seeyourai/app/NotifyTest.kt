@@ -3,6 +3,7 @@ package com.seeyourai.app
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -42,6 +43,21 @@ class NotifyTest {
         assertEquals("https://demo-host:4301/api/notify/feed?cursor=e1.4&waitMs=210000", feedUrl("https://demo-host:4301", "e1.4", null))
         assertTrue(FEED_READ_TIMEOUT_MS > FEED_WAIT_MS)
         assertTrue(FEED_WAIT_MS < 240_000) // the dashboard holds at most 240 s
+    }
+
+    @Test fun noticesOfAnAgentAsking() {
+        val page = parseFeedPage("""{"cursor":"e.2","items":[
+            {"seq":1,"bot":"helperbot","botLabel":"Helper","thread":"voice","id":"permission:p1","ts":"","text":"ls -la","priority":"urgent","kind":"permission","pid":"p1","tool":"Bash","href":"/talk?bot=helperbot"},
+            {"seq":2,"bot":"helperbot","botLabel":"Helper","thread":"voice","id":"permission-closed:p1","ts":"","text":"","kind":"permission-closed","pid":"p1"},
+            {"seq":3,"bot":"helperbot","botLabel":"Helper","thread":"voice","id":"m1","ts":"","text":"hi"}]}""")!!
+        val (open, closed, message) = page.items
+        assertTrue(open.isNotice() && !open.isNoticeClosed())
+        assertTrue(closed.isNotice() && closed.isNoticeClosed())
+        assertFalse(message.isNotice())
+        assertEquals("Helper wants to use Bash", noticeTitle(open))
+        assertEquals("ls -la", noticeText(open))
+        assertEquals("perm-p1", noticeTag(open.pid!!))
+        assertEquals("https://demo-host:4301/api/notify/feed?kinds=permission&cursor=e1.4&waitMs=210000", feedUrl("https://demo-host:4301", "e1.4", null, notices = true))
     }
 
     // --- what a notification says

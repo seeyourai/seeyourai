@@ -28,6 +28,7 @@ import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { talkHref } from '../ui/links.ts'
 import type { ChatFeed, FeedItem } from './chat-feed.ts'
 import type { MessagePriority } from './notify-settings.ts'
+import { noticeTag, openedText, terminalText, type PermissionEventKind } from '../lib/channels/permission-notice.ts'
 
 export interface PushSubscription {
   endpoint: string
@@ -46,6 +47,10 @@ export interface PushMessage {
   url: string
   /** What the bot marked it (absent = normal): `low` shows without a sound, `urgent` is sent ahead. */
   priority?: MessagePriority
+  /** An agent asks for something (`permission`, `terminal`), or no longer does (the `-closed` ones: the worker takes the notification of the same `tag` away). Absent: a reply. */
+  kind?: PermissionEventKind
+  /** What a later push replaces or removes this one by (one prompt = one tag). */
+  tag?: string
 }
 
 /** The result of one send: the push service's HTTP status (0: could not be reached at all). */
@@ -122,21 +127,28 @@ export function parseSubscription(v: unknown, keepHandle = false): PushSubscript
   return { endpoint: s.endpoint, keys: { p256dh, auth }, ...(keepHandle && typeof s.handle === 'string' && /^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(s.handle) ? { handle: s.handle } : {}) }
 }
 
+/** A subscription and the session that made it (a digest; absent on one made before sessions were kept: it gets replies, never a prompt). */
+export interface StoredSubscription extends PushSubscription { session?: string }
+
 export interface PushStore {
-  list(): PushSubscription[]
+  list(): StoredSubscription[]
   /** Adds, or replaces the keys of the same endpoint. False when the store is full. */
-  add(sub: PushSubscription): boolean
+  add(sub: PushSubscription, session?: string): boolean
   remove(endpoint: string): boolean
 }
 
 export function createPushStore(dir: string): PushStore {
   const file = join(dir, 'subscriptions.json')
-  let subs: PushSubscription[] | null = null
-  const load = (): PushSubscription[] => {
+  let subs: StoredSubscription[] | null = null
+  const load = (): StoredSubscription[] => {
     if (subs) return subs
     try {
       const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown
-      subs = (Array.isArray(raw) ? raw : []).map(x => parseSubscription(x, true)).filter((s): s is PushSubscription => !!s)
+      subs = (Array.isArray(raw) ? raw : []).flatMap((r): StoredSubscription[] => {
+        const sub = parseSubscription(r, true)
+        const session = (r as { session?: unknown } | null)?.session
+        return sub ? [{ ...sub, ...(typeof session === 'string' && session.length > 0 && session.length <= KEY_MAX ? { session } : {}) }] : []
+      })
     } catch { subs = [] }
     return subs
   }
@@ -146,11 +158,12 @@ export function createPushStore(dir: string): PushStore {
   }
   return {
     list: () => [...load()],
-    add(sub) {
+    add(sub, session) {
       const all = load()
       const i = all.findIndex(s => s.endpoint === sub.endpoint)
       if (i < 0 && all.length >= MAX_SUBSCRIPTIONS) return false
-      if (i >= 0) all[i] = sub; else all.push(sub)
+      const rec: StoredSubscription = session ? { ...sub, session } : sub
+      if (i >= 0) all[i] = rec; else all.push(rec)
       save()
       return true
     },
@@ -170,6 +183,7 @@ export function createPushStore(dir: string): PushStore {
 /** What the notification shows for one reply, or null for nothing to push. */
 export function pushFor(item: FeedItem): PushMessage | null {
   if (!item.bot || !item.id) return null
+  if (item.kind) return noticeFor(item)
   let body = item.text.replace(/\s+/g, ' ').trim()
   if (body.length > BODY_CHARS) body = `${body.slice(0, BODY_CHARS - 1)}…`
   if (!body) body = item.attachment === 'image' ? 'Sent a picture' : item.attachment ? 'Sent a file' : ''
@@ -177,12 +191,26 @@ export function pushFor(item: FeedItem): PushMessage | null {
   return { title: item.botLabel || item.bot, body, bot: item.bot, thread: item.thread, id: item.id, url: talkHref(item.bot), ...(item.priority ? { priority: item.priority } : {}) }
 }
 
+/** The push for an agent asking for something: no action buttons, the tap opens its chat (or terminal); the same tag replaces or removes it. */
+function noticeFor(item: FeedItem): PushMessage | null {
+  if (!item.pid || !item.href || !item.href.startsWith('/') || item.href.startsWith('//')) return null
+  const agent = item.botLabel || item.bot
+  const base = { bot: item.bot, thread: item.thread, id: item.id, url: item.href, kind: item.kind, tag: noticeTag(item.pid) }
+  if (item.kind === 'permission') {
+    const t = openedText(agent, item.tool ?? '', item.text)
+    return { ...base, ...t, priority: 'urgent' }
+  }
+  if (item.kind === 'terminal') return { ...base, title: terminalText(agent, '').title, body: item.text || terminalText(agent, '').body, priority: 'urgent' }
+  return { ...base, title: agent, body: '' }
+}
+
 // ---- the pump
 
 export interface PushService {
   /** The public key a browser subscribes with. */
   publicKey(): string
-  subscribe(sub: PushSubscription, handle?: string | null): boolean
+  /** `handle`: the caller's session handle (for notices to some devices). `session`: its key (the route's `sessionKey`); without it the device gets replies but never an agent's prompt. */
+  subscribe(sub: PushSubscription, handle?: string | null, session?: string): boolean
   unsubscribe(endpoint: string): boolean
   count(): number
   /** Send a notice to the subscriptions made by these sessions (and no one else's). Returns how many were sent to. */
@@ -201,6 +229,13 @@ export interface PushDeps {
   send?: PushSender
   makeKeys?: () => VapidKeys
   log?: (line: string) => void
+  /**
+   * What a subscription's session is NOW: still signed in (`live`), and allowed to answer an agent's
+   * prompt (`answers`: the same rule as the answer route and the feed's notices). Asked at every send,
+   * so a revoked, signed-out, expired or lowered session stops receiving at once, and a subscription of
+   * a session that is gone is dropped. Absent: no prompt notices go anywhere (fail closed), nothing is dropped.
+   */
+  sessions?: (key: string) => Promise<{ live: boolean; answers: boolean }>
   /** Run `fn` after `ms` (the pump's retry after a failed feed read); injectable for tests. */
   later?: (fn: () => void, ms: number) => void
 }
@@ -210,6 +245,7 @@ export const VAPID_SUBJECT = 'https://seeyour.ai'
 /** How long one feed read is held (a little under the feed's own longest). */
 const PUMP_WAIT_MS = 200_000
 const RETRY_MS = 10_000
+const MAX_TOLD = 200
 
 export function createPush(d: PushDeps): PushService {
   const log = d.log ?? (() => {})
@@ -231,19 +267,38 @@ export function createPush(d: PushDeps): PushService {
   })
 
   let abort: AbortController | null = null
+  /** tag -> the devices a prompt's notification was sent to, until its closing goes to them. */
+  const told = new Map<string, Set<string>>()
 
   async function deliver(item: FeedItem): Promise<void> {
     const msg = pushFor(item)
     if (!msg) return
     const payload = JSON.stringify(msg)
     const urgency = msg.priority === 'urgent' ? 'high' : 'normal'
+    const notice = msg.kind !== undefined
+    // A closing goes only to the devices that were sent its prompt's notification: nothing to take away elsewhere.
+    const closing = notice && msg.kind!.endsWith('-closed') && msg.tag ? told.get(msg.tag) : undefined
+    if (notice && msg.kind!.endsWith('-closed')) { if (msg.tag) told.delete(msg.tag); if (!closing) return }
+    const reached = new Set<string>()
     await Promise.all(store.list().map(async sub => {
+      if (closing && !closing.has(sub.endpoint)) return
+      if (sub.session && d.sessions) {
+        const now = await d.sessions(sub.session).catch(() => null)
+        if (now && !now.live) { store.remove(sub.endpoint); log('push: dropped a subscription whose session ended'); return }
+        // A closing carries no content, so a still-live session is enough: a lowered device's stale notice still clears.
+        if (notice && !closing && !now?.answers) return
+      } else if (notice) return // no session known for it (older, or no way to check): replies only, never a prompt
       let status = 0
       try { status = (await send(sub, payload, { urgency })).status } catch { status = 0 }
       // The push service says this device is gone for good: forget it.
       if (status === 404 || status === 410) { store.remove(sub.endpoint); log('push: dropped a subscription the push service no longer knows') }
       else if (status < 200 || status >= 300) log(`push: a send answered ${status || 'no reply'}`)
+      else reached.add(sub.endpoint)
     }))
+    if (notice && !msg.kind!.endsWith('-closed') && msg.tag && reached.size) {
+      told.set(msg.tag, reached)
+      if (told.size > MAX_TOLD) told.delete(told.keys().next().value!)
+    }
     if (store.list().length === 0) stopPump()
   }
 
@@ -252,7 +307,7 @@ export function createPush(d: PushDeps): PushService {
     let cursor: string | null = null
     while (!signal.aborted) {
       try {
-        const page = await d.feed.read({ cursor, waitMs: PUMP_WAIT_MS, signal })
+        const page = await d.feed.read({ cursor, waitMs: PUMP_WAIT_MS, signal, kinds: true })
         cursor = page.cursor
         if (signal.aborted) return true
         // A reset page is a backfill (none was asked for): nothing to push for it.
@@ -289,10 +344,10 @@ export function createPush(d: PushDeps): PushService {
       }))
       return subs.length
     },
-    subscribe(sub, handle) {
+    subscribe(sub, handle, session) {
       if (handle) sub = { ...sub, handle }
       else { const had = store.list().find(x => x.endpoint === sub.endpoint)?.handle; if (had) sub = { ...sub, handle: had } }
-      if (!store.add(sub)) return false
+      if (!store.add(sub, session)) return false
       startPump()
       return true
     },

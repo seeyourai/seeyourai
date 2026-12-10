@@ -31,6 +31,15 @@ const answeredElsewhere = {
   recent: [{ ...prompts.pending[0]!, state: 'closed', closed: { reason: 'elsewhere', behavior: 'allow', at: '2026-12-02T14:52:40.000Z' } }],
 }
 
+/** An agent whose harness cannot relay prompts, sitting on a question in its terminal: no card to answer, a read-only one with a link. */
+const inTerminal = {
+  available: true,
+  bot: 'helperbot',
+  pending: [],
+  recent: [],
+  terminal: { summary: 'It is waiting for your Allow or Deny on its screen.', href: '/terminal?bot=helperbot' },
+}
+
 /** Home's list read with helperbot asking: the real fleet answer, plus the count it sends when a prompt waits. */
 const ASKING = `(() => { const f = window.fetch; window.fetch = async (u, o) => { const r = await f(u, o); if (String(u).split('?')[0] !== '/api/bots') return r; const j = await r.json(); for (const b of j.bots || []) if (b.bot === 'helperbot') b.permissionsWaiting = 1; return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } }) } })()`
 
@@ -52,6 +61,14 @@ export const scenes: Scene[] = [
     answer: { '**/api/bot/helperbot/permissions': answeredElsewhere },
     ready: `!!document.querySelector('[data-testid="permission-outcome"]') && !!document.querySelector('.chat-composer')`,
     final: `!document.querySelector('[data-testid="permission-card"]') && document.querySelector('[data-testid="permission-outcome"]').textContent.includes('Allowed in the terminal or another app')`,
+  }),
+  // Its harness does not relay prompts: the chat says it needs input in the terminal and links there; nothing to answer here.
+  ...pair('chat-permission-terminal', 'An agent that waits on a question in its terminal: a read-only card with a link to its terminal and no Allow or Deny', 'talk-open', {
+    path: '/bot/helperbot', motion: 'reduce', maxChanged: COMPOSER_NOISE,
+    answer: { '**/api/bot/helperbot/permissions': inTerminal },
+    ready: `!!document.querySelector('[data-testid="terminal-needs"]') && !!document.querySelector('.chat-composer')`,
+    final: `!document.querySelector('[data-testid="permission-card"]') && [...document.querySelectorAll('[data-testid="terminal-needs"] a')].map(a => a.textContent).join() === 'Open its terminal'
+      && !document.querySelector('[data-testid="terminal-needs"] button')`,
   }),
   // Home: the agent that waits on an Allow or Deny is marked "needs you" in the strip and in the list.
   ...pair('home-permission-asking', 'Home with an agent asking to use a tool: a needs-you line that opens its chat, and the same mark on its row', 'bots', {

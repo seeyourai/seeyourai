@@ -379,3 +379,102 @@ describe('on by default, offered only in the installed app', () => {
     expect(due({ inApp: true })).toBe(false)
   })
 })
+
+describe('prompt notices go only to a session that may answer, checked when they are sent', () => {
+  const base = { seq: 1, bot: 'helperbot', botLabel: 'Helper', thread: 'voice', ts: '2026-12-02T10:00:00Z', pid: '0123456789abcdef0123456789abcdef', href: '/talk?bot=helperbot' }
+  const open = { ...base, id: 'permission:p', kind: 'permission' as const, tool: 'Bash', text: 'ls -la', priority: 'urgent' as const }
+  const closed = { ...base, id: 'permission-closed:p', kind: 'permission-closed' as const, text: '', priority: 'urgent' as const }
+  type Now = { live: boolean; answers: boolean }
+  function rig(table: Record<string, Now>) {
+    const calls: { endpoint: string; urgency?: string; payload: string }[] = []
+    const { feed } = fakeFeed()
+    const dir = fresh()
+    const push = createPush({ dir, feed, send: async (s, payload, o) => { calls.push({ endpoint: s.endpoint, urgency: o?.urgency, payload }); return { status: 201 } }, makeKeys: () => webpush.generateVAPIDKeys(), sessions: async k => table[k] ?? { live: false, answers: false } })
+    return { push, calls, dir, table }
+  }
+  const to = (calls: { endpoint: string }[]) => calls.map(c => c.endpoint.split('/').pop()).sort()
+
+  test('Full and Owner sessions get it; Chat, No Terminal, a revoked session and an old subscription with no session do not', async () => {
+    const t = rig({ full: { live: true, answers: true }, chat: { live: true, answers: false }, noterm: { live: true, answers: false } })
+    t.push.subscribe(sub('full'), null, 'full'); t.push.subscribe(sub('chat'), null, 'chat'); t.push.subscribe(sub('noterm'), null, 'noterm')
+    t.push.subscribe(sub('revoked'), null, 'gone'); t.push.subscribe(sub('old'))
+    await t.push.deliver(open)
+    expect(to(t.calls)).toEqual(['full'])
+    expect(JSON.parse(t.calls[0]!.payload)).toMatchObject({ title: 'Helper wants to use Bash', body: 'ls -la', tag: `perm-${base.pid}`, kind: 'permission' })
+    expect(t.calls[0]!.urgency).toBe('high')
+    t.push.stop()
+  })
+
+  test('a reply still reaches Chat and old subscriptions; a subscription of a session that ended is dropped', async () => {
+    const t = rig({ chat: { live: true, answers: false } })
+    t.push.subscribe(sub('chat'), null, 'chat'); t.push.subscribe(sub('revoked'), null, 'gone'); t.push.subscribe(sub('old'))
+    await t.push.deliver(item())
+    expect(to(t.calls)).toEqual(['chat', 'old'])
+    expect(createPushStore(t.dir).list().map(s => s.endpoint.split('/').pop()).sort()).toEqual(['chat', 'old'])
+    t.push.stop()
+  })
+
+  test('a session lowered after it subscribed stops getting prompts at the next one (nothing was stored about its level)', async () => {
+    const t = rig({ s1: { live: true, answers: true } })
+    t.push.subscribe(sub('a'), null, 's1')
+    await t.push.deliver(open)
+    t.table.s1 = { live: true, answers: false }
+    await t.push.deliver({ ...open, id: 'permission:q', pid: 'fedcba9876543210fedcba9876543210' })
+    expect(t.calls).toHaveLength(1)
+    t.push.stop()
+  })
+
+  test('a device lowered after it was told still gets the closing; an ended session does not', async () => {
+    const t = rig({ s1: { live: true, answers: true }, s2: { live: true, answers: true } })
+    t.push.subscribe(sub('a'), null, 's1'); t.push.subscribe(sub('b'), null, 's2')
+    await t.push.deliver(open)
+    t.table.s1 = { live: true, answers: false }
+    t.table.s2 = { live: false, answers: false }
+    t.calls.length = 0
+    await t.push.deliver(closed)
+    expect(to(t.calls)).toEqual(['a'])
+    expect(JSON.parse(t.calls[0]!.payload)).toMatchObject({ kind: 'permission-closed', tag: `perm-${base.pid}` })
+    t.push.stop()
+  })
+
+  test('without a way to check sessions no prompt is sent anywhere', async () => {
+    const { feed } = fakeFeed()
+    const calls: string[] = []
+    const push = createPush({ dir: fresh(), feed, send: async s => { calls.push(s.endpoint); return { status: 201 } }, makeKeys: () => webpush.generateVAPIDKeys() })
+    push.subscribe(sub('a'), null, 'whoever')
+    await push.deliver(open)
+    expect(calls).toEqual([])
+    push.stop()
+  })
+
+  test('the closing goes only to the devices that were sent the prompt, once; none if it was sent to nobody', async () => {
+    const t = rig({ a: { live: true, answers: true }, b: { live: true, answers: false } })
+    t.push.subscribe(sub('a'), null, 'a'); t.push.subscribe(sub('b'), null, 'b')
+    await t.push.deliver(closed) // never sent: nothing to take away
+    expect(t.calls).toHaveLength(0)
+    await t.push.deliver(open)
+    await t.push.deliver(closed)
+    expect(t.calls.map(c => [c.endpoint.split('/').pop(), JSON.parse(c.payload).kind, c.urgency])).toEqual([['a', 'permission', 'high'], ['a', 'permission-closed', 'normal']])
+    expect(JSON.parse(t.calls[1]!.payload)).toMatchObject({ tag: `perm-${base.pid}`, body: '' })
+    await t.push.deliver(closed)
+    expect(t.calls).toHaveLength(2)
+    t.push.stop()
+  })
+
+  test('the pump reads the feed with prompt notices asked for', async () => {
+    const asked: (boolean | undefined)[] = []
+    const feed = { read: async (q: { kinds?: boolean }) => { asked.push(q.kinds); return new Promise<never>(() => {}) }, scan: async () => {}, stats: () => ({}) as never, stop() {} } as never
+    const push = createPush({ dir: fresh(), feed, send: async () => ({ status: 201 }), makeKeys: () => webpush.generateVAPIDKeys() })
+    push.subscribe(sub('a'), null, 's')
+    await settle()
+    expect(asked).toEqual([true])
+    push.stop()
+  })
+
+  test('the session is stored with the subscription and read back, never taken from the browser', () => {
+    const t = rig({})
+    t.push.subscribe({ ...sub('a'), session: 'forged' } as never, null, 'real')
+    expect(createPushStore(t.dir).list()[0]!.session).toBe('real')
+    t.push.stop()
+  })
+})

@@ -1,7 +1,8 @@
 // A bot's tool permission prompts, answered from the dashboard's chat (channels/web/permissions.ts
 // asks, src/lib/channels/permission-log.ts is the file both sides share).
 //
-//   GET  /api/bot/<bot>/permissions                 the prompts waiting, and the newest 20 of all
+//   GET  /api/bot/<bot>/permissions                 the prompts waiting, and the newest 20 of all; `terminal` when its
+//                                                   screen shows a question the channel does not carry (read only: a link)
 //   POST /api/bot/<bot>/permissions/<pid>/answer    { behavior: 'allow' | 'deny' }
 //
 // An answer runs a command on this computer, so both need the owner's own hand: a real signed-in
@@ -21,6 +22,11 @@ import {
   appendPermissionLine, foldedFile, MAX_LABEL, pendingAndRecent, PERMISSIONS_FILE, PID_RE,
   type Behavior, type PermissionRecord,
 } from '../lib/channels/permission-log.ts'
+import { agentRelays } from './permission-watch.ts'
+import { terminalPrompt, type TerminalPrompt } from '../lib/bot/pane-prompt.ts'
+import { terminalHref } from '../lib/channels/permission-notice.ts'
+import { capturePane } from '../lib/system/tmux.ts'
+import { declaredBot } from './bot-lifecycle.ts'
 import { reconcilePermissions } from '../lib/channels/permission-reconcile.ts'
 import { authDir, digest, loadAuth } from '../lib/access/auth-store.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
@@ -34,6 +40,10 @@ export interface PermissionRouteOpts {
   now?: () => Date
   /** Where Claude Code keeps transcripts: for telling a prompt was answered elsewhere. Default: the real one. */
   projects?: string
+  /** An agent's screen (null: none). Default: its tmux pane. Only read, never typed into. */
+  pane?: (bot: string) => Promise<string | null>
+  /** Whether the agent's harness relays prompts to a card (default: agentRelays). A terminal-only note is for one that does not. */
+  relays?: (bot: string) => Promise<boolean>
 }
 
 const LIST_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/permissions$/
@@ -42,6 +52,8 @@ const ANSWER_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/permissions\/([^/]+)\/answer$
 const ANSWERS_PER_MINUTE = 30
 
 const recordsOf = foldedFile
+/** A screen is looked at for one agent at most this often (the chat asks every few seconds). */
+const PANE_TTL_MS = 5_000
 
 /** The label of the session this request carries (its device), for "answered by". */
 async function sessionLabel(req: Request, home: string): Promise<string | undefined> {
@@ -61,6 +73,21 @@ async function sessionLabel(req: Request, home: string): Promise<string | undefi
 export function createPermissionRoutes(o: PermissionRouteOpts = {}) {
   const now = o.now ?? (() => new Date())
   const recentAnswers: number[] = []
+  const panes = new Map<string, { at: number; found: TerminalPrompt | null }>()
+  const relays = o.relays ?? ((bot: string) => agentRelays(homeOf(o), bot, o.botsDir))
+  const look = o.pane ?? (async (bot: string) => { const b = await declaredBot(homeOf(o), bot, o.botsDir); return b ? capturePane(b.session, { escapes: true }) : null })
+
+  /** The question an agent's terminal shows that this page cannot relay, or null. Read only. */
+  const terminalOf = async (bot: string): Promise<{ summary: string; href: string } | null> => {
+    if (await relays(bot).catch(() => true)) return null // it carries its own prompts to a card
+    const t = now().getTime()
+    let hit = panes.get(bot)
+    if (!hit || t - hit.at >= PANE_TTL_MS) {
+      hit = { at: t, found: terminalPrompt(await look(bot).catch(() => null)) }
+      panes.set(bot, hit)
+    }
+    return hit.found ? { summary: hit.found.summary, href: terminalHref(bot) } : null
+  }
 
   /** The records after closing what the transcript shows answered elsewhere. */
   const settle = (dir: string, botDir: string): PermissionRecord[] => {
@@ -91,7 +118,9 @@ export function createPermissionRoutes(o: PermissionRouteOpts = {}) {
         // A prompt answered in the terminal (or another channel) is closed here before it is shown as waiting.
         const waiting = recordsOf(file).some(r => r.state === 'pending' || r.state === 'answered')
         const records = waiting ? settle(chatDir(home, ref.name), ref.dir) : recordsOf(file)
-        return Response.json({ available: true, bot: ref.name, ...pendingAndRecent(records) }, nostore)
+        // A question in its terminal that no card here can carry (its harness does not relay prompts): said, with a link, never answerable here.
+        const terminal = records.some(r => r.state === 'pending' || r.state === 'answered') ? null : await terminalOf(ref.name)
+        return Response.json({ available: true, bot: ref.name, ...pendingAndRecent(records), ...(terminal ? { terminal } : {}) }, nostore)
       }
 
       if (req.method !== 'POST') return no('POST only', 405)

@@ -89,7 +89,10 @@ object NotifyHub {
     /** New messages from the feed: their notifications. */
     internal fun deliver(context: Context, items: List<FeedItem>) = post {
         if (!NotifyPrefs(context).enabled) return@post
-        for (c in inbox.add(items)) MessageNotifier.show(context, c, newMessage = true)
+        // An agent asking for something is not a message: its own notification, per prompt, replaced or removed with it.
+        val (notices, messages) = items.partition { it.kind != null }
+        for (n in notices) if (n.isNotice()) { if (n.isNoticeClosed()) PermissionNotifier.cancel(context, n) else PermissionNotifier.show(context, n) }
+        for (c in inbox.add(messages)) MessageNotifier.show(context, c, newMessage = true)
     }
 
     /** The page's notify.viewing, and the activity's resume/pause. */

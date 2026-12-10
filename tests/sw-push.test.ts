@@ -35,13 +35,18 @@ async function worker(clients: FakeClient[]) {
   const shown: { title: string; opts: Record<string, unknown> }[] = []
   const opened: string[] = []
   const timers: (() => void)[] = []
+  const active = new Map<string, { title: string; opts: Record<string, unknown> }>()
+  const closedByWorker: string[] = []
   const self = {
     addEventListener: (t: string, f: Handler) => { on[t] = f },
     skipWaiting() {}, location: { origin: ORIGIN },
     clients: {
       claim() {}, matchAll: async () => clients, openWindow: async (u: string) => { opened.push(u) },
     },
-    registration: { showNotification: async (title: string, opts: Record<string, unknown>) => { shown.push({ title, opts }) } },
+    registration: {
+      showNotification: async (title: string, opts: Record<string, unknown>) => { shown.push({ title, opts }); active.set(String(opts.tag), { title, opts }) },
+      getNotifications: async (q: { tag: string }) => (active.has(q.tag) ? [{ close: () => { active.delete(q.tag); closedByWorker.push(q.tag) } }] : []),
+    },
   }
   const src = await readFile(join(import.meta.dir, '..', 'src', 'ui', 'sw.js'), 'utf8')
   const fakeTimeout = (fn: () => void) => { timers.push(fn); return timers.length }
@@ -60,7 +65,7 @@ async function worker(clients: FakeClient[]) {
     await done
     return closed
   }
-  return { push, click, shown, opened }
+  return { push, click, shown, opened, active, closedByWorker }
 }
 
 const reply = { title: 'helperbot', body: 'The report is ready.', bot: 'helperbot', url: '/talk?bot=helperbot' }
@@ -142,5 +147,49 @@ describe('tapping it', () => {
     const w = await worker([])
     await w.click('/talk?bot=helperbot')
     expect(w.opened).toEqual(['/talk?bot=helperbot'])
+  })
+})
+
+describe('an agent asks to use a tool', () => {
+  const ask = { title: 'Helper wants to use Bash', body: 'ls -la', bot: 'helperbot', url: '/talk?bot=helperbot', kind: 'permission', tag: 'perm-0123456789abcdef0123456789abcdef', priority: 'urgent' }
+  const closed = { title: 'Helper', body: '', bot: 'helperbot', url: '/talk?bot=helperbot', kind: 'permission-closed', tag: ask.tag }
+
+  test('one notification per prompt, no action buttons, a tap opens the chat', async () => {
+    const w = await worker([])
+    await w.push(ask)
+    await w.push(ask)
+    expect(w.active.size).toBe(1)
+    expect(w.shown[0]!.title).toBe('Helper wants to use Bash')
+    expect(w.shown[0]!.opts).toMatchObject({ body: 'ls -la', tag: ask.tag, data: { url: '/talk?bot=helperbot' } })
+    expect(w.shown[0]!.opts.actions).toBeUndefined()
+  })
+
+  test('when the prompt ends, its notification is closed directly: nothing stale, no line left behind', async () => {
+    const w = await worker([])
+    await w.push(ask)
+    await w.push(closed)
+    expect(w.active.size).toBe(0)
+    expect(w.closedByWorker).toEqual([ask.tag])
+    expect(w.shown).toHaveLength(1) // only the opening was shown
+  })
+
+  test('if it was already dismissed, the push still shows something (else the browser adds its own notice), closed at once', async () => {
+    const w = await worker([])
+    await w.push(closed)
+    expect(w.shown).toHaveLength(1)
+    expect(w.shown[0]!.opts).toMatchObject({ silent: true, tag: ask.tag })
+    expect(w.active.size).toBe(0)
+  })
+
+  test('closing works even while that chat is open on screen; opening does not notify there (the card is on the page)', async () => {
+    const w = await worker([client('/talk?bot=helperbot', { visibilityState: 'visible' })])
+    await w.push(ask)
+    expect(w.shown).toHaveLength(0)
+  })
+
+  test('a tag or kind that is not ours is shown as an ordinary reply, never as a prompt', async () => {
+    const w = await worker([])
+    await w.push({ ...ask, tag: 'bot-x' })
+    expect(w.shown[0]!.opts.tag).toBe('bot-helperbot')
   })
 })

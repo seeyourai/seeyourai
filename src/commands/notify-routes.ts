@@ -1,7 +1,8 @@
 // What the Android app listens to for its message notifications (commands/chat-feed.ts):
 //
 //   GET /api/notify/feed?cursor=<c>&since=<iso>&waitMs=<n>
-//       → { cursor, items: [{ seq, bot, botLabel, thread, id, ts, text, attachment? }], gap?, reset? }
+//       → { cursor, items: [{ seq, bot, botLabel, thread, id, ts, text, attachment?, kind?, pid?, tool?, href? }], gap?, reset? }
+//   `kinds=permission` (a signed-in Full or Owner session only, as the answer route needs) adds notices that an agent asks to use a tool or waits in its terminal.
 //
 // A long poll: with nothing new it is held up to waitMs (at most FEED_MAX_WAIT_MS), and answers
 // the moment a bot writes. The daemon lifts Bun's idle timeout for this path only (daemon.ts,
@@ -13,7 +14,7 @@
 
 import { FEED_MAX_WAIT_MS, type ChatFeed } from './chat-feed.ts'
 import { isNotifyMode, NOTIFY_MODES, readNotifyModes, writeNotifyMode } from './notify-settings.ts'
-import { no, nostore, requireFull, requireSignedInSession, type RouteCtx } from './route-kit.ts'
+import { no, nostore, fullSessionRefusal, requireFull, requireSignedInSession, type RouteCtx } from './route-kit.ts'
 
 //   GET  /api/notify/settings          → { bots: [{ bot, mode }], modes }   (any device with full access)
 //   POST /api/notify/settings {bot, mode}  → the same                     (the owner's own signed-in session)
@@ -59,6 +60,9 @@ export async function notifyRoutes(req: Request, url: URL, ctx: RouteCtx, o: { f
   if (req.method !== 'GET') return no('GET only', 405)
   const p = url.searchParams
   const waitMs = Number(p.get('waitMs')) || 0
-  const page = await o.feed.read({ cursor: p.get('cursor'), since: p.get('since'), waitMs, signal: req.signal })
+  // `kinds=permission`: also the notices that an agent asks for something. They carry what a command would run,
+  // so they go only to a reader the answer route would let in: a signed-in Full or Owner session.
+  const kinds = p.get('kinds') === 'permission' && fullSessionRefusal(ctx) === null
+  const page = await o.feed.read({ cursor: p.get('cursor'), since: p.get('since'), waitMs, signal: req.signal, kinds })
   return Response.json(page, nostore)
 }

@@ -25,6 +25,8 @@ export interface RouteCtx {
   scope?: Admitted['scope']
   /** When the session was made by a sign-in (lib/access/gate): what fresh proof is measured from. */
   proofAt?: Admitted['proofAt']
+  /** Which session this is (a digest, lib/access/gate), when admitted via 'session'. */
+  sessionKey?: Admitted['sessionKey']
   /** What this computer has to sign in with (lib/access/sign-in-have): refusals carry it so the page can offer it. */
   signInHave?: Admitted['signInHave']
 }

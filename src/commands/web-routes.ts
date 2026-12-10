@@ -38,7 +38,8 @@ import { shortcutTarget } from './bot-shortcut.ts'
 import { chatRoutes } from './chat-routes.ts'
 import { chatFeedFor, type ChatFeed } from './chat-feed.ts'
 import { notifyRoutes } from './notify-routes.ts'
-import { createPush, type PushService } from './push.ts'
+import { createPush, type PushDeps, type PushService } from './push.ts'
+import { sessionScope } from '../lib/access/scope-policy.ts'
 import { pushRoutes } from './push-routes.ts'
 import { sessionHandleOf } from './session-handle.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
@@ -328,9 +329,23 @@ export function localWorkerCommands(o: { seeyouraiHome?: string }): WorkerComman
   return createWorkerCommandService({ home: homeOf(o), authDirPath: authDir(o.seeyouraiHome) })
 }
 
+/**
+ * What a push subscription's session is now, read from the sign-in file each time: still signed in,
+ * and may it answer an agent's prompt (a Full or Owner session, sign-in required: what the answer route needs).
+ */
+export function sessionsOf(dir: string): PushDeps['sessions'] {
+  return async key => {
+    const auth = await loadAuth(dir)
+    const rec = Object.hasOwn(auth.sessions, key) ? auth.sessions[key] : undefined
+    if (!rec || rec.expiresAt <= Date.now()) return { live: false, answers: false }
+    const scope = sessionScope(rec)
+    return { live: true, answers: signInMode(auth) === 'on' && (scope === 'full' || scope === 'owner') }
+  }
+}
+
 /** Web Push over this computer's own chat feed; its keys and subscriptions live in <home>/push. */
 export function localPush(o: { seeyouraiHome?: string }, feed: ChatFeed): PushService {
-  return createPush({ dir: join(homeOf(o), 'push'), feed, log: l => console.error(`daemon: ${l}`) })
+  return createPush({ dir: join(homeOf(o), 'push'), feed, log: l => console.error(`daemon: ${l}`), sessions: sessionsOf(authDir(o.seeyouraiHome)) })
 }
 
 async function applogRoutes(req: Request, url: URL, _ctx: RouteCtx, o: { seeyouraiHome?: string }): Promise<Response | null> {

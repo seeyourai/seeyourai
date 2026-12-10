@@ -49,9 +49,12 @@ describe('what a row knows', () => {
     expect(rowFacts(bot('a', { permissionsWaiting: 1, remote: { host: 'demo-mac', bot: 'a', reachable: true, seenAt: iso(1) } }), null, null, [])).toMatchObject({ asking: 0 })
   })
 
-  test('Home\'s strip names each local bot that asks, and links to its chat', () => {
+  test('Home\'s strip names each bot that asks: here a link to its card, on another computer a link and no Allow', () => {
     const items = askingItems([bot('helperbot', { permissionsWaiting: 1 }), bot('quietbot'), bot('far@demo-mac', { permissionsWaiting: 1, remote: { host: 'demo-mac', bot: 'far', reachable: true, seenAt: iso(1) } })], b => `/talk?bot=${b}`)
-    expect(items).toEqual([{ key: 'ask:helperbot', tone: 'err', title: 'helperbot is asking to use a tool', detail: 'It waits for your Allow or Deny.', action: { label: 'Answer', href: '/talk?bot=helperbot' } }])
+    expect(items).toEqual([
+      { key: 'ask:helperbot', tone: 'err', title: 'helperbot is asking to use a tool', detail: 'It waits for your Allow or Deny.', action: { label: 'Answer', href: '/talk?bot=helperbot' } },
+      { key: 'ask:far@demo-mac', tone: 'err', title: 'far needs input on demo-mac', detail: 'It waits for an Allow or Deny, which is given on that computer.', action: { label: 'Open', href: '/talk?bot=far@demo-mac' } },
+    ])
   })
 
   test('the card it is on comes from its own board, a bot elsewhere matched by its computer too', () => {

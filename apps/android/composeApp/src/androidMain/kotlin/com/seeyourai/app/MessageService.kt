@@ -110,7 +110,7 @@ class MessageService : Service() {
             try {
                 val cursor = prefs.cursor
                 // since: only used by the dashboard when the cursor is stale (it restarted), to fill the gap.
-                val h = open(feedUrl(origin, cursor, prefs.since), prefs.cookie)
+                val h = open(feedUrl(origin, cursor, prefs.since, notices = true), prefs.cookie)
                 current = h
                 val code = h.responseCode
                 when (code) {

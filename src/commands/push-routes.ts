@@ -32,7 +32,7 @@ export async function pushRoutes(req: Request, url: URL, ctx: RouteCtx, o: { pus
     if (isSub) {
       const sub = parseSubscription(body?.subscription)
       if (!sub) return no('expected a push subscription with an https endpoint', 400)
-      if (!o.push.subscribe(sub, (await o.handleOf?.(req)) ?? null)) return no('too many devices are subscribed', 409)
+      if (!o.push.subscribe(sub, (await o.handleOf?.(req)) ?? null, ctx.sessionKey)) return no('too many devices are subscribed', 409)
       return Response.json({ ok: true }, nostore)
     }
     if (typeof body?.endpoint !== 'string' || !body.endpoint) return no('endpoint required', 400)

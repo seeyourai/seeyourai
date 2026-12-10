@@ -854,7 +854,11 @@ export type NotifyMode = 'on' | 'urgent' | 'off'
 export interface NotifySettings { bots: { bot: string; mode: NotifyMode }[]; modes: NotifyMode[] }
 
 /** A bot's tool permission prompts (GET /api/bot/<name>/permissions): `available` false = sign-in is off here, so they cannot be answered from this page. */
-export interface BotPermissions { available: boolean; reason?: 'sign-in-off'; bot?: string; pending: PromptView[]; recent: PromptView[] }
+export interface BotPermissions {
+  available: boolean; reason?: 'sign-in-off'; bot?: string; pending: PromptView[]; recent: PromptView[]
+  /** Its terminal shows a question this page cannot relay: said with a link to the terminal, nothing to answer here. */
+  terminal?: { summary: string; href: string }
+}
 export type { PromptView }
 
 /** A bot's board (GET /api/bot/<name>/board), and the tasks waiting on the person (GET /api/board/waiting). */

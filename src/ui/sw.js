@@ -92,10 +92,34 @@ async function onPush(event) {
   if (!msg || typeof msg !== 'object') msg = {}
   const bot = typeof msg.bot === 'string' ? msg.bot : ''
   const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  const isNotice = typeof msg.kind === 'string' && /^(permission|terminal)(-closed)?$/.test(msg.kind) && typeof msg.tag === 'string' && /^perm-[\w:.-]{1,200}$/.test(msg.tag)
+  // The prompt ended: take its notification away (whatever page is open), directly. If the person already
+  // dismissed it, a push must still show something (else the browser adds its own generic notice): a silent
+  // line is shown and closed at once.
+  if (isNotice && msg.kind.endsWith('-closed')) {
+    const open = await self.registration.getNotifications({ tag: msg.tag })
+    if (open.length) { open.forEach(n => n.close()); return }
+    await self.registration.showNotification('No longer waiting', { tag: msg.tag, silent: true, renotify: false })
+    const shown = await self.registration.getNotifications({ tag: msg.tag })
+    shown.forEach(n => n.close())
+    return
+  }
   if (bot && wins.some(c => c.visibilityState === 'visible' && showsChat(c, bot))) return
   const states = await Promise.all(wins.map(askClient))
   if (states.some(s => s && s.inCall)) return
   const url = typeof msg.url === 'string' && msg.url.startsWith('/') && !msg.url.startsWith('//') ? msg.url : '/'
+  // An agent asks for something: one notification per prompt (its tag), no buttons, a tap opens the chat or
+  // terminal where the card is. When the prompt ends, the notice of that tag is closed (above).
+  if (isNotice) {
+    await self.registration.showNotification(String(msg.title || 'An agent needs you'), {
+      body: String(msg.body || ''),
+      tag: msg.tag,
+      renotify: false,
+      requireInteraction: true,
+      data: { url },
+    })
+    return
+  }
   await self.registration.showNotification(String(msg.title || 'See Your AI'), {
     body: String(msg.body || 'New reply'),
     // One per bot: a second reply replaces the first and sounds again.

@@ -43,7 +43,14 @@ import { randomBytes } from 'node:crypto'
 import { readTail } from '../lib/claude/transcript.ts'
 import { splitMarkers, stripMarkers } from '../lib/channels/chat-markers.ts'
 import { APP_THREAD } from './app-api.ts'
-import { threadsDir } from './chat.ts'
+import { chatDir, threadsDir } from './chat.ts'
+import { PERMISSIONS_FILE } from '../lib/channels/permission-log.ts'
+import { noticeHref, shortPreview, terminalText, type PermissionEventKind } from '../lib/channels/permission-notice.ts'
+import { agentRelays, createPermissionWatch, type PermissionEvent, type PermissionWatch } from './permission-watch.ts'
+import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { authDir, loadAuth, signInMode } from '../lib/access/auth-store.ts'
+import { declaredBot } from './bot-lifecycle.ts'
+import { capturePane } from '../lib/system/tmux.ts'
 import { passesMode, priorityOf, readNotifyModes, type MessagePriority, type NotifyMode } from './notify-settings.ts'
 
 /** What a phone shows for one message. */
@@ -61,6 +68,15 @@ export interface FeedItem {
   attachment?: 'image' | 'file' | 'audio' | 'video'
   /** What the bot marked it: `low` (silent) or `urgent`. Absent = normal; a reader that does not know it shows it as normal. */
   priority?: MessagePriority
+  /** Not a message: a notice that an agent asks for something (see commands/permission-watch.ts), or that it no longer does.
+   *  Only a reader that asks for them (`kinds`) gets these; the others never see them. */
+  kind?: PermissionEventKind
+  /** Which prompt: the id its notification is replaced or removed by. */
+  pid?: string
+  /** The tool asked for (kind `permission`). */
+  tool?: string
+  /** Where tapping it goes (a path on this dashboard). */
+  href?: string
 }
 
 export interface FeedPage {
@@ -112,11 +128,16 @@ export interface ChatFeedDeps {
   modes?: () => Record<string, NotifyMode>
   /** The name a bot is shown by (its display name, else its ID); asked for each page, so a rename shows at once. Absent: the ID. */
   labelOf?: (bot: string) => string
+  /** Where a bot's prompt log is (its web channel folder): watched, so a new prompt reaches the feed at once, not at the next sweep. Absent: the sweep and held reads only. */
+  permDirOf?: (bot: string) => string
+  /** Prompts that wait for the person (commands/permission-watch.ts), looked at with each scan. Absent: none. */
+  permissions?: PermissionWatch
 }
 
 export interface ChatFeed {
-  /** What is new after `cursor`; held up to `waitMs` when there is nothing yet. */
-  read(q: { cursor?: string | null; since?: string | null; waitMs?: number; signal?: AbortSignal }): Promise<FeedPage>
+  /** What is new after `cursor`; held up to `waitMs` when there is nothing yet. `kinds`: also the notices that an agent
+   *  asks for something (only for a reader that may answer it: the caller decides). */
+  read(q: { cursor?: string | null; since?: string | null; waitMs?: number; signal?: AbortSignal; kinds?: boolean }): Promise<FeedPage>
   /** Look at every bot's threads now (what the watcher and the sweep do). */
   scan(): Promise<void>
   /** How much it holds: for the memory test and a curious operator. */
@@ -157,6 +178,14 @@ export function feedItemOf(bot: string, thread: string, rec: unknown): Omit<Feed
   }
 }
 
+/** A notice for an event of the permission watch. The words are short on purpose: see lib/channels/permission-notice.ts. */
+export function feedItemOfEvent(e: PermissionEvent): Omit<FeedItem, 'seq'> {
+  const base = { bot: e.bot, botLabel: e.bot, thread: 'voice', id: `${e.kind}:${e.pid}`, ts: e.at, priority: 'urgent' as const, kind: e.kind, pid: e.pid, href: noticeHref(e.kind, e.bot) }
+  if (e.kind === 'permission') return { ...base, text: shortPreview(e.inputPreview), tool: e.tool }
+  if (e.kind === 'terminal') return { ...base, text: terminalText('', e.summary).body }
+  return { ...base, text: '' }
+}
+
 /** `<epoch>.<seq>` → its parts, or null. */
 export function parseCursor(c: string | null | undefined): { epoch: string; seq: number } | null {
   const m = /^([A-Za-z0-9]{1,32})\.(\d{1,15})$/.exec(String(c ?? ''))
@@ -182,7 +211,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
   const epoch = d.epoch ?? randomBytes(6).toString('hex')
   const log = d.log ?? (() => {})
 
-  interface Bot { name: string; dir: string; handle: WatchHandle | null; offsets: Map<string, number> }
+  interface Bot { name: string; dir: string; handle: WatchHandle | null; permHandle?: WatchHandle | null; offsets: Map<string, number> }
   const bots = new Map<string, Bot>()
   const ring: FeedItem[] = []
   let seq = 0
@@ -251,18 +280,21 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
     const names = await d.bots().catch(e => { log(`chat feed: bot list: ${e instanceof Error ? e.message : String(e)}`); return null })
     if (!names || !running) return
     const want = new Set(names)
-    for (const [name, b] of bots) if (!want.has(name)) { b.handle?.close(); bots.delete(name) }
+    for (const [name, b] of bots) if (!want.has(name)) { b.handle?.close(); b.permHandle?.close(); bots.delete(name) }
     for (const name of names) {
       const dir = d.dirOf(name)
       const known = bots.get(name)
       if (known && known.dir === dir) {
         if (!known.handle) known.handle = watch(dir, n => onEvent(known, n))
+        watchPerm(known)
         continue
       }
       known?.handle?.close()
+      known?.permHandle?.close()
       const b: Bot = { name, dir, handle: null, offsets: new Map() }
       for (const f of listFiles(dir)) b.offsets.set(f, sizeOf(join(dir, f)) ?? 0)
       b.handle = watch(dir, n => onEvent(b, n))
+      watchPerm(b)
       bots.set(name, b)
     }
   }
@@ -272,12 +304,41 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
     try { scanBot(b, name) } catch (e) { log(`chat feed: ${b.name}: ${e instanceof Error ? e.message : String(e)}`) }
   }
 
+  /** The prompt log's folder, watched: a change there looks at the prompts at once. */
+  function watchPerm(b: Bot): void {
+    if (!d.permDirOf || !d.permissions || b.permHandle) return
+    b.permHandle = watch(d.permDirOf(b.name), name => {
+      if (running && bots.get(b.name) === b && (name === null || name === PERMISSIONS_FILE)) void pollPermissions()
+    })
+  }
+
+  /** What the prompts' watch has to say, into the feed. One look at a time. */
+  let looking: Promise<void> | null = null
+  let again = false
+  async function pollPermissions(): Promise<void> {
+    if (!d.permissions || !running) return
+    if (looking) { again = true; return looking }
+    looking = (async () => {
+      do {
+        again = false
+        try {
+          const events = await d.permissions!.poll([...bots.keys()])
+          for (const e of events) push(feedItemOfEvent(e))
+          if (events.length) wake()
+        } catch (e) { log(`chat feed: permissions: ${e instanceof Error ? e.message : String(e)}`) }
+      } while (again && running)
+    })().finally(() => { looking = null })
+    return looking
+  }
+
   async function scan(): Promise<void> {
     for (const b of bots.values()) {
       // A folder that did not exist at the last look (a bot's first chat) is watched once it does.
       if (!b.handle) b.handle = watch(b.dir, n => onEvent(b, n))
+      watchPerm(b)
       scanBot(b)
     }
+    await pollPermissions()
   }
 
   function ensureStarted(): Promise<void> {
@@ -285,13 +346,13 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
     running = true
     const armSweep = () => { if (running) sweepTimer = setTimer(() => { void scan().finally(armSweep) }, d.sweepMs ?? FEED_SWEEP_MS) }
     const armRescan = () => { if (running) rescanTimer = setTimer(() => { void rescan().finally(armRescan) }, d.rescanMs ?? FEED_RESCAN_MS) }
-    starting = rescan().finally(() => { starting = null; armSweep(); armRescan() })
+    starting = rescan().then(pollPermissions).finally(() => { starting = null; armSweep(); armRescan() })
     return starting
   }
 
   function stop(): void {
     running = false
-    for (const b of bots.values()) b.handle?.close()
+    for (const b of bots.values()) { b.handle?.close(); b.permHandle?.close() }
     bots.clear()
     for (const t of [sweepTimer, rescanTimer, idleTimer]) if (t !== undefined) clearTimer(t)
     sweepTimer = rescanTimer = idleTimer = undefined
@@ -311,9 +372,10 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
   const cursorNow = () => `${epoch}.${seq}`
 
   /** What the owner's per-bot settings let through (read again for each page, so a change is at once). */
-  const allowed = (items: FeedItem[]): FeedItem[] => {
+  const allowed = (items: FeedItem[], kinds = false): FeedItem[] => {
     const modes = d.modes?.() ?? {}
-    const kept = items.filter(i => passesMode(modes[i.bot] ?? 'on', i.priority))
+    // Notices of an agent asking for something go only to a reader that asked for them (and may answer).
+    const kept = items.filter(i => (kinds || !i.kind) && passesMode(modes[i.bot] ?? 'on', i.priority))
     if (!d.labelOf) return kept
     const names = new Map<string, string>()
     const nameOf = (bot: string) => { let n = names.get(bot); if (n === undefined) { n = d.labelOf!(bot) || bot; names.set(bot, n) } return n }
@@ -353,7 +415,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
         await ensureStarted()
         const c = parseCursor(q.cursor)
         if (!c || c.epoch !== epoch || c.seq > seq) {
-          return { cursor: cursorNow(), items: q.since ? allowed(backfill(q.since)) : [], reset: true }
+          return { cursor: cursorNow(), items: q.since ? allowed(backfill(q.since), q.kinds) : [], reset: true }
         }
         const after = () => ring.filter(i => i.seq > c.seq)
         const gap = () => c.seq < seq && (ring[0]?.seq ?? seq + 1) > c.seq + 1
@@ -383,7 +445,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
           })
           items = after()
         }
-        return { cursor: cursorNow(), items: allowed(items), ...(gap() ? { gap: true } : {}) }
+        return { cursor: cursorNow(), items: allowed(items, q.kinds), ...(gap() ? { gap: true } : {}) }
       } finally {
         readerOut()
       }
@@ -396,7 +458,17 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
 
 /** The daemon's feed: this computer's bots, their thread folders as commands/chat.ts places them. */
 export function chatFeedFor(o: { home: string; bots: () => Promise<string[]> }, extra: Partial<ChatFeedDeps> = {}): ChatFeed {
-  return createChatFeed({ bots: o.bots, dirOf: bot => threadsDir(o.home, bot), modes: () => readNotifyModes(o.home), labelOf: bot => declaredLabel(o.home, bot), ...extra })
+  return createChatFeed({
+    bots: o.bots, dirOf: bot => threadsDir(o.home, bot), permDirOf: bot => chatDir(o.home, bot), modes: () => readNotifyModes(o.home), labelOf: bot => declaredLabel(o.home, bot),
+    permissions: createPermissionWatch({
+      home: o.home,
+      botDir: async bot => (await resolveBotRef(bot, { seeyouraiHome: o.home, includeDeclared: true }))?.dir ?? null,
+      canAnswer: async () => signInMode(await loadAuth(authDir(o.home))) === 'on',
+      relays: bot => agentRelays(o.home, bot),
+      pane: async bot => { const b = await declaredBot(o.home, bot); return b ? capturePane(b.session, { escapes: true }) : null },
+    }),
+    ...extra,
+  })
 }
 
 /** A bot's display name from its declaration, else its ID. One small read; a missing or unreadable file is the ID. */
