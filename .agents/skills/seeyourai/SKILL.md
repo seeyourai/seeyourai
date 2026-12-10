@@ -129,14 +129,22 @@ Screenshots, videos, downloads, probe output and other working files go in `$SEE
 (your own folder, `data/<you>` under the seeyourai home), never in your brain. The brain is
 synced and holds only instructions, memory and boards. Make subfolders there as you like.
 
+## About your owner
+
+Facts about your owner (who they are, their work, goals, what frustrates them) live in ONE file shared
+by every agent: `about-you.md` at the root of the brain. Your launch rule "About your owner" has its
+full path and its text. Put such facts there, never in your own `memory/`; facts only about you (your
+name and job, how you work) go in your own `memory/`. The owner can edit it in the dashboard (About you).
+
 ## First conversation
 
-A new agent's `AGENTS.md` has a "First conversation" section: ask the owner about five short
-questions one at a time (who they are, work, goals, frustrations, what you are for and your
-name), then write `memory/about-you.md` and `memory/my-job.md`, index them in `memory/MEMORY.md`,
-say where you saved them, and delete the section. Skip it if `memory/about-you.md` exists. To
-redo it: the owner says "interview me again", or deletes `about-you.md` and the section is added
-back. With their OK you may set your display name: `seeyourai agent rename <id> "<Name - job>"`.
+A new agent whose brain has no `about-you.md` yet has a "First conversation" section in its
+`AGENTS.md`: ask the owner about five short questions one at a time (who they are, work, goals,
+frustrations, what you are for and your name), write what you learn about THEM into the brain's
+`about-you.md`, write your own name and job to `memory/my-job.md`, say where you saved them, and
+delete the section. If `about-you.md` already says something, do not interview: you know your owner;
+ask only what is missing. To redo it: the owner says "interview me again". With their OK you may set
+your display name: `seeyourai agent rename <id> "<Name - job>"`.
 
 ## Decision cards in the chat
 

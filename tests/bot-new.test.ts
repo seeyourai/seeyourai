@@ -146,10 +146,19 @@ describe('the request', () => {
     const md = renderAgentsMd('helperbot', 'Keeps the notes tidy.')
     expect(md).toContain('## First conversation')
     expect(md).toContain('ONE AT A TIME')
-    expect(md).toContain('memory/about-you.md')
+    expect(md).toContain("the brain's `about-you.md`")
     expect(md).toContain('memory/my-job.md')
-    expect(md).toContain('Skip this whole section if `memory/about-you.md` already exists')
+    expect(md).toContain('never put it in your own memory')
+    expect(md).toContain('Skip this whole section if')
     expect(md).toContain('delete this "First conversation" section')
+  })
+
+  test('when the owner profile exists the first-run text says so and does not interview', () => {
+    const md = renderAgentsMd('helperbot', 'Keeps the notes tidy.', undefined, { known: true })
+    expect(md).toContain('## Your owner')
+    expect(md).toContain('Do NOT run a get-to-know-you interview')
+    expect(md).not.toContain('## First conversation')
+    expect(md).not.toContain('ONE AT A TIME')
   })
 
   test('a new bot is told it shares the install board and never to make its own backlog folder', () => {

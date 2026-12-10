@@ -590,6 +590,8 @@ export interface NewBotRequest {
   /** Its board: absent or `shared` = the install's shared board; `own` = a new one named after it. */
   board?: 'shared' | 'own'
 }
+export interface AboutYouInfo { text: string; path: string }
+
 export interface BrainFolderInfo {
   path: string
   source: 'env' | 'config' | 'default'
@@ -1333,6 +1335,8 @@ export const api = {
   createBot: (r: NewBotRequest) => postJSON<ActionResult>('/api/new-bot', r),
   machine: () => getJSON<{ ok: boolean; checks: MachineCheck[] }>('/api/machine'),
   brainFolder: () => getJSON<BrainFolderInfo>('/api/brain-folder'),
+  aboutYou: () => getJSON<AboutYouInfo>('/api/about-you'),
+  setAboutYou: (text: string) => requestJSON<AboutYouInfo>('/api/about-you', { method: 'PUT', json: { text } }),
   setBrainFolder: (path: string, create = false, repo?: string) => postJSON<BrainFolderInfo>('/api/brain-folder', { path, create, ...(repo ? { repo } : {}) }),
   harnessUpdate: (refresh = false) => getJSON<HarnessUpdateInfo>(`/api/harness/update${refresh ? '?refresh=1' : ''}`),
   /** The releases between two versions, newest first: what an update would bring. */
