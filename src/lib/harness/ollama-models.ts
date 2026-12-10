@@ -61,3 +61,5 @@ export function createOllamaModelCaches(run: (url: string) => Promise<string> = 
     return c
   }
 }
+
+export const ollamaModels = createOllamaModelCaches()

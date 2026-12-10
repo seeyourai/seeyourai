@@ -36,12 +36,13 @@ export function createGrokModelCache(run: () => Promise<string>, now: () => numb
 }
 
 /** Run `grok models`, giving up after timeoutMs. grok is looked for on PATH and in ~/.local/bin. */
-export async function runGrokModels(timeoutMs = 20_000): Promise<string> {
-  const path = [process.env.PATH, join(homedir(), '.local', 'bin')].filter(Boolean).join(':')
-  const bin = Bun.which('grok', { PATH: path })
+export async function runGrokModels(timeoutMs = 20_000, o: { env?: Record<string, string | undefined>; bin?: string | null } = {}): Promise<string> {
+  const base = o.env ?? process.env
+  const path = [base.PATH, join(homedir(), '.local', 'bin')].filter(Boolean).join(':')
+  const bin = o.bin ?? Bun.which('grok', { PATH: path })
   if (!bin) throw new Error('grok is not installed on this computer')
   const env: Record<string, string> = {}
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v
+  for (const [k, v] of Object.entries(base)) if (v !== undefined) env[k] = v
   env.PATH = path
   applyGrokEnv(env, join(tmpdir(), 'seeyourai-grok-models'))
   const child = Bun.spawn([bin, 'models'], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env })
@@ -55,3 +56,5 @@ export async function runGrokModels(timeoutMs = 20_000): Promise<string> {
     clearTimeout(timer)
   }
 }
+
+export const grokModels = createGrokModelCache(runGrokModels)

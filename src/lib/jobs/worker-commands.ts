@@ -7,19 +7,13 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { createHmac, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
+import type { AiSetup, WorkerHarnessInfo } from '../ai-setup/types.ts'
+import { parseAiSetup } from '../ai-setup/validate.ts'
 import { BOT_NAME_RE } from '../bot/bot-name.ts'
 import { loadWorkers, WORKER_NAME_RE } from './worker-tokens.ts'
 
 export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent'
 export type WorkerCommandStatus = 'queued' | 'running' | 'done' | 'failed'
-
-export interface WorkerHarnessInfo {
-  claude: boolean
-  antigravity: boolean
-  grok: boolean
-  codex: boolean
-  ollama: boolean
-}
 
 export interface WorkerAgentInfo {
   name: string
@@ -33,6 +27,7 @@ export interface WorkerInfo {
   memory: { totalBytes: number; freeBytes: number }
   disk: { totalBytes: number; freeBytes: number } | null
   harnesses: WorkerHarnessInfo
+  aiSetup?: AiSetup
   agents: WorkerAgentInfo[]
   uptimeSec: number
   collectedAt: number
@@ -47,7 +42,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, agents, uptimeSec, collectedAt } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -56,6 +51,8 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
       !mem || (disk !== null && !storage) || !number(uptimeSec) || !number(collectedAt) ||
       typeof claude !== 'boolean' || typeof antigravity !== 'boolean' || typeof grok !== 'boolean' ||
       typeof codex !== 'boolean' || typeof ollama !== 'boolean' || !Array.isArray(agents)) return null
+  const setup = aiSetup === undefined ? undefined : parseAiSetup(aiSetup)
+  if (setup === null) return null
   const agentInfo: WorkerAgentInfo[] = []
   for (const agent of agents) {
     const { name, status } = record(agent)
@@ -63,7 +60,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     agentInfo.push({ name, status })
   }
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
-    harnesses: { claude, antigravity, grok, codex, ollama }, agents: agentInfo, uptimeSec, collectedAt }
+    harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt }
 }
 
 export type WorkerCommandSpec =

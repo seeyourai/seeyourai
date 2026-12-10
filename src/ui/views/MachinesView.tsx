@@ -13,12 +13,14 @@
 // replaced with dangerouslySetInnerHTML for formatting's sake.
 
 import { useState } from 'react'
-import { api, computerState, relative, type HiddenComputer, type Peer, type WorkerInstance, type WorkerInstanceInfo } from '../api.ts'
+import { api, computerState, relative, type HiddenComputer, type Peer, type WorkerInstance } from '../api.ts'
 import { newestKnown, workerUpdateLine, workerUpdateResult } from '../update-home.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
 import { WhatsNew } from '../components/WhatsNew.tsx'
-import { usePoll } from '../hooks.ts'
+import { AiSetupSection, PeerAiSetup } from '../components/AiSetupSection.tsx'
+import type { AiSetup } from '../../lib/ai-setup/types.ts'
+import { usePoll, type Async } from '../hooks.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -83,10 +85,10 @@ const HIDE_ASK = (name: string) =>
 
 // One computer: online, or offline with when it was last seen and its last-known bots
 // greyed. Any other computer can be hidden; an offline one can also be forgotten.
-function ComputerCard({ peer, onChanged }: { peer: Peer; onChanged: () => void }) {
+function ComputerCard({ peer, localSetup, onChanged }: { peer: Peer; localSetup: Async<AiSetup>; onChanged: () => void }) {
   const { busy, error, run } = useComputerAction(onChanged)
   return (
-    <Card>
+    <Card data-testid={peer.self ? "local-computer-card" : undefined}>
       <CardContent>
         <div className="row between">
           <div className="row gap-2">
@@ -111,6 +113,9 @@ function ComputerCard({ peer, onChanged }: { peer: Peer; onChanged: () => void }
             ))}
           </div>
         )}
+        {peer.self ? <AiSetupSection setup={localSetup.data} pending={localSetup.loading} />
+          : peer.reachable ? <PeerAiSetup computer={peer.name} />
+          : <AiSetupSection />}
         {!peer.self && (
           <div className="row mt-3 gap-2 flex-wrap">
             {!peer.reachable && (
@@ -156,14 +161,6 @@ function formatUptime(sec: number): string {
   if (h > 0) return `${h}h ${m}m`
   return `${m}m`
 }
-
-const HARNESS_LABELS: readonly { key: keyof WorkerInstanceInfo['harnesses']; label: string }[] = [
-  { key: 'claude', label: 'claude' },
-  { key: 'antigravity', label: 'agy' },
-  { key: 'grok', label: 'grok' },
-  { key: 'codex', label: 'codex' },
-  { key: 'ollama', label: 'ollama' },
-]
 
 export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { worker: WorkerInstance; isOwner: boolean; newest?: string | null; onChanged: () => void }) {
   const [confirmKind, setConfirmKind] = useState<'update' | 'restart' | null>(null)
@@ -260,16 +257,6 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { work
               <span>{info.disk ? `${formatGiB(info.disk.freeBytes)} disk free` : 'Disk free unavailable'}</span>
               <span>Up {formatUptime(info.uptimeSec)}</span>
             </div>
-            <div className="chips">
-              {HARNESS_LABELS.map(h => {
-                const ok = info.harnesses[h.key]
-                return (
-                  <Badge key={h.key} variant={ok ? 'ok' : 'dashed'} title={ok ? 'Installed' : 'Missing'}>
-                    {h.label}
-                  </Badge>
-                )
-              })}
-            </div>
             {info.agents.length > 0 ? (
               <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
                 {info.agents.map(a => {
@@ -297,6 +284,8 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { work
         ) : (
           isOwner && <div className="text-xs text-faint mt-2">Waiting for system information</div>
         )}
+        <AiSetupSection setup={info?.aiSetup} legacy={info?.harnesses} pending={worker.connected && !info}
+          note={info?.aiSetup ? `Reported ${relative(info.aiSetup.readAt)}` : undefined} />
         {isOwner && (
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void refresh()}>
@@ -438,6 +427,7 @@ function DashboardService() {
 export function MachinesView() {
   const mail = usePoll(api.mail, 20_000)
   const peers = usePoll(api.peers, 60_000)
+  const localSetup = usePoll(signal => api.aiSetup(undefined, signal), 60_000)
   const bots = usePoll(api.bots, 30_000)
   const workers = usePoll(api.workers, 15_000)
   const stats = networkStats(peers.data?.peers, bots.data?.bots)
@@ -467,6 +457,15 @@ export function MachinesView() {
         <div className="tiny faint">
           Forget a computer that is gone for good: it is listed again if it is ever seen. Hide one this dashboard should leave alone: it is not contacted until you unhide it.
         </div>
+        {!peers.data?.peers.some(p => p.self) && (
+          <Card data-testid="local-computer-card">
+            <CardContent>
+              <b>{localSetup.data?.computer ?? 'This computer'}</b>
+              {localSetup.data && <span className="ml-2 text-xs text-dim">this computer</span>}
+              <AiSetupSection setup={localSetup.data} pending={localSetup.loading} />
+            </CardContent>
+          </Card>
+        )}
         <Panel state={peers} what="Looking for computers">
           {p => (
             <>
@@ -476,7 +475,7 @@ export function MachinesView() {
                 <div className="grid cols3">
                   {[...p.peers]
                     .sort((a, b) => Number(b.self) - Number(a.self) || Number(b.reachable) - Number(a.reachable) || a.name.localeCompare(b.name))
-                    .map(peer => <ComputerCard key={`${peer.name}-${peer.ip}`} peer={peer} onChanged={peers.reload} />)}
+                    .map(peer => <ComputerCard key={`${peer.name}-${peer.ip}`} peer={peer} localSetup={localSetup} onChanged={peers.reload} />)}
                 </div>
               )}
               {!!p.hidden?.length && (

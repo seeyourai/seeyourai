@@ -71,6 +71,7 @@ export interface AuthStatus {
   /** null = it did not say. */
   loggedIn: boolean | null
   installed: boolean
+  account?: string
 }
 
 /** Where Claude's own sign-in pages are. Nothing else is ever shown as a link. */
@@ -200,14 +201,16 @@ export class ClaudeLogin {
   }
 
   /** As a bot would find it: a key in this process's environment is not one they have. */
-  async status(): Promise<AuthStatus> {
+  async status(includeAccount = false): Promise<AuthStatus> {
     const { at, path } = await this.claude()
     if (!at) return { installed: false, loggedIn: null }
     const env = await (this.d.botsEnv ?? (async () => this.d.env ?? (await serverEnv().catch(() => null)) ?? process.env))()
     const r = await (this.d.exec ?? ((cmd, e) => execCapture(cmd, { timeoutMs: 10_000, env: e })))([at, 'auth', 'status'], { ...env, PATH: path })
     try {
-      const v = (JSON.parse(r.stdout) as { loggedIn?: unknown }).loggedIn
-      return { installed: true, loggedIn: typeof v === 'boolean' ? v : null }
+      const { loggedIn, email } = JSON.parse(r.stdout) as { loggedIn?: unknown; email?: unknown }
+      const account = includeAccount && loggedIn === true && typeof email === 'string' &&
+        email.length <= 256 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : undefined
+      return { installed: true, loggedIn: typeof loggedIn === 'boolean' ? loggedIn : null, ...(account ? { account } : {}) }
     } catch {
       return { installed: true, loggedIn: null }
     }

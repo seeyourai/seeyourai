@@ -18,6 +18,9 @@ import type { SpeechDeps, SpeechSetup } from '../lib/voice/speech-setup.ts'
 import { createThrottle, type Throttle } from '../lib/access/throttle.ts'
 import { createVoiceService, type VoiceService } from '../lib/voice/voice.ts'
 import { authRoutes, parseCookies, SESSION_COOKIE } from './auth-routes.ts'
+import { localAiSetupReader } from './ai-setup.ts'
+import { aiSetupRoutes } from './ai-setup-routes.ts'
+import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { aboutRoutes } from './about-routes.ts'
 import { dataFolderRoutes } from './data-folder-routes.ts'
 import { contextRoutes } from './context-routes.ts'
@@ -122,6 +125,8 @@ export interface DashboardOpts {
   findComputers?: RemoteServicesOpts['findComputers']
   /** What making, starting and stopping bots touches; injectable so tests touch nothing real. */
   botAdmin?: BotAdminDeps
+  /** This computer’s AI inventory reader. */
+  readAiSetup?: () => Promise<AiSetup>
   /** What the setup page touches; the same. */
   setup?: SetupDeps
   /** The Update button's plan and spawn (commands/update-routes.ts); injectable for tests. */
@@ -189,6 +194,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const voice = opts.voice ?? createVoiceService()
   const speech = opts.speechSetup ?? dashboardSpeech(voice, opts.speech)
   const remote = opts.remote ?? createRemoteServices(opts)
+  const readAiSetup = opts.readAiSetup ?? localAiSetupReader({ home: homeOf(opts) })
   const roster = botNames(opts)
   const feed = opts.chatFeed ?? localChatFeed(opts)
   const push = opts.push ?? localPush(opts, feed)
@@ -284,6 +290,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     if (fromHidden) return fromHidden
     // Then each area in turn. Each answers only its own paths and passes on the rest.
     return (
+      (await aiSetupRoutes(req, url, ctx, { read: readAiSetup, computers: remote.computers, fetch: opts.remoteFetch })) ??
       (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
       (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
       (await permissionRoutes(req, url, ctx)) ??

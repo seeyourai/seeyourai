@@ -1,3 +1,4 @@
+import type { AiSetup } from '../lib/ai-setup/types.ts'
 // Typed client for the dashboard's own JSON API. Add no endpoint just for the UI:
 // trusted addresses get no sign-in by default, so every endpoint is attack surface.
 // Types are hand-written because the server types live in a DOM-less project the
@@ -1314,6 +1315,7 @@ export const api = {
   newBotCodexModels: () => getJSON<{ choices: NonNullable<BotModelInfo['choices']> }>('/api/new-bot/models?harness=codex'),
   newBotPlan: (r: NewBotRequest) => postJSON<NewBotPlan>('/api/new-bot/plan', r),
   createBot: (r: NewBotRequest) => postJSON<ActionResult>('/api/new-bot', r),
+  aiSetup: (computer?: string, signal?: AbortSignal) => requestJSON<AiSetup>(computer ? `/api/ai-setup?computer=${encodeURIComponent(computer)}` : '/api/ai-setup', { signal }),
   machine: () => getJSON<{ ok: boolean; checks: MachineCheck[] }>('/api/machine'),
   daemonService: () => getJSON<{ installed: boolean; isOwner: boolean }>('/api/daemon-service'),
   channelsCheck: () => getJSON<import('../lib/channels/channels-check.ts').ChannelsCheckState>('/api/channels-check'),
@@ -1484,7 +1486,7 @@ export const api = {
   /** Start working the queue: the owner's hand. The choices are checked by the daemon. */
   queueWork: (body: Record<string, string>) => postJSON<{ ok: true; run: QueueRun }>('/api/queue/work', body),
   queueStop: () => postJSON<{ ok: true }>('/api/queue/stop', {}),
-  workerInfo: (name: string) => postJSON<{ worker: string; info: WorkerInstanceInfo; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/info`, {}),
+  workerInfo: (name: string) => postJSON<{ worker: string; info: WorkerInstanceInfo; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/info?wait=25`, {}),
   workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
   workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),
   workerAgent: (name: string, agent: string, action: 'start' | 'stop') =>
@@ -1548,6 +1550,7 @@ export interface WorkerInstanceInfo {
   cpuCores: number
   memory: { totalBytes: number; freeBytes: number }
   disk: { totalBytes: number; freeBytes: number } | null
+  aiSetup?: AiSetup
   harnesses: { claude: boolean; antigravity: boolean; grok: boolean; codex: boolean; ollama: boolean }
   agents: { name: string; status: string }[]
   uptimeSec: number

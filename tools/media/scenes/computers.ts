@@ -84,6 +84,11 @@ const channels: Omit<Shot, 'size'> = {
 }
 
 export const scenes: Scene[] = [
+  shot('machines-ai-setup-phone', 'Computers: installed AI tools, sign-in, plan usage and model counts on a phone', 'ai-setup', {
+    ...still, path: '/machines', size: [390, 844],
+    ready: text('Max plan'),
+    clip: '[data-testid="local-computer-card"]',
+  }),
   shot('machines-channels-check-phone', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on a phone', 'local-jobs', { ...channels, size: [390, 844] }),
   shot('machines-channels-check-desktop', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on desktop', 'local-jobs', { ...channels, size: [1280, 880] }),
   shot('machines-local-jobs-phone', 'Jobs on this computer itself, on a phone: the switch, how many at once, and its runs', 'local-jobs', { ...localJobs, size: [390, 844] }),

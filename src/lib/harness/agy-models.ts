@@ -39,11 +39,12 @@ export function createAgyModelCache(run: () => Promise<string>, now: () => numbe
 }
 
 /** Run `agy models` (no model call), giving up after timeoutMs. agy is looked for on PATH and in ~/.local/bin. */
-export async function runAgyModels(timeoutMs = 20_000): Promise<string> {
-  const path = [process.env.PATH, join(homedir(), '.local', 'bin')].filter(Boolean).join(':')
-  const bin = Bun.which('agy', { PATH: path })
+export async function runAgyModels(timeoutMs = 20_000, o: { env?: Record<string, string | undefined>; bin?: string | null } = {}): Promise<string> {
+  const base = o.env ?? process.env
+  const path = [base.PATH, join(homedir(), '.local', 'bin')].filter(Boolean).join(':')
+  const bin = o.bin ?? Bun.which('agy', { PATH: path })
   if (!bin) throw new Error('agy is not installed on this computer')
-  const child = Bun.spawn([bin, 'models'], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PATH: path, AGY_CLI_DISABLE_AUTO_UPDATE: '1' } })
+  const child = Bun.spawn([bin, 'models'], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: { ...base, PATH: path, AGY_CLI_DISABLE_AUTO_UPDATE: '1' } })
   const timer = setTimeout(() => child.kill(), timeoutMs)
   try {
     const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
@@ -53,3 +54,5 @@ export async function runAgyModels(timeoutMs = 20_000): Promise<string> {
     clearTimeout(timer)
   }
 }
+
+export const agyModels = createAgyModelCache(runAgyModels)

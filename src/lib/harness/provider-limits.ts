@@ -10,6 +10,9 @@ import { defaultHarnessHome } from '../core/harness-home.ts'
 import { expandTilde } from '../core/paths.ts'
 import { findHarnessBin } from '../jobs/job-command.ts'
 
+import type { ProviderLimitWindow } from './provider-limit-window.ts'
+export type { ProviderLimitWindow } from './provider-limit-window.ts'
+
 export const DEFAULT_LIMITS_TTL_MS = 60_000
 export const DEFAULT_LIMITS_TIMEOUT_MS = 10_000
 
@@ -22,21 +25,6 @@ const SCRUB_ENV_KEYS = [
   'TELEGRAM_STATE_DIR',
   'NOTIFY_CMD',
 ] as const
-
-export interface ProviderLimitWindow {
-  /** Model group or tier as reported by the tool, e.g. `Gemini Models`, `SuperGrok`, `Grok`. */
-  group: string
-  /** Window name as reported by the tool, e.g. `Weekly Limit Remaining`, `Monthly`. */
-  window: string
-  /** Short window label for display, e.g. `5-hour`, `7-day`, `Monthly`. */
-  windowLabel: string
-  /** Percent of the window used, 0–100. */
-  pct: number
-  /** Percent of the window remaining, 0–100. */
-  remainingPct: number
-  /** ISO timestamp when the window resets, or null if absent/unparseable. */
-  resetsAt: string | null
-}
 
 export interface ProviderPlanLimits {
   limits: ProviderLimitWindow[]

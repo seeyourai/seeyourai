@@ -17,7 +17,7 @@ import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.
 import { gatherTelemetry } from '../lib/claude/telemetry.ts'
 import { ACTIVITY_LIMIT, readChannelActivity } from '../lib/claude/channel-activity.ts'
 import { declaredProjectsRoot, providerUrl } from '../lib/bot/provider.ts'
-import { createOllamaModelCaches, isOllamaModel } from '../lib/harness/ollama-models.ts'
+import { ollamaModels, isOllamaModel } from '../lib/harness/ollama-models.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { attachTelegramMedia } from '../lib/channels/telegram-media.ts'
 import { attachmentsDir } from './chat.ts'
@@ -39,11 +39,11 @@ import { CODEX_STATE, codexModelOf } from '../lib/harness/codex.ts'
 import { codexEffortOf, codexModels, isCodexEffort, withCodexEffort, withCodexModel } from '../lib/harness/codex-models.ts'
 import { codexLimits } from '../lib/harness/codex-limits.ts'
 import { GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
-import { createAgyModelCache, runAgyModels } from '../lib/harness/agy-models.ts'
+import { agyModels } from '../lib/harness/agy-models.ts'
 import { agyLimits } from '../lib/harness/agy-limits.ts'
 import { grokLimits } from '../lib/harness/grok-limits.ts'
 import type { ProviderLimitsOpts } from '../lib/harness/provider-limits.ts'
-import { createGrokModelCache, runGrokModels, withGrokModel } from '../lib/harness/grok-models.ts'
+import { grokModels, withGrokModel } from '../lib/harness/grok-models.ts'
 import { isModelId, withModelFlag, type ModelList } from '../lib/harness/model-choices.ts'
 import { MODEL_CHOICES } from '../ui/botcmd.ts'
 import { configSet } from './bots.ts'
@@ -56,20 +56,16 @@ export interface InsightOpts {
   hasSession: RosterOpts['hasSession']
   remote: RemoteServices
   /** The models `agy models` lists (tests pass their own). */
-  agyModels?: ReturnType<typeof createAgyModelCache>
+  agyModels?: typeof agyModels
   /** The models `grok models` lists (tests pass their own). */
-  grokModels?: ReturnType<typeof createGrokModelCache>
+  grokModels?: typeof grokModels
   codexModels?: typeof codexModels
   /** Where the plan readers look for provider CLIs (tests use an isolated path and home). */
   providerLimits?: Pick<ProviderLimitsOpts, 'pathEnv' | 'userHome'>
   /** The models installed in an Ollama, by its address (tests pass their own). */
-  ollamaModels?: ReturnType<typeof createOllamaModelCaches>
+  ollamaModels?: typeof ollamaModels
 }
 
-/** One list for the daemon: listing runs agy, so it is kept (lib/harness/agy-models.ts). */
-const agyModels = createAgyModelCache(() => runAgyModels())
-const grokModels = createGrokModelCache(() => runGrokModels())
-const ollamaModels = createOllamaModelCaches()
 /** Claude Code takes aliases it knows itself; no call is made to list them (ui/botcmd.ts). */
 const claudeModels: ModelList = { models: MODEL_CHOICES.map(c => ({ id: c.value, label: c.label })), at: null }
 
