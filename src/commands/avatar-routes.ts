@@ -9,7 +9,11 @@
 //   GET  /api/bot/<name>/avatar-still  the still of its own model (a WebP or PNG), or 404: pages then draw Eye-bot.
 //                                      When BOT_PICTURE is `image`, this is the uploaded picture instead, so a
 //                                      phone and another computer ask the address they already know.
-//   PUT  /api/bot/<name>/avatar-still  keep one: the page draws it from the model and sends it  (full access)
+//   PUT  /api/bot/<name>/avatar-still?model=<the model's ETag>  keep one: the page draws it from the model and
+//                                      sends it, saying which model it drew; 409 once that model is replaced  (full access)
+//   GET  /api/bot/<name>/avatar-loop   its idle loop (a WebP strip of frames, lib/bot/avatar-loop.ts), only while
+//                                      the avatar is the chosen picture; else 404 and pages draw the still
+//   PUT  /api/bot/<name>/avatar-loop?model=<the model's ETag>   the same, for the loop  (full access)
 //   GET  /api/bot/<name>@<host>/avatar-still  a bot on another computer: read from that computer (full access)
 //   GET  /api/avatar/eyebot-stills.webp  Eye-bot as a still, in 24 colours side by side: the small
 //                                      pictures of a bot that chose its avatar (BotPicture)
@@ -28,7 +32,7 @@ import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { configSet, configUnset } from './bots.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
-import { AvatarError, customAvatar, ownStill, resetAvatar, saveAvatar, saveStill } from '../lib/bot/avatar.ts'
+import { AvatarError, customAvatar, modelVersion, ownLoop, ownStill, resetAvatar, saveAvatar, saveLoop, saveStill } from '../lib/bot/avatar.ts'
 import { PictureImageError, pictureImage, savePictureImage, uploadedPictureImage } from '../lib/bot/picture-image.ts'
 import { built } from './ui-built.ts'
 import { botFromPath, errorText, knownBots, homeOf, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
@@ -39,6 +43,7 @@ const AVATAR_RE = /^\/api\/bot\/[^/]+\/avatar(\/reset)?$/
 const PICTURE_RE = /^\/api\/bot\/[^/]+\/picture$/
 const IMAGE_RE = /^\/api\/bot\/[^/]+\/picture-image$/
 const STILL_RE = /^\/api\/bot\/([^/]+)\/avatar-still$/
+const LOOP_RE = /^\/api\/bot\/[^/]+\/avatar-loop$/
 
 type AvatarOpts = { botsDir?: string; seeyouraiHome?: string; remote?: { proxy: Pick<RemoteChatProxy, 'still'> } }
 
@@ -129,8 +134,37 @@ async function stillRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts, 
   if (refused) return refused
   try {
     const declared = Number(req.headers.get('content-length'))
-    const still = await saveStill(bot.dir, req.body, Number.isFinite(declared) && req.headers.has('content-length') ? declared : null)
+    const still = await saveStill(bot.dir, req.body, Number.isFinite(declared) && req.headers.has('content-length') ? declared : null, url.searchParams.get('model'))
     return Response.json({ ok: true, version: still.version, type: still.type, size: still.size }, nostore)
+  } catch (e) {
+    return no(errorText(e), e instanceof AvatarError ? e.status : 500)
+  }
+}
+
+/**
+ * The idle loop of a bot's own model: served only while the avatar is its chosen picture (a page
+ * asks with `?v=<version>`, the fleet list's `avatarLoop`); PUT keeps one a page drew. A bot on
+ * another computer has none here: its pages draw the still.
+ */
+async function loopRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts): Promise<Response> {
+  let name: string | null
+  try { name = botFromPath(url.pathname, 'avatar-loop') } catch { name = null }
+  if (!name || name.startsWith('.') || name.includes('@')) return no('invalid agent name', 400)
+  const bot = await resolveBotRef(name, { ...knownBots(o), seeyouraiHome: homeOf(o) }).catch(() => null)
+  if (!bot) return no(`unknown agent: ${name} (unknown bot)`, 404)
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    if ((await chosenPicture(o, name))?.kind !== 'avatar') return no(`${name} has not chosen its avatar as its picture`, 404)
+    const loop = await ownLoop(bot.dir)
+    if (!loop) return no(`${name} has no loop of its own avatar`, 404)
+    return stillFile(req, loop, 'loop')
+  }
+  if (req.method !== 'PUT') return no('GET or PUT only', 405)
+  const refused = requireFull(ctx.access)
+  if (refused) return refused
+  try {
+    const declared = Number(req.headers.get('content-length'))
+    const loop = await saveLoop(bot.dir, req.body, Number.isFinite(declared) && req.headers.has('content-length') ? declared : null, url.searchParams.get('model'))
+    return Response.json({ ok: true, version: loop.version, size: loop.size }, nostore)
   } catch (e) {
     return no(errorText(e), e instanceof AvatarError ? e.status : 500)
   }
@@ -189,6 +223,7 @@ export async function avatarRoutes(req: Request, url: URL, ctx: RouteCtx, o: Ava
   }
   if (IMAGE_RE.test(url.pathname)) return imageRoute(req, url, ctx, o)
   if (PICTURE_RE.test(url.pathname)) return pictureRoute(req, url, ctx, o)
+  if (LOOP_RE.test(url.pathname)) return loopRoute(req, url, ctx, o)
   const still = STILL_RE.exec(url.pathname)
   if (still) return stillRoute(req, url, ctx, o, still[1]!)
   const m = AVATAR_RE.exec(url.pathname)
@@ -204,7 +239,7 @@ export async function avatarRoutes(req: Request, url: URL, ctx: RouteCtx, o: Ava
   if (!reset && (req.method === 'GET' || req.method === 'HEAD')) {
     const own = await customAvatar(bot.dir)
     if (!own) return no(`${name} has no avatar of its own`, 404)
-    return vrm(req, Bun.file(own.path), `"${own.size}-${Math.round(own.mtimeMs)}"`)
+    return vrm(req, Bun.file(own.path), `"${modelVersion(own)}"`)
   }
   if (req.method !== 'POST') return no(reset ? 'POST only' : 'GET or POST only', 405)
   const refused = requireFull(ctx.access)

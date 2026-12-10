@@ -11,6 +11,7 @@ import { createBuddyState } from '../../../packages/buddy-sdk/src/state.ts'
 import { followTalk, type TalkEvents } from '../../../packages/buddy-sdk/src/talk.ts'
 import { avatarColors } from './avatar-color.ts'
 import { ensureOwnStill } from './own-still.ts'
+import { ensureOwnLoop } from './own-loop.ts'
 
 type Renderer = typeof import('../../../packages/buddy-sdk/src/three.ts')
 type VrmBuddy = Awaited<ReturnType<Renderer['createVrmBuddy']>>
@@ -86,8 +87,8 @@ export function BotAvatar({ bot, fallback, talk, touch = false, onShown, classNa
       if (!b && !gone) b = await make(EYEBOT_URL, { name: bot, hueShift: avatarColors(bot).hueShift })
       if (!b || gone) return
       buddy.current = b
-      // A bot whose own model has no still yet (put in its folder by hand, or before stills): make it, so the other pages draw it.
-      if (s === 'own') void ensureOwnStill(bot)
+      // A bot whose own model has no still or loop yet (put in its folder by hand, or from before them): make them, so the other pages draw it.
+      if (s === 'own') void ensureOwnStill(bot).then(ok => ok && ensureOwnLoop(bot))
       if (talk) {
         // Feelings stay off: a reply's words are not read for one (followTalk's default reads a
         // `feeling` field the talk page's replies never carry; this says so out loud).

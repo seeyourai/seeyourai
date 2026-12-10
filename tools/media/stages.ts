@@ -113,6 +113,7 @@ export const STAGES = {
   settings: { host: 'demo-host', port: 4389, about: 'agents in their own colours, and Telegram set up on one, off on another' },
   'picture-image': { module: 'settings', arg: 'picture-image', host: 'demo-host', port: 4387, about: "alphabot's picture is an uploaded image, and a short chat shows it in the sidebar, the Talk header and the thread" },
   'own-avatar': { module: 'settings', arg: 'own-avatar', host: 'demo-host', port: 4389, about: 'four agents with a picture each; helperbot wears a model of its own (the skeleton buddy), alphabot Eye-bot' },
+  'own-avatar-loop': { module: 'settings', arg: 'own-avatar-loop', host: 'demo-host', port: 4389, about: 'the own-avatar machine with helperbot running: its page makes the idle loop of its model, and its chat plays it' },
   renamed: { module: 'settings', arg: 'renamed', host: 'demo-host', port: 4389, about: 'helperbot renamed: every page shows it as "Garden helper", its ID (folder, mail address) still helperbot' },
   about: { module: 'settings', arg: 'about', host: 'demo-host', port: 4389, about: 'helperbot with a one-line description and ## Purpose / ## Personality in AGENTS.md' },
   'started-from': { module: 'settings', arg: 'started-from', host: 'demo-host', port: 4389, about: 'this computer runs 2026.12.22; betabot started on 2026.12.20 (flagged), alphabot on 2026.12.22' },

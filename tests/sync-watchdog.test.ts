@@ -1276,6 +1276,24 @@ describe('brain guard: working files stay out of the commit', () => {
     expect(await readFile(join(ctx.stateDir, 'BRAIN_HELD'), 'utf8')).toContain('big.txt')
   })
 
+  test("the dashboard's own avatar files and what Use default moved aside stay out, quietly; the model commits", async () => {
+    const { brain, ctx, log, logFile } = await setup()
+    const made = ['avatar-still.webp', 'avatar-still.png', 'avatar-loop.webp', 'avatar.vrm.bak', 'avatar-still.webp.bak', 'avatar-loop.webp.bak']
+    for (const f of made) await writeFile(join(brain, f), 'x')
+    await writeFile(join(brain, 'avatar.vrm'), 'model')
+    await mkdir(join(brain, 'memory'))
+    await writeFile(join(brain, 'memory', 'avatar-loop.webp'), 'not at the top: an ordinary picture')
+    await autosync(ctx, log)
+    const files = await tracked(brain)
+    expect(files).toContain('avatar.vrm')
+    for (const f of made) { expect(files).not.toContain(f); expect((await lstat(join(brain, f))).isFile()).toBe(true) }
+    const text = await readFile(logFile, 'utf8')
+    for (const f of made) expect(text).not.toContain(`held back from the brain: ${f}`)
+    expect(text).toContain('held back from the brain: memory/avatar-loop.webp')
+    expect(text.match(/warned the owner once: 1 new file held/g)?.length).toBe(1)
+    expect((await currentHeld(ctx)).map(h => h.path)).toEqual(expect.arrayContaining(made))
+  })
+
   test('an allowed image commits; already-tracked images keep syncing edits', async () => {
     const { brain, ctx, log } = await setup()
     await writeFile(join(brain, 'old.png'), 'v1')

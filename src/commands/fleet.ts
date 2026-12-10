@@ -37,7 +37,7 @@ import { gatherUsage } from './usage.ts'
 import { chatDir, lastChat, type LastChat } from './chat.ts'
 import { reconcilePermissions } from '../lib/channels/permission-reconcile.ts'
 import { formatPicture, parsePicture } from '../lib/bot/picture.ts'
-import { ownStill } from '../lib/bot/avatar.ts'
+import { ownLoop, ownStill } from '../lib/bot/avatar.ts'
 import { pictureImage } from '../lib/bot/picture-image.ts'
 import { createLastActivityCache, newestActivity, readNewestChannelItem, type LastActivity } from '../lib/claude/last-activity.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
@@ -104,6 +104,9 @@ export interface BotBrief {
    *  An avatar's is its model's still (lib/bot/avatar.ts ownStill); an image picture's is the uploaded file
    *  (lib/bot/picture-image.ts). Absent: none (or an older host). */
   avatarStill?: string
+  /** The version of its idle loop (`/api/bot/<bot>/avatar-loop?v=<this>`, lib/bot/avatar.ts ownLoop), only while
+   *  its own avatar is the chosen picture. Absent: none (or an older host); pages draw the still. */
+  avatarLoop?: string
   /** It started before the last update, so it runs the old code until it restarts. */
   updateReady?: boolean
   /** The version its watchdog started from and whether that was the installed binary or a source checkout
@@ -256,6 +259,7 @@ async function readBrief(
   const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')) })
   const webServer = await hasWebServer(s.dir)
   const still = picture === 'image' ? await pictureImage(s.dir) : await ownStill(s.dir)
+  const loop = picture === 'avatar' && still ? await ownLoop(s.dir) : null
   // Its web messages are typed in, through the web server in .mcp.json: BOT_CMD names no web
   // channel, so it is added to both lists here, or a bot reached only on web shows no web.
   const typedWeb = (providerModel !== undefined || delivery.mode === 'typed') && webServer
@@ -296,6 +300,7 @@ async function readBrief(
       ...(description ? { description } : {}),
       ...(username && username !== s.bot ? { username } : {}),
       ...(still ? { avatarStill: still.version } : {}),
+      ...(loop ? { avatarLoop: loop.version } : {}),
       ...(updateReady ? { updateReady } : {}),
       ...(started ? { startedVersion: started.version, startedKind: started.kind, startedPath: started.path } : {}),
       ...(permissions ? { permissions } : {}),

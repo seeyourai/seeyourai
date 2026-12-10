@@ -10,7 +10,7 @@ import { avatarRoutes } from '../src/commands/avatar-routes.ts'
 import { gatherBriefs } from '../src/commands/fleet.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { scopeAllows } from '../src/lib/access/scope-policy.ts'
-import { AVATAR_ASIDE, AVATAR_FILE, STILL_FILES } from '../src/lib/bot/avatar.ts'
+import { AVATAR_ASIDE, AVATAR_FILE, customAvatar, modelVersion, STILL_FILES } from '../src/lib/bot/avatar.ts'
 import { MAX_PICTURE_IMAGE_BYTES } from '../src/lib/bot/picture.ts'
 import { imageProblem, imageType, PICTURE_IMAGE_FILES, pictureImage, savePictureImage } from '../src/lib/bot/picture-image.ts'
 import { mkdtempSync } from './tmp'
@@ -213,7 +213,7 @@ describe('showing it', () => {
     declare('gardenbot')
     writeFileSync(join(dir, AVATAR_FILE), glb())
     const still = webp(150)
-    const stillUrl = new URL('http://127.0.0.1/api/bot/helperbot/avatar-still')
+    const stillUrl = new URL(`http://127.0.0.1/api/bot/helperbot/avatar-still?model=${modelVersion((await customAvatar(dir))!)}`)
     expect((await avatarRoutes(new Request(stillUrl.href, { method: 'PUT', body: still }), stillUrl, FULL, o()))!.status).toBe(200)
     const pic = png(220)
     expect((await postImage('helperbot', pic)).status).toBe(200)

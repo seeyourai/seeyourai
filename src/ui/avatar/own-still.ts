@@ -7,7 +7,7 @@
 // One frame is drawn on a canvas of its own, off screen, and read in the same animation frame
 // the renderer drew it in (WebGL clears its picture after that); then the renderer is gone.
 
-import { api } from '../api.ts'
+import { api, ApiError } from '../api.ts'
 import { botPictureOf } from '../bot-identity.ts'
 import { loadRenderer, ownAvatarUrl } from './BotAvatar.tsx'
 
@@ -84,34 +84,97 @@ const toBlob = (c: HTMLCanvasElement, type: string, quality?: number) =>
 
 const ownStillPath = (bot: string) => `/api/bot/${encodeURIComponent(bot)}/avatar-still`
 
+/** One model, as fetched: a local address to draw it from, and which model it was (its ETag). */
+export interface ModelSnapshot { url: string; version: string; release(): void }
+
+/**
+ * Fetch `bot`'s own model once and draw from that copy, so the picture kept is of the model named
+ * with it (`?model=`); a model replaced while it was drawn is then refused by the daemon (409).
+ */
+export async function modelSnapshot(bot: string): Promise<ModelSnapshot> {
+  const res = await fetch(ownAvatarUrl(bot), { cache: 'no-cache' })
+  if (!res.ok) throw new Error(`the model could not be read (HTTP ${res.status})`)
+  const version = (res.headers.get('etag') ?? '').replace(/^W\//, '').replace(/"/g, '')
+  if (!version) throw new Error('the model came without its version')
+  const url = URL.createObjectURL(await res.blob())
+  return { url, version, release: () => URL.revokeObjectURL(url) }
+}
+
+// Why this page keeps no stills or loops, once it knows: a device that may not keep them (403, or a
+// chat-only session) and, for the loop, a browser that cannot write WebP. Remembered for the tab's
+// session, so a page that cannot keep one does not draw one again on every mount.
+const NO_KEEP = 'seeyourai.avatar.no-keep'
+const NO_WEBP = 'seeyourai.avatar.no-webp'
+const remembered = (k: string) => { try { return sessionStorage.getItem(k) === '1' } catch { return false } }
+const remember = (k: string) => { try { sessionStorage.setItem(k, '1') } catch { /* private mode: this page only */ } }
+let scopeCheck: Promise<boolean> | null = null
+
+/** May this device keep a still or a loop: not when it was refused before, nor from a chat-only session. */
+export function mayKeep(): Promise<boolean> {
+  if (remembered(NO_KEEP)) return Promise.resolve(false)
+  scopeCheck ??= api.access().then(a => a.scope !== 'chat', () => true)
+  return scopeCheck
+}
+
+/** Note a failed keep: a refusal for this device is remembered for the session. */
+export function keepFailed(e: unknown): void {
+  if (e instanceof ApiError && e.status === 403) remember(NO_KEEP)
+}
+
+let webp: Promise<boolean> | null = null
+/** Can this browser write a WebP picture (Safari cannot): asked once with a 1x1 canvas, and remembered. */
+export function canWriteWebp(): Promise<boolean> {
+  if (remembered(NO_WEBP)) return Promise.resolve(false)
+  webp ??= new Promise<boolean>(r => {
+    const c = document.createElement('canvas')
+    c.width = c.height = 1
+    c.toBlob(b => r(b?.type === 'image/webp'), 'image/webp')
+  }).then(ok => { if (!ok) remember(NO_WEBP); return ok }, () => false)
+  return webp
+}
+
+/**
+ * Run `make` for `bot` once at a time: a call while one runs gets that one's answer, unless it is
+ * forced (a model just uploaded), and then it runs again after it, so the last one drawn is of the newest model.
+ */
+export function oncePerBot(making: Map<string, Promise<boolean>>, bot: string, force: boolean, make: () => Promise<boolean>): Promise<boolean> {
+  const busy = making.get(bot)
+  if (busy && !force) return busy
+  const run: Promise<boolean> = (busy ? busy.catch(() => false) : Promise.resolve(false)).then(make).finally(() => {
+    if (making.get(bot) === run) making.delete(bot)
+  })
+  making.set(bot, run)
+  return run
+}
+
 const making = new Map<string, Promise<boolean>>()
 
 /**
  * Make the still of `bot`'s own avatar and keep it, then read the list again so every picture of
  * the bot on this page redraws. `force`: even when the list already says it has one (a model just
- * uploaded). Once per bot at a time; false when it could not be made or kept (no access, no
- * WebGL), and the pages go on drawing Eye-bot.
+ * uploaded), and after one already being made. False when it could not be made or kept (no access,
+ * no WebGL, the model replaced meanwhile), and the pages go on drawing Eye-bot.
  */
 export function ensureOwnStill(bot: string, o: { force?: boolean } = {}): Promise<boolean> {
   if (bot.includes('@')) return Promise.resolve(false)
   if (!o.force && botPictureOf(bot)?.still) return Promise.resolve(true)
-  const busy = making.get(bot)
-  if (busy) return busy
-  const run = (async () => {
+  return oncePerBot(making, bot, !!o.force, async () => {
+    let model: ModelSnapshot | null = null
     try {
       // The list may not be read yet on this page: the daemon says whether it has one.
       if (!o.force && (await fetch(ownStillPath(bot), { method: 'HEAD', cache: 'no-cache' })).ok) return true
-      const still = await drawStill(ownAvatarUrl(bot))
-      await api.setAvatarStill(bot, still)
+      if (!(await mayKeep())) return false
+      model = await modelSnapshot(bot)
+      const still = await drawStill(model.url)
+      await api.setAvatarStill(bot, still, model.version)
       await api.bots()
       return true
     } catch (e) {
+      keepFailed(e)
       console.warn(`avatar: no still of ${bot}'s own model —`, e instanceof Error ? e.message : e)
       return false
     } finally {
-      making.delete(bot)
+      model?.release()
     }
-  })()
-  making.set(bot, run)
-  return run
+  })
 }

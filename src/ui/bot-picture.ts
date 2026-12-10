@@ -4,6 +4,9 @@
 //   a chosen avatar        the still of its own model, when it has one (lib/bot/avatar.ts ownStill), with
 //                          the still Eye-bot of its colour (assets/eyebot-stills.webp) under it until that
 //                          loads, and for good if it cannot; without one, that Eye-bot
+//                          and its idle loop (lib/bot/avatar-loop.ts) when it has one too, which plays only
+//                          where a page asks (the "working…" row, a pointer over the picture) and never
+//                          with reduced motion: loopPlays
 //   a chosen image         the uploaded still (the same avatar-still address), or letters until it is known
 //   a chosen emoji / text  on its chosen colour
 //   nothing chosen         BOT_EMOJI from before pictures existed, if it has one, on a colour from its name;
@@ -34,8 +37,12 @@ export function stillFor(bot: string): number {
 export const ownStillUrl = (bot: string, version: string): string =>
   `/api/bot/${encodeURIComponent(bot)}/avatar-still?v=${encodeURIComponent(version)}`
 
+/** Where the idle loop of a bot's own avatar is (commands/avatar-routes.ts): `version` makes a new loop a new address. */
+export const ownLoopUrl = (bot: string, version: string): string =>
+  `/api/bot/${encodeURIComponent(bot)}/avatar-loop?v=${encodeURIComponent(version)}`
+
 export type PictureLook =
-  | { kind: 'avatar'; frame: number; chosen: true; own?: string }
+  | { kind: 'avatar'; frame: number; chosen: true; own?: string; loop?: string }
   | { kind: 'image'; chosen: true; src?: string }
   | { kind: 'emoji'; emoji: string; color: PictureColorId; bg: string; chosen: boolean }
   | { kind: 'text'; text: string; color: PictureColorId; bg: string; chosen: boolean }
@@ -43,11 +50,15 @@ export type PictureLook =
 /**
  * `picture`: the bot's BOT_PICTURE. `emoji`: its BOT_EMOJI, which pictures replace and which still counts until one is chosen.
  * `still`: the version of the still of its own avatar, or of an uploaded image (the fleet's `avatarStill`).
+ * `loop`: the version of its own avatar's idle loop (the fleet's `avatarLoop`); counted only with a still, and never for a bot on another computer.
  * `displayName`: the name people see for it; its letters come from that, not from its ID (the colour stays the ID's, so a rename does not change it).
  */
-export function decidePicture(o: { bot: string; picture?: string | null; emoji?: string | null; still?: string | null; displayName?: string | null }): PictureLook {
+export function decidePicture(o: { bot: string; picture?: string | null; emoji?: string | null; still?: string | null; loop?: string | null; displayName?: string | null }): PictureLook {
   const p = parsePicture(o.picture)
-  if (p?.kind === 'avatar') return { kind: 'avatar', frame: stillFor(o.bot), chosen: true, ...(o.still ? { own: ownStillUrl(o.bot, o.still) } : {}) }
+  if (p?.kind === 'avatar') {
+    const loop = o.still && o.loop && !o.bot.includes('@') ? { loop: ownLoopUrl(o.bot, o.loop) } : {}
+    return { kind: 'avatar', frame: stillFor(o.bot), chosen: true, ...(o.still ? { own: ownStillUrl(o.bot, o.still), ...loop } : {}) }
+  }
   if (p?.kind === 'image') return { kind: 'image', chosen: true, ...(o.still ? { src: ownStillUrl(o.bot, o.still) } : {}) }
   if (p?.kind === 'emoji') return { kind: 'emoji', emoji: p.emoji, color: p.color, bg: pictureBg(p.color), chosen: true }
   if (p?.kind === 'text') return { kind: 'text', text: p.text, color: p.color, bg: pictureBg(p.color), chosen: true }
@@ -56,6 +67,13 @@ export function decidePicture(o: { bot: string; picture?: string | null; emoji?:
   if (legacy) return { kind: 'emoji', emoji: legacy, color, bg: pictureBg(color), chosen: false }
   return { kind: 'text', text: initialsOfName(o.bot, o.displayName), color, bg: pictureBg(color), chosen: false }
 }
+
+/**
+ * Whether a picture plays its idle loop now: it has one, the page asked for it here (`play`: the
+ * "working…" row, a pointer over it), and the person has not asked for less motion. Otherwise the still.
+ */
+export const loopPlays = (o: { look: PictureLook; play: boolean; reducedMotion: boolean }): string | null =>
+  o.look.kind === 'avatar' && o.look.loop && o.play && !o.reducedMotion ? o.look.loop : null
 
 /** The "Give <bot> a face" nudge on a bot's page: once its list is read, while nothing is chosen and it has not been put away. */
 export const showPictureNudge = (o: { listed: boolean; chosen: boolean; dismissed: boolean }): boolean => o.listed && !o.chosen && !o.dismissed

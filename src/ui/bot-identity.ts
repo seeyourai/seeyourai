@@ -35,7 +35,7 @@ export const botColor = (name: string): string =>
 // avatar when it has one), as the fleet reports them, registered like
 // the hues; BotPicture reads them here so a row needs no setting passed down. A change tells
 // whoever draws a picture (a picker that saved), through the subscription.
-export interface KnownPicture { picture: string; emoji: string; still: string }
+export interface KnownPicture { picture: string; emoji: string; still: string; loop: string }
 const botPictures = new Map<string, KnownPicture>()
 const pictureListeners = new Set<() => void>()
 let pictureVersion = 0
@@ -48,12 +48,12 @@ export const subscribePictures = (fn: () => void): (() => void) => {
 export const picturesVersion = (): number => pictureVersion
 
 /** What the fleet reports for each bot; a bot that reports neither loses an old one. */
-export function registerPictures(bots: Iterable<{ bot: string; picture?: string | null; emoji?: string | null; avatarStill?: string | null }>): void {
+export function registerPictures(bots: Iterable<{ bot: string; picture?: string | null; emoji?: string | null; avatarStill?: string | null; avatarLoop?: string | null }>): void {
   let changed = false
   for (const b of bots) {
-    const next = { picture: b.picture ?? '', emoji: b.emoji ?? '', still: b.avatarStill ?? '' }
+    const next = { picture: b.picture ?? '', emoji: b.emoji ?? '', still: b.avatarStill ?? '', loop: b.avatarLoop ?? '' }
     const old = botPictures.get(b.bot)
-    if (old && old.picture === next.picture && old.emoji === next.emoji && old.still === next.still) continue
+    if (old && old.picture === next.picture && old.emoji === next.emoji && old.still === next.still && old.loop === next.loop) continue
     if (next.picture || next.emoji || next.still) botPictures.set(b.bot, next)
     else if (!botPictures.delete(b.bot)) continue
     changed = true

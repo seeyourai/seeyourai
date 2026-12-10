@@ -11,10 +11,16 @@
 // canvas (BotPicture). The page makes it, from the model, and sends it (saveStill); it counts only
 // while it is newer than the model (ownStill), so a model swapped by hand is never shown with the
 // old one's picture. A new model drops the old still; "Remove your own model" moves it aside with the model.
+//
+// And its LOOP: a couple of seconds of the model at rest, breathing and blinking, as a strip of
+// frames in one WebP (avatar-loop.webp, lib/bot/avatar-loop.ts). Same rules as the still: made by
+// the page, checked here by its bytes and size, counted only while newer than the model, dropped
+// with a new model and moved aside with a removed one. A bot without one shows its still.
 
 import { open, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeStreamAtomic } from '../core/atomic-write.ts'
+import { LOOP_HEAD_BYTES, loopProblem, MAX_LOOP_BYTES } from './avatar-loop.ts'
 
 export const AVATAR_FILE = 'avatar.vrm'
 /** Where "Remove your own model" moves the bot's own avatar (one, the last). */
@@ -46,6 +52,35 @@ export class AvatarError extends Error {
 }
 
 export interface CustomAvatar { path: string; size: number; mtimeMs: number }
+
+/**
+ * Which model a file is: its size and time, the same as its ETag (without the quotes). A page that
+ * draws a still or a loop says which model it drew (`?model=`), so a picture of a model that has
+ * since been replaced is refused rather than kept as the new one's.
+ */
+export const modelVersion = (m: { size: number; mtimeMs: number }) => `${m.size}-${Math.round(m.mtimeMs)}`
+
+/**
+ * Write `bytes` as `name` only if the model is still the one `model` names, checked before and
+ * after the write: a model replaced in between drops what was written (409).
+ */
+async function keepForModel(botDir: string, name: string, bytes: Uint8Array, model: string | null, what: string): Promise<void> {
+  const stale = () => new AvatarError(`the ${what} was drawn from a model that has since been replaced`, 409)
+  if (!model) throw new AvatarError(`say which model the ${what} was drawn from (?model=)`, 400)
+  const before = await customAvatar(botDir)
+  if (!before) throw new AvatarError(`this agent has no avatar of its own to make a ${what} of`, 409)
+  if (modelVersion(before) !== model) throw stale()
+  try {
+    await writeStreamAtomic(join(botDir, name), new Blob([bytes]).stream())
+  } catch (e) {
+    throw new AvatarError(e instanceof Error ? e.message : String(e), 500)
+  }
+  const after = await customAvatar(botDir)
+  if (!after || modelVersion(after) !== model) {
+    await rm(join(botDir, name), { force: true }).catch(() => {})
+    throw stale()
+  }
+}
 
 /** The bot's own avatar, when it has one that may be served; null otherwise (none, unreadable, too big, not a glTF binary). */
 export async function customAvatar(botDir: string): Promise<CustomAvatar | null> {
@@ -95,8 +130,9 @@ export async function saveAvatar(botDir: string, body: ReadableStream<Uint8Array
         if (why) throw notVrm(why)
       },
     })
-    // The old model's still is not a picture of this one.
+    // The old model's still and loop are not pictures of this one.
     await dropStill(botDir)
+    await rm(join(botDir, LOOP_FILE), { force: true })
     return { size }
   } catch (e) {
     if (e instanceof AvatarError) throw e
@@ -168,11 +204,25 @@ export async function ownStill(botDir: string): Promise<OwnStill | null> {
  * bytes, not by what it is called) under MAX_STILL_BYTES. Refused (AvatarError) when the bot
  * has no model of its own to be a still of (409).
  */
-export async function saveStill(botDir: string, body: ReadableStream<Uint8Array> | null, declared: number | null): Promise<OwnStill> {
+export async function saveStill(botDir: string, body: ReadableStream<Uint8Array> | null, declared: number | null, model: string | null = null): Promise<OwnStill> {
   const tooBig = () => new AvatarError(`a still can be at most ${MAX_STILL_BYTES / 1024} KB`, 413)
   if (declared !== null && declared > MAX_STILL_BYTES) throw tooBig()
   if (!(await customAvatar(botDir))) throw new AvatarError('this agent has no avatar of its own to make a still of', 409)
   if (!body) throw new AvatarError('no picture was sent', 400)
+  const bytes = await readUpTo(body, MAX_STILL_BYTES, tooBig)
+  const type = stillType(bytes)
+  if (!type) throw new AvatarError('a still must be a WebP or PNG picture', 400)
+  const name = STILL_FILES[type]
+  await keepForModel(botDir, name, bytes, model, 'still')
+  // The other kind, from an earlier browser, goes: one still at a time.
+  for (const other of Object.values(STILL_FILES)) if (other !== name) await rm(join(botDir, other), { force: true }).catch(() => {})
+  const still = await ownStill(botDir)
+  if (!still) throw new AvatarError('the still was saved but cannot be read back', 500)
+  return still
+}
+
+/** A whole body, refused with `tooBig()` as soon as it passes `max` bytes. */
+async function readUpTo(body: ReadableStream<Uint8Array>, max: number, tooBig: () => Error): Promise<Uint8Array> {
   const chunks: Uint8Array[] = []
   let total = 0
   const reader = body.getReader()
@@ -180,25 +230,62 @@ export async function saveStill(botDir: string, body: ReadableStream<Uint8Array>
     const { done, value } = await reader.read()
     if (done) break
     total += value.byteLength
-    if (total > MAX_STILL_BYTES) { await reader.cancel().catch(() => {}); throw tooBig() }
+    if (total > max) { await reader.cancel().catch(() => {}); throw tooBig() }
     chunks.push(value)
   }
   const bytes = new Uint8Array(total)
   let at = 0
   for (const c of chunks) { bytes.set(c, at); at += c.byteLength }
-  const type = stillType(bytes)
-  if (!type) throw new AvatarError('a still must be a WebP or PNG picture', 400)
-  const name = STILL_FILES[type]
+  return bytes
+}
+
+/** The idle loop of the bot's own model (lib/bot/avatar-loop.ts). */
+export const LOOP_FILE = 'avatar-loop.webp'
+
+export interface OwnLoop { path: string; type: 'image/webp'; size: number; mtimeMs: number; version: string }
+
+/**
+ * The loop of the bot's own model, when there is one that may be shown: the bot has its own avatar,
+ * and the loop is a strip of the right shape under the cap, made at or after that model.
+ */
+export async function ownLoop(botDir: string): Promise<OwnLoop | null> {
+  const model = await customAvatar(botDir)
+  if (!model) return null
+  const path = join(botDir, LOOP_FILE)
   try {
-    await writeStreamAtomic(join(botDir, name), new Blob([bytes]).stream())
-    // The other kind, from an earlier browser, goes: one still at a time.
-    for (const other of Object.values(STILL_FILES)) if (other !== name) await rm(join(botDir, other), { force: true })
-  } catch (e) {
-    throw new AvatarError(e instanceof Error ? e.message : String(e), 500)
+    const st = await stat(path)
+    if (!st.isFile() || st.size > MAX_LOOP_BYTES || st.size < LOOP_HEAD_BYTES || st.mtimeMs < model.mtimeMs) return null
+    const fh = await open(path, 'r')
+    try {
+      const head = new Uint8Array(LOOP_HEAD_BYTES)
+      await fh.read(head, 0, LOOP_HEAD_BYTES, 0)
+      if (loopProblem(head)) return null
+    } finally {
+      await fh.close()
+    }
+    return { path, type: 'image/webp', size: st.size, mtimeMs: st.mtimeMs, version: versionOf(st.mtimeMs, st.size) }
+  } catch {
+    return null
   }
-  const still = await ownStill(botDir)
-  if (!still) throw new AvatarError('the still was saved but cannot be read back', 500)
-  return still
+}
+
+/**
+ * Keep the loop of the bot's own model, sent by a page that drew it: a still WebP strip of
+ * LOOP_FRAMES square frames (by its bytes) under MAX_LOOP_BYTES. Refused (AvatarError) when the
+ * bot has no model of its own (409).
+ */
+export async function saveLoop(botDir: string, body: ReadableStream<Uint8Array> | null, declared: number | null, model: string | null = null): Promise<OwnLoop> {
+  const tooBig = () => new AvatarError(`a loop can be at most ${MAX_LOOP_BYTES / 1024} KB`, 413)
+  if (declared !== null && declared > MAX_LOOP_BYTES) throw tooBig()
+  if (!(await customAvatar(botDir))) throw new AvatarError('this agent has no avatar of its own to make a loop of', 409)
+  if (!body) throw new AvatarError('no loop was sent', 400)
+  const bytes = await readUpTo(body, MAX_LOOP_BYTES, tooBig)
+  const why = loopProblem(bytes.subarray(0, LOOP_HEAD_BYTES))
+  if (why) throw new AvatarError(why, 400)
+  await keepForModel(botDir, LOOP_FILE, bytes, model, 'loop')
+  const loop = await ownLoop(botDir)
+  if (!loop) throw new AvatarError('the loop was saved but cannot be read back', 500)
+  return loop
 }
 
 /** Drop the still of a model that is being replaced. */
@@ -206,8 +293,8 @@ export async function dropStill(botDir: string): Promise<void> {
   for (const name of Object.values(STILL_FILES)) await rm(join(botDir, name), { force: true })
 }
 
-/** "Use default" for the still: moved aside with the model (`<name>.bak`), never deleted. */
+/** "Use default" for the still and the loop: moved aside with the model (`<name>.bak`), never deleted. */
 async function stillAside(botDir: string): Promise<void> {
   const names = new Set(await readdir(botDir).catch(() => [] as string[]))
-  for (const name of Object.values(STILL_FILES)) if (names.has(name)) await rename(join(botDir, name), join(botDir, `${name}.bak`))
+  for (const name of [...Object.values(STILL_FILES), LOOP_FILE]) if (names.has(name)) await rename(join(botDir, name), join(botDir, `${name}.bak`))
 }

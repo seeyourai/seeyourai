@@ -6,6 +6,8 @@
 // arg 'own-avatar': every bot has chosen a picture, and helperbot has a model of its own (the
 // skeleton buddy of examples/buddies, as its avatar.vrm) but no still of it yet: the first page that
 // shows the model makes one (src/ui/avatar/own-still.ts), and the lists draw it.
+// arg 'own-avatar-loop': the same, with helperbot running; the page also makes the model's idle loop
+// (src/ui/avatar/own-loop.ts).
 // arg 'renamed': helperbot is running and has a display name, "Garden helper" (BOT_DISPLAY_NAME); its
 // ID, folder and .env are still helperbot.
 // arg 'picture-image': alphabot's picture is an uploaded still (picture.png), and a short web chat
@@ -21,12 +23,15 @@ import { HOUR, hostStandIns, psStandIn, standIns, startExample, type StageCtx } 
 const TOKEN = 'TELEGRAM_BOT_TOKEN=123456789:AAHexampleExampleExampleExample00'
 const WEB = "BOT_CMD='claude --dangerously-load-development-channels server:mail server:web'"
 const TELEGRAM = "BOT_CMD='claude --channels plugin:telegram@claude-plugins-official --dangerously-load-development-channels server:mail server:web'"
-const BOTS = [
-  { name: 'alphabot', env: [TELEGRAM, TOKEN], pane: 1000, procs: ['telegram', 'mail', 'web'] as const },
-  { name: 'betabot', env: [WEB], pane: 2000, procs: ['mail'] as const },
+type ExampleBot = { name: string; env: string[]; pane?: number; procs?: readonly ('telegram' | 'mail' | 'web')[] }
+const BOTS: ExampleBot[] = [
+  { name: 'alphabot', env: [TELEGRAM, TOKEN], pane: 1000, procs: ['telegram', 'mail', 'web'] },
+  { name: 'betabot', env: [WEB], pane: 2000, procs: ['mail'] },
   { name: 'gammabot', env: [WEB] },
   { name: 'helperbot', env: [TELEGRAM, TOKEN] },
 ]
+/** arg 'own-avatar-loop': the same, with helperbot running. */
+const HELPER_RUNNING: ExampleBot[] = BOTS.map(b => (b.name === 'helperbot' ? { ...b, env: [WEB], pane: 3000, procs: ['mail', 'web'] } : b))
 
 /** arg 'started-from': this computer runs 2026.12.22; betabot started on 2026.12.20 and alphabot on 2026.12.22. */
 const NOW_VERSION = '2026.12.22'
@@ -112,12 +117,12 @@ function examplePng(size = 128): Buffer {
   return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))])
 }
 
-function exampleMachine(root: string, host: string, now: number, startedFrom: boolean, own: boolean, renamed = false, about = false, pictured = false): void {
+function exampleMachine(root: string, host: string, now: number, startedFrom: boolean, own: boolean, renamed = false, about = false, pictured = false, bots: ExampleBot[] = BOTS): void {
   const home = join(root, '.seeyourai')
   const botsDir = join(home, 'bots')
   mkdirSync(botsDir, { recursive: true })
   const { sh } = standIns(root)
-  for (const b of BOTS) {
+  for (const b of bots) {
     const dir = join(root, 'bots', b.name)
     mkdirSync(join(dir, 'memory'), { recursive: true })
     writeFileSync(join(dir, 'AGENTS.md'), about && b.name === 'helperbot' ? ABOUT_MD : `# ${b.name}\n`)
@@ -132,7 +137,7 @@ function exampleMachine(root: string, host: string, now: number, startedFrom: bo
   mkdirSync(tg, { recursive: true })
   writeFileSync(join(tg, 'access.json'), JSON.stringify({ dmPolicy: 'allowlist', allowFrom: ['111111111', '222222222'], groups: {}, pending: {} }, null, 2))
 
-  const running = BOTS.filter(b => b.pane)
+  const running = bots.filter(b => b.pane)
   sh('tmux', `args="$*"
 case "$args" in
 ${running.map(b => `  *=${b.name}:*pane_pid*) echo ${b.pane} ;;\n  *=${b.name}:*session_created*) echo ${Math.floor((now - 3 * HOUR) / 1000)} ;;`).join('\n')}
@@ -152,10 +157,17 @@ esac`)
 
 export async function serve(ctx: StageCtx): Promise<void> {
   const startedFrom = ctx.arg === 'started-from'
-  const own = ctx.arg === 'own-avatar'
+  const own = ctx.arg === 'own-avatar' || ctx.arg === 'own-avatar-loop'
   const pictured = ctx.arg === 'picture-image'
-  exampleMachine(ctx.root, ctx.host, ctx.now, startedFrom, own, ctx.arg === 'renamed', ctx.arg === 'about', pictured)
+  const bots = ctx.arg === 'own-avatar-loop' ? HELPER_RUNNING : BOTS
+  exampleMachine(ctx.root, ctx.host, ctx.now, startedFrom, own, ctx.arg === 'renamed', ctx.arg === 'about', pictured, bots)
   if (own) writeFileSync(join(ctx.root, 'bots', 'helperbot', AVATAR_FILE), await skeletonVrm())
+  if (ctx.arg === 'own-avatar-loop') {
+    // One message, just sent: helperbot is on it.
+    const threads = join(ctx.root, '.seeyourai', 'channels', 'helperbot', 'web', 'threads')
+    mkdirSync(threads, { recursive: true })
+    writeFileSync(join(threads, 'voice.jsonl'), JSON.stringify({ id: 'm1', direction: 'in', text: 'Can you plan the watering for this week?', ts: new Date(ctx.now - 60_000).toISOString() }) + '\n')
+  }
   if (pictured) {
     writeFileSync(join(ctx.root, 'bots', 'alphabot', 'picture.png'), examplePng())
     const threads = join(ctx.root, '.seeyourai', 'channels', 'alphabot', 'web', 'threads')
@@ -167,11 +179,13 @@ export async function serve(ctx: StageCtx): Promise<void> {
       line('m2', 'out', 'Watered the tomatoes by the gate.', 40),
     ].join('\n') + '\n')
   }
-  const running = new Set(BOTS.filter(b => b.pane).map(b => b.name))
+  const running = new Set(bots.filter(b => b.pane).map(b => b.name))
   await startExample({
     ctx,
     ...(startedFrom ? { version: NOW_VERSION } : {}),
     hasSession: s => running.has(s),
+    // arg 'own-avatar-loop': helperbot's screen is Claude Code at its prompt, so it reads as running and ready.
+    ...(ctx.arg === 'own-avatar-loop' ? { capture: () => ['> Water the tomatoes at six.', '', '⏺ Done: a reminder at 18:00.', '', '─'.repeat(44), '❯ ', '─'.repeat(44)].join('\n') } : {}),
     botAdmin: {
       telegramFetch: async () => Response.json({ ok: true, result: { id: 123456789, is_bot: true, first_name: 'Example', username: 'example_demo_bot' } }),
     },

@@ -8,12 +8,17 @@
 // else a frame of assets/eyebot-stills.webp (made by tools/media/bot-stills.ts), which also shows until the
 // own still loads and if it cannot. A bot on another computer carries its picture over with its listing
 // (its still is read through this computer); until that is read, it wears its letters.
+//
+// A bot with its own model may also have an idle loop of it (lib/bot/avatar-loop.ts): it plays where a
+// page asks (`animate`: the "working…" row) and while a mouse is over the picture (not a touch, which
+// would leave it playing after the tap), once the strip has loaded, over the still. With reduced motion, or without a loop, the still stays.
 
-import { useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from './ui/avatar.tsx'
 import { avatarColors } from '../avatar/avatar-color.ts'
 import { botDisplayName, botPictureOf, namesVersion, picturesVersion, qualify, subscribeNames, subscribePictures } from '../bot-identity.ts'
-import { decidePicture, STILL_FRAMES, STILLS_URL, type PictureLook } from '../bot-picture.ts'
+import { decidePicture, loopPlays, STILL_FRAMES, STILLS_URL, type PictureLook } from '../bot-picture.ts'
+import { LOOP_FRAMES, LOOP_MS } from '../../lib/bot/avatar-loop.ts'
 import { initialsOfName, PICTURE_INK, pictureBg, pictureColorOf } from '../../lib/bot/picture.ts'
 import type { BotStatusKind } from '../bot-status.ts'
 import { StarIcon } from 'lucide-react'
@@ -46,8 +51,42 @@ const DOT: Record<PictureStatus, string> = {
   off: 'bg-(--off)',
 }
 
-/** What the picture is made of, without the chrome: the face of the avatar. */
-export function PictureFace({ look, size, bot, imageSrc }: { look: PictureLook; size: PictureSize; bot: string; imageSrc?: string }) {
+/** Whether the person asked for less motion (their system setting); false where it cannot be read. */
+const REDUCE = '(prefers-reduced-motion: reduce)'
+const subscribeMotion = (fn: () => void) => {
+  const m = typeof matchMedia === 'function' ? matchMedia(REDUCE) : null
+  m?.addEventListener('change', fn)
+  return () => m?.removeEventListener('change', fn)
+}
+const reducedNow = () => typeof matchMedia === 'function' && matchMedia(REDUCE).matches
+export const useReducedMotion = (): boolean => useSyncExternalStore(subscribeMotion, reducedNow, () => false)
+
+/** `src` once the browser has it, so a loop takes over from the still only when it can draw; null until then, and if it cannot load. */
+function useLoaded(src: string | null): string | null {
+  const [ready, setReady] = useState<string | null>(null)
+  useEffect(() => {
+    if (!src) return
+    let live = true
+    const img = new Image()
+    img.onload = () => { if (live) setReady(src) }
+    img.src = src
+    return () => { live = false }
+  }, [src])
+  return src && ready === src ? src : null
+}
+
+/** The idle loop over the still: its strip stepped through (styles.css .avatar-loop), on the same backdrop, hidden with reduced motion. */
+function LoopFace({ src, back }: { src: string; back: CSSProperties }) {
+  const strip = { '--loop': `url(${src})`, '--frames': LOOP_FRAMES, '--loop-ms': `${LOOP_MS}ms` } as CSSProperties
+  return (
+    <span aria-hidden className="avatar-backdrop absolute inset-0 rounded-full overflow-hidden motion-reduce:hidden" style={back} data-loop="">
+      <span className="avatar-loop block size-full" style={strip} />
+    </span>
+  )
+}
+
+/** What the picture is made of, without the chrome: the face of the avatar. `loop`: its idle loop's address, to play it over the still. */
+export function PictureFace({ look, size, bot, imageSrc, loop }: { look: PictureLook; size: PictureSize; bot: string; imageSrc?: string; loop?: string | null }) {
   if (look.kind === 'avatar') {
     const style: CSSProperties = {
       backgroundImage: `url(${STILLS_URL})`,
@@ -60,7 +99,7 @@ export function PictureFace({ look, size, bot, imageSrc }: { look: PictureLook; 
     const eyebot = <AvatarFallback className="avatar-backdrop" style={back}><span className="size-full rounded-full bg-no-repeat" style={style} data-still={look.frame} /></AvatarFallback>
     if (!look.own) return eyebot
     // Its own model's still; Eye-bot shows until it loads, and stays if it cannot.
-    return <><AvatarImage src={look.own} alt="" className="avatar-backdrop" style={back} data-own-still="" />{eyebot}</>
+    return <><AvatarImage src={look.own} alt="" className="avatar-backdrop" style={back} data-own-still="" />{eyebot}{loop && <LoopFace src={loop} back={back} />}</>
   }
   if (look.kind === 'image') {
     const color = pictureColorOf(bot)
@@ -96,7 +135,7 @@ export function usePictureLook(bot: string): PictureLook {
   return decidePicture({ bot, picture: known?.picture, emoji: known?.emoji, still: known?.still, displayName: botDisplayName(bot) })
 }
 
-export function BotPicture({ bot, host, size = 'md', status, picture, emoji, still, imageSrc, lead, className }: {
+export function BotPicture({ bot, host, size = 'md', status, picture, emoji, still, imageSrc, lead, animate, className }: {
   bot: string
   host?: string | null
   size?: PictureSize
@@ -109,17 +148,24 @@ export function BotPicture({ bot, host, size = 'md', status, picture, emoji, sti
   imageSrc?: string
   /** The lead bot: a small star on the picture. */
   lead?: boolean
+  /** Play its idle loop, when it has one (the "working…" row). Without this it plays only under a mouse. */
+  animate?: boolean
   className?: string
 }) {
   // A saved choice re-draws every picture of the bot at once.
   useSyncExternalStore(subscribePictures, picturesVersion, picturesVersion)
   useSyncExternalStore(subscribeNames, namesVersion, namesVersion)
   const known = botPictureOf(qualify(bot, host)) ?? botPictureOf(bot)
-  const look = decidePicture({ bot: qualify(bot, host), picture: picture !== undefined ? picture : known?.picture, emoji: emoji !== undefined ? emoji : known?.emoji, still: still !== undefined ? still : known?.still, displayName: botDisplayName(qualify(bot, host)) || botDisplayName(bot) })
+  const look = decidePicture({ bot: qualify(bot, host), picture: picture !== undefined ? picture : known?.picture, emoji: emoji !== undefined ? emoji : known?.emoji, still: still !== undefined ? still : known?.still, loop: still !== undefined ? null : known?.loop, displayName: botDisplayName(qualify(bot, host)) || botDisplayName(bot) })
   const shownSrc = look.kind === 'image' ? (imageSrc || look.src) : undefined
+  const [pointer, setPointer] = useState(false)
+  const reduced = useReducedMotion()
+  const loop = useLoaded(loopPlays({ look, play: !!animate || pointer, reducedMotion: reduced }))
+  const hasLoop = look.kind === 'avatar' && !!look.loop
   const avatar = (
-    <Avatar className={cn(BOX[size], lead ? undefined : className)} aria-hidden data-testid="bot-picture" data-kind={look.kind} data-own={look.kind === 'avatar' && look.own ? 'yes' : undefined} data-picture-image={look.kind === 'image' ? '' : undefined} data-image-src={shownSrc} data-chosen={look.chosen ? 'yes' : 'no'} data-pic-size={size}>
-      <PictureFace look={look} size={size} bot={qualify(bot, host)} imageSrc={imageSrc} />
+    <Avatar className={cn(BOX[size], lead ? undefined : className)} aria-hidden data-testid="bot-picture" data-kind={look.kind} data-own={look.kind === 'avatar' && look.own ? 'yes' : undefined} data-picture-image={look.kind === 'image' ? '' : undefined} data-image-src={shownSrc} data-chosen={look.chosen ? 'yes' : 'no'} data-pic-size={size} data-has-loop={hasLoop ? 'yes' : undefined}
+      onPointerEnter={hasLoop ? e => { if (e.pointerType === 'mouse') setPointer(true) } : undefined} onPointerLeave={hasLoop ? () => setPointer(false) : undefined}>
+      <PictureFace look={look} size={size} bot={qualify(bot, host)} imageSrc={imageSrc} loop={loop} />
       {status && <AvatarBadge className={cn(DOT[status], BADGE[size])} data-testid="bot-picture-status" data-status={status} />}
     </Avatar>
   )

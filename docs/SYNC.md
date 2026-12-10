@@ -40,6 +40,12 @@ tracked file that went missing in the same sync) is committed as the move. `hist
 own opt-in and is never held. The guard never stages a held file, and if it fails the sync carries on
 without it.
 
+The pictures the dashboard makes from an agent's own model (`avatar-still.webp` or `.png`,
+`avatar-loop.webp`) and what **Use the default** moves aside (`avatar.vrm.bak` and those files with
+`.bak`) are held back the same way, at the top of the agent's folder, but with no log line or
+warning: any page remakes the still and the loop when they are missing. `avatar.vrm` itself is part
+of the brain.
+
 ```
 seeyourai agent brain-check [agent]   # what is being held back, and where to move it
 ```

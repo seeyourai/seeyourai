@@ -14,7 +14,7 @@ import { gatherBriefs } from '../src/commands/fleet.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { hostRoute } from '../src/lib/access/host-credential.ts'
-import { AVATAR_ASIDE, AVATAR_FILE, MAX_STILL_BYTES, ownStill, STILL_FILES, stillType } from '../src/lib/bot/avatar.ts'
+import { AVATAR_ASIDE, AVATAR_FILE, customAvatar, MAX_STILL_BYTES, modelVersion, ownStill, STILL_FILES, stillType } from '../src/lib/bot/avatar.ts'
 import { findPeer, type Fetch, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
 import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
 import { createRemoteFleet } from '../src/lib/channels/remote-fleet.ts'
@@ -27,7 +27,7 @@ const { BotPicture } = (await ui('components/BotPicture.tsx')) as {
 }
 const { registerPictures, botPictureOf } = (await ui('bot-identity.ts')) as {
   registerPictures: (b: { bot: string; picture?: string; emoji?: string; avatarStill?: string }[]) => void
-  botPictureOf: (b: string) => { picture: string; emoji: string; still: string } | null
+  botPictureOf: (b: string) => { picture: string; emoji: string; still: string; loop: string } | null
 }
 const html = (p: Parameters<typeof BotPicture>[0]) => renderToStaticMarkup(createElement(BotPicture, p))
 
@@ -76,7 +76,10 @@ const call = async (bot: string, init: RequestInit = {}, ctx: RouteCtx = FULL, e
   const url = new URL(`http://127.0.0.1/api/bot/${bot}/avatar-still${extra}`)
   return (await avatarRoutes(new Request(url.href, init), url, ctx, o()))!
 }
-const put = (bot: string, body: Uint8Array | string, ctx: RouteCtx = FULL) => call(bot, { method: 'PUT', body, headers: { 'content-type': 'image/webp' } }, ctx)
+/** The version of the model on disk now, as a page that drew from it says it (?model=). */
+const modelOf = async (bot: string) => { const m = await customAvatar(join(root, 'brains', bot)); return m ? modelVersion(m) : 'none' }
+const put = async (bot: string, body: Uint8Array | string, ctx: RouteCtx = FULL, model?: string) =>
+  call(bot, { method: 'PUT', body, headers: { 'content-type': 'image/webp' } }, ctx, `?model=${model ?? (await modelOf(bot))}`)
 
 describe('the type of a still', () => {
   test('a WebP or a PNG by its bytes; anything else is none', () => {
@@ -286,7 +289,7 @@ describe('what is drawn', () => {
 
   test("the page's list feeds it, for this computer's bots and another's", () => {
     registerPictures([{ bot: 'stillbot', picture: 'avatar', avatarStill: 'v2' }, { bot: 'stillfarbot@demo-mac', picture: 'avatar', avatarStill: 'v3' }])
-    expect(botPictureOf('stillbot')).toEqual({ picture: 'avatar', emoji: '', still: 'v2' })
+    expect(botPictureOf('stillbot')).toEqual({ picture: 'avatar', emoji: '', still: 'v2', loop: '' })
     expect(html({ bot: 'stillbot' })).toContain('data-own="yes"')
     expect(html({ bot: 'stillfarbot', host: 'demo-mac' })).toContain('data-own="yes"')
     // The still went (Use default): Eye-bot again.

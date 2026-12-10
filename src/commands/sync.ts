@@ -35,7 +35,7 @@ import {
 } from '../lib/system/git.ts'
 import { isDir } from '../lib/core/paths.ts'
 import { legacyPathOf } from '../lib/bot/agent-folder.ts'
-import { findHeld, findHeldDeletions, isHeldDeletion, readAllow, readHeld, saveHeld, type Held } from '../lib/bot/brain-guard.ts'
+import { findHeld, findHeldDeletions, isGenerated, isHeldDeletion, readAllow, readHeld, saveHeld, type Held } from '../lib/bot/brain-guard.ts'
 import { relative } from 'node:path'
 import { realpath } from 'node:fs/promises'
 
@@ -86,7 +86,8 @@ async function holdBackWorkingFiles(ctx: BotContext, log: Logger, extraPaths: st
     for (const p of g.released ?? []) await log(`released the pin on deleted ${p}: held 24 h; the deletion is committed now`)
     untracked = g.untracked
     const held = g.held
-    const fresh = await saveHeld(ctx.stateDir, held)
+    // The dashboard's own avatar files are held back quietly: there is nothing for the owner to move.
+    const fresh = (await saveHeld(ctx.stateDir, held)).filter(h => !isGenerated(h))
     for (const h of fresh) await log(`held back from the brain: ${h.path} (${h.reason}); left on disk. Move it to the agent's data folder (see docs/SYNC.md)`)
     if (fresh.length) {
       // One warning per tick, however many files: the count and the first few paths.

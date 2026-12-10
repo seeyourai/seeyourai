@@ -69,6 +69,8 @@ export interface FleetBot {
   picture?: string
   /** The version of the still of its own avatar (`/api/bot/<bot>/avatar-still?v=`), when it has one; absent: Eye-bot. */
   avatarStill?: string
+  /** The version of its idle loop (`/api/bot/<bot>/avatar-loop?v=`), only while its own avatar is chosen; absent: the still. */
+  avatarLoop?: string
   /** BOT_EMOJI from before pictures: still worn until a picture is chosen. */
   emoji?: string
   /** The name people see for it (BOT_DISPLAY_NAME); absent = none, its ID shows. Draw it with botLabel (bot-identity.ts). */
@@ -211,7 +213,7 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'avatarLoop' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'sleep' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'harness'>>
 /** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
@@ -1275,8 +1277,11 @@ export const api = {
   setAvatar: (bot: string, file: File) =>
     requestJSON<{ ok: true; size: number }>(`/api/bot/${encodeURIComponent(bot)}/avatar`, { method: 'POST', body: file, type: 'model/gltf-binary' }),
   /** Keep a still of the bot's own avatar (a WebP or PNG the page drew from it): every page then draws that for it. */
-  setAvatarStill: (bot: string, picture: Blob) =>
-    requestJSON<{ ok: true; version: string }>(`/api/bot/${encodeURIComponent(bot)}/avatar-still`, { method: 'PUT', body: picture, type: picture.type || 'image/png' }),
+  setAvatarStill: (bot: string, picture: Blob, model: string) =>
+    requestJSON<{ ok: true; version: string }>(`/api/bot/${encodeURIComponent(bot)}/avatar-still?model=${encodeURIComponent(model)}`, { method: 'PUT', body: picture, type: picture.type || 'image/png' }),
+  /** Keep the idle loop of the bot's own model (a WebP strip, lib/bot/avatar-loop.ts), drawn by this page. */
+  setAvatarLoop: (bot: string, loop: Blob, model: string) =>
+    requestJSON<{ ok: true; version: string; size: number }>(`/api/bot/${encodeURIComponent(bot)}/avatar-loop?model=${encodeURIComponent(model)}`, { method: 'PUT', body: loop, type: 'image/webp' }),
   /** Use the default avatar again (the bot's own is moved aside to avatar.vrm.bak, and its still beside it). */
   resetAvatar: (bot: string) => postJSON<{ ok: true; moved: boolean }>(`/api/bot/${encodeURIComponent(bot)}/avatar/reset`, {}),
   /** How the bot is drawn on every page (BOT_PICTURE): `{ kind: 'none' }` clears it. Answers the stored value. */

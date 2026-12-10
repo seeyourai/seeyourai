@@ -13,6 +13,7 @@ import { botTabHref } from '../bot-tabs.ts'
 import { avatarTiles, nudgeKey, removeOwnPrompt, SUGGESTED_EMOJI, WAY_HINTS } from '../bot-picture.ts'
 import { hasOwn } from '../avatar/BotAvatar.tsx'
 import { ensureOwnStill } from '../avatar/own-still.ts'
+import { ensureOwnLoop } from '../avatar/own-loop.ts'
 import { refreshBots } from '../useBotList.ts'
 import { cleanPictureText, initialsOfName, isOneEmoji, MAX_PICTURE_IMAGE_BYTES, parsePicture, PICTURE_COLORS, pictureColorOf, type PictureColorId } from '../../lib/bot/picture.ts'
 import { hasPictureImage, pictureImageUrl, preparePictureImage } from '../picture-image.ts'
@@ -59,7 +60,7 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
   const [imageVersion, setImageVersion] = useState(known?.kind === 'image' ? (listedStill ?? '') : '')
   const input = useRef<HTMLInputElement | null>(null)
   const imageInput = useRef<HTMLInputElement | null>(null)
-  useEffect(() => { let live = true; void hasOwn(bot).then(h => { if (!live) return; setOwn(h); if (h) void ensureOwnStill(bot) /* a model put there by hand has no still yet */ }); return () => { live = false } }, [bot])
+  useEffect(() => { let live = true; void hasOwn(bot).then(h => { if (!live) return; setOwn(h); if (h) void ensureOwnStill(bot).then(ok => ok && ensureOwnLoop(bot)) /* a model put there by hand, or from before loops, has no still or loop yet */ }); return () => { live = false } }, [bot])
   useEffect(() => { let live = true; void hasPictureImage(bot).then(h => { if (live && h) setHasImage(true) }); return () => { live = false } }, [bot])
 
   const value = draftValue(way, face, hasImage, emoji, text, color)
@@ -70,6 +71,8 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
     try {
       await api.setPicture(bot, body)
       await refreshBots() // registers it and updates every view (sidebar, nudge, Home) at once
+      // Their own model chosen again: its idle loop, if it has none yet. In the background; the still shows meanwhile.
+      if (body.kind === 'avatar' && own) void ensureOwnLoop(bot)
       setDone(said)
       onSaved?.()
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
@@ -83,6 +86,8 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
       const still = await ensureOwnStill(bot, { force: true })
       await api.setPicture(bot, { kind: 'avatar' })
       await refreshBots() // every picture of the bot redraws at once
+      // Its idle loop, in the background: a few seconds more of drawing, and the still shows until it is kept.
+      if (still) void ensureOwnLoop(bot, { force: true })
       setOwn(true); setWay('avatar'); setFace('character')
       setDone(`${file.name} (${(r.size / 1024 / 1024).toFixed(1)} MB) is ${bot}'s avatar now.${still ? '' : ' Its picture elsewhere stays Eye-bot: a still of it could not be made here.'}`)
       onSaved?.()

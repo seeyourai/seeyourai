@@ -473,6 +473,14 @@ where the browser has no WebGL, it is the orb.
   **Add your own (.vrm)** in the avatar grid under **Picture** on the agent's Settings tab. A still JPG, PNG or WebP goes in the same grid with **Add an image** (see [Agent picture](#agent-picture)). The model is shown in its own colours, and
   the agent's name is printed only if the model has a mesh named `NameTag`. Up to 30 MB; a file
   that is not a glTF binary is refused, and one that does not load shows the default.
+  When the model is chosen, the page also draws a two-second idle loop (breathing, a slight
+  sway, one blink) as a strip of 24 small frames in one WebP, kept beside it as
+  `avatar-loop.webp` (up to 300 KB, checked by its contents). The loop plays in the
+  "working…" row of the chat and while a mouse is over the picture; everywhere else, and
+  with reduced motion turned on, the still shows. A blink needs the model to have one. An
+  agent made before this, or one on another computer, shows its still. A browser that cannot
+  write WebP (Safari) and a chat-only device make no loop. A still or loop drawn from a model
+  that was replaced while it was drawn is refused, and the page draws the new one.
 - **Back to the default**: **Remove your own model** (it asks first) moves the file aside to `avatar.vrm.bak` (it is
   never deleted), or move it yourself.
 

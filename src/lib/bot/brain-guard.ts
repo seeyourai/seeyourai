@@ -9,6 +9,7 @@
 
 import { readFile, stat, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { AVATAR_ASIDE, LOOP_FILE, STILL_FILES } from './avatar.ts'
 
 export const MAX_BRAIN_FILE_BYTES = 5 * 1024 * 1024
 export const BRAIN_ALLOW_FILE = '.brain-allow'
@@ -47,9 +48,17 @@ export function isAllowed(allow: string[], rel: string): boolean {
   return allow.some(p => allowMatches(p, rel))
 }
 
+// Made by the dashboard from the agent's own model (lib/bot/avatar.ts), at the folder's root: its
+// still and idle loop (remade by any page that finds them missing), and what "Use default" moved
+// aside. Held back without a warning: nobody put them there to be moved.
+const GENERATED = new Set([...Object.values(STILL_FILES), LOOP_FILE].flatMap(n => [n, `${n}.bak`]).concat(AVATAR_ASIDE))
+export const GENERATED_REASON = "made by the dashboard from the agent's own model"
+export const isGenerated = (h: Held): boolean => h.reason === GENERATED_REASON
+
 /** Why the NAME of a new file says working file (cheap, no disk), or null. `rel` is relative to the agent's folder. */
 export function whyHeldByName(rel: string): string | null {
   const parts = rel.split('/')
+  if (parts.length === 1 && GENERATED.has(parts[0]!)) return GENERATED_REASON
   if (parts[0] === HISTORY_FOLDER && parts.length > 1) return null
   if (parts.length > 1 && ROOT_STATE_FOLDERS.has(parts[0]!)) return `inside the state folder ${parts[0]}/`
   const nm = parts.slice(0, -1).find(p => ANY_DEPTH_FOLDERS.has(p))

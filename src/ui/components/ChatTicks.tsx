@@ -6,7 +6,8 @@
 //   two ticks        the bot picked it up (its transcript shows it, or it answered)
 // Tapping the ticks (or a long press, or hovering on a computer) says it in plain words with the time.
 //
-// The row at the bottom of the thread (chat-ticks.ts workRow): the bot's picture and three quiet dots
+// The row at the bottom of the thread (chat-ticks.ts workRow): the bot's picture (its idle loop while it works,
+// when it has one) and three quiet dots
 // with "<bot> is working…" while it is on a turn, "waiting for permission" while a prompt waits for
 // you, "offline" when it is not running. Nothing when it is idle.
 
@@ -53,7 +54,7 @@ export function WorkingRow({ bot, label, text, kind = 'working' }: { bot: string
   const words = text ?? `${label} is working…`
   return (
     <div className={`chat-row out chat-working ${kind}`} role="status" aria-label={words.replace('…', '')} data-testid="chat-working" data-kind={kind}>
-      <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />
+      <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" animate={kind === 'working'} />
       <div className="chat-bubble chat-dots">
         {kind === 'working' && <span className="chat-dots-i" aria-hidden="true"><i /><i /><i /></span>}
         <span className="chat-working-text tiny faint">{words}</span>

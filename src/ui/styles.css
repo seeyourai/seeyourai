@@ -947,6 +947,11 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 }
 /* The soft circle of the bot's colour behind its character: the big one (Talk's header) and every small one (BotPicture). */
 .avatar-backdrop { background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--psdk-from) 28%, white), color-mix(in srgb, var(--psdk-to) 45%, white) 78%); }
+/* A bot's idle loop (lib/bot/avatar-loop.ts): --frames square frames side by side in one picture (--loop), stepped
+   through every --loop-ms. Here, not utilities: a steps() animation over a background needs its own keyframes. */
+@keyframes avatar-loop { from { background-position: 0% 0; } to { background-position: 100% 0; } }
+.avatar-loop { background-image: var(--loop); background-size: calc(var(--frames) * 100%) 100%; background-repeat: no-repeat; animation: avatar-loop var(--loop-ms) steps(var(--frames), jump-none) infinite; }
+@media (prefers-reduced-motion: reduce) { .avatar-loop { animation: none; } }
 .talk-head-dot { position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--bg); background: var(--off); }
 .talk-head-dot.ok { background: var(--ok); }
 /* Absolute, not height 100%: a button's content box does not always give its child a definite height, so the still sat at 0 and the colour showed through. The status dot is a later sibling, so it stays on top. */
