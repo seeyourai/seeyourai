@@ -15,37 +15,37 @@ export interface Async<T> {
 /** Fetch on mount and on an interval, paused while the tab is hidden (see poll.ts). A failed
  *  poll leaves the LAST GOOD data and shows the error beside it. A response after unmount is
  *  dropped. */
-export function usePoll<T>(fn: () => Promise<T>, everyMs = 30_000, deps: unknown[] = []): Async<T> {
+export function usePoll<T>(fn: (signal: AbortSignal) => Promise<T>, everyMs = 30_000, deps: unknown[] = []): Async<T> {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [nonce, setNonce] = useState(0)
-  const alive = useRef(true)
   const fnRef = useRef(fn)
   fnRef.current = fn
 
   const reload = useCallback(() => setNonce(n => n + 1), [])
 
   useEffect(() => {
-    alive.current = true
+    const controller = new AbortController()
+    const { signal } = controller
 
     const run = async () => {
       try {
-        const next = await fnRef.current()
-        if (!alive.current) return
+        const next = await fnRef.current(signal)
+        if (signal.aborted) return
         setData(next)
         setError(null)
       } catch (e) {
-        if (!alive.current) return
+        if (signal.aborted) return
         setError(e instanceof Error ? e.message : String(e))
       } finally {
-        if (alive.current) setLoading(false)
+        if (!signal.aborted) setLoading(false)
       }
     }
 
     const stop = startPolling(() => void run(), everyMs, typeof document === 'undefined' ? undefined : document)
     return () => {
-      alive.current = false
+      controller.abort()
       stop()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

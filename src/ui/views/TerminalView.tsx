@@ -107,8 +107,42 @@ export function KeyButtons({ disabled, onKey }: { disabled: boolean; onKey: (key
   )
 }
 
+function useTerminalPoll<T>(
+  read: (o: { confirmFresh: () => boolean; signal: AbortSignal }) => Promise<T>,
+  everyMs: number,
+  deps?: unknown[],
+) {
+  const last = useRef<AbortSignal | null>(null)
+  return usePoll(signal => {
+    // Mounting, picking a different pane or pressing Retry is a foreground read.
+    const opening = last.current !== signal
+    last.current = signal
+    return read({ confirmFresh: () => opening, signal })
+  }, everyMs, deps)
+}
+
+function TerminalReadError({ error, retry }: { error: string; retry: () => void }) {
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <ErrorBox error={error} />
+      <Button variant="outline" size="sm" onClick={retry}>Retry</Button>
+    </div>
+  )
+}
+
+function SdkPane({ name }: { name: string }) {
+  const transcript = useTerminalPoll(o => api.sdkTranscript(name, o), 3000, [name])
+  return (
+    <>
+      {transcript.error && <TerminalReadError error={transcript.error} retry={transcript.reload} />}
+      {transcript.data && <SdkTranscript bot={name} entries={transcript.data.entries} />}
+      {transcript.loading && <Loading what="transcript" />}
+    </>
+  )
+}
+
 function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
-  const pane = usePoll(() => api.termPane(name), 3000, [name])
+  const pane = useTerminalPoll(o => api.termPane(name, o), 3000, [name])
   // The bot's own command inventory feeds slash-command autocomplete in the
   // composer (same completion as the bot page's Run-a-command console). Fetched
   // once per bot; an ad-hoc session has no inventory, the fetch fails quietly,
@@ -167,7 +201,7 @@ function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
         </span>
       </div>
 
-      {pane.error && !pane.data && <ErrorBox error={pane.error} />}
+      {pane.error && <TerminalReadError error={pane.error} retry={pane.reload} />}
       {!pane.data && pane.loading && <Loading what="Capturing pane" />}
       {pane.data && (
         <div ref={bodyRef}>
@@ -211,7 +245,7 @@ function readDeepLink(): { bot: string | null; cmd: string } {
 }
 
 export function TerminalView() {
-  const sessions = usePoll(() => api.termSessions(), 10_000)
+  const sessions = useTerminalPoll(api.termSessions, 10_000)
   const [deepLink] = useState(readDeepLink)
   const [active, setActive] = useState<string | null>(deepLink.bot)
 
@@ -232,7 +266,7 @@ export function TerminalView() {
   const onSpawned = (session: string) => { setActive(session); sessions.reload() }
 
   if (!sessions.data) {
-    return sessions.error ? <ErrorBox error={sessions.error} /> : <Loading what="Listing sessions" />
+    return sessions.error ? <TerminalReadError error={sessions.error} retry={sessions.reload} /> : <Loading what="Listing sessions" />
   }
 
   return (
@@ -241,7 +275,7 @@ export function TerminalView() {
       <div className="split-main">
         {active
           ? sessions.data.bots.find(b => b.name === active)?.sdk
-            ? <SdkTranscript bot={active} />
+            ? <SdkPane name={active} />
             : <TerminalModes name={active}><Pane name={active} initialDraft={active === deepLink.bot ? deepLink.cmd : undefined} /></TerminalModes>
           : <div className="empty">Pick a session.</div>}
       </div>

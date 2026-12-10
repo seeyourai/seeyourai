@@ -14,7 +14,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { api, terminalSocketUrl, type TermAccess } from '../api.ts'
+import { api, ApiError, terminalSocketUrl, type TermAccess } from '../api.ts'
 import { keyBytes, withCtrl, type RowKey } from '../terminal-key-row.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -41,21 +41,35 @@ export function TerminalModes({ name, children }: { name: string; children: Reac
 }
 
 function FullTerminalGate({ name }: { name: string }) {
-  const [access, setAccess] = useState<TermAccess | { error: string } | null>(null)
+  const [access, setAccess] = useState<TermAccess | { error: string; confirmFresh: boolean } | null>(null)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    let live = true
-    api.termAccess().then(a => { if (live) setAccess(a) }, e => { if (live) setAccess({ error: e instanceof Error ? e.message : String(e) }) })
-    return () => { live = false }
-  }, [])
+    const controller = new AbortController()
+    const { signal } = controller
+    api.termAccess({ signal, confirmFresh: () => true }).then(
+      a => { if (!signal.aborted) setAccess(a) },
+      e => {
+        if (!signal.aborted) setAccess({
+          error: e instanceof Error ? e.message : String(e),
+          confirmFresh: e instanceof ApiError && e.reason === 'confirm-it-is-you',
+        })
+      },
+    )
+    return () => controller.abort()
+  }, [attempt])
   if (!access) return <p className="small muted">Checking this device…</p>
   if ('allowed' in access && access.allowed) return <FullTerminal name={name} />
-  return <Refused text={'allowed' in access ? access.error : access.error} />
+  return <Refused text={access.error} retry={'confirmFresh' in access && access.confirmFresh ? () => {
+    setAccess(null)
+    setAttempt(a => a + 1)
+  } : undefined} />
 }
 
-function Refused({ text }: { text: string }) {
+function Refused({ text, retry }: { text: string; retry?: () => void }) {
   return (
     <Card className="term-refused gap-2 px-4">
       <p className="small"><strong>{text}</strong></p>
+      {retry && <Button className="self-start" size="sm" variant="outline" onClick={retry}>Sign in again</Button>}
       <p className="tiny faint">
         The full terminal types into this computer as you, so each device needs it allowed.{' '}
         <a href="/access" className="underline">Open Sign-in &amp; devices</a>
@@ -141,16 +155,28 @@ function FullTerminal({ name }: { name: string }) {
     typingRef.current = false
     setTyping(false)
     const ws = new WebSocket(terminalSocketUrl(name, t.cols, t.rows))
+    const controller = new AbortController()
+    const { signal } = controller
+    let opened = false
     ws.binaryType = 'arraybuffer'
     sock.current = ws
-    ws.onopen = () => setStatus({ state: 'open' })
+    ws.onopen = () => { opened = true; setStatus({ state: 'open' }) }
     ws.onmessage = e => t.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data as ArrayBuffer))
-    ws.onclose = e => setStatus({
-      state: 'closed',
-      why: e.code === 4403 ? (e.reason || 'Terminal was turned off for this device.')
-        : e.code === 4401 ? 'Signed out.'
-        : e.reason || (e.code === 1006 ? 'Could not connect: the agent may have stopped, or this device is not allowed.' : 'Closed.'),
-    })
+    ws.onclose = e => {
+      setStatus({
+        state: 'closed',
+        why: e.code === 4403 ? (e.reason || 'Terminal was turned off for this device.')
+          : e.code === 4401 ? 'Signed out.'
+          : e.reason || (e.code === 1006 ? 'Could not connect: the agent may have stopped, or this device is not allowed.' : 'Closed.'),
+      })
+      if (opened || e.code !== 1006) return
+      // A failed upgrade hides its HTTP response from WebSocket. The access check can still
+      // read the refusal if the proof expired since the first check.
+      let asked = false
+      void api.termAccess({ signal, confirmFresh: () => { asked = true; return true } })
+        .then(access => { if (!signal.aborted && asked && access.allowed) setAttempt(a => a + 1) })
+        .catch(() => { /* keep the connection error and Reconnect */ })
+    }
     const typed = t.onData(d => {
       if (ctrl.current) { sticky(false); send(withCtrl(d)) } else send(d)
     })
@@ -160,6 +186,7 @@ function FullTerminal({ name }: { name: string }) {
     const ro = new ResizeObserver(() => { try { fit.fit() } catch { /* not laid out */ } })
     ro.observe(host.current)
     return () => {
+      controller.abort()
       ro.disconnect()
       if (idle.current) clearTimeout(idle.current)
       typed.dispose()
