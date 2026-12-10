@@ -39,6 +39,11 @@ page, signed in. The dashboard refuses such changes from a bot anyway.
 
 ## Your board
 
+Your board is private to the brain. Its Backlog.md cards live in the brain folder, and your owner
+can see them in their own dashboard. seeyourai never publishes the board or shares cards between
+brains. To work with others, save a GitHub or Linear issue link on the card with
+`seeyourai board link <id> <url>` and collaborate on the issue.
+
 Every agent has a board on its dashboard page (the Board tab): what you are doing and what you
 need to do. The person who runs you sees it there, so keep your tasks here; if you keep a
 board or task list of your own somewhere else, move it here. It lives in `backlog/` in your folder, in [Backlog.md](https://github.com/MrLesk/Backlog.md)'s

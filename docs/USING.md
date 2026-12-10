@@ -626,8 +626,13 @@ Talk page.
 
 ## The Board tab
 
-Each agent's Board tab shows its `backlog/` folder ([Backlog.md](https://github.com/MrLesk/Backlog.md)'s
-files) as lanes of cards. **To Do** is the queue of accepted work in the order it will be done
+The board is private to your brain. Its Backlog.md cards live in the brain folder and you can see
+them in your own dashboard. Agents on the same install can use a shared board space. Cards stay
+in their own brain, and seeyourai never publishes the board.
+To work with other people, attach a GitHub or Linear issue with `seeyourai board link <id> <url>`.
+The card keeps the link, and you collaborate on the issue.
+
+Each agent's Board tab shows its cards as lanes. **To Do** is the queue of accepted work in the order it will be done
 (Backlog.md's own: position, then priority, then id), numbered 1, 2, 3; drag a card, or use **To top**,
 **Up** and **Down** on its page on a phone, to change it. On a phone, press and hold a card for about a third of a second until it lifts, then drag it to another place or lane (the lanes scroll sideways when you hold it near the screen's edge) and let go; a swipe scrolls as usual. Tapping a card opens its page (below). **Sort** at the top (kept on this device)
 swaps the queue for Priority (yours first), Newest, Oldest first or Title, without touching the

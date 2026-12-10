@@ -385,6 +385,11 @@ Save durable facts to \`memory/\`, one fact per file, with one line each in
 
 ## Your board
 
+The board is private to the brain. Its Backlog.md cards stay in the brain folder and show in your
+owner's dashboard. seeyourai never publishes the board or shares cards between brains. To work
+with others, save a GitHub or Linear issue link on the card with \`seeyourai board link <id> <url>\`
+and collaborate on the issue.
+
 Keep track of what you are doing and what is next on your board: one Markdown file per task, in
 the Backlog.md format. Your board is your own. If you were not given one, you share the install's board
 (the \`default\` space in the brain's \`boards/\` folder) with other bots, so leave their cards alone
