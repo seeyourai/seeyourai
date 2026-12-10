@@ -264,11 +264,11 @@ const board = `location.pathname === '/bot/helperbot/board' && !document.querySe
 for (const [form, size] of [['phone', [390, 844]], ['desktop', [1280, 800]]] as const) {
   scenes.push(shot(`call-resumed-${form}`, 'An active call after visiting the agent’s Board', 'board', {
     ...base, size: [...size], ready: `!!document.querySelector('.talk-call-btn:not([disabled])')`,
-    init: CALL_PROBE, maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000,
+    init: `${CALL_PROBE};${GO_MODE}`, maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000,
     act: async page => {
       const screen = page.getByTestId('call-screen')
       await tapCall(page)
-      await until(page, LISTENING, true, 'the first call listening')
+      await until(page, goReady, true, 'the first call big mic')
       const connected = `window.callProbe.sockets.at(-1)?.readyState === WebSocket.OPEN`
       await until(page, connected, true, 'the first call connection')
       await page.evaluate(`window.callProbe.first = {
@@ -281,7 +281,7 @@ for (const [form, size] of [['phone', [390, 844]], ['desktop', [1280, 800]]] as 
         return socket.readyState === WebSocket.CLOSED && socket.closeCalls === 1 && track.stops === 1
       })()`, true, 'End releasing the call connection and microphone once')
       await startLive(page)
-      await until(page, LISTENING, true, 'the next call listening')
+      await until(page, goReady, true, 'the next call big mic')
       await until(page, connected, true, 'the next call connection')
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + SAY_AT)
       await speak(page, ANSWER)

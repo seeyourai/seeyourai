@@ -15,8 +15,8 @@ function findChrome(): string {
     if (existsSync(c)) for (const d of readdirSync(c).filter(n => n.startsWith('chromium_headless_shell')).sort().reverse())
       for (const p of readdirSync(join(c, d))) list.push(join(c, d, p, 'chrome-headless-shell'))
   }
-  list.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', Bun.which('google-chrome') ?? '', Bun.which('chromium') ?? '')
-  return list.find(p => p && existsSync(p)) ?? die('needs Chrome or Chromium (set CHROME=/path/to/it)')
+  list.push(Bun.which('chrome-headless-shell') ?? '')
+  return list.find(p => p && existsSync(p)) ?? die('needs chrome-headless-shell (run `bunx playwright-core install chromium-headless-shell`, or set CHROME=/path/to/it)')
 }
 
 const CURSOR = '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 2l15 11-7 1.2 4 7.3-3 1.5-3.9-7.4L4 20z" fill="#fff" stroke="#111" stroke-width="1.4"/></svg>'

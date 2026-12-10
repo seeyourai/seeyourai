@@ -129,6 +129,9 @@ try {
               ...(o.clock === 'paused' ? { pausedTime: NOW, stillCss: false } : o.clock === 'running' ? { runningTime: NOW } : { fixedTime: NOW }),
             })
             pages.push(p)
+            // A page opened by an example machine's name is not "this computer": the dashboard judges it by the address a
+            // front proxy saw. Say it is a tailnet peer, as Tailscale Serve would, or the dashboard refuses it.
+            if (hostUrl && o.url.startsWith(hostUrl)) await p.context().setExtraHTTPHeaders({ 'x-forwarded-for': '100.64.0.7' })
             for (const glob of o.hold ?? []) await p.route(glob, () => {}) // never answered
             for (const [glob, body] of Object.entries(o.answer ?? {})) await p.route(glob, r => r.fulfill({ json: body }))
             if (o.url !== 'about:blank') await p.goto(o.url)
