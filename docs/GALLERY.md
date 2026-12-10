@@ -158,7 +158,7 @@ What happened, across all agents: chat, mail between the agents, and what went w
 linked to the agent. The watchdog's lines are folded into one plain event per start, restart or
 failure ("restarted · all channels connected", "telegram failed to connect"); the routine ones
 hide behind Show routine, and a tap opens the lines an event was made from. The chart counts each
-hour by kind, problems in red; tap a bar for that hour. Filter by agent, or show the problems only.
+hour by kind, problems in red (a tool call that failed is one: its own "Tool failed" line with the tool and the first line of its error); tap a bar for that hour. Filter by agent, or show the problems only.
 An agent's own Activity tab is the same list, filtered to it.
 
 ![Activity page](media/activity-desktop.webp)
@@ -167,11 +167,7 @@ An agent's own Activity tab is the same list, filtered to it.
 
 ![Problems only, on a phone](media/activity-problems-phone.webp)
 
-## Insights
-
-Which tools the agents call, how long they take, what failed.
-
-![Insights page](media/insights.webp)
+![A tool call that failed, on a phone](media/activity-tool-failed-phone.webp)
 
 ## Usage
 

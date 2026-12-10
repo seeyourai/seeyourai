@@ -10,6 +10,15 @@ import { copyFolderSync } from '../../../src/lib/bot/copy-folder.ts'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 import { ago } from './clock.ts'
 
+/** What a failed call of each tool says, in the example transcripts. */
+const FAILURES: Record<string, string> = {
+  Bash: 'Exit code 1: command not found',
+  Read: 'File does not exist',
+  Grep: 'Search timed out',
+  Edit: 'The text to replace was not found in the file',
+  WebFetch: 'Request failed with status 503',
+}
+
 export const REPO = resolve(import.meta.dir, '../../..')
 const SEED = join(REPO, 'examples/demo/seed')
 
@@ -120,7 +129,10 @@ export function buildExampleHome(root: string, now: number): ExampleHome {
             usage: { input_tokens: 60, output_tokens: 250 + Math.floor(rnd() * 700), cache_read_input_tokens: 25000 + Math.floor(rnd() * 70000), cache_creation_input_tokens: 800 + Math.floor(rnd() * 3000) },
           },
         }) + '\n'
-        out += JSON.stringify({ type: 'user', sessionId: sid, timestamp: iso(t + 300 + rnd() * 4000), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok', is_error: rnd() < usage.failRate }] } }) + '\n'
+        // The newest call of one agent today always fails, so Activity has one to show.
+        const failed = rnd() < usage.failRate || (day === 0 && i === 0 && name === 'gardenbot')
+        const why = FAILURES[tool] ?? 'Timed out waiting for the server'
+        out += JSON.stringify({ type: 'user', sessionId: sid, timestamp: iso(t + 300 + rnd() * 4000), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: failed ? why : 'ok', is_error: failed }] } }) + '\n'
       }
       writeFileSync(join(tdir, `${sid}.jsonl`), out)
     }

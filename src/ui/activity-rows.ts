@@ -40,6 +40,7 @@ export const KINDS: Record<string, KindLook> = {
   mail: { label: 'mail', tone: 'var(--info)' },
   schedule: { label: 'schedule', tone: 'var(--violet)' },
   system: { label: 'system', tone: 'var(--text-faint)' },
+  tool: { label: 'tool', tone: 'var(--text-faint)' },
 }
 export const kindLook = (kind: string): KindLook => KINDS[kind] ?? { label: kind, tone: 'var(--text-faint)' }
 

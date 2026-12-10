@@ -916,24 +916,6 @@ export interface MailMessage {
 }
 
 
-export interface TelemetryEvent {
-  id: string
-  ts: string
-  bot: string
-  session: string
-  model: string | null
-  kind: 'tool' | 'mcp'
-  tool: string
-  mcpServer: string | null
-  ok: boolean | null
-  durationMs: number | null
-  title: string
-  isSidechain: boolean
-}
-export interface ToolStat { tool: string; total: number; ok: number; fail: number; totalMs: number }
-export interface McpStat { server: string; tool: string; count: number; fail: number }
-export interface ModelStat { model: string; messages: number; tokensIn: number; tokensOut: number; costUsd: number }
-export interface SessionStat { session: string; bot: string; events: number; first: string; last: string }
 // Agents and sub-agents by model and depth, beside the plan meter. Mirrors lib/claude/capacity.ts
 // and lib/claude/plan-limits.ts.
 export type CapacityWindow = 'now' | 'hour' | 'today' | 'week'
@@ -987,25 +969,6 @@ export interface Capacity {
   grokPlan?: ProviderPlanMeter
   codexPlan?: ProviderPlanMeter
 }
-
-export interface Telemetry {
-  generatedAt: string
-  sinceHours: number
-  since: string
-  bots: string[]
-  events: TelemetryEvent[]
-  summary: {
-    tools: ToolStat[]
-    mcp: McpStat[]
-    models: ModelStat[]
-    sessions: SessionStat[]
-    totalCalls: number
-    mcpCalls: number
-    failed: number
-  }
-  truncated: boolean
-}
-
 
 /** GET /api/bot/<name>/activity: what it did on Telegram, mail and schedules, oldest first. */
 export interface BotActivity { bot: string; items: ChannelItem[] }
@@ -1190,13 +1153,6 @@ export const api = {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
     return p
   }),
-  telemetry: (opts: { bot?: string; sinceHours?: number } = {}) => {
-    const q = new URLSearchParams()
-    if (opts.bot) q.set('bot', opts.bot)
-    if (opts.sinceHours) q.set('sinceHours', String(opts.sinceHours))
-    const qs = q.toString()
-    return getJSON<Telemetry>(`/api/telemetry${qs ? `?${qs}` : ''}`)
-  },
   /** Every bot's events, newest first; with `bot`, only that bot's (and mail to it). */
   activity: (limit = 80, bot?: string) =>
     getJSON<Activity>(`/api/activity?limit=${limit}${bot ? `&bot=${encodeURIComponent(bot)}` : ''}`),
