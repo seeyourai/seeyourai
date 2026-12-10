@@ -19,6 +19,7 @@ import { createThrottle, type Throttle } from '../lib/access/throttle.ts'
 import { createVoiceService, type VoiceService } from '../lib/voice/voice.ts'
 import { authRoutes, parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { aboutRoutes } from './about-routes.ts'
+import { dataFolderRoutes } from './data-folder-routes.ts'
 import { contextRoutes } from './context-routes.ts'
 import { androidRoutes } from './android-routes.ts'
 import { avatarRoutes } from './avatar-routes.ts'
@@ -288,6 +289,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       })) ??
       (await avatarRoutes(req, url, ctx, { ...opts, remote })) ??
       (await aboutRoutes(req, url, ctx, opts)) ??
+      (await dataFolderRoutes(req, url, ctx, opts)) ??
       (await contextRoutes(req, url, ctx, opts)) ??
       (await botNameRoutes(req, url, ctx, opts)) ??
       (await botLeadRoutes(req, url, ctx, opts)) ??

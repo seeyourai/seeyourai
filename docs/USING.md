@@ -177,6 +177,10 @@ SEEYOURAI_VERSION=<tag>             # …and pin it to a git tag
 The CLI just dispatches — it delegates the actual run to whichever harness the agent
 selected, so version skew between the installed CLI and an agent's harness is fine.
 
+## Working files: the data folder
+
+Each agent has a data folder, `<seeyourai home>/data/<agent>/` (mode 700), made when the agent is made and again on every launch for agents that already exist. Its session gets the path as `SEEYOURAI_DATA_DIR`, and the built-in `seeyourai` skill tells the agent to keep screenshots, videos, downloads and probe output there, not in its brain. The brain is synced with git and stays small: instructions, memory and boards. The agent's **Settings** shows one read-only line, for example "Working files: 1.2 GB in data/helperbot" (a very large folder reads "at least"). Removing an agent leaves its folder alone, like its brain; delete `data/<agent>` yourself if you want the space back.
+
 ## Multiple agents on one machine
 
 Fully supported — e.g. a personal agent and a dev agent. Each agent needs a distinct

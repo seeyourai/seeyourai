@@ -2,6 +2,7 @@
 // one implementation behind `seeyourai bot new` and the dashboard's New bot page.
 // Starting it and waiting for it are commands/bot-lifecycle.ts and bot-ready.ts.
 
+import { ensureAgentDataDir } from '../lib/bot/data-dir.ts'
 import { checkDisplayName } from '../lib/bot/display-name.ts'
 import { renameBot } from './bot-rename.ts'
 import { BOT_ID_RE, newBotId } from '../lib/bot/bot-id.ts'
@@ -544,6 +545,9 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
       })
     }
   }
+
+  // Its working-files folder, made now so it is there before the first launch (also made on every launch).
+  ensureAgentDataDir(d.seeyouraiHome, name)
 
   // Its display name goes where Settings > Name keeps it (commands/bot-rename.ts).
   if (r.displayName?.trim()) await renameBot(botsDir, name, r.displayName).catch(e => say(`warning: its display name was not saved: ${e instanceof Error ? e.message : e}`))

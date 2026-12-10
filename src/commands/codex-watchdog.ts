@@ -59,7 +59,7 @@ export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { la
     BOT_WEB_PERMISSIONS: 'off',
   }
   for (const [name, value] of Object.entries(ctx.childEnv)) {
-    if (name.startsWith('BOT_MAIL_') || name === 'SEEYOURAI_PORT' || name === 'NOTIFY_CMD' || name === 'TELEGRAM_ADMIN_CHAT_ID') {
+    if (name.startsWith('BOT_MAIL_') || name === 'SEEYOURAI_PORT' || name === 'SEEYOURAI_DATA_DIR' || name === 'NOTIFY_CMD' || name === 'TELEGRAM_ADMIN_CHAT_ID') {
       env[name] = value
     }
   }

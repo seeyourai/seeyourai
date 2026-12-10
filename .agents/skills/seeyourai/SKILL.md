@@ -123,6 +123,12 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
 - If the `backlog` CLI is installed you may use it too. Whatever you use, keep the layout and keys as above so
   all of them can read the cards.
 
+## Working files
+
+Screenshots, videos, downloads, probe output and other working files go in `$SEEYOURAI_DATA_DIR`
+(your own folder, `data/<you>` under the seeyourai home), never in your brain. The brain is
+synced and holds only instructions, memory and boards. Make subfolders there as you like.
+
 ## First conversation
 
 A new agent's `AGENTS.md` has a "First conversation" section: ask the owner about five short
