@@ -138,6 +138,33 @@ export function probeCert(url: string, pin: string, timeoutMs = 10_000): Promise
   })
 }
 
+/**
+ * The certificate a server offers, taken without trusting it yet (the short-code join: the person
+ * compares `pinFingerprint(pin)` with the one the primary's dialog shows, and only then is anything sent).
+ */
+export function peekCert(url: string, timeoutMs = 10_000): Promise<{ cert: string; pin: string } | { error: string }> {
+  const u = new URL(url)
+  if (u.protocol !== 'https:') return Promise.resolve({ error: 'plain http is refused: the primary must be https' })
+  const host = u.hostname.replace(/^\[|\]$/g, '')
+  return new Promise(resolve => {
+    let done = false
+    const finish = (r: { cert: string; pin: string } | { error: string }) => { if (!done) { done = true; clearTimeout(timer); sock.destroy(); resolve(r) } }
+    const sock = connect({ host, port: Number(u.port || 443), rejectUnauthorized: false, ...(/^[\d.:]+$/.test(host) ? {} : { servername: host }) }, () => {
+      const raw = sock.getPeerCertificate()?.raw
+      if (!raw) return finish({ error: `${u.host} offered no certificate` })
+      try { finish({ cert: new X509Certificate(raw).toString(), pin: spkiPin(raw) }) } catch { finish({ error: `${u.host} offered a certificate that cannot be read` }) }
+    })
+    sock.on('error', e => finish({ error: `could not reach ${u.host} over https: ${e.message}` }))
+    const timer = setTimeout(() => finish({ error: `${u.host} did not answer over https in time` }), timeoutMs)
+  })
+}
+
+/** A short, readable form of a certificate pin (40 bits, like 1A2B3-C4D5E): shown on both computers to be compared by eye. */
+export function pinFingerprint(pin: string): string {
+  const h = createHash('sha256').update(pin).digest('hex').slice(0, 10).toUpperCase()
+  return `${h.slice(0, 5)}-${h.slice(5)}`
+}
+
 /** TLS options for fetch that trust exactly this certificate, and check its key again every time. */
 export function pinnedTls(cert: string, pin: string): { ca: string; checkServerIdentity: (host: string, peer: { raw?: Buffer }) => Error | undefined } {
   return {

@@ -29,6 +29,11 @@
 #   --compiled       compiled-binary install instead of dev-link
 #   --version vX     with --binary: that release instead of the latest
 #                    (v2026.12.1 or 2026.12.1; a beta only when named)
+#   --worker         with --binary: after installing, join a primary computer as a worker:
+#                    runs `seeyourai worker join`, which asks (on your terminal, even when
+#                    piped from curl) for the primary computer and the short code its
+#                    Add worker dialog shows. With no terminal it prints the exact command
+#                    to run instead.
 #   --no-daemon      with --binary: do not install the dashboard service
 #   --no-tick        with --binary: do not install the tick
 #   --with-daemon    from a checkout: ALSO install + start the always-on daemon
@@ -76,6 +81,7 @@ DO_TICK=""
 DO_DAEMON=""
 SWITCH=0
 RELEASE=""
+WORKER=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -88,6 +94,7 @@ while [ $# -gt 0 ]; do
     --with-daemon) DO_DAEMON=1; shift ;;
     --no-daemon)  DO_DAEMON=0; shift ;;
     --switch)     SWITCH=1; shift ;;
+    --worker)     WORKER=1; shift ;;
     -h|--help)    awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;;
     *) echo "install: unknown arg '$1'" >&2; exit 1 ;;
   esac
@@ -106,6 +113,7 @@ fi
 if [ "$MODE" = binary ]; then ON=1; else ON=0; fi
 DO_DAEMON="${DO_DAEMON:-$ON}"
 DO_TICK="${DO_TICK:-$ON}"
+[ "$WORKER" = 0 ] || [ "$MODE" = binary ] || { echo "install: --worker is for --binary" >&2; exit 1; }
 [ -z "$RELEASE" ] || [ "$MODE" = binary ] || { echo "install: --version is for --binary" >&2; exit 1; }
 # A release tag, with or without its v: the pattern is RELEASE_TAG in src/lib/core/release-version.ts.
 if [ -n "$RELEASE" ]; then
@@ -594,5 +602,20 @@ fi
 if [ "$LINGER" = "Linger=no" ]; then
   echo "note: your user services stop when you log out (Linger=no). On a machine you SSH into, keep the dashboard and agents running after logout:  sudo loginctl enable-linger \$USER"
 fi
+# --worker: join a primary. Piped from curl, stdin is this script, so the questions go to the terminal itself.
+WORKER_EXIT=0
+if [ "$WORKER" = 1 ]; then
+  TTY_DEV="${SEEYOURAI_TTY:-/dev/tty}"
+  echo
+  if [ -r "$TTY_DEV" ] && [ -w "$TTY_DEV" ] && ( : < "$TTY_DEV" ) 2>/dev/null; then
+    "$BINDIR/seeyourai" worker join < "$TTY_DEV" || WORKER_EXIT=$?
+  else
+    echo "worker: no terminal to ask on. In a terminal on this computer, run:"
+    echo "  $BINDIR/seeyourai worker join <primary> <code>"
+    echo "(the primary's name or address and the code come from its Computers page, Add worker)"
+  fi
+fi
 echo "next: in a new terminal, seeyourai setup. Or the dashboard, http://localhost:$PORT/setup"
+[ "$DAEMON_FAILED" = 0 ] || [ "$WORKER_EXIT" = 0 ] || echo "install: the dashboard did not start (see above). Try: seeyourai daemon start" >&2
+[ "$WORKER_EXIT" = 0 ] || { echo "install: installed, but joining the primary did not finish. Run: seeyourai worker join" >&2; exit 1; }
 [ "$DAEMON_FAILED" = 0 ] || { echo "install: done, except that the dashboard did not start (see above). Try: seeyourai daemon start" >&2; exit 1; }

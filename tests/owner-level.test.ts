@@ -87,7 +87,7 @@ describe('each level against each owner-only route', () => {
     const { h } = await dev()
     const call = (path: string, ctx: RouteCtx, body: unknown) =>
       accessRoutes(post(path, body), new URL(`http://127.0.0.1:4300${path}`), ctx, { seeyouraiHome: h, tlsServing: () => true, log: () => {} })
-    const routes: [string, unknown][] = [['/api/access/profile', { profile: 'home' }], ['/api/access/terminal', { on: true }], ['/api/access/remote-signin', { pin: true }], ['/api/access/https-only', { on: false }]]
+    const routes: [string, unknown][] = [['/api/access/profile', { profile: 'home' }], ['/api/access/terminal', { on: true }], ['/api/access/remote-signin', { pin: true }], ['/api/access/https-only', { on: false }], ['/api/access/require-signin', { on: true }]]
     for (const level of SESSION_SCOPES) {
       for (const [path, body] of routes) {
         const r = (await call(path, session(level), body))!
@@ -99,7 +99,7 @@ describe('each level against each owner-only route', () => {
 
   test('the scope table: owner-only rules need Owner, Terminal and the launch command stay at Full', () => {
     const ownerOnly: [string, string][] = [
-      ['POST', '/api/access/profile'], ['POST', '/api/access/terminal'], ['POST', '/api/access/remote-signin'], ['POST', '/api/access/https-only'],
+      ['POST', '/api/access/profile'], ['POST', '/api/access/terminal'], ['POST', '/api/access/remote-signin'], ['POST', '/api/access/https-only'], ['POST', '/api/access/require-signin'],
       ['POST', '/api/devices/approve'], ['POST', '/api/devices/deny'], ['POST', '/api/devices/revoke'], ['POST', '/api/devices/scope'], ['POST', '/api/devices/capability'],
       ['POST', '/api/devices/rename'], ['POST', '/auth/register/begin'],
     ]

@@ -31,22 +31,34 @@ the agent reads it.
 
 ## Enrol a worker
 
-Always start from the **primary instance**: you say who the worker will be, and it gets one
-**join link**.
+Always start from the **primary instance**: you say who the worker will be, and it gets a
+**short code** (and, for scripts, a long join link).
 
 - **Dashboard**: open **Computers**, press **Add worker**, type the worker's name (say
-  `demo-linux`). You get the join link with a Copy button, and the same as a terminal command.
+  `demo-linux`). If sign-in is not required yet, the dialog explains why it must be and offers
+  **Require sign-in** (after you sign in with a PIN, password or passkey; if none is set up it shows
+  `seeyourai auth pin` for this computer's terminal, since a PIN is never set from a browser). You
+  then get a short code like `K7P-4QX` to type at the worker's own keyboard, and a live "Waiting for the
+  worker" that turns into its card when it joins. If seeyourai is already on the worker, run
+  `seeyourai worker join` there; if not, run the install command the dialog shows (it holds no secret):
+  `curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash -s -- --worker`
+  (the dialog pins it to this computer's own version). Either way it asks for the primary's
+  address and the code. A worker has no camera, so there is no QR.
   This works from any device signed in as the owner with **Full** access; a No Terminal or Chat
   only device, an agent, or this computer's own programs are refused by the server.
 - **Terminal** (the owner at the primary's terminal): `seeyourai worker invite demo-linux`
   (`--address HOST` to name the address workers should use instead of this computer's tailnet IPv4).
 
-![Add worker: one join link to copy](media/machines-add-worker-phone.webp)
+![Add worker: the short code to type on the worker](media/machines-add-worker-phone.webp)
+![Add worker asks to require sign-in first](media/machines-add-worker-require-phone.webp)
 
-A join link works **once**, for **one hour**. Until it is used it is listed under the workers
+A code or join link works **once**, for **one hour**, and five wrong codes withdraw the invite. Until it is used it is listed under the workers
 with **Revoke** (or `seeyourai worker revoke <name>`).
 
-On the **worker instance**, either paste the link into its dashboard's **setup page** (Or make
+On the **worker instance**, type the code (`seeyourai worker join`, or
+`seeyourai worker join <primary> <code>`). A code cannot carry the primary's certificate, so the
+worker first shows the certificate **fingerprint** it sees (like `1A2B3-C4D5E`); the dialog shows the
+same one, and you confirm they match (or pass `--fingerprint`) before the code is sent. Or paste the long link into its dashboard's **setup page** (Or make
 this computer a worker) as the owner, or run:
 
 ```sh

@@ -11,14 +11,14 @@ import { isIP } from 'node:net'
 import { loadAuth, signInMode } from '../access/auth-store.ts'
 import type { Tailnet } from '../access/host-credential.ts'
 import { createInvite, INVITE_TTL_MS } from './worker-tokens.ts'
-import { ensureWorkerCert, formatJoinLink, workerUrl } from './worker-trust.ts'
+import { ensureWorkerCert, formatJoinLink, pinFingerprint, workerUrl } from './worker-trust.ts'
 
 export type InviteResult =
-  | { ok: true; name: string; expiresAt: number; link: string; command: string; warnings: string[] }
-  | { ok: false; error: string }
+  | { ok: true; name: string; expiresAt: number; link: string; command: string; warnings: string[]; code: string; fingerprint: string; address: string }
+  | { ok: false; error: string; reason?: 'no-tailscale' }
 
 /** Where a worker reaches this computer, and the pin of the certificate it will find there. */
-export type WorkerEndpoint = () => Promise<{ url: string; pin: string } | { error: string }>
+export type WorkerEndpoint = () => Promise<{ url: string; pin: string } | { error: string; reason?: 'no-tailscale' }>
 
 /**
  * This computer's worker address: `address` if given, else its own tailnet IPv4 (a worker
@@ -30,7 +30,7 @@ export function workerEndpoint(o: { authDirPath: string; tailnet: Tailnet; port:
     if (!host) {
       const st = await o.tailnet.status().catch(() => null)
       host = st?.self.ips.find(ip => isIP(ip) === 4) ?? st?.self.ips[0]
-      if (!host) return { error: 'Tailscale is not running on this computer, so a worker cannot reach it. Start Tailscale, or give an address (seeyourai worker invite <name> --address <host>)' }
+      if (!host) return { reason: 'no-tailscale', error: 'Tailscale is not running on this computer, so a worker cannot reach it. Install Tailscale (tailscale.com/download) here and on the worker, sign both in to the same account, then try again. Or give an address in a terminal: seeyourai worker invite <name> --address <host>' }
     }
     let url: string
     try { url = workerUrl(host, o.port) } catch { return { error: `not an address: ${host}` } }
@@ -59,7 +59,7 @@ export async function inviteWorker(o: { authDirPath: string; name: string; endpo
     return { ok: false, error: 'sign-in is not required on this computer, so every computer on the tailnet already has full access, and a worker would too. Turn it on first: seeyourai auth require on' }
   }
   const at = await o.endpoint()
-  if ('error' in at) return { ok: false, error: at.error }
+  if ('error' in at) return { ok: false, error: at.error, ...(at.reason ? { reason: at.reason } : {}) }
   const r = await createInvite(o.authDirPath, o.name, o.now)
   if (!r.ok) return r
   const name = o.name.trim().toLowerCase()
@@ -68,7 +68,9 @@ export async function inviteWorker(o: { authDirPath: string; name: string; endpo
     warnings.push(`'${name}' is also listed here as a mail host, so it can send mail to this computer's agents. A worker should not: seeyourai auth hosts remove ${name}`)
   }
   const link = formatJoinLink({ url: at.url, pin: at.pin, token: r.token, name })
-  return { ok: true, name, expiresAt: r.expiresAt, link, command: `seeyourai worker join '${link}'`, warnings }
+  // The short code is for typing at the worker's keyboard: `seeyourai worker join` asks for this address and the code,
+  // then shows the certificate's fingerprint to be compared with `fingerprint` here before the code is sent.
+  return { ok: true, name, expiresAt: r.expiresAt, link, command: `seeyourai worker join '${link}'`, warnings, code: r.code, fingerprint: pinFingerprint(at.pin), address: new URL(at.url).host }
 }
 
 export const INVITE_MINUTES = INVITE_TTL_MS / 60_000

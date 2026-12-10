@@ -20,7 +20,8 @@ import { digest, timingSafeEqual } from '../lib/access/auth-store.ts'
 import { assets, compiledBinary } from '../lib/core/assets.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
 import { createNodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
-import { newWorkerKeys, parseJoinLink, pinnedTls, probeCert, signWorkerRequest } from '../lib/jobs/worker-trust.ts'
+import { newWorkerKeys, parseJoinLink, peekCert, pinFingerprint, pinnedTls, probeCert, signWorkerRequest, workerUrl, DEFAULT_WORKER_PORT } from '../lib/jobs/worker-trust.ts'
+import { normalizeShortCode } from '../lib/jobs/worker-tokens.ts'
 import { DEFAULT_OLLAMA_URL, providerUrl } from '../lib/bot/provider.ts'
 import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
@@ -217,24 +218,70 @@ async function joinPrimaryLocked(link: string, d: JoinDeps): Promise<{ ok: true;
   // The pin first: nothing (not even the token) goes to a server whose key is not the one in the link.
   const probed = await (d.probe ?? probeCert)(base, l.pin)
   if ('error' in probed) return refuse(probed.error)
+  return enrollAt(d, { base, pin: l.pin, cert: probed.cert, nodeId: pin.nodeId, credential: { token: l.token }, refuse })
+}
+
+type Refuse = (error: string) => Promise<{ ok: false; error: string }>
+
+/** Send the credential (a join token or a short code) over the pinned connection and keep what the primary gives back. */
+async function enrollAt(d: JoinDeps, o: { base: string; pin: string; cert: string; nodeId: string; credential: { token: string } | { code: string }; refuse: Refuse }): Promise<{ ok: true; text: string; name: string; url: string } | { ok: false; error: string }> {
+  const now = d.now ?? Date.now
   const keys = newWorkerKeys()
   let res: Response
   try {
-    res = await (d.fetch ?? fetch)(`${base}/api/worker/enroll`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: l.token, publicKey: keys.publicKey }),
-      redirect: 'error', signal: AbortSignal.timeout(20_000), tls: pinnedTls(probed.cert, l.pin),
+    res = await (d.fetch ?? fetch)(`${o.base}/api/worker/enroll`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...o.credential, publicKey: keys.publicKey }),
+      redirect: 'error', signal: AbortSignal.timeout(20_000), tls: pinnedTls(o.cert, o.pin),
     } as RequestInit)
   } catch (e) {
-    return refuse(`could not reach ${base}: ${e instanceof Error ? e.message : String(e)}`)
+    return o.refuse(`could not reach ${o.base}: ${e instanceof Error ? e.message : String(e)}`)
   }
   const b = (await res.json().catch(() => null)) as { token?: unknown; name?: unknown; error?: unknown } | null
-  if (!res.ok || typeof b?.token !== 'string' || typeof b.name !== 'string') return refuse(`the primary said no: ${String(b?.error ?? res.status)}`)
-  const file: PrimaryFile = { url: base, pin: l.pin, cert: probed.cert, token: b.token, privateKey: keys.privateKey, primaryNodeId: pin.nodeId, name: b.name, joinedAt: now() }
+  if (!res.ok || typeof b?.token !== 'string' || typeof b.name !== 'string') return o.refuse(`the primary said no: ${String(b?.error ?? res.status)}`)
+  const file: PrimaryFile = { url: o.base, pin: o.pin, cert: o.cert, token: b.token, privateKey: keys.privateKey, primaryNodeId: o.nodeId, name: b.name, joinedAt: now() }
   await mkdir(join(d.home, 'worker'), { recursive: true, mode: 0o700 })
   await writeFileAtomic(primaryPath(d.home), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
   await setWorkerPaused(d.home, false)
-  await appendManageLog(d.home, `joined ${base} as '${b.name}' (certificate ${l.pin})`, now()).catch(() => {})
-  return { ok: true, text: `Joined ${base} as worker '${b.name}' (certificate pinned, calls signed).\n`, name: b.name, url: base }
+  await appendManageLog(d.home, `joined ${o.base} as '${b.name}' (certificate ${o.pin})`, now()).catch(() => {})
+  return { ok: true, text: `Joined ${o.base} as worker '${b.name}' (certificate pinned, calls signed).\n`, name: b.name, url: o.base }
+}
+
+/**
+ * `seeyourai worker join` with the SHORT code the primary's Add worker shows, typed at this computer's keyboard.
+ * A code cannot carry the certificate pin, so the pin is checked by eye instead, BEFORE the code leaves:
+ *   1. the address must be one of the owner's own tailnet computers (Tailscale says so), as with a link;
+ *   2. the certificate it offers is read, and its fingerprint shown here;
+ *   3. `confirm(fingerprint)` must say it is the one the primary's dialog shows (or `--fingerprint` gave it);
+ *   4. only then is the code sent, over a connection that accepts that one certificate and nothing else.
+ */
+export function joinPrimaryWithCode(o: { primary: string; code: string; confirm: (fingerprint: string) => Promise<boolean | null>; port?: number }, d: JoinDeps & { peek?: typeof peekCert }): Promise<{ ok: true; text: string; name: string; url: string } | { ok: false; error: string }> {
+  return withMachineLock(join(d.home, 'worker', 'primary.lock'), async () => {
+    const now = d.now ?? Date.now
+    const refuse: Refuse = async error => {
+      await appendManageLog(d.home, `join refused: ${oneLine(error, 200)}`, now()).catch(() => {})
+      return { ok: false, error }
+    }
+    if (await loadPrimary(d.home)) return { ok: false, error: `this computer has already joined a primary. To join another: seeyourai worker leave` }
+    if (!normalizeShortCode(o.code)) return { ok: false, error: 'that is not a join code (7 letters and digits, like K7P-4QX)' }
+    let u: URL
+    try {
+      const hp = /^([^:/\s]+):(\d{1,5})$/.exec(o.primary.trim())
+      const host = hp ? hp[1]! : o.primary.trim()
+      const port = hp ? Number(hp[2]) : (o.port ?? DEFAULT_WORKER_PORT)
+      u = new URL(workerUrl(host, port))
+    } catch { return { ok: false, error: `'${o.primary}' is not an address: use the name or address the Add worker dialog shows` } }
+    const at = await pinPrimary(u, d)
+    if ('error' in at) return refuse(at.error)
+    const base = urlWith(u, at.ip)
+    const seen = await (d.peek ?? peekCert)(base)
+    if ('error' in seen) return refuse(seen.error)
+    const fingerprint = pinFingerprint(seen.pin)
+    const same = await o.confirm(fingerprint)
+    // null: there was nobody to ask (the caller already said so); not an accusation.
+    if (same === null) return { ok: false, error: 'nothing was sent' }
+    if (!same) return refuse(`the fingerprint ${fingerprint} is not the one the primary shows: nothing was sent. If it is not a typo, something is answering for the primary: do not continue`)
+    return enrollAt(d, { base, pin: seen.pin, cert: seen.cert, nodeId: at.nodeId, credential: { code: o.code }, refuse })
+  })
 }
 
 /** `seeyourai worker leave`: forget the primary (its side is `worker revoke` there). Removes exactly the one file. */

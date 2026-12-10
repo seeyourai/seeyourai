@@ -26,14 +26,14 @@ import { commandAuditPath, commandProof, commandsDir, COMMAND_TIMEOUT_MS, create
 import { createWorkerVerifier } from '../src/lib/jobs/worker-auth.ts'
 import { inviteWorker, workerBindHost, workerEndpoint, type WorkerEndpoint } from '../src/lib/jobs/worker-invite.ts'
 import { cancelInvite, consumeInvite, countLegacyWorkers, createInvite, INVITE_TTL_MS, loadWorkers, revokeWorker, verifyWorkerToken, WORKER_TOKEN_PREFIX } from '../src/lib/jobs/worker-tokens.ts'
-import { createNonceCache, ensureWorkerCert, formatJoinLink, newWorkerKeys, parseJoinLink, pinnedTls, probeCert, signWorkerRequest, spkiPin, verifyWorkerSignature, workerUrl } from '../src/lib/jobs/worker-trust.ts'
+import { createNonceCache, ensureWorkerCert, formatJoinLink, newWorkerKeys, parseJoinLink, pinFingerprint, pinnedTls, probeCert, signWorkerRequest, spkiPin, verifyWorkerSignature, workerUrl } from '../src/lib/jobs/worker-trust.ts'
 import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
 import { makeJobDir, removeJobDir } from '../src/lib/jobs/workspace.ts'
 import { botServices } from '../src/commands/bot-lifecycle.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { runJobCli } from '../src/commands/job-cli.ts'
 import { runWorkerCli, type WorkerServiceBridge } from '../src/commands/worker-cli.ts'
-import { authorizeWorkerCommand, collectWorkerInfo, isWorkerPaused, joinPrimary, leavePrimary, workerManageLogPath, loadPrimary, primaryFetch, runWorker, setWorkerPaused, type PrimaryFile, type RunDeps } from '../src/commands/worker-agent.ts'
+import { authorizeWorkerCommand, collectWorkerInfo, isWorkerPaused, joinPrimary, joinPrimaryWithCode, leavePrimary, workerManageLogPath, loadPrimary, primaryFetch, runWorker, setWorkerPaused, type PrimaryFile, type RunDeps } from '../src/commands/worker-agent.ts'
 import { fetchOfficialCommit, officialUpdateArgs, runWorkerMaintenance, workerJobLockPath, type Maintenance } from '../src/commands/worker-maintenance.ts'
 import { createWorkerService } from '../src/commands/worker-service.ts'
 import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
@@ -291,6 +291,121 @@ describe('joining: the link, the pin, https only', () => {
       await expect(primaryFetch(p(bad.port))(`https://127.0.0.1:${bad.port}/api/worker/next`)).rejects.toThrow()
       expect(bad.hits()).toBe(0)
     } finally { good.stop(); bad.stop() }
+  })
+
+  test('a code that clashes with another open invite is drawn again', async () => {
+    const dir = authDir(await authHome(true))
+    const a = await createInvite(dir, 'demo-linux', Date.now(), () => 'AAA-BBBB')
+    const codes = ['AAA-BBBB', 'AAA-BBBB', 'CCC-DDDD']
+    const b = await createInvite(dir, 'demo-mac', Date.now(), () => codes.shift()!)
+    expect(a).toMatchObject({ ok: true, code: 'AAA-BBBB' })
+    expect(b).toMatchObject({ ok: true, code: 'CCC-DDDD' })
+    expect(new Set((await loadWorkers(dir)).invites.map(i => i.shortHash)).size).toBe(2)
+  })
+
+  test('join by the short code: once only, the fingerprint is checked before the code leaves, wrong and expired codes refused, five wrong burn the invite, the code is never logged', async () => {
+    const home = await authHome(true)
+    const dir = authDir(home)
+    const now = 1_800_000_000_000
+    const jobs = createJobService({ home, authDirPath: dir, botDir: async () => null })
+    const identify = createNodeIdentifier(primaryNet)
+    const logs: string[] = []
+    const sent: string[] = []
+    const net = async (url: string, init?: RequestInit) => {
+      const req = new Request(url, init)
+      sent.push(String(init?.body ?? ''))
+      return (await jobRoutes(req, new URL(req.url), { access: 'worker', via: 'worker', signIn: true, peerIp: '100.64.0.2' }, { seeyouraiHome: home, jobs, identify, now: () => now, log: l => { logs.push(l) } })) ?? new Response('nf', { status: 404 })
+    }
+    const { cert, pin } = await ensureWorkerCert(dir)
+    const peek = async () => ({ cert, pin })
+    const workerNet = tailnet(WORKER, [PRIMARY])
+    const joinWith = async (code: string, confirm: (fp: string) => Promise<boolean> = async () => true, h?: string) =>
+      joinPrimaryWithCode({ primary: '100.64.0.1', code, confirm }, { home: h ?? await temp('code-worker'), tailnet: workerNet, fetch: net, peek, now: () => now })
+    const invite = async (at = now) => {
+      const inv = await createInvite(dir, 'demo-linux', at)
+      if (!inv.ok) throw new Error(inv.error)
+      return inv.code
+    }
+    expect(await invite()).toMatch(/^[A-HJKMNP-TV-Z2-9]{3}-[A-HJKMNP-TV-Z2-9]{4}$/)
+
+    // The fingerprint goes to the person first; "no" sends nothing at all.
+    let code = await invite()
+    let shown = ''
+    sent.length = 0
+    expect(await joinWith(code, async fp => { shown = fp; return false })).toMatchObject({ ok: false, error: expect.stringContaining('nothing was sent') })
+    expect(shown).toBe(pinFingerprint(pin))
+    expect(sent).toEqual([])
+
+    // Right code, but from a computer that is another user's, or tagged: refused by Tailscale's word, and the invite is untouched.
+    const enrollFrom = (peerIp: string, body: unknown) => {
+      const req = new Request('https://100.64.0.1:4303/api/worker/enroll', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
+      return jobRoutes(req, new URL(req.url), { access: 'worker', via: 'worker', signIn: true, peerIp }, { seeyouraiHome: home, jobs, identify, now: () => now, log: l => { logs.push(l) } })
+    }
+    for (const ip of ['100.64.0.4', '100.64.0.5']) { // STRANGER (other user), TAGGED
+      const r = (await enrollFrom(ip, { code, publicKey: newWorkerKeys().publicKey }))!
+      expect([ip, r.status]).toEqual([ip, 403])
+    }
+    expect((await loadWorkers(dir)).invites).toMatchObject([{ name: 'demo-linux' }])
+    expect((await loadWorkers(dir)).invites[0]!.fails).toBeUndefined()
+
+    // --fingerprint, from the CLI: a wrong one sends nothing; no terminal and none given says what to pass; the right one joins.
+    const cli = async (args: string[], tty = false) => {
+      const out: string[] = []
+      const home_ = await temp('code-cli')
+      const c = await runWorkerCli(args, { home: home_, tailnet: workerNet, fetch: net, peek, now: () => now, write: x => { out.push(x) }, ...(tty ? { terminal: { isTTY: true, ask: async () => 'n' } } : {}) })
+      return { code: c, text: out.join(''), home: home_ }
+    }
+    sent.length = 0
+    const bad = await cli(['join', '100.64.0.1', code, '--fingerprint', '00000-00000'])
+    expect(bad.code).toBe(1)
+    expect(sent).toEqual([])
+    const noTty = await cli(['join', '100.64.0.1', code])
+    expect(noTty.text).toContain('no terminal to confirm on; pass --fingerprint')
+    expect(noTty.text).not.toContain('answering for the primary')
+    const shownBoth = await cli(['join', '100.64.0.1', code], true)
+    expect(shownBoth.text).toContain(pinFingerprint(pin))
+    expect(shownBoth.text).toContain('Add worker dialog')
+    expect(sent).toEqual([])
+    const viaFlag = await cli(['join', '100.64.0.1', code.toLowerCase(), '--fingerprint', pinFingerprint(pin).toLowerCase()])
+    expect(viaFlag.code).toBe(0)
+    expect(await loadPrimary(viaFlag.home)).toMatchObject({ pin, name: 'demo-linux' })
+    await revokeWorker(dir, 'demo-linux')
+    code = await invite()
+
+    // Right code, fingerprint confirmed: in. Typed loosely (lower case, no dash).
+    const workerHome = await temp('code-worker-ok')
+    expect(await joinWith(code.replace('-', '').toLowerCase(), async () => true, workerHome)).toMatchObject({ ok: true, name: 'demo-linux' })
+    expect(await loadPrimary(workerHome)).toMatchObject({ pin, cert, primaryNodeId: 'np', name: 'demo-linux' })
+    expect((await loadWorkers(dir)).workers).toMatchObject([{ name: 'demo-linux', nodeId: 'nw' }])
+    const usedCode = code
+    // Once: the same code again is refused (and the worker is already enrolled).
+    expect(await joinWith(code)).toMatchObject({ ok: false })
+    await revokeWorker(dir, 'demo-linux')
+
+    // Wrong code refused; a not-a-code is refused without asking the network.
+    code = await invite()
+    expect(await joinWith('ZZZ-ZZZZ')).toMatchObject({ ok: false, error: expect.stringContaining('wrong') })
+    sent.length = 0
+    expect(await joinWith('hello')).toMatchObject({ ok: false, error: expect.stringContaining('not a join code') })
+    expect(sent).toEqual([])
+    // The count is in the file, so it survives a restart: one wrong so far.
+    expect((await loadWorkers(dir)).invites[0]!.fails).toBe(1)
+    // Brute force: five wrong codes in all withdraw the invite, so even the right one fails after.
+    for (let k = 0; k < 4; k++) await joinWith('ZZZ-ZZZZ')
+    expect((await loadWorkers(dir)).invites).toEqual([])
+    expect(await joinWith(code)).toMatchObject({ ok: false })
+    expect((await loadWorkers(dir)).workers).toEqual([])
+
+    // Expired: made an hour and a minute ago.
+    code = await invite(now - INVITE_TTL_MS - 60_000)
+    expect(await joinWith(code)).toMatchObject({ ok: false, error: expect.stringContaining('wrong, used, expired or revoked') })
+
+    // Never in a log, either side.
+    const text = logs.join('\n') + await readFile(workerManageLogPath(workerHome), 'utf8')
+    expect(text).not.toContain(usedCode)
+    expect(text).not.toContain(usedCode.replace('-', ''))
+    expect(text).not.toContain('ZZZ')
+    expect(text).toContain("WORKER JOINED: 'demo-linux'")
   })
 
   test('happy path over a fake network with an injected clock; expired, used and revoked links refused; a stale clock refused', async () => {
@@ -2063,7 +2178,9 @@ describe('worker background service: join, status, stop, start, leave, daemon re
 
       expect(await out(['status'])).toEqual({ code: 0, text: expect.stringContaining('Not joined to a primary') })
 
-      expect(await out(['join', `127.0.0.1:${primary.port}`, '--code', 'K7QM-2R9D'])).toEqual({ code: 1, text: expect.stringContaining('join link') })
+      expect(await out(['join', `127.0.0.1:${primary.port}`, '--code', 'K7QM-2R9D'])).toEqual({ code: 1, text: expect.stringContaining('usage: seeyourai worker join') })
+      // No terminal to ask on, and nothing given: the usage, not a hang.
+      expect(await out(['join'])).toEqual({ code: 1, text: expect.stringContaining('<primary> <code>') })
       const j = await out(['join', link])
       expect(j.code).toBe(0)
       expect(j.text).toContain('Worker service started')

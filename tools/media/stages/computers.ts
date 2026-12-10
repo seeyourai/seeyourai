@@ -83,6 +83,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   mkdirSync(harnessDir, { recursive: true })
   const home = join(ctx.root, '.seeyourai')
   const worker = ctx.arg === 'workers' || ctx.arg === 'worker-busy' ? await exampleWorker(home, ctx.now, ctx.arg === 'worker-busy')
+    : ctx.arg === 'worker-signin-off' || ctx.arg === 'worker-no-pin' ? await exampleSignInOff(home, ctx.now, ctx.arg === 'worker-signin-off')
     : ctx.arg === 'local-jobs' ? await exampleLocalJobs(home, ctx.now) : {}
   await startExample({
     ctx,
@@ -91,6 +92,16 @@ export async function serve(ctx: StageCtx): Promise<void> {
     capture: () => SCREEN.join('\n'),
     extra: { findComputers, ...worker },
   })
+}
+
+/** Sign-in is not required here (Add worker asks for it first): with a PIN set and an owner session to use, or with nothing to sign in with yet. */
+async function exampleSignInOff(home: string, now: number, hasPin: boolean) {
+  const dir = authDir(home)
+  const username = await digest('example-media-owner')
+  await saveAuth(dir, { ...await loadAuth(dir), enforce: false, pinHash: hasPin ? await digest('example-pin') : null, sessions: hasPin ? {
+    [username]: { label: 'Example owner', createdAt: now, expiresAt: now + 3650 * 24 * 60 * MIN },
+  } : {} })
+  return {}
 }
 
 /** Jobs on this computer itself: turned on (two at once), one run finished and one running. */

@@ -12,21 +12,19 @@
 // that by default here, and that default is the point — it is not to be
 // replaced with dangerouslySetInnerHTML for formatting's sake.
 
-import { useEffect, useState, type FormEvent } from 'react'
-import { api, computerState, relative, type HiddenComputer, type Peer, type WorkerInstance, type WorkerInstanceInfo, type WorkerInviteResult } from '../api.ts'
-import { copyText } from '../copy-text.ts'
+import { useState } from 'react'
+import { api, computerState, relative, type HiddenComputer, type Peer, type WorkerInstance, type WorkerInstanceInfo } from '../api.ts'
 import { newestKnown, workerUpdateLine, workerUpdateResult } from '../update-home.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
+import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
 import { WhatsNew } from '../components/WhatsNew.tsx'
 import { usePoll } from '../hooks.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Item, ItemContent, ItemGroup } from '@/components/ui/item'
-import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, ErrorBox, Panel, Stat } from '../components/basics.tsx'
@@ -391,92 +389,6 @@ export function LocalJobsPanel() {
   )
 }
 
-/** A line to copy whole: shown in full (it wraps), selectable, with a Copy button. */
-function CopyLine({ text, label }: { text: string; label: string }) {
-  const [state, setState] = useState<'' | 'copied' | 'failed'>('')
-  useEffect(() => {
-    if (!state) return
-    const t = setTimeout(() => setState(''), 1500)
-    return () => clearTimeout(t)
-  }, [state])
-  return (
-    <div className="flex items-start gap-2">
-      <code className="min-w-0 flex-1 rounded-ctl border border-line bg-raised px-2 py-1.5 font-mono text-xs break-all select-all">{text}</code>
-      <Button variant="outline" size="sm" className="flex-none" aria-label={`Copy the ${label}`}
-        onClick={() => copyText(text).then(() => setState('copied'), () => setState('failed'))}>
-        {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy'}
-      </Button>
-    </div>
-  )
-}
-
-const untilTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-
-/** Add worker: the owner names the worker, and gets ONE join link (and the same as a command) to take to it. */
-function AddWorkerDialog({ open, onOpenChange, onMade }: { open: boolean; onOpenChange: (open: boolean) => void; onMade: () => void }) {
-  const [name, setName] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [made, setMade] = useState<WorkerInviteResult | null>(null)
-  useEffect(() => { if (!open) { setName(''); setError(null); setMade(null) } }, [open])
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    setError(null)
-    try {
-      setMade(await api.workerInvite(name.trim().toLowerCase()))
-      onMade()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-testid="add-worker">
-        <DialogHeader>
-          <DialogTitle>{made ? `Join link for ${made.name}` : 'Add worker'}</DialogTitle>
-          <DialogDescription>
-            {made
-              ? `Paste the link into ${made.name}'s dashboard (its setup page), or run the command there. It works once, until ${untilTime(made.expiresAt)}.`
-              : 'Name the computer that will run jobs for this one. You get one join link to take to it. The link works once, for an hour, and you can revoke it until it is used.'}
-          </DialogDescription>
-        </DialogHeader>
-        {made ? (
-          <div className="flex min-w-0 flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <Label>Join link</Label>
-              <CopyLine text={made.link} label="join link" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label>Or in a terminal on {made.name}</Label>
-              <CopyLine text={made.command} label="join command" />
-            </div>
-            <div className="tiny faint">The link holds this computer's certificate fingerprint, so {made.name} only talks to this computer, over HTTPS.</div>
-            {made.warnings.map(w => <div key={w} role="status" className="tiny text-warn">{w}</div>)}
-            <DialogFooter>
-              <Button size="sm" onClick={() => onOpenChange(false)}>Done</Button>
-            </DialogFooter>
-          </div>
-        ) : (
-          <form className="flex flex-col gap-2" onSubmit={e => void submit(e)}>
-            <Label htmlFor="worker-name">Worker name</Label>
-            <Input id="worker-name" value={name} placeholder="demo-linux" autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false}
-              onChange={e => setName(e.target.value)} />
-            <div className="tiny faint">Letters, digits and '-'. It is how this computer will list the worker.</div>
-            {error && <div role="alert" className="tiny text-err">{error}</div>}
-            <DialogFooter>
-              <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button type="submit" size="sm" disabled={busy || !name.trim()}>{busy ? 'Making…' : 'Make join link'}</Button>
-            </DialogFooter>
-          </form>
-        )}
-      </DialogContent>
-    </Dialog>
-  )
-}
-
 /** A join link not used yet: who it is for, until when, and Revoke. */
 function InviteRow({ invite, onChanged }: { invite: { name: string; expiresAt: number }; onChanged: () => void }) {
   const { busy, error, run } = useComputerAction(onChanged)
@@ -583,11 +495,11 @@ export function MachinesView() {
       <DashboardService />
       <LocalJobsPanel />
 
-      {(workerList.length > 0 || invites.length > 0 || isOwner) && (
+      {(workerList.length > 0 || invites.length > 0 || workers.data !== null) && (
         <Section
           title="Worker instances"
           note={workerList.length > 0 ? `${workerList.filter(w => w.connected).length} / ${workerList.length} connected` : undefined}
-          action={isOwner ? <Button variant="outline" size="sm" onClick={() => setAdding(true)}>Add worker</Button> : undefined}
+          action={<Button variant="outline" size="sm" onClick={() => setAdding(true)}>Add worker</Button>}
           testid="worker-instances"
         >
           {(workers.data?.legacyWorkers ?? 0) > 0 && <div className="small text-warn" data-testid="legacy-workers">Some workers joined before join links and are no longer accepted: revoke each and add it again.</div>}
@@ -607,7 +519,7 @@ export function MachinesView() {
               </ItemGroup>
             </Card>
           )}
-          {isOwner && <AddWorkerDialog open={adding} onOpenChange={setAdding} onMade={workers.reload} />}
+          <AddWorkerDialog open={adding} onOpenChange={setAdding} onMade={workers.reload} />
         </Section>
       )}
 
