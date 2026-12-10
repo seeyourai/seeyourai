@@ -150,7 +150,7 @@ export function BotPageMenu({
                   <SlidersHorizontalIcon className="size-4 text-muted-foreground" aria-hidden="true" />
                   <span className="truncate">Show: {filterLabel(channels.filter)}</span>
                 </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-48">
+                <DropdownMenuSubContent className="w-48 max-sm:relative max-sm:left-12" collisionPadding={8}>
                   <DropdownMenuLabel className="text-xs text-muted-foreground">Messages</DropdownMenuLabel>
                   <DropdownMenuRadioGroup value={channels.filter} onValueChange={v => channels.setFilter(parseFilter(v))}>
                     {FILTERS.map(f => (

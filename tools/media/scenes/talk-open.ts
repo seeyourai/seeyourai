@@ -75,6 +75,6 @@ export const scenes: Scene[] = [
       await page.locator('[data-testid="bot-menu-button"]:visible').first().click()
       await page.locator('[data-testid="chat-filter"]').click()
     },
-    then: `document.querySelectorAll('[role="menuitemradio"]').length === 5 && document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent === 'All'`,
+    then: `document.querySelectorAll('[role="menuitemradio"]').length === 5 && document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent === 'All' && document.querySelector('[data-slot="dropdown-menu-sub-content"]').getBoundingClientRect().left >= 0`,
   }),
 ]
