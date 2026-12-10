@@ -175,6 +175,37 @@ export async function provisionTelegramInstructions(ctx: BotContext): Promise<vo
 }
 
 const ABOUT_YOU_RULE = 'rules/seeyourai-about-you.md'
+const SAFETY_RULE = 'rules/seeyourai-safety.md'
+const SAFETY_RULE_TEXT = `${TELEGRAM_RULE_MARKER}
+
+# Never change applications without the owner's yes
+
+Never write, move, delete or change attributes (rm, mv, xattr, chmod, codesign and the like) under /Applications, ~/Applications, inside any *.app bundle, or in system folders, unless you asked the owner and got a yes. Reading, listing and running a program are fine.
+
+Cleaning up disk means proposing a list for the owner to approve, never deleting it yourself.
+
+If macOS blocks something, stop and tell the owner in chat what you tried and why. Do not try another way around it.
+`
+
+/** The always-on safety rule, a managed project rule like the others. Not for local-model agents, which load no rules. */
+export async function provisionSafetyRule(ctx: BotContext): Promise<void> {
+  const claudeDir = join(ctx.botDir, '.claude')
+  const file = join(claudeDir, SAFETY_RULE)
+  const st = await lstat(file).catch(e => {
+    if (e.code !== 'ENOENT') throw e
+    return null
+  })
+  if (st && !st.isFile()) return
+  const before = st ? await readFile(file, 'utf8') : null
+  if (before !== null && !before.startsWith(TELEGRAM_RULE_MARKER)) return
+  if (ctx.provider) {
+    if (before !== null) await unlink(file)
+    return
+  }
+  await mkdir(join(claudeDir, 'rules'), { recursive: true })
+  await ensureGitignoreLine(join(claudeDir, '.gitignore'), `/${SAFETY_RULE}`)
+  if (before !== SAFETY_RULE_TEXT) await writeFileAtomic(file, SAFETY_RULE_TEXT)
+}
 
 /**
  * Put the owner's profile (the brain's about-you.md) into this agent's instructions at every
@@ -304,6 +335,8 @@ export async function provisionTelegramPluginOff(ctx: BotContext, log?: Logger):
   await log?.(`server:telegram: BOT_CMD no longer loads it, so the Telegram plugin is no longer turned off in ${file}`)
 }
 
+const APP_GUARD_DENY = ['Edit', 'Write'].flatMap(t => ['//Applications/**', '//System/Applications/**', '~/Applications/**'].map(p => `${t}(${p})`))
+
 interface HookEntry {
   type: string
   command: string
@@ -375,6 +408,24 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
     sessionStart.push({ matcher: 'startup|resume|clear|compact', hooks: [limitsHook(' --always')] })
   }
   hooks.SessionStart = sessionStart
+
+  // The app guard: no agent writes into an installed application without the owner's yes. A hard
+  // deny on the edit tools, plus a PreToolUse hook that also catches Bash (lib/bot/app-guard.ts).
+  const preTool: SessionStartBlock[] = (Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as SessionStartBlock[]) : [])
+    .filter(block => !(block.hooks ?? []).some(h => (h.command ?? '').includes('internal app-guard')))
+  preTool.push({
+    matcher: 'Bash|Edit|Write|MultiEdit|NotebookEdit',
+    hooks: [{ type: 'command', command: `"${launcher}" internal app-guard --log "${ctx.logFile}"` }],
+  })
+  hooks.PreToolUse = preTool
+  const perms =
+    settings.permissions && typeof settings.permissions === 'object' && !Array.isArray(settings.permissions)
+      ? (settings.permissions as Record<string, unknown>)
+      : {}
+  const deny: unknown[] = Array.isArray(perms.deny) ? perms.deny : []
+  for (const d of APP_GUARD_DENY) if (!deny.includes(d)) deny.push(d)
+  perms.deny = deny
+  settings.permissions = perms
 
   // As above: filter ours out, then re-add only if still wanted.
   let onPrompt: SessionStartBlock[] = Array.isArray(hooks.UserPromptSubmit)

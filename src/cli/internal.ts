@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-sdk'].includes(args[0] ?? ''),
+  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-sdk'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -107,6 +107,17 @@ async function cmdInternal(args: string[]): Promise<void> {
   if (sub === 'limits-context') {
     await runLimitsContext(args.slice(1))
     return
+  }
+
+  // A PreToolUse hook: blocks an agent's writes into applications (lib/bot/app-guard.ts). Never needs a bot context.
+  if (sub === 'app-guard') {
+    const { runAppGuard } = await import('../lib/bot/app-guard.ts')
+    const i = args.indexOf('--log')
+    const logFile = i >= 0 ? args[i + 1] : undefined
+    const stdin = await new Response(Bun.stdin.stream()).text().catch(() => '')
+    const r = await runAppGuard(stdin, async m => { if (logFile) await makeLogger(logFile)(m) })
+    if (r.stderr) process.stderr.write(r.stderr + '\n')
+    process.exit(r.code)
   }
 
   // Run by a channel server inside its bot's own pane; names the tmux session.

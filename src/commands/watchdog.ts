@@ -49,7 +49,7 @@ import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
 import { notify, launchFastExitsPath } from './notify.ts'
 import { descendantPids, pidAlive, readProcTable, sleep, type ProcRow } from '../lib/system/proc.ts'
 import { watchdogSyncRepo } from './sync.ts'
-import { provisionAboutYou, provisionAgentFolder, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
+import { provisionAboutYou, provisionAgentFolder, provisionSafetyRule, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
 import { checkLaunchDelivery, planLaunchDelivery, undeliveredSnapshot, type DeliveryDeps } from './delivery.ts'
 import { runAgyOnce } from './agy-watchdog.ts'
 import { runCodexOnce } from './codex-watchdog.ts'
@@ -178,6 +178,9 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
     log(`Could not update the Telegram reply instructions. ${err instanceof Error ? err.message : String(err)}`),
   )
 
+  await provisionSafetyRule(ctx).catch(err =>
+    log(`Could not update the safety rule in the instructions. ${err instanceof Error ? err.message : String(err)}`),
+  )
   await provisionAboutYou(ctx, log).catch(err =>
     log(`Could not update the owner profile in the instructions. ${err instanceof Error ? err.message : String(err)}`),
   )
