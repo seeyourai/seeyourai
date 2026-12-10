@@ -6,7 +6,7 @@
 // is lost is still delivered by the sweep, so no test depends on a watch event arriving.
 import { closeSync, openSync } from 'node:fs'
 import { join } from 'node:path'
-import { Changes, readText } from './wait.ts'
+import { Changes, readText, SAFETY_MS } from './wait.ts'
 
 const ROOT = join(import.meta.dir, '..')
 
@@ -137,4 +137,18 @@ export async function startOrphanable(server: string, stdin: 'pipe' | 'held', en
 export function gone(pid: number): boolean {
   const stat = Bun.spawnSync(['ps', '-o', 'stat=', '-p', String(pid)]).stdout.toString().trim()
   return stat === '' || stat.startsWith('Z')
+}
+
+/**
+ * Waits until `gone(pid)` holds. The end of the server's stderr says it has closed its files,
+ * which happens while the process is still exiting: the kernel has no event for a process that
+ * is not our child (it was reparented), so this looks again until it has gone, failing loudly.
+ */
+export async function goneSoon(pid: number, ms = SAFETY_MS): Promise<boolean> {
+  const deadline = performance.now() + ms
+  while (!gone(pid)) {
+    if (performance.now() > deadline) throw new Error(`pid ${pid} still running ${ms}ms after its stderr closed`)
+    await new Promise(r => setImmediate(r))
+  }
+  return true
 }
