@@ -30,6 +30,8 @@ import { renameUsername, UsernameError } from './bot-username.ts'
 import { botService, bringUp, declaredBot, managedElsewhere, setBotService, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
 import { channelsCheckRoute } from './channels-check-routes.ts'
 import type { ProbeDeps } from './channels-check.ts'
+import { OWN_RESPONSIBILITY_KEY } from '../lib/bot/own-responsibility.ts'
+import { ownResponsibilityRoute } from './own-responsibility-route.ts'
 import { daemonServiceInstalled, installDaemonService, type DaemonInstallOpts } from './daemon-service.ts'
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
@@ -60,6 +62,8 @@ export interface BotAdminDeps {
   lifecycle?: Partial<LifecycleDeps> & { watchdogCommand?: string[] }
   /** A test's probe of Claude Code (channels-check.ts). */
   channelsProbe?: Partial<ProbeDeps>
+  /** Which system the owner-only "agents answer for themselves" setting believes it is on (a test or example). */
+  ownResponsibilityPlatform?: NodeJS.Platform
   daemonService?: Pick<DaemonInstallOpts, 'platform' | 'home' | 'env' | 'exec'>
   create?: Partial<NewBotDeps>
   ready?: ReadyDeps
@@ -138,6 +142,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await lifecycleRoutes(req, url, ctx, o)) ??
     (await dashboardServiceRoute(req, url, ctx, o)) ??
     (await channelsCheckRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, probe: o.deps?.channelsProbe })) ??
+    (await ownResponsibilityRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, platform: o.deps?.ownResponsibilityPlatform })) ??
     (await providerRoutes(req, url, ctx, o)) ??
     (await telegramRoutes(req, url, ctx, o)) ??
     (await sdkRoutes(req, url, ctx, o)) ??
@@ -350,7 +355,8 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         if (!key || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
           return Response.json({ error: 'missing or invalid key (must match [A-Za-z_][A-Za-z0-9_]*)' }, { status: 400 })
         }
-        if (isBillingKey(key)) {
+        // Billing and the Owner-only "agents answer for themselves" setting: a full session may not go around their switches.
+        if (isBillingKey(key) || key === OWN_RESPONSIBILITY_KEY) {
           const notOwner = requireOwnerSession(ctx)
           if (notOwner) return notOwner
         }

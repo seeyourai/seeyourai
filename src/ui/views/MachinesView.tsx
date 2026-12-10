@@ -34,6 +34,7 @@ import { ChannelsCheck } from '../components/ChannelsCheck.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
 import { BrainFolderPanel } from '../components/BrainFolderPanel.tsx'
 import { AboutYouPanel } from '../components/AboutYouPanel.tsx'
+import { OwnResponsibilityRow } from '../components/OwnResponsibilityRow.tsx'
 import { networkStats } from '../home-list.ts'
 
 /** "2/3", and its colour: all up is green, some down amber. */
@@ -495,6 +496,7 @@ export function MachinesView() {
 
       <DashboardService />
       <Section title="Agent messages"><ChannelsCheck /></Section>
+      <OwnResponsibilityRow />
       <LocalJobsPanel />
 
       {(workerList.length > 0 || invites.length > 0 || workers.data !== null) && (

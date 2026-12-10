@@ -2,6 +2,8 @@
 // bot repo, prepares the bot's folder (bot-folder.ts), and relaunches $BOT_CMD; the dialogs a
 // launch shows are answered by startup-prompts.ts.
 
+import { launchCommand, readOwnResponsibility } from '../lib/bot/own-responsibility.ts'
+import { SELF_RUN } from '../cli/context.ts'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -139,6 +141,8 @@ export interface WatchdogOnceOpts {
   screen?: () => Promise<string | null>
   /** How a Claude Agent SDK agent's runner is started (sdk-watchdog.ts). */
   sdk?: SdkOnceOpts
+  /** How this seeyourai runs itself, for the agents-answer-for-themselves wrapper. Default: the real one. */
+  selfRun?: readonly string[]
 }
 
 /** Its own tmux pane, when it has one. */
@@ -222,7 +226,9 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
 
   const snapshot = delivery.check === 'fallback' ? undeliveredSnapshot(ctx) : undefined
   const launchedAt = Date.now()
-  const child = Bun.spawn(['sh', '-c', ctx.botCmd], {
+  const launch = launchCommand(ctx.botCmd, { raw: ctx.raw, computerOn: readOwnResponsibility(ctx.seeyouraiHome), selfRun: o.selfRun ?? SELF_RUN })
+  if (launch.note) await log(launch.note)
+  const child = Bun.spawn(['sh', '-c', launch.cmd], {
     cwd: ctx.botDir,
     env,
     stdio: ['inherit', 'inherit', 'inherit'],

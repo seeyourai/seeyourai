@@ -107,6 +107,7 @@ export const STAGES = {
   'bot-groups': { host: 'demo-host', port: 4391, about: 'gardenbot is the lead; groups Home (helperbot) and Projects (tripbot); kitebot in none, under Other agents' },
   boards: { host: 'demo-host', port: 4389, about: 'the shared default board (HOME, helperbot), a board "code" (CODE) that codebot works on, and researchbot still on its own old backlog/ (RES)' },
   'brain-folder': { host: 'demo-host', port: 4389, about: 'helperbot, and a brain folder ~/demo-brain from config: a git repo with an example remote, 2 agents, 1 board, 2 skills' },
+  'own-responsibility': { module: 'brain-folder', arg: 'own-resp', host: 'demo-host', port: 4389, about: 'helperbot on an example Mac, with the "agents answer for themselves in macOS warnings" switch turned on' },
   'brain-folder-missing': { module: 'brain-folder', arg: 'missing', host: 'demo-host', port: 4389, about: 'helperbot, and no brain folder set: the default one, which is not there' },
   'lead-bot': { host: 'demo-host', port: 4389, about: 'gardenbot is the lead agent, helperbot is shown as "Garden helper" (letters GH), tripbot is plain' },
   'terminal-attach': { host: 'demo-host', port: 4389, about: 'helperbot running with a short pane, and the command to open its tmux session on this computer' },
