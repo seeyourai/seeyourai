@@ -246,7 +246,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
       const diagnosis = [describeDrift(drift)]
       const missingSpecs = missing.map(checkedChannelSpec)
       if (missingSpecs.includes(OWN_TELEGRAM_CHANNEL)) {
-        diagnosis.push('Check the Telegram token and the mcp-logs-telegram log for this launch.')
+        diagnosis.push("Check the agent's Telegram token and the .env file in its Telegram state folder. Check whether the Telegram server exits right after it starts.")
       }
       const specs = missingSpecs.filter(spec => spec !== OWN_TELEGRAM_CHANNEL).join(', ')
       if (specs) {
