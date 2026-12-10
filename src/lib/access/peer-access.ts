@@ -6,6 +6,8 @@
 // A FENCE, NOT A LOCK: it asks where an address is, not who is behind it. Every device on
 // the tailnet passes, nodes shared in by another user too. Signing in is the lock.
 
+import { isLoopback as sharedIsLoopback } from './request-guard.ts'
+
 /** A caller's source address as the server observed it, plus why we judged it. */
 export type PeerVerdict = {
   trusted: boolean
@@ -26,9 +28,7 @@ export const normalizeIp = (ip: string | null | undefined): string => normalize(
 /** A strict dotted-quad IPv4 address (no leading zeros, each part ≤ 255). */
 export const isIPv4 = (s: unknown): s is string => typeof s === 'string' && parseV4(s) !== null
 
-function isLoopback(ip: string): boolean {
-  return ip === '::1' || ip === '0:0:0:0:0:0:0:1' || ip.startsWith('127.')
-}
+const isLoopback = (ip: string): boolean => sharedIsLoopback(ip) || ip === '0:0:0:0:0:0:0:1'
 
 // 100.64.0.0/10 and fd7a:115c:a1e0::/48 are not routed on the public internet, so such an
 // address cannot be spoofed from outside.

@@ -9,7 +9,7 @@ import { looksLikeBrowser } from './access-profile.ts'
 import { httpsOnlyOn, loadAuth } from './auth-store.ts'
 import { isDirectLocal } from './caller.ts'
 import { hostRoute, isHostCall } from './host-credential.ts'
-import { isLoopback } from './request-guard.ts'
+import { forwardedHttps } from './request-guard.ts'
 
 export interface HttpsOnlyCheckOpts {
   req: Request
@@ -54,7 +54,7 @@ export async function checkHttpsOnly(opts: HttpsOnlyCheckOpts): Promise<Response
   if (!httpsOnlyOn(auth)) return null
   if (isDirectLocal(req, peer)) return null
   // A local proxy terminating TLS (e.g. Tailscale Serve) forwards over loopback with x-forwarded-proto: https.
-  if (isLoopback(peer) && req.headers.get('x-forwarded-proto') === 'https') return null
+  if (forwardedHttps(req, peer)) return null
   // Host-to-host calls between seeyourai computers keep working over HTTP 4300 (including older peers for mail).
   const route = hostRoute(req.method, url)
   if (route && (isHostCall(req) || (route === 'mail' && !looksLikeBrowser(req)))) return null
