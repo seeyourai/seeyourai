@@ -86,3 +86,29 @@ scenes.push(
     then: `${drawn} && !!document.querySelector('[data-testid=open-in-app]')`,
   }),
 )
+
+// The phone's Menu inside the Android app: a "Computers" row (capability `computers`) that opens the app's switcher.
+const withComputers = async (page: Page) => {
+  await page.addInitScript(() => {
+    ;(window as unknown as { seeyourai: unknown }).seeyourai = {
+      shellVersion: '2026.12.17', bridgeVersion: 1, platform: 'android', capabilities: { call: 4, update: 2, computers: 1 },
+      call: async () => ({ available: false }),
+      on: () => () => {},
+    }
+  })
+  await page.reload()
+}
+
+scenes.push(
+  shot('app-computers-menu-phone', 'The phone Menu inside the Android app: a Switch computer row with "Open another computer saved in the app", above Back, Forward and Reload', 'home-channels', {
+    ...base, answer: {}, scale: 2, path: '/', ready: `${drawn} && !!document.querySelector('.menu-btn')`, act: async page => {
+      await withComputers(page)
+      await page.locator('.menu-btn').click()
+      await page.waitForSelector('[data-slot="sidebar"][data-mobile="true"] .ctl.computers')
+      await page.locator('.ctl.computers').scrollIntoViewIfNeeded()
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await page.waitForTimeout(500)
+    },
+    then: `!!document.querySelector('.ctl.computers') && document.getAnimations().every(a => a.playState !== 'running')`,
+  }),
+)

@@ -5,6 +5,7 @@
 
 import { Fragment } from 'react'
 import { canSeeNavItem } from '../access-banner.ts'
+import { COMPUTERS_HINT, COMPUTERS_LABEL } from '../app-computers.ts'
 import { badgeText, OTHER_LABEL, type MenuItem } from '../nav.ts'
 import { Link } from './bot-parts.tsx'
 import { Badge } from './ui/badge.tsx'
@@ -14,7 +15,7 @@ import { useSidebar } from './ui/sidebar.tsx'
 /** What the last rows of the menu do to the page: step back or forward through where this window has been,
  *  or load the page again. A thin app around the dashboard (a WebView) has no browser buttons of its own, so the
  *  menu has them. A function of its own so a test can pass its own and count the calls. */
-export interface PageActions { back(): void; forward(): void; reload(): void }
+export interface PageActions { back(): void; forward(): void; reload(): void; /** Only inside the Android app that has it (app-computers.ts): open its computer switcher. */ computers?: (() => void) | null }
 
 /** The real ones, NavMenu's default. */
 export const pageActions: PageActions = {
@@ -48,8 +49,15 @@ export function MenuPanel({ items, id, onPick, actions, scope = 'owner' }: { ite
           </Button>
         </Fragment>
       ))}
+      {actions.computers && <div className="mt-1.5 border-t border-border/50" role="presentation" />}
+      {actions.computers && (
+        <Button type="button" variant="ghost" className={`${ROW} ctl computers h-auto min-h-11 py-2`} onClick={() => { onPick?.(); actions.computers?.() }}>
+          <span className="ic w-[22px] flex-none text-center" aria-hidden>🔀</span>
+          <span className="l min-w-0 flex-1 text-left"><span className="block">{COMPUTERS_LABEL}</span><span className="block text-xs font-normal text-faint">{COMPUTERS_HINT}</span></span>
+        </Button>
+      )}
       {controls.map((c, n) => (
-        <Button key={c.key} type="button" variant="ghost" className={`${ROW} ctl ${c.key}${n === 0 ? ' first mt-1.5 rounded-t-none border-t border-border/50' : ''}`} onClick={() => { onPick?.(); c.run() }}>
+        <Button key={c.key} type="button" variant="ghost" className={`${ROW} ctl ${c.key}${n === 0 && !actions.computers ? ' first mt-1.5 rounded-t-none border-t border-border/50' : ''}`} onClick={() => { onPick?.(); c.run() }}>
           <span className="ic w-[22px] flex-none text-center" aria-hidden>{c.icon}</span>
           <span className="l min-w-0 flex-1 text-left">{c.label}</span>
         </Button>

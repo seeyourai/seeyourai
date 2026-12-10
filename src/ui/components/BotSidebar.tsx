@@ -27,6 +27,7 @@ import { Link } from './bot-parts.tsx'
 import { BotPicture } from './BotPicture.tsx'
 import { BotRowMenu } from './BotRowMenu.tsx'
 import { GroupLabel, NewGroupButton, useBotGroups, type BotGroupsApi } from './BotGroups.tsx'
+import { computersAction } from '../app-computers.ts'
 import { MenuPanel, pageActions } from './NavMenu.tsx'
 import { VersionText } from './DashboardVersion.tsx'
 import { ThemeToggle } from './ThemeRow.tsx'
@@ -228,7 +229,7 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
             above), scrolling with the bots so a long list never squeezes them. */}
         {isMobile && (
           <SidebarGroup className="border-t border-sidebar-border">
-            <MenuPanel items={menuItems(route).filter(i => !TOP.includes(i.id))} id="sidebar-menu" onPick={close} actions={pageActions} />
+            <MenuPanel items={menuItems(route).filter(i => !TOP.includes(i.id))} id="sidebar-menu" onPick={close} actions={{ ...pageActions, computers: typeof window === 'undefined' ? null : computersAction(window) }} />
           </SidebarGroup>
         )}
         <SidebarGroup className="pt-0"><VersionText /></SidebarGroup>
