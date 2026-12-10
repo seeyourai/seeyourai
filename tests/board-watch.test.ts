@@ -208,22 +208,38 @@ describe('the real fs.watch', () => {
       let found!: () => void
       const seen = new Promise<void>(r => { found = r })
       let started = false
+      const logged: string[] = []
       const w = startBoardWatch({
         bots: async () => [{ name: 'alphabot', dir: bot }],
         watch: realWatch,
         isDir: p => stat(p).then(s => s.isDirectory(), () => false),
         reconcile: async b => {
           await reconcileBoard(b.dir, b.name, { now: new Date(2026, 11, 5, 10, 30) })
-          if (started) found()
+          // Only a compare that SAW the card counts. A compare set off by an earlier event (the
+          // start-up one writes files of its own) can land after `started` but before the card.
+          if (started && (await readFeed(b.dir)).length > 0) found()
         },
         setTimer: fn => { queueMicrotask(fn); return 0 }, // no wait: the debounce is not under test here
         clearTimer: () => {},
         rescanMs: 1e9,
+        log: m => logged.push(m),
       })
       await w.started
       started = true
-      await writeFile(join(bot, 'backlog', 'tasks', 'task-1 - Written by hand.md'), '---\nid: TASK-1\ntitle: Written by hand\nstatus: To Do\n---\n')
-      await seen
+      // fs.watch (FSEvents on macOS) can take a while to go live under load, and a write made
+      // before that raises no event at all. So write the card again, each write a new event,
+      // until a compare has seen it. Each turn is real file I/O, not a sleep; the deadline only
+      // turns a watcher that never delivers into a failure that says what it logged.
+      const card = join(bot, 'backlog', 'tasks', 'task-1 - Written by hand.md')
+      const body = '---\nid: TASK-1\ntitle: Written by hand\nstatus: To Do\n---\n'
+      let done = false
+      void seen.then(() => { done = true })
+      const deadline = Date.now() + 15_000
+      while (!done && Date.now() < deadline) {
+        await writeFile(card, body)
+        for (let j = 0; j < 20 && !done; j++) await new Promise<void>(r => setImmediate(r))
+      }
+      if (!done) throw new Error(`no compare saw the card: ${JSON.stringify(logged)}`)
       w.stop()
       expect((await readFeed(bot)).map(e => `${e.kind}:${e.id}:${e.by}`)).toEqual(['added:TASK-1:unknown'])
       expect(await loadFeed(bot, 'alphabot', new Date(2026, 11, 5, 11, 0))).toHaveLength(1)
