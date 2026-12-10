@@ -70,6 +70,7 @@ export function BrainFolderCard({ info, error, editing, busy, onEdit, onSave }: 
               <div className="small muted" data-testid="brain-contents">
                 {plural(info.contents.bots, 'agent', 'agents')} · {plural(info.contents.boards, 'board', 'boards')} · {plural(info.contents.skills, 'skill', 'skills')}
               </div>
+              {!!info.pendingMoves?.length && <p className="tiny faint m-0" data-testid="brain-pending-moves">{plural(info.pendingMoves.length, 'agent', 'agents')} still in the old bots/ folder: {info.pendingMoves.length === 1 ? 'it moves' : 'they move'} to agents/ at the next start.</p>}
               {!info.exists && <p className="small m-0 text-warn" data-testid="brain-warn-missing">New agents would go into a folder that does not exist yet.</p>}
               {info.exists && !info.isGitRepo && <p className="small m-0 text-warn" data-testid="brain-warn-git">Not a git repo: nothing here is backed up or synced.</p>}
               {info.source === 'env' && <p className="tiny faint m-0">Set by the SEEYOURAI_BRAIN_ROOT environment variable, which wins over any setting here.</p>}

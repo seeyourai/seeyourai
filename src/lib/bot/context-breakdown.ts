@@ -454,12 +454,13 @@ async function scanTranscriptIncremental(entry: TranscriptEntry): Promise<Sessio
 }
 
 function locateProjectDir(botDir: string, rootReal: string | null, projectsRoot: string): string | null {
-  const exactBot = join(projectsRoot, escapeCwd(botDir))
-  if (existsSync(exactBot)) return exactBot
+  // The real path first: Claude Code names the folder after it (a moved agent's old path is a link).
   if (rootReal) {
     const exactReal = join(projectsRoot, escapeCwd(rootReal))
     if (existsSync(exactReal)) return exactReal
   }
+  const exactBot = join(projectsRoot, escapeCwd(botDir))
+  if (existsSync(exactBot)) return exactBot
   return transcriptDir(botDir, projectsRoot) ?? (rootReal ? transcriptDir(rootReal, projectsRoot) : null)
 }
 

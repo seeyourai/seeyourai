@@ -6,7 +6,7 @@
 // character of the cwd replaced by '-'. That is a Claude Code internal: a missing transcript is
 // "unknown", never a failure.
 
-import { openSync, readSync, closeSync, statSync, readdirSync, existsSync } from 'node:fs'
+import { openSync, readSync, closeSync, statSync, readdirSync, existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -23,15 +23,25 @@ export function escapeCwd(absDir: string): string {
 // first, else the project dir whose name best matches (longest endsWith either
 // way). Returns null if nothing plausible exists.
 export function transcriptDir(absDir: string, root = projectsRoot()): string | null {
-  const exact = join(root, escapeCwd(absDir))
-  if (existsSync(exact)) return exact
-  const esc = escapeCwd(absDir)
-  try {
-    const cands = readdirSync(root).filter(d => d.endsWith(esc) || esc.endsWith(d))
-    cands.sort((a, b) => b.length - a.length) // most specific match wins
-    if (cands[0]) return join(root, cands[0])
-  } catch {}
+  // Claude Code names the folder after the REAL path, so a folder reached through a link (a moved agent's old
+  // path) is looked up by that first, and by the text only after.
+  const names = cwdKeys(absDir)
+  for (const n of names) if (existsSync(join(root, n))) return join(root, n)
+  for (const esc of names) {
+    try {
+      const cands = readdirSync(root).filter(d => d.endsWith(esc) || esc.endsWith(d))
+      cands.sort((a, b) => b.length - a.length) // most specific match wins
+      if (cands[0]) return join(root, cands[0])
+    } catch {}
+  }
   return null
+}
+
+/** The names Claude Code may have given this cwd's folder: its real path first, then the text as given. */
+export function cwdKeys(absDir: string): string[] {
+  let real = absDir
+  try { real = realpathSync(absDir) } catch { /* not there: the text */ }
+  return [...new Set([real, absDir].map(escapeCwd))]
 }
 
 // The live session's transcript = the most-recently-modified .jsonl (it's the one

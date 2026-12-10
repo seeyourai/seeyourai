@@ -14,7 +14,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defaultClaudeProjects } from '../core/harness-home.ts'
 import { expandTilde } from '../core/paths.ts'
-import { escapeCwd } from './transcript.ts'
+import { cwdKeys } from './transcript.ts'
 import { messageCostUsd } from './pricing.ts'
 import { maskSecrets } from '../core/mask-secrets.ts'
 import { everyTimestampBefore, hasAny, nodeTranscriptFs, TranscriptCache, type FileId, type TranscriptFold, type TranscriptFs } from './transcript-cache.ts'
@@ -241,7 +241,7 @@ export async function gatherTelemetry(opts: TelemetryOpts = {}): Promise<Telemet
   // Which project dirs map to which bot. Restrict to one bot when asked.
   const wanted = (opts.bots ?? []).filter(b => !opts.bot || b.name === opts.bot)
   const byEncoded = new Map<string, string>()
-  for (const b of wanted) byEncoded.set(escapeCwd(b.dir), b.name)
+  for (const b of wanted) for (const k of cwdKeys(b.dir)) byEncoded.set(k, b.name)
 
   const tools: RawTool[] = []
   const resultById = new Map<string, { ts: string; isError: boolean }>()

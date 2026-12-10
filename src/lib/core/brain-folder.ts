@@ -9,7 +9,8 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { globalConfigPath, loadGlobalConfig } from '../channels/operator.ts'
 import { setLiveEnvLine } from '../bot/env-file.ts'
 import { cloneQuietly, repoError } from '../../commands/bot-new.ts'
-import { brainRoot } from './brain-root.ts'
+import { pendingAgentMoves } from '../bot/agent-folder.ts'
+import { agentsDirOf, brainRoot, legacyBotsDirOf } from './brain-root.ts'
 import { defaultHarnessHome } from './harness-home.ts'
 import { expandTilde, tildeify } from './paths.ts'
 
@@ -25,6 +26,8 @@ export interface BrainFolderInfo {
   /** The origin remote's URL with any user:password stripped, or null. */
   remote: string | null
   contents: { bots: number; boards: number; skills: number }
+  /** Agents whose folder is still at bots/ (they move at their next start). */
+  pendingMoves?: string[]
 }
 
 export class BrainFolderError extends Error {
@@ -48,6 +51,16 @@ const dirsIn = (dir: string, keep: (name: string) => boolean = () => true): numb
   try { return readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('.') && keep(e.name)).length } catch { return 0 }
 }
 
+/** Agents in the brain: `agents/` plus the older `bots/`, each id once (a moved agent is in both, as a link). */
+function agentFolderCount(root: string): number {
+  const names = new Set<string>()
+  for (const dir of [agentsDirOf(root), legacyBotsDirOf(root)]) {
+    try { for (const e of readdirSync(dir, { withFileTypes: true })) if (!e.name.startsWith('.') && (e.isDirectory() || (e.isSymbolicLink() && isDirSync(join(dir, e.name))))) names.add(e.name) } catch { /* no such folder */ }
+  }
+  return names.size
+}
+const isDirSync = (p: string): boolean => { try { return statSync(p).isDirectory() } catch { return false } }
+
 export function describeBrainFolder(home: string = defaultHarnessHome(), env: Env = process.env, userHome?: string): BrainFolderInfo {
   const root = brainRoot(home, env)
   const source = env.SEEYOURAI_BRAIN_ROOT ? 'env' : loadGlobalConfig(home).BRAIN_ROOT ? 'config' : 'default'
@@ -58,8 +71,9 @@ export function describeBrainFolder(home: string = defaultHarnessHome(), env: En
     exists,
     isGitRepo: exists && existsSync(join(root, '.git')),
     remote: exists ? originOf(root) : null,
+    pendingMoves: exists ? pendingAgentMoves(home, root) : [],
     contents: {
-      bots: dirsIn(join(root, 'bots')),
+      bots: agentFolderCount(root),
       boards: dirsIn(join(root, 'boards')),
       skills: dirsIn(join(root, 'skills'), n => existsSync(join(root, 'skills', n, 'SKILL.md'))),
     },

@@ -1,4 +1,4 @@
-// Where a new bot's folder goes: <brain>/bots/<its ID>. Temp homes only.
+// Where a new bot's folder goes: <brain>/agents/<its ID>. Temp homes only.
 
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
@@ -30,14 +30,14 @@ describe('a new bot', () => {
   })
   const ask = { name: 'gardenbot', purpose: 'Keeps the garden log.', where: 'new' as const, consent: true }
 
-  test('a new folder is <brain>/bots/<its ID>, the brain from BRAIN_ROOT; a typed folder is honoured', async () => {
+  test('a new folder is <brain>/agents/<its ID>, the brain from BRAIN_ROOT; a typed folder is honoured', async () => {
     const a = await planBot(ask, deps())
     expect(a.id).toMatch(BOT_ID_RE)
-    expect(a.dir).toBe(join(brainRoot(sy, {}), 'bots', a.id))
+    expect(a.dir).toBe(join(brainRoot(sy, {}), 'agents', a.id))
     const agents = join(root, 'agents')
     writeFileSync(join(sy, 'config'), `BRAIN_ROOT=${agents}\n`)
     const b = await planBot({ ...ask, id: a.id }, deps())
-    expect([b.id, b.dir]).toEqual([a.id, join(agents, 'bots', a.id)])
+    expect([b.id, b.dir]).toEqual([a.id, join(agents, 'agents', a.id)])
     expect((await planBot({ ...ask, dir: join(user, 'mine') }, deps())).dir).toBe(join(user, 'mine'))
   })
 

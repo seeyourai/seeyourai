@@ -601,12 +601,16 @@ export interface BrainFolderInfo {
   isGitRepo: boolean
   remote: string | null
   contents: { bots: number; boards: number; skills: number }
+  /** Agents still at bots/: they move to agents/ at their next start. */
+  pendingMoves?: string[]
   /** This device has full access, so may change it. */
   canChange: boolean
 }
 export interface NewBotInfo {
   host: string
   user: string
+  /** Older daemons send only botsFolder (the old bots/ folder). */
+  agentsFolder?: string
   botsFolder: string
   consent: { claude: string; ollama: string; antigravity?: string; grok?: string; codex?: string }
   harnesses?: BotHarnessState['harnesses']

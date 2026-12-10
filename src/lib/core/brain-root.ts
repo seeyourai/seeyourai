@@ -12,3 +12,9 @@ export function brainRoot(home: string = defaultHarnessHome(), env: Readonly<Rec
   const set = env.SEEYOURAI_BRAIN_ROOT || loadGlobalConfig(home).BRAIN_ROOT
   return set ? resolve(expandTilde(set)) : join(home, 'brain')
 }
+
+/** Where a new agent's folder goes: `<brain>/agents/<id>`. */
+export const agentsDirOf = (brain: string): string => join(brain, 'agents')
+
+/** Where agents' folders were kept before: `<brain>/bots/<id>`. Still read, and still resolves (a link) after the move. */
+export const legacyBotsDirOf = (brain: string): string => join(brain, 'bots')

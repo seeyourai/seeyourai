@@ -49,8 +49,8 @@ const deps = (over: Partial<NewBotDeps> = {}): NewBotDeps => ({
   ...over,
 })
 const ID = `bot_${'ab12'.repeat(8)}`
-/** Where a new bot goes by default: <brain>/bots/<its ID>. */
-const newDir = () => join(bh, 'brain', 'bots', ID)
+/** Where a new bot goes by default: <brain>/agents/<its ID>. */
+const newDir = () => join(bh, 'brain', 'agents', ID)
 const req = (over: Partial<NewBotRequest> = {}): NewBotRequest => ({ id: ID, name: 'scout', purpose: 'Keeps the notes tidy.', where: 'new', consent: true, ...over })
 const envOf = (name = 'scout') => parseEnvFile(readFileSync(join(bh, 'bots', `${name}.env`), 'utf8'))
 const renderEnvKeys = (r: { envPath: string }) => Object.keys(parseEnvFile(readFileSync(r.envPath, 'utf8')))
@@ -753,7 +753,7 @@ describe('seeyourai bot new', () => {
     const r = await newBotRequest([], deps(), o)
     expect(r).toMatchObject({ name: 'scout', where: 'new', purpose: 'Keeps notes.', provider: 'claude', consent: true })
     expect(o.said.join('\n')).toContain('auto mode')
-    expect(o.said.join('\n')).toMatch(/Make the folder .*\/brain\/bots\/agent_[0-9a-f]{32}/)
+    expect(o.said.join('\n')).toMatch(/Make the folder .*\/brain\/agents\/agent_[0-9a-f]{32}/)
   })
 
   test('a service: asked for or a flag, and in what it will do', async () => {
