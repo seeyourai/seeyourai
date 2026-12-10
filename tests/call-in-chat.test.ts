@@ -181,4 +181,22 @@ describe('a call on the chat', () => {
     ;(radio.props.onClick as () => void)()
     expect(mic.log).toEqual(['mic go'])
   })
+
+  test('tapping the Speaking… status indicator stops speech (sdk.hush) and Mute toggles live.mute', async () => {
+    const sp = props({ live: { on: true, phase: 'speaking' } })
+    const sdk = sp.p.sdk as { hush: () => Promise<void>; live: { mute: () => Promise<boolean> } }
+    let hushed = 0
+    sdk.hush = async () => { hushed++ }
+    const status = findProp(tree(sp.p), 'data-testid', 'call-status')!
+    expect(status.type).toBe('button')
+    ;(status.props.onClick as () => void)()
+    await Promise.resolve()
+    expect(hushed).toBe(1)
+
+    const html = draw(sp.p)
+    expect(html).toContain('aria-label="Mute microphone"')
+    expect(html).toContain('aria-pressed="false"')
+    await sdk.live.mute()
+    expect(sp.log).toEqual(['mute'])
+  })
 })

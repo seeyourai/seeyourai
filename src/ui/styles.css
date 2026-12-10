@@ -1011,14 +1011,6 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .talk-menu-state.on { color: var(--ok); }
 .talk-menu-sub { margin: 0; padding: 0; list-style: none; }
 .talk-menu-rule { height: 1px; margin: 6px 4px; background: var(--border-soft); }
-/* Stop speaking: just above the composer, as wide as it, while a reply is spoken. */
-.talk-stop-speaking {
-  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: 44px; margin: 0 0 4px; padding: 0 16px;
-  border: 1px solid var(--border); border-radius: 22px; background: var(--raised); color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
-}
-.talk-stop-speaking:hover { background: var(--surface); }
-.talk-stop-speaking:focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
-.talk-stop-speaking .psdk-svg { width: 18px; height: 18px; color: var(--err); }
 /* The bot's name over its avatar leads to the same page; the › says it can be tapped. */
 .talk-name-link { color: inherit; display: inline-flex; align-items: baseline; gap: 4px; }
 .talk-name-go { color: var(--text-faint); font-weight: 600; }

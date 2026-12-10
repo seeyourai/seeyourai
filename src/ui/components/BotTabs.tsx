@@ -7,7 +7,6 @@ import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { ChatThread } from './ChatThread.tsx'
 import { useChatVoice } from './ChatVoice.tsx'
-import { StopSpeaking } from './talk-parts.tsx'
 import { ChatSearchBar, ChatSearchButton, type BotChatSearch } from './ChatSearchBar.tsx'
 import { ChatSharedButton, ChatSharedSheet, type BotChatShared } from './ChatSharedSheet.tsx'
 import { ChatFilterMenu, type ChatChannels } from './ChatChannels.tsx'
@@ -135,7 +134,7 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
         youLabel="you"
         // A tool permission prompt waiting for an answer: from its own API only, never from a message.
         composerMic={mic}
-        composerNote={<><PermissionPrompts bot={bot} /><StopSpeaking sdk={sdk} state={state} />{note()}</>}
+        composerNote={<><PermissionPrompts bot={bot} />{note()}</>}
       />
       {chatShared && (
         <ChatSharedSheet

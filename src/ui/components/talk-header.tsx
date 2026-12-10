@@ -13,8 +13,9 @@ import { usePoll, useDismiss } from '../hooks.ts'
 import { callButton, headerStatus, talkMenu, type TalkMenuEntry } from '../talk-chat.ts'
 import { Link } from './bot-parts.tsx'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
-import { CallTimer, Orb } from '../../../packages/talk-sdk/src/ui.ts'
+import { CallTimer, MuteButton, Orb } from '../../../packages/talk-sdk/src/ui.ts'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
+import { Button } from './ui/button.tsx'
 
 /** What the page needs to know about a bot: the quick list (GET /api/bots), never the fleet. */
 export type TalkBot = BotBrief
@@ -34,10 +35,12 @@ function PickerName({ name }: { name: string }) {
 
 /** `bots` null = the list is still coming (the page is already talking to `bot`). `ask` opens the
  *  list by itself, once: there is no bot yet and one has to be chosen. */
-function BotPicker({ bots, error, bot, ask, onPick, sub }: {
+function BotPicker({ bots, error, bot, ask, onPick, sub, onHush }: {
   bots: TalkBot[] | null; error: string | null; bot: string | null; ask: boolean; onPick: (b: string) => void
   /** The quiet line under the name: what it is doing, or the model and effort. */
   sub?: { text: string; title: string }
+  /** When the agent is speaking, tapping the indicator stops speech. */
+  onHush?: () => void
 }) {
   const [open, setOpen] = useState(false)
   useEffect(() => { if (ask) setOpen(true) }, [ask])
@@ -45,16 +48,22 @@ function BotPicker({ bots, error, bot, ask, onPick, sub }: {
   useDismiss(open, boxRef, () => setOpen(false))
   return (
     <div className="talk-picker" ref={boxRef}>
-      <button type="button" className="talk-picker-btn" aria-haspopup="listbox" aria-expanded={open}
-        aria-label={`Talking to ${bot ? botLabel(bot) : 'no agent'} — change agent`} onClick={() => setOpen(o => !o)}>
-        <span className="talk-picker-text">
+      <div className="talk-picker-text">
+        <button type="button" className="talk-picker-btn" aria-haspopup="listbox" aria-expanded={open}
+          aria-label={`Talking to ${bot ? botLabel(bot) : 'no agent'} — change agent`} onClick={() => setOpen(o => !o)}>
           <span className="talk-picker-line">
             <span className="talk-picker-name">{bot ? <PickerName name={bot} /> : 'Pick an agent'}</span>
             <span aria-hidden="true" className="talk-picker-caret">▾</span>
           </span>
-          {sub?.text && <span className="talk-picker-sub" title={sub.title} aria-live="polite">{sub.text}</span>}
-        </span>
-      </button>
+          {!onHush && sub?.text && <span className="talk-picker-sub" title={sub.title} aria-live="polite">{sub.text}</span>}
+        </button>
+        {onHush && sub?.text && (
+          <button type="button" data-testid="speaking-indicator" className="talk-picker-sub border-0 bg-transparent p-0 text-left cursor-pointer hover:underline"
+            title="Tap to stop speaking" aria-label="Stop speaking" aria-live="polite" onClick={onHush}>
+            {sub.text}
+          </button>
+        )}
+      </div>
       {open && (
         <ul className="talk-picker-list" role="listbox" aria-label="Agent to talk to">
           {bots === null && (
@@ -177,7 +186,7 @@ const phone = (
   </svg>
 )
 
-export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, liveBlocked, expanded, onToggleExpanded, full, onToggleFull }: {
+export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, liveBlocked, expanded, onToggleExpanded, full, onToggleFull, hideCall = false }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   bots: TalkBot[] | null
@@ -193,9 +202,12 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
   onToggleExpanded: () => void
   full: boolean
   onToggleFull: () => void
+  /** Hide the header's Call/End-call button when an inline call pill already shows one. */
+  hideCall?: boolean
 }) {
   const look = usePictureLook(bot ?? '')
   const said = headerStatus(state)
+  const isSpeaking = said === 'Speaking…'
   // The one picture carries the status mark; not known yet is neither running nor stopped.
   const cur = bots?.find(b => b.bot === bot)
   const dot = cur ? (cur.running ? 'ok' : 'off') : 'unknown'
@@ -207,6 +219,7 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
   const call = callButton({ liveOn, canLive: sdk.can('live'), liveBlocked: liveBlocked || !!missing })
   const orb = <Orb sdk={sdk} state={state} />
   const toggleCall = () => { void (liveOn ? sdk.live.stop() : sdk.live.start()).catch(() => { /* refused: a recording is on its way */ }) }
+  const hush = () => { void sdk.hush().catch(() => { /* */ }) }
   const toggle = () => {
     const next = !speakOn
     void sdk.voice.set({ speakReplies: next, ...(next && state.voice.muted ? { muted: false } : {}) }).catch(() => { /* */ })
@@ -220,16 +233,17 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
           {dot !== 'unknown' && <span className={`talk-head-dot ${dot}`} data-testid="talk-head-status" data-status={dot === 'ok' ? 'online' : 'off'} aria-hidden="true" />}
         </button>
       )}
-      <BotPicker bots={bots} error={error} bot={bot} ask={ask} onPick={onPick} sub={sub} />
+      <BotPicker bots={bots} error={error} bot={bot} ask={ask} onPick={onPick} sub={sub} onHush={isSpeaking ? hush : undefined} />
       <span className="spacer" />
       {full && <button type="button" className="talk-full-exit" onClick={onToggleFull} aria-label="Exit full screen">✕</button>}
       {/* Beside the End-call button, in the header both views share: it is on screen for the whole call. */}
       {liveOn && <CallTimer state={state} className="text-sm mr-1" />}
-      {call && (
-        <button type="button" className={`talk-call-btn${call.on ? ' on' : ''}`} disabled={call.disabled} onClick={toggleCall}
+      {liveOn && !hideCall && <MuteButton small sdk={sdk} state={state} />}
+      {!hideCall && call && (
+        <Button type="button" variant="ghost" size="icon" className={`talk-call-btn${call.on ? ' on' : ''}`} disabled={call.disabled} onClick={toggleCall}
           aria-label={call.label} title={call.label} aria-pressed={call.on}>
           {phone}
-        </button>
+        </Button>
       )}
       <TalkMenu entries={entries} onAction={onToggleFull} onToggle={toggle} />
     </div>

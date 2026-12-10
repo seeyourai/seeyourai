@@ -76,16 +76,16 @@ export const scenes: Scene[] = [
     act: `document.querySelector('.talk-menu-btn').click()`,
     then: `!!document.querySelector('.talk-menu-list') && /Speak replies/.test(document.querySelector('.talk-menu-list').textContent)`,
   }),
-  // A reply being read aloud: the header says so, and Stop speaking is just above the box.
-  shot('talk-chat-speaking', 'Talk: a reply being spoken, with Stop speaking above the box', 'bots', {
+  // A reply being read aloud: the header says so, and tapping the speaking indicator stops it.
+  shot('talk-chat-speaking', 'Talk: a reply being spoken, with a tappable Speaking indicator in the header', 'bots', {
     ...base, maxChanged: COMPOSER_NOISE, ready: chatReady,
     // Said at a fixed page time, and shot soon after: the line is "spoken" for about ten seconds of page time.
     act: async page => {
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
       await speak(page)
     },
-    then: `!!document.querySelector('.talk-stop-speaking') && /Speaking/.test(document.querySelector('.talk-picker-sub')?.textContent ?? '')`,
-    shootAt: START + 2_000, final: `!!document.querySelector('.talk-stop-speaking')`,
+    then: `!!document.querySelector('[data-testid="speaking-indicator"]') && /Speaking/.test(document.querySelector('[data-testid="speaking-indicator"]')?.textContent ?? '')`,
+    shootAt: START + 2_000, final: `!!document.querySelector('[data-testid="speaking-indicator"]')`,
   }),
   // Keyboard shortcut (Ctrl+Space tap): desktop ~1280px showing the tap hint.
   shot('talk-chat-hotkey-desktop', 'Talk, Ctrl+Space tap-to-talk on desktop: recording bar with tap hint', 'bots', {
