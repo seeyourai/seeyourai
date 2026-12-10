@@ -7,13 +7,13 @@ const overview = `!!document.querySelector('[data-testid=boards-view]') && !!doc
 const kanban = `!!document.querySelector('[data-testid=board-lanes]') && document.querySelectorAll('[data-task]').length >= 6`
 
 export const scenes: Scene[] = [
-  shot('boards-phone', 'The Boards overview on a phone: the shared board and the code board with prefixes, tasks to do, in progress and needing you, and the bots on each, and researchbot (still on its own list) as a board of its own', 'boards', {
+  shot('boards-phone', 'The Boards overview on a phone: the shared board and the code board with prefixes, tasks to do, in progress and needing you, and the agents on each, and researchbot (still on its own list) as a board of its own', 'boards', {
     path: '/boards', size: [390, 760], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: overview, trim: true,
   }),
   shot('boards-desktop', 'One board on a wide screen: the shared board as lanes, its tasks with the tasks waiting on you marked, and Boards at the top of the side list', 'boards', {
     path: '/boards?board=default', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: kanban,
   }),
-  shot('boards-menu-phone', "The phone's Menu with Boards right under Everything, above the bots", 'boards', {
+  shot('boards-menu-phone', "The phone's Menu with Boards right under Everything, above the agents", 'boards', {
     path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `!!document.querySelector('.menu-btn') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`,
     act: async page => {
@@ -22,7 +22,7 @@ export const scenes: Scene[] = [
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),
-  shot('new-bot-board-phone', 'The New bot form on a phone: the Its board choice, Shared (default) chosen', 'new-agent-signed-in', {
+  shot('new-bot-board-phone', 'The New agent form on a phone: the Its board choice, Shared (default) chosen', 'new-agent-signed-in', {
     path: '/new', size: [390, 1900], motion: 'reduce', ready: `!!document.querySelector('[role=radiogroup][aria-label="Its board"]')`, clip: '[role=radiogroup][aria-label="Its board"]',
   }),
 ]

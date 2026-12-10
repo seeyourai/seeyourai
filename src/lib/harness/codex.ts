@@ -94,7 +94,7 @@ export function codexScreenOf(screen: string | null | undefined): CodexScreen | 
 }
 
 export const CODEX_SCREEN_SAYS: Record<CodexScreen, string> = {
-  trust: "Codex is asking whether to trust this bot's folder.",
+  trust: "Codex is asking whether to trust this agent's folder.",
   login: 'Codex is asking to sign in.',
   'command-center': 'Codex is showing the Agent command center.',
   'resume-directory': 'Codex is asking which working directory to use for a resumed session.',

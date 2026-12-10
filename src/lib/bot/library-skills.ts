@@ -42,7 +42,7 @@ export async function setBotSkill(botsDir: string, bot: string, skill: string, o
   if (!SKILL_NAME_RE.test(skill)) throw new Error(`not a skill name: ${skill}`)
   const f = botEnvPath(botsDir, bot)
   const text = await readFile(f, 'utf8').catch(() => null)
-  if (text === null) throw new Error(`no such bot: ${bot}`)
+  if (text === null) throw new Error(`no such agent: ${bot}`)
   const now = parseSkillList(parseEnvFile(text)[SKILLS_KEY])
   const next = on ? [...new Set([...now, skill])] : now.filter(n => n !== skill)
   await writeFileAtomic(f, setLiveEnvLine(text, SKILLS_KEY, next.length ? next.join(',') : null), { mode: 0o600 })

@@ -180,7 +180,7 @@ ${vars.map(([k, v]) => `    <key>${xml(k)}</key>\n    <string>${xml(v)}</string>
   <integer>60</integer>
   <key>RunAtLoad</key>
   <true/>
-  <!-- What a tick starts in the background (a bot's tmux, a dashboard) outlives it, as under cron. -->
+  <!-- What a tick starts in the background (an agent's tmux, a dashboard) outlives it, as under cron. -->
   <key>AbandonProcessGroup</key>
   <true/>
   <key>StandardOutPath</key>

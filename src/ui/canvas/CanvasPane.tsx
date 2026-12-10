@@ -175,14 +175,14 @@ function useFresh(bot: string, thread: string, canvas: CanvasState) {
   const refresh = useRefresh(bot, thread, canvas, now)
   const { phase, failed } = refresh
   const mark = staleMark(canvas.ts, now)
-  const note = phase === 'updating' ? 'Updating…' : phase === 'no-update' ? 'No update yet' : failed ? 'Could not ask the bot' : null
+  const note = phase === 'updating' ? 'Updating…' : phase === 'no-update' ? 'No update yet' : failed ? 'Could not ask the agent' : null
   return { refresh, mark, note }
 }
 type Fresh = ReturnType<typeof useFresh>
 
 function RefreshButton({ refresh, className }: { refresh: Fresh['refresh']; className?: string }) {
   return (
-    <Button type="button" variant="outline" size="sm" className={className} onClick={refresh.ask} disabled={refresh.phase === 'updating'} aria-label="Refresh the canvas (asks the bot to redraw it)">
+    <Button type="button" variant="outline" size="sm" className={className} onClick={refresh.ask} disabled={refresh.phase === 'updating'} aria-label="Refresh the canvas (asks the agent to redraw it)">
       <RefreshCwIcon className={refresh.phase === 'updating' ? 'animate-spin' : ''} /><span className="call-canvas-word">Refresh</span>
     </Button>
   )
@@ -219,7 +219,7 @@ export function CanvasCard({ bot, thread, className }: { bot: string | null; thr
         <CardTitle className="flex items-center gap-2"><Badge variant="brand" className="shrink-0">Canvas</Badge><span className="min-w-0 truncate">{canvas.title ?? 'Canvas'}</span></CardTitle>
         <CardDescription><Meta bot={bot} canvas={canvas} /></CardDescription>
         <CardAction>
-          <Button type="button" variant="ghost" size="icon-sm" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
+          <Button type="button" variant="ghost" size="icon-sm" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the agent shows something new)"><XIcon /></Button>
         </CardAction>
       </CardHeader>
       <FreshBar bot={bot} thread={thread} canvas={canvas} />
@@ -256,7 +256,7 @@ function CallContent({ bot, thread, canvas, close, showChat }: { bot: string; th
         </button>
         <RefreshButton refresh={fresh.refresh} />
         <Button type="button" variant="ghost" size="sm" onClick={showChat} aria-label="Hide the canvas" title="Hide (the chip brings it back)"><ChevronDownIcon /><span className="call-canvas-word">Hide</span></Button>
-        <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
+        <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the agent shows something new)"><XIcon /></Button>
       </div>
       <FreshNote fresh={fresh} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-contain"><Body bot={bot} thread={thread} canvas={canvas} /></div>
@@ -321,7 +321,7 @@ function SheetBar({ bot, thread, canvas, snap, isNew, setSnap, close, wasTap }: 
       <Button type="button" variant="ghost" size="icon" onClick={() => setSnap(tapChevron(snap))} aria-label={peek ? 'Open the canvas' : 'Collapse the canvas to a strip'} title={peek ? 'Open' : 'Collapse (the strip stays above the message box)'}>
         {peek ? <ChevronUpIcon /> : <ChevronDownIcon />}
       </Button>
-      <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
+      <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the agent shows something new)"><XIcon /></Button>
     </DrawerHeader>
   )
 }

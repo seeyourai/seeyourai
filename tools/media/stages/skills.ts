@@ -25,7 +25,7 @@ function exampleMachine(root: string, host: string): void {
   skill(lib, 'garden-log', 'Keep a short log of what was planted and watered.')
   skill(lib, 'release-notes', 'Draft release notes from the merged pull requests.')
   skill(lib, 'meeting-minutes', 'Turn a call transcript into minutes and follow-ups.')
-  skill(join(dir, '.claude', 'skills'), 'weekly-plan', "This bot's own: plan the week on Monday morning.")
+  skill(join(dir, '.claude', 'skills'), 'weekly-plan', "This agent's own: plan the week on Monday morning.")
   const { sh } = standIns(root)
   sh('tmux', 'exit 1')
   sh('ps', 'exit 0')

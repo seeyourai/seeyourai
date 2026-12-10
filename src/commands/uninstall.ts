@@ -48,11 +48,12 @@ const RETRY_NEEDS: ReadonlySet<Kind> = new Set(['shortcut', 'binary', 'path-line
  */
 export const PURGE_KEEPS: readonly { entry: string; what: string }[] = [
   { entry: 'checkouts', what: "agents' folders, with their memory, also of agents no longer declared (seeyourai agent remove keeps the folder)" },
-  { entry: 'provisioned', what: "provisioned bots' folders, and provisioned/.removed, where seeyourai provision remove puts a removed one" },
-  { entry: 'providers', what: "the Claude Code config of bots on another model provider: their sessions, as ~/.claude holds the other bots'" },
+  { entry: 'provisioned', what: "provisioned agents' folders, and provisioned/.removed, where seeyourai provision remove puts a removed one" },
+  { entry: 'providers', what: "the Claude Code config of agents on another model provider: their sessions, as ~/.claude holds the other agents'" },
 ]
 
 /** The comment install.sh writes above the PATH line it adds to a shell's startup file. */
+// Data, not wording: every existing install wrote exactly this, so uninstall must keep matching it.
 export const PATH_MARKER = '# added by seeyourai install — CLI + per-bot join aliases'
 
 /** The exact text install.sh appends to a shell's startup file for `bindir`. */
@@ -239,7 +240,7 @@ export async function planUninstall(o: { purge: boolean }, d: UninstallDeps): Pr
       ...(b.running ? [`stop it (its session '${b.session}')`] : unsure.length ? [`stop it (its session '${b.session}', if it runs)`] : []),
       ...(b.services.length ? [`put away its service ${b.services.join(', ')}`] : unsure.length ? ['put away any service it has'] : []),
     ]
-    add('bot', `bot ${b.name}: ${parts.join(', and ')}${unsure.length ? `, to be safe: ${unsure.join('; ')}` : ''}`, () => d.bots.stop(b.name))
+    add('bot', `agent ${b.name}: ${parts.join(', and ')}${unsure.length ? `, to be safe: ${unsure.join('; ')}` : ''}`, () => d.bots.stop(b.name))
   }
 
   // --- 3. the dashboard
@@ -319,12 +320,12 @@ export async function planUninstall(o: { purge: boolean }, d: UninstallDeps): Pr
     if (!left.length) emptyFolders(plan, d, [binDir, home])
     else {
       if (onlyRemoved(binDir, allowed, d.fs)) emptyFolders(plan, d, [binDir])
-      plan.keep.push(`${home}: your settings, bot declarations, channel state, chat history and secrets. To remove it too, run seeyourai uninstall --purge instead (once this has run, the seeyourai command is gone), or delete the folder yourself. --purge keeps the bots' folders in it: ${PURGE_KEEPS.map(k => `${k.entry}/`).join(', ')}.`)
+      plan.keep.push(`${home}: your settings, agent declarations, channel state, chat history and secrets. To remove it too, run seeyourai uninstall --purge instead (once this has run, the seeyourai command is gone), or delete the folder yourself. --purge keeps the agents' folders in it: ${PURGE_KEEPS.map(k => `${k.entry}/`).join(', ')}.`)
     }
   }
   const folders = bots.filter(b => exists(b.dir))
   if (folders.length) {
-    plan.keep.push(`Your bots' folders, with their memory. seeyourai never removes these, not with --purge either: they may be your git repos. Delete one yourself when you no longer want it:`)
+    plan.keep.push(`Your agents' folders, with their memory. seeyourai never removes these, not with --purge either: they may be your git repos. Delete one yourself when you no longer want it:`)
     for (const b of folders) plan.keep.push(`  ${b.dir}  (${b.name})`)
   }
   return plan
@@ -382,7 +383,7 @@ function purge(plan: Plan, d: UninstallDeps, removal: Removal, allowed: Set<stri
     return
   }
   if (botDirs.some(b => at === b || at.startsWith(b + '/'))) {
-    plan.problems.push(`${home} is inside a bot's folder, so --purge removed nothing from it.`)
+    plan.problems.push(`${home} is inside an agent's folder, so --purge removed nothing from it.`)
     return
   }
   const first = purgeWalk(home, at, botDirs, d.fs)
@@ -408,7 +409,7 @@ function purge(plan: Plan, d: UninstallDeps, removal: Removal, allowed: Set<stri
     plan.keep.push(`${p}: ${k.what}. --purge never removes it. Delete it yourself when you no longer want it: rm -rf "${p}"`)
   }
   const others = first.kept.filter(p => !whole.some(k => p === join(home, k.entry)))
-  if (others.length) plan.keep.push(`${home}, only for the bot folders in it: ${others.join(', ')}`)
+  if (others.length) plan.keep.push(`${home}, only for the agent folders in it: ${others.join(', ')}`)
 }
 
 /**

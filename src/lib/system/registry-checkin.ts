@@ -206,7 +206,7 @@ export interface RegistryStatus { state: 'ok' | 'warn'; detail: string }
 export function describeRegistry(read: ConfigRead, rec: CheckinRecord, now: number, share: Share = { queue: false, unknown: false }): RegistryStatus {
   if (read.state === 'off') return { state: 'ok', detail: `Off. Set ${REGISTRY_URL_KEY} and ${REGISTRY_KEY_KEY} in the config file to turn it on.` }
   if (read.state === 'bad') return { state: 'warn', detail: `Off: ${read.error}.` }
-  const what = `sharing ${share.queue ? 'this computer and its bots\' queues' : 'this computer only'}${share.unknown ? ` (${REGISTRY_SHARE_KEY} is not a value we know, so it is ignored; the only one is "queue")` : ''}`
+  const what = `sharing ${share.queue ? 'this computer and its agents\' queues' : 'this computer only'}${share.unknown ? ` (${REGISTRY_SHARE_KEY} is not a value we know, so it is ignored; the only one is "queue")` : ''}`
   const last = rec.lastOk !== undefined ? `last check-in received ${ago(now - rec.lastOk)}` : 'no check-in received yet'
   return rec.lastError
     ? { state: 'warn', detail: `On, ${what}, ${last}. Last problem: ${rec.lastError}.` }

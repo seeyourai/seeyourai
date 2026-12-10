@@ -794,7 +794,7 @@ describe('two in a row that the session never showed', () => {
       const before = b.typed.length
       expect(b.alerts).toHaveLength(2)
       expect(b.alerts[0]).not.toContain('until the bot restarts')
-      expect(b.alerts[1]).toContain('until the bot restarts schedules are typed, and not proven')
+      expect(b.alerts[1]).toContain('until the agent restarts schedules are typed, and not proven')
       for (let i = 1; i <= 3; i++) {
         await b.queue()
         expect(await b.tick()).toMatchObject({ way: 'type', state: 'typed', note: 'the last two never showed in this session' })
@@ -1816,7 +1816,7 @@ describe('channels/scheduler/server.ts', () => {
 
   test('where Claude Code takes no channel messages it claims nothing and is not present', async () => {
     mail(`${ID}-1.json`, rec(ID))
-    const s = await server({ BOT_CHANNEL_DELIVERY: 'inject' }, { until: ']: off: this bot takes no channel messages' })
+    const s = await server({ BOT_CHANNEL_DELIVERY: 'inject' }, { until: ']: off: this agent takes no channel messages' })
     await s.settled()
     expect(s.messages()).toEqual([])
     expect(readdirSync(join(D(), 'inbox'))).toEqual([`${ID}-1.json`])
@@ -1825,7 +1825,7 @@ describe('channels/scheduler/server.ts', () => {
 
   test('a second one, of a claude that the bot itself started, takes nothing; when the first goes it takes over', async () => {
     const one = await server()
-    const two = await server({}, { until: 'another session of this bot reads already; waiting' })
+    const two = await server({}, { until: 'another session of this agent reads already; waiting' })
     for (let i = 10; i < 30; i++) mail(`mabc1234-000000${i}-1.json`, rec(`mabc1234-000000${i}`))
     await one.until(() => one.messages().length === 20, 'all 20 runs')
     await two.settled()

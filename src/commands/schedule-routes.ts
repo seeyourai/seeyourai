@@ -71,7 +71,7 @@ const ACTIONS = new Set(['create', 'update', 'pause', 'resume', 'delete', 'run']
 /** The same run as `seeyourai schedule <bot> <name>`: the bot must be a declared one. */
 async function runNow(o: ScheduleRouteOpts, ref: BotRef, name: string): Promise<void> {
   const env = botEnvPath(botsDirOf(homeOf(o)), ref.name)
-  if (!(await Bun.file(env).exists())) throw new ScheduleError(`${ref.name} is not a declared bot, so it cannot be sent a schedule from here.`, 409)
+  if (!(await Bun.file(env).exists())) throw new ScheduleError(`${ref.name} is not a declared agent, so it cannot be sent a schedule from here.`, 409)
   const ctx = await resolveBotContext({ selfHarnessDir: o.harnessDir, botEnvPath: env, botNameOverride: ref.name })
   await runSchedule(ctx, name, makeLogger(ctx.logFile, false))
 }
@@ -176,7 +176,7 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
     if (path === '/api/schedules/source') {
       if (req.method !== 'GET') return no('GET only', 405)
       const ref = await resolveBotRef(url.searchParams.get('bot') ?? '', bots)
-      if (!ref) return no(`unknown bot: ${url.searchParams.get('bot') ?? ''}`, 404)
+      if (!ref) return no(`unknown agent: ${url.searchParams.get('bot') ?? ''} (unknown bot)`, 404)
       const name = url.searchParams.get('name') ?? ''
       const { text, size } = await readSource(ref.dir, name)
       const at = parseAtFrontmatter(text)
@@ -210,10 +210,10 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       const hash = str(body?.hash) ?? ''
       const decision = str(body?.decision)
       if (!bot || !name || !hash || (decision !== 'approved' && decision !== 'declined')) {
-        return no('bot, name, hash and decision (approved or declined) are required', 400)
+        return no('agent, name, hash and decision (approved or declined) are required', 400)
       }
       const ref = await resolveBotRef(bot, bots)
-      if (!ref) return no(`unknown bot: ${bot}`, 404)
+      if (!ref) return no(`unknown agent: ${bot} (unknown bot)`, 404)
       const { text } = await readSource(ref.dir, name)
       const cmd = parseWhen(text)
       if (!cmd) return no('This schedule has no when: check.', 400)
@@ -232,7 +232,7 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
     if (!body || !action || !ACTIONS.has(action)) return no('action must be create, update, pause, resume, delete or run', 400)
     const bot = str(body.bot) ?? ''
     const ref = await resolveBotRef(bot, bots)
-    if (!ref) return no(`unknown bot: ${bot}`, 404)
+    if (!ref) return no(`unknown agent: ${bot} (unknown bot)`, 404)
     const cron = str(body.cron)?.trim()
     const atRaw = str(body.at)?.trim()
     const repeatRaw = str(body.repeat)?.trim()

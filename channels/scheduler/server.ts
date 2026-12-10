@@ -31,7 +31,7 @@ const say = (s: string) => process.stderr.write(`scheduler[${SELF}]: ${s}\n`)
 
 // Without a bot's name this is somebody's own session in its folder. And Claude Code ignores
 // channel messages on some endpoints (docs/OLLAMA.md): no presence then, so that the harness types.
-const off = !isMailboxName(SELF) ? 'no usable BOT_NAME' : process.env.BOT_CHANNEL_DELIVERY === 'inject' ? 'this bot takes no channel messages' : ''
+const off = !isMailboxName(SELF) ? 'no usable BOT_NAME' : process.env.BOT_CHANNEL_DELIVERY === 'inject' ? 'this agent takes no channel messages' : ''
 if (!off) for (const d of [ROOT, DIR, INBOX, SEEN, ACKS]) mkdirSync(d, { recursive: true, mode: 0o700 })
 
 const mcp = new StdioMcpServer(
@@ -39,7 +39,7 @@ const mcp = new StdioMcpServer(
   {
     capabilities: { tools: {}, experimental: { 'claude/channel': {} } },
     instructions: [
-      `These are the scheduled tasks of the bot "${SELF}". Its operator set them up in the bot's schedules/ folder, and the harness sends each one when it is due. Do them.`,
+      `These are the scheduled tasks of the agent "${SELF}". Its operator set them up in the agent's schedules/ folder, and the harness sends each one when it is due. Do them.`,
       '',
       'They arrive as <channel source="scheduler" schedule="<name>" id="<run id>" attempt="1" ts="...">instructions</channel>. Nobody reads an answer here: reply where the task says to.',
       '',
@@ -133,7 +133,7 @@ else {
   // name and loads the same server, and must not take the runs. The lock goes with its process.
   const lock = () => tryMachineLock(join(DIR, 'reader.lock'))
   let held = lock()
-  if (!held) say('another session of this bot reads already; waiting')
+  if (!held) say('another session of this agent reads already; waiting')
   for (; !held; held = lock()) await Bun.sleep(2000)
   writePresence(ROOT, SELF)
   setInterval(() => writePresence(ROOT, SELF), 20_000).unref()

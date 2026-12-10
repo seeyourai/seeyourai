@@ -37,9 +37,9 @@ on port 4300 on **every network interface**. Who gets in depends on the computer
 | Caller | Locked (new installs) | Home (installs from before profiles) |
 |---|---|---|
 | a browser on the same machine (`localhost`) | the sign-in page | full access, no password |
-| a program on the same machine (a bot, the CLI, `curl`) | bot-level access, never the owner's switches | full access, never the owner's switches |
+| a program on the same machine (an agent, the CLI, `curl`) | bot-level access, never the owner's switches | full access, never the owner's switches |
 | any Tailscale address, including machines others shared into your tailnet | the sign-in page | full access, no password, unless sign-in is required |
-| another computer you listed (`seeyourai auth hosts add`) | mail, its bot list, and what you allowed it | the same |
+| another computer you listed (`seeyourai auth hosts add`) | mail, its agent list, and what you allowed it | the same |
 | anyone else | the sign-in page, or refused when nothing to sign in with is set up | the same |
 
 `/healthz` answers everyone, with only that a dashboard is here and its version. Network
@@ -57,7 +57,7 @@ A new install is **Locked**: every browser signs in, this machine's own too; the
 trusted-address settings `SEEYOURAI_TRUSTED_CIDRS` and `SEEYOURAI_ALLOW_ANY_PEER` are
 ignored (the dashboard's log says so, naming the setting, never its value); and the
 Terminal tab, a shell as you, is off until you turn it on. Programs on this machine keep
-working as before: bots, schedules and the `seeyourai` command get the bot-level API.
+working as before: agents, schedules and the `seeyourai` command get the bot-level API.
 Before the first browser can sign in, set a PIN on the machine: `seeyourai auth pin`.
 
 A computer that ran seeyourai before is **Home**: it keeps the behaviour it had, so an
@@ -75,26 +75,26 @@ seeyourai auth terminal off      # or: on
 ```
 
 A new install is told apart from an old one by what earlier runs leave in
-`~/.seeyourai` (the sign-in folder, the daemon's key, bots); the installer itself leaves
+`~/.seeyourai` (the sign-in folder, the daemon's key, agents); the installer itself leaves
 none of it. The choice is kept in `~/.seeyourai/auth/auth.json`.
 
 **Who gets in is the owner's decision, in both profiles.** The profile, Terminal on or
 off, approving, denying and revoking devices, the short sign-in list: on the dashboard
 these need a browser that is **signed in**, and a program on this machine is refused,
-however it asks. That is on purpose: a bot is a program on this machine, and a bot asked
+however it asks. That is on purpose: an agent is a program on this machine, and an agent asked
 in chat to "let that other device in for five minutes" must not be able to. In a
 terminal, `seeyourai auth` commands that change any of this, and listing or removing
 another computer, ask for the PIN or password first, and refuse when there is no
-terminal to ask at (a script, a bot's shell). The Terminal routes, writing a bot's
+terminal to ask at (a script, an agent's shell). The Terminal routes, writing an agent's
 settings and showing its secrets check for themselves as well, not only at the door: in
 Locked they need the signed-in owner too. Turning push notifications on or off for a
-device (which sends the bots' messages to an address outside this machine) and choosing
-which bots notify you need a signed-in browser in both profiles.
+device (which sends the agents' messages to an address outside this machine) and choosing
+which agents notify you need a signed-in browser in both profiles.
 
-What this does not do: a bot runs as your user, so it can still edit the files in
+What this does not do: an agent runs as your user, so it can still edit the files in
 `~/.seeyourai` or the daemon's service file directly. Locked takes away the supported
-ways to widen access, and the instructions that pointed bots at them; it is not a
-sandbox (see the top of this page). Bots are also told, in their built-in instructions,
+ways to widen access, and the instructions that pointed agents at them; it is not a
+sandbox (see the top of this page). Agents are also told, in their built-in instructions,
 that access and sign-in belong to their human.
 
 ### Remote sign-in and pairing scopes
@@ -137,9 +137,9 @@ on the Access page (or `seeyourai auth owner grant <id>`, or approving with `--s
 - *Fresh proof.* Granting, approving as Owner, turning bypass on and loosening the profile from Locked to Home ask the Owner to sign in again, even from an Owner browser: the sign-in must be under 5 minutes old, otherwise the sheet opens ("Confirm it's you"). At a terminal the PIN, password or Touch ID is asked as for any change.
 - *HTTPS only.* Only a request that was made over the https address can be approved as Owner (its id and secret never crossed plain http); one made over http is refused with "ask again from the https address". If an Owner approval is collected over plain http anyway, the approval is cancelled, so a copy of its secret seen on http is useless on https. Behind Tailscale Serve the daemon sees https only through the forwarded-protocol header from this computer, which a program on this computer could also send; it can still only collect what the owner approved as Owner with a fresh proof, and the other Owner devices are told.
 - *30 days.* Owner sessions last 30 days (a PIN, password or passkey sign-in too). A raised device falls back to Full when its Owner ends, until it signs in again.
-- *Told.* Every other Owner device gets a push notification, and the alert channel (the computer's own bot to the owner) gets a message: "<device> is now Owner on this computer. Not you? Revoke." The new device is not told. A notice that reached no one is kept and tried again (up to 20 tries, a few seconds apart), then dropped with a loud line in the dashboard log.
+- *Told.* Every other Owner device gets a push notification, and the alert channel (the computer's own agent to the owner) gets a message: "<device> is now Owner on this computer. Not you? Revoke." The new device is not told. A notice that reached no one is kept and tried again (up to 20 tries, a few seconds apart), then dropped with a loud line in the dashboard log.
 - *This Mac's own browser.* `seeyourai auth browser`, at a real terminal (Touch ID, else the Mac password; on Linux the PIN, password or recovery code, as for any change; with none of these available, such as inside tmux or under an agent, it refuses), prints a link `http://localhost:<port>/auth/local/<token>` good for 2 minutes and once (stored only as a digest), and a short code the page shows so the person can match the two. It works only for a request from loopback, with Host `localhost` (the passkey step needs that name; `127.0.0.1` is refused there) and no forwarded or proxy header: a request that came through Tailscale Serve or any proxy is refused. It signs that browser in as Owner for this computer and offers "Add a passkey (Touch ID)", registered for `localhost` and labelled "This Mac's browser passkey". Loopback alone is never Owner (a program running as you can call the API). Setting up needs the terminal step, so a headless browser cannot enrol through the sanctioned path; it does not stop a program that can already write `auth.json` (see below). The passkey is marked local-only: it is listed and accepted only for sign-in at `localhost` (the origin, including the port, is checked), never on another address, and the passkeys of other addresses are not offered there. It is never counted as a way in for the lock-out checks (removing the last PIN, password or remote passkey is refused even if one exists). Spending the link tells the other Owner devices at once, and the Access page lists the passkey with a Remove button, which also ends every session made at localhost, PIN and password sign-ins included.
-  - *A cookie on localhost goes to every localhost port.* Cookies are not scoped to a port, so any program serving on any localhost port (a dev server an agent starts, a page in a bot link) is sent the Mac's session cookie. So every sign-in made over a loopback Host (`localhost`, `127.0.0.1`, `[::1]`), by link, passkey, PIN, password or recovery code, makes a session marked local that lasts 12 hours at most, not 30 days. Once its sign-in is more than 5 minutes old, the gate treats it as chat-level only: the shell and terminal socket, send-command, `/mcp`, schedules, new bots, jobs, mail and boards, and every Owner action, are refused until the person signs in again (the Touch ID sheet, "Confirm it's you"). That narrows a stolen cookie, it does not remove it: for 12 hours it can still chat and read what chat-level allows. Binding such a session to a second secret kept per port is possible but not built.
+  - *A cookie on localhost goes to every localhost port.* Cookies are not scoped to a port, so any program serving on any localhost port (a dev server an agent starts, a page in an agent link) is sent the Mac's session cookie. So every sign-in made over a loopback Host (`localhost`, `127.0.0.1`, `[::1]`), by link, passkey, PIN, password or recovery code, makes a session marked local that lasts 12 hours at most, not 30 days. Once its sign-in is more than 5 minutes old, the gate treats it as chat-level only: the shell and terminal socket, send-command, `/mcp`, schedules, new agents, jobs, mail and boards, and every Owner action, are refused until the person signs in again (the Touch ID sheet, "Confirm it's you"). That narrows a stolen cookie, it does not remove it: for 12 hours it can still chat and read what chat-level allows. Binding such a session to a second secret kept per port is possible but not built.
   - *The passkey's own data is checked, not proven.* On registration the server checks the authenticator data: made for `localhost`, user present, user verified. A software authenticator can set those flags, so this is a check on the honest path. The passkey expires after 90 days; the terminal step makes a new one.
   - *`auth.json` has no integrity protection.* A program that can write it as you can add a passkey or a session directly, so all of this raises the bar for the sanctioned paths only.
 - *Taken away.* **Revoke** on a row, or **Sign out all Owner devices** (`seeyourai auth owner revoke --all`), ends the sessions and closes their open terminals, chats, agent-browser views and remote chats at once. A revoke made at a terminal (another process) is picked up by the dashboard within a few seconds (its socket sweep). Sign-in methods (PIN, password, passkeys, recovery code) are untouched, and this computer's console always works, so the owner can never be locked out.

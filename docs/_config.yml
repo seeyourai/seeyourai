@@ -1,7 +1,7 @@
 # Jekyll config for docs.seeyour.ai, built by .github/workflows/docs.yml
 # (GitHub's own Pages build: the github-pages gem, no local toolchain).
 title: See Your AI
-description: Your own AI bots, on your own machines.
+description: Your own AI agents, on your own machines.
 
 # Internal design notes stay in the repo, off the site.
 exclude:

@@ -42,9 +42,9 @@ export async function refuseRemoval(home: string, id: string, botDirs: readonly 
   for (const b of botDirs) {
     // Both as written and as resolved: a bot folder that is not there (yet) has no real path.
     const rb = await realpath(b).catch(() => b)
-    if (inside(real, rb) || inside(rb, real) || inside(dir, b) || inside(b, dir)) return `${real} is, holds or sits in a bot's folder (${b})`
+    if (inside(real, rb) || inside(rb, real) || inside(dir, b) || inside(b, dir)) return `${real} is, holds or sits in an agent's folder (${b})`
   }
-  if (await exists(join(real, '.watchdog'))) return `${real} holds a bot's state (.watchdog)`
+  if (await exists(join(real, '.watchdog'))) return `${real} holds an agent's state (.watchdog)`
   return null
 }
 

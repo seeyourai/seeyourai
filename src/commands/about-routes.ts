@@ -39,7 +39,7 @@ export async function aboutRoutes(req: Request, url: URL, ctx: RouteCtx, o: Abou
 
   const botsDir = o.botsDir ?? botsDirOf(homeOf(o))
   const ref = await resolveBotRef(name, knownBots(o))
-  if (!ref) return no(`unknown agent: ${name}`, 404)
+  if (!ref) return no(`unknown agent: ${name} (unknown bot)`, 404)
 
   if (req.method === 'GET') {
     try {

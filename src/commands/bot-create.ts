@@ -78,7 +78,7 @@ export async function chooseModel(models: OllamaModel[], url: string, wanted: st
       if (!m) say(a ? `'${a}' is not in the list.` : 'There is no default. Ctrl-C to stop; nothing is created.')
     }
   }
-  if (m.tools === false) throw new Error(`${m.name} cannot use tools, so a bot on it could neither work nor reply. ${GET_ONE}`)
+  if (m.tools === false) throw new Error(`${m.name} cannot use tools, so an agent on it could neither work nor reply. ${GET_ONE}`)
   return m
 }
 
@@ -121,14 +121,14 @@ export async function addOllamaBot(name: string, o: AddOllamaOpts, d: AddOllamaD
   const n = Number(context)
   if (n < MIN_CONTEXT) warn(`a context of ${n} is small for Claude Code; at least ${MIN_CONTEXT} works better:\n  ${withContext(model.name, MIN_CONTEXT)}`)
   if (model.numCtx && n > model.numCtx) warn(`${model.name} is made with a context of ${model.numCtx}; with ${n} declared, what does not fit is cut off silently`)
-  if (model.cloud) warn(`${model.name} runs on Ollama's servers: what this bot reads leaves this machine`)
+  if (model.cloud) warn(`${model.name} runs on Ollama's servers: what this agent reads leaves this machine`)
 
   const replies: Replies = wantedReplies ?? (d.ask ? await chooseReplies(d.ask, d.say) : DEFAULT_REPLIES)
 
   const dir = o.dir && !o.dir.startsWith('~') ? resolve(o.dir) : o.dir
   let env = renderBotEnvScaffold(name, { id: o.id, repo: o.repo, dir, gitSync: o.gitSync, harness: o.harness && harnessDir })
   const cmd = suggestProviderCmd(parseEnvFile(env).BOT_CMD ?? 'claude', false, replies, attachmentsRule(d.seeyouraiHome, name))
-  if (!cmd) throw new Error('no launch command for this bot') // the scaffold's is a plain claude command
+  if (!cmd) throw new Error('no launch command for this agent') // the scaffold's is a plain claude command
   const keys: Record<string, string> = {
     BOT_CMD: o.noThinking ? `${THINKING_OFF} ${cmd}` : cmd,
     BOT_PROVIDER: 'ollama',
@@ -151,7 +151,7 @@ export async function addOllamaBot(name: string, o: AddOllamaOpts, d: AddOllamaD
     botDir, envPath, env, repo: o.repo, agentsMd: o.agentsMd, files: o.files, say: d.say, clone: d.clone,
     check: folder => {
       const why = launchRefusal(raw, { envPath, bot: name, seeyouraiHome: d.seeyouraiHome, harnessDir }, folder)
-      if (why) throw new Error(`a bot like this would not launch: ${why}`)
+      if (why) throw new Error(`an agent like this would not launch: ${why}`)
       const mcp = mcpWith(join(folder, '.mcp.json'), [['web', webServerSpec(harnessDir)]], true)
       return { ...mcp, said: mcp.before === null ? 'created' : 'added the web server to' }
     },

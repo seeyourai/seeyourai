@@ -119,8 +119,8 @@ export function resolveEffort(i: EffortInput): EffortSetting {
   // Highest precedence first.
   const files: { scope: Scope; name: string; file: Record<string, unknown> | null }[] = [
     { scope: 'settings-flag', name: '--settings file', file: parseSettings(i.settingsFlag) },
-    { scope: 'bot', name: 'bot settings', file: parseSettings(i.botSettingsLocal) },
-    { scope: 'bot', name: 'bot settings', file: parseSettings(i.botSettings) },
+    { scope: 'bot', name: 'agent settings', file: parseSettings(i.botSettingsLocal) },
+    { scope: 'bot', name: 'agent settings', file: parseSettings(i.botSettings) },
     { scope: 'user', name: 'your Claude settings', file: parseSettings(i.userSettings) },
   ]
   const model = i.observedModel || modelOf(botCmd) || files.map(f => f.file?.model).find((m): m is string => typeof m === 'string' && !!m) || null

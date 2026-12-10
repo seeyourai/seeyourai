@@ -34,7 +34,7 @@
       </button>
     </div>
     <nav class="top-nav" aria-label="Docs">
-      {%- assign nav = "START:Start here,INSTALL:Install,USING:Using,SCHEDULES:Schedules,MAIL:Bot Mail,TELEGRAM:Telegram,SECURITY:Security" | split: "," -%}
+      {%- assign nav = "START:Start here,INSTALL:Install,USING:Using,SCHEDULES:Schedules,MAIL:Agent Mail,TELEGRAM:Telegram,SECURITY:Security" | split: "," -%}
       {%- for item in nav -%}
         {%- assign parts = item | split: ":" -%}
         {%- assign slug = "/" | append: parts[0] -%}

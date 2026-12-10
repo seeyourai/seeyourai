@@ -180,13 +180,13 @@ esac`
 
   test("another home's session of that name is left alone", async () => {
     const { out, log } = await restart({ sessionOf: '/elsewhere' })
-    expect(out).toContain("THREW the session 'ghostbot' is of the bot in /elsewhere")
+    expect(out).toContain("THREW the session 'ghostbot' is of the agent in /elsewhere")
     expect(log).not.toContain('kill-session')
   })
 
   test('removed just before: not started again', async () => {
     const { out, log } = await restart({ gone: true })
-    expect(out).toContain('THREW no such bot: ghostbot')
+    expect(out).toContain('THREW no such agent: ghostbot')
     expect(log).not.toMatch(/kill-session|new-session/)
   })
 

@@ -24,7 +24,7 @@ const off = { enabled: false, permission: 'off', state: 'off', computer: 'demo-h
 const on = { enabled: true, permission: 'granted', state: 'connected', computer: 'demo-host', batteryLimited: true }
 
 export const scenes: Scene[] = [
-  shot('notify-offer-phone', 'Home in the Android app: a slim "Get notified when a bot writes" row below the bots, with Turn on', 'home-channels', {
+  shot('notify-offer-phone', 'Home in the Android app: a slim "Get notified when an agent writes" row below the agents, with Turn on', 'home-channels', {
     ...base, path: '/', ready: drawn, act: inApp(off),
     then: `${drawn} && !!document.querySelector('[data-testid=notify-row][data-kind=offer]')`,
   }),
@@ -41,7 +41,7 @@ const soundOn = async (page: Page) => {
 }
 
 scenes.push(
-  shot('reply-sound-phone', 'Notifications on a phone: the "Play a sound when a bot replies" switch, turned on', 'home-channels', {
+  shot('reply-sound-phone', 'Notifications on a phone: the "Play a sound when an agent replies" switch, turned on', 'home-channels', {
     ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: soundOn,
     then: `!!document.querySelector('[data-testid=reply-sound][data-on=true]')`,
   }),
@@ -50,11 +50,11 @@ scenes.push(
 // Which bots notify: one choice each on Notifications: All messages, Urgent only, Off. The phone
 // app's own message notifications row (above it) is the same page in the app.
 scenes.push(
-  shot('notify-per-bot-phone', 'Notifications on a phone: "Bots that notify you", one choice for each bot: helperbot All messages, gardenbot Urgent only, notesbot Off', 'home-channels', {
+  shot('notify-per-bot-phone', 'Notifications on a phone: "Agents that notify you", one choice for each agent: helperbot All messages, gardenbot Urgent only, notesbot Off', 'home-channels', {
     ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: inApp(on),
     then: `document.querySelectorAll('[data-testid=bot-notify-item]').length === 3`,
   }),
-  shot('notify-per-bot-desktop', 'Notifications on a computer: one choice for each bot, helperbot All messages, gardenbot Urgent only, notesbot Off', 'home-channels', {
+  shot('notify-per-bot-desktop', 'Notifications on a computer: one choice for each agent, helperbot All messages, gardenbot Urgent only, notesbot Off', 'home-channels', {
     motion: 'reduce', size: [1100, 760], path: '/notifications', ready: `!!document.querySelector('[data-testid=notifications]')`,
     then: `document.querySelectorAll('[data-testid=bot-notify-item]').length === 3`,
   }),
@@ -84,11 +84,11 @@ const unasked = (installed: boolean) => async (page: Page) => {
   await page.reload()
 }
 scenes.push(
-  shot('push-offer-desktop', 'Home in the installed app on a computer: a slim "Get notified when a bot writes to you" row below the bots, with Turn on notifications', 'home-channels', {
+  shot('push-offer-desktop', 'Home in the installed app on a computer: a slim "Get notified when an agent writes to you" row below the agents, with Turn on notifications', 'home-channels', {
     motion: 'reduce', size: [1100, 760], path: '/', ready: drawn, act: unasked(true),
     then: `${drawn} && !!document.querySelector('[data-testid=push-offer]')`,
   }),
-  shot('push-switch-phone', 'Notifications on a phone: the "Notify me when a bot writes" switch below the reply sound, off', 'home-channels', {
+  shot('push-switch-phone', 'Notifications on a phone: the "Notify me when an agent writes" switch below the reply sound, off', 'home-channels', {
     ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: unasked(false),
     then: `!!document.querySelector('[data-testid=push-row][data-support=ok]')`,
   }),

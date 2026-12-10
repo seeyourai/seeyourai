@@ -94,8 +94,8 @@ export function classify(o: Observed): Readiness {
     return {
       state: o.sessionUp ? 'stuck' : 'stopped',
       stuck: 'claude-missing',
-      detail: `'${o.missingBinary}' is not installed, or not where bots look for it.`,
-      fix: { text: 'Install Claude Code, then start the bot again.', command: 'curl -fsSL https://claude.ai/install.sh | bash' },
+      detail: `'${o.missingBinary}' is not installed, or not where agents look for it.`,
+      fix: { text: 'Install Claude Code, then start the agent again.', command: 'curl -fsSL https://claude.ai/install.sh | bash' },
     }
   }
   if (!o.sessionUp) return { state: 'stopped', detail: 'It is not running.' }
@@ -104,27 +104,27 @@ export function classify(o: Observed): Readiness {
   if (box === 'absent') {
     if (firstRunScreen(plain)) {
       return stuck('first-run', 'Claude Code is asking its first-run questions (theme, login).', {
-        text: 'Run Claude Code once in a terminal on this machine, answer its questions, leave with /exit, then restart the bot.',
+        text: 'Run Claude Code once in a terminal on this machine, answer its questions, leave with /exit, then restart the agent.',
         command: 'claude',
       })
     }
     if (LOGIN_SCREEN.test(plain)) return notLoggedIn(o.bot)
     if (BYPASS.test(plain) && /Yes, I accept|No, exit/.test(plain)) {
-      return stuck('bypass', 'Claude Code asks you to accept that this bot runs without permission prompts. That is yours to answer, once per machine.', {
+      return stuck('bypass', 'Claude Code asks you to accept that this agent runs without permission prompts. That is yours to answer, once per machine.', {
         text: 'Open its terminal, read the warning, and choose "Yes, I accept".',
         command: `seeyourai agent attach ${o.bot}`,
       })
     }
     if (trustDialogHint(plain)) {
       if (age !== null && age < ANSWERED_WITHIN_SEC) return { state: 'starting', detail: 'Answering "do you trust this folder?".' }
-      return stuck('trust', 'Claude Code asks whether to trust the bot\'s folder.', answer('Open its terminal and choose "Yes, I trust this folder".'))
+      return stuck('trust', 'Claude Code asks whether to trust the agent\'s folder.', answer('Open its terminal and choose "Yes, I trust this folder".'))
     }
     const prompt = analyzePrompt(plain)
     if (prompt.blocked && prompt.kind === 'dev-channels') {
       if (age !== null && age < ANSWERED_WITHIN_SEC) return { state: 'starting', detail: 'Answering the development-channels question.' }
       return stuck('dev-channels', 'Claude Code asks whether to load the message channels.', answer('Open its terminal and press Enter to confirm.'))
     }
-    if (MCP_NEW.test(plain)) return stuck('mcp-approval', 'Claude Code asks whether to use the servers in the bot\'s .mcp.json.', answer('Open its terminal and approve them.'))
+    if (MCP_NEW.test(plain)) return stuck('mcp-approval', 'Claude Code asks whether to use the servers in the agent\'s .mcp.json.', answer('Open its terminal and approve them.'))
     if (prompt.blocked) return stuck('prompt', 'It is waiting for an answer to a question on its screen.', answer('Open its terminal and answer it.'))
   }
   if (lines.slice(-14).some(l => NOT_LOGGED_IN.test(l))) return notLoggedIn(o.bot)
@@ -170,7 +170,7 @@ export function classify(o: Observed): Readiness {
  */
 export function classifyOtherTool(o: Pick<Observed, 'bot' | 'sessionUp' | 'missingBinary' | 'log'> & { label: string; ownScreen?: { kind: 'trust' | 'login' | 'first-run' | 'prompt'; says: string } | null }): Readiness {
   if (o.missingBinary) {
-    return { state: o.sessionUp ? 'stuck' : 'stopped', stuck: 'claude-missing', detail: `'${o.missingBinary}' is not installed, or not where bots look for it.`, fix: { text: `Install ${o.label}, then start the bot again.` } }
+    return { state: o.sessionUp ? 'stuck' : 'stopped', stuck: 'claude-missing', detail: `'${o.missingBinary}' is not installed, or not where agents look for it.`, fix: { text: `Install ${o.label}, then start the agent again.` } }
   }
   if (!o.sessionUp) return { state: 'stopped', detail: 'It is not running.' }
   // One of the tool's own screens that waits for a person (lib/harness/antigravity.ts agyScreenOf): nothing reaches it until it is answered.

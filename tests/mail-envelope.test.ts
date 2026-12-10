@@ -71,7 +71,7 @@ describe('addressing', () => {
     expect(parseAddr('bot')).toEqual({ bot: 'bot', host: null })
     expect(parseAddr('bot@host')).toEqual({ bot: 'bot', host: 'host' })
     expect(() => parseAddr('a@b@c')).toThrow(/more than one/)
-    expect(() => parseAddr('@host')).toThrow(/missing bot/)
+    expect(() => parseAddr('@host')).toThrow(/missing agent/)
     expect(() => parseAddr('bot@')).toThrow(/missing host/)
   })
 })

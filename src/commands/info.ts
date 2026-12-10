@@ -31,7 +31,7 @@ export async function infoReport(seeyouraiHome: string, selfHarnessDir: string, 
 
   if (requestedBot) {
     lines.push('┌─────────────────────────────────────────────────────────────────┐')
-    lines.push(`│  🤖 BOT CONFIGURATION: ${requestedBot}`)
+    lines.push(`│  🤖 AGENT CONFIGURATION: ${requestedBot}`)
     lines.push('└─────────────────────────────────────────────────────────────────┘')
     lines.push('')
 
@@ -49,13 +49,13 @@ export async function infoReport(seeyouraiHome: string, selfHarnessDir: string, 
       lines.push(`  Config file:  ~/.seeyourai/bots/${requestedBot}.env`)
       lines.push('')
     } else {
-      lines.push(`  ❌ Bot not found: ${requestedBot}`)
+      lines.push(`  ❌ Agent not found: ${requestedBot}`)
       lines.push('')
     }
   }
 
   lines.push('┌─────────────────────────────────────────────────────────────────┐')
-  lines.push('│  📋 CONFIGURED BOTS                                             │')
+  lines.push('│  📋 CONFIGURED AGENTS                                           │')
   lines.push('└─────────────────────────────────────────────────────────────────┘')
   lines.push('')
   const names = ((await declaredFiles(botsDirOf(seeyouraiHome), { sort: false })) ?? []).map(f => f.name)

@@ -114,7 +114,7 @@ export async function boardBot(flag: string | undefined, d: Pick<BoardCliDeps, '
     const dir = await real(r.dir)
     if ((here === dir || here.startsWith(dir + sep)) && dir.length > bestDir.length) { best = r; bestDir = dir }
   }
-  return best ?? (() => { throw new CliError('which bot? Run this from the bot\'s folder, or pass --bot <name>') })()
+  return best ?? (() => { throw new CliError('which agent? Run this from the agent\'s folder, or pass --bot <name>') })()
 }
 
 // ---------------------------------------------------------------- finding things

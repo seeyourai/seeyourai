@@ -94,7 +94,7 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
     }
     try {
       const target = await terminalTarget(name, o)
-      if (!target) return Response.json({ error: `unknown bot or session '${name}'` }, { status: 404 })
+      if (!target) return Response.json({ error: `unknown agent or session '${name}'` }, { status: 404 })
       const { session, adhoc: isAdhoc, running } = target
 
       if (action === 'kill') {

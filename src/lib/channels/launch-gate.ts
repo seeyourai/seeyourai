@@ -208,7 +208,7 @@ export async function awaitLaunchSlot(
 
     const wait = staggerDelay(last, Date.now(), staggerMs)
     if (wait > 0) {
-      await log?.(`launch gate: waiting ${wait}ms since this machine's last bot launch`)
+      await log?.(`launch gate: waiting ${wait}ms since this machine's last agent launch`)
       await sleep(wait)
     }
 

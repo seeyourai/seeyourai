@@ -113,11 +113,11 @@ describe('with Ollama', () => {
     bots = [{ name: 'a', provider: 'claude', running: true }]
     await expect(run(['y', '2'], { ollama: { url: o.url, freeMemory: async () => 12 } })).rejects.toThrow('stopped')
     expect(text()).toContain('Only 12%')
-    expect(text()).toContain('1 other bot runs')
+    expect(text()).toContain('1 other agent runs')
   })
 })
 
-test('what is missing comes first; a bot that is there needs no second', async () => {
+test('what is missing comes first; an agent that is there needs no second', async () => {
   needs = [{ id: 'tmux', label: 'tmux', required: true, state: 'fail', detail: 'Not installed.', fix: { text: 'Install it.', command: 'brew install tmux' } }]
   await expect(run([''])).rejects.toThrow('brew install tmux')
   expect(asked).toEqual([])
@@ -128,8 +128,8 @@ test('what is missing comes first; a bot that is there needs no second', async (
 })
 
 test('nobody there: what is missing', async () => {
-  expect(await missing(deps())).toEqual([expect.stringContaining('not signed in'), 'Bots: none yet.'])
-  expect((await missing(deps()))[0]).toBe("Claude: not signed in. To sign in, run claude auth login in a terminal on this machine, or use Log in with Claude on the dashboard's setup page. Or run bots on Ollama.")
+  expect(await missing(deps())).toEqual([expect.stringContaining('not signed in'), 'Agents: none yet.'])
+  expect((await missing(deps()))[0]).toBe("Claude: not signed in. To sign in, run claude auth login in a terminal on this machine, or use Log in with Claude on the dashboard's setup page. Or run agents on Ollama.")
   bots = [{ name: 'a', provider: 'ollama', running: true }]
   expect(await missing(deps())).toEqual([])
   bots = [{ name: 'a', provider: 'claude', running: true }]
@@ -152,7 +152,7 @@ test('the CLI, without a terminal: exit 1, nothing made', async () => {
     const env = { PATH: `${join(root, 'bin')}:/usr/bin:/bin`, HOME: root, SEEYOURAI_HOME: join(root, 'bh'), SEEYOURAI_TEST_SANDBOX: '1', TMUX_TMPDIR: root }
     const r = await execCapture([process.execPath, join(import.meta.dir, '..', 'src', 'cli.ts'), 'setup'], { env })
     expect([r.code, r.stdout]).toEqual([1, expect.stringContaining('not set up yet:')])
-    expect(r.stdout).toContain('Bots: none yet.')
+    expect(r.stdout).toContain('Agents: none yet.')
     expect(existsSync(join(root, 'bh', 'bots'))).toBe(false)
     expect((await execCapture([process.execPath, join(import.meta.dir, '..', 'src', 'cli.ts'), 'setup', 'x'], { env })).code).toBe(1)
   } finally {

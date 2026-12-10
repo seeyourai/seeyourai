@@ -100,7 +100,7 @@ function changeInput(action: FleetAction, positionals: string[], values: Record<
   const list = (s: string | undefined) => (s ?? '').split(',').map(x => x.trim()).filter(Boolean)
   if (action === 'restart') {
     const bots = [...positionals.flatMap(list), ...list(values.bots)]
-    if (!bots.length && !bools.all) die('name the bots to restart, or --all\n' + USAGE)
+    if (!bots.length && !bools.all) die('name the agents to restart, or --all\n' + USAGE)
     if (bots.length && bools.all) die(USAGE)
     return { asker, action, bots }
   }

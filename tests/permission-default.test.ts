@@ -238,7 +238,7 @@ describe('who may keep bypass', () => {
   })
 
   test('the terminal: never from a bot, never without someone to type the confirmation', () => {
-    expect(cliBypassRefusal({ BOT_NAME: 'helperbot' }, true)).toContain("inside a bot's session")
+    expect(cliBypassRefusal({ BOT_NAME: 'helperbot' }, true)).toContain("inside an agent's session")
     expect(cliBypassRefusal({}, false)).toContain('needs you at a terminal')
     expect(cliBypassRefusal({}, true)).toBeNull()
   })

@@ -232,7 +232,7 @@ function assertProvisioned(deps: ProvisionDeps, bot: string, env: EnvRecord, ver
  * passing validateTemplate (known placeholders only, no about markers).
  */
 async function readTemplate(path: string): Promise<string> {
-  if (!path) throw new Error('--template is required (the CLAUDE.md template for this app\'s bots)')
+  if (!path) throw new Error('--template is required (the CLAUDE.md template for this app\'s agents)')
   const { file, text } = await readOperatorFile('--template', path, TEMPLATE_MAX_BYTES)
   const v = validateTemplate(text)
   if (!v.ok) throw new Error(`--template ${file}: ${v.error}`)
@@ -302,10 +302,10 @@ export async function provisionAdd(opts: ProvisionAddOpts, deps: ProvisionDeps):
   let approverBotDir: string | undefined
   if (opts.approverBot !== undefined) {
     approverBot = opts.approverBot.trim()
-    if (!approverBot || !BOT_NAME_RE.test(approverBot)) throw new Error(`--approver-bot must be a bot name (got '${opts.approverBot}')`)
+    if (!approverBot || !BOT_NAME_RE.test(approverBot)) throw new Error(`--approver-bot must be an agent name (got '${opts.approverBot}')`)
     const approverEnv = await readEnv(join(deps.botsDir, `${approverBot}.env`))
-    if (!approverEnv) throw new Error(`--approver-bot '${approverBot}': no such bot (${join(deps.botsDir, `${approverBot}.env`)})`)
-    if (isProvisionedEnv(approverEnv)) throw new Error(`--approver-bot '${approverBot}' is itself a provisioned bot`)
+    if (!approverEnv) throw new Error(`--approver-bot '${approverBot}': no such agent (${join(deps.botsDir, `${approverBot}.env`)})`)
+    if (isProvisionedEnv(approverEnv)) throw new Error(`--approver-bot '${approverBot}' is itself a provisioned agent`)
     approverBotDir = botDirOf(deps, approverBot, approverEnv)
   }
 
@@ -326,7 +326,7 @@ export async function provisionAdd(opts: ProvisionAddOpts, deps: ProvisionDeps):
   if (mine.length) {
     bot = mine[0]!
     existed = true
-    if (mine.length > 1) warnings.push(`${app} user ${externalId} has more than one bot (${mine.join(', ')}); using ${bot}`)
+    if (mine.length > 1) warnings.push(`${app} user ${externalId} has more than one agent (${mine.join(', ')}); using ${bot}`)
   } else {
     for (const cand of botNameCandidates(prefix, externalId)) {
       // Taken = any declaration (provisioned or not), or a leftover dir/plist we didn't make for this user.
@@ -337,7 +337,7 @@ export async function provisionAdd(opts: ProvisionAddOpts, deps: ProvisionDeps):
       bot = cand
       break
     }
-    if (!bot) throw new Error(`${app} user ${externalId}: every candidate bot name is taken — resolve by hand`)
+    if (!bot) throw new Error(`${app} user ${externalId}: every candidate agent name is taken — resolve by hand`)
   }
 
   const paths = pathsFor(deps, bot)
@@ -355,7 +355,7 @@ export async function provisionAdd(opts: ProvisionAddOpts, deps: ProvisionDeps):
     }
   }
   if (approverBotDir && isInside(paths.botDir, approverBotDir)) {
-    throw new Error(`--approver-bot '${approverBot}': its folder ${approverBotDir} contains this bot's folder, so it can't be denied`)
+    throw new Error(`--approver-bot '${approverBot}': its folder ${approverBotDir} contains this agent's folder, so it can't be denied`)
   }
 
   const harnessHomeEntries = (await listNames(deps.seeyouraiHome, false)).filter(e => e !== PROVISIONED_DIRNAME)
@@ -460,7 +460,7 @@ async function siblingDenyRefresh(deps: ProvisionDeps, newBot: string, warnings:
     const approver = env[ENV_APPROVER_BOT]
     if (approver) {
       const approverEnv = await readEnv(join(deps.botsDir, `${approver}.env`))
-      if (!approverEnv) { warnings.push(`${bot}: approver bot '${approver}' not found — its deny list was NOT refreshed`); continue }
+      if (!approverEnv) { warnings.push(`${bot}: approver agent '${approver}' not found — its deny list was NOT refreshed`); continue }
       approverBotDir = botDirOf(deps, approver, approverEnv)
     }
     const deny = profile.deny({
@@ -533,7 +533,7 @@ export async function provisionList(deps: ProvisionDeps, opts: { app?: string } 
 const journalCell = (e: ProvisionListEntry): string => (e.talk_journal ? e.talk_journal_threads.join(',') : 'off')
 
 export function formatProvisionList(entries: ProvisionListEntry[]): string {
-  if (!entries.length) return 'no provisioned bots (add one: seeyourai provision add --app <app> --external-id <uuid> --template <file>)\n'
+  if (!entries.length) return 'no provisioned agents (add one: seeyourai provision add --app <app> --external-id <uuid> --template <file>)\n'
   const w = Math.max(3, ...entries.map(e => e.bot.length))
   const aw = Math.max(3, ...entries.map(e => e.app.length))
   const jw = Math.max(7, ...entries.map(e => journalCell(e).length))
@@ -650,7 +650,7 @@ export async function provisionUpdate(
   if (journal && !journal.on && opts.talkJournalGuidance) throw new Error('--talk-journal-guidance with --talk-journal off: nothing would read it')
   const guidance = opts.talkJournalGuidance === undefined ? undefined : opts.talkJournalGuidance === '' ? null : await readGuidance(opts.talkJournalGuidance)
   const found = await findProvisionedBot(deps, app, externalId)
-  if (!found) throw new Error(`no provisioned bot for ${app} user ${externalId}`)
+  if (!found) throw new Error(`no provisioned agent for ${app} user ${externalId}`)
   const { bot, env } = found
   const paths = assertProvisioned(deps, bot, env, 'updating')
   const edits: Record<string, string | null> = {}
@@ -707,7 +707,7 @@ export function formatProvisionUpdate(r: ProvisionUpdateResult): string {
   const mdAsked = r.name !== undefined || r.about !== r.previous || (r.speech_model === undefined && !r.talk_journal && !r.journal_guidance)
   if (mdAsked) parts.push(r.about === r.previous ? 'about unchanged' : r.about ? `about set (${Array.from(r.about).length} chars)` : 'about cleared')
   const what = r.changed ? parts.join(', ') : 'unchanged'
-  const tail = r.dryRun ? ' (dry run — nothing written)' : r.changed && mdAsked ? ". It takes effect on the bot's next session." : ''
+  const tail = r.dryRun ? ' (dry run — nothing written)' : r.changed && mdAsked ? ". It takes effect on the agent's next session." : ''
   return `provision update: ${r.bot} (${r.app} user ${r.external_id}): ${what}${tail}\n${r.about && mdAsked ? `  about: ${r.about}\n` : ''}${r.notes.map(n => `note: ${n}\n`).join('')}`
 }
 
@@ -744,15 +744,15 @@ export async function provisionRemove(
     const app = requireApp(opts.app)
     const externalId = requireExternalId(opts.externalId)
     const found = await findProvisionedBot(deps, app, externalId)
-    if (!found) throw new Error(`no provisioned bot for ${app} user ${externalId}`)
+    if (!found) throw new Error(`no provisioned agent for ${app} user ${externalId}`)
     ;({ bot, env } = found)
     if (opts.bot && opts.bot !== bot) throw new Error(`${app} user ${externalId} is ${bot}, not ${opts.bot}`)
   } else {
     bot = (opts.bot ?? '').trim()
     if (!bot) throw new Error('usage: seeyourai provision remove (--bot <bot> | --app <app> --external-id <uuid>)')
-    if (!BOT_NAME_RE.test(bot)) throw new Error(`not a bot name: ${bot}`)
+    if (!BOT_NAME_RE.test(bot)) throw new Error(`not an agent name: ${bot}`)
     const e = await readEnv(join(deps.botsDir, `${bot}.env`))
-    if (!e) throw new Error(`no such bot: ${bot}`)
+    if (!e) throw new Error(`no such agent: ${bot}`)
     env = e
   }
   // Refuse anything `provision add` did not make: this verb moves a whole bot dir.
@@ -786,7 +786,7 @@ export async function provisionRemove(
   if (opts.dryRun) return result
 
   await withBotLock(deps.seeyouraiHome, bot, 'remove', async () => {
-    if (!(await exists(paths.envPath))) throw new Error(`no such bot: ${bot}`) // removed just before
+    if (!(await exists(paths.envPath))) throw new Error(`no such agent: ${bot}`) // removed just before
     if (await exists(dest)) throw new Error(`${dest} already exists`)
     if (deps.platform === 'darwin') await deps.exec(['launchctl', 'bootout', label]) // not loaded → nonzero; fine
     await deps.killSession(sessionOf(bot, env)).catch(() => false)

@@ -267,7 +267,7 @@ describe("agy's own screens", () => {
       },
     })
     expect(typed).toEqual([START_LINE])
-    expect(logs.filter(l => l.includes('trust this bot\'s folder'))).toHaveLength(1)
+    expect(logs.filter(l => l.includes('trust this agent\'s folder'))).toHaveLength(1)
     expect(logs.some(l => l.includes('its own screen is gone'))).toBe(true)
   })
 })
@@ -456,12 +456,12 @@ describe('readiness', () => {
     expect(classifyOtherTool({ ...o, sessionUp: false }).state).toBe('stopped')
   })
   test('missing program and repeated exits are said in its own name', () => {
-    expect(classifyOtherTool({ ...o, sessionUp: false, missingBinary: 'agy' }).fix?.text).toBe('Install Antigravity, then start the bot again.')
+    expect(classifyOtherTool({ ...o, sessionUp: false, missingBinary: 'agy' }).fix?.text).toBe('Install Antigravity, then start the agent again.')
     const log = 'agent exited with code 1\nagent exited with code 1\n'
     expect(classifyOtherTool({ ...o, sessionUp: true, log }).detail).toContain('Antigravity keeps exiting (2 times')
   })
   test('one of its own screens that waits for a person is stuck, said in plain words', () => {
-    const r = classifyOtherTool({ ...o, sessionUp: true, ownScreen: { kind: 'trust', says: 'Antigravity is asking whether to trust this bot\'s folder.' } })
+    const r = classifyOtherTool({ ...o, sessionUp: true, ownScreen: { kind: 'trust', says: 'Antigravity is asking whether to trust this agent\'s folder.' } })
     expect(r.state).toBe('stuck')
     expect(r.stuck).toBe('trust')
     expect(r.detail).toContain('Messages wait until you answer it')

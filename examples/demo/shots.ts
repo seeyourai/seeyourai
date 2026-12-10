@@ -46,13 +46,13 @@ const HELLO = 'It answers. You are done.'
 /** Setup with Claude, from a dashboard without bots. */
 const withClaude = (typing: number) => async (d: Driver) => {
   d.note('In the browser: set up this machine'); await d.sleep(1100)
-  await d.click('text=Set up this machine'); await d.waitFor('How should your bots think'); await d.sleep(900)
+  await d.click('text=Set up this machine'); await d.waitFor('How should your agents think'); await d.sleep(900)
   d.note('Log in with Claude')
   await d.click('button.choice:first-of-type'); await d.sleep(900)
   await d.click('.step-body button.btn.big'); await d.waitFor('sign-in page'); await d.away(); await d.sleep(1200)
   await d.click('#su-code'); await d.type('demo-code#not-real', typing); await d.sleep(400)
   await d.click('text=Continue'); await d.waitFor('What it is for'); await d.sleep(900)
-  d.note('Your first bot: a name and what it is for')
+  d.note('Your first agent: a name and what it is for')
   await d.click('#nb-name'); await d.type('dinnerbot', typing)
   await d.click('#nb-purpose'); await d.type('Finds a dinner for what is in the fridge.', typing * 0.7); await d.sleep(500)
   await d.scroll(9999, 700); await d.sleep(900)
@@ -121,7 +121,7 @@ export const shots: Shot[] = [
       d.note('In a terminal: install'); await d.sleep(500)
       await d.run('./install.sh --with-daemon --with-cron', 1000); await d.answer('setup', '. ~/.profile', 2500)
       await d.run('clear', 300)
-      d.note('Set up: the sign-in and a first bot')
+      d.note('Set up: the sign-in and a first agent')
       await d.run('seeyourai setup', 500)
       await d.answer('Which one?', '1'); await d.answer('code here', 'demo-code#not-real')
       await d.answer('Name?', 'scout'); await d.answer('Which one?', ''); await d.answer('What is it for?', 'Watches the build and says what broke.')
@@ -138,7 +138,7 @@ export const shots: Shot[] = [
       d.note('Or a model on this machine, with Ollama'); await d.sleep(1200)
       await d.click('button.choice:nth-of-type(2)'); await d.sleep(1200)
       await d.click('text=Download it'); await d.sleep(600); d.note('It downloads the model for you'); await d.away(); await d.waitFor('What it is for', 60); await d.sleep(900)
-      d.note('Then the same: a bot, and hello')
+      d.note('Then the same: an agent, and hello')
       await d.click('#nb-name'); await d.type('notebot')
       await d.click('#nb-purpose'); await d.type('Keeps my notes in order.', 26); await d.sleep(500); await d.scroll(9999, 700); await d.sleep(900)
       await d.click('[data-testid=consent] input'); await d.sleep(400)
@@ -165,16 +165,16 @@ export const shots: Shot[] = [
   },
   { name: 'setup-minute', kind: 'joined', page: '', size: WEB, speed: 1.4, parts: ['install', 'setup', 'setup-ollama'], poster: 27 },
   {
-    name: 'tour', kind: 'tour', page: '/', storage: talk('chat', 'tripbot'), poster: 1.5, size: [1280, 800], speed: 1.1, caption: 'Every bot on one page',
+    name: 'tour', kind: 'tour', page: '/', storage: talk('chat', 'tripbot'), poster: 1.5, size: [1280, 800], speed: 1.1, caption: 'Every agent on one page',
     steps: async d => {
       await d.sleep(2600)
-      await d.click('text=tripbot', 450); await d.caption('One page per bot'); await d.sleep(900); await d.scroll(400, 1200); await d.sleep(1000)
-      await d.tab('Talk', 20); await d.caption('Chat with a bot'); await d.click('textarea', 350); await d.type('What should I pack?', 30); await d.click('text=Send', 300); await d.waitFor('Rain jacket'); await d.sleep(1600)
+      await d.click('text=tripbot', 450); await d.caption('One page per agent'); await d.sleep(900); await d.scroll(400, 1200); await d.sleep(1000)
+      await d.tab('Talk', 20); await d.caption('Chat with an agent'); await d.click('textarea', 350); await d.type('What should I pack?', 30); await d.click('text=Send', 300); await d.waitFor('Rain jacket'); await d.sleep(1600)
       await d.click('.talk-mode button:first-child', 400); await d.caption('Or hold the button and talk'); await d.sleep(2000)
       await d.tab('Terminal', 20); await d.caption('Watch and type in its terminal'); await d.sleep(1600); await d.click('text=weatherbot', 350); await d.sleep(1200); await d.click('input.field', 350); await d.type('umbrella today?', 30); await d.click('text=Send', 300); await d.waitFor('No umbrella', 20); await d.sleep(1500)
       await d.tab('Schedule', 20); await d.caption('Prompts that run on a schedule'); await d.sleep(2300)
       await d.tab('Grid', 20); await d.caption('The week at a glance'); await d.sleep(2000)
-      await d.tab('Machines', 20); await d.caption('Bots write to each other'); await d.sleep(2300)
+      await d.tab('Machines', 20); await d.caption('Agents write to each other'); await d.sleep(2300)
       await d.tab('Activity', 20); await d.caption('What happened today'); await d.sleep(2200)
       await d.tab('Insights', 20); await d.caption('Which tools they use'); await d.sleep(2200)
       await d.tab('Usage', 20); await d.caption('What it would cost on the API'); await d.sleep(2600)

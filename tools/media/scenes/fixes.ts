@@ -9,7 +9,7 @@ const orb = `!!document.querySelector('.talk-head-face canvas, .talk-head-face .
 
 export const scenes: Scene[] = [
   // The page's bot list answered empty, as on a machine where no bot is made yet.
-  shot('talk-no-bot', 'Talk with no bot yet: it asks for one', 'fixes', {
+  shot('talk-no-bot', 'Talk with no agent yet: it asks for one', 'fixes', {
     ...talk, path: '/talk', size: [390, 760], answer: { '**/api/bots': { bots: [] }, '**/api/fleet': { bots: [] } },
     ready: `document.querySelector('.talk-picker-name')?.textContent === 'Pick an agent'`,
   }),

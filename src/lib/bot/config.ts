@@ -172,7 +172,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   }
 
   // A model provider is a Claude Code setting (lib/bot/provider.ts): another tool picks its own model.
-  if (harness !== 'claude-code' && raw.BOT_PROVIDER) harnessError ??= `BOT_PROVIDER is for Claude Code bots; this one has ${HARNESS_KEY}=${raw[HARNESS_KEY]}`
+  if (harness !== 'claude-code' && raw.BOT_PROVIDER) harnessError ??= `BOT_PROVIDER is for Claude Code agents; this one has ${HARNESS_KEY}=${raw[HARNESS_KEY]}`
   const provider = harness === 'claude-code' ? resolveProvider({ raw, ambient, seeyouraiHome, botName, botCmd }) : undefined
   if (provider) botCmd = providerBotCmd(provider, botCmd)
   // Billed to an API key (lib/bot/billing.ts): its settings are added here, BOT_CMD stays as written.

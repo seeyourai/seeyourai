@@ -257,7 +257,7 @@ async function injectLocked(target: Target, text: string, dir: string, configDir
   if (before.box.state === 'draft') {
     const left = pending.text
     if (left && !pending.seen && boxShows(before.box, left)) note({ ...pending, seen: true })
-    if (!left || !boxHolds(before.box, left)) return no('there is unsent text in the input box (send or clear it in its terminal, or restart the bot)')
+    if (!left || !boxHolds(before.box, left)) return no('there is unsent text in the input box (send or clear it in its terminal, or restart the agent)')
     // Its own turn is not what it waits for: Enter never went through.
     if (readOpenTurn(dir)?.key !== hash(left) && (await turnRunning(dir, before.pane))) return later
     const r = await submit(left)

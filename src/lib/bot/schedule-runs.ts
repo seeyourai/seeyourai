@@ -130,7 +130,7 @@ export interface LastRun {
 }
 
 const WORDS: Record<RunState, string> = {
-  queued: 'waits for the bot to be idle',
+  queued: 'waits for the agent to be idle',
   delivered: 'sent, not seen in the session yet',
   'in-session': 'in the session, not finished',
   processed: 'done: its turn finished',

@@ -13,7 +13,7 @@ const still = { motion: 'reduce' } as const
 export const scenes: Scene[] = [
   // Every bot as a chat, by computer; "Needs you" above (homebot is deaf, demo-linux is offline).
   // This device saw helperbot's chat before its last reply: one unread. researchbot (here) and codebot (on demo-mac) are on a task: their dots ring, their rows say Working, and each computer's header counts one.
-  ...pair('home', 'Home: every bot as a chat, by computer, and what needs you', 'bots', {
+  ...pair('home', 'Home: every agent as a chat, by computer, and what needs you', 'bots', {
     ...still, path: '/',
     storage: { 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
     ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && document.body.innerText.includes("homebot can't hear Telegram")
@@ -63,7 +63,7 @@ export const scenes: Scene[] = [
   // iPhone standalone with the software keyboard open: visualViewport shrinks to 520px and pans
   // offsetTop = 324px. The shell stays pinned to both so the top bar remains below the status bar
   // and the composer sits directly on the keyboard without scrolling the document.
-  shot('chat-keyboard-phone', 'Bot chat on an iPhone with the keyboard open: top bar stays visible below the status bar and composer sits at the bottom', 'bots', {
+  shot('chat-keyboard-phone', 'Agent chat on an iPhone with the keyboard open: top bar stays visible below the status bar and composer sits at the bottom', 'bots', {
     ...still, path: '/bot/helperbot', size: [390, 844], clock: 'paused', maxChanged: COMPOSER_NOISE,
     ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('textarea.chat-input')`,
     act: async (page: Page) => {
@@ -134,7 +134,7 @@ export const scenes: Scene[] = [
   // sheet (Everything, the bots, homebot that needs you first, researchbot working next), then the places,
   // the Other section (one label, every page at the same level, Notifications first), then Back, Forward and Reload. The scene also tries what a finger and a keyboard do,
   // in a real browser: Escape, a tap outside and a pick each close it, and Escape puts focus back on the button.
-  shot('menu-open-phone', "The phone's Menu open on Home: the bot list as a sheet (needs you first, then working), then the places, an Other label and every page under it at the same level, then Back, Forward and Reload", 'bots', {
+  shot('menu-open-phone', "The phone's Menu open on Home: the agent list as a sheet (needs you first, then working), then the places, an Other label and every page under it at the same level, then Back, Forward and Reload", 'bots', {
     ...still, path: '/', size: [390, 844],
     ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && !!document.querySelector('.menu-btn')`,
     act: async page => {
@@ -181,7 +181,7 @@ export const scenes: Scene[] = [
       && [...document.querySelectorAll('.menu-panel button')].map(b => b.textContent).join() === '←Back,→Forward,↻Reload'`,
   }),
   // A computer with no bot yet: the welcome, its steps from the machine checks, and the phone card.
-  ...pair('home-first-run', 'Home on a computer with no bot yet: the welcome', 'no-bots', {
+  ...pair('home-first-run', 'Home on a computer with no agent yet: the welcome', 'no-bots', {
     ...still, path: '/',
     ready: `${drawn} && !!document.querySelector('[data-testid="first-run"]') && !document.querySelector('[data-state="checking"]') && !!document.querySelector('.qr')`,
   }),
@@ -192,17 +192,17 @@ export const scenes: Scene[] = [
       && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')
       && document.querySelectorAll('[data-testid="working"]').length === 2 && document.querySelectorAll('[data-testid="host-working"]').length === 2`,
   }),
-  shot('dim-chat-phone', "A bot's Chat tab in the Dim theme (phone)", 'bots', {
+  shot('dim-chat-phone', "An agent's Chat tab in the Dim theme (phone)", 'bots', {
     ...still, path: '/bot/helperbot', size: [390, 844], clock: 'paused', maxChanged: COMPOSER_NOISE, storage: { 'sya:theme': 'dim' },
     ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-event')`,
   }),
   // A bot's page, on each of its tabs: the status above them, then the tab.
-  ...pair('bot-tabs-chat', "A bot's Chat tab: the web and Telegram as chat, mail and schedules in the background", 'bots', {
+  ...pair('bot-tabs-chat', "An agent's Chat tab: the web and Telegram as chat, mail and schedules in the background", 'bots', {
     ...still, path: '/bot/helperbot', clock: 'paused', maxChanged: COMPOSER_NOISE,
     ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-event')`,
   }),
   // A bot that needs you: what is wrong stays above the tabs, with the button that helps.
-  ...pair('bot-tabs-needs-you', 'A bot that needs you: what is wrong, above its tabs', 'bots', {
+  ...pair('bot-tabs-needs-you', 'An agent that needs you: what is wrong, above its tabs', 'bots', {
     ...still, path: '/bot/homebot', clock: 'paused', maxChanged: COMPOSER_NOISE,
     ready: `${onTab('Chat')} && !!document.querySelector('[data-testid="bot-help"] button')`,
   }),
@@ -211,28 +211,28 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('[data-testid="bot-subview-bar"]') && !!document.querySelector('.act-row[data-kind="telegram"]') && !!document.querySelector('.act-row[data-kind="mail"]')`,
     final: `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent === 'Messages'`,
   }),
-  ...pair('bot-tabs-schedules', "A bot's Schedules tab", 'bots', {
+  ...pair('bot-tabs-schedules', "An agent's Schedules tab", 'bots', {
     ...still, path: '/bot/helperbot/schedules',
     // The tab row is the Back-to-chat bar. Week is the view with no query, so the schedule's name
     // is on a block. weekly-digest belongs to another agent and must stay off this page.
     ready: `!!document.querySelector('.app') && !!document.querySelector('[data-testid="bot-banner"] .bot-tag') && !!document.querySelector('[data-testid="back-to-chat"]') && document.body.innerText.includes('morning-brief') && !document.body.innerText.includes('weekly-digest')`,
   }),
-  ...pair('bot-tabs-memory', "A bot's Memory tab", 'bots', {
+  ...pair('bot-tabs-memory', "An agent's Memory tab", 'bots', {
     ...still, path: '/bot/helperbot/memory',
     ready: `${onTab('Memory')} && /memories/i.test(document.body.innerText) && !!document.querySelector('[data-testid="file-row"]')`,
   }),
-  ...pair('bot-tabs-settings', "A bot's Settings tab", 'bots', {
+  ...pair('bot-tabs-settings', "An agent's Settings tab", 'bots', {
     ...still, path: '/bot/helperbot/settings',
     ready: `${onTab('Settings')} && !!document.querySelector('[data-testid="bot-admin"] button') && /launch command/i.test(document.body.innerText)`,
   }),
   // The Permissions section of Settings on a phone: auto mode (the default) chosen, bypass one tap away.
-  shot('bot-permissions-phone', "A bot's Permissions setting on a phone: Auto (the default) or Skip all permission checks (dangerous)", 'bots', {
+  shot('bot-permissions-phone', "An agent's Permissions setting on a phone: Auto (the default) or Skip all permission checks (dangerous)", 'bots', {
     ...still, path: '/bot/helperbot/settings',
     size: [390, 6000], clip: '[data-testid="permission-mode"]', pad: [6, 12, 12],
     ready: `${onTab('Settings')} && /Auto \\(recommended\\) · current/.test(document.querySelector('[data-testid="permission-mode"]')?.innerText ?? '')`,
   }),
   // The Picture section of Settings, with the Emoji way tried: a fox on teal, the preview at every size (nothing saved).
-  ...pair('bot-picture-picker', "A bot's Picture setting: Avatar, Emoji or Letters, the colours, and a preview at every size", 'bots', {
+  ...pair('bot-picture-picker', "An agent's Picture setting: Avatar, Emoji or Letters, the colours, and a preview at every size", 'bots', {
     ...still, path: '/bot/helperbot/settings',
     ready: `${onTab('Settings')} && !!document.querySelector('[data-testid="picture-picker"] [data-testid="way-emoji"]')`,
     act: async page => {
@@ -244,7 +244,7 @@ export const scenes: Scene[] = [
     clip: '[data-testid="picture-picker"]', pad: [10, 10, 10],
   }),
   // A bot that has not chosen a picture: "Give gardenbot a face" above its tabs (gardenbot is stopped, on the fixes machine).
-  ...pair('bot-picture-nudge', 'A bot with no picture chosen: the nudge to give it a face, above its tabs', 'fixes', {
+  ...pair('bot-picture-nudge', 'An agent with no picture chosen: the nudge to give it a face, above its tabs', 'fixes', {
     ...still, path: '/bot/gardenbot',
     ready: `${drawn} && !!document.querySelector('[data-testid="picture-nudge"]') && ${tabOpen()}`,
     final: `document.querySelector('[data-testid="picture-nudge"]')?.innerText.includes('Give gardenbot a face')`,
@@ -258,7 +258,7 @@ export const scenes: Scene[] = [
   }),
   // Every bot, one list: chat, mail between the bots, and homebot's failed Telegram marked as a
   // problem; the restarts that came up fine are folded and hidden behind "Show routine".
-  ...pair('activity', 'Activity: every bot, one list, problems marked', 'bots', {
+  ...pair('activity', 'Activity: every agent, one list, problems marked', 'bots', {
     ...still, path: '/activity?view=messages',
     ready: `${drawn} && !!document.querySelector('.act-row.is-problem') && document.body.innerText.includes('Parcel locker code')`,
   }),
@@ -283,7 +283,7 @@ export const scenes: Scene[] = [
   }),
   // What tapping a bot opens: Talk, the conversation with its buddy small, on helperbot, although
   // this device last talked to researchbot.
-  ...pair('chat-first-link', 'What tapping a bot opens: Talk on that bot, the buddy small', 'bots', {
+  ...pair('chat-first-link', 'What tapping an agent opens: Talk on that agent, the buddy small', 'bots', {
     ...still, path: '/talk?bot=helperbot', clock: 'paused', maxChanged: COMPOSER_NOISE,
     storage: { 'sya:talk-bot': 'researchbot' },
     ready: `document.body.innerText.includes('pick up the parcel') && document.querySelector('.talk-picker-name')?.textContent === 'helperbot'

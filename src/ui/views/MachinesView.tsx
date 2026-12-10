@@ -368,7 +368,7 @@ export function LocalJobsPanel() {
         <CardContent>
           <div className="row between gap-3">
             <div className="small muted">
-              Let this computer run jobs itself, in a folder of their own, inside Claude Code's sandbox (Claude and Ollama jobs only). No second computer is needed. Only you can start one: a bot cannot.
+              Let this computer run jobs itself, in a folder of their own, inside Claude Code's sandbox (Claude and Ollama jobs only). No second computer is needed. Only you can start one: an agent cannot.
               {!st.isOwner && ' Only the owner can change this.'}
             </div>
             <Switch checked={st.enabled} disabled={busy || !st.isOwner} aria-label="Run jobs on this computer" data-testid="local-jobs-switch"
@@ -582,7 +582,7 @@ export function MachinesView() {
         </Section>
       )}
 
-      <Section title="Bot-to-bot mail">
+      <Section title="Agent-to-agent mail">
         <Panel state={mail} what="Reading the mail log">
           {m => m.messages.length === 0 ? (
             <Empty>No mail traffic recorded.</Empty>

@@ -45,8 +45,8 @@ export async function missing(d: SetupCliDeps): Promise<string[]> {
   const out = (await d.needs()).flatMap(fixLines)
   const bots = await d.bots()
   // Only bots that run on Ollama need no login.
-  if ((!bots.length || bots.some(b => b.provider !== 'ollama')) && (await d.login.status()).loggedIn !== true) out.push(`Claude: not signed in. To sign in, ${SIGN_IN_LINE}. Or run bots on Ollama.`)
-  if (!bots.length) out.push('Bots: none yet.')
+  if ((!bots.length || bots.some(b => b.provider !== 'ollama')) && (await d.login.status()).loggedIn !== true) out.push(`Claude: not signed in. To sign in, ${SIGN_IN_LINE}. Or run agents on Ollama.`)
+  if (!bots.length) out.push('Agents: none yet.')
   return out
 }
 
@@ -65,7 +65,7 @@ export async function setupSteps(d: SetupCliDeps, io: SetupCliIO): Promise<strin
   }
 
   const signedIn = (await d.login.status()).loggedIn === true
-  say('How should your bots think?')
+  say('How should your agents think?')
   say(`  1) Claude${signedIn ? ', signed in' : ': log in'}  (Enter)`)
   say('  2) A model on this machine, with Ollama (experimental)')
   let on: 'claude' | 'ollama' | undefined

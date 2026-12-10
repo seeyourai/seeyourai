@@ -374,7 +374,7 @@ export async function updateVendored(
     lines.push(i.ok ? 'dependencies installed' : `bun install failed (deps may be stale): ${i.detail}`)
   }
   lines.push(
-    'a submodule in a bot repo — pin it by committing the submodule bump in the bot repo:',
+    'a submodule in an agent repo — pin it by committing the submodule bump in the agent repo:',
     `  git -C "${superproject}" add "${dir}"`,
     `  git -C "${superproject}" commit -m "Bump harness to ${now}"`,
   )

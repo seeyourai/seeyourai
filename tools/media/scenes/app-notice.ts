@@ -47,11 +47,11 @@ const androidBrowser = async (page: Page) => {
 const base = { motion: 'reduce', size: [390, 844] as [number, number], answer } as const
 
 export const scenes: Scene[] = [
-  shot('app-notice-update-phone', 'Home in the Android app: a slim "App update available" row below the bots, with its Update button', 'home-channels', {
+  shot('app-notice-update-phone', 'Home in the Android app: a slim "App update available" row below the agents, with its Update button', 'home-channels', {
     ...base, path: '/', ready: drawn, act: inApp({ available: true, versionName: '2026.12.17', versionCode: 26121799 }, 2),
     then: `${drawn} && !!document.querySelector('[data-testid=app-notice][data-kind=update]')`,
   }),
-  shot('app-notice-get-phone', 'Home in an Android browser: a slim "Get the Android app" row below the bots', 'home-channels', {
+  shot('app-notice-get-phone', 'Home in an Android browser: a slim "Get the Android app" row below the agents', 'home-channels', {
     ...base, path: '/', ready: drawn, act: androidBrowser,
     then: `${drawn} && !!document.querySelector('[data-testid=app-notice][data-kind=get]')`,
   }),

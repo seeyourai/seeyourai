@@ -104,7 +104,7 @@ export async function resolveBot(name: string): Promise<BotContext> {
       }).exited
       if (r !== 0) throw new Error('clone failed')
     } else {
-      throw new Error(`bot dir missing and no BOT_REPO to clone: ${botDir}`)
+      throw new Error(`agent dir missing and no BOT_REPO to clone: ${botDir}`)
     }
   }
 
@@ -118,7 +118,7 @@ export async function noteStrayBotFiles(ctx: BotContext): Promise<void> {
   const { dir, files } = await strayBotFiles(ctx.harnessDir)
   if (!files.length || dir === ctx.botDir) return
   process.stdout.write(
-    `note: ${ctx.botName} runs in ${ctx.botDir}. An older version ran bots without BOT_DIR in ${dir}, ` +
+    `note: ${ctx.botName} runs in ${ctx.botDir}. An older version ran agents without BOT_DIR in ${dir}, ` +
       `where there are memory or schedule files (${files.slice(0, 3).join(', ')}${files.length > 3 ? `, and ${files.length - 3} more` : ''}). ` +
       `Nothing was moved: copy over what is ${ctx.botName}'s.\n`,
   )

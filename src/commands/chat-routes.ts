@@ -53,7 +53,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
   const chatMatch = url.pathname.match(/^\/api\/chat\/([^/]+)(?:\/(.*))?$/)
   if (chatMatch) {
     let botName: string
-    try { botName = decodeURIComponent(chatMatch[1]!) } catch { return Response.json({ error: 'bad bot name encoding' }, { status: 400 }) }
+    try { botName = decodeURIComponent(chatMatch[1]!) } catch { return Response.json({ error: 'bad agent name encoding' }, { status: 400 }) }
     const rest = chatMatch[2] ?? ''
     const home = homeOf(o)
     // Not typed on this machine's dashboard: kept with the message (lib/access/gate).
@@ -74,7 +74,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
     }
     try {
       const ref = await resolveBotRef(botName, { ...knownBots(o), seeyouraiHome: home })
-      if (!ref) return Response.json({ error: `unknown bot '${botName}'` }, { status: 404 })
+      if (!ref) return Response.json({ error: `unknown agent '${botName}' (unknown bot)` }, { status: 404 })
       const sendInto = async (thread: string): Promise<Response> => {
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
         const body = (await req.json().catch(() => ({}))) as { text?: string; surface?: unknown; replyTo?: unknown }

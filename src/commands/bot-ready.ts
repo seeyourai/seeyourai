@@ -95,7 +95,7 @@ export async function missingProgram(
 }
 
 export const missingProgramSays = (bin: string): string =>
-  `'${bin}' is not installed, or not where bots look for it, so a bot could not run. Install Claude Code first:  ${INSTALL_CLAUDE}`
+  `'${bin}' is not installed, or not where agents look for it, so an agent could not run. Install Claude Code first:  ${INSTALL_CLAUDE}`
 
 async function observedChannels(bot: DeclaredBot): Promise<ChannelState[]> {
   const rows = await readProcTable()

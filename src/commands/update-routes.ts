@@ -109,7 +109,7 @@ export async function updateRoutes(req: Request, url: URL, ctx: RouteCtx, o: Upd
   const checkedAt = new Date(lastFetch.get(o.harnessDir) ?? now()).toISOString()
   try {
     const r = await (d.plan ?? ((dir, x) => planUpdate(dir, x)))(o.harnessDir, { fetch })
-    if (r.kind === 'vendored') return Response.json({ ...base, checkedAt, available: false, blocked: `vendored in ${r.superproject}: update it from the bot repo`, vendored: true }, nostore)
+    if (r.kind === 'vendored') return Response.json({ ...base, checkedAt, available: false, blocked: `vendored in ${r.superproject}: update it from the agent repo`, vendored: true }, nostore)
     if (r.kind === 'blocked') return Response.json({ ...base, checkedAt, available: false, blocked: r.reason, branch: r.branch ?? null, sha: r.sha?.slice(0, 7) ?? null }, nostore)
     const p = r.plan
     return Response.json({

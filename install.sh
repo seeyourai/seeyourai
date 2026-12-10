@@ -165,7 +165,7 @@ for tool in $TOOLS; do
     echo "install: bun is required. Get it:  $(how_to_get bun)" >&2
   else
     MISSING="$MISSING $tool"
-    echo "warn: '$tool' was not found; a bot will not start without it. Get it:  $(how_to_get "$tool")" >&2
+    echo "warn: '$tool' was not found; an agent will not start without it. Get it:  $(how_to_get "$tool")" >&2
   fi
 done
 [ "$MODE" = binary ] || command -v bun >/dev/null 2>&1 || exit 1
@@ -317,7 +317,7 @@ refuse_to_switch() {
   if [ -z "$at" ] || [ "$at" = "$(cd "$ROOT" && pwd -P)" ]; then return 0; fi
   echo "install: a dashboard is running here from another checkout: $at" >&2
   local to="$ROOT"; [ "$MODE" != binary ] || to="the release binary"
-  echo "install: this would switch it, and the bots of this account, to $to. Nothing was changed." >&2
+  echo "install: this would switch it, and the agents of this account, to $to. Nothing was changed." >&2
   if [ "$MODE" = binary ]; then
     echo "install: to switch, run this again with --switch. To install the command and leave that dashboard alone: --no-daemon" >&2
   else
@@ -546,7 +546,7 @@ install_daemon() {
 
 # The per-bot service templates in src/templates/services/ are copied by hand, so they can't follow this.
 if [ "$BINDIR" != "$HOME/.seeyourai/bin" ] || [ "${SEEYOURAI_HOME:-$HOME/.seeyourai}" != "$HOME/.seeyourai" ]; then
-  echo "note: in a per-bot service file from src/templates/services/, use the command $BINDIR/seeyourai${SEEYOURAI_HOME:+ and set SEEYOURAI_HOME=$SEEYOURAI_HOME}"
+  echo "note: in a per-agent service file from src/templates/services/, use the command $BINDIR/seeyourai${SEEYOURAI_HOME:+ and set SEEYOURAI_HOME=$SEEYOURAI_HOME}"
 fi
 
 NO_USER_SYSTEMD=0
@@ -588,11 +588,11 @@ echo "  command:   $BINDIR/seeyourai"
 echo "  dashboard: $DAEMON_STATE"
 echo "  tick:      $TICK_STATE"
 if [ -n "$MISSING" ]; then
-  echo "Still needed before a bot can start:"
+  echo "Still needed before an agent can start:"
   for tool in $MISSING; do printf '  %-8s %s\n' "$tool" "$(how_to_get "$tool")"; done
 fi
 if [ "$LINGER" = "Linger=no" ]; then
-  echo "note: your user services stop when you log out (Linger=no). On a machine you SSH into, keep the dashboard and bots running after logout:  sudo loginctl enable-linger \$USER"
+  echo "note: your user services stop when you log out (Linger=no). On a machine you SSH into, keep the dashboard and agents running after logout:  sudo loginctl enable-linger \$USER"
 fi
 echo "next: in a new terminal, seeyourai setup. Or the dashboard, http://localhost:$PORT/setup"
 [ "$DAEMON_FAILED" = 0 ] || { echo "install: done, except that the dashboard did not start (see above). Try: seeyourai daemon start" >&2; exit 1; }

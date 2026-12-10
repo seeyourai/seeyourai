@@ -658,7 +658,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
       },
       {
         name: 'edit_message',
-        description: 'Edit a message the bot previously sent. Useful for interim progress updates. Edits don\'t trigger push notifications — send a new reply when a long task completes so the user\'s device pings.',
+        description: 'Edit a message the agent previously sent. Useful for interim progress updates. Edits don\'t trigger push notifications — send a new reply when a long task completes so the user\'s device pings.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -902,7 +902,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
     for (const [code, p] of Object.entries(access.pending)) {
       if (p.senderId === senderId) {
         await ctx.reply(
-          `Pending pairing — ask the bot's owner to run:\n\n${pairCommand(code)}`
+          `Pending pairing — ask the agent's owner to run:\n\n${pairCommand(code)}`
         )
         return
       }
@@ -1082,7 +1082,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
     if (result.action === 'pair') {
       const lead = result.isResend ? 'Still pending' : 'Pairing required'
       await ctx.reply(
-        `${lead} — ask the bot's owner to run:\n\n${pairCommand(result.code)}`,
+        `${lead} — ask the agent's owner to run:\n\n${pairCommand(result.code)}`,
       )
       return
     }
@@ -1178,7 +1178,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   // PATCH(seeyourai): tell the operator, on the bot's own token, when inbound is broken. Sending
   // works while another process holds getUpdates, so this reaches them even then.
   const operatorChat = env.TELEGRAM_ADMIN_CHAT_ID || env.TELEGRAM_CHAT_ID
-  const who = BOT_NAME ?? 'this bot'
+  const who = BOT_NAME ?? 'this agent'
   function tellOperator(text: string): void {
     err(`telegram channel: ${text}`)
     if (!operatorChat) {
@@ -1206,7 +1206,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
     if (pluginTold) return
     pluginTold = true
     const fix = `${env.BOT_DIR ? `${env.BOT_DIR}/` : '<bot folder>/'}.claude/settings.local.json with "enabledPlugins": {"telegram@claude-plugins-official": false}`
-    tellOperator(`🔴 ${who}: the Telegram plugin (pid ${pid}) is running for this bot and holds the poller, so Telegram messages go to it and are dropped (Claude Code only delivers a plugin's messages when it is in --channels). It was not stopped. Turn it off in ${fix}, then restart the bot.`)
+    tellOperator(`🔴 ${who}: the Telegram plugin (pid ${pid}) is running for this agent and holds the poller, so Telegram messages go to it and are dropped (Claude Code only delivers a plugin's messages when it is in --channels). It was not stopped. Turn it off in ${fix}, then restart the agent.`)
   }
 
   // PATCH(seeyourai): hold the token lock before polling. While another live process holds it,
@@ -1228,7 +1228,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
       err(`telegram channel: NOT POLLING — another process, ${holder}, is already polling this bot token (lock ${LOCK_FILE}). Inbound Telegram messages go to it, not to this session. Retrying in ${delay / 1000}s.`)
       if (!told) {
         told = true
-        tellOperator(`🔴 ${who}: another process (${holder}) is already polling this Telegram bot token, so this session receives nothing on Telegram. Stop the other one, or give each bot its own token.`)
+        tellOperator(`🔴 ${who}: another process (${holder}) is already polling this Telegram bot token, so this session receives nothing on Telegram. Stop the other one, or give each agent its own token.`)
       }
       await sleep(delay)
     }
@@ -1298,7 +1298,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
           if (plugin) reportPlugin(plugin)
           if (conflicts >= CONFLICT_ALERT_AFTER && !conflictTold && !plugin) {
             conflictTold = true
-            tellOperator(`🔴 ${who}: Telegram says another process is polling this bot's token (409 Conflict, ${conflicts} times in a row), so messages may not reach this session. Still retrying.`)
+            tellOperator(`🔴 ${who}: Telegram says another process is polling this agent's token (409 Conflict, ${conflicts} times in a row), so messages may not reach this session. Still retrying.`)
           }
         } else {
           err(`telegram channel: polling error: ${e}, retrying in ${delay / 1000}s`)

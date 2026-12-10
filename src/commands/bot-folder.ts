@@ -276,7 +276,7 @@ export async function provisionTelegramPluginOff(ctx: BotContext, log?: Logger):
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
       settings = parsed as Record<string, unknown>
     } catch {
-      if (wanted) await log?.(`server:telegram: ${file} is not valid JSON, so the Telegram plugin was not turned off for this bot; fix it`)
+      if (wanted) await log?.(`server:telegram: ${file} is not valid JSON, so the Telegram plugin was not turned off for this agent; fix it`)
       return
     }
   }
@@ -290,7 +290,7 @@ export async function provisionTelegramPluginOff(ctx: BotContext, log?: Logger):
     await writeFileAtomic(file, JSON.stringify({ ...settings, enabledPlugins: plugins }, null, 2) + '\n')
     await mkdir(ctx.stateDir, { recursive: true })
     await writeFile(marker, `${new Date().toISOString()}\n`)
-    await log?.(`server:telegram: turned the Telegram plugin off for this bot in ${file} (a globally enabled plugin would still start and take the poller)`)
+    await log?.(`server:telegram: turned the Telegram plugin off for this agent in ${file} (a globally enabled plugin would still start and take the poller)`)
     return
   }
   if (!marked) return
@@ -439,7 +439,7 @@ export async function approveOwnMcpServers(botDir: string): Promise<void> {
 // Skill tool, so it gets neither, and sends no back-online ping: the log says so.
 export async function provisionAgentFolder(ctx: BotContext, log: Logger): Promise<void> {
   if (ctx.restricted) {
-    await log('restricted bot — not provisioning session hooks/skills (--restricted ignores them); it sends no back-online ping')
+    await log('restricted agent — not provisioning session hooks/skills (--restricted ignores them); it sends no back-online ping')
     return
   }
   await provisionSkills(ctx)

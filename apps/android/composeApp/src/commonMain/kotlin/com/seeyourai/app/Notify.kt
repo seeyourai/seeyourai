@@ -115,15 +115,15 @@ const val PRIORITY_URGENT = "urgent"
 /** How loud a notification channel is: the platform maps these to its own importance levels. */
 enum class ChannelLevel { Quiet, Loud }
 
-/** Where a notification of a bot's goes. [group] is Android's channel group ("Bots"). */
+/** Where a notification of a bot's goes. [group] is Android's channel group ("Agents"). */
 data class ChannelSpec(val id: String, val name: String, val description: String, val level: ChannelLevel, val group: String)
 
 /** The one channel group the bots' channels live in; its name is what Android's settings show. */
 const val CHANNEL_GROUP = "bots"
-const val CHANNEL_GROUP_NAME = "Bots"
+const val CHANNEL_GROUP_NAME = "Agents"
 
 /** The shared channel for what can wait, and for the group's summary: no sound, no heads-up, nothing for the watch to buzz about. */
-val QUIET_CHANNEL = ChannelSpec("quiet", "Quiet messages", "Messages a bot marked as able to wait. No sound.", ChannelLevel.Quiet, CHANNEL_GROUP)
+val QUIET_CHANNEL = ChannelSpec("quiet", "Quiet messages", "Messages an agent marked as able to wait. No sound.", ChannelLevel.Quiet, CHANNEL_GROUP)
 
 /**
  * The channel for a message. One channel per bot (named after it) so the person can tune each bot in

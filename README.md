@@ -129,7 +129,7 @@ Open <http://localhost:4300> on the same machine and press **Set up this machine
 1. **How should your agents think?** Log in with Claude, or try a small model on
    [Ollama](docs/OLLAMA.md) (free, no account, experimental).
 2. The sign-in (a link, and the code it gives you), or the model (downloaded for you).
-3. Your first bot: a name and what it is for.
+3. Your first agent: a name and what it is for.
 4. Say hello, on the same page; **Go on talking** takes you to **Talk**. If Claude Code
    asks something first, like its warning about running without permission prompts, its
    words are shown and your tap answers it.

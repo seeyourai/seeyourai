@@ -82,20 +82,20 @@ async function openMenu(page: Page): Promise<void> {
 
 export const scenes: Scene[] = [
   {
-    name: 'bot-renamed-desktop', file: 'bot-renamed-desktop.webp', about: "A renamed bot (desktop): helperbot shown as \"Garden helper\" in the bot list, its page's title (the ID quietly after it) and the Name field on its Settings", stage: 'renamed',
+    name: 'bot-renamed-desktop', file: 'bot-renamed-desktop.webp', about: "A renamed agent (desktop): helperbot shown as \"Garden helper\" in the agent list, its page's title (the ID quietly after it) and the Name field on its Settings", stage: 'renamed',
     shoot: env => takeShot(env, { path: '/bot/helperbot/settings', size: [1280, 800], scale: 1, clock: 'paused', motion: 'reduce', ready: renamedReady }),
   },
   {
-    name: 'bot-renamed-phone', file: 'bot-renamed-phone.webp', about: 'A renamed bot (phone): "Garden helper" in the header, helperbot@demo-host quietly beside it, and the Name field on its Settings', stage: 'renamed',
+    name: 'bot-renamed-phone', file: 'bot-renamed-phone.webp', about: 'A renamed agent (phone): "Garden helper" in the header, helperbot@demo-host quietly beside it, and the Name field on its Settings', stage: 'renamed',
     shoot: env => takeShot(env, { path: '/bot/helperbot/settings', size: [390, 844], scale: 2, clock: 'paused', motion: 'reduce', ready: renamedReady }),
   },
   {
-    name: 'bot-renamed-menu-phone', file: 'bot-renamed-menu-phone.webp', about: 'A renamed bot (phone): the Menu\'s bot list calls helperbot "Garden helper"', stage: 'renamed',
+    name: 'bot-renamed-menu-phone', file: 'bot-renamed-menu-phone.webp', about: 'A renamed agent (phone): the Menu\'s agent list calls helperbot "Garden helper"', stage: 'renamed',
     shoot: env => takeShot(env, { path: '/bot/helperbot/settings', size: [390, 844], scale: 2, motion: 'reduce', ready: `${renamedReady} && !!document.querySelector('.menu-btn')`, act: openMenu }),
   },
-  { name: 'avatar-bots', file: 'avatar-bots.webp', about: 'Three bots, each in a colour worked out from its name', stage: 'settings', maxChanged: AVATAR_NOISE, shoot: threeBots },
+  { name: 'avatar-bots', file: 'avatar-bots.webp', about: 'Three agents, each in a colour worked out from its name', stage: 'settings', maxChanged: AVATAR_NOISE, shoot: threeBots },
   {
-    name: 'avatar-bot-page', file: 'avatar-bot-page.webp', about: "The Picture section on a bot's Settings: Avatar, Emoji or Letters, with the avatars to pick from", stage: 'settings',
+    name: 'avatar-bot-page', file: 'avatar-bot-page.webp', about: "The Picture section on an agent's Settings: Avatar, Emoji or Letters, with the avatars to pick from", stage: 'settings',
     shoot: env => takeShot(env, {
       path: '/bot/alphabot/settings', size: [1508, 900], scale: 1, clock: 'paused', motion: 'reduce',
       answer: harnessAnswer,
@@ -103,7 +103,7 @@ export const scenes: Scene[] = [
     }),
   },
   {
-    name: 'settings-picture-phone', file: 'settings-picture-phone.webp', about: "A bot's Settings on a phone: the Picture section, then This agent", stage: 'settings',
+    name: 'settings-picture-phone', file: 'settings-picture-phone.webp', about: "An agent's Settings on a phone: the Picture section, then This agent", stage: 'settings',
     shoot: env => takeShot(env, {
       path: '/bot/alphabot/settings', size: [390, 1960], scale: 1, clock: 'paused', motion: 'reduce',
       answer: harnessAnswer,
@@ -111,7 +111,7 @@ export const scenes: Scene[] = [
     }),
   },
   {
-    name: 'settings-danger-zone', file: 'settings-danger-zone.webp', about: "The Danger zone, last on a bot's Settings: Remove asks first, and its folder stays on disk", stage: 'settings',
+    name: 'settings-danger-zone', file: 'settings-danger-zone.webp', about: "The Danger zone, last on an agent's Settings: Remove asks first, and its folder stays on disk", stage: 'settings',
     shoot: env => takeShot(env, {
       path: '/bot/alphabot/settings', size: [390, 1500], scale: 1, motion: 'reduce',
       ready: `${drawn} && !!document.querySelector('[data-testid="bot-danger-zone"]')`,
@@ -120,30 +120,30 @@ export const scenes: Scene[] = [
     }),
   },
   {
-    name: 'avatar-chat', file: 'avatar-chat.webp', about: 'Chat with a stopped bot, its avatar small', stage: 'settings', maxChanged: COMPOSER_NOISE,
+    name: 'avatar-chat', file: 'avatar-chat.webp', about: 'Chat with a stopped agent, its avatar small', stage: 'settings', maxChanged: COMPOSER_NOISE,
     shoot: env => takeShot(env, { path: '/talk?bot=gammabot', size: [390, 844], scale: 1, storage: talk('gammabot', 'chat'), clock: 'paused', motion: 'reduce', ready: talkReady('gammabot') }),
   },
   {
-    name: 'avatar-phone', file: 'avatar-phone.webp', about: "Talk on a phone, with a bot whose web channel isn't connected", stage: 'settings', maxChanged: COMPOSER_NOISE,
+    name: 'avatar-phone', file: 'avatar-phone.webp', about: "Talk on a phone, with an agent whose web channel isn't connected", stage: 'settings', maxChanged: COMPOSER_NOISE,
     shoot: env => takeShot(env, {
       path: '/talk?bot=betabot', size: [390, 844], scale: 1, storage: talk('betabot', 'talk'), clock: 'paused', motion: 'reduce',
       ready: `${talkReady('betabot')} && /web channel/.test(document.body.innerText)`,
     }),
   },
   {
-    name: 'telegram-form', file: 'telegram-form.webp', about: "A bot's Telegram: token tested, shared with another bot, who may message it", stage: 'settings',
+    name: 'telegram-form', file: 'telegram-form.webp', about: "An agent's Telegram: token tested, shared with another agent, who may message it", stage: 'settings',
     shoot: env => takeShot(env, { path: '/bot/alphabot/settings', size: [1508, 1400], scale: 1, motion: 'reduce', ready: telegramReady(`/111111111/.test(document.body.innerText)`), act: tested, clip: TELEGRAM }),
   },
   {
-    name: 'telegram-form-new', file: 'telegram-form-new.webp', about: "A bot's Telegram, not set up yet", stage: 'settings',
+    name: 'telegram-form-new', file: 'telegram-form-new.webp', about: "An agent's Telegram, not set up yet", stage: 'settings',
     shoot: env => takeShot(env, { path: '/bot/betabot/settings', size: [1508, 1400], scale: 1, motion: 'reduce', ready: telegramReady('true'), clip: TELEGRAM }),
   },
   {
-    name: 'telegram-form-phone', file: 'telegram-form-phone.webp', about: "A bot's Telegram on a phone", stage: 'settings',
+    name: 'telegram-form-phone', file: 'telegram-form-phone.webp', about: "An agent's Telegram on a phone", stage: 'settings',
     shoot: env => takeShot(env, { path: '/bot/alphabot/settings', size: [390, 3200], scale: 1, motion: 'reduce', ready: telegramReady(`/111111111/.test(document.body.innerText)`), act: tested, clip: TELEGRAM }),
   },
   {
-    name: 'bot-started-from-phone', file: 'bot-started-from-phone.webp', about: "A bot's Settings on a phone: it started on an older version than this computer runs, so it says so", stage: 'started-from',
+    name: 'bot-started-from-phone', file: 'bot-started-from-phone.webp', about: "An agent's Settings on a phone: it started on an older version than this computer runs, so it says so", stage: 'started-from',
     shoot: env => takeShot(env, {
       path: '/bot/betabot/settings', size: [390, 1400], scale: 1, motion: 'reduce',
       ready: `${drawn} && /restart to use 2026\\.12\\.22/.test(document.body.innerText)`, clip: '[data-testid="bot-admin"]',

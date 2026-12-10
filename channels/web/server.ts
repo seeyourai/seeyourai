@@ -205,7 +205,7 @@ const mcp = new StdioMcpServer(
     // The permission relay is declared only where the dashboard can be the one to answer (./permissions.ts).
     capabilities: { tools: {}, experimental: { 'claude/channel': {}, ...(PERMISSIONS ? { [PERMISSION_CAPABILITY]: {} } : {}) } },
     instructions: (TEXT_REPLIES ? [
-      `You are the bot "${SELF}", chatting with a human over the See Your AI dashboard's web "Talk" tab.`,
+      `You are the agent "${SELF}", chatting with a human over the See Your AI dashboard's web "Talk" tab.`,
       '',
       'Messages arrive as <channel source="web" thread="..." id="..." ts="...">text</channel>.',
       '',
@@ -218,7 +218,7 @@ const mcp = new StdioMcpServer(
       '',
       BLOCKED_NOTE,
     ] : [
-      `You are the bot "${SELF}", chatting with a human over the See Your AI dashboard's web "Talk" tab — NOT Telegram, NOT mail.`,
+      `You are the agent "${SELF}", chatting with a human over the See Your AI dashboard's web "Talk" tab — NOT Telegram, NOT mail.`,
       '',
       'Messages arrive as <channel source="web" thread="..." id="..." ts="...">text</channel>.',
       'Conversations are split into THREADS (the `thread` attribute).',
@@ -273,7 +273,7 @@ const TOOLS = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'Optional absolute paths of images (or other files) to send. Each is copied into this bot\'s web attachments dir and shown inline in the chat. Max 25MB total.' +
+            'Optional absolute paths of images (or other files) to send. Each is copied into this agent\'s web attachments dir and shown inline in the chat. Max 25MB total.' +
             (FILE_LIMIT ? ` ${FILE_LIMIT}` : ''),
         },
       },

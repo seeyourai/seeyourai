@@ -160,14 +160,14 @@ export async function autoAcceptStartupPrompts(
       `auto_accept: ⚠️ TRUST-FOLDER PROMPT NOT ACCEPTED — ${problem}. ` +
         (exited
           ? 'The agent exited.'
-          : `The bot is NOT up until someone answers it: tmux attach -t ${ctx.tmuxSession}`),
+          : `The agent is NOT up until someone answers it: tmux attach -t ${ctx.tmuxSession}`),
     )
   }
   for (const prompt of prompts) {
     if (pressed.has(prompt.name) && !accepted.has(prompt.name)) {
-      await log(`auto_accept: pressed Enter on the ${prompt.name} prompt but did not see it close${exited ? ' (the agent exited)' : ' (bot may be stuck awaiting manual confirm)'}`)
+      await log(`auto_accept: pressed Enter on the ${prompt.name} prompt but did not see it close${exited ? ' (the agent exited)' : ' (agent may be stuck awaiting manual confirm)'}`)
     } else if (!exited && !accepted.has(prompt.name) && prompt.warnIfMissing(ctx)) {
-      await log(`auto_accept: gave up after ${polled}x${ACCEPT_POLL_MS / 1000}s without seeing the ${prompt.name} prompt (bot may be stuck awaiting manual confirm)`)
+      await log(`auto_accept: gave up after ${polled}x${ACCEPT_POLL_MS / 1000}s without seeing the ${prompt.name} prompt (agent may be stuck awaiting manual confirm)`)
     }
   }
 }

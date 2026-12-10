@@ -39,5 +39,5 @@ export async function assertUnitKeepsTmux(unit: string, o: { exec?: Exec; file?:
   const mode = said('KillMode')
   if (mode === 'process' || mode === 'none') return
   const why = mode ? `has KillMode=${mode}` : `could not be asked for its KillMode${r.stderr ? ` (${r.stderr})` : ''}`
-  throw new Error(`its unit '${unit}' ${why}, so stopping it could end every bot on this machine. Nothing was stopped. Add KillMode=process under [Service] in ${o.file ?? `~/.config/systemd/user/${unit}.service`}, then run: systemctl --user daemon-reload`)
+  throw new Error(`its unit '${unit}' ${why}, so stopping it could end every agent on this machine. Nothing was stopped. Add KillMode=process under [Service] in ${o.file ?? `~/.config/systemd/user/${unit}.service`}, then run: systemctl --user daemon-reload`)
 }

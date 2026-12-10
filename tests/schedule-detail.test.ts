@@ -196,7 +196,7 @@ describe('gatherScheduleDetail', () => {
     for (const bad of ['../AGENTS', '../../secret', '..', '.', 'a/b', '../schedules/plant-check', '/etc/passwd', '..\\x', 'a\0b']) {
       expect(await get('alpha', bad)).toMatchObject({ ok: false, status: 400 })
     }
-    expect(await get('ghost', 'plant-check')).toMatchObject({ ok: false, status: 404, error: 'unknown bot: ghost' })
+    expect(await get('ghost', 'plant-check')).toMatchObject({ ok: false, status: 404, error: 'unknown agent: ghost' })
     expect(await get('../alpha', 'plant-check')).toMatchObject({ ok: false, status: 404 })
   })
 

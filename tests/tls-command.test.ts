@@ -70,7 +70,7 @@ describe('tls setup — success', () => {
   test('states the tailnet-only reach as intentional, with the reason', async () => {
     const r = await tlsSetup({}, { ...ok, seeyouraiHome: await home() })
     expect(r.text).toContain('tailnet only')
-    expect(r.text.toLowerCase()).toContain('bot tokens')
+    expect(r.text.toLowerCase()).toContain('agent tokens')
   })
 
   test('an already-current certificate is not reported as a fresh one', async () => {

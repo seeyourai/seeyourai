@@ -67,7 +67,7 @@ export async function setScheduleDelivery(botsDir: string, bot: string, to: Deli
   try {
     text = await readFile(envPath, 'utf8')
   } catch {
-    throw new Error(`no such bot declaration: ${envPath}`)
+    throw new Error(`no such agent declaration: ${envPath}`)
   }
   const env = parseEnvFile(text)
   const on = to === 'channel'

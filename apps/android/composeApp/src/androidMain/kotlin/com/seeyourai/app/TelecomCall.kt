@@ -199,7 +199,7 @@ class BotConnection(val bot: String) : Connection() {
 class CallConnectionService : ConnectionService() {
     override fun onCreateOutgoingConnection(account: PhoneAccountHandle?, request: ConnectionRequest?): Connection {
         val extras = request?.extras
-        val bot = extras?.getString(CallService.EXTRA_BOT) ?: request?.address?.schemeSpecificPart ?: "your bot"
+        val bot = extras?.getString(CallService.EXTRA_BOT) ?: request?.address?.schemeSpecificPart ?: "your agent"
         val ring = extras?.getBoolean(CallService.EXTRA_DIALING, false) ?: false
         if (!CallService.launch(this, bot, telecom = true, dialing = ring)) {
             return Connection.createFailedConnection(disconnectCause(EndReason.FAILED))
@@ -267,7 +267,7 @@ class TelecomCallPlatform(
     private fun account(): PhoneAccount = PhoneAccount.builder(handle, "See Your AI")
         .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)
         .setSupportedUriSchemes(listOf(PhoneAccount.SCHEME_SIP))
-        .setShortDescription("Calls to your bots")
+        .setShortDescription("Calls to your agents")
         .setIcon(Icon.createWithResource(context, context.applicationInfo.icon))
         .setExtras(Bundle().apply { putBoolean(PhoneAccount.EXTRA_LOG_SELF_MANAGED_CALLS, true) })
         .build()

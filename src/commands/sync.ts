@@ -274,7 +274,7 @@ export async function autosync(ctx: BotContext, log: Logger, now: () => number =
 
 export async function watchdogSyncRepo(ctx: BotContext, log: Logger, now: () => number = Date.now): Promise<void> {
   if (!(await botIsGit(ctx.botDir, ctx.gitSync))) {
-    await log('non-git bot — skipping git sync')
+    await log('non-git agent — skipping git sync')
     return
   }
 

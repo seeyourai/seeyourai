@@ -208,11 +208,11 @@ export function botFromPath(pathname: string, action: string): string | null {
 export function remoteBotIn(raw: string | null | undefined, o: { decoded?: boolean } = {}): { bot: string; host: string; address: string } | Response | null {
   if (!raw) return null
   let name = raw
-  if (!o.decoded) try { name = decodeURIComponent(raw) } catch { return no('bad bot name encoding', 400) }
+  if (!o.decoded) try { name = decodeURIComponent(raw) } catch { return no('bad agent name encoding', 400) }
   try {
     return parseRemoteBot(name)
   } catch (err) {
-    return no(err instanceof RemoteAddressError ? err.message : 'bad bot name', 400)
+    return no(err instanceof RemoteAddressError ? err.message : 'bad agent name', 400)
   }
 }
 

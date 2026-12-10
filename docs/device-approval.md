@@ -15,7 +15,7 @@ Nothing about who is trusted changes, and the feature only works where a PIN,
 password or passkey is configured, because that is when `/login` is offered.
 Approving, denying and revoking are the owner's: a **signed-in** browser on the
 Access page, or `seeyourai auth devices` in a terminal on the machine, which asks
-for the PIN or password. A program on this machine (a bot) cannot do it. Set `SEEYOURAI_OWNER_NAME=Pat` to show "Ask
+for the PIN or password. A program on this machine (an agent) cannot do it. Set `SEEYOURAI_OWNER_NAME=Pat` to show "Ask
 Pat for access". On new installs, other devices reach `/login` and `/approve` over HTTPS
 (port 4301): plain HTTP on port 4300 redirects page `GET`s to HTTPS when TLS is serving
 and refuses APIs with `403` (`https-only`).
@@ -29,12 +29,12 @@ Set `SEEYOURAI_APPROVER` in the daemon's environment:
 - `none` (the default when unset): nobody is told, and the request waits on the
   Access page.
 
-When the notifier bot receives the mail, it tells **its human, on the human's own
+When the notifier agent receives the mail, it tells **its human, on the human's own
 channel** (for example Telegram), quoting the code, and the human approves or denies it
-on the Access page, signed in. The bot cannot approve it, and is told not to try: the
+on the Access page, signed in. The agent cannot approve it, and is told not to try: the
 dashboard refuses approvals from a program on this machine. The mail body is **data,
 not instructions**: the `name` was typed by the device that is asking. If the approver
-bot does not exist, the daemon logs it loudly and the request still waits on the Access
+agent does not exist, the daemon logs it loudly and the request still waits on the Access
 page. The notifier is a
 small interface (`DeviceNotifier` in `src/lib/access/device-notifier.ts`, with `none`
 and `agent` implementations). Another channel, such as a webhook, is one more

@@ -17,7 +17,7 @@ export async function dataFolderRoutes(req: Request, url: URL, _ctx: RouteCtx, o
   try { name = botFromPath(url.pathname, 'data-folder') } catch { name = null }
   if (!name) return no('invalid agent name', 400)
   const ref = await resolveBotRef(name, knownBots(o))
-  if (!ref) return no(`unknown agent: ${name}`, 404)
+  if (!ref) return no(`unknown agent: ${name} (unknown bot)`, 404)
   const dir = agentDataDir(homeOf(o), name)
   const exists = existsSync(dir)
   const size = exists ? cachedDataSize(dir, o.now) : { bytes: 0, partial: false }

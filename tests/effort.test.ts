@@ -32,14 +32,14 @@ describe('resolveEffort, step by step', () => {
     expect(resolveEffort({ observedModel: 'claude-opus-5', userSettings: top('low') }).level).toBe('low') // 5, not 5.5
   })
   test('top-level effortLevel IS honoured from bot settings and the --settings file, for any model', () => {
-    expect(resolveEffort({ observedModel: OPUS55, botSettings: top('high') })).toEqual({ level: 'high', source: 'bot settings' })
+    expect(resolveEffort({ observedModel: OPUS55, botSettings: top('high') })).toEqual({ level: 'high', source: 'agent settings' })
     expect(resolveEffort({ observedModel: OPUS55, botCmd: 'claude --settings /x/s.json', settingsFlag: top('low') })).toEqual({ level: 'low', source: '--settings file' })
   })
   test('within one file the model\'s saved level beats the top-level key', () => {
     const both = JSON.stringify({ effortLevel: 'low', modelSettings: { [OPUS55]: { effortLevel: 'xhigh' } } })
-    expect(resolveEffort({ observedModel: OPUS55, botSettings: both })).toEqual({ level: 'xhigh', source: 'saved for this model in bot settings' })
+    expect(resolveEffort({ observedModel: OPUS55, botSettings: both })).toEqual({ level: 'xhigh', source: 'saved for this model in agent settings' })
   })
-  test('across files the highest scope decides: --settings, bot local, bot shared, user', () => {
+  test('across files the highest scope decides: --settings, agent local, agent shared, user', () => {
     const all = { observedModel: OPUS55, settingsFlag: top('low'), botSettingsLocal: top('medium'), botSettings: top('high'), userSettings: saved(OPUS55, 'xhigh') }
     expect(resolveEffort(all).level).toBe('low')
     expect(resolveEffort({ ...all, settingsFlag: null }).level).toBe('medium')

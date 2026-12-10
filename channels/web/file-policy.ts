@@ -77,13 +77,13 @@ export function resolveFilePolicy(env: NodeJS.ProcessEnv): FilePolicy {
   const restricted = env.BOT_RESTRICTED === '1' || declared === true || prompted
   if (!restricted && (env.BOT_RESTRICTED === '0' || declared === false)) return { kind: 'any' }
 
-  if (!env.BOT_DIR) return { kind: 'none', why: 'this bot has no BOT_DIR' }
+  if (!env.BOT_DIR) return { kind: 'none', why: 'this agent has no BOT_DIR' }
   let root: string
   try {
     root = realpathSync(env.BOT_DIR)
     if (!statSync(root).isDirectory()) throw new Error('not a directory')
   } catch {
-    return { kind: 'none', why: 'this bot’s BOT_DIR is not a readable folder' }
+    return { kind: 'none', why: 'this agent’s BOT_DIR is not a readable folder' }
   }
   // A BOT_DIR that CONTAINS the home directory or the harness home is no boundary.
   for (const wide of [homedir(), env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')]) {
@@ -91,7 +91,7 @@ export function resolveFilePolicy(env: NodeJS.ProcessEnv): FilePolicy {
     try {
       real = realpathSync(wide)
     } catch { /* compare the literal path */ }
-    if (isInside(root, real) || root === real) return { kind: 'none', why: 'this bot’s BOT_DIR is too broad to be a boundary' }
+    if (isInside(root, real) || root === real) return { kind: 'none', why: 'this agent’s BOT_DIR is too broad to be a boundary' }
   }
   return { kind: 'inside', root }
 }

@@ -33,7 +33,7 @@ export async function canvasRoutes(req: Request, url: URL, ctx: RouteCtx, o: Can
   try {
     const home = homeOf(o)
     const ref = await resolveBotRef(m[1]!, knownBots(o))
-    if (!ref) return no(`unknown bot: ${m[1]}`, 404)
+    if (!ref) return no(`unknown agent: ${m[1]} (unknown bot)`, 404)
     const canvas = await loadCanvas(home, ref.name)
     if (!isAction) return Response.json({ bot: ref.name, canvas }, nostore)
 

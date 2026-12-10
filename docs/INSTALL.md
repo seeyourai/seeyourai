@@ -197,7 +197,7 @@ echo 'You are mybot. Keep answers short. Save durable facts to memory/.' > AGENT
 seeyourai agent add mybot --dir ~/bots/mybot  # writes ~/.seeyourai/bots/mybot.env
 ```
 
-`add` only declares the bot: it leaves the folder alone, so the agent has no channels
+`add` only declares the agent: it leaves the folder alone, so the agent has no channels
 until `mail setup` below (and Talk, below that). `seeyourai agent new mybot --dir ~/bots/mybot`
 does all of step 3 in one go, Talk included.
 
@@ -241,7 +241,7 @@ Agents start at least 15 seconds apart, so a start or restart can take a moment.
 Open <http://localhost:4300> on the same machine. `seeyourai daemon status` says
 whether it is running (exit 3 when it is not), and how to start it.
 
-- **Terminal** works with any bot: pick it, see its terminal, type to it.
+- **Terminal** works with any agent: pick it, see its terminal, type to it.
 - **Mail** is a conversation with one agent, by mail. It needs step 3's `mail setup` (`new` does it). Pick the
   agent, write "hello", and the answer appears in the same conversation. It reaches the
   agent as mail, which agents are told to treat as information rather than orders, so use

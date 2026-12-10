@@ -81,7 +81,7 @@ export function providerUrl(raw: EnvRecord): { url: string; error?: string } {
     // Not echoed: a URL with credentials in it must not land in a log.
     if (u.username || u.password || u.search || u.hash) return 'BOT_PROVIDER_URL must not carry credentials, a query or a fragment'
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return `BOT_PROVIDER_URL must be http(s), not ${u.protocol}`
-    if (/(^|\.)(anthropic\.com|claude\.ai)\.?$/i.test(u.hostname)) return 'BOT_PROVIDER_URL points at Anthropic; an ordinary bot (no BOT_PROVIDER) does that'
+    if (/(^|\.)(anthropic\.com|claude\.ai)\.?$/i.test(u.hostname)) return 'BOT_PROVIDER_URL points at Anthropic; an ordinary agent (no BOT_PROVIDER) does that'
     return undefined
   }
   const error = check()
@@ -152,13 +152,13 @@ export function resolveProvider(i: ResolveProviderInput): BotProvider | undefine
       if (own.map(real).includes(real(dir))) return `BOT_CLAUDE_CONFIG_DIR must not be the operator's own Claude config (${dir})`
     }
     // The checks below read BOT_CMD, and a permission flag is appended to it.
-    if (!plainClaude(i.botCmd)) return 'BOT_CMD of a provider bot must be one plain command, `VAR=value … claude flags` (no ; | & < > # ` or $ other than $HOME)'
+    if (!plainClaude(i.botCmd)) return 'BOT_CMD of a provider agent must be one plain command, `VAR=value … claude flags` (no ; | & < > # ` or $ other than $HOME)'
     const cmd = i.botCmd.replace(/['"\\]/g, '')
-    if (REDIRECTS.test(cmd)) return 'BOT_CMD of a provider bot must not set ANTHROPIC_*, CLAUDE_CONFIG_DIR, CLAUDE_CODE_OAUTH* or CLAUDE_CODE_USE_*'
-    if (!p.allowBypass && BYPASS.test(cmd)) return 'BOT_CMD skips permissions; refused for a provider bot unless BOT_PROVIDER_ALLOW_BYPASS=1 (docs/OLLAMA.md)'
+    if (REDIRECTS.test(cmd)) return 'BOT_CMD of a provider agent must not set ANTHROPIC_*, CLAUDE_CONFIG_DIR, CLAUDE_CODE_OAUTH* or CLAUDE_CODE_USE_*'
+    if (!p.allowBypass && BYPASS.test(cmd)) return 'BOT_CMD skips permissions; refused for a provider agent unless BOT_PROVIDER_ALLOW_BYPASS=1 (docs/OLLAMA.md)'
     if (!p.allowBypass && AUTO_MODE.test(cmd)) return 'BOT_CMD asks for auto permission mode, where the local model would approve its own actions; refused unless BOT_PROVIDER_ALLOW_BYPASS=1'
     // Another settings file could do any of the above.
-    if (/--settings\b/.test(cmd)) return 'BOT_CMD of a provider bot must not use --settings; put them in .claude/settings.json of its folder'
+    if (/--settings\b/.test(cmd)) return 'BOT_CMD of a provider agent must not use --settings; put them in .claude/settings.json of its folder'
     return undefined
   }
   p.error = check()

@@ -12,7 +12,7 @@ export interface ManageDeps { home: string; env?: Record<string, string | undefi
 export const refsOf = (home: string) => botRefs({ seeyouraiHome: home, includeDeclared: true })
 
 export function listText(l: BoardsList): string {
-  const lines = l.spaces.map(s => `${s.space}${s.space === 'default' ? ' (shared)' : ''}  ${s.prefix}  ${s.exists ? `${s.open} open, ${s.done} done, ${s.ideas} ideas` : 'not made yet'}  bots: ${s.bots.join(', ') || 'none'}`)
+  const lines = l.spaces.map(s => `${s.space}${s.space === 'default' ? ' (shared)' : ''}  ${s.prefix}  ${s.exists ? `${s.open} open, ${s.done} done, ${s.ideas} ideas` : 'not made yet'}  agents: ${s.bots.join(', ') || 'none'}`)
   if (l.unmoved.length) lines.push(`not moved into a board yet (still on their own backlog/): ${l.unmoved.join(', ')}  (seeyourai boards move)`)
   return lines.join('\n')
 }
@@ -35,7 +35,7 @@ export async function runBoardsManage(verb: string, args: string[], d: ManageDep
       }
       if (pos.length !== 1) return { text: 'usage: seeyourai boards new <name> [--prefix P]', code: 2 }
       const r = await newSpace(pos[0]!, prefix)
-      return { text: `made the board "${r.space}" (prefix ${r.prefix}) at ${r.dir}\nPut a bot on it: seeyourai boards use <bot> ${r.space}`, code: 0 }
+      return { text: `made the board "${r.space}" (prefix ${r.prefix}) at ${r.dir}\nPut an agent on it: seeyourai boards use <bot> ${r.space}`, code: 0 }
     }
     if (args.length !== 2) return { text: 'usage: seeyourai boards use <bot> <board|default>', code: 2 }
     const r = await useSpace(args[0]!, args[1]!, refs.map(x => x.name))

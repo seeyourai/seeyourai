@@ -86,7 +86,7 @@ export function botNotifier(
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err)
         log(
-          `daemon: DEVICE REQUEST ${r.code} NOT DELIVERED to approver bot '${bot}': ${why} — ` +
+          `daemon: DEVICE REQUEST ${r.code} NOT DELIVERED to approver agent '${bot}': ${why} — ` +
             `the request is kept; approve or deny it on the Access page (/access). Check SEEYOURAI_APPROVER.`,
         )
         return { delivered: false, detail: `could not mail ${bot}` }
@@ -103,12 +103,12 @@ export function notifierFromEnv(
   const log = deps.log ?? ((l: string) => process.stderr.write(l + '\n'))
   const s = parseApprover(env.SEEYOURAI_APPROVER)
   if (s.kind === 'invalid') {
-    log(`daemon: IGNORING SEEYOURAI_APPROVER="${s.raw}" — expected "bot:<name>" or "none". Device requests will NOT notify anyone; approve them on the Access page.`)
+    log(`daemon: IGNORING SEEYOURAI_APPROVER="${s.raw}" — expected "agent:<name>" or "none". Device requests will NOT notify anyone; approve them on the Access page.`)
     return noneNotifier()
   }
   if (s.kind === 'none') return noneNotifier()
   if (!existsSync(botEnvPath(botsDirOf(deps.seeyouraiHome), s.bot)) && !existsSync(join(deps.seeyouraiHome, 'mail', s.bot, 'inbox'))) {
-    log(`daemon: WARNING approver bot '${s.bot}' (SEEYOURAI_APPROVER) is not declared on this host — device requests will be logged here and wait on the Access page.`)
+    log(`daemon: WARNING approver agent '${s.bot}' (SEEYOURAI_APPROVER) is not declared on this host — device requests will be logged here and wait on the Access page.`)
   }
   return botNotifier(s.bot, { ...deps, log })
 }

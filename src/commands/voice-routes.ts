@@ -93,8 +93,8 @@ export async function voiceRoutes(req: Request, url: URL, _ctx: RouteCtx, o: Voi
       if (url.pathname === '/api/voice/speed') {
         // Timed on this host's page, so kept on this host, for a bot here or one elsewhere (<bot>@<host>).
         const bot = url.searchParams.get('bot') ?? ''
-        if (!SPEED_BOT.test(bot)) return no('a bot name is needed (?bot=)', 400)
-        if (!bot.includes('@') && !(await o.roster()).includes(bot)) return no(`unknown bot '${bot}'`, 404)
+        if (!SPEED_BOT.test(bot)) return no('an agent name is needed (?bot=)', 400)
+        if (!bot.includes('@') && !(await o.roster()).includes(bot)) return no(`unknown agent '${bot}' (unknown bot)`, 404)
         const file = speedFile(defaultHome(o.seeyouraiHome), bot)
         if (req.method === 'GET') return Response.json(speedReport(await readSpeeds(file)), nostore)
         if (req.method !== 'POST') return Response.json({ error: 'GET or POST only' }, { status: 405 })

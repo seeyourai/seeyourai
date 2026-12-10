@@ -65,7 +65,7 @@ export async function inviteWorker(o: { authDirPath: string; name: string; endpo
   const name = o.name.trim().toLowerCase()
   const warnings: string[] = []
   if (auth.hosts.some(h => h.name === name)) {
-    warnings.push(`'${name}' is also listed here as a mail host, so it can send mail to this computer's bots. A worker should not: seeyourai auth hosts remove ${name}`)
+    warnings.push(`'${name}' is also listed here as a mail host, so it can send mail to this computer's agents. A worker should not: seeyourai auth hosts remove ${name}`)
   }
   const link = formatJoinLink({ url: at.url, pin: at.pin, token: r.token, name })
   return { ok: true, name, expiresAt: r.expiresAt, link, command: `seeyourai worker join '${link}'`, warnings }

@@ -9,6 +9,6 @@ const common = {
 }
 
 export const scenes: Scene[] = [
-  shot('bot-skills-phone', "A bot's Skills setting on a phone: the skills library with a switch each (garden-log on), and the bot's own skill below, read-only", 'skills', { ...common, size: [390, 3600] }),
-  shot('bot-skills-desktop', "A bot's Skills setting on a desktop", 'skills', { ...common, size: [1280, 2400] }),
+  shot('bot-skills-phone', "An agent's Skills setting on a phone: the skills library with a switch each (garden-log on), and the agent's own skill below, read-only", 'skills', { ...common, size: [390, 3600] }),
+  shot('bot-skills-desktop', "An agent's Skills setting on a desktop", 'skills', { ...common, size: [1280, 2400] }),
 ]

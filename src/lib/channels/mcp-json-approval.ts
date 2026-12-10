@@ -150,8 +150,8 @@ export async function ensureOwnServersApproved(botDir: string, botCmd: string, d
       for (const name of edit.unrejected) {
         await log?.(
           `mcp approval: ${name} had been switched off by Claude Code's startup question ("new MCP servers found … Esc to reject all") ` +
-            `in ${path}, so it was never started and the bot could not be reached on it. Turned back on: BOT_CMD loads it as a channel.` +
-            (enable ? '' : ' That file is the git root\'s, shared by every bot in this repository.'),
+            `in ${path}, so it was never started and the agent could not be reached on it. Turned back on: BOT_CMD loads it as a channel.` +
+            (enable ? '' : ' That file is the git root\'s, shared by every agent in this repository.'),
         )
       }
       if (edit.enabled.length) await log?.(`mcp approval: approved ${edit.enabled.join(', ')} in ${path}, so Claude Code does not stop to ask about them`)
@@ -167,7 +167,7 @@ export async function ensureOwnServersApproved(botDir: string, botCmd: string, d
       const rejected = rejectedIn(await readOrNull(path), names)
       if (!rejected.length) continue
       result.rejectedElsewhere.push({ path, names: rejected })
-      await log?.(`mcp approval: ⚠️ ${path} lists ${rejected.join(', ')} in ${DISABLED_KEY}, so Claude Code will not start ${rejected.length > 1 ? 'them' : 'it'} and the bot cannot be reached there. seeyourai does not edit that file: take ${rejected.length > 1 ? 'them' : 'it'} out of the list.`)
+      await log?.(`mcp approval: ⚠️ ${path} lists ${rejected.join(', ')} in ${DISABLED_KEY}, so Claude Code will not start ${rejected.length > 1 ? 'them' : 'it'} and the agent cannot be reached there. seeyourai does not edit that file: take ${rejected.length > 1 ? 'them' : 'it'} out of the list.`)
     }
   } catch {
     // Never let a config guard stop a bot from launching.

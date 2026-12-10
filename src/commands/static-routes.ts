@@ -67,7 +67,7 @@ export function buildManifest(bots: { name: string; running: boolean }[], host =
   return JSON.stringify({
     name: host ? `See Your AI · ${host}` : 'See Your AI',
     short_name: host ? `${host} · See Your AI` : 'See Your AI',
-    description: 'Live view of your always-on AI bots — inbox, insights, control.',
+    description: 'Live view of your always-on AI agents — inbox, insights, control.',
     start_url: '/',
     scope: '/',
     display: 'standalone',

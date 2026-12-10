@@ -346,7 +346,7 @@ async function stop(name: string, deps: LifecycleDeps): Promise<LifecycleResult 
     await d.killSession(bot.session)
     for (let i = 0; i < 20 && (await d.hasSession(bot.session)); i++) await d.sleep(100)
     if (await d.hasSession(bot.session)) throw new Error(`its session '${bot.session}' is still running`)
-    did.push(`Ended its session '${bot.session}' (the bot and its watchdog).`)
+    did.push(`Ended its session '${bot.session}' (the agent and its watchdog).`)
   } else did.push('It had no session running.')
   // Stopped is not asleep: nothing is left waiting to wake it.
   writeSleepState(bot.dir, { state: 'awake', at: Date.now() })
@@ -439,6 +439,6 @@ export function managedElsewhere(bot: DeclaredBot): string | null {
 
 async function mustBe(name: string, deps: LifecycleDeps): Promise<DeclaredBot> {
   const bot = await declaredBot(deps.seeyouraiHome, name, deps.botsDir)
-  if (!bot) throw new Error(`no such bot: ${name}`)
+  if (!bot) throw new Error(`no such agent: ${name}`)
   return bot
 }

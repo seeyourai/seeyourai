@@ -157,7 +157,7 @@ export function createAppTalkClient(o: AppTalkClientOptions) {
   }
   const json = <T>(g: Got): T => JSON.parse(new TextDecoder().decode(g.body)) as T
   const botPath = (bot: string, what: string) => {
-    if (!BOT_NAME.test(bot)) throw new AppTalkError(0, 'bad_bot', `not a bot name: ${JSON.stringify(bot).slice(0, 80)}`)
+    if (!BOT_NAME.test(bot)) throw new AppTalkError(0, 'bad_bot', `not an agent name: ${JSON.stringify(bot).slice(0, 80)}`)
     return `/bots/${enc(bot)}/${what}`
   }
   /** sleep(), cut short by `signal` (then AppTalkError aborted). The signal goes to sleep() too, so the

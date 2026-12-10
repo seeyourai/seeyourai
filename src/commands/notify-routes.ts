@@ -46,7 +46,7 @@ async function settingsRoute(req: Request, ctx: RouteCtx, o: NotifySettingsOpts)
   if (notOwner) return notOwner
   let body: { bot?: unknown; mode?: unknown }
   try { body = (await req.json()) as typeof body } catch { return no('send {bot, mode} as JSON', 400) }
-  if (typeof body?.bot !== 'string' || !(await o.bots()).includes(body.bot)) return no('no such bot on this computer', 404)
+  if (typeof body?.bot !== 'string' || !(await o.bots()).includes(body.bot)) return no('no such agent on this computer', 404)
   if (!isNotifyMode(body.mode)) return no(`mode must be one of ${NOTIFY_MODES.join(', ')}`, 400)
   writeNotifyMode(o.home, body.bot, body.mode)
   return answer()

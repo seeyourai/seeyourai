@@ -16,8 +16,8 @@ export class RenameError extends Error {
 
 /** Set (or, with an empty name, clear) a bot's display name in its declaration. Answers the name kept, '' = none. */
 export async function renameBot(botsDir: string, id: string, raw: unknown): Promise<string> {
-  if (!id || id.startsWith('.') || /[/\\]/.test(id)) throw new RenameError('invalid bot name', 400)
-  if (!(await Bun.file(botEnvPath(botsDir, id)).exists())) throw new RenameError(`unknown bot: ${id}`, 404)
+  if (!id || id.startsWith('.') || /[/\\]/.test(id)) throw new RenameError('invalid agent name', 400)
+  if (!(await Bun.file(botEnvPath(botsDir, id)).exists())) throw new RenameError(`unknown agent: ${id}`, 404)
   const r = checkDisplayName(raw)
   if (!r.ok) throw new RenameError(r.error, 400)
   // The ID itself is no display name: keeping it would only hide a later change of the default.
@@ -38,7 +38,7 @@ export async function botNameRoutes(req: Request, url: URL, ctx: RouteCtx, o: { 
   if (refused) return refused
   let id: string | null
   try { id = botFromPath(url.pathname, 'display-name') } catch { id = null }
-  if (!id) return no('invalid bot name', 400)
+  if (!id) return no('invalid agent name', 400)
   const body = (await req.json().catch(() => null)) as { name?: unknown } | null
   if (!body || typeof body !== 'object') return no('send { name }', 400)
   try {

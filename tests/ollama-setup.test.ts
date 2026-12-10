@@ -264,6 +264,6 @@ describe('a copy with room for Claude Code', () => {
 
 test('memory: said when it is short, or shared', async () => {
   expect(await memoryNotes(0, d)).toEqual([])
-  expect((await memoryNotes(2, { ...d, freeMemory: async () => 20 })).join()).toMatch(/Only 20%.*2 other bots run/s)
-  expect((await memoryNotes(1, { ...d, freeMemory: async () => null })).join()).toContain('1 other bot runs on this machine and needs memory')
+  expect((await memoryNotes(2, { ...d, freeMemory: async () => 20 })).join()).toMatch(/Only 20%.*2 other agents run/s)
+  expect((await memoryNotes(1, { ...d, freeMemory: async () => null })).join()).toContain('1 other agent runs on this machine and needs memory')
 })

@@ -77,7 +77,7 @@ describe('parseLinks', () => {
     test('an image cannot point outside the bot folder', () => {
       const { links, problems } = parse([{ url: 'http://a.test/', image: '../../.ssh/id_rsa' }])
       expect(links[0]?.image).toBeNull()
-      expect(problems[0]).toContain('not a path inside the bot folder')
+      expect(problems[0]).toContain('not a path inside the agent folder')
     })
 
     test('a broken preview costs the preview, never the link', () => {

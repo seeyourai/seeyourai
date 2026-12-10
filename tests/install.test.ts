@@ -123,7 +123,7 @@ describe('install.sh', () => {
     rmSync(join(stubs, 'claude'))
     const r = install()
     expect(r.code).toBe(0)
-    expect(r.err).toContain("'claude' was not found; a bot will not start without it")
+    expect(r.err).toContain("'claude' was not found; an agent will not start without it")
   })
 
   test('a non-default install says what a per-bot service file needs', () => {
@@ -298,7 +298,7 @@ describe('install.sh', () => {
     const r = install()
     expect(r.code).toBe(0)
     const summary = r.out.slice(r.out.indexOf('installed seeyourai'))
-    expect(summary).toContain('Still needed before a bot can start:')
+    expect(summary).toContain('Still needed before an agent can start:')
     expect(summary).toMatch(/ {2}claude +curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash/)
     if (!hostTmux) expect(summary).toMatch(/ {2}tmux +sudo apt-get install -y tmux/)
     stub('brew', ':') // Homebrew (or Linuxbrew) there: no sudo needed

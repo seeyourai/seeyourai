@@ -163,7 +163,7 @@ describe('seeyourai bot status', async () => {
     expect(typed).toContain('\n  delivery: typed — channels off for your organization (set channelsEnabled: true in managed settings)')
     const lost = formatFleetStatus([row({ mode: 'channels', text: 'delivery: channels — error: web: x', error: true })])
     expect(lost).toContain('\n  ✗ delivery: channels — error: web: x')
-    expect(lost).toContain('1 bot(s) with a delivery error: pip')
+    expect(lost).toContain('1 agent(s) with a delivery error: pip')
   })
   test('down between launches: how it last exited, in its own words', () => {
     const down = (lastExit: object) => ({ bot: 'pip', agent: { up: false }, channels: [], versionDrifted: false, lastExit }) as never

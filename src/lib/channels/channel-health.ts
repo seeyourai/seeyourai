@@ -329,7 +329,7 @@ export async function verifyChannelsAfterLaunch(
     if (decision.alert) {
       await log(
         `channel check: ${names} STILL absent after a settled relaunch — ` +
-          `the bot is UP but unreachable there. Continuing to retry, backed off (up to ${Math.round(CHANNEL_RETRY_MAX_MS / 60_000)}m).`,
+          `the agent is UP but unreachable there. Continuing to retry, backed off (up to ${Math.round(CHANNEL_RETRY_MAX_MS / 60_000)}m).`,
       )
       await opts.onDegraded?.(missing, decision)
     }

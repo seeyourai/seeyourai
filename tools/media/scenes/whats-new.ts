@@ -6,8 +6,8 @@ import type { Page } from 'playwright-core'
 import { shot, type Scene } from '../scene-kit.ts'
 
 const NOTES: Record<string, { date: string; notes: string }> = {
-  '2026.12.21': { date: '2026-12-08', notes: '## Added\n- Calendar view for schedules\n- Bots can attach a picture to a reply\n\n**Full Changelog**: https://github.com/example/example/compare/v2026.12.20...v2026.12.21' },
-  '2026.12.20': { date: '2026-12-05', notes: '## Fixed\n- The chat no longer jumps when a long reply arrives\n- A bot that stopped now says why on its page' },
+  '2026.12.21': { date: '2026-12-08', notes: '## Added\n- Calendar view for schedules\n- Agents can attach a picture to a reply\n\n**Full Changelog**: https://github.com/example/example/compare/v2026.12.20...v2026.12.21' },
+  '2026.12.20': { date: '2026-12-05', notes: '## Fixed\n- The chat no longer jumps when a long reply arrives\n- An agent that stopped now says why on its page' },
   '2026.12.19': { date: '2026-12-02', notes: '## Changed\n- Faster start-up after an update\n- Clearer names on the Computers page' },
 }
 const order = Object.keys(NOTES).sort().reverse()

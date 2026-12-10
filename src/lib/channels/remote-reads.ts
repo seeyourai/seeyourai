@@ -268,7 +268,8 @@ export type ReachProblem = 'update' | 'refused' | 'down' | 'gone' | 'other'
  */
 export function reachProblem(status: number, remoteStatus: number | undefined, detail: string): ReachProblem {
   if (remoteStatus === 401 || remoteStatus === 403) return detail.trim() === 'sign-in is required' ? 'update' : 'refused'
-  if (remoteStatus === 404) return /unknown bot/.test(detail) ? 'gone' : 'update'
+  // Older computers say "unknown bot"; this one says "unknown agent (unknown bot)" so computers not yet updated still read it.
+  if (remoteStatus === 404) return /unknown (bot|agent)/.test(detail) ? 'gone' : 'update'
   if (status === 504 || (status === 404 && remoteStatus === undefined) || (remoteStatus !== undefined && remoteStatus >= 500)) return 'down'
   if (status === 502 && /unreachable/.test(detail)) return 'down'
   if (status === 502 && /not JSON|redirect/.test(detail)) return 'update'
@@ -281,7 +282,7 @@ export function reachLine(problem: ReachProblem, bot: string, host: string): str
     case 'update': return `${host} needs an update to show this.`
     case 'refused': return `${host} does not let this computer read this.`
     case 'down': return `${host} is not answering.`
-    case 'gone': return `${host} has no bot named ${bot} any more.`
+    case 'gone': return `${host} has no agent named ${bot} any more.`
     case 'other': return `${host} could not show this just now.`
   }
 }

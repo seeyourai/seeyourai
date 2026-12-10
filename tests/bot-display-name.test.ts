@@ -89,7 +89,7 @@ describe('renaming', () => {
     expect(env()).toContain('SOME_UNKNOWN_KEY=keep me')
   })
   test('an unknown bot, a path-like ID or a bad name is refused and writes nothing', async () => {
-    await expect(renameBot(bots, 'nobot', 'x')).rejects.toThrow('unknown bot')
+    await expect(renameBot(bots, 'nobot', 'x')).rejects.toThrow('unknown agent')
     await expect(renameBot(bots, '../helperbot', 'x')).rejects.toThrow('invalid')
     await expect(renameBot(bots, 'helperbot', 'x'.repeat(DISPLAY_NAME_MAX + 1))).rejects.toThrow('at most')
     expect(env()).not.toContain(DISPLAY_NAME_KEY)
@@ -158,7 +158,7 @@ describe('renaming', () => {
     expect(env()).not.toContain(DISPLAY_NAME_KEY)
     const bad = await cli('nobot', 'x')
     expect(bad.code).not.toBe(0)
-    expect(bad.out).toContain('unknown bot')
+    expect(bad.out).toContain('unknown agent')
     expect((await cli('helperbot')).code).not.toBe(0)
   }, 30_000)
 })

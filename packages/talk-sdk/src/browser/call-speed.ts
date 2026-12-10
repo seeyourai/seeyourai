@@ -50,7 +50,7 @@ export const STAGE_WORDS: Record<Stage, string> = {
   endpoint: 'Waiting for you to finish',
   transcribe: 'Turning speech into text',
   queued: 'Waiting for an earlier answer',
-  reply: 'The bot answering',
+  reply: 'The agent answering',
   voice: 'Making its voice',
   play: 'Starting to play',
 }

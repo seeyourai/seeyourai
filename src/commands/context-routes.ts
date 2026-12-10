@@ -28,7 +28,7 @@ export async function contextRoutes(req: Request, url: URL, ctx: RouteCtx, o: Co
 
   const botsDir = o.botsDir ?? botsDirOf(homeOf(o))
   const ref = await resolveBotRef(name, knownBots(o))
-  if (!ref) return no(`unknown agent: ${name}`, 404)
+  if (!ref) return no(`unknown agent: ${name} (unknown bot)`, 404)
 
   try {
     const rawText = await readFile(botEnvPath(botsDir, name), 'utf8').catch(() => '')

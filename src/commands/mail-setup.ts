@@ -34,7 +34,7 @@ export async function mailSetup(
   try {
     envText = await readFile(envPath, 'utf8')
   } catch {
-    throw new Error(`no such bot declaration: ${envPath}`)
+    throw new Error(`no such agent declaration: ${envPath}`)
   }
   const env = parseEnvFile(envText)
   const harnessDir = env.SEEYOURAI_DIR ? expandTilde(env.SEEYOURAI_DIR) : selfHarnessDir

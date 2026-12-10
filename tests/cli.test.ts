@@ -189,7 +189,7 @@ describe('seeyourai CLI', () => {
     await cli(['add', 'demo', '--dir', missing, '--no-alias'])
     const r = await cli(['run', 'demo'])
     expect(r.code).toBe(1)
-    expect(r.stderr).toContain('bot dir missing and no BOT_REPO')
+    expect(r.stderr).toContain('agent dir missing and no BOT_REPO')
   })
 })
 

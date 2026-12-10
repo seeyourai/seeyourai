@@ -16,7 +16,7 @@ export const scenes: Scene[] = [
   shot('access-banner-phone', 'Home on a phone, on a computer from before profiles: a banner saying devices get in without signing in, including Terminal, with a Lock it down button and a hide cross', 'home-channels', {
     ...base, path: '/', ready: drawn,
   }),
-  shot('access-lock-confirm-phone', 'The Lock it down confirm on a phone: every browser signs in, Terminal turns off, bots keep working, with Not now and Lock it down', 'home-channels', {
+  shot('access-lock-confirm-phone', 'The Lock it down confirm on a phone: every browser signs in, Terminal turns off, agents keep working, with Not now and Lock it down', 'home-channels', {
     ...base, path: '/', ready: drawn,
     act: async page => { await page.click('[data-testid=lock-it-down]') },
     then: `!!document.querySelector('[data-testid=lock-confirm][data-step=confirm]')`,

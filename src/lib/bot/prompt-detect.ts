@@ -84,9 +84,9 @@ function summarize(kind: PromptKind): string {
     case 'dev-channels':
       return 'Loading development channels (e.g. mail / web) into the session.'
     case 'browser-connect':
-      return 'Letting the bot use the person\'s own Chrome browser (Claude in Chrome). Bots use the headless browser tools, so the safe answer is No.'
+      return 'Letting the agent use the person\'s own Chrome browser (Claude in Chrome). Agents use the headless browser tools, so the safe answer is No.'
     case 'mcp-approval':
-      return 'Enabling the MCP servers of the project\'s .mcp.json. Rejecting one keeps it off for every bot in that repository until it is taken out of disabledMcpjsonServers.'
+      return 'Enabling the MCP servers of the project\'s .mcp.json. Rejecting one keeps it off for every agent in that repository until it is taken out of disabledMcpjsonServers.'
     case 'tool-permission':
       return 'Allowing a specific tool action the agent requested (read the prompt for exactly what).'
     case 'feedback':

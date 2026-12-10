@@ -517,9 +517,9 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   if (b.card !== undefined) {
     if (typeof b.card !== 'string' || !b.card.trim()) return no('card must be a card id', 400)
     // The card must be on a board the asking bot may write: its own.
-    if (!askedBy) return no('a job from a card needs the asking bot: send {bot}', 400)
+    if (!askedBy) return no('a job from a card needs the asking agent: send {bot}', 400)
     const ref = await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
-    if (!ref) return no(`no bot called '${askedBy}' on this computer`, 404)
+    if (!ref) return no(`no agent called '${askedBy}' on this computer`, 404)
     const board = await loadBoard(ref.dir, ref.name)
     const pick = resolveCardId(board.tasks, board.ideas ?? [], b.card, board.prefix, board.prefixAliases)
     if ('error' in pick) return no(pick.error, 404)
@@ -607,7 +607,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   const packable = !repo && (!harness || harness === 'claude' || harness === 'ollama')
   if (!packable && memory.length) return no('--memory needs a job without a repo, run by Claude Code or Ollama', 400)
   const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
-  if (!agentRef && memory.length) return no('--memory needs the asking bot: send {bot}', 400)
+  if (!agentRef && memory.length) return no('--memory needs the asking agent: send {bot}', 400)
   const buildPackage = agentRef
     ? (jobId: string) => buildAgentPackage({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory') })
     : undefined
@@ -648,7 +648,7 @@ async function sdkTerms(url: URL, o: JobRouteOpts): Promise<Response> {
   const bot = url.searchParams.get('bot') ?? ''
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(bot)) return no('which agent? send ?bot=', 400)
   const ref = await resolveBotRef(bot, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
-  if (!ref) return no(`no bot called '${bot}' on this computer`, 404)
+  if (!ref) return no(`no agent called '${bot}' on this computer`, 404)
   let cardTask: BoardTask | undefined
   const cardId = url.searchParams.get('card')
   if (cardId) {
@@ -698,7 +698,7 @@ async function previewPackage(req: Request, o: JobRouteOpts): Promise<Response> 
   const bot = typeof b?.bot === 'string' ? b.bot : ''
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(bot)) return no('which agent? send {bot}', 400)
   const ref = await resolveBotRef(bot, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
-  if (!ref) return no(`no bot called '${bot}' on this computer`, 404)
+  if (!ref) return no(`no agent called '${bot}' on this computer`, 404)
   let cardTask: BoardTask | undefined
   if (b?.card !== undefined) {
     if (typeof b.card !== 'string' || !b.card.trim()) return no('card must be a card id', 400)

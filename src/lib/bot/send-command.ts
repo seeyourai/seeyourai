@@ -46,7 +46,7 @@ export function decideSend(args: {
 }): SendDecision {
   const norm = normalizeCommand(args.raw)
   if (!norm.ok) return { send: false, reason: 'invalid', detail: norm.detail }
-  if (!args.running) return { send: false, reason: 'not-running', detail: 'no tmux session for this bot' }
+  if (!args.running) return { send: false, reason: 'not-running', detail: 'no tmux session for this agent' }
   if (args.pane === null) return { send: false, reason: 'busy', detail: 'could not read the pane' }
   if (looksBlockedOnPrompt(args.pane)) {
     return {

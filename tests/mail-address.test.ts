@@ -51,7 +51,7 @@ describe('parseBotAddress', () => {
   })
 
   test('missing bot before @ throws (no silent half-address)', () => {
-    expect(() => parseBotAddress('@host')).toThrow(/missing bot/)
+    expect(() => parseBotAddress('@host')).toThrow(/missing agent/)
   })
 
   test('missing host after @ throws', () => {

@@ -263,7 +263,7 @@ describe('inbound access', () => {
     const first = await api.waitFor(c => c.method === 'sendMessage' && c.params.chat_id === Number(STRANGER))
     const access = JSON.parse(readFileSync(join(stateDir, 'access.json'), 'utf8'))
     const [code, entry] = Object.entries(access.pending)[0] as [string, any]
-    expect(first.params.text).toBe(`Pairing required — ask the bot's owner to run:\n\nseeyourai bot access helperbot pair ${code}`)
+    expect(first.params.text).toBe(`Pairing required — ask the agent's owner to run:\n\nseeyourai bot access helperbot pair ${code}`)
     expect(entry).toEqual({ senderId: STRANGER, chatId: STRANGER, createdAt: clock.now(), expiresAt: clock.now() + 3_600_000, replies: 1 })
 
     const sends = () => api.named('sendMessage').filter(c => c.params.chat_id === Number(STRANGER)).length

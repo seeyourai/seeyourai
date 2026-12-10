@@ -34,7 +34,7 @@ About once a minute the daemon sends one small message, from this computer to th
 the address of its dashboard (`http://<tailnet name>:<port>` by default, or nothing), and the
 seeyourai version. Your agents' boards are not even read.
 
-**If you also set `REGISTRY_SHARE=queue`,** it adds, for each bot: its name and whether it is
+**If you also set `REGISTRY_SHARE=queue`,** it adds, for each agent: its name and whether it is
 running, and the **titles** of what is in progress, what is next (To Do, in the board's own order),
 and what is waiting on you. At most 20 titles per list, each cut to 120 characters, and the true
 counts. Any other value of `REGISTRY_SHARE` counts as not set (`seeyourai doctor` says so).

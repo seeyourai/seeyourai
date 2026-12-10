@@ -12,12 +12,12 @@ const twoHelpers = { '**/api/fleet': { bots: [{ bot: 'helperbot', running: true,
 const WIDE: [number, number] = [1440, 900]
 
 export const scenes: Scene[] = [
-  shot('right-now-none-phone', "A bot's Chat on a phone, with a busy board: no 'Working on' line above the chat, the chat has the screen", 'board', {
+  shot('right-now-none-phone', "An agent's Chat on a phone, with a busy board: no 'Working on' line above the chat, the chat has the screen", 'board', {
     path: '/bot/helperbot', size: [390, 844], motion: 'reduce', maxChanged: COMPOSER_NOISE,
     ready: `${drawn} && !!document.querySelector('.chat-scroll')`,
     final: `!document.querySelector('[data-testid="right-now"]') && !document.querySelector('[data-testid="right-now-line"]') && !document.body.innerText.includes('queued') && document.querySelector('.chat-scroll').getBoundingClientRect().height >= 844 * 0.6 - 1`,
   }),
-  shot('right-now-desktop', "A bot's Chat on a wide screen with Right now beside it: the cards it is working on, helpers running, what it finished today and what is next. A drag handle between the chat and the pane sets the pane's width (here dragged wider, then double-clicked back)", 'board', {
+  shot('right-now-desktop', "An agent's Chat on a wide screen with Right now beside it: the cards it is working on, helpers running, what it finished today and what is next. A drag handle between the chat and the pane sets the pane's width (here dragged wider, then double-clicked back)", 'board', {
     path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, answer: twoHelpers, storage: { 'sya:right-now': 'open' },
     ready: `${drawn} && ${panelOpen} && !!document.querySelector('[data-testid="right-now-running"]') && ${text('started 12 min ago')}`,
     act: async page => {
@@ -49,7 +49,7 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('.chat-scroll')`,
     final: `!document.querySelector('[data-testid="right-now"]') && !document.querySelector('[data-testid="right-now-line"]')`,
   }),
-  shot('right-now-canvas-desktop', 'With a canvas up, the canvas takes the right side and there is no Working-on line above the chat, because the bot list already shows it (wide screen)', 'canvas-view', {
+  shot('right-now-canvas-desktop', 'With a canvas up, the canvas takes the right side and there is no Working-on line above the chat, because the agent list already shows it (wide screen)', 'canvas-view', {
     path: '/bot/helperbot', size: WIDE, motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE,
     ready: `${drawn} && !!document.querySelector('.canvas-pane iframe') && !!document.querySelector('.chat-scroll')`,
     final: `!document.querySelector('[data-testid="right-now"]') && !document.querySelector('[data-testid="right-now-line"]')`,

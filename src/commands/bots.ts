@@ -91,13 +91,13 @@ export function renderBotEnvScaffold(name: string, opts: BotEnvScaffoldOpts = {}
   lines.push(`# NOTIFY_CMD=~/.seeyourai/bots/${name}.notify.sh`)
   lines.push('# FRAMEWORK/status alerts (back-online ping, crash loops, push failures, stuck')
   lines.push('# prompts) go to the OPERATOR — set TELEGRAM_ADMIN_CHAT_ID (your numeric Telegram')
-  lines.push('# user id) ONCE in ~/.seeyourai/config and every bot inherits it. Admin-only,')
-  lines.push('# never a group. Override per-bot with TELEGRAM_ADMIN_CHAT_ID here only if needed.')
-  lines.push("# TELEGRAM_CHAT_ID is the bot's CONVERSATION chat (a DM or a group -100…). NOT")
+  lines.push('# user id) ONCE in ~/.seeyourai/config and every agent inherits it. Admin-only,')
+  lines.push('# never a group. Override per-agent with TELEGRAM_ADMIN_CHAT_ID here only if needed.')
+  lines.push("# TELEGRAM_CHAT_ID is the agent's CONVERSATION chat (a DM or a group -100…). NOT")
   lines.push('# where framework alerts go.')
   lines.push('# TELEGRAM_CHAT_ID=')
   lines.push('# When BOT_CMD enables the telegram channel, the harness isolates this')
-  lines.push('# bot to its own state dir + token (no collision with other bots). The state dir')
+  lines.push('# agent to its own state dir + token (no collision with other agents). The state dir')
   lines.push(`# defaults to ~/.seeyourai/channels/${name}/telegram.`)
   lines.push('# TELEGRAM_BOT_TOKEN=')
   lines.push('# TELEGRAM_STATE_DIR=')
@@ -137,8 +137,8 @@ export async function listBots(
 
 /** A bot's name becomes a file name, a tmux session and a command on PATH. */
 export function assertBotName(name: string): void {
-  if (!BOT_NAME_RE.test(name)) throw new Error(`'${name}' is not a bot name (letters, digits, '-' and '_', starting with a letter or digit, at most 64)`)
-  if (name === 'seeyourai') throw new Error(`'${name}' is the harness's own command; give the bot another name`)
+  if (!BOT_NAME_RE.test(name)) throw new Error(`'${name}' is not an agent name (letters, digits, '-' and '_', starting with a letter or digit, at most 64)`)
+  if (name === 'seeyourai') throw new Error(`'${name}' is the harness's own command; give the agent another name`)
 }
 
 /** Where a new bot's declaration goes; throws on a bad name or one that is taken. */
@@ -149,7 +149,7 @@ export async function assertNewBot(botsDir: string, name: string, o: { reuseReti
     const used = retiredIdError(home, name) // throws when the list is damaged
     if (used) throw new Error(used)
     const left = join(home, 'checkouts', name)
-    if (existsSync(left)) throw new Error(`${left} is still on disk from an earlier bot called ${name}; a new bot of that name would inherit it. Pick another name, like ${name}2.`)
+    if (existsSync(left)) throw new Error(`${left} is still on disk from an earlier agent called ${name}; a new agent of that name would inherit it. Pick another name, like ${name}2.`)
   }
   const f = botEnvPath(botsDir, name)
   if (await Bun.file(f).exists()) {
@@ -171,7 +171,7 @@ export async function addBot(botsDir: string, name: string, opts: AddBotOpts = {
 
 export async function removeBot(botsDir: string, name: string): Promise<string> {
   const f = botEnvPath(botsDir, name)
-  if (!(await Bun.file(f).exists())) throw new Error(`no such bot: ${name}`)
+  if (!(await Bun.file(f).exists())) throw new Error(`no such agent: ${name}`)
   await rm(f)
   return f
 }
@@ -189,7 +189,7 @@ export async function configList(botsDir: string, name: string, opts: { reveal?:
 
 export async function configGet(botsDir: string, name: string, key: string): Promise<string> {
   const f = botEnvPath(botsDir, name)
-  if (!(await Bun.file(f).exists())) throw new Error(`no such bot: ${name}`)
+  if (!(await Bun.file(f).exists())) throw new Error(`no such agent: ${name}`)
   const declared = parseEnvFile(await readFile(f, 'utf8'))
   return declared[key] ?? ''
 }
@@ -218,7 +218,7 @@ export async function configSet(botsDir: string, name: string, key: string, valu
 
 export async function configUnset(botsDir: string, name: string, key: string): Promise<string> {
   const f = botEnvPath(botsDir, name)
-  if (!(await Bun.file(f).exists())) throw new Error(`no such bot: ${name}`)
+  if (!(await Bun.file(f).exists())) throw new Error(`no such agent: ${name}`)
   const text = await readFile(f, 'utf8')
   await writeFile(f, setLiveEnvLine(text, key, null))
   return f

@@ -508,7 +508,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     if (why) throw new SdkRefused(why)
   }
   const needBot = (): string => {
-    if (!bot) throw new SdkRefused('no bot to talk to')
+    if (!bot) throw new SdkRefused('no agent to talk to')
     return bot
   }
 
@@ -914,7 +914,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       },
       async select(name) {
         gate('bots.select')
-        if (!bots.some(b => b.bot === name)) throw new SdkRefused(`no bot called ${name}`)
+        if (!bots.some(b => b.bot === name)) throw new SdkRefused(`no agent called ${name}`)
         if (name !== bot) cb.onSelectBot?.(name)
       },
     },

@@ -130,7 +130,7 @@ describe("the MCP SDK's client against a real channel server", () => {
     await client.connect(transport)
     expect(client.getServerVersion()).toEqual({ name: 'web', version: '0.2.0' })
     expect(client.getServerCapabilities()?.experimental).toEqual({ 'claude/channel': {} })
-    expect(client.getInstructions()).toContain('You are the bot "pip"')
+    expect(client.getInstructions()).toContain('You are the agent "pip"')
     expect((await client.listTools()).tools.map(t => t.name)).toEqual(['reply', 'react', 'ask', 'canvas'])
     const r = await client.callTool({ name: 'reply', arguments: { text: 'hello', thread: 'main' } })
     expect((r.content as { text: string }[])[0]!.text).toStartWith('sent (thread main, id ')

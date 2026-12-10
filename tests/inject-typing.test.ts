@@ -78,7 +78,7 @@ describe('typing into a session', () => {
     await start()
     writeFileSync(f('on-paste'), ' wait')
     expect((await injectText('pip', 'one\ntwo', dir())).ok).toBe(false)
-    expect(await injectText('pip', 'one\ntwo', dir())).toEqual({ ok: false, reason: 'there is unsent text in the input box (send or clear it in its terminal, or restart the bot)' })
+    expect(await injectText('pip', 'one\ntwo', dir())).toEqual({ ok: false, reason: 'there is unsent text in the input box (send or clear it in its terminal, or restart the agent)' })
     expect(submitted()).toEqual([])
   }, 20000)
 

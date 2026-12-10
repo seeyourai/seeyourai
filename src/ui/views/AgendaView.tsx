@@ -187,9 +187,9 @@ export function Filters({ rows, bot, prefs, query, onPrefs, onQuery }: {
   return (
     <div className="flex flex-col gap-2" data-testid="schedule-filters">
       {!bot && chips.length > 1 && (
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Show one bot">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Show one agent">
           <Button type="button" variant="outline" className={CHIP} aria-pressed={chosen === null} onClick={() => onPrefs({ ...prefs, bot: null })}>
-            All bots <span className="text-faint">{rows.length}</span>
+            All agents <span className="text-faint">{rows.length}</span>
           </Button>
           {chips.map(c => (
             <Button type="button" variant="outline" key={c.bot} className={CHIP} aria-pressed={chosen === c.bot} onClick={() => onPrefs({ ...prefs, bot: c.bot })}>

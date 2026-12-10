@@ -174,7 +174,7 @@ describe('reading a remote bot through the proxy', () => {
     const gone = await ask(proxyWith(current().fetch, []), 'board')
     expect([gone.status, (await json(gone)).error]).toEqual([404, 'demo-host is not answering.'])
     // The bot is no longer there.
-    expect((await line(() => Response.json({ error: 'unknown bot: helperbot' }, { status: 404 }))).error).toBe('demo-host has no bot named helperbot any more.')
+    expect((await line(() => Response.json({ error: 'unknown agent: helperbot' }, { status: 404 }))).error).toBe('demo-host has no agent named helperbot any more.')
   })
 
   test('an oversized answer is refused, declared or streamed, and a long error page is read only so far', async () => {

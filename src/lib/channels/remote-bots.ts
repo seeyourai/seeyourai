@@ -52,7 +52,7 @@ export function parseRemoteBot(raw: string): { bot: string; host: string; addres
   }
   const { bot, host } = parsed
   if (!host) return null
-  if (!BOT_NAME_RE.test(bot)) throw new RemoteAddressError(`not a bot name: '${bot}'`)
+  if (!BOT_NAME_RE.test(bot)) throw new RemoteAddressError(`not an agent name: '${bot}'`)
   if (!HOST_LABEL_RE.test(host)) throw new RemoteAddressError(`not a peer host name: '${host}' (expected a tailnet host's short name)`)
   return { bot, host: host.toLowerCase(), address: `${bot}@${host.toLowerCase()}` }
 }

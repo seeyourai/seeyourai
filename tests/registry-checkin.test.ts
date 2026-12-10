@@ -91,9 +91,9 @@ describe('what is sent', () => {
     await configure()
     expect(await say()).toContain('sharing this computer only')
     await configure('REGISTRY_SHARE=queue\n')
-    expect(await say()).toContain("sharing this computer and its bots' queues")
+    expect(await say()).toContain("sharing this computer and its agents' queues")
   })
-  test('with REGISTRY_SHARE=queue: the exact body, from a fixture home with two bots', async () => {
+  test('with REGISTRY_SHARE=queue: the exact body, from a fixture home with two agents', async () => {
     await addTasks()
     await configure('REGISTRY_SHARE=queue\n')
     expect(await pass()).toBe(true)

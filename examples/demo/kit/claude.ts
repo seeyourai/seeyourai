@@ -68,7 +68,7 @@ function wrap(s: string): string[] {
 function draw() {
   const w = W(), h = H()
   const head = [` ✻ ${bot}`, `   ~/bots/${bot}`, '']
-  const foot = [busy ? ` ✻ ${busy}` : '', '─'.repeat(w - 1), `❯ ${shown().slice(-(w - 4))}`, '─'.repeat(w - 1), '  demo: made-up bot, scripted replies']
+  const foot = [busy ? ` ✻ ${busy}` : '', '─'.repeat(w - 1), `❯ ${shown().slice(-(w - 4))}`, '─'.repeat(w - 1), '  demo: made-up agent, scripted replies']
   let body = out.flatMap(wrap)
   const room = h - foot.length
   let all = [...head, ...body]

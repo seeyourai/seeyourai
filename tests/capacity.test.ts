@@ -198,7 +198,7 @@ describe('reading the transcript tree', () => {
     const c = await gather('now')
     expect(c.live.sessions).toBe(1)
     expect(c.sessions).toHaveLength(1)
-    expect(c.takeaways).toEqual(['No sub-agents are running right now; 1 bot session is live.'])
+    expect(c.takeaways).toEqual(['No sub-agents are running right now; 1 agent session is live.'])
   })
 
   test('a large tree: what stays in memory does not grow with what was read', async () => {

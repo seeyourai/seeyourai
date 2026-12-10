@@ -26,7 +26,7 @@ export const scenes: Scene[] = [
     motion: 'reduce', path: '/bot/researchbot/settings', fullPage: true,
     ready: `${drawn} && document.body.innerText.includes('Reachability') && /runs on/i.test(document.body.innerText)`,
   }),
-  shot('home-antigravity-phone', 'Home: researchbot runs on Antigravity and is working, beside a Claude Code bot (phone)', 'antigravity', {
+  shot('home-antigravity-phone', 'Home: researchbot runs on Antigravity and is working, beside a Claude Code agent (phone)', 'antigravity', {
     motion: 'reduce', path: '/', size: [390, 844],
     ready: `${drawn} && document.body.innerText.includes('Antigravity') && document.body.innerText.includes('researchbot')`,
   }),

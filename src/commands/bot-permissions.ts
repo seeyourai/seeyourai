@@ -48,11 +48,11 @@ export interface PermissionState {
   warning?: string
 }
 
-export const LOCKED_DOWN = 'This bot is launched locked down (provisioned or --restricted) with its own permission settings; they are not changed here.'
-export const OTHER_TOOL = 'This bot runs Antigravity, not Claude Code: its own launch flags set what it may do (docs/ANTIGRAVITY.md), and auto mode does not apply. It is not changed here.'
-export const OTHER_TOOL_GROK = 'This bot runs Grok Build, not Claude Code: its own launch flags set what it may do (docs/GROK.md), and auto mode does not apply. It is not changed here.'
-export const OTHER_TOOL_CODEX = 'This bot runs Codex, not Claude Code: its own launch flags set what it may do (docs/CODEX.md), and auto mode does not apply. It is not changed here.'
-export const LOCAL_MODEL = 'This bot runs on a local model, which asks before acting unless BOT_PROVIDER_ALLOW_BYPASS=1 (docs/OLLAMA.md); it is not changed here.'
+export const LOCKED_DOWN = 'This agent is launched locked down (provisioned or --restricted) with its own permission settings; they are not changed here.'
+export const OTHER_TOOL = 'This agent runs Antigravity, not Claude Code: its own launch flags set what it may do (docs/ANTIGRAVITY.md), and auto mode does not apply. It is not changed here.'
+export const OTHER_TOOL_GROK = 'This agent runs Grok Build, not Claude Code: its own launch flags set what it may do (docs/GROK.md), and auto mode does not apply. It is not changed here.'
+export const OTHER_TOOL_CODEX = 'This agent runs Codex, not Claude Code: its own launch flags set what it may do (docs/CODEX.md), and auto mode does not apply. It is not changed here.'
+export const LOCAL_MODEL = 'This agent runs on a local model, which asks before acting unless BOT_PROVIDER_ALLOW_BYPASS=1 (docs/OLLAMA.md); it is not changed here.'
 
 async function declaration(p: PermissionPaths): Promise<Record<string, string>> {
   const f = botEnvPath(p.botsDir, p.bot)
@@ -60,7 +60,7 @@ async function declaration(p: PermissionPaths): Promise<Record<string, string>> 
   try {
     text = await readFile(f, 'utf8')
   } catch {
-    throw new PermissionsError(`unknown bot: ${p.bot}`, 404)
+    throw new PermissionsError(`unknown agent: ${p.bot}`, 404)
   }
   return parseEnvFile(text)
 }
@@ -203,7 +203,7 @@ export async function readPermissionSummary(p: PermissionPaths & { dir: string; 
  * type the confirmation (a bot's tool calls have no terminal).
  */
 export function cliBypassRefusal(env: Readonly<Record<string, string | undefined>>, atTerminal: boolean): string | null {
-  if (env.BOT_NAME) return `This runs inside a bot's session (${env.BOT_NAME}), and a bot never turns permission checks off. Choose Bypass in Settings → Permissions on your signed-in dashboard, or run this in your own terminal.`
+  if (env.BOT_NAME) return `This runs inside an agent's session (${env.BOT_NAME}), and an agent never turns permission checks off. Choose Bypass in Settings → Permissions on your signed-in dashboard, or run this in your own terminal.`
   if (!atTerminal) return 'Turning permission checks off needs you at a terminal to confirm it. Choose Bypass in Settings → Permissions on your signed-in dashboard, or run this in your own terminal.'
   return null
 }

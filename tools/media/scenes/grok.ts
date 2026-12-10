@@ -16,7 +16,7 @@ async function runsOn(env: SceneEnv): Promise<Uint8Array> {
 }
 
 export const scenes: Scene[] = [
-  shot('home-grok-phone', 'Home: scoutbot runs on Grok Build and is working, beside a Claude Code bot (phone)', 'grok', {
+  shot('home-grok-phone', 'Home: scoutbot runs on Grok Build and is working, beside a Claude Code agent (phone)', 'grok', {
     motion: 'reduce', path: '/', size: [390, 844],
     ready: `${drawn} && document.body.innerText.includes('Grok Build') && document.body.innerText.includes('scoutbot')`,
   }),

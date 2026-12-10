@@ -71,7 +71,7 @@ export const scenes: Scene[] = [
     shootAt: HOLD_SHOOT_AT, final: `document.querySelector('.psdk-recbar-time')?.textContent === '0:03'`,
   }),
   // The ⋮ menu open.
-  shot('talk-chat-menu', 'Talk: the ⋮ menu, the way to the bot\'s settings and the page\'s switches', 'bots', {
+  shot('talk-chat-menu', 'Talk: the ⋮ menu, the way to the agent\'s settings and the page\'s switches', 'bots', {
     ...base, maxChanged: COMPOSER_NOISE, ready: chatReady,
     act: `document.querySelector('.talk-menu-btn').click()`,
     then: `!!document.querySelector('.talk-menu-list') && /Speak replies/.test(document.querySelector('.talk-menu-list').textContent)`,

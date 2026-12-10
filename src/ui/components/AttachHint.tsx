@@ -22,7 +22,7 @@ export function AttachHint({ host, command }: { host: string; command: string })
         </button>
       </div>
       <div className="tiny faint mt-1">
-        To leave without stopping the bot, press Ctrl-b, then d. Do not press Ctrl-C: it interrupts the bot.
+        To leave without stopping the agent, press Ctrl-b, then d. Do not press Ctrl-C: it interrupts the agent.
       </div>
     </div>
   )

@@ -34,7 +34,7 @@ const BINARY: Partial<Record<Picked, string>> = { 'claude-code': 'claude', antig
 
 /** What a tool does not do for a bot, from docs/ANTIGRAVITY.md, docs/GROK.md and docs/OLLAMA.md ("What works"). */
 export interface Lack { key: string; text: string }
-const TELEGRAM: Lack = { key: 'telegram', text: 'Telegram stops working for this bot.' }
+const TELEGRAM: Lack = { key: 'telegram', text: 'Telegram stops working for this agent.' }
 const USAGE: Lack = { key: 'usage', text: 'Cost, token use, plan limits and the signed-out alert are not shown.' }
 const PROMPTS: Lack = { key: 'prompts', text: 'Permission prompts do not reach the chat.' }
 const LACKS: Record<Picked, Lack[]> = {
@@ -46,7 +46,7 @@ const LACKS: Record<Picked, Lack[]> = {
   ollama: [
     TELEGRAM,
     { key: 'remote-control', text: 'Remote Control stops working.' },
-    { key: 'mail-push', text: 'Mail from other bots is not pushed: it waits until the bot reads it.' },
+    { key: 'mail-push', text: 'Mail from other agents is not pushed: it waits until the agent reads it.' },
     { key: 'usage', text: 'Plan usage and cost are not counted.' },
   ],
 }

@@ -33,9 +33,9 @@ export async function browserRoutes(
     const notOwner = requireFullDevice(ctx)
     if (notOwner) return notOwner
     const name = botFromPath(url.pathname, 'browser')
-    if (!name) return no('bad bot name', 400)
+    if (!name) return no('bad agent name', 400)
     const ref = await resolveBotRef(name, knownBots(o))
-    if (!ref) return no(`unknown bot '${name}'`, 404)
+    if (!ref) return no(`unknown agent '${name}' (unknown bot)`, 404)
     const st = o.browserHub
       ? o.browserHub.status(ref.name)
       : { running: Boolean(o.browserManager.get(ref.name)), url: '', title: '', ownerControlled: o.browserManager.isOwnerControlled(ref.name) }
@@ -47,9 +47,9 @@ export async function browserRoutes(
       return no('browser CDP endpoint is only available on this machine (loopback)', 403, { reason: 'loopback-only' })
     }
     const name = botFromPath(url.pathname, 'browser/endpoint')
-    if (!name) return no('bad bot name', 400)
+    if (!name) return no('bad agent name', 400)
     const ref = await resolveBotRef(name, knownBots(o))
-    if (!ref) return no(`unknown bot '${name}'`, 404)
+    if (!ref) return no(`unknown agent '${name}' (unknown bot)`, 404)
     if (o.browserManager.isOwnerControlled(ref.name)) {
       return no(OWNER_USING_BROWSER, 409, { reason: 'owner-controlled' })
     }
@@ -68,9 +68,9 @@ export async function browserRoutes(
       return no('only the owner or this machine may stop the agent browser', 403, { reason: 'owner-only' })
     }
     const name = botFromPath(url.pathname, 'browser/stop')
-    if (!name) return no('bad bot name', 400)
+    if (!name) return no('bad agent name', 400)
     const ref = await resolveBotRef(name, knownBots(o))
-    if (!ref) return no(`unknown bot '${name}'`, 404)
+    if (!ref) return no(`unknown agent '${name}' (unknown bot)`, 404)
     // The agent is a loopback caller too: it must not end a takeover (and win back a fresh browser).
     if (!isFullSession(ctx) && o.browserManager.isOwnerControlled(ref.name)) {
       return no(OWNER_USING_BROWSER, 409, { reason: 'owner-controlled' })

@@ -46,7 +46,7 @@ async function startBots(): Promise<void> {
 
 if (import.meta.main) {
   await up()
-  console.log(`demo: ${URL_BASE}  (made-up bots, scripted replies; tmux socket ${SOCKET}, files in ${ROOT})\ndemo: stop it with examples/demo/down`)
+  console.log(`demo: ${URL_BASE}  (made-up agents, scripted replies; tmux socket ${SOCKET}, files in ${ROOT})\ndemo: stop it with examples/demo/down`)
   if (existsSync(join(RUN, 'stub-calls.log'))) console.log(`demo: calls that were stopped are in ${RUN}/stub-calls.log`)
   process.exit(0)
 }

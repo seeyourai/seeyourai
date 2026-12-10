@@ -25,10 +25,10 @@ const telegramDrawn = `${tabOpen('Chat')} && document.querySelectorAll('.chat-ro
   && document.body.innerText.includes('no longer on this computer')`
 
 export const scenes: Scene[] = [
-  shot('chat-telegram-media-phone', "A bot's Chat: pictures and a PDF it sent on Telegram shown in the chat, and a file that is gone, named (phone)", 'telegram-media', {
+  shot('chat-telegram-media-phone', "An agent's Chat: pictures and a PDF it sent on Telegram shown in the chat, and a file that is gone, named (phone)", 'telegram-media', {
     ...base, size: [390, 1100], ready: telegramDrawn, act: toEnd,
   }),
-  shot('chat-media-phone', 'A bot\'s Chat: an album of four pictures, a short video and a PDF with its name and size (phone)', 'chat-media', {
+  shot('chat-media-phone', 'An agent\'s Chat: an album of four pictures, a short video and a PDF with its name and size (phone)', 'chat-media', {
     ...base, size: tall, ready: drawn, act: `${toEnd}; document.querySelector('.chat-video video').currentTime = 0.6`,
     then: `document.querySelector('.chat-video video')?.seeking === false && document.querySelector('.chat-video video').currentTime > 0`,
   }),

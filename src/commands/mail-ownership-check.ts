@@ -84,7 +84,7 @@ export async function mailOwnershipCheck(ctx: BotContext, log: Logger, now = Dat
   if (shouldAlert(r.verdict, await lastAlertAt(ctx), now)) {
     await notify(
       ctx,
-      `🔴 ${ctx.botName}: mailbox HIJACKED. ${r.detail} Inbound bot-to-bot mail is being silently destroyed until that process is killed.`,
+      `🔴 ${ctx.botName}: mailbox HIJACKED. ${r.detail} Inbound agent-to-agent mail is being silently destroyed until that process is killed.`,
     ).catch(() => {})
     await writeFile(stampPath(ctx), `${now}\n`).catch(() => {})
   }

@@ -275,7 +275,7 @@ export const PHASES = [
   { name: 'listening', does: 'waiting for the person to speak' },
   { name: 'hearing', does: 'a voice is heard right now, while listening' },
   { name: 'understanding', does: 'what was said is being transcribed and sent' },
-  { name: 'thinking', does: 'the bot has the question and is working on an answer' },
+  { name: 'thinking', does: 'the agent has the question and is working on an answer' },
   { name: 'speaking', does: 'the answer is being said aloud' },
   { name: 'error', does: 'something went wrong (not heard, failed, timed out)' },
 ] as const;

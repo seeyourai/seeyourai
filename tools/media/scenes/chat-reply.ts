@@ -13,7 +13,7 @@ const chooseReply = async (page: import('playwright-core').Page) => {
 }
 
 export const scenes: Scene[] = [
-  shot('chat-reply-quoted-phone', 'A chat with replies: Alex answers the bot\'s first message and the bot answers him, each bubble headed by what it answers (phone)', 'chat-reply', {
+  shot('chat-reply-quoted-phone', 'A chat with replies: Alex answers the agent\'s first message and the agent answers him, each bubble headed by what it answers (phone)', 'chat-reply', {
     ...base, ready: drawn,
     then: `document.querySelectorAll('.chat-quote').length === 2`,
   }),

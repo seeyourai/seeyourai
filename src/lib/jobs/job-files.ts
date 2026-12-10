@@ -210,7 +210,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     if (!plan) return job
     const botDir = await o.botDir(job.card.bot)
     if (!botDir) {
-      log(`job ${job.id}: bot ${job.card.bot} is gone; its card is not written`)
+      log(`job ${job.id}: agent ${job.card.bot} is gone; its card is not written`)
     } else {
       for (const act of plan.actions) {
         try {

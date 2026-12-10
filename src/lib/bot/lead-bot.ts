@@ -56,8 +56,8 @@ async function writeConfig(seeyouraiHome: string, change: (text: string) => stri
  */
 export async function setLeadBot(seeyouraiHome: string, botsDir: string, id: string | null): Promise<string | null> {
   if (id !== null) {
-    if (!id || id.startsWith('.') || /[/\\]/.test(id)) throw new LeadError('invalid bot name', 400)
-    if (!existsSync(botEnvPath(botsDir, id))) throw new LeadError(`unknown bot: ${id}`, 404)
+    if (!id || id.startsWith('.') || /[/\\]/.test(id)) throw new LeadError('invalid agent name', 400)
+    if (!existsSync(botEnvPath(botsDir, id))) throw new LeadError(`unknown agent: ${id}`, 404)
   }
   const next = await writeConfig(seeyouraiHome, text => {
     const lead = setLiveEnvLine(text, LEAD_KEY, id)
@@ -73,7 +73,7 @@ export async function setLeadBot(seeyouraiHome: string, botsDir: string, id: str
  */
 export async function setLeadFullScope(seeyouraiHome: string, botsDir: string, on: boolean): Promise<boolean> {
   const lead = leadBot(seeyouraiHome, botsDir)
-  if (on && !lead) throw new LeadError('there is no lead bot: choose one first', 409)
+  if (on && !lead) throw new LeadError('there is no lead agent: choose one first', 409)
   await writeConfig(seeyouraiHome, text => setLiveEnvLine(text, LEAD_SCOPE_KEY, on ? lead : null))
   return leadHasFullScope(seeyouraiHome, botsDir)
 }
@@ -90,7 +90,7 @@ export function inAgentSession(env: Readonly<Record<string, string | undefined>>
 
 export function cliOwnerRefusal(env: Readonly<Record<string, string | undefined>>, atTerminal: boolean, what: string): string | null {
   if (!env.BOT_NAME && inAgentSession(env)) return `This runs inside an agent's session, and only you can ${what}. Do it on your signed-in dashboard, or run this in your own terminal.`
-  if (env.BOT_NAME) return `This runs inside a bot's session (${env.BOT_NAME}), and only you can ${what}. Do it on your signed-in dashboard, or run this in your own terminal.`
+  if (env.BOT_NAME) return `This runs inside an agent's session (${env.BOT_NAME}), and only you can ${what}. Do it on your signed-in dashboard, or run this in your own terminal.`
   if (!atTerminal) return `Only you can ${what}, and it needs you at a terminal to confirm it. Do it on your signed-in dashboard, or run this in your own terminal.`
   return null
 }

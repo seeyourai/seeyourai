@@ -586,7 +586,7 @@ describe('a job folder is removed exactly, and nothing else ever', () => {
     await writeFile(join(home, 'jobs', 'j-file01'), 'x')
     expect(await removeJobDir(home, 'j-file01', [])).toMatchObject({ removed: false, why: expect.stringContaining('not a folder') })
     const asBot = await makeJobDir(home, 'j-bot001')
-    expect(await removeJobDir(home, 'j-bot001', [asBot])).toMatchObject({ removed: false, why: expect.stringContaining("bot's folder") })
+    expect(await removeJobDir(home, 'j-bot001', [asBot])).toMatchObject({ removed: false, why: expect.stringContaining("agent's folder") })
     expect(await removeJobDir(home, 'j-bot001', [join(asBot, 'inner')])).toMatchObject({ removed: false })
     expect(await removeJobDir(home, 'j-bot001', [join(home, 'jobs')])).toMatchObject({ removed: false })
     const st = await makeJobDir(home, 'j-state1')
@@ -1210,7 +1210,7 @@ describe('the primary instance manages its worker instances', () => {
       for (const args of [['join', 'demo-host', '--code', 'ABCD-EFGH'], ['leave']]) {
         expect(await runWorkerCli(args, { ...d, home: h.workerHome })).toBe(1)
       }
-      expect(out.every(line => line.includes("inside a bot's session"))).toBe(true)
+      expect(out.every(line => line.includes("inside an agent's session"))).toBe(true)
       expect(await loadPrimary(h.workerHome)).toEqual(worker)
       expect((await loadWorkers(authDir(h.home))).workers.map(w => w.name)).toEqual(['worker-box'])
       expect((await loadWorkers(authDir(h.home))).invites).toEqual([])

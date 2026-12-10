@@ -159,5 +159,5 @@ export function describeBinaryPlan(p: BinaryPlan): string {
 /** The question asked before a change, at a terminal. */
 export function confirmQuestion(p: Extract<BinaryPlan, { kind: 'change' }>): string {
   const what = p.direction === 'downgrade' ? `Downgrade from ${p.current} to ${p.target}?` : p.direction === 'reinstall' ? `Reinstall ${p.target}?` : `Update from ${p.current} to ${p.target}?`
-  return `${what} Bots keep running; the dashboard restarts. [y/N] `
+  return `${what} Agents keep running; the dashboard restarts. [y/N] `
 }

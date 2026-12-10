@@ -90,6 +90,6 @@ export const scenes: Scene[] = [...demo, ...home, ...board, ...runs, ...runNow, 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {
   'tour.webp': 'the poster of tour.mp4, a frame of the recorded screen tour: `examples/demo/record tour`',
-  'setup-minute.webp': 'the poster of the setup video (install, Claude sign-in, first bot), a frame of the recording: `examples/demo/record setup-minute`',
+  'setup-minute.webp': 'the poster of the setup video (install, Claude sign-in, first agent), a frame of the recording: `examples/demo/record setup-minute`',
   'film-poster.jpg': 'the first frame of the edited film with music (seeyour.ai/media/film.mp4), which is cut outside this repo',
 }

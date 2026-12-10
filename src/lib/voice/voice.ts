@@ -260,7 +260,7 @@ export function vocabPrompt(cfg: Pick<VoiceConfig, 'promptOverride'>, bot?: stri
   if (cfg.promptOverride) return cfg.promptOverride
   const names = [...new Set([bot, ...roster].filter((n): n is string => !!n))].slice(0, 12)
   const who = bot ? `their AI assistant, ${bot}` : 'their AI assistant'
-  const also = names.length ? ` Bot names that may come up: ${names.join(', ')}.` : ''
+  const also = names.length ? ` Agent names that may come up: ${names.join(', ')}.` : ''
   return `Someone talking out loud to ${who}, running on See Your AI.${also}`
 }
 

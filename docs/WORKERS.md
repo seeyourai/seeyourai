@@ -37,7 +37,7 @@ Always start from the **primary instance**: you say who the worker will be, and 
 - **Dashboard**: open **Computers**, press **Add worker**, type the worker's name (say
   `demo-linux`). You get the join link with a Copy button, and the same as a terminal command.
   This works from any device signed in as the owner with **Full** access; a No Terminal or Chat
-  only device, a bot, or this computer's own programs are refused by the server.
+  only device, an agent, or this computer's own programs are refused by the server.
 - **Terminal** (the owner at the primary's terminal): `seeyourai worker invite demo-linux`
   (`--address HOST` to name the address workers should use instead of this computer's tailnet IPv4).
 
@@ -126,7 +126,7 @@ status or assignee, and the worker never touches the board.
 
 The primary can also run jobs itself. It is **off until you turn it on**, and only the owner can: a signed-in
 dashboard session, or `seeyourai worker local` / `seeyourai job run --on this-computer` at a terminal where you sign
-in. A bot, a limited ("No Terminal") device, the network alone and another computer are all refused, because a job
+in. An agent, a limited ("No Terminal") device, the network alone and another computer are all refused, because a job
 here is a shell on this computer, and a repo checkout uses your own git credentials. It runs claude (or a local
 Ollama model) the way a worker does: its own folder per job, no setting source, short environment, timeout, cancel,
 events, repo checkout and run record. **Codex, Grok and Antigravity jobs do not run here** (they have no sandbox
@@ -276,7 +276,7 @@ Each card becomes a normal Run now job: the card moves to In Progress, it runs w
 
 **One message.** The jobs of a run send no notice of their own. When the run has ended and its jobs have finished, you get **one summary** through the agent's own channel: what ran, what is blocked, failed or waiting for your answer, what was skipped and why, the API key spend, and why it stopped. A summary that falls in quiet hours (21:30 to 07:00) waits until they end.
 
-**Who may start it.** Only the owner, as for Run now: a signed-in owner session on the dashboard, or the owner at the terminal. Jobs on this computer follow the Terminal switch too. A job billed to an API key is allowed in a run only when it was started from an owner session where sign-in is required; otherwise those cards are skipped and named in the summary. A bot, a worker or a limited device cannot start the queue. A device at No Terminal or above can look at the status and stop it; starting needs the owner. It never takes a card assigned to you, and never works a board other than the one named. A card whose dependencies finish while the run is going is picked up then, not before. A run stops taking cards (running jobs finish) when what let it start changes after the start: the Terminal is turned off for this computer, sign-in is turned off (after a start made with it on), or every Owner device is signed out at once ("sign out all owners"), or the dashboard password or PIN is changed. The starting session itself may end right away (the terminal command signs out after it starts the run); that does not stop it. A run keeps working while a job is still running, so a card that becomes ready then is taken; it ends as empty only when nothing is running and nothing is ready. A run that is still waiting for its window a day after it was started ends without doing anything.
+**Who may start it.** Only the owner, as for Run now: a signed-in owner session on the dashboard, or the owner at the terminal. Jobs on this computer follow the Terminal switch too. A job billed to an API key is allowed in a run only when it was started from an owner session where sign-in is required; otherwise those cards are skipped and named in the summary. An agent, a worker or a limited device cannot start the queue. A device at No Terminal or above can look at the status and stop it; starting needs the owner. It never takes a card assigned to you, and never works a board other than the one named. A card whose dependencies finish while the run is going is picked up then, not before. A run stops taking cards (running jobs finish) when what let it start changes after the start: the Terminal is turned off for this computer, sign-in is turned off (after a start made with it on), or every Owner device is signed out at once ("sign out all owners"), or the dashboard password or PIN is changed. The starting session itself may end right away (the terminal command signs out after it starts the run); that does not stop it. A run keeps working while a job is still running, so a card that becomes ready then is taken; it ends as empty only when nothing is running and nothing is ready. A run that is still waiting for its window a day after it was started ends without doing anything.
 
 **It survives a restart.** The run is kept in `queue/work.json` in the seeyourai home (readable by you only; a file that does not look like a run this version could have made is ignored) and carries on after the dashboard restarts; a new run waits until the last run's summary has been sent; a run that was started cannot be changed, only stopped and started again.
 
@@ -294,7 +294,7 @@ A job **cannot**:
 - read the worker's seeyourai home, its agents' folders, or the usual secret places (`~/.ssh`,
   `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`),
 - see the worker's environment, apart from a short list it needs to run (`HOME`, `PATH`, the
-  locale, proxy settings, Claude Code's login). In particular, no bot tokens, no `SEEYOURAI_*`
+  locale, proxy settings, Claude Code's login). In particular, no agent tokens, no `SEEYOURAI_*`
   settings, no `GH_TOKEN` and no API keys,
 - load `CLAUDE.md` or skills of the worker or its agents, or any plugins, hooks or MCP servers other than its own job tools (only the
   agent's own package, above, as text). That means no Telegram, no mail and no dashboard tools,

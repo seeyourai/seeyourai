@@ -81,7 +81,7 @@ export type OwnerTerminal = {
  */
 export async function ownerAtTerminal(deps: AuthCliDeps, t: OwnerTerminal, action: string | null = null, o: { sheetAlways?: boolean } = {}): Promise<string | null> {
   const refuse = 'Refusing: this changes who can get in to this computer, so only its owner does it, in a terminal on\n' +
-    '  this computer, with its PIN, password or recovery code (whichever is set: seeyourai auth status). A bot or script cannot.\n' +
+    '  this computer, with its PIN, password or recovery code (whichever is set: seeyourai auth status). An agent or script cannot.\n' +
     '  From a browser: sign in on the dashboard and use its Access page.\n'
   // An agent can get a terminal of its own (a pseudo-terminal), so a terminal alone proves nothing.
   if (inAgentSession(t.env ?? process.env)) return refuse
@@ -447,12 +447,12 @@ export async function authHosts(args: readonly string[], deps: AuthCliDeps = {})
     await updateAuth(dir, s => ({ ...s, hosts: [...s.hosts.filter(h => h.nodeId !== n.nodeId && h.name !== n.name), host] }))
     return [
       `Added ${n.name}: ${grants(host)}.`,
-      `Anything running on that machine can now send mail to the bots here and see which bots there are.`,
+      `Anything running on that machine can now send mail to the agents here and see which agents there are.`,
       ...(chat ? [
-        `⚠ It can also read and write the chats here. What it sends reaches a bot as if a person had typed it, marked only as coming from ${n.name}.`,
+        `⚠ It can also read and write the chats here. What it sends reaches an agent as if a person had typed it, marked only as coming from ${n.name}.`,
         `  If ${n.name} does not require sign-in itself, then everybody who can open ITS dashboard can do that too, and it may be your whole tailnet.`,
         `  Run \`seeyourai auth require on\` there first.`,
-      ] : [`No chat: the bots here do not work from ${n.name}'s dashboard. To allow it: seeyourai auth hosts add ${n.name} --chat`]),
+      ] : [`No chat: the agents here do not work from ${n.name}'s dashboard. To allow it: seeyourai auth hosts add ${n.name} --chat`]),
       `For the other direction, run the same on ${n.name} with this machine's name.`,
     ].join('\n') + '\n'
   }

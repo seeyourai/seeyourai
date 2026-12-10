@@ -19,14 +19,14 @@ export async function appCreate(name: string, bots: string[], deps: AppCliDeps):
   const warn: string[] = []
   if (deps.gather) {
     for (const b of r.app.bots) {
-      if (!(await resolveBotRef(b, deps.gather).catch(() => null))) warn.push(`  warning: no bot '${b}' on this host yet — calls for it answer 404 until it exists`)
+      if (!(await resolveBotRef(b, deps.gather).catch(() => null))) warn.push(`  warning: no agent '${b}' on this host yet — calls for it answer 404 until it exists`)
     }
   }
   const port = appApiPortFromEnv()
   return {
     ok: true,
     text: [
-      `app '${r.app.name}' created for bot(s): ${r.app.bots.join(', ')}`,
+      `app '${r.app.name}' created for agent(s): ${r.app.bots.join(', ')}`,
       ...warn,
       '',
       'TOKEN (shown once — store it in the app\'s secret config now):',
@@ -61,11 +61,11 @@ export async function appAddBot(name: string, bot: string, deps: AppCliDeps): Pr
   const r = await addBotToApp(authDir(deps.seeyouraiHome), name, bot)
   if (!r.ok) return { ok: false, text: `app: ${r.error}\n` }
   const warn = deps.gather && !(await resolveBotRef(bot, deps.gather).catch(() => null))
-    ? `  warning: no bot '${bot}' on this host yet — calls for it answer 404 until it exists\n`
+    ? `  warning: no agent '${bot}' on this host yet — calls for it answer 404 until it exists\n`
     : ''
   return {
     ok: true,
-    text: `${r.changed ? `added '${bot}' to app '${name}'` : `app '${name}' already lists '${bot}'`} — bots: ${r.app.bots.join(', ')} (token unchanged)\n${warn}`,
+    text: `${r.changed ? `added '${bot}' to app '${name}'` : `app '${name}' already lists '${bot}'`} — agents: ${r.app.bots.join(', ')} (token unchanged)\n${warn}`,
   }
 }
 
@@ -75,6 +75,6 @@ export async function appRemoveBot(name: string, bot: string, deps: AppCliDeps):
   if (!r.ok) return { ok: false, text: `app: ${r.error}\n` }
   return {
     ok: true,
-    text: `${r.changed ? `removed '${bot}' from app '${name}'` : `app '${name}' did not list '${bot}'`} — bots: ${r.app.bots.join(', ') || '(none: the token now authorizes nothing)'} (token unchanged)\n`,
+    text: `${r.changed ? `removed '${bot}' from app '${name}'` : `app '${name}' did not list '${bot}'`} — agents: ${r.app.bots.join(', ') || '(none: the token now authorizes nothing)'} (token unchanged)\n`,
   }
 }

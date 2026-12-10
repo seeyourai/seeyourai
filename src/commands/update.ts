@@ -77,10 +77,10 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
       officialCommit,
     })
     if (planned.kind === 'vendored') {
-      if (o.check) { say(`${o.dir} is vendored in ${planned.superproject}: the bot repo pins it. \`seeyourai update [ref]\` checks a ref out and says how to commit the bump.`); return EXIT.ok }
+      if (o.check) { say(`${o.dir} is vendored in ${planned.superproject}: the agent repo pins it. \`seeyourai update [ref]\` checks a ref out and says how to commit the bump.`); return EXIT.ok }
       try {
         for (const l of await d.vendored(o.dir, o.ref, planned.superproject)) say(l)
-        await record({ outcome: 'updated', reason: 'vendored: pin the submodule bump in the bot repo' })
+        await record({ outcome: 'updated', reason: 'vendored: pin the submodule bump in the agent repo' })
         return EXIT.ok
       } catch (e) {
         const reason = e instanceof Error ? e.message : String(e)
@@ -108,7 +108,7 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
     }
     if (o.check) return EXIT.available
 
-    const asked = await confirm('Update now? Bots keep running; the dashboard restarts. [y/N] ', { oldSha: p.oldSha, target: p.target })
+    const asked = await confirm('Update now? Agents keep running; the dashboard restarts. [y/N] ', { oldSha: p.oldSha, target: p.target })
     if (asked !== null) return asked
     const held = await hold({ oldSha: p.oldSha, target: p.target })
     if (held !== null) return held

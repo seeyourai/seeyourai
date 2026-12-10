@@ -83,7 +83,7 @@ describe('in doctor', () => {
     plugin({ listed: '0.0.8' })
     const checks = await doctor()
     expect(checks.find(c => c.id === 'telegram')).toMatchObject({ required: false, state: 'warn', detail: expect.stringContaining('0.0.8 is newer than our base 0.0.7') })
-    expect(formatChecks(checks)).toContain('This machine is ready for bots.')
+    expect(formatChecks(checks)).toContain('This machine is ready for agents.')
     expect(machineOk(checks)).toBe(true)
   })
 

@@ -16,22 +16,22 @@ const listed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-bot
 
 /** The list holds bots from other computers, each tagged, and no per-computer heading. */
 const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-host"]').length >= 2
-  && !document.querySelector('[data-testid="sidebar-section"]')?.textContent.includes('Bots ·')
+  && !document.querySelector('[data-testid="sidebar-section"]')?.textContent.includes('Agents ·')
   && [...document.querySelectorAll('[data-testid="sidebar-host"]')].some(e => e.textContent.includes('offline'))`
 
 export const scenes: Scene[] = [
-  shot('bot-list-desktop', 'The bot list down the left of a wide screen: Everything with "3 need you", the bots that need you first, then those working, each with one line; the open bot marked', 'board', {
+  shot('bot-list-desktop', 'The agent list down the left of a wide screen: Everything with "3 need you", the agents that need you first, then those working, each with one line; the open agent marked', 'board', {
     path: '/bot/researchbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: listed,
   }),
-  shot('bot-list-folded-desktop', 'The bot list folded to pictures only: a dot on a bot that needs you, the status marks, the places at the foot', 'board', {
+  shot('bot-list-folded-desktop', 'The agent list folded to pictures only: a dot on an agent that needs you, the status marks, the places at the foot', 'board', {
     path: '/bot/researchbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: listed,
     act: `document.querySelector('[data-sidebar="trigger"]').click()`,
     then: `document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state') === 'collapsed'
       && Math.round(document.querySelector('[data-slot="sidebar-container"]').getBoundingClientRect().width) < 70`,
   }),
-  shot('bot-list-hover-desktop', 'The bot list with the pointer over a row: the needs-you chip steps aside and the ⋯ button shows at the right edge', 'board', {
+  shot('bot-list-hover-desktop', 'The agent list with the pointer over a row: the needs-you chip steps aside and the ⋯ button shows at the right edge', 'board', {
     path: '/bot/researchbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: listed,
     act: async page => {
@@ -40,11 +40,11 @@ export const scenes: Scene[] = [
     },
   }),
   // ONE list for every computer: demo-mac's codebot answers, demo-linux's buildbot is offline (dimmed, below); no heading per computer, a muted tag after the name of a bot elsewhere.
-  shot('bot-list-one-desktop', 'The one bot list on a wide screen: this computer\'s bots and those on other computers together, no heading per computer, a small muted tag (demo-mac) after the name of a bot elsewhere, and the one on the offline computer dimmed (demo-linux (offline))', 'bots', {
+  shot('bot-list-one-desktop', 'The one agent list on a wide screen: this computer\'s agents and those on other computers together, no heading per computer, a small muted tag (demo-mac) after the name of an agent elsewhere, and the one on the offline computer dimmed (demo-linux (offline))', 'bots', {
     path: '/', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: oneListed,
   }),
-  shot('bot-list-one-phone', "The phone's Menu open: the same one bot list, tags after the names of bots on other computers, the offline one dimmed", 'bots', {
+  shot('bot-list-one-phone', "The phone's Menu open: the same one agent list, tags after the names of agents on other computers, the offline one dimmed", 'bots', {
     path: '/', size: [390, 844], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('.menu-btn')`,
     act: async page => {

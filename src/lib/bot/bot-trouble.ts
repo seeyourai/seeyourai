@@ -212,7 +212,7 @@ export function troubleWords(bot: string, t: BotTrouble, at: (iso: string) => st
   if (t.fix) lines.push(t.fix.text)
   const from = t.since ? ` since ${at(t.since)}` : ''
   if (lost.length) lines.push(`${and(lost)} messages sent to it${from} may not have reached it.`)
-  if (t.deadMail) lines.push(`${plural(t.deadMail, 'letter')} from other bots ${t.deadMail === 1 ? 'was' : 'were'} not delivered.`)
+  if (t.deadMail) lines.push(`${plural(t.deadMail, 'letter')} from other agents ${t.deadMail === 1 ? 'was' : 'were'} not delivered.`)
   if (t.waitingMail) lines.push(`${plural(t.waitingMail, 'letter')} ${t.waitingMail === 1 ? 'is' : 'are'} waiting, and will reach it once it is back.`)
   return { title, lines, button: t.action === 'start' ? `Start ${bot}` : `Restart ${bot}` }
 }
