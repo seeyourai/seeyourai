@@ -43,6 +43,7 @@ export interface ChatSocketData {
   watcher?: FSWatcher
   canvasWatcher?: FSWatcher
   timer?: ReturnType<typeof setInterval>
+  canvasTimer?: ReturnType<typeof setInterval>
 }
 
 // Parse a /ws/chat/<bot>/<threadId> path → its parts, or null if it's not one.
@@ -128,7 +129,6 @@ export function chatWebSocketHandler() {
 
   async function push(ws: ServerWebSocket<ChatSocketData>): Promise<void> {
     const d = ws.data
-    await pushCanvas(ws)
     const msgs = await readThread(d.home, d.bot, d.thread, 0)
     d.reacted ??= new Map()
     // On open: the newest FIRST_LOOK, or, for a page that holds lines already, everything after its newest.
@@ -149,6 +149,7 @@ export function chatWebSocketHandler() {
       live.add(ws)
       ws.data.sent = 0
       ws.data.reacted = new Map()
+      await pushCanvas(ws)
       await push(ws) // the newest messages on connect
       try {
         ws.data.watcher = watch(threadPath(ws.data.home, ws.data.bot, ws.data.thread), () => void push(ws))
@@ -168,6 +169,9 @@ export function chatWebSocketHandler() {
       // Fallback poll: fs.watch can miss events, and the watcher above is absent
       // until the file first exists.
       ws.data.timer = setInterval(() => void push(ws), 3000)
+      // Atomic replacements can miss directory notifications. Poll the small canvas
+      // file separately so consecutive updates do not each wait for a thread poll.
+      ws.data.canvasTimer = setInterval(() => void pushCanvas(ws), 1000)
     },
     message() {
       // client -> server over WS is unused; sends go via POST …/send
@@ -187,6 +191,7 @@ export function chatWebSocketHandler() {
       ws.data.watcher?.close()
       ws.data.canvasWatcher?.close()
       if (ws.data.timer) clearInterval(ws.data.timer)
+      if (ws.data.canvasTimer) clearInterval(ws.data.canvasTimer)
     },
   }
 }

@@ -41,6 +41,10 @@ While the owner has control, `seeyourai browser endpoint` answers **the owner is
    { "action": "show", "view": "browser", "title": "Browser" }
    ```
 
+   Add a [`controls` list](CANVAS.md#two-kinds-of-content) to dock up to six standing buttons
+   above the browser frame. Tapping a button sends the agent a canvas tap message with its id,
+   such as `[canvas tap: browser_control on next]`. The buttons stay active between taps.
+
 4. When finished, the agent can stop it with `seeyourai browser stop` (or let the daemon stop it automatically after 10 minutes idle with no live viewers or CDP clients attached to a target).
    Running `seeyourai browser endpoint` again refreshes the idle timer.
    If a daemon crash leaves the normal profile reserved, the next browser starts with a fresh profile.

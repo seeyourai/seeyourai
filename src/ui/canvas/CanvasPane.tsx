@@ -8,13 +8,14 @@
 //                tap the grab bar, or use the chevron. The page behind stays usable (a non-modal sheet), a little
 //                dimmed at half and full (a scrim that lets every tap through). A call has its own panel (below).
 //
-// Two kinds of content:
+// Canvas content:
+//   browser  a live browser view with optional standing controls above the frame.
 //   view   a page of this dashboard, in a frame (embed mode, ui/embed.ts). Its address is checked
 //          again here (canvas-view.ts), whatever the file says.
 //   a2ui   A2UI messages, drawn by the renderer in its own lazily loaded bundle (/canvas.js,
 //          a2ui-entry.tsx). Checked again here too (canvas-a2ui.ts); a throw from the renderer
 //          shows "could not draw this", never a broken page.
-// A tap on an A2UI Button is POSTed to the canvas action route; the bot hears it as a message.
+// Button taps are POSTed to the canvas action route; the bot hears them as messages.
 
 import { useBotLabel } from '../useBotLabel.ts'
 import { botLabel } from '../bot-identity.ts'
@@ -25,7 +26,7 @@ import { api } from '../api.ts'
 import { visibleViewportBox } from '../visible-viewport.ts'
 import { checkViewPath, embedSrc } from '../../lib/channels/canvas-view.ts'
 import { validateA2ui } from '../../lib/channels/canvas-a2ui.ts'
-import type { CanvasState } from '../../lib/channels/canvas.ts'
+import { BROWSER_CONTROL_EVENT, BROWSER_CONTROL_SURFACE, type CanvasState } from '../../lib/channels/canvas.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -158,7 +159,34 @@ function ViewBody({ state }: { state: CanvasState }) {
 }
 
 function Body({ bot, thread, canvas }: { bot: string; thread: string; canvas: CanvasState }) {
-  if (canvas.kind === 'browser') return <BrowserBody bot={bot} />
+  if (canvas.kind === 'browser') return (
+    <>
+      {!!canvas.controls?.length && (
+        <div role="group" aria-label="Agent controls" data-vaul-no-drag className="flex min-w-0 shrink-0 gap-2 overflow-x-auto border-b border-border bg-background px-2 py-1.5">
+          {canvas.controls.map(control => (
+            <Button
+              key={control.id}
+              type="button"
+              variant={control.variant === 'primary' ? 'default' : control.variant ?? 'outline'}
+              className="min-h-11 shrink-0"
+              onClick={() => {
+                api.canvasTap(bot, {
+                  name: BROWSER_CONTROL_EVENT,
+                  surfaceId: BROWSER_CONTROL_SURFACE,
+                  sourceComponentId: control.id,
+                  epoch: canvas.epoch,
+                  thread,
+                }).catch(() => { /* the agent may have replaced the bar */ })
+              }}
+            >
+              {control.label}
+            </Button>
+          ))}
+        </div>
+      )}
+      <BrowserBody bot={bot} />
+    </>
+  )
   return canvas.kind === 'view' ? <ViewBody state={canvas} /> : <A2uiBody bot={bot} thread={thread} state={canvas} />
 }
 

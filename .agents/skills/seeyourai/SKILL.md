@@ -248,6 +248,9 @@ numbers, a status list, a page of the dashboard. Decisions in conversation go in
   Allowed views are `board`, `board-timeline`, `schedules`, and `activity`. Back returns them to chat.
 - **Browser live view**: open your browser with `seeyourai browser endpoint` (point Playwright /
   Playwright MCP at that CDP URL), then show it with `canvas` `{ "action": "show", "view": "browser" }`.
+  Add `controls` with up to six buttons (`{id, label, variant?}`) above the live view.
+  A tap sends you `[canvas tap: browser_control on <id>]`. Buttons stay active between taps.
+  Omit the list on later browser updates to keep it, give a new list to replace it, or pass `[]` to remove it.
 - **Say aloud what you put up.** The card holds the numbers or the view; the reasons and the
   detail go in the chat. Keep a card to about 40 words besides its buttons.
 - **How to write a card** (the same rules for every agent):
