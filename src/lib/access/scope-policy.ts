@@ -140,6 +140,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   // ---- Config / restarts / mutations / admin: 'no-terminal' ----
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/devices(?:\/names|\/requests\/.+)?$/, label: 'devices list' },
   { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/config$`), label: 'bot config read' },
+  // What each helper is doing: task text, file names, search patterns, command descriptions. More than a chat-only device sees (the plain count is in /api/fleet).
+  { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/helpers$`), label: 'helpers list and steps' },
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/(?:brain-folder|new-bot\/models|setup\/.+|fleet\/requests.*)$/, label: 'setup and fleet reads' },
   { minScope: 'no-terminal', methods: ['POST'], match: new RegExp(`^/api/bot/${BOT}/(?:restart|restart-when-idle|start|stop|remove|config|model|harness|provider|telegram|permission-mode|about|avatar|avatar/reset|picture|picture-image|lead|skills|permissions(?:/.*)?)$`), label: 'bot admin mutations' },
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/(?:bots\/restart-stale-when-idle|new-bot|new-bot\/plan)$/, label: 'bot lifecycle' },

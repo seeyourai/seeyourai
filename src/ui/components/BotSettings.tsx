@@ -18,6 +18,7 @@ import { TelegramPanel } from './TelegramPanel.tsx'
 import { SdkPanel } from './SdkPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
+import { HelpersSheet } from './HelpersSheet.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Card } from './ui/card.tsx'
@@ -665,7 +666,11 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
           })()}
           {/* Sub-agents run in-process and appear in no process table. Hidden when none. */}
           {!!me.activeAgents && (
-            <Badge variant="outline" title="sub-agents running in this session">🤖 {me.activeAgents} agent{me.activeAgents === 1 ? '' : 's'}</Badge>
+            <HelpersSheet bot={me.bot} side="bottom" plain={<Badge variant="outline" title="sub-agents running in this session">🤖 {me.activeAgents} agent{me.activeAgents === 1 ? '' : 's'}</Badge>}>
+              <button type="button" className="cursor-pointer" aria-label="Show what the helpers are doing" data-testid="settings-helpers">
+                <Badge variant="outline" title="sub-agents running in this session (tap to see what they are doing)">🤖 {me.activeAgents} agent{me.activeAgents === 1 ? '' : 's'}</Badge>
+              </button>
+            </HelpersSheet>
           )}
           {me.effort && me.effort !== 'session-default' && (
             <Badge variant="outline" title="reasoning effort (--effort)">effort: {me.effort}</Badge>

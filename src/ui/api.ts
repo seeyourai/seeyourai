@@ -927,6 +927,11 @@ export interface SessionStat { session: string; bot: string; events: number; fir
 // and lib/claude/plan-limits.ts.
 export type CapacityWindow = 'now' | 'hour' | 'today' | 'week'
 export interface CapacityTokens { input: number; output: number; cacheRead: number; cacheWrite: number }
+export interface HelperStep { at: string; tool: string; text: string }
+export interface Helper {
+  id: string; description: string | null; agentType: string | null; model: string | null
+  startedAt: string; lastAt: string; running: boolean; depth: number; step: string | null
+}
 export interface CapacitySlice { agents: number; tokens: CapacityTokens; agentMs: number }
 export interface CapacityAgentNode {
   id: string; agentType: string | null; description: string | null; model: string | null; requestedModel: string | null
@@ -1191,6 +1196,9 @@ export const api = {
   /** Which of this computer's bots notify the person (commands/notify-settings.ts); changing one needs the owner's own signed-in session. */
   notifySettings: () => getJSON<NotifySettings>('/api/notify/settings'),
   setNotifyMode: (bot: string, mode: NotifyMode) => postJSON<NotifySettings>('/api/notify/settings', { bot, mode }),
+  /** What each sub-agent of the bot's live session is doing (lib/claude/helpers.ts). */
+  helpers: (bot: string) => getJSON<{ helpers: Helper[] }>(`/api/bot/${encodeURIComponent(bot)}/helpers`),
+  helperSteps: (bot: string, id: string) => getJSON<{ id: string; steps: HelperStep[] }>(`/api/bot/${encodeURIComponent(bot)}/helpers?id=${encodeURIComponent(id)}`),
   capacity: (window: CapacityWindow) => getJSON<Capacity>(`/api/capacity?window=${window}`),
   /** Read the plan meter live, once, and update the cached reading. Full access only. */
   refreshPlan: () => postJSON<PlanMeter & { agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter; codexPlan?: ProviderPlanMeter }>('/api/capacity/plan', {}),
