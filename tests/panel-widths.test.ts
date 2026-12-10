@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { ComponentType, ReactNode } from 'react'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
-import { LIST_WIDTH, RIGHT_NOW_WIDTH, clampWidth, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../src/ui/panel-widths.ts'
+import { LIST_WIDTH, RIGHT_NOW_WIDTH, clampWidth, rightNowMax, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../src/ui/panel-widths.ts'
 
 describe('panel widths', () => {
   test('nothing saved, or text that is not a number: the default', () => {
@@ -59,5 +59,23 @@ describe('the desktop layout draws its handles', async () => {
     expect(h).not.toContain('separator')
     expect(h).not.toContain('Resize')
     expect(h).toContain('<nav>list</nav><main>page</main>')
+  })
+})
+
+describe('Right now can be dragged wide', () => {
+  test('the chat keeps 320px, or a quarter of the row when that is more', () => {
+    expect(rightNowMax(1000)).toBe(680)
+    expect(rightNowMax(1400)).toBe(1400 - 350)
+    expect(rightNowMax(2000)).toBe(1500)
+  })
+  test('a tiny row never goes under the pane minimum', () => {
+    expect(rightNowMax(400)).toBe(RIGHT_NOW_WIDTH.min)
+  })
+  test('a remembered wide width is read back, and the shrunk window clamps it', () => {
+    const kv = memoryKV()
+    expect(saveWidth(kv, RIGHT_NOW_WIDTH, 900)).toBe(900)
+    expect(readWidth(kv, RIGHT_NOW_WIDTH)).toBe(900)
+    expect(clampWidth({ ...RIGHT_NOW_WIDTH, max: rightNowMax(1000) }, readWidth(kv, RIGHT_NOW_WIDTH))).toBe(680)
+    expect(resetWidth(kv, RIGHT_NOW_WIDTH)).toBe(300)
   })
 })
