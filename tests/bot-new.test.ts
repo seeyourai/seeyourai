@@ -10,6 +10,7 @@ import { renderConfigList } from '../src/commands/bots.ts'
 import { newBotRequest } from '../src/cli/bot-new-cli.ts'
 import type { MachineCheck } from '../src/commands/machine-check.ts'
 import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
+import { trustAgyWorkspace } from '../src/lib/harness/agy-trust.ts'
 import { mkdtempSync } from './tmp'
 
 let root: string
@@ -771,6 +772,38 @@ describe('a removed bot\'s ID is never used again', () => {
 })
 
 describe('Runs on: Antigravity and Grok Build', () => {
+  const agySettings = () => join(home, '.gemini', 'antigravity-cli', 'settings.json')
+
+  test('owner creation adds only the exact folder and preserves existing Antigravity settings', async () => {
+    const settings = agySettings()
+    mkdirSync(join(settings, '..'), { recursive: true })
+    const existing = { trustedWorkspaces: [join(home, 'researchbot')], permissions: { deny: ['write_file(.env)'] } }
+    writeFileSync(settings, JSON.stringify(existing))
+    const made = await createBot(req({ harness: 'antigravity' }), deps({ trustAgy: true }))
+    expect(made.warnings).toEqual([])
+    const saved = readFileSync(settings, 'utf8')
+    expect(JSON.parse(saved)).toEqual({ ...existing, trustedWorkspaces: [...existing.trustedWorkspaces, made.dir] })
+    expect(statSync(settings).mode & 0o777).toBe(0o600)
+    await trustAgyWorkspace(home, made.dir)
+    expect(readFileSync(settings, 'utf8')).toBe(saved)
+    for (const dir of [home, root]) await expect(trustAgyWorkspace(home, dir)).rejects.toThrow('home folder')
+    expect(readFileSync(settings, 'utf8')).toBe(saved)
+  })
+
+  test.each([
+    ['{bad json', 'invalid JSON'],
+    ['[]', 'JSON object'],
+    ['{"trustedWorkspaces":[1]}', 'invalid trustedWorkspaces list'],
+  ])('owner creation warns and leaves malformed Antigravity settings intact (%s)', async (invalid, reason) => {
+    const settings = agySettings()
+    mkdirSync(join(settings, '..'), { recursive: true })
+    writeFileSync(settings, invalid)
+    const made = await createBot(req({ harness: 'antigravity' }), deps({ trustAgy: true }))
+    expect(made.warnings).toEqual([expect.stringContaining(reason)])
+    expect(readFileSync(settings, 'utf8')).toBe(invalid)
+    expect(existsSync(made.envPath)).toBe(true)
+  })
+
   test('createBot with antigravity or grok writes BOT_HARNESS and its own BOT_CMD with no Claude line', async () => {
     const agyPlan = await planBot(req({ harness: 'antigravity' }), deps({ signedIn: async () => ({ id: 'login', label: 'Logged in', required: false, state: 'fail', detail: 'no' }) }))
     expect(agyPlan.notSignedIn).toBeUndefined()
@@ -781,6 +814,7 @@ describe('Runs on: Antigravity and Grok Build', () => {
     expect(parseEnvFile(envText)).toMatchObject({ BOT_HARNESS: 'antigravity', BOT_CMD: 'agy --dangerously-skip-permissions' })
     expect(envText).not.toContain('claude')
     expect(envText).not.toContain('# was')
+    expect(existsSync(agySettings())).toBe(false)
 
     const madeGrok = await createBot(req({ name: 'grokbot', dir: join(home, 'grokbot'), harness: 'grok' }), deps())
     const grokEnv = readFileSync(madeGrok.envPath, 'utf8')

@@ -41,7 +41,7 @@ import { shortcutTarget } from './bot-shortcut.ts'
 import { skillsRoutes } from './skills-routes.ts'
 import { sdkRoutes } from './sdk-routes.ts'
 import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
-import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, ownerSessionRefusal, requireFreshProof, requireFull, requireOwner, requireOwnerSession, requirePower, type RouteCtx } from './route-kit.ts'
+import { botFromPath, errorText, failed, hasFullAccess, homeOf, isOwnerSession, no, nostore, ownerSessionRefusal, requireFreshProof, requireFull, requireOwner, requireOwnerSession, requirePower, type RouteCtx } from './route-kit.ts'
 import { PermissionsError, readPermissionState, setPermissions } from './bot-permissions.ts'
 import { permissionModeOf, turnsBypassOn } from '../lib/bot/permission-mode.ts'
 import { chosenBypass, decideDefault, PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
@@ -356,6 +356,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     // The same "Logged in to Claude" the page shows.
     signedIn: async () => (await machineNow()).find(c => c.id === 'login') ?? null,
     ...d.create,
+    trustAgy: isOwnerSession(ctx),
   }
   const ready: ReadyDeps = { hasSession: o.hasSession, ...d.ready }
   const jobKey = (name: string) => `${o.seeyouraiHome}\0${name}`

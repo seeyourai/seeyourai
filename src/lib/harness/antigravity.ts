@@ -157,7 +157,7 @@ export function agyScreenOf(screen: string | null | undefined): AgyScreen | null
 
 /** What each screen asks of the owner, in one sentence. */
 export const AGY_SCREEN_SAYS: Record<AgyScreen, string> = {
-  trust: 'Antigravity is asking whether to trust this bot\'s folder.',
+  trust: 'Antigravity is asking whether to trust this bot\'s folder. Choose “Yes, I trust this folder” in its terminal.',
   terms: 'Antigravity is showing its Terms of Service & Data Use screen.',
   login: 'Antigravity is asking to sign in.',
 }

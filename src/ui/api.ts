@@ -607,7 +607,7 @@ export interface NewBotInfo {
 export interface NotSignedIn { detail: string; fix: { text: string; command: string } }
 export interface NewBotPlan { name: string; dir: string; errors: Record<string, string>; warnings: string[]; will: string[]; instructionsFile: string | null; notSignedIn?: NotSignedIn }
 /** An action that was slow is `pending`: its outcome is in botState().job. */
-export interface ActionResult { pending?: true; did?: string[]; dir?: string; notStarted?: string; made?: { notSignedIn?: NotSignedIn } }
+export interface ActionResult { pending?: true; did?: string[]; dir?: string; notStarted?: string; made?: { notSignedIn?: NotSignedIn; warnings?: string[] } }
 export interface BotState {
   bot: string
   /** none = not declared (yet). */

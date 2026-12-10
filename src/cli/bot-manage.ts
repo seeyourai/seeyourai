@@ -25,6 +25,8 @@ import type { Command } from './command.ts'
 import { readRetired } from '../lib/bot/retired-bots.ts'
 import { newBotRequest } from './bot-new-cli.ts'
 import { templateList } from '../lib/bot/bot-templates.ts'
+import { inAgentSession } from '../lib/bot/lead-bot.ts'
+import { agentAbove } from '../lib/system/touch-id.ts'
 
 const list: Command = {
   name: 'list',
@@ -73,6 +75,7 @@ export async function makeBot(args: string[], daemon: DaemonStart): Promise<{ na
     const deps: NewBotDeps = {
       seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS,
       reuseRetired: args.includes('--reuse-retired-id'),
+      trustAgy: !!prompt && !inAgentSession(process.env) && !agentAbove(),
       shortcut: args.includes('--no-alias') ? null : { bindir: defaultBindir(), runner: ALIAS_RUN },
       say: l => say([l]),
       // Asked once, however often the plan is made. Over SSH on a Mac, the dashboard is asked.

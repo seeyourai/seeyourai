@@ -38,6 +38,7 @@ import { isCodexEffort } from '../lib/harness/codex-models.ts'
 import { CODEX_CONFIG_FILE } from '../lib/harness/codex.ts'
 import { isModelId } from '../lib/harness/model-choices.ts'
 import { applyHarnessToEnv, type HarnessProbe, type RunsOn } from './bot-harness.ts'
+import { trustAgyWorkspace } from '../lib/harness/agy-trust.ts'
 
 export type Where = 'new' | 'existing' | 'repo'
 
@@ -98,6 +99,8 @@ export interface NewBotDeps {
   probe?: HarnessProbe
   /** `bot new --reuse-retired-id`: the owner, at the command line, takes a removed bot's ID. Never set from the API. */
   reuseRetired?: boolean
+  /** Set by the owner entry points. Never taken from a creation request. */
+  trustAgy?: boolean
 }
 
 /** Why a new bot was not started. */
@@ -322,6 +325,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   else if (runsOn === 'grok') will.push('Run it on Grok Build')
   else if (runsOn === 'codex') will.push(r.model && !errors.model ? `Run it on Codex with ${r.model}` : 'Run it on Codex')
   else if (ollama && r.model) will.push(`Run it on ${r.model}${r.noThinking ? ', with thinking off' : ''}`)
+  if (runsOn === 'antigravity' && d.trustAgy) will.push('Trust this folder in Antigravity')
   if (runsOn === 'codex') will.push(`Set up its Mail, Chat and Talk channels in its ${CODEX_CONFIG_FILE}`)
   else will.push(ollama ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
   will.push(`Declare it in ${envPath}`)
@@ -527,6 +531,13 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
     })
     // Before the first launch, so Claude Code does not stop at "new MCP servers found".
     if (runsOn === 'claude-code') await approveOwnMcpServers(dir).catch(() => {})
+    if (runsOn === 'antigravity' && d.trustAgy) {
+      await trustAgyWorkspace(d.home ?? homedir(), dir).catch(err => {
+        const warning = `Could not trust this folder. ${err instanceof Error ? err.message : String(err)} Fix the issue, then approve trust in the agent's terminal.`
+        plan.warnings.push(warning)
+        say(`warning: ${warning}`)
+      })
+    }
   }
 
   // Its display name goes where Settings > Name keeps it (commands/bot-rename.ts).
