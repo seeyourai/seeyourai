@@ -29,9 +29,9 @@ export function jobWords(job: Job, now: number): string {
 }
 
 /** Before a press, when an API key pays for it: the terms, in words (up to what, from which key). Null = not an API-key job. */
-export function billedWords(t: { billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: string; worker?: string } | null | undefined): string | null {
+export function billedWords(t: { billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: string; worker?: string; problem?: string } | null | undefined): string | null {
   if (!t?.billed) return null
-  const from = t.keyFrom === 'agent' ? "from the agent's key." : t.keyFrom === 'jobs' ? "from this computer's jobs key." : t.keyFrom === 'worker' ? `from a key on ${t.worker ?? 'that computer'}.` : 'but this computer has no key for it yet, so it will be refused.'
+  const from = t.keyFrom === 'agent' ? "from the agent's key." : t.keyFrom === 'jobs' ? "from this computer's jobs key." : t.keyFrom === 'worker' ? `from a key on ${t.worker ?? 'that computer'}.` : `but it will be refused: ${t.problem ?? 'this computer has no key for it yet.'}`
   return `Billed to an API key (Agent SDK), not your plan: up to $${t.maxBudgetUsd ?? '?'}, ${t.maxTurns ?? '?'} turns, ${from}`
 }
 
