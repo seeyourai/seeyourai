@@ -105,6 +105,8 @@ export interface Job {
   card?: JobCard
   /** Told once at the end, by the harness (job-notice.ts). Absent = this job is not told about. */
   notice?: JobNotice
+  /** The queue run that started it (lib/jobs/work-queue.ts): its end is told in that run's one summary, not alone. */
+  queue?: string
   // The run record (what ran, where, what it cost). All optional: records written before them still load.
   /** The agent the run is for: the one that asked, or owns the card. */
   agent?: string
@@ -152,6 +154,7 @@ export function newJob(
     maxBudgetUsd?: number
     maxTurns?: number
     package?: JobPackage
+    queue?: string
   },
   now: number,
 ): Job {
@@ -172,7 +175,8 @@ export function newJob(
     ...(runner === 'agent-sdk' && o.maxBudgetUsd ? { maxBudgetUsd: o.maxBudgetUsd } : {}),
     ...(runner === 'agent-sdk' && o.maxTurns ? { maxTurns: o.maxTurns } : {}),
     ...(o.package ? { package: o.package } : {}),
-    ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false }, notice: { state: 'due' as const } } : {}),
+    ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false }, notice: { state: o.queue ? ('skipped' as const) : ('due' as const) } } : {}),
+    ...(o.queue ? { queue: o.queue } : {}),
   }
 }
 

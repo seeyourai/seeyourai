@@ -42,7 +42,8 @@ import { createPush, type PushDeps, type PushService } from './push.ts'
 import { sessionScope } from '../lib/access/scope-policy.ts'
 import { pushRoutes } from './push-routes.ts'
 import { sessionHandleOf } from './session-handle.ts'
-import { botRefs } from '../lib/bot/bot-roster.ts'
+import { botEnvPath, botRefs, botsDirOf } from '../lib/bot/bot-roster.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
 import { insightRoutes } from './insight-routes.ts'
 import { loginPage } from './login-page.ts'
@@ -66,7 +67,12 @@ import { createJobMail } from './job-mail.ts'
 import { createWorkerCommandService, type WorkerCommandService } from '../lib/jobs/worker-commands.ts'
 import { loadLocalJobs } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
-import { jobRoutes, type WorkerServiceControl } from './job-routes.ts'
+import { jobRoutes, startQueuedJob, type JobRouteOpts, type WorkerServiceControl } from './job-routes.ts'
+import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
+import { accessSnapshot, queueAccessRefusal } from './queue-access.ts'
+import { queueRoutes } from './queue-routes.ts'
+import { createWorkQueue, type WorkQueue } from './work-queue.ts'
+import { planLimits } from '../lib/claude/plan-limits.ts'
 import type { WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { accessRoutes } from './access-routes.ts'
 import type { PeerAccessOpts } from '../lib/access/peer-access.ts'
@@ -132,6 +138,8 @@ export interface DashboardOpts {
   push?: PushService
   /** Jobs on worker computers (lib/jobs/job-files.ts), one per server; the daemon passes its own so it can sweep them. */
   jobs?: JobService
+  /** Work the queue (commands/work-queue.ts), one per server; the daemon passes its own so it can tick it. Absent = the routes say it is not available. */
+  workQueue?: WorkQueue
   /** Which machine a tailnet address is (lib/access/host-credential); injectable so tests never ask Tailscale. */
   identifyNode?: NodeIdentifier
   /** The daemon's open full terminals (commands/terminal-ws), so a switch turned off ends them at once. */
@@ -237,6 +245,10 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs, workerService: opts.workerService, localJobs: opts.localRunner, workerCommands, workerEndpoint: opts.workerEndpoint })
       if (r) return r
     }
+    {
+      const r = await queueRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, ...(opts.workQueue ? { queue: opts.workQueue } : {}) })
+      if (r) return r
+    }
     // How locked this computer is, and the owner's switches (access-routes.ts).
     {
       const r = await accessRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, peerAccess: opts.peerAccess, tlsServing: opts.tlsServing })
@@ -323,6 +335,31 @@ export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localAc
     mail: createJobMail({ home, botsDir: o.botsDir }),
     // The owner is told once, at the end, through the agent's own channel (commands/job-notice-send.ts).
     notifier: jobNotifier({ seeyouraiHome: home, botsDir: o.botsDir, log: l => console.error(`daemon: jobs: ${l}`) }),
+  })
+}
+
+/**
+ * Work the queue for this computer's agents (commands/work-queue.ts): the run is kept in <home>/queue, a card is taken
+ * through the same checks as Run now, and the owner hears once at the end, through the agent's own channel.
+ */
+export function localWorkQueue(o: { botsDir?: string; seeyouraiHome?: string; jobs: JobService; identify: NodeIdentifier; workerCommands?: WorkerCommandService; localRunner?: LocalJobRunner }): WorkQueue {
+  const home = homeOf(o)
+  const route: JobRouteOpts = { botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, jobs: o.jobs, identify: o.identify, ...(o.localRunner ? { localJobs: o.localRunner } : {}), ...(o.workerCommands ? { workerCommands: o.workerCommands } : {}) }
+  const notifier = jobNotifier({ seeyouraiHome: home, botsDir: o.botsDir, log: l => console.error(`daemon: queue: ${l}`) })
+  const decl = async (bot: string) => {
+    const ref = await resolveBotRef(bot, knownBots(o))
+    return ref ? await readFile(botEnvPath(o.botsDir ?? botsDirOf(home), ref.name), 'utf8').then(parseEnvFile, () => undefined) : undefined
+  }
+  return createWorkQueue({
+    home, jobs: o.jobs,
+    botDir: async bot => (await resolveBotRef(bot, knownBots(o)))?.dir ?? null,
+    decl,
+    start: (bot, card, grant) => startQueuedJob(route, bot, card, grant),
+    plan: async () => { const r = await planLimits({ ttlMs: 300_000, home }); return r.ok ? r.sevenDay.pct : null },
+    notify: (bot, text) => notifier.tell(bot, text),
+    ownerLimits: () => readOwnerLimits(home),
+    access: run => (run.access ? queueAccessRefusal(o.seeyouraiHome, run.access) : Promise.resolve('no record of what the start had')),
+    snapshot: () => accessSnapshot(o.seeyouraiHome),
   })
 }
 

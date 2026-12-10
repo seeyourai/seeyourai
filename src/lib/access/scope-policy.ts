@@ -150,6 +150,10 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'no-terminal', methods: ['POST', 'DELETE'], match: /^\/api\/canvas(?:\/.*)?$/, label: 'canvas mutations' },
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/(?:mail|mailgraph\/send|peers\/(?:forget|hide|unhide)|brain-folder|setup\/.+|harness\/update|speech(?:\/(?:cancel|setup))?|notify\/settings|push\/(?:subscribe|unsubscribe)|fleet\/requests(?:\/.*)?)$/, label: 'dashboard mutations' },
   { minScope: 'no-terminal', methods: ['GET', 'POST', 'DELETE'], match: /^\/api\/(?:jobs|workers|worker|worker-service)(?:\/.*)?$/, label: 'worker and job routes' },
+  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/queue$/, label: 'work the queue, status' },
+  { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/queue\/stop$/, label: 'work the queue, stop' },
+  // Starting it is an owner action (jobs on this computer are a shell here, and it may bill a key).
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/queue\/work$/, label: 'work the queue, start' },
   // Reading whether this computer runs jobs is fine; turning it on is a shell here: full scope (and the route wants the owner).
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/local-jobs$/, label: 'jobs on this computer, read' },
   { minScope: 'full', methods: ['POST'], match: /^\/api\/local-jobs$/, label: 'jobs on this computer, change' },

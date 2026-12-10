@@ -68,6 +68,8 @@ export interface JobService {
     billing?: JobBilling
     maxBudgetUsd?: number
     maxTurns?: number
+    /** The queue run starting it (lib/jobs/work-queue.ts): no notice of its own. */
+    queue?: string
     /** Makes the agent package for the job once its id is known; an error refuses the job (nothing is saved). */
     buildPackage?: (jobId: string) => Promise<BuiltPackage>
     /** Runs inside the jobs chain right after the job is saved (the card moves here, so nothing can end the job between). Must not throw. */

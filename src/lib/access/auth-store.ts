@@ -137,6 +137,8 @@ export type AuthState = {
   httpsOnly?: boolean
   /** Owner grants not yet told to the other Owner devices and the operator (lib/access/owner-notice). */
   ownerNotices?: OwnerNotice[]
+  /** How many times every Owner device was signed out at once ("sign out all owners"): a queue run notes it when it starts and ends if it changes. */
+  ownerRevokes?: number
   /** The one-time link for this Mac's own browser (lib/access/local-link): its token's digest, when it ends, the code to match. */
   localLinks?: Record<string, { expiresAt: number; code: string; /** When it was spent: it is then dead, and only remembered. */ usedAt?: number }>
   /** Set by loadAuth, never stored: the file is there and cannot be read, so nothing in it is known. */
@@ -259,7 +261,7 @@ const looksLikeState = fits({
   enrollments: opt(mapOf({ expiresAt: num })),
   hosts: opt(listOf({ name: text, nodeId: text, addedAt: num, chat: opt(bool) })),
   passwordHash: opt(hash), recoveryHash: opt(hash), pinHash: opt(hash),
-  enforce: opt(bool), watch: opt(bool), logoutAllAt: opt(num),
+  enforce: opt(bool), watch: opt(bool), logoutAllAt: opt(num), ownerRevokes: opt(num),
   profile: opt(v => v === 'locked' || v === 'home'), terminal: opt(bool),
   remoteSignIn: opt(fits({ pin: opt(bool), password: opt(bool) })),
   httpsOnly: opt(bool),

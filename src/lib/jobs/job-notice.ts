@@ -66,7 +66,7 @@ export function noticeKind(job: Job, events: readonly JobEvent[]): NoticeKind | 
  * A job's own words (and a card's title) as safe plain text for a line the harness writes: one line, short, and with
  * everything Markdown reads (links, emphasis, code, HTML) taken out, so they cannot be dressed up as a link or a notice.
  */
-const oneLine = (s: string, max: number) => {
+export const oneLine = (s: string, max: number) => {
   const t = s.replace(/"/g, "'").replace(/[\[\]()<>*_`\\~|#{}]/g, ' ').replace(/\s+/g, ' ').trim()
   return t.length > max ? `${t.slice(0, max - 1)}…` : t
 }
