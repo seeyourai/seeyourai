@@ -24,6 +24,7 @@ import { authCommands } from './cli/auth.ts'
 import { appCommands } from './cli/apps.ts'
 import { planCommands } from './cli/plan.ts'
 import { machineCommands } from './cli/machine.ts'
+import { ownResponsibilityCommands } from './cli/own-responsibility-cli.ts'
 import { workerCommands } from './cli/workers.ts'
 import { browserCommands } from './cli/browser.ts'
 import { internalCommands } from './cli/internal.ts'
@@ -52,6 +53,7 @@ export const COMMANDS: readonly Command[] = [
   ...appCommands,
   ...planCommands,
   ...machineCommands,
+  ...ownResponsibilityCommands,
   ...workerCommands,
   ...browserCommands,
   ...internalCommands,
@@ -78,7 +80,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Apps', ['app', 'provision']],
   ['Worker computers and jobs', ['worker', 'job', 'queue']],
   ['Usage and plan', ['usage', 'limits']],
-  ['This machine', ['spawn-session', 'spawn-worktree', 'tick', 'install-cron', 'update', 'migrate', 'uninstall', 'version']],
+  ['This machine', ['spawn-session', 'spawn-worktree', 'responsibility', 'tick', 'install-cron', 'update', 'migrate', 'uninstall', 'version']],
 ]
 
 /** What the short help (`seeyourai --help`) lists: the first things a newcomer runs. The rest is in `--help all`. */

@@ -35,5 +35,7 @@ function exampleMachine(root: string, host: string, missing: boolean): void {
 
 export async function serve(ctx: StageCtx): Promise<void> {
   exampleMachine(ctx.root, ctx.host, ctx.arg === 'missing')
-  await startExample({ ctx, hasSession: () => true })
+  // The Computers page also carries the macOS-only "agents answer for themselves" switch (arg `own-resp`: turned on).
+  if (ctx.arg === 'own-resp') writeFileSync(join(ctx.root, '.seeyourai', 'computer-settings.json'), JSON.stringify({ agentsOwnResponsibility: true }))
+  await startExample({ ctx, hasSession: () => true, botAdmin: { ownResponsibilityPlatform: 'darwin' } })
 }

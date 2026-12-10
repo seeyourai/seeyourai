@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-sdk'].includes(args[0] ?? ''),
+  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-sdk', 'exec-disclaimed'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -87,6 +87,13 @@ async function cmdInternal(args: string[]): Promise<void> {
     if (!assets().has(rel)) die(`no such file in this seeyourai: ${rel}`)
     process.stdout.write(assets().path(rel) + '\n')
     return
+  }
+
+  // The watchdog's launch when agents answer for themselves (lib/bot/own-responsibility.ts): becomes
+  // the agent's program, macOS warnings then name it. Everything after the word is the command.
+  if (sub === 'exec-disclaimed') {
+    const { runExecDisclaimed } = await import('../commands/exec-disclaimed.ts')
+    process.exit(await runExecDisclaimed(args.slice(1)))
   }
 
   // Why the dashboard service here is not this home's, or nothing (install.sh asks).
