@@ -32,6 +32,7 @@ import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, ErrorBox, Panel, Stat } from '../components/basics.tsx'
 import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { RunsList } from '../components/RunsList.tsx'
+import { ChannelsCheck } from '../components/ChannelsCheck.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
 import { BrainFolderPanel } from '../components/BrainFolderPanel.tsx'
 import { AboutYouPanel } from '../components/AboutYouPanel.tsx'
@@ -581,6 +582,7 @@ export function MachinesView() {
       </Section>
 
       <DashboardService />
+      <Section title="Agent messages"><ChannelsCheck /></Section>
       <LocalJobsPanel />
 
       {(workerList.length > 0 || invites.length > 0 || isOwner) && (

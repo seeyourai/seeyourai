@@ -163,6 +163,9 @@ async function migrateAfterUpdate(run: readonly string[], out: (l: string) => vo
   const p = Bun.spawn([...run, 'migrate'], { stdout: 'inherit', stderr: 'inherit', env: process.env })
   const code = await p.exited
   if (code !== 0) out('The update itself is done; the migrations did not finish. Run `seeyourai migrate` to see why and try again.')
+  // A new Claude Code or harness may change whether channels work here: ask again (a few seconds, no model).
+  // Its answer is only kept; nothing here fails the update.
+  else if (process.env.SEEYOURAI_TEST_SANDBOX !== '1') await Bun.spawn([...run, 'delivery', 'check'], { stdout: 'inherit', stderr: 'ignore', env: process.env, timeout: 90_000, killSignal: 'SIGKILL' }).exited.catch(() => {})
   return code
 }
 

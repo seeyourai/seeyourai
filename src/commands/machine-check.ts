@@ -24,18 +24,21 @@ import { DAEMON_LABEL, DAEMON_UNIT, daemonUnit, daemonUnitPath, type DaemonUnit 
 import { NO_USER_SYSTEMD, userServicesUp } from '../lib/system/service-manager.ts'
 import { howToInstall, toolDirs } from '../lib/system/tool-dirs.ts'
 import { lastTickAt, TICK_STALE_MS, tickIsRunning } from './ops-alert.ts'
-import { readDeliveryRecord } from './delivery.ts'
+import { readClaudeVersion } from '../lib/claude/claude-version.ts'
+import { computerSide, readDeliveryRecord } from './delivery.ts'
 import { deliveryStatus } from '../lib/channels/delivery.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
 import { assets } from '../lib/core/assets.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
+import { checkText } from '../lib/channels/channels-check.ts'
+import { readChannelsCheck, readComputerDelivery } from './channels-check.ts'
 import { describeRegistry, readRecord, readRegistryConfig, readShare } from '../lib/system/registry-checkin.ts'
 import { parseTelegramBase, telegramUpstreamNote, type TelegramBase } from './telegram-upstream-check.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'cli'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'cli'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -341,6 +344,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     })
   }
   add('channels', 'Channel messages', false, () => channelDelivery(d.seeyouraiHome))
+  add('channels-check', 'Claude Code channels', false, () => channelsCheckRow(d.seeyouraiHome, now))
   // Only when Claude Code has a newer official plugin than ours is based on: a note, not a fault.
   const upstream = wanted('telegram') ? await telegramNote(home, d.telegramBase).catch(() => null) : null
   if (upstream) add('telegram', 'Telegram', false, () => ({ state: 'warn', detail: upstream }))
@@ -360,15 +364,27 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   return Promise.all(checks)
 }
 
+/** What the computer's own channels check (channels-check.ts) found, and what agents do about it. */
+function channelsCheckRow(seeyouraiHome: string, now: number): Found {
+  const c = readChannelsCheck(seeyouraiHome)
+  const detail = `${checkText(c, now)}. All agents on this computer: ${readComputerDelivery(seeyouraiHome)}.`
+  const fix = { text: 'Check again with: seeyourai delivery check', command: 'seeyourai delivery check' }
+  if (!c) return { state: 'ok', detail: 'Not checked yet. Run: seeyourai delivery check' }
+  if (c.state === 'off') return { state: 'warn', detail: `${detail} Agents get their messages typed into their session instead.`, fix }
+  return c.state === 'unknown' ? { state: 'warn', detail, fix } : { state: 'ok', detail }
+}
+
 /**
  * Do channel messages reach the bots? Each Claude bot's watchdog records it when Claude Code
  * says they can't (lib/channels/delivery.ts). Typed instead is a warning; lost is a failure.
  */
 async function channelDelivery(seeyouraiHome: string): Promise<Found> {
   const said: { bot: string; text: string; error?: boolean }[] = []
+  // Same test as a launch: a check from another Claude Code no longer counts (fleet and the dashboard go by age alone).
+  const claudeVersion = await readClaudeVersion(Bun.which('claude', { PATH: process.env.PATH ?? '' }) ?? 'claude').catch(() => undefined)
   for (const { name, env } of (await readDeclared(botsDirOf(seeyouraiHome), { sort: true, unreadable: 'empty' })) ?? []) {
     if (env.BOT_PROVIDER && env.BOT_PROVIDER !== 'claude') continue
-    const s = deliveryStatus({ raw: env, record: readDeliveryRecord(join(declaredBotDir(seeyouraiHome, name, env), '.watchdog')) })
+    const s = deliveryStatus({ raw: env, record: readDeliveryRecord(join(declaredBotDir(seeyouraiHome, name, env), '.watchdog')), ...computerSide(seeyouraiHome, { claudeVersion }) })
     if (s.error || (s.mode === 'typed' && env.BOT_DELIVERY?.trim() !== 'typed')) said.push({ bot: name, ...s })
   }
   if (!said.length) return { state: 'ok', detail: 'No agent has found them off.' }

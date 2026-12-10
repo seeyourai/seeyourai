@@ -122,11 +122,12 @@ export interface LaunchDelivery {
 }
 
 /** How the next launch delivers. `record` must already be one that stands (recordStands). */
-export function chooseDelivery(o: { setting: DeliverySetting; provider?: string; record?: DeliveryRecord }): LaunchDelivery {
+export function chooseDelivery(o: { setting: DeliverySetting; provider?: string; record?: DeliveryRecord; /** The computer's check (channels-check.ts), when it still stands and says off. */ computerOff?: { reason: string; at: string } }): LaunchDelivery {
   if (o.provider) return { mode: 'typed', why: `it runs on ${o.provider}`, check: 'none' }
   if (o.setting === 'typed') return { mode: 'typed', why: 'BOT_DELIVERY=typed', check: 'none' }
   if (o.setting === 'channels') return { mode: 'channels', why: 'BOT_DELIVERY=channels', check: 'report' }
   if (o.record?.outcome === 'unavailable') return { mode: 'typed', why: `channels were found off at ${o.record.at}: ${o.record.reason}`, check: 'none' }
+  if (o.computerOff) return { mode: 'typed', why: `channels are off on this computer (checked ${o.computerOff.at}): ${o.computerOff.reason}`, check: 'none' }
   return { mode: 'channels', why: 'BOT_DELIVERY=auto', check: 'fallback' }
 }
 
@@ -155,12 +156,13 @@ export interface DeliveryStatus {
 }
 
 /** What doctor, status and the dashboard say about a bot. From its .env and its record. */
-export function deliveryStatus(o: { raw: Readonly<Record<string, string | undefined>>; provider?: string; record?: DeliveryRecord | null }): DeliveryStatus {
-  const { setting, error } = deliverySetting(o.raw)
+export function deliveryStatus(o: { raw: Readonly<Record<string, string | undefined>>; provider?: string; record?: DeliveryRecord | null; /** The computer's default, followed when the agent sets none. */ computer?: DeliverySetting; computerOff?: boolean }): DeliveryStatus {
+  const { setting, error } = (o.raw.BOT_DELIVERY ?? '').trim() === '' && o.computer ? { setting: o.computer, error: undefined } : deliverySetting(o.raw)
   if (o.provider) return { mode: 'typed', text: `delivery: typed — runs on ${o.provider}` }
   const rec = o.record ?? undefined
   if (error) return { mode: setting === 'typed' ? 'typed' : 'channels', text: `delivery: ${error}`, error: true }
-  if (setting === 'typed') return { mode: 'typed', text: 'delivery: typed — set by BOT_DELIVERY=typed' }
+  if (setting === 'typed') return { mode: 'typed', text: (o.raw.BOT_DELIVERY ?? '').trim() === '' ? 'delivery: typed — set for all agents on this computer' : 'delivery: typed — set by BOT_DELIVERY=typed' }
+  if (setting === 'auto' && o.computerOff && !rec) return { mode: 'typed', text: 'delivery: typed — channels are off on this computer' }
   if (rec?.outcome === 'config-error') return { mode: 'channels', text: `delivery: channels — error: ${rec.server}: ${rec.reason}`, error: true }
   if (rec?.outcome === 'unavailable') {
     const why = unavailableText(rec.kind, rec.reason)

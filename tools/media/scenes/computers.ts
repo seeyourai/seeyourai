@@ -62,7 +62,19 @@ const localJobs = {
   clip: '[data-testid="local-jobs"]',
 }
 
+// "Claude Code channels" on this computer: found off by the organization, so all agents here start typed.
+const channels: Omit<Shot, 'size'> = {
+  ...still,
+  path: '/machines',
+  init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+  answer: { '**/api/channels-check': { check: { state: 'off', kind: 'policy', reason: 'not enabled by org policy', at: new Date(NOW - 4 * 60_000).toISOString() }, text: 'Turned off by your organization, checked 4 min ago', delivery: 'auto', running: false, isOwner: true } },
+  ready: `!!document.querySelector('[data-testid="channels-check"]') && document.body.innerText.includes('Turned off by your organization')`,
+  clip: '[data-testid="channels-check"]',
+}
+
 export const scenes: Scene[] = [
+  shot('machines-channels-check-phone', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on a phone', 'local-jobs', { ...channels, size: [390, 844] }),
+  shot('machines-channels-check-desktop', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on desktop', 'local-jobs', { ...channels, size: [1280, 880] }),
   shot('machines-local-jobs-phone', 'Jobs on this computer itself, on a phone: the switch, how many at once, and its runs', 'local-jobs', { ...localJobs, size: [390, 844] }),
   shot('machines-local-jobs-desktop', 'Jobs on this computer itself, on desktop', 'local-jobs', { ...localJobs, size: [1280, 880] }),
   shot('machines-worker-phone', 'Computers with an enrolled worker instance on a phone', 'worker-management', { ...workers, size: [390, 844] }),

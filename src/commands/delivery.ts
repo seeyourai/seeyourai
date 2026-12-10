@@ -22,18 +22,20 @@ import {
   applyTypedDelivery,
   chooseDelivery,
   classifyChannelLogs,
-  deliverySetting,
   deliveryStatus,
   recordStands,
   unavailableText,
   type ChannelCheck,
   type DeliveryRecord,
+  type DeliverySetting,
   type DeliveryStatus,
   type LaunchDelivery,
 } from '../lib/channels/delivery.ts'
 import { claudeCacheRoot, launchLogs } from '../lib/claude/mcp-logs.ts'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { sleep } from '../lib/system/proc.ts'
+import { effectiveSetting } from '../lib/channels/channels-check.ts'
+import { noteFromLaunch, readComputerDelivery, standingOff } from './channels-check.ts'
 
 export const deliveryRecordPath = (stateDir: string) => join(stateDir, 'channel-delivery.json')
 
@@ -55,8 +57,14 @@ export function clearDeliveryRecord(stateDir: string): void {
 }
 
 /** How a bot's messages reach it, in one line, for doctor, status and the dashboard. */
-export function botDelivery(ctx: Pick<BotContext, 'raw' | 'provider' | 'stateDir'>): DeliveryStatus {
-  return deliveryStatus({ raw: ctx.raw, provider: ctx.provider?.name, record: readDeliveryRecord(ctx.stateDir) })
+export function botDelivery(ctx: Pick<BotContext, 'raw' | 'provider' | 'stateDir' | 'seeyouraiHome'>): DeliveryStatus {
+  return deliveryStatus({ raw: ctx.raw, provider: ctx.provider?.name, record: readDeliveryRecord(ctx.stateDir), ...computerSide(ctx.seeyouraiHome) })
+}
+
+/** What the computer says for agents that set nothing: its default, and whether its check found channels off. */
+export function computerSide(seeyouraiHome: string, o: { claudeVersion?: string; now?: number } = {}): { computer: DeliverySetting; computerOff: boolean } {
+  // The same test a launch uses: a check that is stale, or from another Claude Code, no longer counts.
+  return { computer: readComputerDelivery(seeyouraiHome), computerOff: !!standingOff(seeyouraiHome, { claudeVersion: o.claudeVersion, now: o.now ?? Date.now() }) }
 }
 
 export interface DeliveryDeps {
@@ -75,8 +83,10 @@ export interface PlannedLaunch {
 
 /** Before a launch: how it delivers, and the environment that says so. Logs the decision. */
 export async function planLaunchDelivery(ctx: BotContext, log: Logger, deps: DeliveryDeps): Promise<PlannedLaunch> {
-  const { setting, error } = deliverySetting(ctx.raw)
+  // An agent's own BOT_DELIVERY wins; with none it follows the computer's default (channels-check.ts).
+  const { setting, error, own } = effectiveSetting(ctx.raw, readComputerDelivery(ctx.seeyouraiHome))
   if (error) await log(`delivery: ${error}`)
+  if (!own && setting !== 'auto') await log(`delivery: ${setting} for all agents on this computer`)
   let record = readDeliveryRecord(ctx.stateDir) ?? undefined
   if (record?.outcome === 'unavailable' && setting === 'auto' && !ctx.provider) {
     const st = recordStands(record, { claudeVersion: await deps.claudeVersion(), now: (deps.now ?? Date.now)() })
@@ -86,7 +96,8 @@ export async function planLaunchDelivery(ctx: BotContext, log: Logger, deps: Del
       record = undefined
     }
   }
-  const delivery = chooseDelivery({ setting, provider: ctx.provider?.name, record })
+  const computerOff = setting === 'auto' && !ctx.provider && !record ? standingOff(ctx.seeyouraiHome, { claudeVersion: await deps.claudeVersion(), now: (deps.now ?? Date.now)() }) : undefined
+  const delivery = chooseDelivery({ setting, provider: ctx.provider?.name, record, computerOff })
   await log(`delivery: ${delivery.mode} (${delivery.why})`)
   if (delivery.mode === 'channels' || ctx.provider) return { delivery, env: ctx.childEnv }
   const env = { ...ctx.childEnv }
@@ -148,6 +159,7 @@ async function act(ctx: BotContext, o: CheckOpts, check: ChannelCheck): Promise<
   }
   if (check.outcome === 'registered') {
     if (readDeliveryRecord(ctx.stateDir)) clearDeliveryRecord(ctx.stateDir)
+    noteFromLaunch(ctx.seeyouraiHome, { state: 'allowed' }, { claudeVersion: await o.deps.claudeVersion().catch(() => undefined), now: (o.deps.now ?? Date.now)() })
     await log('delivery: channels work (Claude Code registered their messages)')
     return 'registered'
   }
@@ -156,6 +168,7 @@ async function act(ctx: BotContext, o: CheckOpts, check: ChannelCheck): Promise<
   const version = await o.deps.claudeVersion().catch(() => undefined)
   if (version) rec.claudeVersion = version
   writeDeliveryRecord(ctx.stateDir, rec)
+  if (check.outcome === 'unavailable' && check.kind === 'policy') noteFromLaunch(ctx.seeyouraiHome, { state: 'off', kind: check.kind, reason: check.reason }, { claudeVersion: version, now: (o.deps.now ?? Date.now)() })
   const isNew = before?.outcome !== rec.outcome || before.kind !== rec.kind || before.server !== rec.server
 
   if (check.outcome === 'config-error') {

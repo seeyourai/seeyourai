@@ -35,7 +35,7 @@ export type ChannelServer = (typeof CHANNEL_SERVERS)[number]
  *   a compiled binary  <the binary> internal channel <name>   (the server is built into it)
  * `binary`: the binary to name; by default this process, when it is one.
  */
-export function channelServerSpec(name: ChannelServer, harnessDir: string, binary: string | null = compiledBinary()): McpServerSpec {
+export function channelServerSpec(name: ChannelServer | 'probe', harnessDir: string, binary: string | null = compiledBinary()): McpServerSpec {
   return binary ? { command: binary, args: ['internal', 'channel', name] } : { command: 'bun', args: [...bunSafeFlags(harnessDir), join(harnessDir, 'channels', name, 'server.ts')] }
 }
 
@@ -47,6 +47,8 @@ export function missingChannelServer(name: ChannelServer, harnessDir: string, bi
   return existsSync(file) ? null : `its harness (${harnessDir}) has no ${name} channel: update it first`
 }
 
+/** The do-nothing channel server the channels check starts (channels/probe, src/commands/channels-check.ts); no agent has it. */
+export const probeServerSpec = (harnessDir: string, binary?: string | null): McpServerSpec => channelServerSpec('probe', harnessDir, binary)
 export const mailServerSpec = (harnessDir: string, binary?: string | null): McpServerSpec => channelServerSpec('mail', harnessDir, binary)
 export const webServerSpec = (harnessDir: string, binary?: string | null): McpServerSpec => channelServerSpec('web', harnessDir, binary)
 export const schedulerServerSpec = (harnessDir: string, binary?: string | null): McpServerSpec => channelServerSpec('scheduler', harnessDir, binary)

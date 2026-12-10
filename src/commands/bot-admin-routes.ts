@@ -28,6 +28,8 @@ import { terminalPermission, terminalRefusalResponse } from './terminal-access.t
 import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
 import { renameUsername, UsernameError } from './bot-username.ts'
 import { botService, bringUp, declaredBot, managedElsewhere, setBotService, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
+import { channelsCheckRoute } from './channels-check-routes.ts'
+import type { ProbeDeps } from './channels-check.ts'
 import { daemonServiceInstalled, installDaemonService, type DaemonInstallOpts } from './daemon-service.ts'
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
@@ -56,6 +58,8 @@ import { chosenBypass, decideDefault, PERMISSIONS_KEY } from '../lib/bot/permiss
 
 export interface BotAdminDeps {
   lifecycle?: Partial<LifecycleDeps> & { watchdogCommand?: string[] }
+  /** A test's probe of Claude Code (channels-check.ts). */
+  channelsProbe?: Partial<ProbeDeps>
   daemonService?: Pick<DaemonInstallOpts, 'platform' | 'home' | 'env' | 'exec'>
   create?: Partial<NewBotDeps>
   ready?: ReadyDeps
@@ -133,6 +137,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await controlRoutes(req, url, ctx, o)) ??
     (await lifecycleRoutes(req, url, ctx, o)) ??
     (await dashboardServiceRoute(req, url, ctx, o)) ??
+    (await channelsCheckRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, probe: o.deps?.channelsProbe })) ??
     (await providerRoutes(req, url, ctx, o)) ??
     (await telegramRoutes(req, url, ctx, o)) ??
     (await sdkRoutes(req, url, ctx, o)) ??
