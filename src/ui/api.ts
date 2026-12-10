@@ -880,12 +880,12 @@ export type BotBoard = Board & { bot: string }
 export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
 
 /** One board of the install (GET /api/boards, lib/bot/board-manage.ts): its prefix, card counts and the bots on it. */
-export interface BoardSpace { space: string; prefix: string; open: number; done: number; ideas: number; todo: number; doing: number; needsYou: number; bots: string[]; exists: boolean }
+export interface BoardSpace { space: string; prefix: string; open: number; done: number; ideas: number; todo: number; doing: number; needsYou: number; bots: string[]; /** The agents it is restricted to; empty (or absent from an older computer): open to every agent. */ agents?: string[]; exists: boolean }
 /** A bot still on its own old backlog/ folder, shown as a board of its own. */
 export interface OldBoard { bot: string; prefix: string; todo: number; doing: number; needsYou: number }
 export interface BoardSpaces { spaces: BoardSpace[]; old?: OldBoard[]; unmoved: string[] }
 /** One board with its tasks (GET /api/boards/<space>/board). */
-export interface SpaceBoard { space: string; bots: string[]; board: Board }
+export interface SpaceBoard { space: string; bots: string[]; agents?: string[]; board: Board }
 /** What each bot is working on and has queued (GET /api/board/work?fleet): this computer's bots in `bots`, the others' in `remote`. */
 export interface BotWorkItem { id: string; title: string; position?: number; priority?: string; waiting?: boolean }
 /** A finished card (Home's Board view); a computer on an older version sends none. */
@@ -1138,6 +1138,8 @@ export const api = {
   newBoard: (name: string, prefix?: string) => postJSON<BoardSpaces & { ok: true; space: string; prefix: string }>('/api/boards', { action: 'new', name, ...(prefix ? { prefix } : {}) }),
   /** `space` is a board's name or `default` (the shared one). */
   useBoard: (bot: string, space: string) => postJSON<BoardSpaces & { ok: true }>('/api/boards', { action: 'use', bot, space }),
+  /** Restrict a board to some agents, or open it to every agent with an empty list (a signed-in Full or Owner session only). */
+  setBoardAgents: (space: string, agents: string[]) => postJSON<BoardSpaces & { ok: true; space: string; agents: string[] }>('/api/boards', { action: 'agents', space, agents }),
   /** This computer's bots only: no other computer is asked (a bot's own page needs no more). */
   boardWorkHere: () => getJSON<BoardWork>('/api/board/work?local=1'),
   /** The log of card changes: one bot's, or (no bot) every bot on this computer. */

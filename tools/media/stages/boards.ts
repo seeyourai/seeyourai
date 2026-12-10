@@ -1,6 +1,6 @@
 // Boards: three bots on demo-host and the install's boards in the brain: the shared default board (prefix HOME,
 // helperbot works on it), a board "code" (prefix CODE) that codebot was given, and researchbot, still on its own
-// old backlog/ folder (prefix RES), which the overview shows as a board of its own.
+// old backlog/ folder (prefix RES). The "code" board is restricted to codebot (agents: [codebot] in its config.yml), which the overview shows as a board of its own.
 // bot-spaces.json is the real file (lib/bot/board-spaces.ts); the cards are Backlog.md files made the way the board makes them.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -11,10 +11,10 @@ import { hostStandIns, standIns, startExample, HOUR, type StageCtx } from '../li
 const MIN = 60_000
 const BOTS = ['codebot', 'helperbot', 'researchbot']
 
-function space(dir: string, prefix: string, now: number, cards: [string, string, string[]?][]): void {
+function space(dir: string, prefix: string, now: number, cards: [string, string, string[]?][], agents: string[] = []): void {
   mkdirSync(join(dir, 'tasks'), { recursive: true })
   mkdirSync(join(dir, 'drafts'), { recursive: true })
-  writeFileSync(join(dir, 'config.yml'), `project_name: "Board"\ndefault_status: "To Do"\nstatuses: ["To Do", "In Progress", "Done"]\nlabels: []\ntask_prefix: "${prefix}"\n`)
+  writeFileSync(join(dir, 'config.yml'), `project_name: "Board"\ndefault_status: "To Do"\nstatuses: ["To Do", "In Progress", "Done"]\nlabels: []\ntask_prefix: "${prefix}"\n${agents.length ? `agents: [${agents.map(a => `"${a}"`).join(', ')}]\n` : ''}`)
   cards.forEach(([title, status, assignee], i) => {
     const id = `${prefix.toUpperCase()}-${i + 1}`
     writeFileSync(join(dir, 'tasks', `${id.toLowerCase()} - ${title}.md`), newTaskFile({ id, title, status, assignee: assignee ?? [], labels: [], ordinal: (i + 1) * 1000, description: '' }, new Date(now - (i + 1) * HOUR)))
@@ -39,7 +39,7 @@ function exampleMachine(root: string, host: string, now: number): void {
     ['Order soil sensor batteries', 'In Progress', ['@helperbot']], ['Pick a day for the plumber', 'To Do', ['@human']], ['Book the ferry', 'To Do', ['@helperbot']],
     ['Choose a paint colour', 'To Do', ['@human']], ['Water the tomatoes', 'Done'], ['Renew the licence', 'Done'],
   ])
-  space(join(boards, 'code'), 'code', now, [['Fix the login redirect', 'In Progress', ['@codebot']], ['Review the release notes', 'To Do', ['@human']], ['Add a retry to the sync', 'To Do', ['@codebot']], ['Update the docs build', 'To Do', ['@codebot']]])
+  space(join(boards, 'code'), 'code', now, [['Fix the login redirect', 'In Progress', ['@codebot']], ['Review the release notes', 'To Do', ['@human']], ['Add a retry to the sync', 'To Do', ['@codebot']], ['Update the docs build', 'To Do', ['@codebot']]], ['codebot'])
   writeFileSync(join(boards, 'bot-spaces.json'), JSON.stringify({ bots: { codebot: 'code' } }, null, 2) + '\n')
   // researchbot is not moved: its own backlog/ folder.
   space(join(root, 'bots', 'researchbot', 'backlog'), 'res', now, [['Compare three label printers', 'In Progress', ['@researchbot']], ['Summarise the warranty terms', 'To Do', ['@researchbot']], ['Find a quieter fan', 'To Do', ['@researchbot']]])

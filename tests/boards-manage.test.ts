@@ -16,7 +16,7 @@ import { mkdtemp } from './tmp'
 
 // The page is browser code (src/ui/tsconfig), so it is loaded the way the other render tests do.
 const ui = (f: string) => import(`../src/ui/${f}`)
-type PanelProps = { manage?: boolean; data: { spaces: object[]; unmoved: string[] }; err?: string | null; onMake: (n: string, p?: string) => Promise<void>; onUse: (b: string, s: string) => Promise<void> }
+type PanelProps = { manage?: boolean; data: { spaces: object[]; unmoved: string[] }; err?: string | null; onMake: (n: string, p?: string) => Promise<void>; onUse: (b: string, s: string) => Promise<void>; onAgents: (s: string, a: string[]) => Promise<void> }
 const { BoardsPanel } = (await ui('views/BoardsView.tsx')) as { BoardsPanel: (p: PanelProps) => ReactElement }
 
 afterEach(() => setBoardsRoot(null))
@@ -209,7 +209,7 @@ describe('the Boards page', () => {
     expect(spaceLabel('default')).toBe('Shared (default)')
   })
   test('lists every board with prefix, counts and bots, the new-board form and a select per bot', () => {
-    const html = renderToStaticMarkup(createElement(BoardsPanel, { data, manage: true, onMake: async () => {}, onUse: async () => {} }))
+    const html = renderToStaticMarkup(createElement(BoardsPanel, { data, manage: true, onMake: async () => {}, onUse: async () => {}, onAgents: async () => {} }))
     for (const words of ['Shared', 'TASK-', 'GARD-', 'Agents: gardenbot', 'New board', 'Make the board', 'Board for helperbot', 'Board for oldbot']) expect(html).toContain(words)
   })
 })

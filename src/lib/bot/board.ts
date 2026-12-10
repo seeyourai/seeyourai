@@ -396,7 +396,7 @@ export function withoutLinksTo(raw: string, vacated: string): string | null {
 
 // ---------------------------------------------------------------- config
 
-export interface BoardConfig { statuses: string[]; defaultStatus: string; prefix: string; /** Earlier prefixes (lower case): `prefix_aliases` in config.yml, an extra key Backlog.md leaves alone. */ aliases: string[] }
+export interface BoardConfig { statuses: string[]; defaultStatus: string; prefix: string; /** Earlier prefixes (lower case): `prefix_aliases` in config.yml, an extra key Backlog.md leaves alone. */ aliases: string[]; /** The agents (lower case) that may use this board: `agents` in config.yml, an extra key Backlog.md leaves alone. Empty: open to every agent. */ agents: string[] }
 
 /**
  * The config in `text` (null: there is none). `fresh` is the prefix a board with no config of its
@@ -407,9 +407,10 @@ export function readConfig(text: string | null, fresh?: string): BoardConfig {
   const statuses = readList(d ? get(d, 'statuses') : undefined)
   const prefix = (d ? readScalar(get(d, 'task_prefix')) : '').replace(/[^A-Za-z0-9_-]/g, '') || (text === null && fresh ? fresh.toLowerCase() : 'task')
   const aliases = [...new Set(readList(d ? get(d, 'prefix_aliases') : undefined).map(a => a.replace(/[^A-Za-z0-9_-]/g, '').toLowerCase()).filter(a => a && a !== prefix.toLowerCase()))]
+  const agents = [...new Set(readList(d ? get(d, 'agents') : undefined).map(a => a.replace(/^@/, '').trim().toLowerCase()).filter(Boolean))]
   const list = statuses.length ? statuses : DEFAULT_STATUSES
   const def = d ? readScalar(get(d, 'default_status')) : ''
-  return { statuses: list, defaultStatus: list.includes(def) ? def : list[0]!, prefix, aliases }
+  return { statuses: list, defaultStatus: list.includes(def) ? def : list[0]!, prefix, aliases, agents }
 }
 
 // ---------------------------------------------------------------- the folder
@@ -458,7 +459,7 @@ export function toBoard(exists: boolean, cfg: BoardConfig, tasks: BoardTask[], i
   const statuses = [...cfg.statuses]
   for (const t of tasks) if (t.status && !statuses.includes(t.status)) statuses.push(t.status)
   const doneStatus = statuses.find(s => s.toLowerCase() === 'done') ?? statuses[statuses.length - 1]!
-  return { exists, statuses, defaultStatus: cfg.defaultStatus, doneStatus, tasks: [...tasks].sort(byPosition), ideas: [...ideas].sort(byPosition), prefix: cfg.prefix.toUpperCase(), prefixAliases: cfg.aliases.map(a => a.toUpperCase()) }
+  return { exists, statuses, defaultStatus: cfg.defaultStatus, doneStatus, tasks: [...tasks].sort(byPosition), ideas: [...ideas].sort(byPosition), prefix: cfg.prefix.toUpperCase(), prefixAliases: cfg.aliases.map(a => a.toUpperCase()), ...(cfg.agents.length ? { agents: cfg.agents } : {}) }
 }
 
 /** The board of a bot: what is in backlog/, or the empty one when there is none. `bot` (its name) says what prefix a board with no config yet will start with. */
@@ -500,6 +501,7 @@ export const DEFAULT_CONFIG = (cfg: BoardConfig) => [
   'date_format: yyyy-mm-dd hh:mm',
   `task_prefix: "${cfg.prefix.toLowerCase()}"`,
   ...(cfg.aliases.length ? [`prefix_aliases: [${cfg.aliases.map(a => `"${a}"`).join(', ')}]`] : []),
+  ...(cfg.agents.length ? [`agents: [${cfg.agents.map(a => `"${a}"`).join(', ')}]`] : []),
   '',
 ].join('\n')
 

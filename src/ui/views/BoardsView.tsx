@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react'
 import { api, type BoardSpaces, type SpaceBoard } from '../api.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
-import { botChoices, boardRows, countsText, SHARED, spaceLabel, type BoardRow } from '../board-choice.ts'
+import { accessText, botChoices, boardRows, countsText, knownAgents, SHARED, spaceLabel, type BoardRow } from '../board-choice.ts'
 import { BoardTab, BoardView } from '../components/BoardTab.tsx'
 import { taskHref } from '../bot-tabs.ts'
 import { Link } from '../components/bot-parts.tsx'
@@ -18,6 +18,7 @@ import { Field } from '../components/form-parts.tsx'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 export function BoardsView() {
@@ -61,6 +62,7 @@ function OneBoard({ space }: { space: string }) {
       <BackToBoards />
       <div className="ph mb-0!"><h1>{spaceLabel(space, data.board.prefix).replace(' (default)', '')}</h1></div>
       {data.bots.length > 0 && <div className="small muted">Agents on it: {data.bots.join(', ')}</div>}
+      <div className="small muted" data-testid="board-access">{accessText(data.agents)}</div>
       {error && <ErrorBox error={error} />}
       <BoardView bot={lead ?? space} board={data.board} act={act} readOnly={!lead} onOpen={id => lead && navigate(taskHref(lead, id))} />
     </SectionStack>
@@ -77,11 +79,11 @@ function Overview() {
     setErr(null)
     try { setFresh(await f()) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
   }
-  return <BoardsPanel data={data} err={err} onMake={(name, prefix) => run(() => api.newBoard(name, prefix))} onUse={(bot, space) => run(() => api.useBoard(bot, space))} />
+  return <BoardsPanel data={data} err={err} onMake={(name, prefix) => run(() => api.newBoard(name, prefix))} onUse={(bot, space) => run(() => api.useBoard(bot, space))} onAgents={(space, agents) => run(() => api.setBoardAgents(space, agents))} />
 }
 
 /** The page itself, given what to show and what to do (the tests and the screenshots draw it directly). */
-export function BoardsPanel({ data, err, onMake, onUse, manage = false }: { data: BoardSpaces; err?: string | null; onMake: (name: string, prefix?: string) => Promise<void>; onUse: (bot: string, space: string) => Promise<void>; manage?: boolean }) {
+export function BoardsPanel({ data, err, onMake, onUse, onAgents, manage = false }: { data: BoardSpaces; err?: string | null; onMake: (name: string, prefix?: string) => Promise<void>; onUse: (bot: string, space: string) => Promise<void>; onAgents: (space: string, agents: string[]) => Promise<void>; manage?: boolean }) {
   const [managing, setManaging] = useState(manage)
   const rows = boardRows(data)
   return (
@@ -95,7 +97,7 @@ export function BoardsPanel({ data, err, onMake, onUse, manage = false }: { data
       <div className="flex flex-col gap-2" data-testid="board-rows">
         {rows.map(r => <BoardRowCard key={r.key} r={r} />)}
       </div>
-      {managing && <Manage data={data} onMake={onMake} onUse={onUse} />}
+      {managing && <Manage data={data} onMake={onMake} onUse={onUse} onAgents={onAgents} />}
     </SectionStack>
   )
 }
@@ -111,13 +113,14 @@ function BoardRowCard({ r }: { r: BoardRow }) {
         </div>
         <div className="small muted" data-testid="board-counts">{countsText({ ...r, needsYou: 0 })}</div>
         <div className="small muted">{r.bots.length ? `Agents: ${r.bots.join(', ')}` : 'No agents'}</div>
+        {!r.old && <div className="small muted" data-testid="board-access">{accessText(r.agents)}</div>}
       </Card>
     </Link>
   )
 }
 
 /** Make a board, and choose which board each bot works on. */
-function Manage({ data, onMake, onUse }: { data: BoardSpaces; onMake: (name: string, prefix?: string) => Promise<void>; onUse: (bot: string, space: string) => Promise<void> }) {
+function Manage({ data, onMake, onUse, onAgents }: { data: BoardSpaces; onMake: (name: string, prefix?: string) => Promise<void>; onUse: (bot: string, space: string) => Promise<void>; onAgents: (space: string, agents: string[]) => Promise<void> }) {
   const choices = botChoices(data.spaces, data.unmoved)
   return (
     <>
@@ -140,7 +143,42 @@ function Manage({ data, onMake, onUse }: { data: BoardSpaces; onMake: (name: str
           ))}
         </div>
       </Section>
+      <Section title="Who may use each board">
+        <div className="small muted mb-2">A board is open to every agent unless you pick some. This keeps well-behaved agents to their boards; it is not a lock. An agent with file access, or one that clears its session variable, can still reach the board. You always can.</div>
+        <div className="flex flex-col gap-2">
+          {data.spaces.filter(s => s.exists).map(s => <AccessCard key={s.space} space={s.space} prefix={s.prefix} listed={s.agents ?? []} all={knownAgents(data.spaces, data.unmoved)} onSave={onAgents} />)}
+        </div>
+      </Section>
     </>
+  )
+}
+
+/** One board's access: open to every agent, or restricted to the agents picked. Saved with a button; an empty pick is not a restriction. */
+function AccessCard({ space, prefix, listed, all, onSave }: { space: string; prefix: string; listed: string[]; all: string[]; onSave: (space: string, agents: string[]) => Promise<void> }) {
+  const [restricted, setRestricted] = useState(listed.length > 0)
+  const [picked, setPicked] = useState<string[]>(listed)
+  const [busy, setBusy] = useState(false)
+  const toggle = (a: string, on: boolean) => setPicked(on ? [...new Set([...picked, a])] : picked.filter(x => x !== a))
+  const names = [...new Set([...all, ...listed])].sort((a, b) => a.localeCompare(b))
+  const next = restricted ? [...picked].sort() : []
+  const same = JSON.stringify(next) === JSON.stringify([...listed].sort())
+  const save = async () => { setBusy(true); try { await onSave(space, next) } finally { setBusy(false) } }
+  return (
+    <Card size="sm" className="gap-2 px-3.5 py-3" data-testid={`access-${space}`}>
+      <div className="flex items-baseline gap-2"><b>{spaceLabel(space).replace(' (default)', '')}</b><span className="mono-sm faint">{prefix}-</span></div>
+      <label className="flex min-h-11 items-center justify-between gap-3">
+        <span>Only some agents</span>
+        <Switch checked={restricted} onCheckedChange={setRestricted} aria-label={`Restrict ${space} to some agents`} />
+      </label>
+      {restricted && names.map(a => (
+        <label key={a} className="flex min-h-11 items-center justify-between gap-3" data-testid={`access-${space}-${a}`}>
+          <span className="min-w-0 truncate">{a}</span>
+          <Switch checked={picked.includes(a)} onCheckedChange={on => toggle(a, on)} aria-label={`${a} may use ${space}`} />
+        </label>
+      ))}
+      {restricted && next.length === 0 && <div className="small muted">Pick at least one agent, or turn the restriction off.</div>}
+      <div><Button size="lg" disabled={busy || same || (restricted && next.length === 0)} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</Button></div>
+    </Card>
   )
 }
 

@@ -11,19 +11,21 @@ const boards: Command = {
   help: [
     '  seeyourai boards move [--dry-run] [--bot NAME]   [whole computer] copy each agent\'s backlog/ into the install\'s boards folder (a space per agent), check every file, and leave the old folder as it was',
     '  seeyourai boards list                    [whole computer] every board: prefix, cards, and the agents that work on it',
+    '  seeyourai boards mine [--bot NAME]        [this agent] the boards this agent may use, its home board marked [home]',
+    '  seeyourai boards agents <board> <a,b|open>  [owner only, refused in an agent session] restrict a board to some agents, or open it to every agent (the default)',
     '  seeyourai boards new <name> [--prefix P]  [whole computer] make a board (its prefix is checked against every other board)',
     '  seeyourai boards use <agent> <board|default>  [this agent\'s config] rewrites <agent>.env outside its folder; which board an agent works on (default = the shared one); nothing is moved or deleted',
     '     The folder is <brain root>/boards; the brain root is SEEYOURAI_BRAIN_ROOT or BRAIN_ROOT in ~/.seeyourai/config, else ~/.seeyourai/brain.',
   ],
   run: async args => {
     const [verb, ...rest] = args
-    if (verb === 'list' || verb === 'new' || verb === 'use') {
-      const r = await runBoardsManage(verb, rest, { home: SEEYOURAI_HOME })
+    if (verb === 'list' || verb === 'new' || verb === 'use' || verb === 'mine' || verb === 'agents') {
+      const r = await runBoardsManage(verb, rest, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd() })
       ;(r.code ? process.stderr : process.stdout).write(`${r.text}\n`)
       if (r.code) process.exitCode = r.code
       return
     }
-    if (verb !== 'move') { process.stderr.write('usage: seeyourai boards list | new <name> | use <agent> <board> | move [--dry-run] [--bot NAME]\n'); process.exitCode = 2; return }
+    if (verb !== 'move') { process.stderr.write('usage: seeyourai boards list | mine | agents <board> <agents|open> | new <name> | use <agent> <board> | move [--dry-run] [--bot NAME]\n'); process.exitCode = 2; return }
     let bot: string | undefined
     let dryRun = false
     for (let i = 0; i < rest.length; i++) {

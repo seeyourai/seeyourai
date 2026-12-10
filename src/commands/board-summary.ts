@@ -7,6 +7,7 @@
 import { readFile } from 'node:fs/promises'
 import { botEnvPath, botRefs, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { loadSpaces } from '../lib/bot/board-all.ts'
+import { mayUse } from '../lib/bot/board-access.ts'
 import { isDone, waitingOnHuman, type Board } from '../lib/bot/board.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { displayNameOf, labelOf } from '../lib/bot/display-name.ts'
@@ -36,6 +37,8 @@ export interface RemoteWork { bots: PeerBotWork[]; hosts: PeerHostStatus[] }
 export interface SummaryDeps {
   home: string
   now: () => Date
+  /** Set when an agent asks (its session): boards restricted to other agents are left out. The owner leaves it unset. */
+  asAgent?: string
   /** The other computers' work (the dashboard's /api/board/work); absent = this computer only; null = could not be asked. */
   remote?: () => Promise<RemoteWork | null>
 }
@@ -57,7 +60,7 @@ async function labelFor(home: string, id: string): Promise<string> {
 export async function gatherSummary(d: SummaryDeps): Promise<Summary> {
   const since = d.now().getTime() - DAY_MS
   const refs = await botRefs({ seeyouraiHome: d.home, includeDeclared: true })
-  const boards = (await loadSpaces(refs).catch(() => [] as Awaited<ReturnType<typeof loadSpaces>>)).map(s => ({ bot: s.label, board: s.board as Board | null }))
+  const boards = (await loadSpaces(refs).catch(() => [] as Awaited<ReturnType<typeof loadSpaces>>)).filter(s => !d.asAgent || mayUse(s.board.agents ?? [], d.asAgent)).map(s => ({ bot: s.label, board: s.board as Board | null }))
   const live = boards.flatMap(b => (b.board ? [{ bot: b.bot, board: b.board }] : []))
   const waitingBy = new Map<string, SummaryCard[]>()
   for (const w of waitingOnHuman(live)) {
