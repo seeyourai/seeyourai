@@ -7,6 +7,7 @@
 // replies to its own calls. Everything it touches is injected, so a test runs it in-process with a
 // fake `claude` that prints stream-json.
 
+import { devCliRun } from '../lib/core/dev-run.ts'
 import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { lookup } from 'node:dns/promises'
@@ -855,7 +856,7 @@ function defaultSelfRun(d: RunDeps): readonly string[] {
   if (d.manage?.selfRun) return d.manage.selfRun
   const bin = compiledBinary()
   if (bin) return [bin]
-  return [process.execPath, join(d.manage?.harnessDir ?? assets().root(), 'src', 'cli.ts')]
+  return devCliRun(process.execPath, d.manage?.harnessDir ?? assets().root())
 }
 
 async function appendManageLog(home: string, line: string, ts: number): Promise<void> {

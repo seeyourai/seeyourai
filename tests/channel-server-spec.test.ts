@@ -9,7 +9,7 @@ import { webServerSpec as providerWebSpec } from '../src/commands/bot-provider.t
 describe('channelServerSpec', () => {
   test('from a checkout: bun runs the server file of that harness', () => {
     for (const name of CHANNEL_SERVERS) {
-      expect(channelServerSpec(name, '/opt/harness', null)).toEqual({ command: 'bun', args: [`/opt/harness/channels/${name}/server.ts`] })
+      expect(channelServerSpec(name, '/opt/harness', null)).toEqual({ command: 'bun', args: ['--no-env-file', '--config=/dev/null', `/opt/harness/channels/${name}/server.ts`] })
     }
   })
 
@@ -21,7 +21,7 @@ describe('channelServerSpec', () => {
 
   test('under bun test this is not a binary, so the shorthands give the checkout form', () => {
     expect(mailServerSpec('/h').command).toBe('bun')
-    expect(webServerSpec('/h')).toEqual({ command: 'bun', args: ['/h/channels/web/server.ts'] })
+    expect(webServerSpec('/h')).toEqual({ command: 'bun', args: ['--no-env-file', '--config=/dev/null', '/h/channels/web/server.ts'] })
     expect(schedulerServerSpec('/h', '/b')).toEqual({ command: '/b', args: ['internal', 'channel', 'scheduler'] })
     expect(providerWebSpec('/h')).toEqual(webServerSpec('/h'))
   })

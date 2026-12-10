@@ -202,7 +202,7 @@ describe('launch, delivery, and idle signal with fake codex', () => {
     }
     const start = (name: string) => {
       const spec = config.mcp_servers[name]!
-      expect(spec.args).toEqual([join(process.cwd(), 'channels', name, 'server.ts')])
+      expect(spec.args).toEqual(['--no-env-file', `--config=${join(process.cwd(), 'bunfig.toml')}`, join(process.cwd(), 'channels', name, 'server.ts')])
       return startChannelServer(`channels/${name}/server.ts`, spec.env)
     }
     const mail = start('mail')

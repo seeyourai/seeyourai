@@ -293,7 +293,7 @@ describe('create', () => {
     expect(existsSync(join(dir, 'AGENTS.md'))).toBe(false)
     const mcp = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers
     expect(mcp.mine).toEqual({ command: 'x' })
-    expect(mcp.web.args).toEqual([join(harness, 'channels', 'web', 'server.ts')])
+    expect(mcp.web.args).toEqual(['--no-env-file', '--config=/dev/null', join(harness, 'channels', 'web', 'server.ts')])
   })
 
   test('an existing empty folder: mail and web are approved before the first launch', async () => {

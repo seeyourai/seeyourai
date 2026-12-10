@@ -81,7 +81,7 @@ describe('what comes out', () => {
     expect(env()).toEqual({ BOT_ID: expect.stringMatching(/^bot_[0-9a-f]{32}$/), BOT_DIR: dir, TMUX_SESSION: 'pip', BOT_CMD: `${GOOD_CMD} ${photos()}`, BOT_PROVIDER: 'ollama', BOT_PROVIDER_URL: url, BOT_PROVIDER_MODEL: 'big:latest', BOT_PROVIDER_CONTEXT: '65536', BOT_PROVIDER_REPLY_FALLBACK: '1' })
     expect(statSync(envFile()).mode & 0o777).toBe(0o600)
     const { command, args } = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers.web
-    expect([command, existsSync(args[0])]).toEqual(['bun', true])
+    expect([command, existsSync(args.at(-1))]).toEqual(['bun', true])
     const s = await readProviderState({ envPath: envFile(), bot: 'pip', seeyouraiHome: home, harnessDir: ROOT })
     expect(s).toMatchObject({ provider: 'ollama', model: 'big:latest', notes: [], replies: 'fallback' })
     expect([s.refused, s.blocker, s.suggestedCmd, s.mcpSnippet]).toEqual([undefined, undefined, undefined, undefined])
@@ -131,7 +131,7 @@ describe('what comes out', () => {
     const mcp = join(dir, '.mcp.json')
     writeFileSync(mcp, '{"x":1,"mcpServers":{"other":{"command":"o"}}}')
     await add({ model: 'big' })
-    expect(JSON.parse(readFileSync(mcp, 'utf8'))).toEqual({ x: 1, mcpServers: { other: { command: 'o' }, web: { command: 'bun', args: [`${ROOT}/channels/web/server.ts`] } } })
+    expect(JSON.parse(readFileSync(mcp, 'utf8'))).toEqual({ x: 1, mcpServers: { other: { command: 'o' }, web: { command: 'bun', args: ['--no-env-file', `--config=${ROOT}/bunfig.toml`, `${ROOT}/channels/web/server.ts`] } } })
     expect(said).toEqual([`added the web server to ${mcp}`])
     rmSync(envFile())
     writeFileSync(mcp, '{"mcpServers":{"web":{"command":"mine"}}}')
@@ -146,7 +146,7 @@ describe('what comes out', () => {
     for (const stale of [{ command: 'bun', args: ['/gone/channels/web/server.ts'] }, { command: '/old/seeyourai', args: ['internal', 'channel', 'web'] }]) {
       writeFileSync(mcp, JSON.stringify({ mcpServers: { other: { command: 'o' }, web: stale } }))
       await add({ model: 'big' })
-      expect(JSON.parse(readFileSync(mcp, 'utf8')).mcpServers).toEqual({ other: { command: 'o' }, web: { command: 'bun', args: [`${ROOT}/channels/web/server.ts`] } })
+      expect(JSON.parse(readFileSync(mcp, 'utf8')).mcpServers).toEqual({ other: { command: 'o' }, web: { command: 'bun', args: ['--no-env-file', `--config=${ROOT}/bunfig.toml`, `${ROOT}/channels/web/server.ts`] } })
       expect(said).toEqual([`added the web server to ${mcp}`])
       rmSync(envFile())
     }

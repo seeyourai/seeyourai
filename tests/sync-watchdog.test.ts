@@ -825,10 +825,10 @@ describe('provisionTelegramServer (.mcp.json follows BOT_CMD for server:telegram
       const lines: string[] = []
       const log = async (l: string) => void lines.push(l)
       await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/h', botCmd: ours }), log)
-      expect(await mcpOf(root)).toEqual({ mail: { command: 'bun', args: ['/h/channels/mail/server.ts'] }, telegram: { command: 'bun', args: ['/h/channels/telegram/server.ts'] } })
+      expect(await mcpOf(root)).toEqual({ mail: { command: 'bun', args: ['/h/channels/mail/server.ts'] }, telegram: { command: 'bun', args: ['--no-env-file', '--config=/dev/null', '/h/channels/telegram/server.ts'] } })
 
       await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/new', botCmd: ours }), log)
-      expect((await mcpOf(root)).telegram).toEqual({ command: 'bun', args: ['/new/channels/telegram/server.ts'] })
+      expect((await mcpOf(root)).telegram).toEqual({ command: 'bun', args: ['--no-env-file', '--config=/dev/null', '/new/channels/telegram/server.ts'] })
 
       await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/new', botCmd: plugin }), log)
       expect(Object.keys(await mcpOf(root))).toEqual(['mail'])

@@ -288,8 +288,8 @@ describe('generated files (restricted profile)', () => {
   test('.mcp.json: exactly mail + web from the harness', () => {
     const j = JSON.parse(renderRestrictedMcp('/opt/harness'))
     expect(Object.keys(j.mcpServers).sort()).toEqual(['mail', 'web'])
-    expect(j.mcpServers.web.args).toEqual(['/opt/harness/channels/web/server.ts'])
-    expect(j.mcpServers['mail'].args).toEqual(['/opt/harness/channels/mail/server.ts'])
+    expect(j.mcpServers.web.args).toEqual(['--no-env-file', '--config=/dev/null', '/opt/harness/channels/web/server.ts'])
+    expect(j.mcpServers['mail'].args).toEqual(['--no-env-file', '--config=/dev/null', '/opt/harness/channels/mail/server.ts'])
   })
 
   test('plist: launches this bot from its own folder, KeepAlive, XML-escaped', () => {

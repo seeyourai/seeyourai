@@ -5,6 +5,7 @@
 // lock until it has recorded what happened, so a second tick does not start another.
 // On a timeout the command's whole process group is killed.
 
+import { devCliRun } from '../lib/core/dev-run.ts'
 import { chmodSync, closeSync, mkdirSync, openSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
@@ -284,7 +285,7 @@ export function launchWhenCheck(
 /** The detached worker the tick starts. It outlives the tick, and records the result when the check ends. */
 export function spawnWhenWorker(harnessDir: string, bot: string, runId: string): void {
   const args = ['internal', 'schedule-check', bot, runId]
-  const argv = isCompiledPath(import.meta.url) ? [process.execPath, ...args] : [process.execPath, join(harnessDir, 'src', 'cli.ts'), ...args]
+  const argv = isCompiledPath(import.meta.url) ? [process.execPath, ...args] : [...devCliRun(process.execPath, harnessDir), ...args]
   Bun.spawn(argv, { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true }).unref()
 }
 

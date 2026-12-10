@@ -553,6 +553,6 @@ describe('cliCommand: how the daemon runs its own CLI', () => {
   })
   test('a checkout runs bun on its cli.ts', async () => {
     const { cliCommand } = await import('../src/commands/bot-admin-routes.ts')
-    expect(cliCommand(false, '/src/seeyourai', ['bot', 'restart', 'one'])).toEqual([process.execPath, '/src/seeyourai/src/cli.ts', 'bot', 'restart', 'one'])
+    expect(cliCommand(false, '/src/seeyourai', ['bot', 'restart', 'one'])).toEqual([process.execPath, '--no-env-file', '--config=/dev/null', '/src/seeyourai/src/cli.ts', 'bot', 'restart', 'one'])
   })
 })

@@ -14,6 +14,8 @@ and text it reads (a web page, an email, a message from another agent) can try t
 things. Use a machine, or at least a user account, where the worst case is acceptable, and don't
 give an agent credentials it doesn't need.
 
+**The `seeyourai` binary does not load files from the folder it is run in.** It is built with Bun's `bunfig.toml`, `.env`, `tsconfig.json` and `package.json` autoload off, so running it inside a cloned repo or a job's folder cannot run that folder's code or change its settings; a checkout is started with `--no-env-file` and its own bunfig.
+
 **Bypass is a choice per agent, never the default.** Settings → Permissions → "Skip all
 permission checks (dangerous)", in your own signed-in session, or `seeyourai agent permissions
 <agent> bypass` typed by you at a terminal, launches it with `--dangerously-skip-permissions`: no
