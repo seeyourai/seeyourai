@@ -45,6 +45,10 @@ seeyourai is updated. It keeps the plugin's `<channel source="telegram" …>` me
   `permissionChats` in `access.json` if set, else the bot's own chat (`TELEGRAM_CHAT_ID`). Only
   they can answer. Each prompt says which bot asks, why, and the exact command.
 
+- **Typed delivery** ([`telegram/typed.ts`](telegram/typed.ts)). For an agent whose Claude Code drops
+  channel messages (a local model), each message that passed the same gate is typed into its session
+  instead of pushed; see [TELEGRAM.md](../docs/TELEGRAM.md#an-agent-on-a-local-model).
+
 To switch a bot, see [TELEGRAM.md](../docs/TELEGRAM.md#switching-a-bot-to-servertelegram).
 
 An organization can turn channels off. The servers still start, but Claude Code

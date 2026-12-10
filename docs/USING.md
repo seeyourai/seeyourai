@@ -275,7 +275,7 @@ What typed delivery gives up:
 - **Agent Mail is not typed in**: a peer's words would carry your authority. The agent is
   told, in a line of the harness's own, how many mails wait, and reads them with
   `incoming_mail`.
-- **Telegram** (a plugin) can't be typed. Use the Talk tab.
+- **Telegram**: the plugin can't be typed. With seeyourai's own `server:telegram` it is typed in like web messages, and the agent answers with its `reply` tool ([TELEGRAM](TELEGRAM.md#an-agent-on-a-local-model)).
 
 ## Always-on service
 

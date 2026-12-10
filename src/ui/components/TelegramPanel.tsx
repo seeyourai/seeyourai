@@ -81,17 +81,17 @@ export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, o
       {err && <ErrorBox error={err} />}
 
       <label className="small row gap-2 items-center flex-wrap cursor-pointer">
-        <input type="checkbox" checked={st.enabled} disabled={busy !== null || st.localModel}
+        <input type="checkbox" checked={st.enabled} disabled={busy !== null}
           onChange={e => void toggle(e.target.checked)} />
         <b>Telegram {st.enabled ? 'on' : 'off'}</b>
         <span className="tiny faint">loads the Telegram channel in BOT_CMD — takes effect at the agent’s next restart</span>
       </label>
       {st.localModel && (
-        <div className="tiny text-warn mt-1">
-          Telegram is off for this agent: it runs on a local model, and Claude Code turns channel plugins off for those. Switch it to Claude to use Telegram. Web chat works.
+        <div className="tiny faint mt-1">
+          This agent runs on a local model, so each Telegram message is typed into its session, and its answer is sent back to the chat. One at a time, and no permission buttons.
         </div>
       )}
-      {!st.localModel && !st.enabled && !st.hasToken && (
+      {!st.enabled && !st.hasToken && (
         <div className="tiny faint mt-1">Save a bot token below first (from @BotFather on Telegram).</div>
       )}
       {st.enabled && !st.hasToken && (

@@ -41,9 +41,9 @@ export function escapeInjected(text: string): string {
 const attr = (v: string) => escapeInjected(v).replace(/"/g, '&quot;').replace(/\n/g, ' ')
 
 /** Always starts with `<channel`, so it can't be read as a /command or a !shell line. */
-export function channelEnvelope(content: string, meta: Record<string, string>): string {
+export function channelEnvelope(content: string, meta: Record<string, string>, source: 'web' | 'telegram' = 'web'): string {
   const attrs = Object.entries(meta).map(([k, v]) => ` ${k}="${attr(v)}"`)
-  return `<channel source="web"${attrs.join('')}>\n${escapeInjected(content)}\n</channel>`
+  return `<channel source="${source}"${attrs.join('')}>\n${escapeInjected(content)}\n</channel>`
 }
 
 /** Never throws, and never falls back to a notification nobody would receive. */

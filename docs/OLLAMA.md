@@ -159,9 +159,10 @@ launch.
 - **Channel notifications.** Claude Code turns them off on other endpoints. The
   harness doesn't try to get around that. The **web** channel types each message
   into the agent's own tmux session instead, like a schedule (below).
-- **Telegram** (a plugin channel) and **Remote Control**. The launch leaves the
-  Telegram channel out, even when `BOT_CMD` names it, so no poller takes the
-  agent's messages; `BOT_CMD` keeps it for a switch back to Claude.
+- **Remote Control**, and Telegram as a pushed channel. Telegram still works, by
+  typed delivery: the launch loads seeyourai's own `server:telegram` (also when
+  `BOT_CMD` names the plugin), which types each message into the session, and the
+  answer is sent back to the chat ([TELEGRAM](TELEGRAM.md#an-agent-on-a-local-model)).
 - **Agent Mail is pull-only.** Peer mail is never typed into the session: typed
   input carries your authority, and a peer doesn't have it. When mail arrives the
   harness types a line of its own saying how many wait, and the agent reads them

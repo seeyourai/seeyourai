@@ -34,7 +34,7 @@ export interface TelegramAccessView {
 
 export interface TelegramState {
   bot: string
-  /** The bot's launch loads the Telegram channel: BOT_CMD has it, and the bot runs on Claude. */
+  /** The bot's launch loads the Telegram channel: BOT_CMD has it. */
   enabled: boolean
   /** The .env has a TELEGRAM_BOT_TOKEN. */
   hasToken: boolean
@@ -42,18 +42,14 @@ export interface TelegramState {
   sharedWith: string[]
   /**
    * BOT_PROVIDER is set: the bot runs on a local model, and Claude Code turns channel plugins
-   * off on any endpoint but Anthropic's, so Telegram cannot reach it (docs/OLLAMA.md). Its
-   * launch leaves Telegram out (providerBotCmd), whatever BOT_CMD says.
+   * off on any endpoint but Anthropic's. Its launch loads our own Telegram channel (providerBotCmd),
+   * which types each message into the session (docs/TELEGRAM.md).
    */
   localModel: boolean
   access: TelegramAccessView
 }
 
-/** Why Telegram can't be turned on for a bot on a local model. */
-export const LOCAL_MODEL_REFUSAL =
-  'Telegram is off for this bot: it runs on a local model, and Claude Code turns channel plugins off for those. Use web chat, or switch it to Claude first.'
-
-/** A provider bot (BOT_PROVIDER, e.g. ollama) gets no channel plugins. */
+/** A provider bot (BOT_PROVIDER, e.g. ollama) gets no channel plugins, and Telegram by typed delivery. */
 export const runsLocalModel = (env: EnvRecord): boolean => (env.BOT_PROVIDER ?? '').trim() !== ''
 
 /** A refusal the page shows as it is. */
@@ -96,7 +92,7 @@ export async function readTelegramState(p: TelegramPaths): Promise<TelegramState
   const localModel = runsLocalModel(env)
   return {
     bot: p.bot,
-    enabled: !localModel && channelsOf(env.BOT_CMD || 'claude').some(isTelegramChannel),
+    enabled: channelsOf(env.BOT_CMD || 'claude').some(isTelegramChannel),
     hasToken: token !== '',
     sharedWith: await sharing(p, token),
     localModel,
@@ -109,8 +105,6 @@ export async function readTelegramState(p: TelegramPaths): Promise<TelegramState
 export async function setTelegramEnabled(p: TelegramPaths, on: boolean): Promise<{ changed: boolean }> {
   const env = await envOf(p)
   if (on && !(env[TOKEN_KEY] ?? '').trim()) throw new TelegramError('Save a bot token first: without one the Telegram channel cannot start.')
-  // Off is always allowed, so a bot switched to a local model can still be cleaned up.
-  if (on && runsLocalModel(env)) throw new TelegramError(LOCAL_MODEL_REFUSAL, 409)
   const cmd = env.BOT_CMD || 'claude'
   const next = setTelegramChannel(cmd, on)
   if (next === cmd) return { changed: false }

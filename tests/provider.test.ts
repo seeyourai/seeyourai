@@ -116,19 +116,24 @@ describe('a provider bot', () => {
     expect(bypass.provider!.error).toBeUndefined()
   })
 
-  test('launches without Telegram, which Claude Code turns off there', async () => {
+  test('gets Telegram by typed delivery: our own channel in place of the plugin, which Claude Code turns off there', async () => {
     const tg = 'plugin:telegram@claude-plugins-official'
     const ctx = await resolve([...OLLAMA, `BOT_CMD='claude --channels ${tg}'`, 'TELEGRAM_BOT_TOKEN=123:abc', 'TELEGRAM_CHAT_ID=42'])
-    expect(ctx.botCmd).toBe('claude --permission-mode default')
+    expect(ctx.botCmd).toBe('claude --dangerously-load-development-channels server:telegram --permission-mode default')
+    // Its server types (BOT_CHANNEL_DELIVERY=inject) and reads its token from the state folder's .env, not the env.
     expect(ctx.childEnv.TELEGRAM_BOT_TOKEN).toBeUndefined()
-    expect(ctx.childEnv.TELEGRAM_CHAT_ID).toBeUndefined()
-    // The harness's own alerts still go out with the token.
+    expect(ctx.childEnv.TELEGRAM_STATE_DIR).toBe(ctx.telegramStateDir)
+    expect(ctx.childEnv.BOT_CHANNEL_DELIVERY).toBe('inject')
     expect(ctx.telegramBotToken).toBe('123:abc')
     // Other channels stay.
     expect((await resolve([...OLLAMA, `BOT_CMD='claude --dangerously-load-development-channels ${tg} server:web'`])).botCmd)
-      .toBe('claude --dangerously-load-development-channels server:web --permission-mode default')
+      .toBe('claude --dangerously-load-development-channels server:web server:telegram --permission-mode default')
     expect((await resolve([...OLLAMA, "BOT_CMD='claude --dangerously-load-development-channels server:telegram server:web'"])).botCmd)
-      .toBe('claude --dangerously-load-development-channels server:web --permission-mode default')
+      .toBe('claude --dangerously-load-development-channels server:web server:telegram --permission-mode default')
+    // No Telegram in BOT_CMD: none added, and no token handed to the session.
+    const none = await resolve([...OLLAMA, "BOT_CMD='claude --dangerously-load-development-channels server:web'", 'TELEGRAM_BOT_TOKEN=123:abc'])
+    expect(none.botCmd).toBe('claude --dangerously-load-development-channels server:web --permission-mode default')
+    expect(none.childEnv.TELEGRAM_BOT_TOKEN).toBeUndefined()
   })
 
   test('takes its own URL and config dir', async () => {
