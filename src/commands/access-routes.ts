@@ -4,13 +4,16 @@
 //                               widen: for the dashboard's banner and the Access page.
 //   POST /api/access/profile    {profile: 'locked' | 'home'}   owner only (route-kit requireOwner)
 //   POST /api/access/terminal   {on: boolean}                  owner only
+//   POST /api/access/pin        {pin, current?}                the first PIN at the computer itself (nothing set up), or an owner's set/change with fresh proof
 //
 // Owner only means a signed-in browser, in either profile: never this machine by itself, so a
 // bot asked in chat to "let that computer in" has no route here that does it.
 
-import { accessProfile, authDir, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
+import { accessProfile, authDir, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
 import { remotePasskeys } from '../lib/access/local-link.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
+import { looksLikeBrowser } from '../lib/access/access-profile.ts'
+import { createPinGuard, type PinGuard } from '../lib/access/pin-guard.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
 import { isOwnerSession, no, nostore, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
@@ -21,6 +24,10 @@ export interface AccessRouteOpts {
   /** Whether the daemon's TLS listener is currently serving. */
   tlsServing?: () => boolean
   log?: (line: string) => void
+  /** The PIN tries guard, shared with /auth/pin. */
+  pinGuard?: PinGuard
+  /** The address to hold wrong PINs against. */
+  placeIp?: string | null
   /** Clock for tests; defaults to Date.now. */
   now?: () => number
 }
@@ -45,6 +52,7 @@ export function accessSummary(state: AuthState, ctx: RouteCtx, env: PeerAccessOp
     remoteSignIn: remoteSignInMethods(state),
     httpsOnly: httpsOnlyOn(state),
     ...(opts.tlsServing !== undefined ? { tlsServing: opts.tlsServing } : {}),
+    atComputer: ctx.atComputer === true,
     scope: ctx.scope ?? 'full',
     /** This browser is signed in as the full-access owner, so it may use the switches. */
     owner: isOwnerSession(ctx),
@@ -80,9 +88,11 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     : p === '/api/access/remote-signin' ? 'remote-signin'
     : p === '/api/access/https-only' ? 'https-only'
     : p === '/api/access/require-signin' ? 'require-signin'
+    : p === '/api/access/pin' ? 'pin'
     : null
   if (!which) return no('not found', 404)
   if (req.method !== 'POST') return no('POST only', 405)
+  if (which === 'pin') return pinRoute(req, ctx, o, dir, env, log, tlsServing)
   const notOwner = which === 'https-only' ? requireOwnerSession(ctx) : requireOwner(ctx)
   if (notOwner) {
     log(`daemon: ACCESS: refused ${which} change from ${ctx.via === 'loopback' ? 'a program on this machine' : `a caller without a sign-in (${ctx.via ?? 'ungated'})`}`)
@@ -106,7 +116,7 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
       if (want === 'locked' && !isConfigured(s)) { why = 'no-credential'; return null }
       return accessProfile(s) === want ? null : lockedTo(s, want as AccessProfile)
     }).catch(err => { why = err instanceof Error ? err.message : String(err); return null })
-    if (why === 'no-credential') return no('set a PIN first: on this computer, in a terminal, run seeyourai auth pin', 409, { reason: 'no-credential' })
+    if (why === 'no-credential') return no('set a PIN first: use Set a PIN on this page', 409, { reason: 'no-credential' })
     if (why || !state) return no(why || 'not changed', 409)
     log(`daemon: ACCESS: this computer is now ${want === 'locked' ? 'LOCKED' : 'HOME'} (changed by a signed-in browser)`)
     const note = ignoredWideningNote(state, env)
@@ -152,8 +162,8 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
       blocked = requireBlocker(s)
       return s.damaged || blocked ? null : { ...s, enforce: true, watch: false }
     })
-    if (blocked === 'no-credential') return no('set a PIN first: on this computer, in a terminal, run seeyourai auth pin', 409, { reason: 'no-credential' })
-    if (blocked === 'passkey-only') return no('your only way in is a passkey on one device: add a PIN first (on this computer, in a terminal, run seeyourai auth pin)', 409, { reason: 'passkey-only' })
+    if (blocked === 'no-credential') return no('set a PIN first: use Set a PIN on this page', 409, { reason: 'no-credential' })
+    if (blocked === 'passkey-only') return no('your only way in is a passkey on one device: add a PIN first: use Set a PIN on this page', 409, { reason: 'passkey-only' })
     log(`daemon: ACCESS: sign-in is now REQUIRED (turned on by a signed-in browser)`)
     return Response.json({ ok: true, ...accessSummary(state, ctx, env, { tlsServing }) }, nostore)
   }
@@ -176,4 +186,76 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
   if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
   log(`daemon: ACCESS: Terminal turned ${on ? 'ON' : 'OFF'} (by a signed-in browser)`)
   return Response.json({ ok: true, ...accessSummary(state, ctx, env, { tlsServing }) }, nostore)
+}
+
+/**
+ * Set the PIN: the first one at the computer itself while nothing is set up (the dashboard's own "Set a PIN"),
+ * or from an Owner browser with fresh proof (a sign-in under 5 minutes old, or the current PIN). Never the
+ * network alone: a visitor with no session, or another device, is refused. Stored as the CLI stores it.
+ */
+async function pinRoute(req: Request, ctx: RouteCtx, o: AccessRouteOpts, dir: string, env: PeerAccessOpts, log: (l: string) => void, tlsServing: boolean): Promise<Response> {
+  if (req.method !== 'POST') return no('POST only', 405)
+  const before = await loadAuth(dir)
+  if (before.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
+  const firstAtComputer = before.pinHash === null && ctx.atComputer === true && nothingSetUp(before) && fromBrowserHere(req)
+  if (!firstAtComputer) {
+    const notOwner = requireOwner(ctx)
+    if (notOwner) {
+      log(`daemon: ACCESS: refused PIN change from ${ctx.via === 'loopback' ? 'a program on this machine' : `a caller without a sign-in (${ctx.via ?? 'ungated'})`}`)
+      return notOwner
+    }
+  }
+  if (!isJson(req)) return no('send JSON', 415)
+  const body = (await req.json().catch(() => null)) as { pin?: unknown; current?: unknown } | null
+  if (typeof body?.pin !== 'string') return no('send the new PIN as pin', 400)
+  const problem = pinProblem(body.pin)
+  if (problem) return no(`Not set: ${problem}`, 400, { reason: 'bad-pin' })
+  if (!firstAtComputer) {
+    // Setting or changing a way in: the current PIN, or a sign-in under 5 minutes old.
+    let knows = false
+    const said = typeof body.current === 'string' ? body.current.trim() : ''
+    if (said && before.pinHash !== null) {
+      // The same tries as /auth/pin: per address and for everyone, so this is no way to guess the PIN.
+      const r = await (o.pinGuard ?? defaultPinGuard).attempt(o.placeIp ?? ctx.peerIp, () => verifyPassword(said, before.pinHash))
+      if (r.ok) knows = true
+      else if (r.kind === 'busy') return no('too many people are trying at once, try again in a moment', 429, { 'retry-after': '5' })
+      else if (r.kind === 'locked') return Response.json({ error: 'too many wrong PINs were tried: try again later', reason: 'locked' }, { status: 429, headers: { 'cache-control': 'no-store', 'retry-after': String(r.retryAfterSec) } })
+    }
+    if (!knows) {
+      if (said) return no('That is not the current PIN.', 403, { reason: 'wrong-current' })
+      const stale = requireFreshProof(ctx, (o.now ?? Date.now)(), before.pinHash === null ? 'set a PIN' : 'change the PIN')
+      if (stale) return stale
+    }
+  }
+  const pinHash = await hashPassword(body.pin)
+  let raced = false
+  const state = await updateAuth(dir, s => {
+    if (s.damaged) return null
+    if (firstAtComputer && (s.pinHash !== null || !nothingSetUp(s))) { raced = true; return null }
+    // A PIN change ends the other PIN sign-ins (this browser's stays).
+    return { ...s, pinHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1, ...(s.pinHash !== null ? { sessions: withoutPinSessions(s.sessions, ctx.sessionKey) } : {}) }
+  })
+  if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
+  if (raced) return no('a way to sign in was just set up: sign in with it, then change the PIN', 409, { reason: 'raced' })
+  log(`daemon: ACCESS: PIN ${before.pinHash === null ? 'set' : 'changed'} (${firstAtComputer ? 'at this computer itself' : 'by a signed-in browser'})`)
+  return Response.json({ ok: true, ...accessSummary(state, ctx, env, { tlsServing }) }, nostore)
+}
+
+const defaultPinGuard = createPinGuard()
+
+/** Nothing at all to sign in with: no PIN, password, recovery code, or passkey (this computer's Touch ID one included). */
+const nothingSetUp = (s: AuthState): boolean => s.pinHash === null && s.passwordHash === null && s.recoveryHash === null && s.credentials.length === 0
+
+/**
+ * The first PIN at the computer itself must come from the dashboard page in a browser: it sends an Origin that is this
+ * very address, which a plain program does not do. HONEST LIMIT: a header can be forged, so a determined program on
+ * this machine (another user's included) could still send it. The ask is only as strong as "someone at this computer";
+ * it keeps casual tools and other sites' pages out, not a determined local attacker.
+ */
+function fromBrowserHere(req: Request): boolean {
+  if (!looksLikeBrowser(req)) return false
+  const origin = req.headers.get('origin')
+  const host = req.headers.get('host')
+  if (!origin || !host) return false
+  try { return new URL(origin).host === host } catch { return false }
 }

@@ -41,6 +41,29 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('[data-testid=owner-signin]')`,
     final: `document.body.innerText.includes('Confirm it')`,
   }),
+  // A fresh install, in the browser on the computer itself: nothing is set up, so the sheet offers to set a PIN right there.
+  shot('owner-signin-set-pin-phone', "A phone-size window on the computer itself with nothing to sign in with yet: the sheet says to choose a PIN here, with two boxes and Set PIN and continue, and no terminal command", 'home-channels', {
+    motion: 'reduce', size: [390, 844], storage: { 'sya:access-banner-dismissed': '0' }, path: '/', ready: drawn,
+    answer: { '**/api/access': { ...ACCESS, pin: false, owner: true, atComputer: true } },
+    act: async page => {
+      await page.route('**/api/access/profile', r => r.fulfill({ status: 403, json: { error: 'only the owner can change this', reason: 'owner-only', signIn: { methods: [], setUp: { pin: false, password: false, passkeys: 0 }, text: 'Nothing to sign in with is set up on this computer yet.', canSetPin: true } } }))
+      await page.click('[data-testid=lock-it-down]')
+      await page.click('[data-testid=confirm-lock]')
+    },
+    then: `!!document.querySelector('[data-testid=set-pin-form]')`,
+    final: `!document.body.innerText.includes('seeyourai auth pin')`,
+  }),
+  // The Access page's "This computer" card, with the Require sign-in switch and the PIN button in place.
+  shot('access-set-pin-phone', "The Access page on a phone, at the computer itself with no PIN yet: the Require sign-in switch (off, asking for a PIN first) and a Set a PIN button, no terminal step", 'home-channels', {
+    motion: 'reduce', size: [390, 844], path: '/access', ready: `!!document.querySelector('[data-testid=require-signin-switch]')`,
+    answer: {
+      '**/api/access': { ...ACCESS, pin: false, configured: false, owner: false, atComputer: true },
+      '**/api/devices': { notifier: { kind: 'none', describe: 'none set up' }, pending: [], recent: [], sessions: [], mine: null, signIn: { mode: 'off', pin: false, password: false, passkeys: 0, hosts: [] } },
+      '**/api/devices/names': { names: {} },
+    },
+    clip: { js: `document.querySelector('[data-testid="access-profile"]')` },
+    pad: [34, 0, 16],
+  }),
   // The page the one-time link opens: the code to match with the terminal's, then the passkey step.
   shot('local-link-page-phone', "A phone-size window on the page the one-time link opens in the Mac's own browser: the code to match with the terminal, and the button to sign in", 'home-channels', {
     motion: 'reduce', size: [390, 640], path: '/login', ready: 'true',

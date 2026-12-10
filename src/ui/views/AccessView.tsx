@@ -26,6 +26,8 @@ import { shortDeviceId } from '../../lib/channels/sender.ts'
 import { Section } from '../components/Section.tsx'
 import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
 import { AddPasskey } from '../components/AddPasskey.tsx'
+import { SetPinForm } from '../components/SetPinForm.tsx'
+import { pinOffer, requireSwitch } from '../access-state.ts'
 import type { AccessInfo } from '../api.ts'
 
 const IPV4_RE = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/
@@ -42,12 +44,20 @@ function ProfilePanel() {
   const { access, setAccess } = useAccess()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [pinOpen, setPinOpen] = useState(false)
+  const [pinDone, setPinDone] = useState<string | null>(null)
   if (!access) return null
   const run = async (p: Promise<AccessInfo>) => {
     setBusy(true); setError(null)
     try { setAccess(await p) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
   const locked = access.profile === 'locked'
+  const offer = pinOffer(access)
+  const req = requireSwitch(access)
+  const savePin = async (pin: string, current: string) => {
+    setBusy(true); setError(null); setPinDone(null)
+    try { setAccess(await api.setPin(pin, current || undefined)); setPinDone(access.pin ? 'PIN changed.' : 'PIN set. You can turn on Require sign-in now.'); setPinOpen(false) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
   return (
     <Section title="This computer">
       <Card className="gap-2 px-4" data-testid="access-profile">
@@ -69,6 +79,16 @@ function ProfilePanel() {
           HTTPS-only for other devices: <strong>{access.httpsOnly ? 'on' : 'off'}</strong>
           {access.httpsOnly && access.tlsServing === false ? <span className="faint"> (TLS not serving yet)</span> : null}
         </p>
+        <div className="flex items-center gap-2" data-testid="require-signin-row">
+          <Switch checked={req === 'on'} disabled={busy || req === 'on' || req === 'needs-pin'} aria-label="Require sign-in"
+            onCheckedChange={on => { if (on) void run(api.requireSignIn()) }} data-testid="require-signin-switch" />
+          <span className="small"><strong>Require sign-in:</strong> {req === 'on' ? 'on. Every device signs in.' : req === 'needs-pin' ? 'off. Set a PIN first, below.' : 'off. Turn it on and every device signs in.'}</span>
+        </div>
+        {offer === 'wait' && <p className="tiny faint" data-testid="pin-wait">{access.pin ? 'Only you can change the PIN: sign in on this browser first.' : 'There is no PIN yet. Set one at the computer itself, or sign in on this browser first.'}</p>}
+        {(offer === 'set' || offer === 'change') && (pinOpen
+          ? <SetPinForm mode={offer} busy={busy} error={error} onSubmit={(pin, current) => void savePin(pin, current)} />
+          : <div><Button variant="outline" disabled={busy} onClick={() => { setError(null); setPinOpen(true) }} data-testid="pin-open">{offer === 'change' ? 'Change PIN' : 'Set a PIN'}</Button></div>)}
+        {pinDone && <p className="small" role="status">{pinDone}</p>}
         {access.owner
           ? <div className="flex flex-wrap gap-2">
               <Button variant="outline" disabled={busy} onClick={() => void run(api.setTerminal(!access.terminal))} data-testid="terminal-switch">
@@ -97,7 +117,7 @@ function ProfilePanel() {
               {locked && <Button variant="outline" disabled={busy} onClick={() => { if (confirm('Go back to Home? Browsers on this computer and devices on trusted networks get in as sign-in is set.')) void run(api.setProfile('home')) }}>Back to Home</Button>}
             </div>
           : <p className="tiny faint">Only you can change these: sign in on this browser first.</p>}
-        {error && <p className="small access-err" role="alert">{error}</p>}
+        {error && !pinOpen && <p className="small access-err" role="alert">{error}</p>}
       </Card>
     </Section>
   )

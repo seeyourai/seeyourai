@@ -20,12 +20,14 @@ export interface OwnerRefusal {
   setUp: { pin: boolean; password: boolean; passkeys: number }
   /** What this computer has, in one plain sentence ("No PIN is set on this computer; use your password."). */
   text: string
+  /** Nothing is set up and this is the computer itself: the sheet offers "Set a PIN" here, in place of a terminal command. */
+  canSetPin: boolean
 }
 
 /** The refusal a body carries, or null when the answer is not an owner-only refusal. */
 export function ownerRefusalOf(status: number, body: unknown, action = 'do this'): OwnerRefusal | null {
   if (status !== 403 || typeof body !== 'object' || body === null) return null
-  const b = body as { error?: unknown; reason?: unknown; signIn?: { methods?: unknown; setUp?: unknown; text?: unknown } }
+  const b = body as { error?: unknown; reason?: unknown; signIn?: { methods?: unknown; setUp?: unknown; text?: unknown; canSetPin?: unknown } }
   if (b.reason !== 'owner-only' && b.reason !== 'no-session' && b.reason !== 'confirm-it-is-you') return null
   const s = b.signIn
   const methods = Array.isArray(s?.methods) ? (s!.methods as unknown[]).filter((m): m is SignInMethod => m === 'passkey' || m === 'pin' || m === 'password') : []
@@ -37,6 +39,7 @@ export function ownerRefusalOf(status: number, body: unknown, action = 'do this'
     methods,
     setUp: { pin: su?.pin === true, password: su?.password === true, passkeys: typeof su?.passkeys === 'number' ? su.passkeys : 0 },
     text: typeof s?.text === 'string' ? s.text : '',
+    canSetPin: s?.canSetPin === true,
   }
 }
 
@@ -50,6 +53,7 @@ export function offeredMethods(r: OwnerRefusal, browser: { passkeys: boolean }):
 
 /** The one line the sheet leads with: what this computer has, or why a passkey is not offered here. */
 export function sheetNote(r: OwnerRefusal, offered: SignInMethod[]): string {
+  if (offered.length === 0 && r.canSetPin) return 'Nothing to sign in with is set up on this computer yet. Choose a PIN here: it is set now, and you are signed in with it.'
   if (offered.length === 0 && r.methods.includes('passkey') && !r.setUp.pin && !r.setUp.password) {
     return 'Only a passkey is set up, and this address cannot use it. Open the dashboard on its secure (https) address, or at this computer run: seeyourai auth pin'
   }
@@ -63,7 +67,7 @@ export function sheetNote(r: OwnerRefusal, offered: SignInMethod[]): string {
  * signed in (the Lock it down confirm) and opens the sheet itself instead of waiting to be refused.
  */
 export function refusalFromAccess(
-  a: { pin: boolean; password: boolean; passkeys: number; remoteSignIn?: { pin: boolean; password: boolean } },
+  a: { pin: boolean; password: boolean; passkeys: number; remoteSignIn?: { pin: boolean; password: boolean }; atComputer?: boolean },
   action: string,
   local: boolean,
 ): OwnerRefusal {
@@ -72,7 +76,8 @@ export function refusalFromAccess(
   const passwordHere = a.password && (local || a.remoteSignIn?.password === true)
   const methods: SignInMethod[] = [...(a.passkeys > 0 ? ['passkey' as const] : []), ...(pinHere ? ['pin' as const] : []), ...(passwordHere ? ['password' as const] : [])]
   const setUp = { pin: a.pin, password: a.password, passkeys: a.passkeys }
-  return { action, reason: 'owner-only', message: 'only the owner can change this', methods, setUp, text: signInText(setUp, methods) }
+  const canSetPin = a.atComputer === true && !a.pin && !a.password && a.passkeys === 0
+  return { action, reason: 'owner-only', message: 'only the owner can change this', methods, setUp, text: signInText(setUp, methods), canSetPin }
 }
 
 /** Is this page on the computer itself (so a PIN or password that is only for this computer works)? */
@@ -85,7 +90,7 @@ export function actionFor(path: string): string {
     '/api/devices/approve': 'approve this device', '/api/devices/grant-owner': 'make this device Owner', '/api/devices/revoke-owners': 'sign out every Owner device', '/api/devices/deny': 'deny this device', '/api/devices/revoke': 'sign this device out', '/api/devices/remove-local-passkey': "remove this Mac's Touch ID passkey",
     '/api/devices/scope': 'change what this device can do', '/api/devices/capability': 'change what this device can do',
     '/api/access/profile': 'change the access profile', '/api/access/terminal': 'switch Terminal on or off',
-    '/api/access/https-only': 'change HTTPS-only', '/api/access/remote-signin': 'change remote sign-in', '/api/access/require-signin': 'require sign-in',
+    '/api/access/https-only': 'change HTTPS-only', '/api/access/remote-signin': 'change remote sign-in', '/api/access/require-signin': 'require sign-in', '/api/access/pin': 'set the PIN',
   }
   return known[p] ?? 'do this'
 }
@@ -140,4 +145,18 @@ export function finishOwnerSignIn(ok: boolean): void {
   // What this browser may do changed: the menu and every other reader of /api/access ask again, no reload.
   const g = globalThis as { dispatchEvent?: (e: Event) => boolean }
   if (ok && typeof g.dispatchEvent === 'function' && typeof Event === 'function') g.dispatchEvent(new Event(ACCESS_CHANGED))
+}
+
+/** What the PIN form asks, from the two new-PIN boxes: the problem in words, or null when it can be sent. */
+export function newPinProblem(pin: string, again: string): string | null {
+  const p = pin.trim()
+  if (!/^\d{6,12}$/.test(p)) return 'A PIN is 6 to 12 digits.'
+  if (p !== again.trim()) return 'The two PINs are not the same.'
+  return null
+}
+
+/** Set the first PIN at the computer itself (or, as the owner, any PIN), then sign in with it. Throws the server's words. */
+export async function setPinThenSignIn(pin: string, setPin: (pin: string) => Promise<unknown>, send: typeof fetch = fetch): Promise<void> {
+  await setPin(pin.trim())
+  await signInWith('pin', pin, send)
 }

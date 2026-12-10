@@ -17,6 +17,8 @@ export interface AccessInfo {
   tlsServing?: boolean
   scope?: 'owner' | 'full' | 'no-terminal' | 'chat'
   owner: boolean
+  /** The request is from the computer itself. */
+  atComputer?: boolean
   widened: string[]
   ignored: string[]
   damaged?: boolean

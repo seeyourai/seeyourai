@@ -31,6 +31,8 @@ export interface RouteCtx {
   local?: Admitted['local']
   /** What this computer has to sign in with (lib/access/sign-in-have): refusals carry it so the page can offer it. */
   signInHave?: Admitted['signInHave']
+  /** From the computer itself (lib/access/gate): where a first PIN may be set with no sign-in. */
+  atComputer?: Admitted['atComputer']
 }
 
 /**
@@ -75,8 +77,12 @@ export function requireFull(access: RequestAccess | undefined): Response | null 
 }
 
 /** The part of a refusal that says what this computer can sign in with; nothing when the gate did not look. */
-function signInPart(ctx: RouteCtx): { signIn?: { methods: string[]; setUp: { pin: boolean; password: boolean; passkeys: number }; text: string } } {
-  return ctx.signInHave ? { signIn: ctx.signInHave } : {}
+function signInPart(ctx: RouteCtx): { signIn?: { methods: string[]; setUp: { pin: boolean; password: boolean; passkeys: number }; text: string; canSetPin?: true } } {
+  const h = ctx.signInHave
+  if (!h) return {}
+  // At the computer itself with nothing to sign in with: the page offers "Set a PIN" instead of a terminal command.
+  const nothing = !h.setUp.pin && !h.setUp.password && h.setUp.passkeys === 0
+  return { signIn: { ...h, ...(ctx.atComputer && nothing ? { canSetPin: true as const } : {}) } }
 }
 
 const NEEDS_OWNER_TEXT = 'this needs Owner: this device is signed in, but not as Owner. Sign in with the PIN, password or a passkey to do it.'
