@@ -41,6 +41,7 @@ import { GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
 import { createAgyModelCache, runAgyModels } from '../lib/harness/agy-models.ts'
 import { agyLimits } from '../lib/harness/agy-limits.ts'
 import { grokLimits } from '../lib/harness/grok-limits.ts'
+import type { ProviderLimitsOpts } from '../lib/harness/provider-limits.ts'
 import { createGrokModelCache, runGrokModels, withGrokModel } from '../lib/harness/grok-models.ts'
 import { isModelId, withModelFlag, type ModelList } from '../lib/harness/model-choices.ts'
 import { MODEL_CHOICES } from '../ui/botcmd.ts'
@@ -58,6 +59,8 @@ export interface InsightOpts {
   /** The models `grok models` lists (tests pass their own). */
   grokModels?: ReturnType<typeof createGrokModelCache>
   codexModels?: typeof codexModels
+  /** Where the plan readers look for provider CLIs (tests use an isolated path and home). */
+  providerLimits?: Pick<ProviderLimitsOpts, 'pathEnv' | 'userHome'>
   /** The models installed in an Ollama, by its address (tests pass their own). */
   ollamaModels?: ReturnType<typeof createOllamaModelCaches>
 }
@@ -308,12 +311,13 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         projectsRoot: await readFile(botEnvPath(botsDirOf(home), r.name), 'utf8')
           .then(t => declaredProjectsRoot(parseEnvFile(t), home, r.name)).catch(() => undefined),
       })))
+      const cached = { ...o.providerLimits, cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }
       const [capacity, plan, agyPlan, grokPlan, codexPlan] = await Promise.all([
         gatherCapacity({ bots: list, window }),
         planLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
-        agyLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
-        grokLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
-        codexLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
+        agyLimits(cached),
+        grokLimits(cached),
+        codexLimits(cached),
       ])
       return Response.json({ ...capacity, plan, agyPlan, grokPlan, codexPlan }, nostore)
     } catch (err) {
@@ -328,11 +332,12 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     const refused = requireFull(ctx.access)
     if (refused) return refused
     const home = homeOf(o)
+    const fresh = { ...o.providerLimits, fresh: true, home }
     const [plan, agyPlan, grokPlan, codexPlan] = await Promise.all([
       planLimits({ fresh: true, home }),
-      agyLimits({ fresh: true, home }),
-      grokLimits({ fresh: true, home }),
-      codexLimits({ fresh: true, home }),
+      agyLimits(fresh),
+      grokLimits(fresh),
+      codexLimits(fresh),
     ])
     return Response.json({ ...plan, agyPlan, grokPlan, codexPlan }, nostore)
   }

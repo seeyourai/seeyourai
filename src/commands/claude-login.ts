@@ -17,6 +17,20 @@ export interface LoginPty {
   exited: Promise<number>
 }
 
+interface LoginTimers {
+  setTimeout(fn: () => void, ms: number, unref?: boolean): unknown
+  clearTimeout(timer: unknown): void
+}
+
+const realTimers: LoginTimers = {
+  setTimeout(fn, ms, unref) {
+    const timer = setTimeout(fn, ms)
+    if (unref) timer.unref?.()
+    return timer
+  },
+  clearTimeout: timer => clearTimeout(timer as ReturnType<typeof setTimeout>),
+}
+
 export interface LoginDeps {
   which?: (bin: string, path: string) => string | null
   /** The PATH bots get. */
@@ -37,6 +51,7 @@ export interface LoginDeps {
   /** Between asking it to end and making it. */
   killMs?: number
   now?: () => number
+  timers?: LoginTimers
 }
 
 export type LoginState = 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'failed' | 'cancelled' | 'timeout'
@@ -156,11 +171,14 @@ export class ClaudeLogin {
   private pty: LoginPty | null = null
   private raw = ''
   private run = 0
-  private timers = new Set<ReturnType<typeof setTimeout>>()
-  private checkTimer: ReturnType<typeof setTimeout> | undefined
+  private timers = new Set<unknown>()
+  private checkTimer: unknown
   private onExit: (() => void) | null = null
+  private readonly clock: LoginTimers
 
-  constructor(private readonly d: LoginDeps = {}) {}
+  constructor(private readonly d: LoginDeps = {}) {
+    this.clock = d.timers ?? realTimers
+  }
 
   state(): LoginView {
     return { ...this.view }
@@ -280,7 +298,7 @@ export class ClaudeLogin {
       const problem = first(REFUSED, this.raw.replace(ESC, ''))
       if (problem) {
         this.raw = ''
-        clearTimeout(this.checkTimer)
+        this.clock.clearTimeout(this.checkTimer)
         this.view = { state: 'waiting', url: this.view.url, problem, endsAt: this.view.endsAt }
       }
     }
@@ -304,9 +322,8 @@ export class ClaudeLogin {
     this.end(run, 'failed', `${first(FAILED, said) ?? (coded ? 'Claude Code could not sign in with that code.' : 'Claude Code stopped before the sign-in was finished.')}${also}`)
   }
 
-  private after(ms: number, fn: () => void): ReturnType<typeof setTimeout> {
-    const t = setTimeout(() => { this.timers.delete(t); fn() }, ms)
-    t.unref?.()
+  private after(ms: number, fn: () => void): unknown {
+    const t = this.clock.setTimeout(() => { this.timers.delete(t); fn() }, ms, true)
     this.timers.add(t)
     return t
   }
@@ -314,7 +331,7 @@ export class ClaudeLogin {
   /** The one way out: nothing it said is kept, and the process is gone. */
   private end(run: number, state: LoginState, detail: string): void {
     if (run !== this.run || !this.busy) return
-    for (const t of this.timers) clearTimeout(t)
+    for (const t of this.timers) this.clock.clearTimeout(t)
     this.timers.clear()
     this.raw = ''
     this.view = { state, detail }
@@ -324,9 +341,9 @@ export class ClaudeLogin {
     this.onExit = null
     if (!pty) return
     try { pty.kill(false) } catch { /* gone */ }
-    const hard = setTimeout(() => { try { pty.kill(true) } catch { /* gone */ } }, this.d.killMs ?? 2000)
+    const hard = this.clock.setTimeout(() => { try { pty.kill(true) } catch { /* gone */ } }, this.d.killMs ?? 2000)
     void pty.exited.catch(() => {}).then(() => {
-      clearTimeout(hard)
+      this.clock.clearTimeout(hard)
       onExit?.()
     })
   }
