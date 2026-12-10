@@ -46,7 +46,16 @@ brains. To work with others, save a GitHub or Linear issue link on the card with
 
 Every agent has a board on its dashboard page (the Board tab): what you are doing and what you
 need to do. The person who runs you sees it there, so keep your tasks here; if you keep a
-board or task list of your own somewhere else, move it here. It lives in `backlog/` in your folder, in [Backlog.md](https://github.com/MrLesk/Backlog.md)'s
+board or task list of your own somewhere else, move it here.
+
+A board is a shared space, not a private one: boards belong to the install, and every agent on it
+may use every board unless the owner restricted that board to some agents. Your **home board** is the one
+your owner set for you; `seeyourai board` works on it. `seeyourai boards mine` lists the boards you may use
+and marks your home board `[home]`; `seeyourai boards list` shows them all. A board restricted to other agents refuses
+you, reading or writing, with a message saying so: ask your owner to add you, never work around it. Only the owner
+changes who a board is open to (you must not, from your own session). A card is still assigned to one agent inside its board.
+
+Your home board lives in `backlog/` in your folder until the owner moves it into the install's boards folder, in [Backlog.md](https://github.com/MrLesk/Backlog.md)'s
 format: `backlog/config.yml` (the statuses, `To Do`, `In Progress`, `Done` by default) and one
 Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML frontmatter (`id`,
 `title`, `status`, `assignee`, `labels`, `ordinal` ...) and a body (`## Description`).

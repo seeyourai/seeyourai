@@ -8,7 +8,7 @@ import { boardCounts } from '../src/lib/bot/board-model.ts'
 import { boardRows, countsText } from '../src/ui/board-choice.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
-const { BoardsPanel } = (await ui('views/BoardsView.tsx')) as { BoardsPanel: (p: { data: unknown; manage?: boolean; onMake: () => Promise<void>; onUse: () => Promise<void> }) => ReactElement }
+const { BoardsPanel } = (await ui('views/BoardsView.tsx')) as { BoardsPanel: (p: { data: unknown; manage?: boolean; onMake: () => Promise<void>; onUse: () => Promise<void>; onAgents: () => Promise<void> }) => ReactElement }
 
 const task = (status: string, assignee: string[] = [], labels: string[] = []) => ({ status, assignee, labels })
 const STATUSES = ['To Do', 'In Progress', 'Done']
@@ -46,9 +46,9 @@ describe('the overview', () => {
     expect(countsText({ todo: 0, doing: 0, needsYou: 0 })).toBe('Nothing to do')
   })
   test('draws 2 boards and 1 old bot board with counts and bots; Manage holds the forms', () => {
-    const html = renderToStaticMarkup(createElement(BoardsPanel, { data, onMake: async () => {}, onUse: async () => {} }))
+    const html = renderToStaticMarkup(createElement(BoardsPanel, { data, onMake: async () => {}, onUse: async () => {}, onAgents: async () => {} }))
     for (const w of ['data-testid="board-default"', 'data-testid="board-code"', 'data-testid="board-bot:tripbot"', '3 to do · 1 in progress', '2 need you', 'Agents: helperbot, researchbot', 'Agents: tripbot', 'its own list, not moved yet', '>Manage<']) expect(html).toContain(w)
     expect(html).not.toContain('Make the board')
-    expect(renderToStaticMarkup(createElement(BoardsPanel, { data, manage: true, onMake: async () => {}, onUse: async () => {} }))).toContain('Make the board')
+    expect(renderToStaticMarkup(createElement(BoardsPanel, { data, manage: true, onMake: async () => {}, onUse: async () => {}, onAgents: async () => {} }))).toContain('Make the board')
   })
 })

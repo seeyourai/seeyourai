@@ -32,8 +32,9 @@ import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, defaultPrefix, isDone, loa
 import type { FeedLimits } from '../lib/bot/board-feed.ts'
 import { gatherSummary, summaryJson, summaryText, type RemoteWork } from './board-summary.ts'
 import { loadSpaces } from '../lib/bot/board-all.ts'
-import { boardFor, boardsRootOf, noteBot, setBoardsRoot } from '../lib/bot/board-spaces.ts'
+import { boardDir, boardFor, boardsRootOf, noteBot, setBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { renameBoardPrefix, type PrefixResult } from '../lib/bot/board-prefix.ts'
+import { accessRefusal, mayUse } from '../lib/bot/board-access.ts'
 
 export interface BoardCliDeps {
   /** The harness home: where bots are declared. */
@@ -49,7 +50,7 @@ export interface BoardCliDeps {
 
 export interface BoardCliResult { text: string; code: number }
 
-class CliError extends Error {}
+export class CliError extends Error {}
 
 const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept', 'link', 'prefix', 'summary']
 
@@ -197,13 +198,17 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   if (verb === 'summary') {
     const sp = parseFlags(rest, [], ['json'])
     if (sp.pos.length) throw new CliError("too many arguments for 'summary'")
-    const s = await gatherSummary({ home: d.home, now: d.now, remote: d.remote })
+    const s = await gatherSummary({ home: d.home, now: d.now, remote: d.remote, asAgent: d.env.BOT_NAME?.trim() || undefined })
     return sp.flags.has('json') ? JSON.stringify(summaryJson(s), null, 2) : summaryText(s)
   }
   const edits = verb === 'edit'
   const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
     ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all', 'mine'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
   const bot = await boardBot(one(p, 'bot'), d)
+  // A call from inside an agent's session (BOT_NAME) is that agent: it may only use a board it is listed on, or one with no list.
+  // The owner's own CLI has no BOT_NAME and is never limited.
+  const caller = d.env.BOT_NAME?.trim() || null
+  if (caller) { const no = accessRefusal(boardDir(bot.dir), caller); if (no) throw new CliError(no) }
   const board = await loadBoard(bot.dir, bot.name)
   const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed }))
   const said = (one(p, 'why') ?? one(p, 'reason'))?.trim()
@@ -216,7 +221,9 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
       if (!p.flags.has('mine')) return listText(board, p.flags.has('all'))
       // My work: this bot's cards in every space (its own board's, and any space's cards assigned to it).
       const refs = await botRefs({ seeyouraiHome: d.home, includeDeclared: true })
-      const mine = boardFor(bot.name, await loadSpaces(refs), new Set(refs.map(r => r.name.toLowerCase())))
+      // An agent's session sees only the spaces it may use; the owner sees every one.
+      const spaces = (await loadSpaces(refs)).filter(sp => !caller || mayUse(sp.board.agents ?? [], caller))
+      const mine = boardFor(bot.name, spaces, new Set(refs.map(r => r.name.toLowerCase())))
       return listText(mine, p.flags.has('all'))
     }
     case 'show':

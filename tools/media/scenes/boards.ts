@@ -13,6 +13,13 @@ export const scenes: Scene[] = [
   shot('boards-desktop', 'One board on a wide screen: the shared board as lanes, its tasks with the tasks waiting on you marked, and Boards at the top of the side list', 'boards', {
     path: '/boards?board=default', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: kanban,
   }),
+  shot('boards-access-phone', 'Boards, Manage, on a phone: Who may use each board, the code board restricted to codebot with the other agents switched off, and the shared board open to every agent', 'boards', {
+    path: '/boards', size: [390, 900], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: overview, clip: '[data-testid=access-code]',
+    act: async page => {
+      await page.getByRole('button', { name: 'Manage' }).click()
+      await until(page, `!!document.querySelector('[data-testid=access-code-codebot]')`, false, 'the access cards')
+    },
+  }),
   shot('boards-menu-phone', "The phone's Menu with Boards right under Everything, above the agents", 'boards', {
     path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `!!document.querySelector('.menu-btn') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`,

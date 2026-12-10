@@ -45,6 +45,8 @@ export interface Board {
   prefix?: string
   /** Earlier prefixes of this board (upper case): an id that starts with one still finds its card. Absent from an older daemon. */
   prefixAliases?: string[]
+  /** The agents (lower case) this board is restricted to; absent: open to every agent. */
+  agents?: string[]
 }
 
 /** One change a person makes on the board: what the page sends, what the daemon applies. */
