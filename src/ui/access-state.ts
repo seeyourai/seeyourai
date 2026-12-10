@@ -15,11 +15,13 @@ export interface AccessState {
   pin: boolean
   password: boolean
   passkeys: number
+  /** This is the computer itself (a first PIN can be set here with no sign-in). */
+  atComputer: boolean
   remoteSignIn?: { pin: boolean; password: boolean }
 }
 
 /** Until /api/access answers: every page shown, as before; no unlock, no sign out. */
-export const ACCESS_UNKNOWN: AccessState = { loaded: false, scope: 'owner', owner: true, session: false, pin: false, password: false, passkeys: 0 }
+export const ACCESS_UNKNOWN: AccessState = { loaded: false, scope: 'owner', owner: true, session: false, pin: false, password: false, passkeys: 0, atComputer: false }
 
 /** Sent on window when a sign-in changed what this browser may do, so every reader asks again (no reload). */
 export const ACCESS_CHANGED = 'sya:access-changed'
@@ -38,6 +40,7 @@ export function accessFrom(d: unknown): AccessState {
     pin: b.pin === true,
     password: b.password === true,
     passkeys: typeof b.passkeys === 'number' ? b.passkeys : 0,
+    atComputer: b.atComputer === true,
     ...(rs ? { remoteSignIn: { pin: rs.pin === true, password: rs.password === true } } : {}),
   }
 }
@@ -49,3 +52,21 @@ export const showUnlock = (a: AccessState): boolean => a.loaded && !a.owner
 export const showSignOut = (a: AccessState): boolean => a.loaded && a.session
 
 export const UNLOCK_LABEL = "It's me: unlock full access"
+
+/**
+ * The PIN box on the Access page: "set" when none exists (the owner's browser, or the computer itself), "change"
+ * when there is one and this is the owner, and "wait" for anyone else (sign in as owner, or go to the computer).
+ */
+export type PinOffer = 'set' | 'change' | 'wait'
+export function pinOffer(a: { owner: boolean; pin: boolean; atComputer?: boolean; passkeys: number; password: boolean }): PinOffer {
+  if (a.pin) return a.owner ? 'change' : 'wait'
+  // None yet: here at the computer with nothing set up, or the owner's browser.
+  if (a.owner || (a.atComputer && a.passkeys === 0 && !a.password)) return 'set'
+  return 'wait'
+}
+
+/** The "Require sign-in" switch: on already, blocked until a way in exists, or ready. */
+export function requireSwitch(a: { signIn: 'off' | 'watch' | 'on'; pin: boolean; password: boolean; passkeys: number }): 'on' | 'needs-pin' | 'ready' {
+  if (a.signIn === 'on') return 'on'
+  return a.pin || a.password || a.passkeys > 0 ? 'ready' : 'needs-pin'
+}

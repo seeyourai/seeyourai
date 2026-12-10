@@ -5,7 +5,9 @@
 
 import { useEffect, useState } from 'react'
 import { KeyRoundIcon } from 'lucide-react'
-import { finishOwnerSignIn, offeredMethods, pageIsLocal, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
+import { api } from '../api.ts'
+import { SetPinForm } from './SetPinForm.tsx'
+import { finishOwnerSignIn, offeredMethods, pageIsLocal, setPinThenSignIn, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
 import { browserHasPasskeys, signInWithPasskey } from '../passkey-signin.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -23,12 +25,14 @@ export interface OwnerSignInViewProps {
   error?: string | null
   onPick?: (m: SignInMethod) => void
   onSubmit?: (m: SignInMethod, secret: string) => void
+  /** The first PIN, chosen here (only offered when nothing is set up and this is the computer itself). */
+  onSetPin?: (pin: string) => void
 }
 
 const LABEL: Record<SignInMethod, string> = { passkey: 'Passkey', pin: 'PIN', password: 'Password' }
 
 /** The sheet's content. */
-export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, busy = false, error, onPick, onSubmit }: OwnerSignInViewProps) {
+export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, busy = false, error, onPick, onSubmit, onSetPin }: OwnerSignInViewProps) {
   const offered = offeredMethods(refusal, { passkeys })
   const chosen = method && offered.includes(method) ? method : offered[0] ?? null
   const [secret, setSecret] = useState('')
@@ -56,6 +60,7 @@ export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, bu
           <Button type="submit" size="lg" disabled={busy || !secret}>Sign in and continue</Button>
         </form>
       )}
+      {offered.length === 0 && refusal.canSetPin && <SetPinForm mode="set" busy={busy} submitLabel="Set PIN and continue" onSubmit={pin => onSetPin?.(pin)} />}
       {error && <p role="alert" className="m-0 text-sm text-err" data-testid="owner-signin-error">{error}</p>}
     </div>
   )
@@ -79,6 +84,16 @@ export function OwnerSignInSheet() {
       setBusy(false)
     }
   }
+  const setPin = async (pin: string) => {
+    setBusy(true); setError(null)
+    try {
+      await setPinThenSignIn(pin, p => api.setPin(p))
+      finishOwnerSignIn(true)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setBusy(false)
+    }
+  }
   return (
     <Sheet open={refusal !== null} onOpenChange={o => { if (!o) finishOwnerSignIn(false) }}>
       <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-xl" data-testid="owner-signin-sheet">
@@ -86,7 +101,7 @@ export function OwnerSignInSheet() {
           <SheetTitle>{refusal?.reason === 'confirm-it-is-you' ? `Confirm it's you to ${refusal.action}` : `Sign in to ${refusal?.action ?? 'do this'}`}</SheetTitle>
           <SheetDescription>{refusal?.reason === 'confirm-it-is-you' ? 'You are signed in, but this is too important to rest on a browser left open. Sign in again now, and it carries on.' : 'Only the owner can do this. Sign in, and it carries on.'}</SheetDescription>
         </SheetHeader>
-        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} thisMac={pageIsLocal(window.location.hostname)} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} />}
+        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} thisMac={pageIsLocal(window.location.hostname)} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} onSetPin={setPin} />}
       </SheetContent>
     </Sheet>
   )

@@ -154,7 +154,9 @@ describe('the dialog steps', () => {
     const pin = html({ kind: 'set-pin', command: 'seeyourai auth pin' } as never)
     expect(pin).toContain('seeyourai auth pin')
     expect(pin).toContain('Check again')
-    expect(pin).toContain('never from a browser')
+    expect(pin).not.toContain('Set a PIN</button>')
+    const here = renderToStaticMarkup(createElement(SignInStepView, { step: { kind: 'set-pin', command: 'seeyourai auth pin' } as never, busy: false, error: null, onRequire() {}, onSignIn() {}, onRecheck() {}, atComputer: true } as never))
+    expect(here).toContain('Set a PIN</button>')
   })
 
   test('the join step: the short code big, the two ways to start the worker, no QR, and waiting, joined or expired', () => {

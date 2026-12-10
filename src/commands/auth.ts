@@ -29,6 +29,7 @@ import {
   terminalOn,
   verifyPassword,
   verifyRecovery,
+  withoutPinSessions,
   ENROLL_TTL_MS,
   type AccessProfile,
 } from '../lib/access/auth-store.ts'
@@ -359,10 +360,10 @@ export async function authPin(pin: string | null, deps: AuthCliDeps = {}): Promi
   if (problem) return `Not set: ${problem}.\n`
   const pinHash = await hashPassword(pin)
   let before: AuthState | undefined
-  const state = await updateAuth(dir, s => { before = s; return { ...s, pinHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1 } })
+  const state = await updateAuth(dir, s => { before = s; return { ...s, pinHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1, ...(s.pinHash ? { sessions: withoutPinSessions(s.sessions) } : {}) } })
   const had = !!before?.pinHash
   return [
-    `PIN ${had ? 'changed' : 'set'}.${had ? ' Browsers that used the old one stay signed in; end that with: seeyourai auth logout-all' : ''}`,
+    `PIN ${had ? 'changed' : 'set'}.${had ? ' Browsers that signed in with the old PIN were signed out.' : ''}`,
     ...(had || before?.passwordHash ? [] : [
       'From now on devices on your local network that were refused until now (HTTP 403) get a sign-in page,',
       'and may try this PIN there. A right one lets them in, whether sign-in is required or not.',

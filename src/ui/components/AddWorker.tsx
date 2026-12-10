@@ -38,9 +38,11 @@ export function CopyLine({ text, label }: { text: string; label: string }) {
 export const untilTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 /** Step 1: why sign-in has to be on, and the one thing to do about it. */
-export function SignInStepView({ step, busy, error, onRequire, onSignIn, onRecheck }: {
+export function SignInStepView({ step, busy, error, onRequire, onSignIn, onRecheck, atComputer = false, onSetPin }: {
   step: Exclude<AddWorkerStep, { kind: 'ready' }>; busy: boolean; error: string | null
   onRequire: () => void; onSignIn: () => void; onRecheck: () => void
+  /** This is the computer itself: a first PIN can be set in place. */
+  atComputer?: boolean; onSetPin?: () => void
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="add-worker-signin" data-step={step.kind}>
@@ -57,13 +59,14 @@ export function SignInStepView({ step, busy, error, onRequire, onSignIn, onReche
         <div className="flex flex-col gap-1">
           <p className="m-0 text-sm leading-snug">There is no way to sign in yet. On this computer, in a terminal, set a PIN:</p>
           <CopyLine text={step.command} label="PIN command" />
-          <span className="tiny faint">A PIN is only ever set here, never from a browser. Then come back and check again.</span>
+          <span className="tiny faint">{atComputer ? 'Or choose one right here: this is the computer itself.' : 'Set it at the computer itself or from a signed-in owner browser. Then come back and check again.'}</span>
         </div>
       )}
       {step.kind === 'sign-in' && <p className="m-0 text-sm">Only you can change who gets in, so this browser signs in first.</p>}
       {error && <div role="alert" className="tiny text-err">{error}</div>}
       <DialogFooter>
-        {step.kind === 'set-pin' && <Button size="sm" onClick={onRecheck} disabled={busy} data-testid="add-worker-recheck">Check again</Button>}
+        {step.kind === 'set-pin' && atComputer && <Button size="sm" onClick={onSetPin} disabled={busy} data-testid="add-worker-set-pin">Set a PIN</Button>}
+        {step.kind === 'set-pin' && <Button size="sm" variant={atComputer ? 'outline' : 'default'} onClick={onRecheck} disabled={busy} data-testid="add-worker-recheck">Check again</Button>}
         {step.kind === 'sign-in' && <Button size="sm" onClick={onSignIn} disabled={busy} data-testid="add-worker-signin-btn">Sign in</Button>}
         {step.kind === 'require' && <Button size="sm" onClick={onRequire} disabled={busy} data-testid="add-worker-require">{busy ? 'Turning on…' : 'Require sign-in'}</Button>}
       </DialogFooter>
@@ -153,6 +156,10 @@ export function AddWorkerDialog({ open, onOpenChange, onMade }: { open: boolean;
     if (!access) return
     if (await askOwnerSignIn(refusalFromAccess(access, 'add a worker', pageIsLocal(location.hostname)))) await check()
   }
+  const setPinHere = async () => {
+    if (!access) return
+    if (await askOwnerSignIn(refusalFromAccess(access, 'set a PIN', pageIsLocal(location.hostname)))) await check()
+  }
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true); setError(null); setNoTailscale(false)
@@ -187,7 +194,7 @@ export function AddWorkerDialog({ open, onOpenChange, onMade }: { open: boolean;
         ) : !step ? (
           <div className="small faint" role="status">{error ?? 'Checking sign-in…'}</div>
         ) : step.kind !== 'ready' ? (
-          <SignInStepView step={step} busy={busy} error={error} onRequire={() => void require()} onSignIn={() => void signIn()} onRecheck={() => void check()} />
+          <SignInStepView step={step} busy={busy} error={error} onRequire={() => void require()} onSignIn={() => void signIn()} onRecheck={() => void check()} atComputer={access?.atComputer === true} onSetPin={() => void setPinHere()} />
         ) : (
           <form className="flex flex-col gap-2" onSubmit={e => void submit(e)}>
             <Label htmlFor="worker-name">Worker name</Label>

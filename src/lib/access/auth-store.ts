@@ -457,6 +457,14 @@ export async function revokeSession(dir: string, token: string): Promise<void> {
   })
 }
 
+/**
+ * The sessions with the PIN-signed-in ones ended, except `keep` (a session digest): what a PIN change does, so a browser
+ * that learned the old PIN does not stay in. Passkey, password and approved-device sessions are not the PIN's.
+ */
+export function withoutPinSessions(sessions: AuthState['sessions'], keep?: string): AuthState['sessions'] {
+  return Object.fromEntries(Object.entries(sessions).filter(([k, v]) => k === keep || v.method !== 'PIN'))
+}
+
 /** Drop every session, and whatever was on its way to becoming one (and every approved device with them). Returns how many sessions there were. */
 export async function revokeAllSessions(dir: string, now = Date.now()): Promise<number> {
   let n = 0
