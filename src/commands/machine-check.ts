@@ -26,6 +26,7 @@ import { howToInstall, toolDirs } from '../lib/system/tool-dirs.ts'
 import { lastTickAt, TICK_STALE_MS, tickIsRunning } from './ops-alert.ts'
 import { readDeliveryRecord } from './delivery.ts'
 import { deliveryStatus } from '../lib/channels/delivery.ts'
+import { signState, type SignState } from '../lib/system/macos-signing.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
@@ -35,7 +36,7 @@ import { describeRegistry, readRecord, readRegistryConfig, readShare } from '../
 import { parseTelegramBase, telegramUpstreamNote, type TelegramBase } from './telegram-upstream-check.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'cli'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'cli' | 'signing'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -79,6 +80,10 @@ export interface MachineDeps {
   servicesUp?: () => Promise<boolean>
   /** Only these checks (`seeyourai daemon status` asks for the dashboard's alone). Default: all. */
   only?: MachineCheck['id'][]
+  /** Code signing of the installed binary (macOS). Default: asked of `codesign`. */
+  signing?: () => Promise<SignState>
+  /** Where this Mac's signing identity lives. Default: <seeyourai home>/signing. */
+  signingDir?: string
   /** The Telegram channel's upstream base. Default: read from channels/telegram/UPSTREAM.md. */
   telegramBase?: () => Promise<TelegramBase | null>
 }
@@ -348,6 +353,23 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     const cfg = loadGlobalConfig(d.seeyouraiHome)
     return describeRegistry(readRegistryConfig(cfg), await readRecord(d.seeyouraiHome), now, readShare(cfg))
   })
+  if (mac && binary) {
+    add('signing', 'Privacy answers kept across updates', false, async () => {
+      const st = await (d.signing ?? (() => signState(binary, exec)))()
+      const dir = d.signingDir ?? join(d.seeyouraiHome, 'signing')
+      const hasId = existsSync(join(dir, 'identity.p12'))
+      if (st.state === 'unknown') return { state: 'unknown', detail: 'Could not read the code signature.' }
+      if (st.state === 'local') {
+        return hasId
+          ? { state: 'ok', detail: "Signed with this Mac's seeyourai identity: macOS keeps its privacy answers when seeyourai updates." }
+          : { state: 'warn', detail: `Signed with an identity that is no longer in ${dir}. The next update will be signed with a new one, and macOS will ask about privacy once more.`, fix: { text: `Restore ${dir} from a backup if you have one; otherwise nothing to do.` } }
+      }
+      if (st.leaf) return hasId
+        ? { state: 'warn', detail: 'Signed with a certificate that is not this Mac\'s seeyourai identity.', fix: { text: 'Sign it with this Mac\'s identity.', command: 'seeyourai internal sign-for-mac --installed' } }
+        : { state: 'warn', detail: `Signed with a certificate, but ${dir} is missing: a lost identity means one more round of privacy prompts.`, fix: { text: 'Sign it with a new identity of this Mac\'s.', command: 'seeyourai internal sign-for-mac --installed' } }
+      return { state: 'warn', detail: 'Signed ad hoc: macOS forgets its privacy answers each time seeyourai updates.', fix: { text: "Sign it with this Mac's own identity (privacy prompts come once more, then stay answered across updates).", command: 'seeyourai internal sign-for-mac --installed' } }
+    })
+  }
   add('ollama', 'Ollama', false, ollama)
   add('speech', 'Speech to text', false, speech)
   if (d.shell) {

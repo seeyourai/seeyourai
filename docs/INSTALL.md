@@ -376,6 +376,18 @@ step. Anything that fails before then leaves the old binary as it was. If the da
 service runs this binary, it is restarted on the new one; if it does not answer as the
 new version, the old binary is put back and the dashboard restarted on that. Agents are
 not restarted: the output names the running ones, to restart each when it suits you.
+**Privacy answers on a Mac.** The release is signed ad hoc, which macOS identifies only by the
+file's hash, so each update would make it forget the privacy "Allow" answers you gave. To stop
+that, the installer and `seeyourai update` sign each binary again on your Mac, under the fixed
+name `ai.seeyour.seeyourai` and a self-signed certificate made once, on this Mac, in
+`~/.seeyourai/signing/` (private to you; it never leaves the computer, and nothing trusts it: it only
+has to stay the same). Anything that can read that folder can act with seeyourai's macOS privacy permissions, so keep it private to you. Keep that folder: if it is lost, the next update makes a new identity and
+macOS asks once more. The key is put in a temporary keychain for the moment of signing and
+removed; your login keychain is not touched. An install made before this signs itself with
+`seeyourai internal sign-for-mac --installed`; `seeyourai doctor` says whether it has. After the switch each
+privacy prompt appears one more time, and then not again on update. If signing fails, the ad-hoc
+signature is used and the output says so.
+
 One update runs at a time: its locks are the home's and one beside the binary
 (`.seeyourai.update.lock`). Folders an older release wrote under `~/.seeyourai/runtime/`
 can be deleted once no agent runs it.

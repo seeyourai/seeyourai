@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-sdk'].includes(args[0] ?? ''),
+  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-sdk', 'sign-for-mac'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -78,6 +78,13 @@ async function cmdInternal(args: string[]): Promise<void> {
     else if (name === 'telegram') await import('../../channels/telegram/server.ts')
     else die(`usage: seeyourai internal channel ${CHANNEL_SERVERS.join('|')}`)
     return
+  }
+
+  // Give a binary this Mac's code identity (install.sh signs its download this way; --installed re-signs an install).
+  if (sub === 'sign-for-mac') {
+    const { runSignForMac } = await import('../commands/sign-for-mac.ts')
+    const installed = args.includes('--installed')
+    process.exit(await runSignForMac({ installed, file: args.slice(1).find(a => !a.startsWith('--')), self: compiledBinary(), home: SEEYOURAI_HOME, say: l => console.error(l) }))
   }
 
   // A real path to one of the harness's own files, written out first in a binary (assets.ts).

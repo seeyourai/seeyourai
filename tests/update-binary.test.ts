@@ -218,6 +218,8 @@ afterEach(() => {
 
 /** codesign is never really run here: recorded and answered. Everything else (the staged file's `version`) runs. */
 const codesigned: string[][] = []
+/** The Mac's own identity is never made here either: recorded, or made to fail. */
+const signedLocal: string[] = []
 const exec = (o: { codesignOk?: boolean } = {}): Exec => async (cmd, x) => {
   if (cmd[0] === 'codesign') { codesigned.push(cmd); return { code: cmd[1] === '-v' ? (o.codesignOk ? 0 : 1) : 0, stdout: '', stderr: '' } }
   return execCapture(cmd, x)
@@ -238,6 +240,7 @@ const deps = (over: Partial<BinaryUpdateDeps> = {}): BinaryUpdateDeps => ({
   api: `${base}/repos/o/r/releases`,
   token: async () => null,
   exec: exec(),
+  signLocal: async p => { signedLocal.push(p) },
   platform: 'linux',
   arch: 'x64',
   daemon: async () => ({ service: false, why: 'not a service here' }),
@@ -374,17 +377,31 @@ describe('seeyourai update, binary install', () => {
     expect(readFileSync(binary, 'utf8')).toBe(OLD)
   })
 
-  test('macOS: its own file, and an ad-hoc signature when the one it has does not hold', async () => {
+  test('macOS: its own file, signed with this Mac\'s identity, never the running binary', async () => {
     codesigned.length = 0
+    signedLocal.length = 0
     expect(await run({}, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: false }) })).toBe(EXIT.ok)
     expect(assetDownloads().map(s => s.path)).toEqual([`/dl/v2026.12.2/${MAC}`])
+    expect(signedLocal).toHaveLength(1)
+    expect(signedLocal[0]).toContain('.seeyourai.download.')
+    expect(signedLocal[0]).not.toBe(binary)
+    expect(codesigned).toEqual([]) // no ad hoc one needed
+    expect(text()).toContain("signed with this Mac's seeyourai identity (privacy answers carry over to updates)")
+    onlyTheBinary()
+  })
+
+  test('macOS: when its own identity cannot sign, the ad-hoc signature, with a warning', async () => {
+    codesigned.length = 0
+    expect(await run({}, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: false }), signLocal: async () => { throw new Error('no keychain') } })).toBe(EXIT.ok)
     expect(codesigned.map(c => c.slice(0, 2).join(' '))).toEqual(['codesign -v', 'codesign -s'])
     expect(codesigned[1]).toEqual(['codesign', '-s', '-', '-f', expect.stringContaining('.seeyourai.download.')])
+    expect(text()).toContain('could not sign it with this Mac')
+    expect(text()).toContain('no keychain')
     expect(text()).toContain('signed: ad hoc')
     onlyTheBinary()
     // A signature that holds is left alone.
     codesigned.length = 0
-    expect(await run({ force: true, current: '2026.12.2' }, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: true }) })).toBe(EXIT.ok)
+    expect(await run({ force: true, current: '2026.12.2' }, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: true }), signLocal: async () => { throw new Error('no keychain') } })).toBe(EXIT.ok)
     expect(codesigned.map(c => c[1])).toEqual(['-v'])
   })
 
