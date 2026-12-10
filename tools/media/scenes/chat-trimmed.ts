@@ -1,5 +1,5 @@
 // The trimmed agent chat page: no tab row, right side panel hidden by default, and one menu
-// button at the top right for Timeline, Board, Activity, Schedules, Search, Shared, source filter, Settings,
+// button at the top right for Terminal, Timeline, Board, Activity, Schedules, Search, Shared, source filter, Settings,
 // and Show/Hide side panel.
 
 import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
@@ -14,14 +14,14 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('.chat-scroll') && !!document.querySelector('[data-testid="topbar-bot"] [data-testid="bot-menu-button"]')`,
     final: `!document.querySelector('[role="tablist"]') && !document.querySelector('[data-testid="right-now"]')`,
   }),
-  shot('chat-trimmed-menu-phone', 'Agent menu open on a phone: Search, Shared, source filter, Timeline, Board, Activity, Schedules, Memory, About, Settings', 'board', {
+  shot('chat-trimmed-menu-phone', 'Agent menu open on a phone: Search, Shared, source filter, Terminal, Timeline, Board, Activity, Schedules, Memory, About, Settings', 'board', {
     path: '/bot/helperbot', size: PHONE, motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE,
     ready: `${drawn} && !!document.querySelector('[data-testid="topbar-bot"] [data-testid="bot-menu-button"]')`,
     act: async page => {
       await page.getByTestId('topbar-bot').getByTestId('bot-menu-button').click()
-      await page.getByTestId('bot-menu').waitFor({ state: 'visible' })
+      await page.getByRole('menuitem', { name: 'Terminal', exact: true }).waitFor()
     },
-    final: `!!document.querySelector('[data-testid="bot-menu"]')`,
+    final: `!!document.querySelector('[data-testid="bot-menu"] a[href="/terminal?bot=helperbot"]')`,
   }),
   shot('chat-trimmed-board-phone', 'Board opened from the agent menu on a phone, with Back to chat at the top', 'board', {
     path: '/bot/helperbot', size: PHONE, motion: 'reduce', clock: 'fixed',
@@ -38,12 +38,12 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('.chat-scroll') && !!document.querySelector('[data-testid="bot-title"] [data-testid="bot-menu-button"]')`,
     final: `!document.querySelector('[role="tablist"]') && !document.querySelector('[data-testid="right-now"]')`,
   }),
-  shot('chat-trimmed-menu-desktop', 'Agent menu open on desktop, including Show side panel', 'board', {
+  shot('chat-trimmed-menu-desktop', 'Agent menu open on desktop, including Terminal and Show side panel', 'board', {
     path: '/bot/helperbot', size: DESKTOP, motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE,
     ready: `${drawn} && !!document.querySelector('[data-testid="bot-title"] [data-testid="bot-menu-button"]')`,
     act: async page => {
       await page.getByTestId('bot-title').getByTestId('bot-menu-button').click()
-      await page.getByTestId('bot-menu').waitFor({ state: 'visible' })
+      await page.getByRole('menuitem', { name: 'Terminal', exact: true }).waitFor()
     },
     final: `!!document.querySelector('[data-testid="bot-menu"]') && !!document.querySelector('[data-testid="toggle-side-panel"]')`,
   }),

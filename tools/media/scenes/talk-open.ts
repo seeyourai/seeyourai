@@ -73,6 +73,7 @@ export const scenes: Scene[] = [
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 844], ready: chatDrawn,
     act: async page => {
       await page.locator('[data-testid="bot-menu-button"]:visible').first().click()
+      await page.getByRole('menuitem', { name: 'Terminal', exact: true }).waitFor()
       await page.locator('[data-testid="chat-filter"]').click()
     },
     then: `document.querySelectorAll('[role="menuitemradio"]').length === 5 && document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent === 'All' && document.querySelector('[data-slot="dropdown-menu-sub-content"]').getBoundingClientRect().left >= 0`,

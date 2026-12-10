@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createElement, type ReactElement } from 'react'
+import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BOT_TABS, boardTaskOf, boardViewHref, boardViewOf, botTabHref, botTabOf, REMOTE_TABS, remoteParts, remoteReachNote, remoteTabNote, remoteTabs, taskHref, type BotTab } from '../src/ui/bot-tabs.ts'
 import { calendarFor } from '../src/ui/bot-calendar.ts'
@@ -15,13 +15,24 @@ const ui = (f: string) => import(`../src/ui/${f}`)
 type Route = { kind: string; tab: string; bot?: string; botTab?: string; path?: string }
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Route }
 const { BotBackToChat } = (await ui('components/BotTabs.tsx')) as { BotBackToChat: (p: { bot: string; tab: BotTab }) => ReactElement }
-const { BotPageMenu } = (await ui('components/BotPageMenu.tsx')) as { BotPageMenu: (p: { bot: string; tab: BotTab; remote?: boolean; disabled?: boolean }) => ReactElement | null }
+type MenuConfig = { bot: string; tab: BotTab; remote?: boolean; disabled?: boolean; terminalAllowed?: boolean }
+const { BotPageMenu } = (await ui('components/BotPageMenu.tsx')) as {
+  BotPageMenu: (p: MenuConfig) => ReactElement | null
+}
 const { BotBanner } = (await ui('components/BotAdmin.tsx')) as { BotBanner: (p: { live: never; settings?: string }) => ReactElement }
 const { TerminalLink } = (await ui('views/BotPage.tsx')) as { TerminalLink: (p: { bot: string }) => ReactElement }
 type Entry = { bot: string; running: boolean; remote?: { host: string; bot: string; reachable: boolean; source: 'fleet'; seenAt: string }; picture?: string; emoji?: string }
 const { RemoteBotView } = (await ui('views/RemoteBotPage.tsx')) as { RemoteBotView: (p: { bot: string; tab: BotTab; listed: boolean; entry?: Entry }) => ReactElement }
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(m => m[1]!.replaceAll('&amp;', '&'))
+
+// Radix portals the open menu in the browser, so inspect the menu's element tree in this unit test.
+function menuLinks(node: ReactNode): ReactElement[] {
+  return Children.toArray(node).flatMap(child => {
+    if (!isValidElement<{ to?: string; children?: ReactNode }>(child)) return []
+    return child.props.to ? [child] : menuLinks(child.props.children)
+  })
+}
 
 describe('the tab in the address', () => {
   test('a bot page opens on Chat', () => {
@@ -104,6 +115,17 @@ describe('the agent menu and sub-view bar', () => {
       expect(boardViewOf(href)).toBe('timeline')
       expect(boardViewOf(boardViewHref(bot, 'board'))).toBe('board')
     }
+  })
+  test('the chat menu includes the current agent’s terminal only with confirmed access', () => {
+    const config = { bot: 'helperbot', tab: 'chat' } as const
+    const linksFor = (props: MenuConfig) => renderToStaticMarkup(menuLinks(BotPageMenu(props)))
+    const allowed = linksFor({ ...config, terminalAllowed: true })
+    expect(hrefs(allowed)).toContain('/terminal?bot=helperbot')
+    expect(allowed).toContain('>Terminal</span>')
+    expect(linksFor({ ...config, terminalAllowed: false })).not.toContain('/terminal?')
+    expect(linksFor(config)).not.toContain('/terminal?')
+    expect(linksFor({ ...config, tab: 'board', terminalAllowed: true })).not.toContain('/terminal?')
+    expect(linksFor({ ...config, bot: 'helperbot@demo-host', remote: true, terminalAllowed: true })).not.toContain('/terminal?')
   })
   test('sub-views (Board, Activity, Schedules, etc.) have a clear Back to chat link', () => {
     const html = renderToStaticMarkup(createElement(BotBackToChat, { bot: 'helperbot', tab: 'board' }))

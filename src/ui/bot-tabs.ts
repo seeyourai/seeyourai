@@ -43,6 +43,8 @@ export function botTabHref(bot: string, tab: BotTab, open = ''): string {
   return base
 }
 
+export const botTerminalHref = (bot: string): string => `/terminal?bot=${encodeURIComponent(bot)}`
+
 export type BoardViewId = 'board' | 'timeline'
 
 export function boardViewOf(address: string): BoardViewId {

@@ -1,14 +1,14 @@
 // The single menu button at the top right of an agent's page (desktop BotPageTitle and phone
 // BotTopbar). Holds what used to live in the tab bar: Board, Activity, Schedules, Memory, About,
-// Settings, plus Chat's Search, Shared media, source filter (All / Just us / Telegram / Mail /
+// Settings, plus Chat's Terminal, Search, Shared media, source filter (All / Just us / Telegram / Mail /
 // Schedules), and the right side panel toggle (remembered per device).
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CheckIcon, ClockIcon, EllipsisIcon, FolderIcon, HistoryIcon, ImagesIcon, InfoIcon, KanbanIcon, ListIcon,
-  MessageSquareIcon, PanelRightIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon,
+  MessageSquareIcon, PanelRightIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
 } from 'lucide-react'
-import { BOT_TABS, boardViewHref, botTabHref, remoteTabs, type BotTab } from '../bot-tabs.ts'
+import { BOT_TABS, boardViewHref, botTabHref, botTerminalHref, remoteTabs, type BotTab } from '../bot-tabs.ts'
 import { FILTERS, filterLabel, parseFilter } from '../chat-timeline.ts'
 import type { ChatChannels } from './ChatChannels.tsx'
 import type { BotChatSearch } from './ChatSearchBar.tsx'
@@ -26,6 +26,7 @@ export interface BotMenuConfig {
   tab: BotTab
   remote?: boolean
   disabled?: boolean
+  terminalAllowed?: boolean
   chatSearch?: BotChatSearch
   chatShared?: BotChatShared
   channels?: ChatChannels
@@ -39,6 +40,7 @@ function sameMenu(a: BotMenuConfig | null, b: BotMenuConfig | null): boolean {
     && a.tab === b.tab
     && !!a.remote === !!b.remote
     && !!a.disabled === !!b.disabled
+    && !!a.terminalAllowed === !!b.terminalAllowed
     && a.chatSearch?.open === b.chatSearch?.open
     && a.chatShared?.open === b.chatShared?.open
     && a.channels?.can === b.channels?.can
@@ -88,16 +90,7 @@ const TAB_ICON: Record<BotTab, typeof KanbanIcon> = {
   settings: SettingsIcon,
 }
 
-export function BotPageMenu({
-  bot,
-  tab,
-  remote = false,
-  disabled = false,
-  chatSearch,
-  chatShared,
-  channels,
-  sidePanel,
-}: BotMenuConfig) {
+export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatSearch, chatShared, channels, sidePanel }: BotMenuConfig) {
   if (disabled) return null
   const tabs = remote ? remoteTabs() : BOT_TABS
   const navTabs = tabs.filter(t => t.id !== 'chat')
@@ -194,6 +187,14 @@ export function BotPageMenu({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
+        )}
+        {tab === 'chat' && !remote && terminalAllowed && (
+          <DropdownMenuItem asChild className="min-h-10 gap-2.5 px-2.5 text-sm">
+            <Link to={botTerminalHref(bot)}>
+              <TerminalIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+              <span>Terminal</span>
+            </Link>
+          </DropdownMenuItem>
         )}
         {tab === 'chat' && (
           <DropdownMenuItem asChild className="min-h-10 gap-2.5 px-2.5 text-sm">
