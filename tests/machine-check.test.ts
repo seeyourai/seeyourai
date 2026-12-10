@@ -355,7 +355,7 @@ describe('tmux, where it is not', () => {
 test('a check that blows up is unknown, and the others still answer', async () => {
   const c = await machineChecks(deps({ ollama: async () => { throw new Error('boom') } }))
   expect(c.find(x => x.id === 'ollama')).toMatchObject({ state: 'unknown' })
-  expect(c).toHaveLength(10)
+  expect(c).toHaveLength(11)
 })
 
 test('units whose stop would end every bot', async () => {

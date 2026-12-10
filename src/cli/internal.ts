@@ -76,6 +76,7 @@ async function cmdInternal(args: string[]): Promise<void> {
     else if (name === 'web') await import('../../channels/web/server.ts')
     else if (name === 'scheduler') await import('../../channels/scheduler/server.ts')
     else if (name === 'telegram') await import('../../channels/telegram/server.ts')
+    else if (name === 'probe') await import('../../channels/probe/server.ts')
     else die(`usage: seeyourai internal channel ${CHANNEL_SERVERS.join('|')}`)
     return
   }

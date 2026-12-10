@@ -295,6 +295,23 @@ delivery: typed — channels off for your organization (set channelsEnabled: tru
 Set `BOT_DELIVERY=typed` to always type, or `BOT_DELIVERY=channels` to never
 fall back (then channels being off is reported as messages lost).
 
+### Once for the whole computer
+
+You don't have to set that per agent. `seeyourai delivery check` asks Claude Code
+whether channels work on this computer, with no agent: it starts a throwaway Claude
+Code with one do-nothing channel server in a private tmux and reads its MCP log. No
+prompt is sent, so it uses no model. The answer is kept in `~/.seeyourai/channels-check.json`.
+It runs in `seeyourai setup`, after `seeyourai update`, from "Check again" on the
+Computers page, and whenever an `auto` launch sees channels skipped.
+
+`seeyourai delivery auto|channels|typed` (or the Auto / Channels / Typed switch on
+Computers, Owner only) sets `DELIVERY_DEFAULT` in `~/.seeyourai/config`: how **all
+agents on this computer** get messages. Every agent with no `BOT_DELIVERY` of its own
+follows it at its next start; `BOT_DELIVERY` in one agent's `.env` still overrides it.
+With `auto`, a check that found channels off (same Claude Code, under a week old)
+starts agents typed from the first launch, with no error and no relaunch.
+`seeyourai doctor` prints the check.
+
 What typed delivery gives up:
 
 - **A busy agent waits.** A message is typed only when the input box is empty and

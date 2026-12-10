@@ -10,6 +10,7 @@ import { useChatThread } from '../useChatThread.ts'
 import { Command, Link } from '../components/bot-parts.tsx'
 import { SIGN_IN_COMMAND } from '../../lib/claude/sign-in.ts'
 import { botTabHref } from '../bot-tabs.ts'
+import { ChannelsCheck } from '../components/ChannelsCheck.tsx'
 import { Form, Progress, type Settled } from './NewBotView.tsx'
 import { FieldError, Pick } from '../components/form-parts.tsx'
 import { MIN_CONTEXT, modelLabel, Warn } from '../components/ProviderPanel.tsx'
@@ -141,6 +142,7 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
       </Step>
 
       <Step n={brain ? 4 : 3} title="Your first agent" state={state(4)} summary={made ? bot : undefined}>
+        {on === 'claude' && thinks && <ChannelsCheck />}
         {on && thinks && <FirstBot key={`${on} ${model}`} on={on} model={found} />}
       </Step>
 

@@ -10,7 +10,10 @@ import { declaredBots } from '../lib/bot/bot-roster.ts'
 import { ClaudeLogin, signInEnv } from '../commands/claude-login.ts'
 import { appendMessage, createThread, MAX_WAIT_MS, replyAfter, waitForReply } from '../commands/chat.ts'
 import { blocking, formatChecks, machineChecks, machineOk, noOllama } from '../commands/machine-check.ts'
-import { DAEMON_PORT, die, SAY_IN, say, SEEYOURAI_HOME, SELF_RUN, type DaemonStart } from './context.ts'
+import { checkChannels, readChannelsCheck, readComputerDelivery, writeComputerDelivery } from '../commands/channels-check.ts'
+import { checkText } from '../lib/channels/channels-check.ts'
+import { cliOwnerRefusal } from '../lib/bot/lead-bot.ts'
+import { DAEMON_PORT, die, SELF_HARNESS, SAY_IN, say, SEEYOURAI_HOME, SELF_RUN, type DaemonStart } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
 import { missing, setupSteps, throughSsh, type SetupCliDeps } from './setup-cli.ts'
@@ -61,6 +64,11 @@ const setup: Command = {
     const wide = process.stdout.columns || 80
     const flags = await setupSteps(d, { ask: askHere, say: l => say([l]), progress: l => process.stdout.write(`\r${l.padEnd(wide - 1).slice(0, wide - 1)}\r`) })
     if (!flags) return
+    // Before the first agent: do channels work here? Found out now, with no agent, so it starts the right way.
+    if (flags && process.env.SEEYOURAI_TEST_SANDBOX !== '1') {
+      say(['Checking whether Claude Code lets messages reach agents here (a few seconds)...'])
+      say([`Claude Code channels: ${checkText(await checkChannels({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS }), Date.now())}`])
+    }
     const made = await makeBot(flags, daemon)
     if (!made) return
     const { name } = made
@@ -119,4 +127,32 @@ const speech: Command = {
   },
 }
 
-export const setupCommands: Command[] = [setup, doctor, speech]
+const delivery: Command = {
+  name: 'delivery',
+  startsDaemon: false,
+  help: [
+    '  seeyourai delivery                   [whole computer] does Claude Code let messages reach agents here (channels)? and what all agents on this computer do about it',
+    '  seeyourai delivery check             [whole computer] ask Claude Code now, with no agent (takes a few seconds, uses no model)',
+    '  seeyourai delivery auto|channels|typed  [whole computer] how ALL agents here get messages, unless one sets BOT_DELIVERY itself (auto: channels, typed where they are off)',
+  ],
+  async run(args) {
+    const sub = args[0] ?? 'status'
+    if (args.length > 1 || !['status', 'check', 'auto', 'channels', 'typed'].includes(sub)) die('usage: seeyourai delivery [check | auto | channels | typed]')
+    if (sub === 'auto' || sub === 'channels' || sub === 'typed') {
+      const refused = cliOwnerRefusal(process.env, atTerminal(), 'change how all agents on this computer get their messages')
+      if (refused) die(refused)
+      await writeComputerDelivery(SEEYOURAI_HOME, sub)
+      say([`All agents on this computer: ${sub}. Agents that set BOT_DELIVERY themselves keep it; the others follow this at their next start.`])
+      return
+    }
+    if (sub === 'check') {
+      say(['Asking Claude Code (a few seconds)...'])
+      const c = await checkChannels({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS })
+      say([checkText(c, Date.now())])
+      return
+    }
+    say([`Claude Code channels: ${checkText(readChannelsCheck(SEEYOURAI_HOME), Date.now())}`, `All agents on this computer: ${readComputerDelivery(SEEYOURAI_HOME)}`])
+  },
+}
+
+export const setupCommands: Command[] = [setup, doctor, speech, delivery]

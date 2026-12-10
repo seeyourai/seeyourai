@@ -29,7 +29,7 @@ import { isStale } from './stale-bots.ts'
 import { countActiveSubagents } from '../lib/claude/subagents.ts'
 import { observedModel, transcriptModel } from '../lib/claude/observed-model.ts'
 import { deliveryStatus, type DeliveryStatus } from '../lib/channels/delivery.ts'
-import { readDeliveryRecord } from './delivery.ts'
+import { computerSide, readDeliveryRecord } from './delivery.ts'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
 import { readStartedFrom } from '../lib/bot/started-from-file.ts'
 import { readPermissionSummary, type PermissionSummary } from './bot-permissions.ts'
@@ -259,7 +259,7 @@ async function readBrief(
   const permissions = botCmd ? await readPermissionSummary({ botsDir: botsDirOf(home), bot: s.bot, home, dir: s.dir, running: s.running, started }).catch(() => null) : null
   // Claude Code only: another tool or a local model has its own billing, and nothing is said.
   const auth = harnessOf(raw).harness.kind === 'claude-code' && !provider && botCmd ? await readAuth({ botDir: s.dir, botCmd, env: raw, home }).catch(() => null) : null
-  const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')) })
+  const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')), ...computerSide(home) })
   const webServer = await hasWebServer(s.dir)
   const still = picture === 'image' ? await pictureImage(s.dir) : await ownStill(s.dir)
   // Its web messages are typed in, through the web server in .mcp.json: BOT_CMD names no web

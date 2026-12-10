@@ -33,7 +33,7 @@ export function olderThan(a: string, b: string): boolean {
  *  unreadable; callers must degrade to "unknown", never to a wrong version. */
 export async function readClaudeVersion(bin = 'claude'): Promise<string | undefined> {
   try {
-    const { code, stdout } = await execCapture([bin, '--version'])
+    const { code, stdout } = await execCapture([bin, '--version'], { timeoutMs: 10_000 })
     if (code !== 0) return undefined
     // "2.1.226 (Claude Code)" — take the leading semver-ish token.
     return /(\d+\.\d+\.\d+\S*)/.exec(stdout.trim())?.[1]
