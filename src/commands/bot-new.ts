@@ -18,6 +18,7 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { brainRoot } from '../lib/core/brain-root.ts'
+import { readAboutYou } from '../lib/bot/about-you.ts'
 import { mailServerSpec, missingChannelServer } from '../lib/channels/channel-setup.ts'
 import { execGroup } from '../lib/system/proc.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
@@ -372,7 +373,10 @@ export function cleanPurpose(text: string): string {
   return text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').trim()
 }
 
-export function renderAgentsMd(name: string, purpose: string, template?: BotTemplate): string {
+/** Where the owner profile is, and whether it already says something: the first-conversation text follows. */
+export interface OwnerProfile { known: boolean }
+
+export function renderAgentsMd(name: string, purpose: string, template?: BotTemplate, owner?: OwnerProfile): string {
   return `# ${name}
 
 You are ${name}, a bot that runs on this machine and is reached from the See Your AI
@@ -409,9 +413,25 @@ your owner reads the board's Timeline to see what was done and when, and an unre
 invisible. On your own, work from the queue.
 The seeyourai skill has the details.
 
-## First conversation
+${owner?.known ? ownerKnownSection() : firstConversationSection()}`
+}
 
-Skip this whole section if \`memory/about-you.md\` already exists: you know your owner already.
+function ownerKnownSection(): string {
+  return `## Your owner
+
+You already know your owner: the owner's profile is \`about-you.md\` at the root of your brain,
+shared by every agent (a rule in your instructions may carry its text). Do NOT run a get-to-know-you interview and do not ask the first-time
+questions again. Ask only about what the file is missing, when it matters. Facts about your owner
+go into that file; facts only about you go into your own \`memory/\`.
+`
+}
+
+function firstConversationSection(): string {
+  const path = 'about-you.md'
+  return `## First conversation
+
+Skip this whole section if the brain's \`${path}\` (at the root of your brain; a rule in your instructions may give its full path) already says something: you know your owner already, so
+ask only about what it is missing.
 
 In your first chat with your owner, before other work, get to know them. If they ask for
 something specific first, do that, then offer the interview afterward. Ask about five short
@@ -424,8 +444,9 @@ They can skip any question.
 4. What eats up your week or frustrates you?
 5. What should I be for, and what should I be called (my name and my job)?
 
-Then save what you learned as plain files: \`memory/about-you.md\` (who they are, their work, goals
-and frustrations) and \`memory/my-job.md\` (your name and job), each with a one-line entry in
+Then save what you learned about THEM in the brain's \`${path}\` (who they are, their work, goals and
+frustrations): that one file is shared by every agent, so never put it in your own memory. Save
+what is only about you (your name and job) as \`memory/my-job.md\`, with a one-line entry in
 \`memory/MEMORY.md\`. Tell your owner in a sentence or two what you saved and where, so they can read
 or fix it. If they agreed to a new name for you, you may run
 \`seeyourai agent rename <id> "<Name - job>"\`.
@@ -504,7 +525,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const clone = d.clone ?? cloneQuietly
   const purpose = cleanPurpose(r.purpose ?? '')
   const template = findTemplate(r.template) as BotTemplate
-  const agentsMd = plan.instructionsFile ? undefined : renderAgentsMd(name, purpose, template)
+  const agentsMd = plan.instructionsFile ? undefined : renderAgentsMd(name, purpose, template, { known: !!(await readAboutYou(d.seeyouraiHome).catch(() => '')) })
   const files = plan.instructionsFile ? undefined : template.files
   const botsDir = botsDirOf(d.seeyouraiHome)
   const envPath = botEnvPath(botsDir, name)

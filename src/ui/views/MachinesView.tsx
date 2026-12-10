@@ -34,6 +34,7 @@ import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { RunsList } from '../components/RunsList.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
 import { BrainFolderPanel } from '../components/BrainFolderPanel.tsx'
+import { AboutYouPanel } from '../components/AboutYouPanel.tsx'
 import { networkStats } from '../home-list.ts'
 
 /** "2/3", and its colour: all up is green, some down amber. */
@@ -515,6 +516,7 @@ export function MachinesView() {
       </div>
       <HarnessPanel />
       <BrainFolderPanel />
+      <AboutYouPanel />
       <Section
         title="Computers"
         note={peers.data ? `${peers.data.peers.filter(p => p.reachable).length} / ${peers.data.peers.length} online` : undefined}

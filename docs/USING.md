@@ -95,16 +95,22 @@ every session; an older agent's `CLAUDE.md` works the same), `memory/` (facts + 
 `schedules/*.md`, `.agents/skills/`.
 Start from [`examples/config/AGENTS.md.example`](https://github.com/seeyourai/seeyourai/blob/main/examples/config/AGENTS.md.example).
 
-### Your agent's first conversation
+### About you: one profile for every agent
 
-A new agent starts knowing only its purpose. Its `AGENTS.md` has a "First conversation"
-section: in its first chat with you it asks about five short questions, one at a time (who
-you are, your work, your goals, what eats your week, what the agent should be for and be
-called). You can skip any. It saves the answers as plain files, `memory/about-you.md` and
-`memory/my-job.md`, tells you where, and then deletes the section so it never asks again.
-It never runs for an agent whose folder already has `memory/about-you.md`, and a folder that
-already has its own instructions is left as it is. To do it again, say "interview me again",
-or delete `about-you.md` and add the section back.
+Your brain has one file about you, `about-you.md`, at its root. Every agent reads it when it
+starts, so a new agent already knows who you are and does not ask the first-time questions
+again; it asks only what the file is missing. Edit it any time under **About you** on the
+Computers page (shown only to a full-access device), or as a plain file. Agents see a change
+the next time they start. Facts about you go there; what is only about one agent stays in that
+agent's own `memory/`.
+
+When your brain has no `about-you.md` yet, a new agent's `AGENTS.md` has a "First conversation"
+section: in its first chat it asks about five short questions, one at a time (who you are, your
+work, your goals, what eats your week, what the agent should be for and be called). You can
+skip any. It writes what it learns about you into `about-you.md`, tells you where, and then
+deletes the section so it never asks again. A folder that already has its own instructions is
+left as it is. To do it again, say "interview me again". The copy agents read is a managed
+rule in each agent's `.claude/rules/`, so for now it reaches Claude Code agents. Locked-down agents and local-model agents never get it, and a profile over 32 KB is not copied. To keep one agent from reading it, add `ABOUT_YOU=off` to that agent's `.env`.
 
 ### Non-git agents
 
