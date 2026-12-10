@@ -57,7 +57,7 @@ import { terminalRoutes } from './terminal-routes.ts'
 import { updateRoutes, type UpdateRouteDeps } from './update-routes.ts'
 import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-routes.ts'
 import { botNames, dashboardSpeech, voiceRoutes } from './voice-routes.ts'
-import { isLoopback } from '../lib/access/request-guard.ts'
+import { forwardedHttps } from '../lib/access/request-guard.ts'
 import { createNodeIdentifier, type NodeIdentifier } from '../lib/access/host-credential.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { jobNotifier } from './job-notice-send.ts'
@@ -204,9 +204,8 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // X-Forwarded-Proto header from anywhere else is just a claim by the caller,
     // and trusting it would let someone inside the perimeter assert an https
     // origin they never used.
-    const fromLoopback = !ctx.peerIp || isLoopback(ctx.peerIp)
-    const fwdProto = fromLoopback ? req.headers.get('x-forwarded-proto') : null
-    const proto = fwdProto === 'https' || url.protocol === 'https:' ? 'https' : 'http'
+    // A request with no peer address is a network request, never loopback.
+    const proto = forwardedHttps(req, ctx.peerIp) || url.protocol === 'https:' ? 'https' : 'http'
     const origin = `${proto}://${req.headers.get('host') ?? url.host}`
     const aDir = authDir(opts.seeyouraiHome)
 

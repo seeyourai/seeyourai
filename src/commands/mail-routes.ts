@@ -29,6 +29,7 @@ import { gatherMailGraph } from './mailgraph.ts'
 import type { RemoteServices } from './remote-services.ts'
 import { failed, homeOf, knownBots, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
+import { isDirectLocal } from '../lib/access/caller.ts'
 
 export interface MailOpts {
   port: number
@@ -62,12 +63,15 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
         let originAliases: string[] = []
         // With sign-in required, the gate has already said which host this is,
         // or that it is not one: then it is nobody's mail but still delivered.
-        const unverified = ctx.signIn === true && ctx.via !== 'host'
+        // A request with no peer address, or one a proxy on this machine (Tailscale Serve) forwarded,
+        // is not the daemon's own channel and is nobody we can name.
+        const direct = isDirectLocal(req, peerIp)
+        let unverified = (ctx.signIn === true && ctx.via !== 'host') || !peerIp || (isLoopback(peerIp) && !direct)
         if (ctx.via === 'host' && ctx.host) {
           originHost = ctx.host.name
           originAliases = ctx.host.aliases
-        } else if (!unverified && peerIp && !isLoopback(peerIp)) {
-          // Loopback is the daemon's own channel; a tailnet peer has a routable address.
+        } else if (!unverified && peerIp && !direct) {
+          // A direct loopback call is the daemon's own channel; a tailnet peer has a routable address.
           try {
             const peers = await discoverPeers({ port: o.port, seeyouraiHome: home })
             const match = peers.find(p => p.ip === peerIp)
@@ -75,10 +79,12 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
               originHost = match.name || match.hostname || peerIp
               originAliases = [match.hostname, match.ip].filter((s): s is string => !!s)
             } else {
-              process.stderr.write(`mail ingest: POST from unrecognized tailnet IP ${peerIp} — accepting but not host-verifying\n`)
+              process.stderr.write(`mail ingest: POST from unrecognized tailnet IP ${peerIp} — accepting as unverified\n`)
+              unverified = true
             }
           } catch {
-            // discovery failed — fall open, don't block delivery
+            // discovery failed — still delivered, but as unverified mail
+            unverified = true
           }
         }
         const stored = await ingestRemoteRecord(home, await req.json().catch(() => null), {

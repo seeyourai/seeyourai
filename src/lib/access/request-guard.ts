@@ -20,6 +20,15 @@ export function declaredHosts(env: Record<string, string | undefined> = process.
 
 export const isLoopback = (ip: string | null | undefined) => !!ip && (ip === '::1' || ip === '::ffff:127.0.0.1' || ip.startsWith('127.'))
 
+/**
+ * Did a proxy on THIS machine (Tailscale Serve, the one documented path) say it terminated https?
+ * The daemon sees serve callers as loopback with x-forwarded-proto: https. From any other peer, and
+ * with no peer address at all, the header is only a claim by the caller and is ignored.
+ */
+export function forwardedHttps(req: Request, peerIp: string | null | undefined): boolean {
+  return isLoopback(peerIp) && req.headers.get('x-forwarded-proto') === 'https'
+}
+
 /** "Host.Example:4300" → "host.example"; keeps an IPv6 literal's brackets. */
 function hostnameOf(hostHeader: string): string {
   const h = hostHeader.trim().toLowerCase()
@@ -46,7 +55,7 @@ export function isOwnOrigin(req: Request, peerIp: string | null | undefined, dec
   const forwarded = proxied ? (req.headers.get('x-forwarded-host') ?? '').split(',')[0]!.trim().toLowerCase() : ''
   // A page on http://name:80 is not the dashboard on https://name:443, though
   // the two spell the same Host. Only judged where the scheme is known.
-  const https = req.url.startsWith('https:') || (proxied && req.headers.get('x-forwarded-proto') === 'https')
+  const https = req.url.startsWith('https:') || forwardedHttps(req, peerIp)
   if (https && origin.protocol !== 'https:') return false
   // An explicit default port in Host ("name:443") is the same place as none.
   const same = (h: string) => h !== '' && (h === origin.host || h === `${origin.host}:${origin.protocol === 'https:' ? 443 : 80}`)
