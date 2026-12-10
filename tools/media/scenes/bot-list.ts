@@ -5,15 +5,14 @@
 // Open, on researchbot's page (its row is the current one), and folded to pictures only.
 // The phone's Menu opening the same list is menu-open-phone (scenes/home.ts).
 
-import { shot, type Scene } from '../scene-kit.ts'
+import { shot, type Scene, tabOpen } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 /** The list has every bot, its counts and lines, and the open bot's page has drawn. */
 const listed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-bot"]').length >= 4
   && !!document.querySelector('[data-testid="sidebar-need-count"]')
-  && [...document.querySelectorAll('[data-testid="sidebar-bot"]')].some(r => r.textContent.includes('Working'))
   && !!document.querySelector('[data-testid="sidebar-bot"] a[aria-current="page"]')
-  && !!document.querySelector('.bot-tab.on') && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
+  && ${tabOpen()} && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
 
 /** The list holds bots from other computers, each tagged, and no per-computer heading. */
 const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-host"]').length >= 2

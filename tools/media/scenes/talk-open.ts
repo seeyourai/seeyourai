@@ -1,14 +1,14 @@
 // Talk opens at once, and a bot's Chat timeline (stages/talk-open.ts). The first three picture
 // the Talk page, and hold the page's bot list, so it is pictured still coming, as on a cold dashboard.
 
-import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'
 
 const BOT = 'helperbot'
 const base = { motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/talk?bot=${BOT}`, storage: { 'sya:talk-mode': 'chat' } } as const
 const HOLD = ['**/api/bots', '**/api/bots?*']
 /** The list scrolled to the folded run (the chat opens at its newest message). */
 const toFold = `document.querySelector('.chat-fold').scrollIntoView({ block: 'start' }); document.querySelector('.chat-scroll').dispatchEvent(new Event('scroll'))`
-const chatDrawn = `!!document.querySelector('.app') && document.querySelector('.bot-tab.on')?.textContent === 'Chat'
+const chatDrawn = `!!document.querySelector('.app') && ${tabOpen('Chat')}
   && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-event') && !!document.querySelector('.chat-fold')`
 
 export const scenes: Scene[] = [
@@ -23,7 +23,7 @@ export const scenes: Scene[] = [
     ...base, size: [390, 760], hold: HOLD,
     ready: `document.body.innerText.includes('pick up the parcel') && !document.querySelector('.talk-head-dot')`,
     act: `document.querySelector('.talk-picker-btn').click()`,
-    then: `/Loading bots/.test(document.querySelector('.talk-picker-note')?.textContent ?? '')`,
+    then: `/Loading agents/.test(document.querySelector('.talk-picker-note')?.textContent ?? '')`,
   }),
   // Once the list has come: every bot, the one on the other computer too.
   shot('talk-open-picker', 'The picker once the list has come: every bot, on every computer', 'talk-open', {
@@ -55,7 +55,7 @@ export const scenes: Scene[] = [
   // Telegram, mail and schedules read from demo-mac, and only the tabs that can come from there.
   shot('chat-remote-bot-phone', "A bot on another computer: its Chat with Telegram, mail and schedules, read through this dashboard (phone)", 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: '/bot/buildbot%40demo-mac', size: [390, 844],
-    ready: `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && document.body.innerText.includes('412 tests passed')
+    ready: `${tabOpen('Chat')} && document.body.innerText.includes('412 tests passed')
       && document.body.innerText.includes('ship the beta') && !!document.querySelector('[data-testid="chat-filter"]') && document.querySelectorAll('.chat-event').length >= 2`,
   }),
   // Just us, chosen from the filter at the right of the tab row: the same chat with everything in the background taken away.

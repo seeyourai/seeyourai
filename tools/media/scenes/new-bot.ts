@@ -11,13 +11,13 @@ const FILL = `(() => {
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v)
     el.dispatchEvent(new Event('input', { bubbles: true }))
   }
-  type('nb-display', "Helper's Bot") // the username fills itself in: helpers-bot
+  type('nb-display', "Helper's Agent") // the username fills itself in: helpers-agent
   type('nb-purpose', 'Keeps the notes in this folder tidy and answers questions about them.')
   const consent = document.querySelector('[data-testid=consent] [role=switch]')
   if (consent.getAttribute('aria-checked') !== 'true') consent.click()
 })()`
 const READY = `!!document.getElementById('nb-name') && document.querySelectorAll('input[name="nb-on"]').length >= 2 && !!document.querySelector('[data-testid=machine]') && document.querySelector('[data-testid=machine]').innerText.includes('Logged in to Claude')`
-const DONE = `document.querySelector('[data-testid=will]').innerText.includes('helpers-bot') && /Create/.test([...document.querySelectorAll('[data-testid=create]')].map(b => b.innerText).join(' ')) && !document.querySelector('[data-testid=create]').disabled`
+const DONE = `document.querySelector('[data-testid=will]').innerText.includes('helpers-agent') && /Create/.test([...document.querySelectorAll('[data-testid=create]')].map(b => b.innerText).join(' ')) && !document.querySelector('[data-testid=create]').disabled`
 const form = { motion: 'reduce', path: '/new', size: [900, 1500], ready: READY, act: FILL, then: DONE, trim: true } as const
 
 // Setup, with what the machine says made up (it is a page of a live check): every check passes, nobody is
@@ -55,15 +55,15 @@ const SETUP_JOIN = {
 } as const
 
 export const scenes: Scene[] = [
-  shot('setup-join-worker-phone', 'Setup on a phone: make this computer a worker by pasting a join link', 'new-bot-signed-out', { ...SETUP_JOIN, path: '/setup', size: [390, 720] }),
-  shot('setup-join-worker-desktop', 'Setup on a computer: make this computer a worker by pasting a join link', 'new-bot-signed-out', { ...SETUP_JOIN, path: '/setup', size: [900, 900] }),
+  shot('setup-join-worker-phone', 'Setup on a phone: make this computer a worker by pasting a join link', 'new-agent-signed-out', { ...SETUP_JOIN, path: '/setup', size: [390, 720] }),
+  shot('setup-join-worker-desktop', 'Setup on a computer: make this computer a worker by pasting a join link', 'new-agent-signed-out', { ...SETUP_JOIN, path: '/setup', size: [900, 900] }),
   // Not signed in: it is made but not started, and the page says why and how to sign in.
-  shot('new-bot-not-signed-in', 'New bot, not signed in to Claude: what happens and how to sign in', 'new-bot-signed-out', { ...form, size: [900, 1500] }),
-  shot('new-bot-signed-in', 'New bot, signed in to Claude', 'new-bot-signed-in', { ...form, size: [900, 1500] }),
-  shot('new-bot-not-signed-in-phone', 'New bot on a phone, not signed in to Claude', 'new-bot-signed-out', { ...form, size: [390, 1900] }),
-  shot('new-bot-signed-in-phone', 'New bot on a phone, signed in to Claude', 'new-bot-signed-in', { ...form, size: [390, 1900] }),
-  shot('setup-brain-phone', 'Setup on a phone: where should your brain live', 'new-bot-signed-out', { ...SETUP_BRAIN, path: '/setup', size: [390, 720] }),
-  shot('setup-brain-desktop', 'Setup on a computer: where should your brain live', 'new-bot-signed-out', { ...SETUP_BRAIN, path: '/setup', size: [900, 900] }),
-  shot('setup-login-phone', 'Setup on a phone: the steps, and Log in with Claude', 'new-bot-signed-out', { ...SETUP, path: '/setup?on=claude', size: [390, 720] }),
-  shot('setup-login-desktop', 'Setup on a computer: the steps, and Log in with Claude', 'new-bot-signed-out', { ...SETUP, path: '/setup?on=claude', size: [900, 900] }),
+  shot('new-bot-not-signed-in', 'New bot, not signed in to Claude: what happens and how to sign in', 'new-agent-signed-out', { ...form, size: [900, 1500] }),
+  shot('new-bot-signed-in', 'New bot, signed in to Claude', 'new-agent-signed-in', { ...form, size: [900, 1500] }),
+  shot('new-bot-not-signed-in-phone', 'New bot on a phone, not signed in to Claude', 'new-agent-signed-out', { ...form, size: [390, 1900] }),
+  shot('new-bot-signed-in-phone', 'New bot on a phone, signed in to Claude', 'new-agent-signed-in', { ...form, size: [390, 1900] }),
+  shot('setup-brain-phone', 'Setup on a phone: where should your brain live', 'new-agent-signed-out', { ...SETUP_BRAIN, path: '/setup', size: [390, 720] }),
+  shot('setup-brain-desktop', 'Setup on a computer: where should your brain live', 'new-agent-signed-out', { ...SETUP_BRAIN, path: '/setup', size: [900, 900] }),
+  shot('setup-login-phone', 'Setup on a phone: the steps, and Log in with Claude', 'new-agent-signed-out', { ...SETUP, path: '/setup?on=claude', size: [390, 720] }),
+  shot('setup-login-desktop', 'Setup on a computer: the steps, and Log in with Claude', 'new-agent-signed-out', { ...SETUP, path: '/setup?on=claude', size: [900, 900] }),
 ]

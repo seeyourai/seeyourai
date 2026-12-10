@@ -3,10 +3,10 @@
 // (through the real answer route), its buttons off. And the open card on a desktop. The tap changes the
 // stage, so the answered picture is the last one.
 
-import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'
 
 const base = { motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot' } as const
-const drawn = `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && !!document.querySelector('[data-testid="decision-card"]')`
+const drawn = `${tabOpen('Chat')} && !!document.querySelector('[data-testid="decision-card"]')`
 const hint = `document.querySelector('.chat-input')?.getAttribute('placeholder') === 'Answer, or say anything else'`
 /** The chat opens at its "new messages" (the bot's two lines since Alex wrote): scroll down to the card, as a reader would. */
 const toCard = async (page: import('playwright-core').Page) => {

@@ -1,10 +1,10 @@
 // Reply to a message (stages/chat-reply.ts), phone views: a thread with a quoted reply from each
 // side, and the "Replying to" strip above the composer after Reply is chosen in a message's menu.
 
-import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'
 
 const base = { motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [390, 844] as [number, number] } as const
-const drawn = `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && document.body.innerText.includes('bring a string')`
+const drawn = `${tabOpen('Chat')} && document.body.innerText.includes('bring a string')`
 
 /** Opens the menu of the bot's first message and chooses Reply, as a person would. */
 const chooseReply = async (page: import('playwright-core').Page) => {

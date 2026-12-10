@@ -22,7 +22,7 @@ export const scenes: Scene[] = [
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),
-  shot('new-bot-board-phone', 'The New bot form on a phone: the Its board choice, Shared (default) chosen', 'new-bot-signed-in', {
+  shot('new-bot-board-phone', 'The New bot form on a phone: the Its board choice, Shared (default) chosen', 'new-agent-signed-in', {
     path: '/new', size: [390, 1900], motion: 'reduce', ready: `!!document.querySelector('[role=radiogroup][aria-label="Its board"]')`, clip: '[role=radiogroup][aria-label="Its board"]',
   }),
 ]

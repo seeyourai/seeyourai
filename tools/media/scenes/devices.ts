@@ -32,7 +32,7 @@ const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Lookingâ
 
 export const scenes: Scene[] = [
   shot('access-devices-phone', 'Sign-in & devices on a phone: approved devices by display name with Edit, their short ids, when approved and last seen', 'computers', {
-    path: '/access', size: [390, 1200], motion: 'reduce',
+    path: '/access', size: [390, 2400], motion: 'reduce',
     answer: { '**/api/devices': devices, '**/api/devices/names': { names: {} } },
     ready: `${drawn} && document.querySelectorAll('[data-device-id]').length === 3`,
     clip: { js: `[...document.querySelectorAll('[data-device-id]')][0].closest('[data-slot=card]') ?? document.querySelector('[data-device-id]').parentElement` },

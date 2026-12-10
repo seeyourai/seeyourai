@@ -1,11 +1,11 @@
 // Edit and delete your own messages (stages/chat-edit.ts): phone menu with Edit/Delete,
 // phone view with an "edited" bubble, and desktop view with the edited bubble.
 
-import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'
 
 const phone = { motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [390, 844] as [number, number] } as const
 const desktop = { motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [1280, 800] as [number, number] } as const
-const drawn = `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && document.body.innerText.includes('remind me at 08:00')`
+const drawn = `${tabOpen('Chat')} && document.body.innerText.includes('remind me at 08:00')`
 
 const openOwnMenu = async (page: import('playwright-core').Page) => {
   await page.evaluate(`document.querySelector('[data-line-id="m0005"] .chat-react-btn').click()`)

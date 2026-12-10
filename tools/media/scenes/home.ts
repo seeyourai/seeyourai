@@ -3,11 +3,11 @@
 // the same bot list, as a sheet).
 
 import type { Page } from 'playwright-core'
-import { COMPOSER_NOISE, MIC_STANDIN, pair, shot, tapCall, until, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, MIC_STANDIN, pair, shot, tapCall, until, type Scene, tabOpen } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 /** A bot page has drawn, on that tab. */
-const onTab = (label: string) => `${drawn} && document.querySelector('.bot-tab.on')?.textContent === ${JSON.stringify(label)} && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
+const onTab = (label: string) => `${drawn} && ${tabOpen(label)} && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
 const still = { motion: 'reduce' } as const
 
 export const scenes: Scene[] = [
@@ -175,7 +175,7 @@ export const scenes: Scene[] = [
       // Out of the way of the picture: the focus ring on the first row is the keyboard's, not what the menu looks like.
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
-    then: `document.querySelectorAll('.menu-panel a').length === 12
+    then: `document.querySelectorAll('.menu-panel a').length === 11
       && document.querySelector('[data-slot="sidebar"] a[aria-current="page"]')?.getAttribute('href') === '/'
       && document.querySelectorAll('[data-testid="sidebar-bot"]').length >= 3
       && [...document.querySelectorAll('.menu-panel button')].map(b => b.textContent).join() === '←Back,→Forward,↻Reload'`,
@@ -228,7 +228,7 @@ export const scenes: Scene[] = [
   // The Permissions section of Settings on a phone: auto mode (the default) chosen, bypass one tap away.
   shot('bot-permissions-phone', "A bot's Permissions setting on a phone: Auto (the default) or Skip all permission checks (dangerous)", 'bots', {
     ...still, path: '/bot/helperbot/settings',
-    size: [390, 3600], clip: '[data-testid="permission-mode"]', pad: [6, 12, 12],
+    size: [390, 6000], clip: '[data-testid="permission-mode"]', pad: [6, 12, 12],
     ready: `${onTab('Settings')} && /Auto \\(recommended\\) · current/.test(document.querySelector('[data-testid="permission-mode"]')?.innerText ?? '')`,
   }),
   // The Picture section of Settings, with the Emoji way tried: a fox on teal, the preview at every size (nothing saved).
@@ -246,7 +246,7 @@ export const scenes: Scene[] = [
   // A bot that has not chosen a picture: "Give gardenbot a face" above its tabs (gardenbot is stopped, on the fixes machine).
   ...pair('bot-picture-nudge', 'A bot with no picture chosen: the nudge to give it a face, above its tabs', 'fixes', {
     ...still, path: '/bot/gardenbot',
-    ready: `${drawn} && !!document.querySelector('[data-testid="picture-nudge"]') && !!document.querySelector('.bot-tab.on')`,
+    ready: `${drawn} && !!document.querySelector('[data-testid="picture-nudge"]') && ${tabOpen()}`,
     final: `document.querySelector('[data-testid="picture-nudge"]')?.innerText.includes('Give gardenbot a face')`,
     clip: '[data-testid="picture-nudge"]', pad: [90, 10, 200],
   }),

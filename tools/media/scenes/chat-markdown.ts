@@ -1,10 +1,10 @@
 // A bot's reply drawn as Markdown (stages/chat-markdown.ts): heading, bold, lists, a table that
 // scrolls inside the bubble, a quote, inline code and a code block; the person's own message stays plain.
 
-import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'
 
 const base = { motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot' } as const
-const drawn = `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && !!document.querySelector('.md-chat table') && !!document.querySelector('.chat-code')`
+const drawn = `${tabOpen('Chat')} && !!document.querySelector('.md-chat table') && !!document.querySelector('.chat-code')`
 const light = `document.documentElement.classList.replace('dark', 'light'); document.documentElement.style.colorScheme = 'light'`
 
 export const scenes: Scene[] = [

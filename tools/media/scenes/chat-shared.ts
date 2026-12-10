@@ -1,13 +1,13 @@
 // The Shared view in a bot's Chat (stages/chat-shared.ts): Media grid, Files list, and Links list on a phone, plus desktop.
 
-import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'
 
 const BOT = 'helperbot'
 const base = { motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}` } as const
 const phone: [number, number] = [390, 844]
 const desktop: [number, number] = [1280, 800]
 
-const ready = `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && !!document.querySelector('[data-testid="chat-shared-button"]')`
+const ready = `${tabOpen('Chat')} && !!document.querySelector('[data-testid="chat-shared-button"]')`
 const mediaReady = `!!document.querySelector('[data-testid="shared-media-grid"]')
   && [...document.querySelectorAll('[data-testid="shared-media-grid"] img')].every(i => i.complete && i.naturalWidth > 0)`
 

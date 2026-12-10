@@ -1,11 +1,11 @@
 // Code in a chat reply (stages/chat-code.ts): `inline code` set in a chip and a TypeScript block with its language label,
 // colours and Copy, on a phone and on a desktop, in the dark and the light theme.
 
-import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'
 
 const base = { motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot' } as const
 // The highlighter loads on its own after the page: wait for its colours.
-const drawn = `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && !!document.querySelector('.chat-code .hl-keyword') && !!document.querySelector('.chat-inline-code')`
+const drawn = `${tabOpen('Chat')} && !!document.querySelector('.chat-code .hl-keyword') && !!document.querySelector('.chat-inline-code')`
 const light = `document.documentElement.classList.replace('dark', 'light'); document.documentElement.style.colorScheme = 'light'`
 
 export const scenes: Scene[] = [
