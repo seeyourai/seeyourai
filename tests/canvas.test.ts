@@ -26,6 +26,11 @@ import { mkdtemp } from './tmp'
 const T0 = new Date('2026-12-05T10:00:00.000Z')
 const at = (ms: number) => new Date(T0.getTime() + ms)
 const V = '1.0'
+const CONTROLS = [
+  { id: 'prev', label: 'Prev' },
+  { id: 'next', label: 'Next', variant: 'primary' },
+  { id: 'slide-4', label: 'Jump to slide 4' },
+]
 
 /** A surface with a heading, two Metrics and three things to tap. */
 const SURFACE = [
@@ -152,15 +157,16 @@ describe('taps', () => {
     const canvas = applyShow(emptyCanvas('helperbot'), { a2ui: SURFACE }, T0)
     if (!canvas.ok) throw new Error(canvas.error)
     const s = canvas.state
-    expect(staleTap(s, { surfaceId: 'board', sourceComponentId: 'b3', epoch: 1 })).toBeNull()
-    expect(staleTap(s, { surfaceId: 'board', sourceComponentId: 'b3' })).toBeNull()
-    expect(staleTap(s, { surfaceId: 'board', sourceComponentId: 'zzz' })).toContain('no component')
-    expect(staleTap(s, { surfaceId: 'old', sourceComponentId: 'b3' })).toContain('not on the canvas')
-    expect(staleTap(s, { surfaceId: 'board', sourceComponentId: 'b3', epoch: 0 })).toContain('changed')
-    expect(staleTap(applyClear(s, T0), { surfaceId: 'board', sourceComponentId: 'b3' })).toContain('nothing')
+    const input = { name: 'pick', surfaceId: 'board', sourceComponentId: 'b3' }
+    expect(staleTap(s, { ...input, epoch: 1 })).toBeNull()
+    expect(staleTap(s, input)).toBeNull()
+    expect(staleTap(s, { ...input, sourceComponentId: 'zzz' })).toContain('no component')
+    expect(staleTap(s, { ...input, surfaceId: 'old' })).toContain('not on the canvas')
+    expect(staleTap(s, { ...input, epoch: 0 })).toContain('changed')
+    expect(staleTap(applyClear(s, T0), input)).toContain('nothing')
     const view = applyShow(s, { view: '/schedules' }, T0)
     if (!view.ok) throw new Error(view.error)
-    expect(staleTap(view.state, { surfaceId: 'board', sourceComponentId: 'b3' })).toContain('nothing')
+    expect(staleTap(view.state, input)).toContain('nothing')
   })
   test('a repeat within 500 ms is dropped; the same tap later, or a different one, is not', () => {
     const log = [tap({ ts: at(1000).toISOString() })]
@@ -207,6 +213,49 @@ const io = (now = T0) => ({ dir: webDir(), bot: BOT, now: () => now })
 const text = (r: { content: { text: string }[] }) => r.content[0]!.text
 
 describe('the canvas tool', () => {
+  test('browser controls are read back, kept across browser updates, replaced or removed', () => {
+    const show = { action: 'show', view: 'browser' }
+    const read = () => JSON.parse(text(runCanvas({ action: 'read' }, io())))
+    expect(runCanvas({ ...show, controls: CONTROLS }, io()).isError).toBeUndefined()
+    expect(read()).toMatchObject({ view: 'browser', controls: CONTROLS })
+    expect(runCanvas({ ...show, title: 'Example slides' }, io()).isError).toBeUndefined()
+    expect(read()).toMatchObject({ title: 'Example slides', controls: CONTROLS })
+    expect(runCanvas({ ...show, controls: [CONTROLS[0]] }, io()).isError).toBeUndefined()
+    expect(read().controls).toEqual([CONTROLS[0]])
+    expect(runCanvas({ ...show, controls: [] }, io()).isError).toBeUndefined()
+    expect(read()).toMatchObject({ view: 'browser' })
+    expect(read().controls).toBeUndefined()
+    runCanvas({ ...show, controls: CONTROLS }, io())
+    runCanvas({ action: 'show', view: '/schedules' }, io())
+    runCanvas(show, io())
+    expect(read().controls).toBeUndefined()
+    runCanvas({ ...show, controls: CONTROLS }, io())
+    runCanvas({ action: 'clear' }, io())
+    expect(readCanvasState(io()).controls).toBeUndefined()
+  })
+  test('invalid browser controls are rejected without changing the canvas', () => {
+    const show = { action: 'show', view: 'browser' }
+    runCanvas({ ...show, controls: CONTROLS }, io())
+    const before = readCanvasState(io())
+    for (const controls of [
+      null, {}, [null], [CONTROLS[0], CONTROLS[0]],
+      Array.from({ length: 7 }, (_, i) => ({ id: `slide-${i}`, label: `Slide ${i}` })),
+      [{ id: 'has spaces', label: 'Next' }], [{ id: 'x'.repeat(65), label: 'Next' }],
+      [{ id: 'next' }], [{ id: 'next', label: '  ' }], [{ id: 'next', label: 'Next\nslide' }],
+      [{ id: 'next', label: 'x'.repeat(65) }], [{ id: 'next', label: 'Next', variant: 'unknown' }],
+    ]) {
+      expect(runCanvas({ ...show, controls }, io()).isError).toBe(true)
+    }
+    for (const args of [
+      { action: 'show', view: '/schedules' }, { action: 'show', a2ui: SURFACE },
+      { action: 'clear' }, { action: 'read' }, { action: 'open', main_view: 'board' },
+    ]) {
+      expect(runCanvas({ ...args, controls: CONTROLS }, io()).isError).toBe(true)
+    }
+    expect(readCanvasState(io())).toEqual(before)
+    expect(parseCanvas({ ...before, controls: [null] }, BOT)).toMatchObject({ kind: 'browser' })
+    expect(parseCanvas({ ...before, controls: [null] }, BOT).controls).toBeUndefined()
+  })
   test('show, read, clear', async () => {
     const shown = runCanvas({ action: 'show', a2ui: SURFACE, title: 'Board' }, io())
     expect(shown.isError).toBeUndefined()
@@ -391,10 +440,15 @@ describe('the canvas routes', () => {
   })
   test('through the whole dashboard router: signed-in works, a login-only device does not, another host cannot', async () => {
     await botsHome()
-    runCanvas({ action: 'show', view: '/schedules' }, io())
+    runCanvas({ action: 'show', view: 'browser', controls: CONTROLS }, io())
     const web = webRoute({ port: 0, seeyouraiHome: home, botsDir: join(home, 'bots'), hasSession: async () => false })
     expect((await web(new Request(`http://x/api/bot/${BOT}/canvas`)))!.status).toBe(200)
     expect((await web(new Request(`http://x/api/bot/${BOT}/canvas`), { access: 'login' }))!.status).toBe(403)
+    const post = () => new Request(`http://x/api/bot/${BOT}/canvas/action`, {
+      method: 'POST',
+      body: JSON.stringify({ name: 'browser_control', surfaceId: 'browser-controls', sourceComponentId: 'next', epoch: 1 }),
+    })
+    expect((await web(post()))!.status).toBe(200)
     // Another computer's daemon reaches only the machine routes (chat, mail, describe); these are not among them.
     expect(hostRoute('GET', new URL(`http://x/api/bot/${BOT}/canvas`))).toBeNull()
     expect(hostRoute('POST', new URL(`http://x/api/bot/${BOT}/canvas/action`))).toBeNull()
@@ -522,8 +576,25 @@ describe('over stdio, as Claude Code runs it', () => {
 
       const read = JSON.parse((await call({ action: 'read' })).content[0]!.text) as { taps: { sourceComponentId: string }[] }
       expect(read.taps.map(t => t.sourceComponentId)).toEqual(['b2'])
+
+      expect((await call({ action: 'show', view: 'browser', controls: CONTROLS })).isError).toBeUndefined()
+      const browserTap = { name: 'browser_control', surfaceId: 'browser-controls', sourceComponentId: 'slide-4', epoch: 2, thread: 'voice' }
+      const tapPath = `/api/bot/${BOT}/canvas/action`
+      for (const invalid of [{ epoch: 1 }, { sourceComponentId: 'missing' }, { surfaceId: 'board' }, { name: 'pick' }]) {
+        expect((await call2('POST', tapPath, { ...browserTap, ...invalid })).status).toBe(409)
+      }
+      for (let i = 0; i < 2; i++) {
+        const response = await call2('POST', tapPath, browserTap)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({ dropped: false, text: '[canvas tap: browser_control on slide-4]' })
+      }
+      await s.until(() => notes().length >= 3, 'both browser control taps delivered to the bot')
+      expect(notes().slice(1).map(note => note.content)).toEqual(Array(2).fill('[canvas tap: browser_control on slide-4]'))
+      expect(JSON.parse((await call({ action: 'read' })).content[0]!.text).taps.map((t: Tap) => t.sourceComponentId)).toEqual(['slide-4', 'slide-4'])
+
       expect((await call({ action: 'clear' })).isError).toBeUndefined()
       expect((await loadCanvas(home, BOT)).kind).toBe('none')
+      expect((await call2('POST', tapPath, browserTap)).status).toBe(409)
     } finally {
       await s.stop()
     }

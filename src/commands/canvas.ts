@@ -52,15 +52,15 @@ export type TapResult =
   | { ok: true; dropped: false; id: string; thread: string; text: string }
 
 /**
- * A tap, stored and told to the bot. A repeat of the last one (within TAP_REPEAT_MS) is dropped,
- * and neither stored nor told. The bot is told as the person: an ordinary message in `thread`
+ * A tap, stored and told to the bot. Repeated A2UI taps within TAP_REPEAT_MS are dropped.
+ * Standing browser controls can send consecutive taps. The bot is told as the person: an ordinary message in `thread`
  * (formatTap), so it needs no new way to hear.
  */
 export function recordTap(home: string, bot: string, canvas: CanvasState, input: TapInput, now: Date, sender?: Sender): Promise<TapResult> {
   return inTurn(bot, async () => {
     const taps = await loadTaps(home, bot)
     const tap: Tap = { name: input.name, surfaceId: input.surfaceId, sourceComponentId: input.sourceComponentId, context: input.context, ts: now.toISOString(), epoch: canvas.epoch }
-    if (isRepeatTap(taps, tap, now.getTime())) return { ok: true, dropped: true }
+    if (canvas.kind === 'a2ui' && isRepeatTap(taps, tap, now.getTime())) return { ok: true, dropped: true }
     await mkdir(chatDir(home, bot), { recursive: true })
     await writeFileAtomic(join(chatDir(home, bot), CANVAS_TAPS_FILE), JSON.stringify({ v: 1, taps: pushTap(taps, tap) }))
     const thread = sanitizeId(input.thread ?? DEFAULT_TAP_THREAD)

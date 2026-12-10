@@ -5,6 +5,8 @@
 //   formatTap), and the slim row's words.
 // Only the layer is a phone matter; a wide screen shows the canvas beside the chat whatever it says.
 
+import { BROWSER_CONTROL_EVENT } from '../../lib/channels/canvas.ts'
+
 export type Layer = 'none' | 'canvas' | 'chat'
 
 /**
@@ -88,4 +90,5 @@ export function buttonLabel(messages: readonly unknown[] | undefined, tap: TapMe
 }
 
 /** The slim row's words: "Tapped: Confirm the dentist", or "Tapped: open" when the label is not known. */
-export const tapRowText = (tap: TapMessage, messages?: readonly unknown[]): string => `Tapped: ${buttonLabel(messages, tap) ?? tap.name}`
+export const tapRowText = (tap: TapMessage, messages?: readonly unknown[]): string =>
+  `Tapped: ${buttonLabel(messages, tap) ?? (tap.name === BROWSER_CONTROL_EVENT ? tap.componentId : tap.name)}`

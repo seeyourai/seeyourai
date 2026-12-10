@@ -121,6 +121,22 @@ describe('the pane (a desktop\'s Card; a phone\'s sheet is the same content in a
     expect(html).not.toContain('evil.example')
     expect(html).toContain('Could not draw this')
   })
+  test('the live browser renders with enabled shadcn buttons docked above it', () => {
+    const bot = 'helperbot'
+    const browser = state(bot, {
+      view: 'browser',
+      controls: [{ id: 'prev', label: 'Prev' }, { id: 'next', label: 'Next', variant: 'primary' }],
+    })
+    canvasStore.publish(bot, browser)
+    const html = draw(bot)
+    expect(html).toMatch(/<button(?![^>]*\sdisabled=)[^>]*data-slot="button"[^>]*data-variant="outline"[^>]*>Prev<\/button>/)
+    expect(html).toMatch(/<button(?![^>]*\sdisabled=)[^>]*data-slot="button"[^>]*data-variant="default"[^>]*>Next<\/button>/)
+    expect(html).toContain('canvas-browser')
+    expect(html.indexOf('aria-label="Agent controls"')).toBeLessThan(html.indexOf('canvas-browser'))
+    canvasStore.publish(bot, state(bot, { view: 'browser', controls: [] }, browser))
+    expect(draw(bot)).toContain('canvas-browser')
+    expect(draw(bot)).not.toContain('aria-label="Agent controls"')
+  })
   test('a2ui: the body is a host for the lazily loaded renderer; the page itself holds none of the payload', () => {
     canvasStore.publish('uibot', state('uibot', { a2ui: A2UI, title: 'Tiles' }))
     const html = draw('uibot')

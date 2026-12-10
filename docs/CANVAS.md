@@ -17,8 +17,8 @@ Every agent on the web channel has one tool, `canvas`:
 
 | action | does |
 | --- | --- |
-| `show` | puts something up. Exactly one of `view` or `a2ui` (below), and an optional `title` |
-| `read` | what is showing (the view path or the A2UI messages, and when it was set), and your last 20 taps on it |
+| `show` | puts something up. Exactly one of `view` or `a2ui` (below), an optional `title`, and optional `controls` for `view: "browser"` |
+| `read` | what is showing (the view, any browser controls, or the A2UI messages, and when it was set), and your last 20 taps on it |
 | `clear` | empties the canvas and hides the pane |
 | `open` | switches the main dashboard for people currently viewing the agent's chat. Set `main_view` to `board`, `board-timeline`, `schedules`, or `activity`. The Back chip returns them to their conversation. It reaches only viewers connected to the chat at that moment (never a page that opens later), never during a live call, and at most once every 5 seconds per agent. |
 
@@ -40,6 +40,35 @@ tab bar) taken away. Only real pages are accepted: a view can never be a URL, a 
 `/access` are not allowed.
 
 ![The canvas showing the agent's Board](media/canvas-view-desktop.webp)
+
+**`view: "browser"`** shows the agent's [live browser](BROWSER.md). To dock buttons above
+the frame, include `controls` in the same call:
+
+```json
+{
+  "action": "show",
+  "view": "browser",
+  "title": "Example slides",
+  "controls": [
+    { "id": "prev", "label": "Prev" },
+    { "id": "next", "label": "Next", "variant": "primary" },
+    { "id": "slide-4", "label": "Jump to slide 4" }
+  ]
+}
+```
+
+Use up to six buttons. Each has a unique `id` of 1–64 ASCII letters, digits, underscores or
+hyphens, a single-line `label` of up to 64 characters, and an optional `variant` of
+`primary`, `secondary`, or `outline` (the default). The bar scrolls sideways if it runs
+out of room. A tap sends the agent an ordinary canvas tap message, such as
+`[canvas tap: browser_control on slide-4]`. Each tap is delivered, including quick repeats,
+and the agent decides what to do with the button id.
+
+The buttons stay active between taps. A new list replaces them, omitting `controls` on a
+browser update keeps them, and `controls: []` removes them while keeping the browser up.
+Switching to other canvas content or clearing the canvas removes the bar.
+
+![Example slides with a row of agent controls above the live browser on a phone](media/browser-controls-phone.webp)
 
 **`a2ui`**: a list of [A2UI 1.0](https://a2ui.org) messages (`createSurface`,
 `updateComponents`, `updateDataModel`), drawn by the dashboard's own components. There is no
@@ -80,7 +109,7 @@ the agent, as a message from you in the same conversation:
 [canvas tap: open on b2 — {"item":"dentist"}]
 ```
 
-That is `[canvas tap: <name> on <component id> — <context as JSON>]`. The same tap twice
+That is `[canvas tap: <name> on <component id> — <context as JSON>]`. The same A2UI tap twice
 within half a second is one message. A tap only counts for what is showing now: a button of
 a surface the agent has since replaced is refused. Pages shown as a `view` report no taps.
 
@@ -137,7 +166,7 @@ you are doing: it stays a strip and says **New**. Opening the sheet (or moving i
 
 ### After a tap
 
-A tap is sent to the agent and the page says so at once: the tapped button shows a spinner, and a line stays at the foot
+An A2UI tap is sent to the agent and the page says so at once: the tapped button shows a spinner, and a line stays at the foot
 of the sheet at half and full (not under the scrolled content):
 `Sent: "Confirm the dentist" · waiting for helperbot…`. A second tap on the same button sends nothing
 (see above for several questions). It ends when the agent changes the canvas. If nothing changes within

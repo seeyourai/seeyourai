@@ -45,4 +45,20 @@ export const scenes: Scene[] = [
     then: ready,
     maxChanged: COMPOSER_NOISE,
   }),
+  shot('browser-controls-phone', 'Agent controls docked above the live browser showing example slides on a phone', 'browser-controls', {
+    path: '/talk?bot=helperbot',
+    size: [390, 844],
+    phone: true,
+    scale: 2,
+    motion: 'reduce',
+    clock: 'running',
+    init: `document.cookie = ${JSON.stringify(`sya_session=${MEDIA_OWNER_TOKEN}; path=/`)}`,
+    ready: `(() => {
+      const bar = document.querySelector('[aria-label="Agent controls"]')
+      const frame = document.querySelector('.canvas-browser img[alt*="Community garden"]')
+      return !!frame && bar?.querySelectorAll('button:enabled').length === 3
+        && bar.getBoundingClientRect().bottom <= frame.getBoundingClientRect().top
+    })()`,
+    maxChanged: COMPOSER_NOISE,
+  }),
 ]

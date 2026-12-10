@@ -24,11 +24,25 @@ import { isCanvasView, type CanvasNavigation } from './canvas-navigation.ts'
 export const CANVAS_FILE = 'canvas.json'
 export const CANVAS_TAPS_FILE = 'canvas-taps.json'
 export const MAX_TAPS = 20
-/** A tap the same as the one before it, within this long, is dropped (a double tap, a bounce). */
+/** A repeated A2UI tap within this long is dropped (a double tap, a bounce). */
 export const TAP_REPEAT_MS = 500
 export const MAX_TITLE = 80
+export const MAX_BROWSER_CONTROLS = 6
+export const BROWSER_CONTROL_VARIANTS = ['primary', 'outline', 'secondary'] as const
+export const BROWSER_CONTROL_SURFACE = 'browser-controls'
+export const BROWSER_CONTROL_EVENT = 'browser_control'
+export const BROWSER_CONTROL_ID_PATTERN = '^[A-Za-z0-9_-]{1,64}$'
+export const MAX_BROWSER_CONTROL_LABEL = 64
+const CONTROL_ID = new RegExp(BROWSER_CONTROL_ID_PATTERN)
+const SHORT = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]{1,64}$/
 const MAX_CONTEXT_CHARS = 400
 const MAX_CONTEXT_BYTES = 2048
+
+export interface BrowserControl {
+  id: string
+  label: string
+  variant?: typeof BROWSER_CONTROL_VARIANTS[number]
+}
 
 export interface CanvasState {
   v: 1
@@ -44,6 +58,8 @@ export interface CanvasState {
   path?: string
   /** `a2ui`: the stored messages, checked (canvas-a2ui.ts). */
   messages?: A2uiMessage[]
+  /** `browser`: standing buttons docked above the live view. */
+  controls?: BrowserControl[]
   /** The latest main-view request, independently numbered from canvas content. */
   navigation?: CanvasNavigation
   /** When it was last changed, ISO. */
@@ -65,7 +81,10 @@ export function parseCanvas(raw: unknown, bot: string): CanvasState {
     const v = checkViewPath(r.path)
     if (v.ok) return { ...base, kind: 'view', path: v.path, ...title }
   }
-  if (r.kind === 'browser') return { ...base, kind: 'browser', ...title }
+  if (r.kind === 'browser') {
+    const checked = checkControls(r.controls)
+    return { ...base, kind: 'browser', ...title, ...(checked.ok && checked.controls.length ? { controls: checked.controls } : {}) }
+  }
   if (r.kind === 'a2ui' && Array.isArray(r.messages) && validateA2ui(r.messages).ok) {
     return { ...base, kind: 'a2ui', messages: r.messages as A2uiMessage[], ...title }
   }
@@ -78,6 +97,28 @@ export interface ShowInput {
   title?: unknown
   view?: unknown
   a2ui?: unknown
+  controls?: unknown
+}
+
+function checkControls(input: unknown): { ok: true; controls: BrowserControl[] } | { ok: false; error: string } {
+  if (input === undefined) return { ok: true, controls: [] }
+  if (!Array.isArray(input) || input.length > MAX_BROWSER_CONTROLS) {
+    return { ok: false, error: `controls must be a list of up to ${MAX_BROWSER_CONTROLS} buttons` }
+  }
+  const controls: BrowserControl[] = []
+  const ids = new Set<string>()
+  for (const item of input) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return { ok: false, error: 'each control must be an object' }
+    const { id, label, variant } = item as Record<string, unknown>
+    if (typeof id !== 'string' || !CONTROL_ID.test(id)) return { ok: false, error: 'control id must be 1–64 letters, digits, underscores or hyphens' }
+    if (ids.has(id)) return { ok: false, error: `duplicate control id "${id}"` }
+    if (typeof label !== 'string' || !SHORT.test(label) || !label.trim()) return { ok: false, error: `control "${id}" needs a single-line label of up to ${MAX_BROWSER_CONTROL_LABEL} characters` }
+    const checkedVariant = BROWSER_CONTROL_VARIANTS.find(v => v === variant)
+    if (variant !== undefined && !checkedVariant) return { ok: false, error: `control variant must be one of: ${BROWSER_CONTROL_VARIANTS.join(', ')}` }
+    ids.add(id)
+    controls.push({ id, label: label.trim(), ...(checkedVariant && { variant: checkedVariant }) })
+  }
+  return { ok: true, controls }
 }
 
 function cleanTitle(t: unknown): { ok: true; title: string | undefined } | { ok: false; error: string } {
@@ -93,14 +134,24 @@ export function applyShow(prev: CanvasState, input: ShowInput, now: Date): Chang
   const hasView = input.view !== undefined && input.view !== null
   const hasA2ui = input.a2ui !== undefined && input.a2ui !== null
   if (hasView === hasA2ui) return { ok: false, error: 'show needs exactly one of `view` (a path of this dashboard) or `a2ui` (a list of A2UI messages)' }
+  if (input.controls !== undefined && input.view !== 'browser') return { ok: false, error: 'controls require view "browser"' }
   const t = cleanTitle(input.title)
   if (!t.ok) return t
   const base = { v: 1 as const, bot: prev.bot, rev: prev.rev + 1, ts: now.toISOString(), ...(prev.navigation && { navigation: prev.navigation }) }
   if (hasView) {
     if (input.view === 'browser') {
+      const controls = input.controls === undefined && prev.kind === 'browser' ? prev.controls : input.controls
+      const checked = checkControls(controls)
+      if (!checked.ok) return checked
       return {
         ok: true,
-        state: { ...base, epoch: prev.epoch + 1, kind: 'browser', ...(t.title ? { title: t.title } : {}) },
+        state: {
+          ...base,
+          epoch: prev.epoch + 1,
+          kind: 'browser',
+          ...(t.title ? { title: t.title } : {}),
+          ...(checked.controls.length ? { controls: checked.controls } : {}),
+        },
         note: 'showing the live browser view',
       }
     }
@@ -160,8 +211,6 @@ export interface TapLog {
 
 export type TapInput = Omit<Tap, 'ts' | 'epoch'> & { epoch?: number; thread?: string }
 
-const SHORT = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]{1,64}$/
-
 /** A tap off the wire, or why not. */
 export function parseTap(body: unknown): { ok: true; tap: TapInput } | { ok: false; error: string } {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'expected a JSON object: {name, surfaceId, sourceComponentId, context}' }
@@ -192,7 +241,12 @@ export function parseTap(body: unknown): { ok: true; tap: TapInput } | { ok: fal
 }
 
 /** Why a tap is for nothing showing now, or null: the surface is on the canvas, with that component, and it is the content the page drew. */
-export function staleTap(state: CanvasState, tap: Pick<TapInput, 'surfaceId' | 'sourceComponentId' | 'epoch'>): string | null {
+export function staleTap(state: CanvasState, tap: Pick<TapInput, 'surfaceId' | 'sourceComponentId' | 'epoch' | 'name'>): string | null {
+  if (state.kind === 'browser') {
+    if (tap.epoch !== state.epoch) return 'the canvas has changed since that was drawn'
+    if (tap.surfaceId === BROWSER_CONTROL_SURFACE && tap.name === BROWSER_CONTROL_EVENT && state.controls?.some(c => c.id === tap.sourceComponentId)) return null
+    return 'that browser control is not on the canvas'
+  }
   if (state.kind !== 'a2ui' || !state.messages) return 'nothing from a2ui is on the canvas'
   if (tap.epoch !== undefined && tap.epoch !== state.epoch) return 'the canvas has changed since that was drawn'
   const checked = validateA2ui(state.messages)
@@ -236,6 +290,7 @@ export function readResult(state: CanvasState, taps: readonly Tap[]): Record<str
     ...(state.title ? { title: state.title } : {}),
     set_at: state.ts,
     ...(state.kind === 'view' ? { view: state.path } : state.kind === 'browser' ? { view: 'browser' } : { a2ui: state.messages }),
+    ...(state.kind === 'browser' && state.controls ? { controls: state.controls } : {}),
     taps: tapsOnCanvas(state, taps).map(t => ({ name: t.name, surfaceId: t.surfaceId, sourceComponentId: t.sourceComponentId, context: t.context, at: t.ts })),
   }
 }
