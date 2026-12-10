@@ -32,7 +32,7 @@ import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, defaultPrefix, isDone, loa
 import type { FeedLimits } from '../lib/bot/board-feed.ts'
 import { gatherSummary, summaryJson, summaryText, type RemoteWork } from './board-summary.ts'
 import { loadSpaces } from '../lib/bot/board-all.ts'
-import { boardFor, boardsRootOf, setBoardsRoot } from '../lib/bot/board-spaces.ts'
+import { boardFor, boardsRootOf, noteBot, setBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { renameBoardPrefix, type PrefixResult } from '../lib/bot/board-prefix.ts'
 
 export interface BoardCliDeps {
@@ -106,7 +106,11 @@ export async function boardBot(flag: string | undefined, d: Pick<BoardCliDeps, '
   if (flag) {
     return (await resolveBotRef(flag, roster)) ?? (() => { throw new CliError(`unknown agent '${flag}' (seeyourai agent list)`) })()
   }
-  if (d.env.BOT_NAME && d.env.BOT_DIR) return { name: d.env.BOT_NAME, dir: d.env.BOT_DIR, session: d.env.BOT_NAME }
+  if (d.env.BOT_NAME && d.env.BOT_DIR) {
+    // The roster is not read on this path, so tell the board lookup whose folder this is: a folder not named after its agent would miss the space it was given.
+    noteBot(d.env.BOT_DIR, d.env.BOT_NAME)
+    return { name: d.env.BOT_NAME, dir: d.env.BOT_DIR, session: d.env.BOT_NAME }
+  }
   const here = await real(d.cwd)
   let best: BotRef | undefined
   let bestDir = ''
