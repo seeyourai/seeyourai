@@ -48,6 +48,8 @@ export function BotBanner({ live, settings }: {
     <>
       {live.error && <ErrorBox error={live.error} />}
       {s ? <BotStatus s={s} /> : !live.gone && <div className="small muted">Looking…</div>}
+      {s?.state === 'asleep' && <div className="mt-2"><WakeButton bot={s.bot} reload={live.reload} size="sm" /></div>}
+      {s?.sleepWhy && <div className="small muted wrap mt-1.5" data-testid="sleep-why">Not asleep: {s.sleepWhy}.</div>}
       {/* Stopped or stuck with nothing more to say: the buttons are in Settings. */}
       {settings && down && (
         <div className="small mt-2"><Link to={settings}>Start, stop and restart are in Settings →</Link></div>
@@ -74,7 +76,24 @@ async function outcome(bot: string, what: string): Promise<{ did?: string[] }> {
 }
 
 /** "Running" / "Stopped" / "Stuck", in a word. */
-export const stateWord = (state: string | undefined): string => (!state ? 'Looking…' : state === 'stopped' ? 'Stopped' : state === 'stuck' ? 'Stuck' : 'Running')
+export const stateWord = (state: string | undefined): string => (!state ? 'Looking…' : state === 'stopped' ? 'Stopped' : state === 'stuck' ? 'Stuck' : state === 'asleep' ? 'Sleeping' : 'Running')
+
+/** Wake an agent that sleeps when idle (commands/idle-sleep.ts). Its page shows it waking, then ready. */
+export function WakeButton({ bot, reload, size }: { bot: string; reload: () => unknown; size?: 'sm' }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const wake = async () => {
+    setBusy(true); setErr(null)
+    try { await api.wakeBot(bot) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false); void reload() }
+  }
+  return (
+    <>
+      <Button size={size} disabled={busy} onClick={() => void wake()} data-testid="wake-bot">{busy ? 'Waking…' : 'Wake'}</Button>
+      {err && <div className="mt-2"><ErrorBox error={err} /></div>}
+    </>
+  )
+}
 
 export function BotAdmin({ bot, live }: { bot: string; live: LiveBot }) {
   const { state: s, reload } = live
@@ -138,6 +157,7 @@ export function BotAdmin({ bot, live }: { bot: string; live: LiveBot }) {
       </div>
       <div className="flex flex-wrap gap-2">
         {s && !running && <Button disabled={!!busy} onClick={() => act('start')}>{busy === 'start' ? 'Starting…' : 'Start'}</Button>}
+        {s?.state === 'asleep' && <WakeButton bot={bot} reload={reload} />}
         {s && running && !s.managed && <Button variant="outline" disabled={!!busy} onClick={() => open('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</Button>}
         {running && <Button variant="outline" disabled={!!busy} onClick={() => open('restart')}>{busy === 'restart' ? 'Restarting…' : 'Restart'}</Button>}
       </div>

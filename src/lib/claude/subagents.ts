@@ -107,3 +107,22 @@ export async function countActiveSubagents(botDir: string, root = projectsRoot()
     return 0
   }
 }
+
+/** The newest write (ms) to any sub-agent transcript of `botDir`'s live session; null = none.
+ *  Activity for sleeping agents (commands/idle-sleep.ts): a sub-agent at work writes there. */
+export async function newestSubagentMs(botDir: string, root = projectsRoot()): Promise<number | null> {
+  try {
+    const transcript = activeTranscript(botDir, root)
+    if (!transcript) return null
+    const dir = join(dirname(transcript), basename(transcript, '.jsonl'), 'subagents')
+    let newest: number | null = null
+    for (const f of await readdir(dir).catch(() => [] as string[])) {
+      if (!AGENT_FILE.test(f)) continue
+      const m = await stat(join(dir, f)).then(s => s.mtimeMs).catch(() => 0)
+      if (m && (newest === null || m > newest)) newest = m
+    }
+    return newest
+  } catch {
+    return null
+  }
+}

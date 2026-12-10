@@ -186,6 +186,10 @@ Change it on the agent's Settings page (Clear when idle), or in its `.env`: `IDL
 
 ![Clear when idle on a phone](media/idle-clear-phone.webp)
 
+### Sleep when idle
+
+Off by default. With `SLEEP_AFTER_MINUTES=30` in its `.env` (or Settings → Sleep when idle), an agent nobody uses for 30 minutes is stopped to free its memory; its page and the fleet list say **Sleeping**. A web chat message, mail, a schedule, opening its terminal, **Wake** on its page or `seeyourai agent wake <agent>` starts it again, and whatever came in while it slept is delivered then. Not available for an agent with Telegram or Remote Control: both need its session running. How it works: [design/sleeping-agents.md](design/sleeping-agents.md).
+
 ### Which harness an agent runs
 
 By default an agent uses the installed harness. To dogfood a source you develop, or

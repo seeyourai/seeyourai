@@ -96,6 +96,8 @@ export interface FleetBot {
   harness?: 'antigravity' | 'grok' | 'codex' | 'claude-agent-sdk'
   /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
   working?: true
+  /** Put to sleep when idle: 'asleep' | 'sleeping' | 'waking'; absent = awake (commands/idle-sleep.ts). */
+  sleep?: 'asleep' | 'sleeping' | 'waking'
   /** Tool permission prompts waiting for an answer (commands/fleet.ts). Absent: none, or an older host. */
   permissionsWaiting?: number
   /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */
@@ -210,7 +212,7 @@ export interface Fleet {
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
-  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'harness'>>
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'sleep' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'harness'>>
 /** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
   id: string
@@ -617,7 +619,7 @@ export interface ActionResult { pending?: true; did?: string[]; dir?: string; no
 export interface BotState {
   bot: string
   /** none = not declared (yet). */
-  state: 'none' | 'stopped' | 'starting' | 'ready' | 'stuck'
+  state: 'none' | 'stopped' | 'starting' | 'ready' | 'stuck' | 'asleep'
   stuck?: string
   detail: string
   fix?: { text: string; command?: string }
@@ -629,6 +631,8 @@ export interface BotState {
   job?: { what: 'create' | 'start' | 'stop' | 'remove'; running: boolean; result?: ActionResult; failed?: { error: string; field?: string } }
   /** What is wrong, when it is not fine (lib/bot/bot-trouble.ts). */
   trouble?: import('../lib/bot/bot-trouble.ts').BotTrouble
+  /** Sleep when idle is on and it is awake: why it has not gone to sleep (commands/idle-sleep.ts). */
+  sleepWhy?: string
 }
 export interface MachineCheck {
   id: string
@@ -1363,6 +1367,8 @@ export const api = {
   /** Change the bot's username (commands/bot-username.ts): what people @ and mail. Its ID and folder stay. dryRun lists what changes and changes nothing. */
   renameUsername: (bot: string, to: string, dryRun = false) =>
     postJSON<{ ok: true; from: string; to: string; changes: string[] }>(`/api/bot/${encodeURIComponent(bot)}/rename-id`, { to, dryRun }),
+  /** Wake an agent that is asleep (commands/idle-sleep.ts). */
+  wakeBot: (bot: string) => postJSON<{ ok: true; did: string[] }>(`/api/bot/${encodeURIComponent(bot)}/wake`, {}),
   botAction: (bot: string, what: 'start' | 'stop' | 'remove', confirm?: string) =>
     postJSON<ActionResult>(`/api/bot/${encodeURIComponent(bot)}/${what}`, { confirm }),
   // Type a slash command into a bot's live REPL. `queued` = the pane was mid-turn and it runs next.

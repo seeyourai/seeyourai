@@ -26,6 +26,7 @@ import { ON_A_TURN, past, readScreen, type Screen } from '../lib/claude/turn.ts'
 import { statePath as authStatePath } from './auth-health-check.ts'
 import { noteActive } from './idle-clear.ts'
 import { injectText } from './inject.ts'
+import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { frontmatter } from '../lib/bot/inspect.ts'
 import { launchFastExitsPath, notify } from './notify.ts'
 import { opsAlert, resolveAlertContext } from './ops-alert.ts'
@@ -300,6 +301,13 @@ export async function advanceRuns(ctx: BotContext, log: Logger, over: RunDeps = 
   const dir = dirOf(ctx)
   const sentFile = join(dir, 'sent.json')
   if (!existsSync(join(dir, 'runs.json')) && !existsSync(join(dir, 'due'))) return
+  // Asleep (idle-sleep.ts): nothing to hand a run to. An open one wakes it; it moves on once awake.
+  if (sleepStateOf(ctx.botDir) !== 'awake') {
+    try {
+      if (list(join(dir, 'due')).some(f => f.endsWith('.json')) || readRuns(dir).some(isOpen)) requestWake(ctx.botDir, 'a schedule run is due')
+    } catch { /* unreadable: the next tick looks again */ }
+    return
+  }
   const d = { ...realDeps(ctx, log), ...over }
   const release = tryMachineLock(join(dir, 'lock'))
   if (!release) return // another one is at it; the next tick comes

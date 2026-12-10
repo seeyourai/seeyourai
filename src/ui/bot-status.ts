@@ -9,16 +9,16 @@
 /** What is read of a bot's verdict (api.ts BotState). */
 export interface Verdict {
   bot: string
-  state: 'none' | 'stopped' | 'starting' | 'ready' | 'stuck'
+  state: 'none' | 'stopped' | 'starting' | 'ready' | 'stuck' | 'asleep'
   stuck?: string
   detail: string
   channels: readonly { name: string; health: string }[]
 }
 
 /** What is read of a bot in a list (api.ts BotBrief). */
-export interface ListedBot { running: boolean; remote?: { reachable: boolean } }
+export interface ListedBot { running: boolean; remote?: { reachable: boolean }; sleep?: string }
 
-export type BotStatusKind = 'online' | 'needs' | 'starting' | 'stopped' | 'offline'
+export type BotStatusKind = 'online' | 'needs' | 'starting' | 'stopped' | 'offline' | 'sleeping'
 
 /** The word, and the colour class (.dot / .tag): green, red, amber, grey. */
 export const BOT_STATUS: Record<BotStatusKind, { word: string; tone: 'ok' | 'err' | 'warn' | 'off' }> = {
@@ -27,11 +27,12 @@ export const BOT_STATUS: Record<BotStatusKind, { word: string; tone: 'ok' | 'err
   starting: { word: 'Starting', tone: 'warn' },
   stopped: { word: 'Stopped', tone: 'off' },
   offline: { word: 'Offline', tone: 'off' },
+  sleeping: { word: 'Sleeping', tone: 'off' },
 }
 
 /** A verdict, named. */
 export function statusOfState(s: Verdict['state']): BotStatusKind {
-  return s === 'ready' ? 'online' : s === 'stuck' ? 'needs' : s === 'starting' ? 'starting' : 'stopped'
+  return s === 'ready' ? 'online' : s === 'stuck' ? 'needs' : s === 'starting' ? 'starting' : s === 'asleep' ? 'sleeping' : 'stopped'
 }
 
 /**
@@ -42,6 +43,7 @@ export function statusOfState(s: Verdict['state']): BotStatusKind {
 export function statusOf(b: ListedBot, state?: Verdict | null): BotStatusKind {
   if (b.remote && !b.remote.reachable) return 'offline'
   if (state) return statusOfState(state.state)
+  if (b.running && (b.sleep === 'asleep' || b.sleep === 'sleeping')) return 'sleeping'
   return b.running ? 'online' : 'stopped'
 }
 

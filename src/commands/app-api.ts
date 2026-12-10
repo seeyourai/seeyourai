@@ -17,8 +17,6 @@
 // whatever that bot may or may not do applies unchanged.
 
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { authDir } from '../lib/access/auth-store.ts'
 import { appMayUse, loadAppTokens, parseBearer, verifyAppToken, type AppToken } from '../lib/access/app-tokens.ts'
 import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
@@ -37,6 +35,7 @@ import { sourceHash } from '../../packages/talk-sdk/release.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
 import { assets, SOURCE_ROOT } from '../lib/core/assets.ts'
 import { errorText, NO_STORE } from './route-kit.ts'
+import { idleStateFile, parseSleepState, readSleepState, type SleepState } from '../lib/bot/sleep-state.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
 
 /**
@@ -87,28 +86,9 @@ const TRANSCRIBE_TYPES = new Set(['audio/webm', 'audio/ogg', 'audio/wav', 'audio
 
 // ------------------------------------------------------------------ live state
 
-/**
- * A bot's sleep state from <BOT_DIR>/.watchdog/idle-state.json. No file, an unreadable
- * file or an unknown value mean `awake`: a bot whose state cannot be read must be treated
- * as running.
- */
-export type SleepState = 'awake' | 'sleeping' | 'asleep' | 'waking'
-const SLEEP_STATES: readonly SleepState[] = ['awake', 'sleeping', 'asleep', 'waking']
-
-export const idleStateFile = (botDir: string): string => join(botDir, '.watchdog', 'idle-state.json')
-
-export function parseSleepState(text: string | null): SleepState {
-  if (!text) return 'awake'
-  try {
-    const o = JSON.parse(text) as { state?: unknown }
-    if (o && typeof o === 'object' && SLEEP_STATES.includes(o.state as SleepState)) return o.state as SleepState
-  } catch { /* corrupt → awake */ }
-  return 'awake'
-}
-
-export async function readSleepState(botDir: string): Promise<SleepState> {
-  return parseSleepState(await readFile(idleStateFile(botDir), 'utf8').catch(() => null))
-}
+// A bot's sleep state (lib/bot/sleep-state.ts): no record, an unreadable one or an unknown value
+// mean `awake`, so a bot whose state cannot be read is treated as running.
+export { idleStateFile, parseSleepState, readSleepState, type SleepState }
 
 export interface BotLiveState {
   /** Its tmux session exists (an idle-stopped bot keeps its session: asleep is not down). */

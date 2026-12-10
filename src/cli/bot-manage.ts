@@ -11,7 +11,7 @@ import { daemonOwner, otherDaemon } from '../lib/access/daemon-proof.ts'
 import { freshly, restartService, restartFleet, formatFleetResults } from '../commands/restart.ts'
 import { daemonServiceAction } from '../commands/daemon-service.ts'
 import { addOllamaBot } from '../commands/bot-create.ts'
-import { bringUp, declaredBot, removeDeclaration, retireServices, startBot, stayedStopped, STAYS_MS, stopAndRemove, stopBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
+import { bringUp, declaredBot, removeDeclaration, retireServices, startBot, stayedStopped, STAYS_MS, stopAndRemove, stopBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
 import { cloneQuietly, createBot, NOT_SIGNED_IN_YET, type NewBotDeps } from '../commands/bot-new.ts'
 import { loginCheck, type MachineCheck } from '../commands/machine-check.ts'
 import { daemonMachine } from '../commands/ask-daemon.ts'
@@ -239,6 +239,14 @@ async function cmdStart(args: string[], daemon: DaemonStart): Promise<void> {
   await reportReady(bot)
 }
 
+const wake: Command = {
+  name: 'wake',
+  botVerb: true,
+  startsDaemon: false,
+  help: ['  seeyourai agent wake <agent>         [this agent\'s config] wake an agent that is asleep (SLEEP_AFTER_MINUTES)'],
+  run: async (args, daemon) => say(await wakeBot(args[0] ?? die('usage: seeyourai agent wake <agent>'), lifecycle(daemon))),
+}
+
 const stop: Command = {
   name: 'stop',
   botVerb: true,
@@ -350,4 +358,4 @@ export async function reportReady(bot: DeclaredBot): Promise<boolean> {
   return false
 }
 
-export const botManageCommands: Command[] = [list, newBot, add, remove, start, stop, restart, alias]
+export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, stop, restart, alias]

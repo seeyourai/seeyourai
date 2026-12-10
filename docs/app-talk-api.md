@@ -91,9 +91,10 @@ The token's agents only, never the whole fleet.
 `Retry-After: 5`** — and the same per-agent body, so a client watching several
 agents can see which one is not ready.
 
-Sleep state comes from an idle-stop watchdog's record,
+Sleep state comes from the record of an agent that sleeps when idle
+([design/sleeping-agents.md](design/sleeping-agents.md)),
 `<BOT_DIR>/.watchdog/idle-state.json` (`{"state": "awake"|"sleeping"|"asleep"|"waking", …}`).
-A missing, unreadable or unknown record means `awake` — hosts without idle-stop
+A missing, unreadable or unknown record means `awake` — agents that never sleep
 behave exactly as before.
 
 ### `POST /bots/<agent>/messages`
@@ -130,7 +131,7 @@ behave exactly as before.
   daemon restart forgets it.
 - Asleep → `202`: refusing would leave the agent asleep forever, because the
   pending line on the thread is itself the wake trigger. Expect the reply to
-  take longer (the session is resumed first).
+  take longer (the agent is launched first).
 
 ### `GET /bots/<agent>/messages`
 

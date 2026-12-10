@@ -16,6 +16,8 @@ import { expandTilde } from '../lib/core/paths.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { DEFAULT_PERMISSION_ARGS } from '../lib/bot/permission-mode.ts'
 import { botEnvPath, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
+import { SLEEP_KEY, SleepRefusedError, sleepMinutes, sleepRefusal } from '../lib/bot/sleep-rules.ts'
+import { harnessOf, launchCmdOf } from '../lib/harness/harness.ts'
 
 // ---------------------------------------------------------------------------
 // pure helpers
@@ -201,6 +203,13 @@ export async function configSet(botsDir: string, name: string, key: string, valu
   } else {
     await mkdir(botsDir, { recursive: true })
     text = `# seeyourai declaration for '${name}'\n`
+  }
+  // Sleep is refused where it cannot work (Telegram needs its session running): here, so the CLI
+  // and the dashboard both say so.
+  if (key === SLEEP_KEY && sleepMinutes(value) > 0) {
+    const raw = parseEnvFile(text) as Record<string, string>
+    const refusal = sleepRefusal(launchCmdOf(raw, harnessOf(raw).harness).cmd, harnessOf(raw).harness.kind)
+    if (refusal) throw new SleepRefusedError(refusal)
   }
   await writeFile(f, setLiveEnvLine(text, key, value))
   await chmod(f, 0o600).catch(() => {})

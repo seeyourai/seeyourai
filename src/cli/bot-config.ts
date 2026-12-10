@@ -1,6 +1,7 @@
 // `seeyourai bot status|info|config|provider|access` and `idle-fit`: how a bot is set up, and
 // changing it.
 
+import { SleepRefusedError } from '../lib/bot/sleep-rules.ts'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from '../lib/core/args.ts'
@@ -139,7 +140,7 @@ async function cmdConfig(args: string[]): Promise<void> {
       const kv = args[2] ?? die('usage: seeyourai agent config <agent> set KEY=VALUE')
       const eq = kv.indexOf('=')
       if (eq === -1) die('set needs KEY=VALUE')
-      await configSet(BOTS_DIR, name, kv.slice(0, eq), kv.slice(eq + 1))
+      await configSet(BOTS_DIR, name, kv.slice(0, eq), kv.slice(eq + 1)).catch(e => (e instanceof SleepRefusedError ? die(e.message) : Promise.reject(e)))
       process.stdout.write(`set ${kv.slice(0, eq)} in ${join(BOTS_DIR, name)}.env\n`)
       if (kv.slice(0, eq) === 'TALK_JOURNAL') {
         const declared = parseEnvFile(await Bun.file(join(BOTS_DIR, `${name}.env`)).text())

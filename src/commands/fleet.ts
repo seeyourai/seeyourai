@@ -5,6 +5,7 @@
 // it) and gatherFleet (that, plus cost from every transcript, uptime and the live session's
 // model; seconds on a big machine, so nothing waits on it to draw).
 
+import { sleepStateOf, type SleepState } from '../lib/bot/sleep-state.ts'
 import { displayNameOf } from '../lib/bot/display-name.ts'
 import { descriptionOf } from '../lib/bot/about.ts'
 import { USERNAME_KEY } from '../lib/bot/bot-username.ts'
@@ -73,6 +74,8 @@ export interface BotBrief {
    *  gap between the two is the whole point: a bot can be declared on Telegram and
    *  report RUNNING while inbound Telegram is dead. */
   channelStates: ChannelState[]
+  /** Asleep, going to sleep or waking (commands/idle-sleep.ts); absent = awake or not running. */
+  sleep?: SleepState
   /** Web messages are typed into this bot's session (a model provider bot, which
    *  gets no channel pushes). `channels` reads BOT_CMD, so it can't see this. */
   typedWeb?: boolean
@@ -267,6 +270,8 @@ async function readBrief(
   const agy = tool === 'antigravity' ? agyBrief(s, AGY_STATE) : tool === 'grok' ? agyBrief(s, GROK_STATE) : tool === 'codex' ? agyBrief(s, CODEX_STATE) : tool === 'claude-agent-sdk' ? sdkBrief(s) : undefined
   if (s.running && !agy) workingCache.touch(wkey, session); else workingCache.drop(wkey)
   const working = s.running && (agy ? agy.working : workingCache.peek(wkey) === true)
+  // Put to sleep when idle (idle-sleep.ts): running, with no agent in its session.
+  const sleep = s.running ? sleepStateOf(s.dir) : 'awake'
   const permissionsWaiting = s.running ? reconcilePermissions(chatDir(home, s.bot), s.dir, { projects }).filter(r => r.state === 'pending').length : 0
   return {
     projects,
@@ -296,6 +301,7 @@ async function readBrief(
       ...(permissions ? { permissions } : {}),
       ...(queued ? { restartWhenIdle: queued } : {}),
       ...(working ? { working: true as const } : {}),
+      ...(sleep !== 'awake' ? { sleep } : {}),
       ...(permissionsWaiting ? { permissionsWaiting } : {}),
       ...withLastChat(home, s.bot, s.dir, projects),
     },

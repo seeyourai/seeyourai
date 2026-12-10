@@ -17,7 +17,7 @@ import { parseRepeat, repeatMatches, repeatProblem, windowCloseDue, windowEndPro
 import { localDateKey, onceWords, parseAtDate, parseCountValue, parseLocalDate, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { opsAlert } from './ops-alert.ts'
 import { reconcileCheck } from './reconcile-check.ts'
-import { runSchedule, runWaitingSchedules, type PreparedRun } from './run-schedule.ts'
+import { runSchedule, runWaitingSchedules, waitingCount, type PreparedRun } from './run-schedule.ts'
 import { recordWaitingCheck, type WhenJob } from '../lib/bot/schedule-check.ts'
 import { isCheckApproved } from '../lib/bot/schedule-check-approval.ts'
 import { launchWhenCheck } from './schedule-check.ts'
@@ -26,6 +26,9 @@ import { mailOwnershipCheck } from './mail-ownership-check.ts'
 import { idleClear, noteActive } from './idle-clear.ts'
 import { authHealthCheck } from './auth-health-check.ts'
 import { typedMailNotice } from './typed-mail-notice.ts'
+import { idleSleep, unstickSleeping } from './idle-sleep.ts'
+import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
+import { existsSync } from 'node:fs'
 
 /** How late a one-time schedule may still fire (e.g. after sleep) before being marked missed. */
 export const ONE_TIME_GRACE_MS = 12 * 60 * 60_000
@@ -57,10 +60,20 @@ export async function tickOne(
     await log('autosync failed')
   }
 
+  // Sleeping agents (idle-sleep.ts): a stop the watchdog never made is undone, and while the agent
+  // is not awake nothing below types into its pane: what waits for it asks it to wake instead.
+  try {
+    await unstickSleeping(ctx, log, now.getTime())
+  } catch {
+    await log('sleep check failed')
+  }
+  const awake = sleepStateOf(ctx.botDir) === 'awake'
+
   // If autosync (or a restart) flagged a conflict it couldn't auto-merge,
   // route it to the intelligent session to resolve semantically.
   try {
-    await reconcileCheck(ctx, log)
+    if (awake) await reconcileCheck(ctx, log)
+    else if (existsSync(join(ctx.stateDir, 'RECONCILE_NEEDED'))) requestWake(ctx.botDir, 'a git conflict needs reconciling')
   } catch {
     await log('reconcile-check failed')
   }
@@ -70,7 +83,7 @@ export async function tickOne(
   // but belongs to a DEAD session claims mail and delivers it nowhere, which is
   // invisible to every other check — see mail-ownership-check.ts.
   try {
-    await mailOwnershipCheck(ctx, log)
+    if (awake) await mailOwnershipCheck(ctx, log) // asleep: no mail server, by design
   } catch {
     await log('mail-ownership-check failed')
   }
@@ -88,14 +101,15 @@ export async function tickOne(
   }
 
   try {
-    await runWaitingSchedules(ctx, log)
+    if (awake) await runWaitingSchedules(ctx, log)
+    else if (waitingCount(ctx) > 0) requestWake(ctx.botDir, 'a schedule is due')
   } catch {
     await log('waiting schedules failed')
   }
 
   // A bot on typed delivery gets no mail pushed: tell it, in a line of our own, that some waits.
   try {
-    await typedMailNotice(ctx, log)
+    if (awake) await typedMailNotice(ctx, log) // asleep: the watchdog wakes it for the mail
   } catch (e) {
     await log(`mail notice failed: ${e instanceof Error ? e.message : String(e)}`)
   }
@@ -111,6 +125,12 @@ export async function tickOne(
   try {
     files = (await readdir(ctx.schedulesDir)).filter(f => f.endsWith('.md'))
   } catch {
+    // No schedules: nothing fires, but an idle agent still sleeps.
+    try {
+      if (awake) await idleSleep(ctx, log, { busyNow: runInFlight(ctx) })
+    } catch {
+      await log('sleep check failed')
+    }
     return
   }
 
@@ -289,8 +309,14 @@ export async function tickOne(
   // Opt-in idle cleanup (IDLE_CLEAR_MINUTES in the bot's .env). Runs AFTER
   // dispatch on purpose: a schedule firing this minute counts as activity, so
   // the clear is deferred rather than racing the prompt we just injected.
+  // Then sleep (SLEEP_AFTER_MINUTES, off by default): a stopped session is cleared too, so an agent
+  // put to sleep this minute is not also sent /clear.
   try {
-    if (runInFlight(ctx)) await noteActive(ctx)
+    if (!awake) return
+    const inFlight = runInFlight(ctx)
+    const slept = await idleSleep(ctx, log, { busyNow: inFlight || due.length > 0 || closes.length > 0 })
+    if (slept.sleep) return
+    if (inFlight) await noteActive(ctx)
     else await idleClear(ctx, log)
   } catch {
     await log('idle-clear failed')

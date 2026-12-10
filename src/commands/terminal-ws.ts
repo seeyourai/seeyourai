@@ -31,6 +31,8 @@ export interface TerminalSocketData {
   ip: string | null
   /** Keys go through only while true: the page's "Start typing". */
   interactive?: boolean
+  /** True while the agent sleeps (commands/idle-sleep.ts): its pane is then the watchdog's, and keys are dropped. */
+  asleep?: () => boolean
   proc?: Subprocess
   openedAt?: number
 }
@@ -112,7 +114,7 @@ export function createTerminalHub(o: { log?: (line: string) => void; now?: () =>
         if (on !== !!ws.data.interactive) log(`daemon: TERMINAL ${ws.data.bot} ${on ? 'TYPING ON' : 'VIEW ONLY'} for ${ws.data.who}`)
         ws.data.interactive = on
       } else if (m.t === 'in' && typeof m.d === 'string') {
-        if (ws.data.interactive) t.write(m.d)
+        if (ws.data.interactive && !ws.data.asleep?.()) t.write(m.d)
       }
       else if (m.t === 'size') {
         const s = termSize(m.cols, m.rows)

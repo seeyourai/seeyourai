@@ -36,19 +36,13 @@ import type { Logger } from '../lib/core/log.ts'
 import { providerProjectsRoot, providerStateDir, typeWithCare } from '../lib/bot/provider.ts'
 import { pasteMayStillCome, turnRunning, withInputLock } from './inject.ts'
 import { tmuxAvailable, hasSession, capturePane, sendKeysLiteral, sendEnter } from '../lib/system/tmux.ts'
-import { inputBoxState, looksBlockedOnPrompt } from '../lib/bot/prompt-detect.ts'
-import { showsTurn } from '../lib/claude/turn.ts'
+import { inputBoxState } from '../lib/bot/prompt-detect.ts'
+import { paneFree } from '../lib/bot/pane-free.ts'
 import { projectsRoot } from '../lib/claude/transcript.ts'
 import { DEFAULT_COMPACT_TOKENS } from '../lib/bot/idle-defaults.ts'
 import { findNewestAssistantTurn, findNewestInboundMs } from './auth-health-check.ts'
 
-/** Is it safe to type into this pane? `busy` = a turn is running (or the pane can't be seen), `blocked` = a numbered prompt is open. */
-export function paneFree(pane: string | null): 'free' | 'busy' | 'blocked' {
-  if (pane === null) return 'busy' // can't see it → don't touch it
-  if (looksBlockedOnPrompt(pane)) return 'blocked'
-  if (showsTurn(pane, { spinner: false })) return 'busy'
-  return 'free'
-}
+export { paneFree }
 
 export type ClearDecision =
   | { clear: false; reason: 'disabled' | 'busy' | 'blocked' | 'not-idle-yet' | 'already-clear' }
