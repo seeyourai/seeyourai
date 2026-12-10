@@ -180,14 +180,13 @@ describe('grokLimits', () => {
   })
 
   test('shows unavailable when neither source can report usage', async () => {
-    const home = join(root, 'home')
-    const binDir = join(root, 'bin')
-    writeFakeGrok(binDir, `cat <<'EOF' >&2\n${CANT_SHOW_YET_MSG}\nEOF\nexit 1`)
+    // Read the billing request before replying so the child cannot close stdin before Bun flushes it.
+    const bin = writeFakeGrok(join(root, 'bin'), billingFallback('{"jsonrpc":"2.0","id":1,"result":null}'))
 
     const r = await grokLimits({
-      home,
-      pathEnv: `${binDir}:/usr/bin:/bin`,
-      userHome: root,
+      bin,
+      home: join(root, 'home'),
+      env: { HOME: root, PATH: '/bin:/usr/bin' },
     })
     expect(r).toEqual({
       ok: false,
