@@ -8,18 +8,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { createHoldGesture } from '../packages/talk-sdk/src/browser/hold-gesture.ts'
+import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
+import { createPageSDK } from '../packages/talk-sdk/src/browser/sdk.ts'
 import { avatarRoutes, STILLS_PATH } from '../src/commands/avatar-routes.ts'
 import {
   checkPicture, cleanPictureText, formatPicture, initialsOf, isOneEmoji, parsePicture, PICTURE_COLORS, PICTURE_INK, pictureColorOf,
 } from '../src/lib/bot/picture.ts'
 import { decidePicture, nudgeKey, showPictureNudge, STILL_FRAMES, STILLS_URL, stillFor } from '../src/ui/bot-picture.ts'
+import { fakeClock, fakeMic, fakeSpeech, fakeTransport } from './talk-sdk-fakes.ts'
 import { mkdtempSync } from './tmp'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { BotPicture } = (await ui('components/BotPicture.tsx')) as {
   BotPicture: (p: { bot: string; host?: string | null; size?: 'xs' | 'sm' | 'md' | 'lg'; status?: string; picture?: string | null; emoji?: string | null }) => ReactElement
 }
-const { registerPictures } = (await ui('bot-identity.ts')) as { registerPictures: (b: { bot: string; picture?: string; emoji?: string }[]) => void }
+const { registerPictures } = (await ui('bot-identity.ts')) as { registerPictures: (b: { bot: string; picture?: string; emoji?: string; avatarStill?: string }[]) => void }
 const html = (p: Parameters<typeof BotPicture>[0]) => renderToStaticMarkup(createElement(BotPicture, p))
 
 /** WCAG contrast ratio of two '#rrggbb' colours. */
@@ -132,6 +136,9 @@ describe('BotPicture, drawn on the server', () => {
     expect(h).toContain('data-kind="image"')
     expect(h).toContain('data-picture-image')
     expect(h).toMatch(/>HE</)
+    expect(h).toContain('bg-(--pic-bg)')
+    expect(h).toContain('style="--pic-bg:')
+    expect(h).toContain(`text-[${PICTURE_INK}]`)
     expect(h).not.toContain('<canvas')
   })
   test('avatar: a still from the sheet, never a canvas', () => {
@@ -160,6 +167,43 @@ describe('BotPicture, drawn on the server', () => {
     registerPictures([{ bot: 'gardenbot' }])
     expect(html({ bot: 'gardenbot' })).toMatch(/>GA</)
   })
+})
+
+test('the Talk header and card show an orb when the chosen image has no still', async () => {
+  type Piece = (props: Record<string, unknown>) => ReactElement
+  const { TalkHeader } = (await ui('components/talk-header.tsx')) as { TalkHeader: Piece }
+  const { OwnerStage } = (await ui('components/talk-parts.tsx')) as { OwnerStage: Piece }
+  const bot = 'researchbot@demo-host'
+  const clock = fakeClock()
+  const { sdk } = createPageSDK({
+    profile: 'owner', bot, kv: memoryKV(), transport: fakeTransport().t, recorder: fakeMic(clock).deps,
+    speech: fakeSpeech().out, mic: true, secure: true, now: clock.now,
+  })
+  const state = sdk.getState()
+  const noop = () => {}
+  const gesture = createHoldGesture(clock, noop)
+  const renderTalk = () => [
+    renderToStaticMarkup(createElement(TalkHeader, {
+      sdk, state, bot, bots: [], error: null, ask: false, onPick: noop, liveBlocked: false,
+      expanded: false, onToggleExpanded: noop, full: false, onToggleFull: noop,
+    })),
+    renderToStaticMarkup(createElement(OwnerStage, { sdk, state, avail: null, gesture, now: 0, onPointerDown: noop })),
+  ]
+  try {
+    registerPictures([{ bot, picture: 'image' }])
+    for (const view of renderTalk()) {
+      expect(view).toMatch(/class="bot-avatar-fallback">(?:<div class="talk-card-orb">)?<span class="psdk-orb /)
+      expect(view).not.toContain('data-picture-image')
+    }
+    registerPictures([{ bot, picture: 'image', avatarStill: 'v1' }])
+    for (const view of renderTalk()) {
+      expect(view).toContain('<img src="/api/bot/researchbot%40demo-host/avatar-still?v=v1"')
+      expect(view).not.toContain('class="bot-avatar-fallback"')
+    }
+  } finally {
+    registerPictures([{ bot }])
+    gesture.dispose()
+  }
 })
 
 describe('the nudge', () => {

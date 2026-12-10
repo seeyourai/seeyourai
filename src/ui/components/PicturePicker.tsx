@@ -64,7 +64,7 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
 
   const value = draftValue(way, face, hasImage, emoji, text, color)
   const photo = known?.kind === 'image'
-  const imagePreview = pictureImageUrl(bot, imageVersion)
+  const imagePreview = photo ? pictureImageUrl(bot, imageVersion) : undefined
   const save = async (body: Parameters<typeof api.setPicture>[1], said: string) => {
     setBusy(true); setErr(null); setDone(null)
     try {

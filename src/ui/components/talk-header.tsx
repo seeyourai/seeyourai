@@ -205,6 +205,7 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
   const speakOn = state.voice.speakReplies && !state.voice.muted
   const entries = talkMenu({ bot, speakReplies: speakOn, full })
   const call = callButton({ liveOn, canLive: sdk.can('live'), liveBlocked: liveBlocked || !!missing })
+  const orb = <Orb sdk={sdk} state={state} />
   const toggleCall = () => { void (liveOn ? sdk.live.stop() : sdk.live.start()).catch(() => { /* refused: a recording is on its way */ }) }
   const toggle = () => {
     const next = !speakOn
@@ -215,7 +216,7 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
       {bot && (
         <button type="button" className="talk-head-face avatar-backdrop" onClick={onToggleExpanded}
           aria-label={expanded ? 'Make the buddy small' : 'Make the buddy big'} title={expanded ? 'Make the buddy small' : 'Make the buddy big'}>
-          {look.kind === 'image' ? <PictureImageFrame src={look.src} /> : <BotAvatar key={bot} bot={bot} talk={sdk} fallback={<Orb sdk={sdk} state={state} />} />}
+          {look.kind === 'image' ? <PictureImageFrame src={look.src} fallback={orb} /> : <BotAvatar key={bot} bot={bot} talk={sdk} fallback={orb} />}
           {dot !== 'unknown' && <span className={`talk-head-dot ${dot}`} data-testid="talk-head-status" data-status={dot === 'ok' ? 'online' : 'off'} aria-hidden="true" />}
         </button>
       )}

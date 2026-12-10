@@ -3,7 +3,7 @@
 // bots in a throwaway home.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { avatarRoutes } from '../src/commands/avatar-routes.ts'
@@ -84,7 +84,8 @@ const declare = (name: string, env = '') => {
 }
 const o = () => ({ botsDir: join(bh, 'bots'), seeyouraiHome: bh })
 const FULL: RouteCtx = { access: 'full', via: 'session', signIn: true }
-const call = async (bot: string, action: 'picture-image' | 'avatar-still' | 'picture' | 'avatar/reset', init: RequestInit = {}, ctx: RouteCtx = FULL) => {
+const CHAT: RouteCtx = { ...FULL, scope: 'chat' }
+const call = async (bot: string, action: 'picture-image' | 'picture-image?stored=1' | 'avatar-still' | 'picture' | 'avatar/reset', init: RequestInit = {}, ctx: RouteCtx = FULL) => {
   const url = new URL(`http://127.0.0.1/api/bot/${bot}/${action}`)
   return (await avatarRoutes(new Request(url.href, init), url, ctx, o()))!
 }
@@ -125,8 +126,10 @@ describe('keeping one: POST /api/bot/<bot>/picture-image', () => {
     const body = (await r.json()) as { ok: boolean; version: string; type: string; size: number }
     expect(body).toMatchObject({ ok: true, type: 'image/png', size: pic.length })
     expect(body.version).toMatch(/^[a-z0-9-]{1,40}$/)
-    expect(existsSync(join(dir, PICTURE_IMAGE_FILES['image/png']))).toBe(true)
+    expect(readFileSync(join(dir, 'agent-picture.png'))).toEqual(Buffer.from(pic))
+    expect(existsSync(join(dir, 'picture.png'))).toBe(false)
     expect(existsSync(join(dir, PICTURE_IMAGE_FILES['image/jpeg']))).toBe(false)
+    expect((await call('helperbot', 'picture', { method: 'POST', body: JSON.stringify({ kind: 'image' }) })).status).toBe(200)
     const got = await call('helperbot', 'picture-image')
     expect(got.status).toBe(200)
     expect(got.headers.get('content-type')).toBe('image/png')
@@ -139,7 +142,7 @@ describe('keeping one: POST /api/bot/<bot>/picture-image', () => {
   })
 
   test('a new file is a new address: the old etag does not keep the old bytes', async () => {
-    declare('helperbot')
+    declare('helperbot', 'BOT_PICTURE=image\n')
     expect((await postImage('helperbot', png(120))).status).toBe(200)
     const first = await call('helperbot', 'picture-image')
     const etag = first.headers.get('etag')
@@ -152,7 +155,7 @@ describe('keeping one: POST /api/bot/<bot>/picture-image', () => {
   })
 
   test('a JPEG and a still WebP are kept, and a new one replaces the old name', async () => {
-    const dir = declare('helperbot')
+    const dir = declare('helperbot', 'BOT_PICTURE=image\n')
     expect((await postImage('helperbot', jpeg())).status).toBe(200)
     expect((await call('helperbot', 'picture-image')).headers.get('content-type')).toBe('image/jpeg')
     expect((await postImage('helperbot', webp())).status).toBe(200)
@@ -172,7 +175,7 @@ describe('keeping one: POST /api/bot/<bot>/picture-image', () => {
     expect((await postImage('helperbot', webp(80, 0x02), { 'content-type': 'image/webp' })).status).toBe(400)
     expect((await postImage('helperbot', apng(), { 'content-type': 'image/png' })).status).toBe(400)
     expect(Buffer.compare(readFileSync(join(dir, PICTURE_IMAGE_FILES['image/webp'])), old)).toBe(0)
-    expect(readdirSync(dir).filter(n => n.startsWith('picture.'))).toEqual([PICTURE_IMAGE_FILES['image/webp']])
+    expect(readdirSync(dir).filter(n => n.startsWith('agent-picture.'))).toEqual([PICTURE_IMAGE_FILES['image/webp']])
   })
 
   test('a file that only looks like a picture, left in the folder, is not served', async () => {
@@ -232,7 +235,7 @@ describe('showing it', () => {
   })
 
   test('removing the model leaves the picture file', async () => {
-    const dir = declare('helperbot')
+    const dir = declare('helperbot', 'BOT_PICTURE=image\n')
     writeFileSync(join(dir, AVATAR_FILE), glb())
     const pic = png()
     expect((await postImage('helperbot', pic)).status).toBe(200)
@@ -242,9 +245,54 @@ describe('showing it', () => {
     expect(Buffer.compare(readFileSync(join(dir, PICTURE_IMAGE_FILES['image/png'])), pic)).toBe(0)
     expect((await call('helperbot', 'picture-image')).status).toBe(200)
   })
+
+  test('a chosen legacy picture still works, and an upload leaves the legacy file alone', async () => {
+    const dir = declare('helperbot', 'BOT_PICTURE=image\n')
+    const legacy = join(dir, 'picture.jpg')
+    const old = Buffer.from(jpeg())
+    writeFileSync(legacy, old)
+    const future = new Date(Date.now() + 60_000)
+    utimesSync(legacy, future, future)
+    for (const route of ['picture-image', 'avatar-still'] as const) {
+      const shown = await call('helperbot', route, {}, CHAT)
+      expect(shown.status).toBe(200)
+      expect(Buffer.from(await shown.arrayBuffer())).toEqual(old)
+    }
+    const replacement = jpeg(80)
+    expect((await postImage('helperbot', replacement)).status).toBe(200)
+    expect(readFileSync(legacy)).toEqual(old)
+    expect(Buffer.from(await (await call('helperbot', 'picture-image')).arrayBuffer())).toEqual(Buffer.from(replacement))
+    expect((await postImage('helperbot', png())).status).toBe(200)
+    expect(readFileSync(legacy)).toEqual(old)
+    expect(existsSync(join(dir, 'agent-picture.jpg'))).toBe(false)
+  })
 })
 
 describe('who may ask', () => {
+  test('GET and HEAD only serve the chosen image, even to a device with full access', async () => {
+    const dir = declare('helperbot')
+    writeFileSync(join(dir, 'picture.jpg'), jpeg())
+    expect((await call('helperbot', 'picture-image', {}, CHAT)).status).toBe(404)
+    expect((await call('helperbot', 'picture-image?stored=1', { method: 'HEAD' })).status).toBe(404)
+    expect((await postImage('helperbot', png())).status).toBe(200)
+    for (const ctx of [FULL, CHAT]) {
+      expect((await call('helperbot', 'picture-image', {}, ctx)).status).toBe(404)
+      expect((await call('helperbot', 'picture-image', { method: 'HEAD' }, ctx)).status).toBe(404)
+      expect((await call('helperbot', 'picture-image?stored=1', {}, ctx)).status).toBe(404)
+    }
+    const stored = await call('helperbot', 'picture-image?stored=1', { method: 'HEAD' }, { ...FULL, scope: 'no-terminal' })
+    expect(stored.status).toBe(204)
+    expect(stored.body).toBeNull()
+    expect((await call('helperbot', 'picture-image?stored=1', { method: 'HEAD' }, CHAT)).status).toBe(403)
+
+    expect((await call('helperbot', 'picture', { method: 'POST', body: JSON.stringify({ kind: 'image' }) })).status).toBe(200)
+    const shown = await call('helperbot', 'picture-image', {}, CHAT)
+    expect(shown.status).toBe(200)
+    expect((await call('helperbot', 'picture-image', { method: 'HEAD' }, CHAT)).status).toBe(200)
+    expect((await call('helperbot', 'picture', { method: 'POST', body: JSON.stringify({ kind: 'avatar' }) })).status).toBe(200)
+    expect((await call('helperbot', 'picture-image', { headers: { 'if-none-match': shown.headers.get('etag')! } }, CHAT)).status).toBe(404)
+  })
+
   test('a chat device may read the picture, and a phone with no terminal may upload it and save the kind', () => {
     const path = '/api/bot/helperbot/picture-image'
     expect(scopeAllows('chat', 'GET', path)).toBe(true)

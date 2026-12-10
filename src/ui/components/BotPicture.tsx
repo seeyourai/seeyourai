@@ -9,7 +9,7 @@
 // own still loads and if it cannot. A bot on another computer carries its picture over with its listing
 // (its still is read through this computer); until that is read, it wears its letters.
 
-import { useSyncExternalStore, type CSSProperties } from 'react'
+import { useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from './ui/avatar.tsx'
 import { avatarColors } from '../avatar/avatar-color.ts'
 import { botDisplayName, botPictureOf, namesVersion, picturesVersion, qualify, subscribeNames, subscribePictures } from '../bot-identity.ts'
@@ -64,7 +64,7 @@ export function PictureFace({ look, size, bot, imageSrc }: { look: PictureLook; 
   }
   if (look.kind === 'image') {
     const color = pictureColorOf(bot)
-    const letters = <AvatarFallback className={cn('font-bold leading-none tracking-tight', TEXT[size])} style={{ background: pictureBg(color), color: PICTURE_INK }}>{initialsOfName(bot)}</AvatarFallback>
+    const letters = <AvatarFallback className={cn('bg-(--pic-bg) font-bold leading-none tracking-tight text-[#111111]', TEXT[size])} style={{ '--pic-bg': pictureBg(color) } as CSSProperties}>{initialsOfName(bot)}</AvatarFallback>
     const src = imageSrc || look.src
     if (!src) return letters
     return <><AvatarImage src={src} alt="" data-picture-image="" />{letters}</>
@@ -80,8 +80,12 @@ export function PictureFace({ look, size, bot, imageSrc }: { look: PictureLook; 
  * `picture` / `emoji` override what the fleet reported (the picker's preview). `status`: the corner mark.
  */
 /** The uploaded still in the Talk header and the big card: cropped by `.bot-avatar`, with no 3D model behind it. A div, like BotAvatar: a span is inline and ignores the size. */
-export function PictureImageFrame({ src }: { src?: string }) {
-  return <div className="bot-avatar" data-picture-image="">{src && <img src={src} alt="" />}</div>
+export function PictureImageFrame({ src, fallback }: { src?: string; fallback: ReactNode }) {
+  return (
+    <div className="bot-avatar" data-picture-image={src ? '' : undefined}>
+      {src ? <img src={src} alt="" /> : <div className="bot-avatar-fallback">{fallback}</div>}
+    </div>
+  )
 }
 
 /** The picture the fleet currently reports for `bot`. Call it on every render, even when the bot is not drawn yet. */

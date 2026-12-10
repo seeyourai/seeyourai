@@ -1,5 +1,5 @@
 // An agent's still picture: a JPG, PNG or WebP the owner uploaded, kept beside the agent as
-// picture.jpg, picture.png or picture.webp (one at a time). The bytes decide the type, never the
+// agent-picture.jpg, agent-picture.png or agent-picture.webp (one at a time). The bytes decide the type, never the
 // name they were sent under and never the Content-Type. SVG is not a picture here, and neither is
 // a web page, a GIF, an animated WebP or an APNG: a first version is a still.
 //
@@ -16,8 +16,9 @@ import { join } from 'node:path'
 import { writeStreamAtomic } from '../core/atomic-write.ts'
 import { MAX_PICTURE_IMAGE_BYTES } from './picture.ts'
 
-export const PICTURE_IMAGE_FILES = { 'image/jpeg': 'picture.jpg', 'image/png': 'picture.png', 'image/webp': 'picture.webp' } as const
+export const PICTURE_IMAGE_FILES = { 'image/jpeg': 'agent-picture.jpg', 'image/png': 'agent-picture.png', 'image/webp': 'agent-picture.webp' } as const
 export type PictureImageType = keyof typeof PICTURE_IMAGE_FILES
+const LEGACY_PICTURE_IMAGE_FILES = { 'image/jpeg': 'picture.jpg', 'image/png': 'picture.png', 'image/webp': 'picture.webp' }
 
 /** How many leading bytes a serve checks. Enough for the magic, a VP8X flag and an acTL after IHDR. */
 const SNIFF_BYTES = 256
@@ -118,13 +119,11 @@ export function imageProblem(bytes: Uint8Array): string | null {
 }
 
 /**
- * The uploaded picture, when one may be shown: a file of the right name whose leading bytes are
- * that type and not a refused kind, under the cap. The newest of the three names, when more than
- * one is there. Does not require a model.
+ * Read the newest still with one of these names. Check its size and leading bytes.
  */
-export async function pictureImage(botDir: string): Promise<PictureImage | null> {
+async function findPictureImage(botDir: string, files: Record<PictureImageType, string>): Promise<PictureImage | null> {
   let best: PictureImage | null = null
-  for (const [type, name] of Object.entries(PICTURE_IMAGE_FILES) as [PictureImageType, string][]) {
+  for (const [type, name] of Object.entries(files) as [PictureImageType, string][]) {
     const path = join(botDir, name)
     try {
       const st = await stat(path)
@@ -142,6 +141,16 @@ export async function pictureImage(botDir: string): Promise<PictureImage | null>
     } catch { /* none of this name */ }
   }
   return best
+}
+
+/** The saved upload, under a name reserved for agent pictures. */
+export function uploadedPictureImage(botDir: string): Promise<PictureImage | null> {
+  return findPictureImage(botDir, PICTURE_IMAGE_FILES)
+}
+
+/** The chosen image, including files saved by older versions. */
+export async function pictureImage(botDir: string): Promise<PictureImage | null> {
+  return (await uploadedPictureImage(botDir)) ?? findPictureImage(botDir, LEGACY_PICTURE_IMAGE_FILES)
 }
 
 /**
@@ -185,7 +194,7 @@ export async function savePictureImage(botDir: string, body: ReadableStream<Uint
     if (e instanceof PictureImageError) throw e
     throw new PictureImageError(e instanceof Error ? e.message : String(e), 500)
   }
-  const saved = await pictureImage(botDir)
+  const saved = await uploadedPictureImage(botDir)
   if (!saved) throw new PictureImageError('the picture was saved but cannot be read back', 500)
   return saved
 }

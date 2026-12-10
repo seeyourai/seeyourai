@@ -15,12 +15,13 @@
 //                                      pictures of a bot that chose its avatar (BotPicture)
 //   POST /api/bot/<name>/picture       how the bot is drawn everywhere: { kind: 'avatar' | 'image' | 'emoji' | 'text' | 'none',
 //                                      emoji?, text?, color? }; kept as BOT_PICTURE in its declaration (full access)
-//   GET  /api/bot/<name>/picture-image  the uploaded still, even before it is the chosen kind (the picker)
+//   GET  /api/bot/<name>/picture-image  the uploaded still when image is the chosen kind
 //   POST /api/bot/<name>/picture-image  store one: the body is the file; the type is its bytes (full access)
 //
 // Behind the daemon's gate like every other route. Files are streamed, never read whole.
 
 import { readFile } from 'node:fs/promises'
+import { scopeAllows } from '../lib/access/scope-policy.ts'
 import { assets, EYEBOT_STILLS, EYEBOT_VRM } from '../lib/core/assets.ts'
 import { checkPicture, formatPicture, parsePicture, type PictureSetting } from '../lib/bot/picture.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
@@ -28,7 +29,7 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { configSet, configUnset } from './bots.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { AvatarError, customAvatar, ownStill, resetAvatar, saveAvatar, saveStill } from '../lib/bot/avatar.ts'
-import { PictureImageError, pictureImage, savePictureImage } from '../lib/bot/picture-image.ts'
+import { PictureImageError, pictureImage, savePictureImage, uploadedPictureImage } from '../lib/bot/picture-image.ts'
 import { built } from './ui-built.ts'
 import { botFromPath, errorText, knownBots, homeOf, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
 import type { RemoteChatProxy } from '../lib/channels/remote-chat-proxy.ts'
@@ -136,8 +137,8 @@ async function stillRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts, 
 }
 
 /**
- * The uploaded still itself. GET and HEAD answer it even when it is not the chosen kind yet (the
- * picker looks, and previews). POST stores the body; the kind is a separate POST /picture.
+ * GET and HEAD serve the chosen image. The picker can also check for a saved upload
+ * with a status-only HEAD. POST stores the body; the kind is a separate POST /picture.
  */
 async function imageRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts): Promise<Response> {
   let name: string | null
@@ -146,6 +147,14 @@ async function imageRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts):
   const bot = await resolveBotRef(name, { ...knownBots(o), seeyouraiHome: homeOf(o) }).catch(() => null)
   if (!bot) return no(`unknown bot: ${name}`, 404)
   if (req.method === 'GET' || req.method === 'HEAD') {
+    if (req.method === 'HEAD' && url.searchParams.get('stored') === '1') {
+      const refused = requireFull(ctx.access)
+      if (refused) return refused
+      if (ctx.scope && !scopeAllows(ctx.scope, 'POST', url.pathname)) return no('not allowed from this device', 403)
+      const upload = await uploadedPictureImage(bot.dir)
+      return new Response(null, { status: upload ? 204 : 404, ...nostore })
+    }
+    if ((await chosenPicture(o, name))?.kind !== 'image') return no(`${name} has no chosen image picture`, 404)
     const image = await pictureImage(bot.dir)
     if (!image) return no(`${name} has no image picture`, 404)
     return stillFile(req, image, 'image')
