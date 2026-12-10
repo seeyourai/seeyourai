@@ -1,5 +1,5 @@
 // The Links, Machines, Capacity, Usage and Insights pages are built from components/ui:
-// each renders its main parts (before any data has come, so what is drawn is the page's frame).
+// render the page frames and selected cards with example data.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -70,6 +70,16 @@ describe('pages on shadcn components', () => {
       expect(agents).toContain('Reading agents')
       expect(agents).not.toContain('Reading usage')
     } finally { g.location = was }
+  })
+
+  test('Usage: the cost split groups cached and new input under one subtotal', async () => {
+    const breakdown = { cacheRead: 12, cacheWrite: 3, input: 1, output: 5 }
+    const { CostSplit } = await ui('views/UsageView.tsx') as { CostSplit: (props: { breakdown: typeof breakdown }) => ReactElement }
+    const h = renderToStaticMarkup(createElement(CostSplit, { breakdown }))
+    expect(h).toMatch(/>\$21\.00<.*>at API list prices</)
+    expect(h).toMatch(/>Input<.*>\$16\.00<.*>already cached \(re-read\)<.*>\$12\.00<.*>saved to cache<.*>\$3\.00<.*>new, not cached<.*>\$1\.00</)
+    expect(h).toMatch(/>Output<.*>\$5\.00<.*>written by the model<.*>\$5\.00</)
+    expect(h).toContain('On a plan this is not your bill')
   })
 
   test('Agents and limits: the window picker is Tabs', async () => {

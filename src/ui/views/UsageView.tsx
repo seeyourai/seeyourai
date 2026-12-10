@@ -16,39 +16,57 @@ import { CostTimeline } from '../components/CostTimeline.tsx'
 import { Card, CardContent } from '@/components/ui/card'
 import { Section } from '../components/Section.tsx'
 
-/** Cost split across input / output / cache, as one proportional bar. */
-function CostSplit({ u }: { u: Usage }) {
-  const parts = [
-    { k: 'cache read', v: u.breakdown.cacheRead, c: 'bg-info' },
-    { k: 'cache write', v: u.breakdown.cacheWrite, c: 'bg-(--violet)' },
-    { k: 'output', v: u.breakdown.output, c: 'bg-accent-to' },
-    { k: 'input', v: u.breakdown.input, c: 'bg-accent-from' },
-  ].filter(p => p.v > 0)
-  const total = parts.reduce((a, p) => a + p.v, 0) || 1
+/** Input and output costs at list prices, as one proportional bar. */
+export function CostSplit({ breakdown }: { breakdown: Usage['breakdown'] }) {
+  const cacheRead = { label: 'already cached (re-read)', cost: breakdown.cacheRead, color: 'bg-info' }
+  const cacheWrite = { label: 'saved to cache', cost: breakdown.cacheWrite, color: 'bg-(--violet)' }
+  const input = { label: 'new, not cached', cost: breakdown.input, color: 'bg-accent-from' }
+  const output = { label: 'written by the model', cost: breakdown.output, color: 'bg-accent-to' }
+  const inputTotal = cacheRead.cost + cacheWrite.cost + input.cost
+  const total = inputTotal + output.cost
+  const barParts = [cacheRead, cacheWrite, output, input].filter(part => part.cost > 0)
+  const groups = [
+    { label: 'Input', subtotal: inputTotal, parts: [cacheRead, cacheWrite, input] },
+    { label: 'Output', subtotal: output.cost, parts: [output] },
+  ]
 
   return (
     <Card><CardContent>
-      <div className="row between mb-2.5">
-        <span className="tiny faint uppercase tracking-[.08em]">Where the money goes</span>
-        <span className="mono-sm">{money(total)}</span>
+      <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+        <span className="text-xs text-dim uppercase tracking-[.08em]">Where the money goes</span>
+        <span className="flex flex-wrap items-baseline gap-x-1.5">
+          <span className="font-mono text-xs">{money(total)}</span>
+          <span className="text-xs text-dim">at API list prices</span>
+        </span>
       </div>
       <div className="flex h-2.5 rounded-full overflow-hidden bg-raised">
-        {parts.map(p => (
-          <div key={p.k} className={`w-(--w) ${p.c}`} style={{ '--w': `${(p.v / total) * 100}%` } as CSSProperties} title={`${p.k} — ${money(p.v)}`} />
+        {barParts.map(part => (
+          <div key={part.label} className={`w-(--w) ${part.color}`} style={{ '--w': `${(part.cost / total) * 100}%` } as CSSProperties} title={`${part.label} — ${money(part.cost)}`} />
         ))}
       </div>
-      <div className="row gap-3.5 mt-2.5 flex-wrap">
-        {parts.map(p => (
-          <span key={p.k} className="tiny muted row gap-1.5">
-            <span className={`dot ${p.c}`} />
-            {p.k} <span className="faint mono-sm">{money(p.v)}</span>
-          </span>
+      <div className="mt-3 flex flex-col gap-3 desk:flex-row desk:flex-wrap desk:gap-x-6">
+        {groups.map(group => (
+          <div key={group.label} className="min-w-0">
+            <div className="flex items-baseline gap-2 text-xs">
+              <span className="font-semibold uppercase tracking-[.08em]">{group.label}</span>
+              <span className="font-mono">{money(group.subtotal)}</span>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-dim">
+              {group.parts.map(part => (
+                <span key={part.label} className="inline-flex items-center gap-1.5">
+                  <span className={`dot ${part.color}`} />
+                  <span>{part.label}</span>
+                  <span className="font-mono">{money(part.cost)}</span>
+                </span>
+              ))}
+            </div>
+          </div>
         ))}
       </div>
-      <div className="tiny faint mt-2.5">
-        Cache reads are billed at a fraction of input price — a large cache-read
-        share is the pricing working, not waste.
-      </div>
+      <p className="mt-3 mb-0 text-xs text-dim">
+        On a plan this is not your bill; it measures the work done. Each turn resends the whole conversation;
+        most of it is re-read from the cache at a tenth of the price.
+      </p>
     </CardContent></Card>
   )
 }
@@ -102,7 +120,7 @@ function SpendTab() {
           </Section>
 
           <Section title="Breakdown" className="mt-6">
-            <CostSplit u={u} />
+            <CostSplit breakdown={u.breakdown} />
           </Section>
 
           <div className="grid cols2 mt-3">
