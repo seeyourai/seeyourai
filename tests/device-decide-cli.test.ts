@@ -99,7 +99,8 @@ const call = (path: string, body: unknown, token?: string) => authRoutes(
   { authDirPath: authDir(home), origin: 'https://box.example.ts.net:4301', peerIp: '192.0.2.9' },
 ) as Promise<Response>
 const begin = async (token: string) => ((await (await call('/auth/register/begin', {}, token)).json()) as { challenge: string }).challenge
-const finish = async (challenge: string, over: object = {}) => call('/auth/register/finish', { id: 'cred', publicKey: await spki(), algorithm: -7, challenge, label: 'Phone', ...over })
+const cdj = (challenge: string) => toB64Url(new TextEncoder().encode(JSON.stringify({ type: 'webauthn.create', challenge, origin: 'https://box.example.ts.net:4301' })))
+const finish = async (challenge: string, over: object = {}, token?: string) => call('/auth/register/finish', { id: 'cred', publicKey: await spki(), algorithm: -7, challenge, label: 'Phone', clientDataJSON: cdj(challenge), ...over }, token)
 
 test('a passkey begun before logout-all, or by a session since ended, is not stored', async () => {
   const dir = authDir(home)
@@ -116,7 +117,8 @@ test('a passkey begun before logout-all, or by a session since ended, is not sto
   expect((await loadAuth(dir)).credentials).toEqual([])
   await Bun.sleep(5)
   const t3 = (await createSession(dir, 'three'))!
-  expect((await finish(await begin(t3))).status).toBe(200)
+  // The finish carries the same session cookie, as the browser sends it: the Owner is checked again there.
+  expect((await finish(await begin(t3), {}, t3)).status).toBe(200)
   expect((await loadAuth(dir)).credentials).toHaveLength(1)
 })
 
