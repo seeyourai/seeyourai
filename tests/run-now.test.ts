@@ -446,3 +446,32 @@ describe('how it is sent (commands/job-notice-send.ts)', () => {
     expect(logs.join('\n')).toContain('Telegram send for helperbot failed')
   })
 })
+
+describe('an API-key job (the Agent SDK runner)', () => {
+  const asBot = { access: 'full', via: 'loopback' } as const
+
+  test('only the owner session may start one; an agent cannot bill a key by asking, even for itself', async () => {
+    const t = await setup({ labels: ['runner:agent-sdk'] })
+    // The agent (self-declared `bot`), over the network, for another computer: refused before anything is made.
+    for (const ctx of [asBot, { access: 'full', via: 'loopback' }, { access: 'full', via: 'session', signIn: true, scope: 'chat' }]) {
+      const r = await t.post('/api/jobs', { bot: 'helperbot', card: t.cardId, on: 'demo-linux', runner: 'agent-sdk' }, ctx)
+      expect([JSON.stringify(ctx), r.status]).toEqual([JSON.stringify(ctx), 403])
+      if (ctx.via === 'loopback') expect(await r.text()).toContain('owner') // a bot on this computer gets as far as the rule itself
+    }
+    // The card's own label and the agent's default are the same ask: also refused.
+    expect((await t.post('/api/jobs', { bot: 'helperbot', card: t.cardId, on: 'demo-linux' }, asBot)).status).toBe(403)
+    expect(await t.jobs.list()).toEqual([])
+    // Claude Code jobs from an agent are as before (they never spend a key).
+    expect((await t.post('/api/jobs', { bot: 'helperbot', card: t.cardId, on: 'demo-linux', runner: 'claude-code' }, asBot)).status).not.toBe(403)
+  })
+
+  test('the owner presses Run now on a card labelled for it: billed to a key, with the default caps; the card labels set them', async () => {
+    const t = await setup({ labels: ['runner:agent-sdk'] })
+    const j = await t.start()
+    expect(j).toMatchObject({ runner: 'agent-sdk', billing: 'api-key', maxBudgetUsd: 5, maxTurns: 100 })
+    const t2 = await setup({ labels: ['runner:agent-sdk', 'budget:2.5', 'turns:40'] })
+    expect(await t2.start()).toMatchObject({ maxBudgetUsd: 2.5, maxTurns: 40 })
+    const claimed = await t2.jobs.claimNext(LOCAL_WORKER)
+    expect(claimed?.job).toMatchObject({ maxBudgetUsd: 2.5, maxTurns: 40 })
+  })
+})

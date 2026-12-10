@@ -177,9 +177,11 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
           ...(job.ref ? { ref: job.ref } : {}),
           ...(harness ? { harness } : {}),
           ...(job.model ? { model: job.model } : {}),
+          ...(job.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(job.maxBudgetUsd ? { maxBudgetUsd: job.maxBudgetUsd } : {}), ...(job.maxTurns ? { maxTurns: job.maxTurns } : {}) } : {}),
+          ...(job.agent ? { agent: job.agent } : {}),
           ...(job.package ? { package: job.package } : {}),
         }, link, {
-          tailnet: localTailnet, env: process.env, userHome: homedir(),
+          tailnet: localTailnet, env: process.env, userHome: homedir(), localJobs: true,
           ...o.deps, home: o.home, signal, botDirs: await (o.botDirs ?? (() => defaultBotDirs(o.home)))(),
           // Its own folder root per slot; the job store and the other slots' folders are off limits to it.
           jobsRoot: localRunRoot(o.home, index),

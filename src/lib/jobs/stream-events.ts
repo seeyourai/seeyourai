@@ -4,10 +4,11 @@
 // in the stream, never on the card); the final `result` record is the job's answer.
 
 import type { JobEvent } from './job-store.ts'
+import { usageOf, type JobTokens } from './job-runner.ts'
 
 export type StreamLine =
   | { kind: 'events'; events: JobEvent[] }
-  | { kind: 'result'; ok: boolean; text: string; events: JobEvent[] }
+  | { kind: 'result'; ok: boolean; text: string; events: JobEvent[]; costUsd?: number; tokens?: JobTokens; limit?: 'budget' | 'turns' }
   | { kind: 'none' }
 
 const MAX_TEXT = 6000
@@ -42,7 +43,8 @@ export function parseStreamLine(line: string): StreamLine {
     const text = typeof o.result === 'string' ? o.result : ''
     const ok = o.is_error !== true && o.subtype === 'success'
     const events: JobEvent[] = ok ? linksIn(text) : [{ type: 'error', text: cut(`claude reported ${String(o.subtype)}: ${text}`) }]
-    return { kind: 'result', ok, text, events }
+    const limit = o.subtype === 'error_max_budget_usd' ? 'budget' as const : o.subtype === 'error_max_turns' ? 'turns' as const : undefined
+    return { kind: 'result', ok, text, events, ...usageOf(o), ...(limit ? { limit } : {}) }
   }
   if (o.event === 'step_update') {
     const s = o.step_update as Record<string, unknown> | undefined

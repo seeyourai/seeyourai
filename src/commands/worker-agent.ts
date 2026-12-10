@@ -25,6 +25,11 @@ import { DEFAULT_OLLAMA_URL, providerUrl } from '../lib/bot/provider.ts'
 import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { checkInit } from '../lib/jobs/init-guard.ts'
+import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS } from '../lib/jobs/job-runner.ts'
+import { findJobApiKey, KeyFileError, noKeyMessage } from '../lib/jobs/job-key.ts'
+import { sdkJobArgs, sdkJobEnv, withKeyHelper } from '../lib/jobs/job-sdk.ts'
+import type { JobTokens, RunnerChoice } from '../lib/jobs/job-runner.ts'
+import { redactSecrets } from '../lib/harness/sdk.ts'
 import type { ToolResult } from '../lib/jobs/job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPackage } from '../lib/jobs/job-store.ts'
 import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '../lib/jobs/agent-package.ts'
@@ -289,6 +294,14 @@ export interface RunDeps {
   bridgeEvery?: (fn: () => void) => () => void
   /** The argv that starts `seeyourai internal job-tools` (default: this seeyourai); `null` = give jobs no tool server (tests). */
   toolServer?: readonly string[] | null
+  /** The argv that starts an Agent SDK job (default: this seeyourai; its `internal job-sdk` follows). Tests give a stand-in. */
+  jobSdk?: readonly string[]
+  /** The API key for an Agent SDK job, found on this computer (default: lib/jobs/job-key.ts); null = none. Tests give a fake. */
+  apiKey?: (agent: string | undefined) => Promise<{ key: string; from: string } | null>
+  /** The main computer this worker takes work from: an agent's own key is used only if the agent allows jobs from it (BOT_JOBS_FROM). */
+  primaryNodeId?: string
+  /** The jobs are this computer's own (local-jobs.ts): its agents' keys are theirs to use here. */
+  localJobs?: boolean
 }
 
 export interface WorkerManageDeps {
@@ -322,7 +335,7 @@ function oneLine(s: string, max = 140): string {
 export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
   report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
-  finish(body: { status: string; result: string; exitCode: number | null }): Promise<void>
+  finish(body: { status: string; result: string; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** One call of the job's tool server (lib/jobs/job-tools.ts), sent to the primary with the job's key. */
@@ -338,6 +351,13 @@ export interface WorkerJobPayload {
   ref?: string
   harness?: JobHarness
   model?: string
+  /** The runner the card or agent chose; absent = Claude Code (`claude -p`). */
+  runner?: RunnerChoice
+  /** An Agent SDK job's caps (spend and turns); the worker clamps them and falls back to the defaults. */
+  maxBudgetUsd?: number
+  maxTurns?: number
+  /** The agent the job is for (its key is looked up by this name, on this computer only). */
+  agent?: string
   /** The agent package the job comes with: its hash is checked on arrival. */
   package?: Pick<JobPackage, 'sha256' | 'files' | 'bytes'>
 }
@@ -384,7 +404,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (!await stillPrimary()) return
       let res: Response
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { signal: loopAc.signal, headers: { 'x-worker-features': 'package,job-tools' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { signal: loopAc.signal, headers: { 'x-worker-features': 'package,job-tools,sdk-runner' } })
       } catch (e) {
         if (loopAc.signal.aborted) return
         log(`cannot reach the primary (${e instanceof Error ? e.message : String(e)}); trying again in 15 s`)
@@ -395,7 +415,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (res.status === 401) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; harness?: unknown; model?: unknown; package?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -422,9 +442,11 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
           ...(harness ? { harness } : {}),
           ...(typeof j.model === 'string' ? { model: j.model } : {}),
+          ...(j.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(typeof j.maxBudgetUsd === 'number' ? { maxBudgetUsd: j.maxBudgetUsd } : {}), ...(typeof j.maxTurns === 'number' ? { maxTurns: j.maxTurns } : {}) } : {}),
+          ...(typeof j.agent === 'string' ? { agent: j.agent } : {}),
           ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
         }
-        out = await runJob(payload, primaryLink(primary, payload, d), { ...d, signal: loopAc.signal }, log)
+        out = await runJob(payload, primaryLink(primary, payload, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal }, log)
       } finally { release() }
       done++
       if (out === 'revoked') { setOutcome({ stopped: 'revoked' }); return }
@@ -567,16 +589,23 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
     }
   }
   for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
-    if (/^j-[a-z0-9]+\.(settings\.json|claude|bridge)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
+    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
   }
 }
 
 /** Run one job in its own folder, sandboxed, and report through `link`. Returns 'revoked' when the link says the worker is no longer accepted. */
+/** The caps an Agent SDK job runs under here: what the primary sent, never above the caps, else the defaults. */
+const clampBudget = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(CAP_MAX_BUDGET_USD, v) : DEFAULT_MAX_BUDGET_USD)
+const clampTurns = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v >= 1 ? Math.min(CAP_MAX_TURNS, Math.floor(v)) : DEFAULT_MAX_TURNS)
+
 export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
   const now = d.now ?? Date.now
   const settingsFile = join(runDir(d.home), `${job.id}.settings.json`)
   const ollamaConfigDir = join(runDir(d.home), `${job.id}.claude`)
   const harness: JobHarness = job.harness ?? 'claude'
+  const sdk = job.runner === 'agent-sdk'
+  const keyFile = join(runDir(d.home), `${job.id}.key`)
+  let secret = ''
 
   log(`job ${job.id}: started — ${oneLine(job.prompt, 120)}`)
 
@@ -590,10 +619,30 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     await failEarly(`${harness} jobs have no sandbox on this computer (only ${d.onlyHarnesses.join(' or ')} run here)`)
     return 'ok'
   }
+  // The Agent SDK runs Claude Code underneath: no other harness, and a refusal (never a looser run) for anything it cannot hold to.
+  if (sdk && harness !== 'claude') {
+    await failEarly(`the Agent SDK runner only runs Claude Code jobs, not ${harness}`)
+    return 'ok'
+  }
   const resolved = await resolveJobHarness(harness, d)
   if (!resolved.ok) {
     await failEarly(resolved.error)
     return 'ok'
+  }
+  if (sdk) {
+    let found: { key: string; from: string } | null = null
+    try { found = await (d.apiKey ?? (a => findJobApiKey({ home: d.home, agent: a, ...(d.localJobs ? { local: true } : {}), ...(d.primaryNodeId ? { primaryNodeId: d.primaryNodeId } : {}) })))(job.agent) }
+    catch (e) {
+      // A key file that is refused is said as that, never as "no key" and never replaced by another key.
+      await failEarly(e instanceof KeyFileError ? `the API key file was refused: ${e.message}` : noKeyMessage(job.agent))
+      return 'ok'
+    }
+    if (!found) {
+      await failEarly(noKeyMessage(job.agent))
+      return 'ok'
+    }
+    secret = found.key
+    log(`job ${job.id}: runner Agent SDK, billed to the API key from ${found.from}`)
   }
 
   let dir: string
@@ -657,24 +706,36 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
       bridge = bridgeRunner(bdir, call => link.tool!(call))
     }
 
-    const real = async (p: string) => realpath(p).catch(() => p)
-    const privateDirs = privatePlaces({ jobDir: dir, userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? [])] })
+    // The run folder exists before the places a job may not read are listed from the home, so it is always among them.
     await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
-    await writeFileAtomic(settingsFile, JSON.stringify(jobSettings({ jobDir: dir, privateDirs, ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer }), null, 2), { mode: 0o600 })
+    const real = async (p: string) => realpath(p).catch(() => p)
+    const privateDirs = privatePlaces({ jobDir: dir, userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')] })
+    await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
+    const settings = jobSettings({ jobDir: dir, privateDirs, ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer })
+    // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
+    if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
+    await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile) : settings, null, 2), { mode: 0o600 })
     if (harness === 'ollama') await mkdir(ollamaConfigDir, { recursive: true, mode: 0o700 })
 
-    const cmd = buildJobCommand({
-      harness,
-      bin: resolved.bin,
-      prompt: job.prompt,
-      settingsFile,
-      model: job.model,
-      ambient: d.env,
-      promptFile,
-      ...(toolServer ? { toolServer } : {}),
-      ollama: harness === 'ollama' ? { url: resolved.ollamaUrl!, configDir: ollamaConfigDir } : undefined,
-    })
-    const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: dir, env: cmd.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const cmd = sdk
+      ? {
+          args: sdkJobArgs({ selfRun: d.jobSdk ?? defaultSelfRun(d), claudeBin: resolved.bin, settingsFile, cwd: dir, maxBudgetUsd: clampBudget(job.maxBudgetUsd), maxTurns: clampTurns(job.maxTurns), model: job.model, promptFile, toolServer }),
+          env: sdkJobEnv(d.env),
+          stdin: job.prompt,
+        }
+      : buildJobCommand({
+          harness,
+          bin: resolved.bin,
+          prompt: job.prompt,
+          settingsFile,
+          model: job.model,
+          ambient: d.env,
+          promptFile,
+          ...(toolServer ? { toolServer } : {}),
+          ollama: harness === 'ollama' ? { url: resolved.ollamaUrl!, configDir: ollamaConfigDir } : undefined,
+        })
+    // The Agent SDK child starts in the run folder, which the job cannot write: a repo's own bunfig.toml or .env never meets it. Claude Code itself gets the job's folder as its working folder (--cwd).
+    const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: sdk ? runDir(d.home) : dir, env: cmd.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
     // When the child exits, anything it left running in its group goes too; then the pipes close.
     const closed = new Promise<void>(r => { child.on('close', () => r()); child.on('error', () => r()) })
     const exited = new Promise<number | null>(r => { child.on('exit', code => r(code)); child.on('error', () => r(null)) })
@@ -717,6 +778,10 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
 
     let resultText = ''
     let resultOk: boolean | null = null
+    let costUsd: number | undefined
+    let tokens: JobTokens | undefined
+    let limitHit: 'budget' | 'turns' | undefined
+    let modelUsed: string | undefined
     const plainOut: string[] = []
     let initSeen = false
     let guardWhy = ''
@@ -734,8 +799,9 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
         if (o) {
           if (o.type === 'system' && o.subtype === 'init') {
             initSeen = true
-            const c = checkInit(o, { withTools: !!toolServer })
-            if (typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${o.claude_code_version.slice(0, 40)}` })
+            const c = checkInit(o, { withTools: !!toolServer, ...(sdk ? { keyHelper: true } : {}) })
+            if (typeof o.model === 'string') modelUsed = o.model.slice(0, 120)
+            if (typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
             if (!c.ok) { guardStop(c.why); return false }
           } else if (o.type !== 'system') {
             guardStop('the first event was not the start-up report')
@@ -745,13 +811,15 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
       }
       const p = parseStreamLine(line)
       if (p.kind !== 'none') {
-        if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultOk = p.ok }
+        if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultOk = p.ok; costUsd = p.costUsd; tokens = p.tokens; limitHit = p.limit }
         for (const ev of p.events) {
-          if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(ev.text, 200)}`)
-          else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(ev.text, 200)}`)
+          if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
+          else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
         }
-        queue.push(...p.events)
-        return p.events.length > 0
+        // Whatever the job printed goes through the key's redaction before it is queued, logged or sent anywhere.
+        const safe = secret ? p.events.map(ev => ('text' in ev && typeof ev.text === 'string' ? { ...ev, text: redactSecrets(ev.text, [secret]) } : ev)) : p.events
+        queue.push(...safe)
+        return safe.length > 0
       }
       if (harness !== 'claude' && harness !== 'ollama' && line.trim() && !line.trimStart().startsWith('{')) {
         plainOut.push(line)
@@ -806,20 +874,22 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
       const hasOutput = text.trim().length > 0
       const ok = !killedFor && (resultOk !== null ? resultOk && code === 0 : code === 0) && hasOutput
       const status = killedFor ? (killedFor === 'timeout' || killedFor === 'guard' ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
-      const tail = stderrTail.trim().slice(-500)
+      const tail = redactSecrets(stderrTail.trim().slice(-500), [secret])
       const failMsg = code !== 0
         ? `${harness} exited ${code ?? 'abnormally'}${tail ? `: ${tail}` : ''}`
         : tail
           ? `${harness} printed nothing: ${tail}`
           : `${harness} printed nothing; is it signed in / installed?`
-      const result = killedFor === 'guard' ? guardWhy : hasOutput ? text : (status === 'failed' ? failMsg : '')
+      const limitWhy = limitHit === 'budget' ? `stopped at its spending cap of $${clampBudget(job.maxBudgetUsd)}` : limitHit === 'turns' ? `stopped at its cap of ${clampTurns(job.maxTurns)} turns` : ''
+      const result = redactSecrets(killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' ? failMsg : ''), [secret])
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      await link.finish({ status, result, exitCode: code })
+      await link.finish({ status, result, exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
         .catch(e => log(`job ${job.id}: could not report the end (${e instanceof Error ? e.message : String(e)})`))
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }
   } finally {
     await rm(settingsFile, { force: true }).catch(() => {})
+    if (sdk) await rm(keyFile, { force: true }).catch(() => {})
     await rm(join(runDir(d.home), `${job.id}.bridge`), { recursive: true, force: true }).catch(() => {})
     if (harness === 'ollama') await rm(ollamaConfigDir, { recursive: true, force: true }).catch(() => {})
     if (pkgDir) await removePackageDir(d, job.id, log)

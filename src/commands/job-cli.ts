@@ -2,7 +2,7 @@
 // computer's OWN daemon on loopback (commands/job-routes.ts). It never starts or restarts a
 // daemon, and it only talks to the daemon of its own home (lib/access/daemon-proof.ts).
 //
-//   run [--on <worker>] [--card <id>] [--memory a,b] [--bot <name>] [--timeout 30m] [--detach] "<prompt>"
+//   run [--on <worker>] [--card <id>] [--memory a,b] [--bot <name>] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
 //   (--on left out with --card: the card's label on:<computer>, else this computer)
 //   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
 //   logs <id> [--follow]     status <id>     cancel <id>     list [--card <id>] [--worker <name>]
@@ -84,7 +84,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   const api = await client(d)
   switch (verb) {
     case 'run': {
-      const f = flags(rest, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model'], ['detach'])
+      const f = flags(rest, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'runner'], ['detach'])
       if (!f.v.on && !f.v.card) throw new Stop('which worker? --on <name> (seeyourai worker list)')
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
@@ -113,6 +113,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.ref ? { ref: f.v.ref } : {}),
         ...(f.v.harness ? { harness: f.v.harness } : {}),
         ...(f.v.model ? { model: f.v.model } : {}),
+        ...(f.v.runner ? { runner: f.v.runner } : {}),
       }
       let job: Job
       if (['local', 'this', LOCAL_WORKER].includes(on.toLowerCase())) {

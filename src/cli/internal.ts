@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools'].includes(args[0] ?? ''),
+  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-sdk'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -51,6 +51,19 @@ async function cmdInternal(args: string[]): Promise<void> {
     if (!dir) die('usage: seeyourai internal job-tools --dir <folder>')
     const { runJobTools } = await import('../commands/job-tools-server.ts')
     await runJobTools(dir)
+    return
+  }
+
+  // One job on the Claude Agent SDK, as the worker starts it (commands/job-sdk-run.ts): the prompt on stdin, stream-json lines out.
+  if (sub === 'job-sdk') {
+    const { runJobSdk } = await import('../commands/job-sdk-run.ts')
+    const code = await runJobSdk(args.slice(1), {
+      stdin: () => new Response(Bun.stdin.stream()).text(),
+      write: l => { process.stdout.write(`${l}\n`) },
+      err: l => { process.stderr.write(`${l}\n`) },
+      env: process.env,
+    })
+    process.exitCode = code
     return
   }
 

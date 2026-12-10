@@ -24,7 +24,10 @@
 import { dirname, join } from 'node:path'
 import { authDir } from '../lib/access/auth-store.ts'
 import type { NodeIdentifier } from '../lib/access/host-credential.ts'
-import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { botEnvPath, resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { readFile } from 'node:fs/promises'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { chooseRunner, isRunnerChoice, jobLimits, RUNNER_CHOICES, type RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { changeBoard, loadBoard, resolveCardId } from '../lib/bot/board.ts'
 import { HUMAN, isDone, isHuman } from '../lib/bot/board-model.ts'
 import { cardBrief } from '../lib/jobs/job-card.ts'
@@ -140,7 +143,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (req.method !== 'GET') return no('GET only', 405)
     o.workerCommands?.touchWorker(enrollment)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), tools: said.includes('job-tools') }
+    const features = { package: said.includes('package'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner') }
     const got = await o.jobs.claimNext(worker, waitOf(url), 1, features)
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
     return Response.json({
@@ -150,6 +153,8 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.ref ? { ref: got.job.ref } : {}),
         ...(got.job.harness ? { harness: got.job.harness } : {}),
         ...(got.job.model ? { model: got.job.model } : {}),
+        ...(got.job.runner === 'agent-sdk' ? { runner: 'agent-sdk', ...(got.job.maxBudgetUsd ? { maxBudgetUsd: got.job.maxBudgetUsd } : {}), ...(got.job.maxTurns ? { maxTurns: got.job.maxTurns } : {}) } : {}),
+        ...(got.job.agent ? { agent: got.job.agent } : {}),
         ...(got.job.package ? { package: got.job.package } : {}),
       },
     }, nostore)
@@ -223,7 +228,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
     return r.ok ? Response.json({ cancel: r.job.cancel }, nostore) : no(r.error, r.status)
   }
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, blocked: b.blocked })
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit })
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }
 
@@ -546,6 +551,20 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     if (!vm.ok) return no(vm.error, 400)
     model = vm.model
   }
+  // The runner: what was asked, else the card's label, else the asking agent's own "Runs on", else Claude Code.
+  let asked: RunnerChoice | undefined
+  if (b.runner !== undefined) {
+    if (!isRunnerChoice(b.runner)) return no(`runner must be one of ${RUNNER_CHOICES.join(', ')}`, 400)
+    asked = b.runner
+  }
+  const agentDecl = askedBy && o.botsDir ? await readFile(botEnvPath(o.botsDir, askedBy), 'utf8').then(parseEnvFile, () => undefined) : undefined
+  const agentHarness = agentDecl?.BOT_HARNESS
+  const pick = chooseRunner({ ...(asked ? { asked } : {}), ...(cardTask ? { card: cardTask } : {}), ...(agentHarness ? { agentHarness } : {}) })
+  if (!pick.ok) return no(pick.error, 400)
+  // An API key pays for this job. Who is asking is self-declared for an agent (`bot`), so only the owner's own signed-in
+  // session may start one: an agent cannot bill its own key, another agent's, or this computer's jobs key by asking.
+  if (pick.runner === 'agent-sdk' && ownerSessionRefusal(ctx) !== null) return no('a job billed to an API key can only be started from the owner\'s signed-in session (the Run now button, or the dashboard): an agent cannot start one', 403)
+  if (pick.runner === 'agent-sdk' && harness && harness !== 'claude') return no(`the Agent SDK runner runs Claude Code jobs only, not ${harness}`, 400)
   let billing: JobBilling | undefined
   if (b.billing !== undefined) {
     if (typeof b.billing !== 'string' || !(JOB_BILLINGS as readonly string[]).includes(b.billing)) return no(`billing must be one of ${JOB_BILLINGS.join(', ')}`, 400)
@@ -565,6 +584,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     worker, prompt, timeoutSec,
     ...(buildPackage ? { buildPackage } : {}),
     ...(billing ? { billing } : {}),
+    ...(pick.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}) }) } : {}),
     ...(repo ? { repo } : {}),
     ...(ref ? { ref } : {}),
     ...(harness ? { harness } : {}),

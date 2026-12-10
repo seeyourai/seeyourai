@@ -11,6 +11,9 @@ export type JobBilling = (typeof JOB_BILLINGS)[number]
 export const JOB_OUTCOMES = ['done', 'blocked', 'failed', 'interrupted'] as const
 export type JobOutcome = (typeof JOB_OUTCOMES)[number]
 
+/** Token counts as a runner reported them (Anthropic's usage block). */
+export interface JobTokens { input: number; output: number; cacheRead?: number; cacheCreation?: number }
+
 /** What the record keeps of the agent package a job was sent (the package itself is deleted with the job folder). */
 export interface JobPackage {
   /** SHA-256 of the .tar.gz, as the worker checked it. */
@@ -61,6 +64,12 @@ export interface RunRecordJob {
   billing?: JobBilling
   /** What the runner reported it cost, in US dollars; absent = not known. */
   costUsd?: number
+  /** What the runner reported it used; absent = not reported. */
+  tokens?: JobTokens
+  /** The model the runner said it ran (its start-up report), as opposed to the one asked for. */
+  modelUsed?: string
+  /** The Agent SDK stopped it at its spending or length cap. */
+  limitHit?: 'budget' | 'turns'
   /** How it ended; absent while it is open. */
   outcome?: JobOutcome
   /** The agent package it was sent, when it had one. */

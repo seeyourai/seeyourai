@@ -2,6 +2,7 @@
 // Pure, so the tests compile it. (The button and the job: components/RunNowBox.tsx, commands/job-routes.ts.)
 
 import { cardWorker } from '../lib/jobs/card-where.ts'
+import { chooseRunner } from '../lib/jobs/job-runner.ts'
 import { computerLabel, withRunRecord, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
 import { durationWords } from './run-rows.ts'
 
@@ -26,6 +27,12 @@ export function jobWords(job: Job, now: number): string {
   if (j.status === 'done') return `Done on ${where}${time}`
   if (j.status === 'cancelled') return `Stopped on ${where}${j.reason && j.reason !== 'cancelled' ? ` (${j.reason})` : ''}`
   return `Failed on ${where}${j.reason ? ` (${j.reason})` : ''}`
+}
+
+/** Before a press: the API key pays for it when the card's label or the agent's Runs on picks the Agent SDK (the same order the daemon uses). Null = not that. */
+export function billedWords(task: { labels?: readonly string[] }, agentRunsOn?: string): string | null {
+  const pick = chooseRunner({ card: task, ...(agentRunsOn ? { agentHarness: agentRunsOn } : {}) })
+  return pick.ok && pick.runner === 'agent-sdk' ? 'Billed to an API key (Agent SDK), not your plan.' : null
 }
 
 /** Where a press runs the card, in words: its label `on:<computer>`, else this computer. */
