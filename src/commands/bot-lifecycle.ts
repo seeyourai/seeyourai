@@ -20,7 +20,7 @@ import { resolveBotContext, watchdogEnv, declaredBotDir, type BotContext } from 
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import { expandTilde } from '../lib/core/paths.ts'
-import { botEnvPath, botsDirOf, sessionOf } from '../lib/bot/bot-roster.ts'
+import { botEnvPath, botsDirOf, declaredFiles, sessionOf } from '../lib/bot/bot-roster.ts'
 import { execCapture, sleep, type ExecResult } from '../lib/system/proc.ts'
 import { assertProviderLaunchable } from '../lib/bot/provider.ts'
 import { ENV_MARKER, isProvisionedEnv } from '../lib/bot/provision.ts'
@@ -203,8 +203,10 @@ export interface LifecycleResult {
 
 type StartDeps = LifecycleDeps & { watchdogCommand?: string[] }
 
-export async function startBot(name: string, deps: StartDeps): Promise<LifecycleResult> {
-  const locked = (viaDaemon: boolean) => withBotLock(deps.seeyouraiHome, name, 'start', () => start(name, deps, viaDaemon))
+type StartResult = LifecycleResult & { alreadyRunning?: true }
+
+export async function startBot(name: string, deps: StartDeps, { onlyStopped = false } = {}): Promise<StartResult> {
+  const locked = (viaDaemon: boolean) => withBotLock(deps.seeyouraiHome, name, 'start', () => start(name, deps, viaDaemon, onlyStopped))
   await mustBe(name, deps)
   const first = await locked(true)
   if (first.ok) return first
@@ -215,14 +217,39 @@ export async function startBot(name: string, deps: StartDeps): Promise<Lifecycle
   return r.ok ? r : { ok: true, did: r.did }
 }
 
+/** Start the local declarations in roster order, reporting each before moving on. */
+export async function startFleet(deps: StartDeps, report: (line: string) => void): Promise<0 | 1> {
+  const files = await declaredFiles(deps.botsDir ?? botsDirOf(deps.seeyouraiHome), { sort: true })
+  if (!files?.length) report('no agents declared')
+  let exitCode: 0 | 1 = 0
+  for (const { name } of files ?? []) {
+    try {
+      // An app-provisioned agent is started by its app, as with the other lifecycle verbs.
+      const declared = await declaredBot(deps.seeyouraiHome, name, deps.botsDir ?? botsDirOf(deps.seeyouraiHome))
+      const elsewhere = declared ? managedElsewhere(declared) : null
+      if (elsewhere) { report(`${name}: skipped — ${elsewhere}`); continue }
+      const result = await startBot(name, deps, { onlyStopped: true })
+      report(`${name}: ${result.alreadyRunning ? 'already running' : 'started'}`)
+      for (const line of result.did) report(`  ${line}`)
+    } catch (err) {
+      report(`${name}: failed — ${err instanceof Error ? err.message : String(err)}`)
+      exitCode = 1
+    }
+  }
+  return exitCode
+}
+
 /** ok: false = not started: ask the dashboard to. */
-async function start(name: string, deps: StartDeps, viaDaemon: boolean): Promise<LifecycleResult | { ok: false; did: string[] }> {
+async function start(name: string, deps: StartDeps, viaDaemon: boolean, onlyStopped: boolean): Promise<StartResult | { ok: false; did: string[] }> {
   const d = fill(deps)
   const bot = await mustBe(name, deps)
+  const alreadyRunning: StartResult = { ok: true, alreadyRunning: true, did: [] }
+  if (onlyStopped && await d.hasSession(bot.session)) return alreadyRunning
   if (!d.tmuxAvailable()) throw new Error('tmux is not installed')
   const services = await botServices(name, deps)
   assertSure(name, services)
   if (await d.hasSession(bot.session)) {
+    if (onlyStopped) return alreadyRunning
     await ours(bot, deps, d)
     // Asleep (idle-sleep.ts): its session is there, waiting; Start wakes it.
     if (sleepStateOf(bot.dir) !== 'awake') return { ok: true, did: await wakeBot(name, deps) }
@@ -278,7 +305,7 @@ async function start(name: string, deps: StartDeps, viaDaemon: boolean): Promise
       if (sshNote) did.push(sshNote)
       return { ok: true, did }
     }
-    if (await d.hasSession(bot.session)) return { ok: true, did }
+    if (await d.hasSession(bot.session)) return onlyStopped ? { ...alreadyRunning, did } : { ok: true, did }
   }
   throw new Error(`tmux could not start a session called '${bot.session}'`)
 }
@@ -402,6 +429,21 @@ export async function retireServices(name: string, deps: LifecycleDeps): Promise
   const did: string[] = []
   for (const s of services) did.push(await retireService(name, s, deps))
   return did
+}
+
+/** Changes what starts at login without starting or ending the agent's session. */
+export async function setBotService(name: string, enabled: boolean, deps: LifecycleDeps): Promise<{ enabled: boolean; did: string[] }> {
+  return withBotLock(deps.seeyouraiHome, name, 'service', async () => {
+    const bot = await mustBe(name, deps)
+    const elsewhere = managedElsewhere(bot)
+    if (elsewhere) throw new Error(elsewhere)
+    if (!enabled) return { enabled, did: await retireServices(name, deps) }
+    const services = await botServices(name, deps)
+    assertSure(name, services)
+    if (services.length) return { enabled, did: [] }
+    const file = await addService(name, deps)
+    return { enabled, did: [`Wrote ${file}: it starts at login.`] }
+  })
 }
 
 /** Stops it, and puts away what would start it again. Run under the bot's lock. */

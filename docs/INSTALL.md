@@ -127,7 +127,8 @@ with a dashboard already running, `--with-daemon` asks you to end it first):
 | Sign in or get a model, first agent, hello | **Set up this machine** (`/setup`, from the welcome on Agents) | `seeyourai setup` |
 | Is this machine ready | **This machine**, on the New agent page | `seeyourai doctor` |
 | Make one and start it | **＋ New agent** on Agents | `seeyourai agent new mybot` |
-| Start at login | **Start at login**, under Advanced | `seeyourai agent new mybot --service` |
+| Start at login (agent) | On by default for new agents. Turn it off under **Advanced → Start at login** when creating one. For existing agents, use **Settings → Start at login**. | `seeyourai agent new helperbot --no-service` to opt out, or `seeyourai agent service helperbot on\|off` for an existing agent |
+| Start at login (dashboard) | **Computers → Dashboard on this computer → Install service** | `seeyourai daemon start` |
 | Start, stop | its page | `seeyourai agent start mybot`, `stop mybot` |
 | Restart | its page | `seeyourai agent restart mybot` |
 | Remove | its page | `seeyourai agent remove mybot --stop` |
@@ -142,6 +143,10 @@ in with Claude* on the setup page, then `seeyourai agent start mybot`. A new age
 `AGENTS.md`; an `AGENTS.md` or `CLAUDE.md` already in the folder is never changed.
 Without a terminal `new` asks nothing: give it everything, with `--yes` for "it runs
 as you, in auto mode".
+
+`seeyourai agent start --all` starts stopped agents declared on this computer one at a
+time, including agents with **Start at login** off. It skips running agents, reports each
+agent's result, and exits with status 1 if any start fails.
 
 > **Over SSH on macOS:** macOS keeps the login keychain locked in an SSH session, so
 > Claude Code there looks logged out, and an agent started from that session may come up
@@ -308,10 +313,16 @@ on each machine you clone to.
 
 ## Keep it running
 
-A watchdog restarts an agent whose session ends. It runs in tmux, so it does not survive
-a reboot by itself: start agents again with `seeyourai agent run`, or install a service per
-agent: `new --service`, or the templates in [src/templates/services/](https://github.com/seeyourai/seeyourai/tree/main/src/templates/services), described in
+A watchdog restarts an agent whose session ends. New agents get a service that starts them at login.
+To opt out, turn off **Start at login** when creating the agent or use `seeyourai agent new helperbot --no-service`.
+For an existing agent, use **Start at login** in Settings or `seeyourai agent service helperbot on`.
+You can also use the service templates described in
 [USING.md](USING.md#always-on-service).
+
+An Owner can change these settings in the dashboard. Turning on the agent switch schedules it
+to start at the next login. Turning it off removes the service and leaves the agent's current session running.
+Installing the dashboard service from Computers takes effect at the next login. On Linux these
+services need a working systemd user manager.
 
 To stop an agent: `seeyourai agent stop mybot`, or Stop on its page. That unloads its service
 if it has one and ends its session, watchdog included. It stays stopped until it is
@@ -481,7 +492,7 @@ It removes what the installer and `seeyourai install-cron` put down, in this ord
    crontab on Linux. Only the lines between the two `SEEYOURAI TICK` markers go; every other
    line of your crontab stays exactly as it was.
 2. **Every agent**, stopped one at a time as `seeyourai agent stop` stops it, and an agent's own
-   service (`agent new --service`) put away.
+   login service put away if installed.
 3. **The dashboard**: its LaunchAgent or systemd `--user` unit (stopped first), or the
    dashboard running in the background where there is no service manager.
 4. **The `seeyourai` command** and the `<agent>` shortcuts next to it, the two lines the

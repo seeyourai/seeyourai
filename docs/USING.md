@@ -309,8 +309,9 @@ What typed delivery gives up:
 
 A per-agent service just runs `seeyourai agent launch <agent>` — it's addressed entirely
 through the CLI, never an internal script path, so the service files never change
-if the harness is reimplemented. `seeyourai agent new --service` (Start at login, in the
-dashboard) writes and loads one; `remove` deletes it, or renames it (`.removed`) if it was changed.
+if the harness is reimplemented. Creating an agent writes and loads one by default. To opt out,
+turn off **Start at login** in the dashboard or pass `--no-service` to `seeyourai agent new`.
+`remove` deletes the service, or renames it (`.removed`) if it was changed.
 By hand:
 
 - **macOS** — copy [`src/templates/services/macos/ai.seeyour.bot.plist.example`](https://github.com/seeyourai/seeyourai/blob/main/src/templates/services/macos/ai.seeyour.bot.plist.example)

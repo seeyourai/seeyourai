@@ -7,8 +7,8 @@ import { link, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pidAlive } from '../system/proc.ts'
 
-export type BotAction = 'start' | 'stop' | 'restart' | 'remove'
-const DOING: Record<BotAction, string> = { start: 'started', stop: 'stopped', restart: 'restarted', remove: 'removed' }
+export type BotAction = 'start' | 'stop' | 'restart' | 'remove' | 'service'
+const DOING: Record<BotAction, string> = { start: 'started', stop: 'stopped', restart: 'restarted', remove: 'removed', service: 'configured' }
 
 /** Longer than any of them takes. */
 const STALE_MS = 5 * 60_000

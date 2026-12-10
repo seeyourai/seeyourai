@@ -5,17 +5,98 @@
 // foreground. The server itself is daemon.ts.
 
 import { existsSync } from 'node:fs'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { otherDaemon, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { assertDaemonOurs, DAEMON_LABEL, DAEMON_UNIT, DEFAULT_PORT, daemonUnit, daemonUnitPath, type DaemonUnit } from '../lib/system/daemon-unit.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { expandTilde } from '../lib/core/paths.ts'
+import { compiledBinary } from '../lib/core/assets.ts'
+import { xmlEscape } from '../lib/core/xml.ts'
 import { assertUnitKeepsTmux, NO_USER_SYSTEMD, userServicesUp } from '../lib/system/service-manager.ts'
 import { DEFAULT_APP_API_PORT } from './app-api.ts'
 import { tickIsRunning } from './ops-alert.ts'
 import { backgroundDeps, startBackground, stopBackground, type BackgroundDeps } from './daemon-background.ts'
 
 type Exec = (cmd: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
+
+export interface DaemonInstallOpts {
+  harnessDir: string
+  seeyouraiHome: string
+  port: number
+  platform?: NodeJS.Platform
+  home?: string
+  env?: NodeJS.ProcessEnv
+  exec?: Exec
+}
+
+function installEnv(o: DaemonInstallOpts): NodeJS.ProcessEnv {
+  // Keep the test backstop in daemonUnit unless the caller supplied an isolated OS home.
+  return { ...o.env ?? process.env, SEEYOURAI_HOME: o.seeyouraiHome }
+}
+
+function installUnit(o: DaemonInstallOpts): DaemonUnit {
+  if (process.env.SEEYOURAI_TEST_SANDBOX === '1' && (!o.home || !o.exec)) return daemonUnit()
+  return daemonUnit({ platform: o.platform, home: o.home, env: installEnv(o) })
+}
+
+export async function daemonServiceInstalled(o: DaemonInstallOpts): Promise<boolean> {
+  const unit = installUnit(o)
+  if (unit.whose !== 'ours' || !unit.file) return false
+  if ((o.platform ?? process.platform) === 'darwin') return true
+  const r = await (o.exec ?? execCapture)(['systemctl', '--user', 'is-enabled', DAEMON_UNIT])
+  return r.stdout.trim() === 'enabled'
+}
+
+/** Installs for future logins. The CLI can then start it through daemonAction. */
+export async function installDaemonService(o: DaemonInstallOpts, { fromWeb = false } = {}): Promise<void> {
+  const unit = installUnit(o)
+  assertDaemonOurs(unit)
+  const installed = join(o.seeyouraiHome, 'bin', 'seeyourai')
+  const launcher = existsSync(installed) ? installed : compiledBinary()
+  if (fromWeb && !launcher) throw new Error('Run the installed seeyourai to install the dashboard service.')
+  const platform = o.platform ?? process.platform
+  if (!(await userServicesUp({ platform, exec: o.exec }))) throw new Error(NO_USER_SYSTEMD)
+  const env = installEnv(o)
+  const file = daemonUnitPath(platform, env, o.home)!
+  const exec = o.exec ?? execCapture
+  let created = false
+  if (!unit.file) {
+    const mac = platform === 'darwin'
+    const command = launcher ?? join(o.harnessDir, 'bin', 'seeyourai')
+    const vars = Object.entries({ SEEYOURAI_HOME: o.seeyouraiHome, SEEYOURAI_PORT: String(o.port),
+      SEEYOURAI_APP_PORT: env.SEEYOURAI_APP_PORT, SEEYOURAI_TLS_PORT: env.SEEYOURAI_TLS_PORT, SEEYOURAI_WORKER_PORT: env.SEEYOURAI_WORKER_PORT,
+      ...(!fromWeb ? {
+        SEEYOURAI_TRUST_LOOPBACK: env.SEEYOURAI_TRUST_LOOPBACK, SEEYOURAI_LOGIN_ONLY_CIDRS: env.SEEYOURAI_LOGIN_ONLY_CIDRS,
+        SEEYOURAI_TRUSTED_CIDRS: env.SEEYOURAI_TRUSTED_CIDRS, SEEYOURAI_ALLOW_ANY_PEER: env.SEEYOURAI_ALLOW_ANY_PEER,
+      } : {}),
+    }).filter((entry): entry is [string, string] => entry[1] !== undefined)
+    const template = join(o.harnessDir, 'src/templates/services', mac ? 'macos/ai.seeyour.daemon.plist.example' : 'linux/seeyourai-daemon.service.example')
+    const source = await readFile(template, 'utf8')
+    const quote = (value: string) => `"${value.replace(/[\\"]/g, '\\$&').replaceAll('%', '%%').replaceAll('\n', '\\n')}"`
+    const text = mac
+      ? source.replace('exec "$HOME/.seeyourai/bin/seeyourai"', () => `exec ${xmlEscape(`'${command.replaceAll("'", "'\\''")}'`)}`)
+        .replace('    <key>PATH</key>', () => vars.map(([key, value]) => `    <key>${key}</key><string>${xmlEscape(value)}</string>\n`).join('') + '    <key>PATH</key>')
+      : source.replace('ExecStart=%h/.seeyourai/bin/seeyourai', () => vars.map(([key, value]) => `Environment=${quote(`${key}=${value}`)}\n`).join('') + `ExecStart=${quote(command.replaceAll('$', '$$$$'))}`)
+    if (/[\x00-\x1f\x7f]/.test(command)) throw new Error('the dashboard launcher path has control characters')
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, text, { mode: 0o600, flag: 'wx' })
+    created = true
+  }
+  const commands = platform === 'darwin'
+    ? [['launchctl', 'enable', `gui/${process.getuid!()}/${DAEMON_LABEL}`]]
+    : [['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable', DAEMON_UNIT]]
+  try {
+    for (const cmd of commands) {
+      const r = await exec(cmd)
+      if (r.code !== 0) throw new Error(`${cmd.join(' ')} failed${r.stderr ? `: ${r.stderr}` : ''}`)
+    }
+  } catch (e) {
+    if (created) await rm(file, { force: true })
+    throw e
+  }
+}
 
 /** The sessions of bots started from the dashboard are its children. */
 async function assertDaemonStoppable(o: { exec?: Exec; platform?: NodeJS.Platform } = {}): Promise<void> {

@@ -16,6 +16,7 @@ import { Card } from '@/components/ui/card'
 import { cn } from 'cn'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 
 /** How long to watch that a stopped bot stays stopped. */
 const WATCH_MS = 20_000
@@ -137,6 +138,16 @@ export function BotAdmin({ bot, live }: { bot: string; live: LiveBot }) {
     finally { setBusy(null); void reload() }
   }
 
+  const setService = async (enabled: boolean) => {
+    setBusy('service'); setErr(null); setDid([]); setAsk(null)
+    try {
+      const first = await api.setBotService(bot, enabled)
+      const result = first.pending ? await outcome(bot, 'service') : first
+      setDid(result.did ?? [])
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { await reload(); setBusy(null) }
+  }
+
   const queue = async (cancel: boolean) => {
     setErr(null)
     try { await api.restartWhenIdle(bot, cancel) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
@@ -162,6 +173,12 @@ export function BotAdmin({ bot, live }: { bot: string; live: LiveBot }) {
         {running && <Button variant="outline" disabled={!!busy} onClick={() => open('restart')}>{busy === 'restart' ? 'Restarting…' : 'Restart'}</Button>}
       </div>
       {s?.managed && <div className="small muted wrap mt-2.5">{s.managed}</div>}
+      {s?.canSetService && (
+        <div className="mt-2 flex min-h-11 items-center justify-between gap-2">
+          <Label htmlFor="agent-start-at-login" className="min-h-11 flex-1">Start at login</Label>
+          <Switch id="agent-start-at-login" checked={!!s.service} disabled={!!busy || !!s.job?.running} onCheckedChange={setService} />
+        </div>
+      )}
 
       {running && mine && (mine.updateReady || mine.restartWhenIdle || oldText) && (
         <div className="mt-3 flex flex-wrap items-center gap-2.5" data-testid="update-ready-card">

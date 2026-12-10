@@ -29,7 +29,7 @@ import { Item, ItemContent, ItemGroup } from '@/components/ui/item'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 import { Section, SectionStack } from '../components/Section.tsx'
-import { Empty, Panel, Stat } from '../components/basics.tsx'
+import { Empty, ErrorBox, Panel, Stat } from '../components/basics.tsx'
 import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { RunsList } from '../components/RunsList.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
@@ -493,6 +493,34 @@ function InviteRow({ invite, onChanged }: { invite: { name: string; expiresAt: n
   )
 }
 
+function DashboardService() {
+  const service = usePoll(api.daemonService, 30_000)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const install = async () => {
+    setBusy(true); setError(null)
+    try { await api.installDaemonService() }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { service.reload(); setBusy(false) }
+  }
+  return (
+    <Section title="Dashboard on this computer">
+      <Panel state={service} what="Checking the dashboard service">
+        {status => (
+          <Item className="flex-wrap" variant="outline">
+            <ItemContent className="min-w-0 basis-40">
+              <span className="text-sm font-medium">Start at login</span>
+              <span className="text-xs text-muted-foreground">{status.installed ? 'Service installed' : 'Service not installed'}</span>
+            </ItemContent>
+            {!status.installed && status.isOwner && <Button variant="outline" className="min-h-11" disabled={busy} onClick={install}>{busy ? 'Installing…' : 'Install service'}</Button>}
+          </Item>
+        )}
+      </Panel>
+      {error && <ErrorBox error={error} />}
+    </Section>
+  )
+}
+
 export function MachinesView() {
   const mail = usePoll(api.mail, 20_000)
   const peers = usePoll(api.peers, 60_000)
@@ -552,6 +580,7 @@ export function MachinesView() {
         </Panel>
       </Section>
 
+      <DashboardService />
       <LocalJobsPanel />
 
       {(workerList.length > 0 || invites.length > 0 || isOwner) && (
