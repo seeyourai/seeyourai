@@ -67,7 +67,7 @@ const ollama = (name: string, size: [number, number]) =>
   shot(name, `Settings: ${BOT} runs on a local Ollama model: the model, context and how it answers (${size[0] < 600 ? 'phone' : 'desktop'})`, 'settings', {
     motion: 'reduce', path: `/bot/${BOT}/settings`, size: [size[0], size[1] * 3], trim: true,
     answer: { [`**/api/bot/${BOT}/provider`]: PROVIDER, [`**/api/bot/${BOT}/provider/models`]: MODELS },
-    ready: `!!document.querySelector('[data-testid=provider-panel]') && /an ollama bot gives up/i.test(document.body.innerText) && document.body.innerText.includes('installed at')`,
+    ready: `!!document.querySelector('[data-testid=provider-panel]') && document.body.innerText.includes('Reply tool, and its text when it forgets') && document.body.innerText.includes('installed at')`,
   })
 
 export const scenes: Scene[] = [

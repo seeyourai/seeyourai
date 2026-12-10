@@ -2,12 +2,12 @@
 // scrolled up, the "New messages" line when the page opens with lines not seen yet, and the end of
 // the conversation after the older pages are read.
 
-import { COMPOSER_NOISE, pair, shot, until, type Scene, type Shot } from '../scene-kit.ts'
+import { COMPOSER_NOISE, pair, shot, until, type Scene, type Shot, tabOpen } from '../scene-kit.ts'
 import { lines } from '../lib/chat-history-data.ts'
 
 const base = { motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot' } as const
 /** The chat is drawn: the newest message is there, with a day line above the day's first. */
-const drawn = `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && document.body.innerText.includes('(74)') && !!document.querySelector('.chat-day')`
+const drawn = `${tabOpen('Chat')} && document.body.innerText.includes('(74)') && !!document.querySelector('.chat-day')`
 /** Scrolled up to where the last day starts, as a reader looking for something older: its day line a little below the top. */
 const scrolledUp = `(() => { const s = document.querySelector('.chat-scroll'); const d = [...document.querySelectorAll('.chat-day')].pop(); s.scrollTop = d.offsetTop - 70; s.dispatchEvent(new Event('scroll')) })()`
 
@@ -15,12 +15,10 @@ const scrolledUp = `(() => { const s = document.querySelector('.chat-scroll'); c
 const all = lines(Date.UTC(2026, 11, 2, 14, 53))
 const seenTs = (JSON.parse(all[all.length - 4]!) as { ts: string }).ts
 
-/** The search button is tapped, "ferry" typed, and the first hit reached: the count shows and the message is marked. */
-const searched = `(() => {
-  document.querySelector('[aria-label$="chat"]').click()
-})()`
+/** Search is picked from the agent's menu, "ferry" typed, and the first hit reached: the count shows and the message is marked. */
 const typeFerry: Shot['act'] = async page => {
-  await page.evaluate(searched)
+  await page.locator('[data-testid="bot-menu-button"]:visible').first().click()
+  await page.getByTestId('menu-search').click()
   await until(page, `!!document.querySelector('[data-testid="chat-search"] input')`, false, 'the search field')
   await page.evaluate(`(() => {
     const el = document.querySelector('[data-testid="chat-search"] input')

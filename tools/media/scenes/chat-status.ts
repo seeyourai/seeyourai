@@ -2,11 +2,11 @@
 // message, and a message that did not go, with Retry. Phone views. The bot's busy word is the one
 // the bot list carries (GET /api/bots `working`), answered here as "working".
 
-import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'
 
 const base = { motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot' } as const
 const size: [number, number] = [390, 844]
-const drawn = `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && document.body.innerText.includes('Light rain after 15:00')`
+const drawn = `${tabOpen('Chat')} && document.body.innerText.includes('Light rain after 15:00')`
 const MESSAGE = 'Please add oat milk and lemons to the shopping list.'
 /** Types the message into the box and presses Send, as a person would. */
 const send = async (page: import('playwright-core').Page) => {

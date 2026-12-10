@@ -504,7 +504,7 @@ Either way it is one line in the declaration, `BOT_DISPLAY_NAME='Garden helper'`
 characters. Nothing moves and nothing restarts; pages show the new name the next time they
 read the agent list, and other computers see it in theirs.
 
-![A renamed bot: the list, its page title and the Name field](media/bot-renamed-desktop.webp)
+![A renamed agent: the list, its page title and the Name field](media/bot-renamed-desktop.webp)
 
 An agent has three names, as in a chat app. Its **ID** (`BOT_ID`, like `agent_` and 32 hex digits; older agents keep their `bot_` ones) is made when the
 agent is, never changes and is unique everywhere; `seeyourai update` gives older agents one. Its **username** is

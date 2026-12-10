@@ -1,7 +1,7 @@
 // Pictures, a video and files in a bot's Chat (stages/chat-media.ts): the chat on a phone, the
 // viewer open on a picture, and the composer with a picture and a PDF waiting to go.
 
-import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'
 import { gradientPng } from '../lib/placeholder-media.ts'
 
 const BOT = 'helperbot'
@@ -10,7 +10,7 @@ const size: [number, number] = [390, 844]
 /** The chat shown whole, not just its newest messages: a window tall enough for the album, the clip and the file. */
 const tall: [number, number] = [390, 1280]
 /** The chat is drawn, and every picture and the clip in it has loaded its first frame. */
-const drawn = `document.querySelector('.bot-tab.on')?.textContent === 'Chat'
+const drawn = `${tabOpen('Chat')}
   && document.querySelectorAll('.chat-album-tile img').length === 4 && [...document.querySelectorAll('.chat-album-tile img')].every(i => i.complete && i.naturalWidth > 0)
   && !!document.querySelector('.chat-fileb') && document.querySelector('.chat-video video')?.readyState >= 3`
 /** The newest message at the bottom of the list. */
@@ -20,7 +20,7 @@ const picture = Buffer.from(gradientPng(640, 480, [32, 80, 130], [240, 160, 110]
 const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n% an example\n'), Buffer.alloc(48_000, 0x2e), Buffer.from('\n%%EOF\n')])
 
 /** The Telegram bubbles are drawn and their pictures have loaded. */
-const telegramDrawn = `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && document.querySelectorAll('.chat-row .chat-tag').length >= 3
+const telegramDrawn = `${tabOpen('Chat')} && document.querySelectorAll('.chat-row .chat-tag').length >= 3
   && document.querySelectorAll('.chat-bubble img').length === 3 && [...document.querySelectorAll('.chat-bubble img')].every(i => i.complete && i.naturalWidth > 0)
   && document.body.innerText.includes('no longer on this computer')`
 

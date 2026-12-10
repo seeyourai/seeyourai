@@ -112,6 +112,17 @@ export const AVATAR_NOISE = 100
 
 /** A JS expression: the page's text includes `s` (innerText follows text-transform). */
 export const text = (s: string) => `document.body.innerText.includes(${JSON.stringify(s)})`
+/**
+ * A JS expression: an agent's page is open, on the tab `label` names (Chat, Board, Settings...), or on
+ * any tab when there is no label. The page has no tab row since the trimmed chat look (#305), so the
+ * tab is read from the address: `/bot/<name>` is Chat, `/bot/<name>/<tab>` the others.
+ */
+export const tabOpen = (label?: string) => `(() => {
+  const [, page, , seg] = location.pathname.split('/')
+  if (page !== 'bot' || !document.querySelector('[data-testid="bot-banner"]')) return false
+  const want = ${JSON.stringify(label?.toLowerCase() ?? '')}
+  return !want || (want === 'chat' ? !seg && !!document.querySelector('.chat-scroll') : seg === want)
+})()`
 /** A JS expression: click the first `sel` whose text includes `label`. */
 export const click = (sel: string, label: string) =>
   `[...document.querySelectorAll(${JSON.stringify(sel)})].find(e => e.textContent.includes(${JSON.stringify(label)})).click()`
