@@ -46,7 +46,7 @@ const ways = {
     const { challenge } = (await begin!.json()) as { challenge: string }
     const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair
     const spki = Buffer.from(await crypto.subtle.exportKey('spki', pair.publicKey)).toString('base64url')
-    return maxAge((await authRoutes(post('/auth/register/finish', { id: `c${Math.random()}`, publicKey: spki, algorithm: -7, challenge, label: 'x' }), new URL('http://h/auth/register/finish'), {}, deps))!)
+    return maxAge((await authRoutes(post('/auth/register/finish', { id: `c${Math.random()}`, publicKey: spki, algorithm: -7, challenge, label: 'x', clientDataJSON: Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge, origin: 'https://h.example.com' })).toString('base64url') }), new URL('http://h/auth/register/finish'), {}, deps))!)
   },
   approval: async (askFrom: string, collectFrom = askFrom): Promise<number> => {
     await rm(deviceRequestsPath(dir), { force: true }) // its hourly limit is not what these are about

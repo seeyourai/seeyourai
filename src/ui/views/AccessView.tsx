@@ -25,6 +25,7 @@ import { refreshDeviceNames } from '../device-names.ts'
 import { shortDeviceId } from '../../lib/channels/sender.ts'
 import { Section } from '../components/Section.tsx'
 import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
+import { AddPasskey } from '../components/AddPasskey.tsx'
 import type { AccessInfo } from '../api.ts'
 
 const IPV4_RE = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/
@@ -418,7 +419,7 @@ function TlsNote({ tls }: { tls: TlsInfo }) {
 function SignInPanel({ info, tls, reload }: { info: SignInInfo; tls?: TlsInfo; reload?: () => void }) {
   const [removing, setRemoving] = useState<string | null>(null)
   const removeLocal = async (id: string) => {
-    if (!confirm("Remove this Mac's Touch ID passkey? Its browser will need a new one-time link (seeyourai auth browser) to sign in with Touch ID again.")) return
+    if (!confirm("Remove this Mac's Touch ID passkey? Add a new one with Add a passkey on this page to sign in with Touch ID again.")) return
     setRemoving(id)
     try { await api.deviceRemoveLocalPasskey(id); reload?.() } catch (e) { alert(e instanceof Error ? e.message : String(e)) } finally { setRemoving(null) }
   }
@@ -438,7 +439,7 @@ function SignInPanel({ info, tls, reload }: { info: SignInInfo; tls?: TlsInfo; r
             <Button size="sm" variant="outline" disabled={removing === k.id} onClick={() => removeLocal(k.id)}>Remove</Button>
           </div>
         ))}
-        {(info.localPasskeys ?? []).length === 0 && <p className="tiny faint">This Mac's own browser: at a terminal on this Mac run <code>seeyourai auth browser</code> to sign it in with Touch ID.</p>}
+        <AddPasskey reload={reload} />
         {tls && <TlsNote tls={tls} />}
         <p className="tiny faint">
           Changed by you on the machine, in a terminal (each asks for the PIN or password): <code>seeyourai auth pin</code>, <code>seeyourai auth require watch</code> / <code>on</code> / <code>off</code>, <code>seeyourai auth hosts</code>, <code>seeyourai auth profile</code>.

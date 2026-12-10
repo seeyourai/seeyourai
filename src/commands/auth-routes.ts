@@ -37,9 +37,15 @@ import { localLinkPage } from './local-link-page.ts'
 import { sessionHandle } from '../lib/access/device-requests.ts'
 import { queueOwnerNotice } from '../lib/access/owner-notice.ts'
 
+/** A passkey's name from the page: no control characters, trimmed, at most 60. Empty = the caller's default. */
+const cleanLabel = (raw: unknown): string => (typeof raw === 'string' ? raw.replace(/\p{C}/gu, '').trim().slice(0, 60) : '')
+/** Enough of the 5-minute proof left at BEGIN for the person to finish the ceremony. */
+const BEGIN_PROOF_LEFT_MS = 2 * 60 * 1000
+
 /** HH:MM on this computer's clock. */
 const hhmm = (t: number): string => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-import { NO_STORE, type RouteCtx } from './route-kit.ts'
+import { NO_STORE, no, requireFreshProof, type RouteCtx } from './route-kit.ts'
+import { sessionScope } from '../lib/access/scope-policy.ts'
 
 export const SESSION_COOKIE = 'sya_session'
 const CHALLENGE_TTL_MS = 5 * 60 * 1000
@@ -164,6 +170,26 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     createSession(dir, shortSignIn ? `${label} (short sign-in)` : label, { ttlMs: sessionTtl, meta: { method, ...(local ? { local: true as const } : {}) }, ...o })
   const loginCookie = (token: string) => sessionCookie(token, secure, Math.floor(sessionTtl / 1000))
 
+  /**
+   * Adding a passkey from the dashboard: an OWNER session whose own sign-in (PIN, password or passkey) is under
+   * 5 minutes old, the same proof as granting Owner (route-kit requireFreshProof). Read from the stored session,
+   * never from what the request says. The refusal asks the page to open its sign-in sheet ("confirm it is you").
+   * `minLeftMs`: how much of the 5 minutes must remain. BEGIN asks for ~2 minutes, so a ceremony that begins can
+   * finish; FINISH asks for none and is never retried after a sign-in (a new sign-in is a new session, and the
+   * challenge is spent): a stale proof is dealt with at begin, where the sign-in sheet opens.
+   * Returns the session, or the Response to send.
+   */
+  const ownerWithFreshProof = async (minLeftMs = 0): Promise<{ key: string } | Response> => {
+    const t = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
+    const rec = t ? await sessionRecord(state, t) : null
+    const have = _ctx.signInHave ? { signIn: _ctx.signInHave } : {}
+    if (!t || !rec) return no('sign in on this dashboard first, then add the passkey there', 403, { reason: 'no-session', ...have })
+    if (sessionScope(rec) !== 'owner') return no('only an Owner device can add a passkey: sign in with the PIN, password or a passkey on this computer', 403, { reason: 'owner-only', ...have })
+    // An approved device carries no sign-in of its own, so it is never a fresh proof.
+    const stale = requireFreshProof({ ..._ctx, proofAt: rec.kind === 'device' ? undefined : rec.createdAt }, Date.now() + minLeftMs, 'add a passkey')
+    return stale ?? { key: await digest(t) }
+  }
+
 
   // ---- This Mac's own browser (lib/access/local-link) ----
   if (url.pathname.startsWith('/auth/local/')) {
@@ -210,7 +236,12 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     // Add the localhost passkey: only the browser that just used the link, and only here.
     if (rest.length === 2 && rest[0] === 'passkey' && req.method === 'POST' && sameSite && (rest[1] === 'begin' || rest[1] === 'finish')) {
       const me = await sessionKey()
-      if (!me || me.rec.method !== LOCAL_LINK_METHOD) return json({ error: 'open the one-time link first (seeyourai auth browser)' }, 403)
+      // Two ways in: the browser that just spent the one-time link, or an Owner session with a fresh proof (the dashboard's "Add a passkey").
+      if (!me) return json({ error: 'sign in on this dashboard first and add the passkey in Settings, Sign-in & devices (or run seeyourai auth browser at a terminal on this Mac)' }, 403)
+      if (me.rec.method !== LOCAL_LINK_METHOD) {
+        const g = await ownerWithFreshProof(rest[1] === 'begin' ? BEGIN_PROOF_LEFT_MS : 0)
+        if (g instanceof Response) return g
+      }
       if (rest[1] === 'begin') {
         return json({
           challenge: newChallenge('register', me.key, Date.now(), true),
@@ -222,9 +253,9 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
           excludeCredentials: localPasskeys(state).map(c => c.id),
         })
       }
-      const body = (await req.json().catch(() => null)) as { id?: string; publicKey?: string; algorithm?: number; challenge?: string; clientDataJSON?: string; authenticatorData?: string } | null
+      const body = (await req.json().catch(() => null)) as { id?: string; publicKey?: string; algorithm?: number; challenge?: string; clientDataJSON?: string; authenticatorData?: string; label?: string } | null
       const str = (v: unknown) => typeof v === 'string' && v !== ''
-      if (!body || !str(body.id) || !str(body.publicKey) || typeof body.algorithm !== 'number' || !str(body.challenge) || !str(body.clientDataJSON)) return json({ error: 'malformed registration' }, 400)
+      if (!body || !str(body.id) || !str(body.publicKey) || typeof body.algorithm !== 'number' || !str(body.challenge) || !str(body.clientDataJSON) || (body.label !== undefined && typeof body.label !== 'string')) return json({ error: 'malformed registration' }, 400)
       const begun = takeChallenge(body.challenge!, 'register')
       if (!begun || !begun.local || begun.session !== me.key) return json({ error: 'stale or unknown challenge' }, 400)
       if (!isSupportedAlgorithm(body.algorithm)) return json({ error: `this authenticator uses an unsupported algorithm (${body.algorithm})` }, 400)
@@ -241,7 +272,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
         await crypto.subtle.importKey('spki', new Uint8Array(fromB64Url(body.publicKey!)) as Uint8Array<ArrayBuffer>, body.algorithm === -7 ? { name: 'ECDSA', namedCurve: 'P-256' } : { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify'])
       } catch { return json({ error: 'the public key from this authenticator could not be read' }, 400) }
       const now = Date.now()
-      const cred: StoredCredential = { id: body.id!, publicKeySpki: body.publicKey!, algorithm: body.algorithm, label: LOCAL_PASSKEY_LABEL, createdAt: now, lastUsedAt: null, signCount: 0, localOnly: true, expiresAt: now + LOCAL_PASSKEY_TTL_MS }
+      const cred: StoredCredential = { id: body.id!, publicKeySpki: body.publicKey!, algorithm: body.algorithm, label: cleanLabel(body.label) || LOCAL_PASSKEY_LABEL, createdAt: now, lastUsedAt: null, signCount: 0, localOnly: true, expiresAt: now + LOCAL_PASSKEY_TTL_MS }
       let done = false
       await updateAuth(dir, s => {
         const rec = Object.hasOwn(s.sessions, me.key) ? s.sessions[me.key] : undefined
@@ -286,13 +317,17 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     const rp = rpIdFromOrigin(deps.origin)
     if (!rp.ok) return json({ error: rp.reason }, 400)
     // A passkey for localhost has its own way in: a one-time link made at the terminal.
-    if (rp.rpId === 'localhost') return json({ error: "a passkey for this Mac's browser is set up from the terminal: run seeyourai auth browser" }, 403)
+    if (rp.rpId === 'localhost') return json({ error: "a passkey for this Mac's browser is added in the dashboard (Settings, Sign-in & devices, Add a passkey), or from the terminal: seeyourai auth browser" }, 403)
 
     // Registering a new credential needs an enrollment code or an existing session,
     // or anyone inside the perimeter could add their own passkey.
     const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
     const signedIn = await checkSession(state, token ?? null)
-    if (!signedIn) {
+    if (signedIn) {
+      // From the dashboard: only the owner, with a sign-in under 5 minutes old (a stolen open browser must not add its own key).
+      const g = await ownerWithFreshProof(BEGIN_PROOF_LEFT_MS)
+      if (g instanceof Response) return g
+    } else {
       const code = String(body?.code ?? '').replace(/\D/g, '')
       const t = throttle.check(ip)
       if (t.locked) return lockedOut(t.retryAfterSec)
@@ -327,11 +362,20 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       clientDataJSON?: string
     } | null
     const str = (v: unknown) => typeof v === 'string' && v !== ''
-    if (!body || !str(body.id) || !str(body.publicKey) || typeof body.algorithm !== 'number' || !str(body.challenge) || (body.label !== undefined && typeof body.label !== 'string')) {
+    if (!body || !str(body.id) || !str(body.publicKey) || typeof body.algorithm !== 'number' || !str(body.challenge) || !str(body.clientDataJSON) || (body.label !== undefined && typeof body.label !== 'string')) {
       return json({ error: 'malformed registration' }, 400)
     }
     const begun = takeChallenge(body.challenge!, 'register')
     if (!begun || begun.local) return json({ error: 'stale or unknown challenge' }, 400)
+    // The browser says which page made the passkey and for which challenge: this page, the one that began it.
+    const cd = verifyClientData(new TextDecoder().decode(fromB64Url(body.clientDataJSON!)), { type: 'webauthn.create', challenge: body.challenge!, origin: deps.origin })
+    if (!cd.ok) return json({ error: cd.reason }, 400)
+    // Begun from a signed-in browser: it must still be that Owner, still fresh. (An enrollment-code registration has no session.)
+    if (begun.session) {
+      const g = await ownerWithFreshProof()
+      if (g instanceof Response) return g
+      if (g.key !== begun.session) return json({ error: 'stale or unknown challenge' }, 400)
+    }
     if (!isSupportedAlgorithm(body.algorithm)) {
       return json({ error: `this authenticator uses an unsupported algorithm (${body.algorithm})` }, 400)
     }
@@ -352,7 +396,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       id: body.id!,
       publicKeySpki: body.publicKey!,
       algorithm: body.algorithm,
-      label: (body.label ?? 'Passkey').slice(0, 60),
+      label: cleanLabel(body.label) || 'Passkey',
       createdAt: Date.now(),
       lastUsedAt: null,
       signCount: 0,
@@ -365,7 +409,12 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       also: s => {
       const credentials = [...s.credentials.filter(c => c.id !== cred.id), cred]
       passkeys = credentials.length
-      return { ...s, credentials }
+      // Added from the dashboard: another Owner device is told, as for the local add.
+      const from = begun.session && Object.hasOwn(s.sessions, begun.session) ? s.sessions[begun.session] : undefined
+      const ownerNotices = from && begun.session
+        ? [...(s.ownerNotices ?? []), { id: toB64Url(crypto.getRandomValues(new Uint8Array(9))), at: Date.now(), device: `A passkey was added from the dashboard (${cred.label})`, handle: sessionHandle(begun.session, from) }]
+        : s.ownerNotices
+      return { ...s, credentials, ...(ownerNotices ? { ownerNotices } : {}) }
     } })
     if (!token) return json({ error: 'you were signed out meanwhile: start again' }, 403)
     return json({ ok: true, label: cred.label, passkeys }, 200, {

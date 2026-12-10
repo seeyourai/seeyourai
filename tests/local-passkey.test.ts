@@ -222,7 +222,8 @@ describe('signing in with the link, then a localhost passkey', () => {
     const dir = await home()
     expect((await send(dir, '/auth/local/passkey/begin', { body: {} })).status).toBe(403)
     const { createSession } = await import('../src/lib/access/auth-store.ts')
-    const plain = (await createSession(dir, 'PIN', { meta: { method: 'PIN' } }))!
+    // A PIN sign-in is Owner, but only a FRESH one adds a passkey from the dashboard (tests/add-passkey.test.ts): this one is an hour old.
+    const plain = (await createSession(dir, 'PIN', { now: Date.now() - 60 * 60_000, ttlMs: 86_400_000, meta: { method: 'PIN' } }))!
     expect((await send(dir, '/auth/local/passkey/begin', { cookie: plain, body: {} })).status).toBe(403)
   })
 
@@ -231,7 +232,7 @@ describe('signing in with the link, then a localhost passkey', () => {
     const { cookie } = await setUp(dir)
     const r = await send(dir, '/auth/register/begin', { cookie, body: {} })
     expect(r.status).toBe(403)
-    expect(((await r.json()) as { error: string }).error).toContain('seeyourai auth browser')
+    expect(((await r.json()) as { error: string }).error).toContain('Add a passkey')
     const local = (await (await send(dir, '/auth/local/passkey/begin', { cookie, body: {} })).json()) as { challenge: string }
     const k = await authenticator()
     expect((await send(dir, '/auth/register/finish', { cookie, body: { ...k.register(local.challenge), label: 'x' } })).status).toBe(400)
