@@ -12,6 +12,7 @@
     "test": "bun test --parallel=4 --timeout=20000",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.ui.json && tsc --noEmit -p tools/media/tsconfig.json",
     "media": "bun tools/media/media.ts",
+    "flows": "bun test --timeout=90000 ./tools/flows/owner.flows.ts",
     "build": "bun scripts/build.ts"
   },
   "dependencies": {
