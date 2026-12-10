@@ -249,6 +249,13 @@ function readCache(home?: string): PlanLimits | null {
   }
 }
 
+/** The plan name from the last read of the usage, off disk with no network: null = none saved.
+ *  Evidence only that this machine was signed in to a subscription, never a secret. */
+export function cachedPlan(home?: string): string | null {
+  const plan = readCache(home)?.plan
+  return typeof plan === 'string' && plan ? plan : null
+}
+
 function writeCache(data: PlanLimits, home?: string): void {
   const file = cachePath(home)
   try {

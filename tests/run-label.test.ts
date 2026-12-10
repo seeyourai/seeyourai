@@ -34,6 +34,20 @@ describe('run label', () => {
   })
 })
 
+describe('run note: plan or API key', () => {
+  const b = { observedModel: 'claude-opus-5-5', effortSetting: { level: 'medium' }, permissions: { mode: 'auto' as const, running: 'auto' as const } }
+  test('sits between the effort and the permission words', () => {
+    expect(runNote({ ...b, auth: { kind: 'plan' } })!.text).toBe('Claude · Opus 5.5 · medium · Plan · auto mode')
+    expect(runNote({ ...b, auth: { kind: 'plan', plan: 'Ultra' } })!.text).toBe('Claude · Opus 5.5 · medium · Ultra plan · auto mode')
+    expect(runNote({ ...b, auth: { kind: 'api-key' } })!.title).toContain('API key')
+  })
+  test('unknown says nothing; another tool or a local model never gets it', () => {
+    expect(runNote(b)!.text).toBe('Claude · Opus 5.5 · medium · auto mode')
+    expect(runNote({ ...b, harness: 'codex', auth: { kind: 'plan' } })!.text).not.toContain('Plan')
+    expect(runNote({ provider: { name: 'ollama' }, model: 'qwen3.5:2b', auth: { kind: 'api-key' } })!.text).toBe('Ollama · qwen3.5:2b')
+  })
+})
+
 describe('run note (bot page, beside the status)', () => {
   const now = Date.parse('2026-12-07T12:00:00Z')
   test('observed model, friendly name, effort and its source', () => {
