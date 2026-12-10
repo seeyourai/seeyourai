@@ -60,6 +60,7 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
     val context = LocalContext.current
     var canGoBack by remember { mutableStateOf(false) }
     val currentOnLoadError by rememberUpdatedState(onLoadError)
+    val currentOnSwitcher by rememberUpdatedState(onChangeServer)
 
     // Mic: ONE question for everyone who needs RECORD_AUDIO (PermissionGate). On a fresh install the
     // page's getUserMedia and its call.start both need it within milliseconds; both wait for the
@@ -128,7 +129,7 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             override fun battery() = NotifyHub.openBatterySettings(context)
         }
     }
-    val dispatcher = remember { BridgeDispatcher(call, updater, notifications) }
+    val dispatcher = remember { BridgeDispatcher(call, updater, notifications, openSwitcher = { Handler(Looper.getMainLooper()).post { currentOnSwitcher() } }) }
     /** The way back to the page's current document (from its hello). */
     var pageProxy by remember { mutableStateOf<JavaScriptReplyProxy?>(null) }
 

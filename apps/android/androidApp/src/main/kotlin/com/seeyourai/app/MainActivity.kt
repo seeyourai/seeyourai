@@ -9,10 +9,15 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 
 class MainActivity : ComponentActivity() {
     /** Bumped to rebuild the app (and its WebView) from scratch. */
     private val generation = mutableIntStateOf(0)
+    /** Bumped to open the front-door switcher over the page (the launcher shortcut). */
+    private val switcher = mutableIntStateOf(0)
+    /** A notification tap or link that would switch front doors while a call is on: waits for the person's answer. */
+    private val askSwitch = mutableStateOf<Pair<String, () -> Unit>?>(null)
     private lateinit var store: AndroidServerStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -25,7 +30,12 @@ class MainActivity : ComponentActivity() {
         SystemBars.restore(this)
         store = AndroidServerStore(this)
         if (savedInstanceState == null) handle(intent)
-        setContent { key(generation.intValue) { App(store) } }
+        setContent {
+            key(generation.intValue) { App(store, switcher.intValue, ::callIsLive) }
+            askSwitch.value?.let { (name, go) ->
+                EndCallAndSwitchDialog(name, onConfirm = { askSwitch.value = null; go() }, onCancel = { askSwitch.value = null })
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -37,13 +47,37 @@ class MainActivity : ComponentActivity() {
     /** Launcher shortcuts (res/xml/shortcuts.xml): long-press the app icon. */
     private fun handle(intent: Intent?) {
         when (intent?.action) {
-            ACTION_CHANGE_SERVER -> { store.clear(); generation.intValue++ }
+            ACTION_CHANGE_SERVER -> switcher.intValue++
             ACTION_RELOAD -> generation.intValue++
-            // A message notification's tap: that bot's chat.
-            ACTION_OPEN_CHAT -> intent.getStringExtra("bot")?.let { NotifyHub.openChat(this, it) }
-            // A seeyourai://open?url=... link from another app: only this dashboard's own pages (OpenLinkHub).
-            Intent.ACTION_VIEW -> OpenLinkHub.handle(this, intent.dataString)
+            // A message notification's tap: that bot's chat, on the front door the message came from.
+            ACTION_OPEN_CHAT -> intent.getStringExtra("bot")?.let { bot ->
+                val doors = store.load()
+                val door = intent.getStringExtra("server")?.let(doors::doorFor)
+                if (door != null && door.id != doors.currentId) {
+                    switchDoor(door) {
+                        store.save(doors.switchTo(door.id))
+                        NotifyHub.openChatAfterSwitch(this, bot)
+                        generation.intValue++
+                    }
+                } else NotifyHub.openChat(this, bot)
+            }
+            // A seeyourai://open?url=... link from another app: only a saved front door's own pages (OpenLinkHub).
+            Intent.ACTION_VIEW -> {
+                val doors = store.load()
+                OpenLinkHub.handle(this, intent.dataString, doors) { door, keepPage ->
+                    switchDoor(door) {
+                        keepPage()
+                        store.save(doors.switchTo(door.id))
+                        generation.intValue++
+                    }
+                }
+            }
         }
+    }
+
+    /** Switches front doors now, or asks first when a call is on (the switch ends it). */
+    private fun switchDoor(door: FrontDoor, go: () -> Unit) {
+        if (callIsLive()) askSwitch.value = door.name to go else go()
     }
 
     companion object {

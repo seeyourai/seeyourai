@@ -52,6 +52,7 @@ internal object MessageNotifier {
     const val ACTION_DISMISSED = "com.seeyourai.app.MESSAGE_DISMISSED"
     const val ACTION_OPEN_CHAT = "com.seeyourai.app.OPEN_CHAT"
     const val EXTRA_BOT = "bot"
+    const val EXTRA_SERVER = "server"
     const val EXTRA_THREAD = "thread"
     const val EXTRA_LABEL = "label"
 
@@ -117,6 +118,8 @@ internal object MessageNotifier {
         return Intent(ACTION_OPEN_CHAT)
             .setComponent(launch.component)
             .putExtra(EXTRA_BOT, bot)
+            // The front door the message came from: the tap opens the chat there, not on whichever door is current.
+            .putExtra(EXTRA_SERVER, serverOf(context))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 

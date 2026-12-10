@@ -25,6 +25,9 @@ import com.seeyourai.shared.R
  * Process-wide glue between [CallService] and the Telecom [BotConnection] (both started and
  * stopped by the OS) and the [CallController] of the web view on screen. Main thread only.
  */
+/** A call is on right now (switching front doors would end it, so the app asks first). */
+fun callIsLive(): Boolean = CallHub.controller?.state?.let { it != CallState.Idle } ?: false
+
 internal object CallHub {
     /** The platform's start() waiting for the service to be in the foreground. */
     var pendingStart: ((String?) -> Unit)? = null

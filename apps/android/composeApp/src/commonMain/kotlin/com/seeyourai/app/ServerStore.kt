@@ -1,8 +1,8 @@
 package com.seeyourai.app
 
-/** Persists the dashboard URL. Android: SharedPreferences. iOS (later): NSUserDefaults. */
+/** Persists the saved front doors (FrontDoors.kt). Android: SharedPreferences. iOS (later): NSUserDefaults. */
 interface ServerStore {
-    fun load(): String?
-    fun save(url: String)
-    fun clear()
+    /** The saved list; an older install's single saved server comes back as a list of one. */
+    fun load(): FrontDoorList
+    fun save(list: FrontDoorList)
 }

@@ -256,6 +256,31 @@ class FallbackTest {
 }
 
 class BridgeTest {
+    @Test fun pageCannotAddOrSwitchDoorsThroughTheBridge() {
+        var opened = 0
+        var reply: BridgeReply? = null
+        val d = BridgeDispatcher(CallController(FakePlatform()), openSwitcher = { opened++ })
+        // Doors are not reachable by name or by args: the only call is app.computers, and it ignores what it is given.
+        for (n in listOf("app.computers.add", "app.computers.switch", "computers.add", "app.switchComputer")) {
+            d.handle(n, mapOf("url" to "https://example.com", "id" to "d1")) { reply = it }
+            assertEquals("unsupported", (reply as BridgeReply.Err).code, n)
+        }
+        assertEquals(0, opened)
+        d.handle("app.computers", mapOf("url" to "https://example.com", "switchTo" to "d1", "add" to true)) { reply = it }
+        assertEquals(BridgeReply.Ok(mapOf("opened" to true)), reply)
+        assertEquals(1, opened)
+    }
+
+    @Test fun pageCanOpenTheSwitcherThroughTheBridge() {
+        var opened = 0
+        var reply: BridgeReply? = null
+        BridgeDispatcher(CallController(FakePlatform()), openSwitcher = { opened++ }).handle("app.computers", emptyMap()) { reply = it }
+        assertEquals(BridgeReply.Ok(mapOf("opened" to true)), reply)
+        assertEquals(1, opened)
+        BridgeDispatcher(CallController(FakePlatform())).handle("app.computers", emptyMap()) { reply = it }
+        assertEquals("unsupported", (reply as BridgeReply.Err).code)
+    }
+
     @Test fun dispatcherStartsAndEndsACall() {
         val p = FakePlatform()
         val d = BridgeDispatcher(CallController(p))
@@ -321,7 +346,7 @@ class BridgeTest {
         val s = bridgeScript()
         assertTrue(s.contains("shellVersion: \"$SHELL_VERSION\""))
         assertTrue(s.contains("bridgeVersion: $BRIDGE_VERSION"))
-        assertTrue(s.contains("""Object.freeze({"call":4,"update":2,"notify":1})"""))
+        assertTrue(s.contains("""Object.freeze({"call":4,"update":2,"notify":1,"computers":1})"""))
         assertTrue(s.contains("window.$BRIDGE_NATIVE_NAME"))
     }
 

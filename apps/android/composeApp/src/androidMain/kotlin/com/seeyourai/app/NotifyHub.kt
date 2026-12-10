@@ -41,9 +41,15 @@ internal class NotifyPrefs(context: Context) {
     fun forget() { p.edit().clear().apply() }
 }
 
-/** The dashboard the app is connected to (AndroidServerStore's key). */
-internal fun serverOf(context: Context): String? =
-    context.applicationContext.getSharedPreferences("seeyourai", Context.MODE_PRIVATE).getString("server_url", null)
+/**
+ * The dashboard message notifications belong to: the front door they were turned on for
+ * ("notify_server"), else the current one (AndroidServerStore's "server_url"). Switching front doors
+ * leaves them on the door they came from.
+ */
+internal fun serverOf(context: Context): String? {
+    val p = context.applicationContext.getSharedPreferences("seeyourai", Context.MODE_PRIVATE)
+    return p.getString("notify_server", null) ?: p.getString("server_url", null)
+}
 
 /** UTC now as the feed writes times ("2026-01-01T12:00:00.000Z"). */
 internal fun isoNow(): String {
@@ -99,6 +105,13 @@ object NotifyHub {
         MessageNotifier.cancel(context, bot)
     }
 
+    /** A tap that switched to another front door: that bot's chat opens once the new door's page loads. */
+    fun openChatAfterSwitch(context: Context, bot: String) {
+        if (!BridgeDispatcher.validBot(bot)) return
+        clear(context, bot)
+        pendingChat = bot
+    }
+
     /** From a notification's tap (MainActivity): show that bot's chat. */
     fun openChat(context: Context, bot: String) {
         if (!BridgeDispatcher.validBot(bot)) return
@@ -148,13 +161,19 @@ object NotifyHub {
         val prefs = NotifyPrefs(context)
         if (prefs.since == null) prefs.since = isoNow()
         prefs.enabled = true
-        if (pageUrl != null) originOf(pageUrl)?.let { o -> runCatching { CookieManager.getInstance().getCookie(o) }.getOrNull()?.let { prefs.cookie = it } }
+        (pageUrl ?: serverOf(context))?.let(::originOf)?.let { o ->
+            context.applicationContext.getSharedPreferences("seeyourai", Context.MODE_PRIVATE).edit().putString("notify_server", o).apply()
+        }
+        if (pageUrl != null) originOf(pageUrl)?.let { o ->
+            runCatching { CookieManager.getInstance().getCookie(o) }.getOrNull()?.let { prefs.cookie = it }
+        }
         MessageService.start(context)
     }
 
     /** Turn off: the connection stops, what is showing goes, and nothing is kept but "off". */
     fun disable(context: Context) {
         NotifyPrefs(context).forget()
+        context.applicationContext.getSharedPreferences("seeyourai", Context.MODE_PRIVATE).edit().remove("notify_server").apply()
         MessageService.stop(context)
         post {
             inbox.clearAll()
