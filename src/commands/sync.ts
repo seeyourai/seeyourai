@@ -21,8 +21,10 @@ import {
   hasTrackedChanges,
   untrackedFiles,
   addAllExcluding,
-  deletedTrackedBlobs,
+  deletedTracked,
+  blobSizes,
   hashObject,
+  hashObjects,
   hasRemote,
   pushQuiet,
   rebaseAbort,
@@ -32,35 +34,64 @@ import {
   verifyRef,
 } from '../lib/system/git.ts'
 import { isDir } from '../lib/core/paths.ts'
-import { findHeld, saveHeld, type Held } from '../lib/bot/brain-guard.ts'
+import { findHeld, findHeldDeletions, isHeldDeletion, readAllow, readHeld, saveHeld, type Held } from '../lib/bot/brain-guard.ts'
 import { relative } from 'node:path'
 import { realpath } from 'node:fs/promises'
 
 // New working files (media, archives, big files, state folders) are kept out of the commit and
 // warned about once each. Never touches the disk.
-interface Guard { held: Held[]; untracked: string[] }
+interface Guard { held: Held[]; untracked: string[]; released?: string[] }
+
+/**
+ * What the guard would hold right now. Read-only: nothing staged, committed, written or reported.
+ * When anything is held, deletions of tracked files the rules would also hold are held too (a
+ * moved-and-edited image), so the remote keeps the old copy until the owner resolves it.
+ */
+export async function computeGuard(ctx: BotContext, extraPaths: string[], now: () => number = Date.now): Promise<Guard> {
+  const root = await topLevel(ctx.botDir)
+  const untracked = await untrackedFiles(ctx.botDir, ['.', ...extraPaths])
+  if (!root) return { held: [], untracked }
+  const prefix = relative(root, await realpath(ctx.botDir))
+  const pre = prefix ? `${prefix}/` : ''
+  const deleted = await deletedTracked(ctx.botDir)
+  const deletedBlobs = new Set(deleted.map(d => d.blob))
+  const held = await findHeld(ctx.botDir, root, pre, untracked, {
+    deletedBlobs: async () => deletedBlobs,
+    hash: p => hashObject(ctx.botDir, p),
+  })
+  let released: string[] = []
+  if (held.length && deleted.length) {
+    const heldSet = new Set(held.map(h => h.path))
+    const others = untracked.filter(f => !heldSet.has(f) && (!pre || f.startsWith(pre)))
+    const reappeared = new Set((await hashObjects(ctx.botDir, others.map(f => join(root, f)))).filter(Boolean))
+    const sizes = await blobSizes(ctx.botDir, deleted.map(d => d.blob))
+    const r = findHeldDeletions(await readAllow(ctx.botDir), pre, deleted.map(d => ({ ...d, size: sizes.get(d.blob) ?? 0 })), reappeared, [...held], await readHeld(ctx.stateDir), now())
+    held.push(...r.held)
+    released = r.released
+  }
+  return { held, untracked, released }
+}
 
 // Fails open: if anything in the guard breaks, the sync works as it did before it existed and
 // nothing is reported held.
-async function holdBackWorkingFiles(ctx: BotContext, log: Logger, extraPaths: string[]): Promise<Guard> {
+async function holdBackWorkingFiles(ctx: BotContext, log: Logger, extraPaths: string[], now: () => number): Promise<Guard> {
   let untracked: string[] = []
   try {
-    const root = await topLevel(ctx.botDir)
-    untracked = await untrackedFiles(ctx.botDir, ['.', ...extraPaths])
-    if (!root) return { held: [], untracked }
-    const prefix = relative(root, await realpath(ctx.botDir))
-    const held = await findHeld(ctx.botDir, root, prefix ? `${prefix}/` : '', untracked, {
-      deletedBlobs: () => deletedTrackedBlobs(ctx.botDir),
-      hash: p => hashObject(ctx.botDir, p),
-    })
+    const g = await computeGuard(ctx, extraPaths, now)
+    for (const p of g.released ?? []) await log(`released the pin on deleted ${p}: held 24 h; the deletion is committed now`)
+    untracked = g.untracked
+    const held = g.held
     const fresh = await saveHeld(ctx.stateDir, held)
     for (const h of fresh) await log(`held back from the brain: ${h.path} (${h.reason}); left on disk. Move it to the agent's data folder (see docs/SYNC.md)`)
     if (fresh.length) {
       // One warning per tick, however many files: the count and the first few paths.
       const shown = fresh.slice(0, 3).map(h => h.path).join(', ')
       const more = fresh.length > 3 ? ` and ${fresh.length - 3} more` : ''
+      const moved = fresh.some(isHeldDeletion)
+        ? '\nSome deleted files were kept on the remote because a similar new file is held back (likely a move).'
+        : ''
       const host = await shortHostName().catch(() => ctx.botName)
-      await notify(ctx, `⚠️ ${operatorIdentity(ctx.botName, host)}: not committing ${fresh.length} new file${fresh.length === 1 ? '' : 's'} to the brain (${shown}${more}).\nMove them to the agent's data folder, or list them in .brain-allow.`).catch(() => false)
+      await notify(ctx, `⚠️ ${operatorIdentity(ctx.botName, host)}: not committing ${fresh.length} file${fresh.length === 1 ? '' : 's'} to the brain (${shown}${more}).\nMove them to the agent's data folder, or list them in .brain-allow.${moved}`).catch(() => false)
       await log(`warned the owner once: ${fresh.length} new file${fresh.length === 1 ? '' : 's'} held back`)
     }
     return { held, untracked }
@@ -70,10 +101,19 @@ async function holdBackWorkingFiles(ctx: BotContext, log: Logger, extraPaths: st
   }
 }
 
+/** For `brain-check`: held files computed fresh with the same rules, falling back to the last saved list. */
+export async function currentHeld(ctx: BotContext): Promise<Held[]> {
+  try {
+    if (!(await botIsGit(ctx.botDir, ctx.gitSync))) return await readHeld(ctx.stateDir)
+    return (await computeGuard(ctx, await sharedTierPaths(ctx.botDir))).held
+  } catch { return readHeld(ctx.stateDir) }
+}
+
 // Anything to commit once the held files are set aside?
 async function hasCommittable(ctx: BotContext, g: Guard, extraPaths: string[]): Promise<boolean> {
-  if (await hasTrackedChanges(ctx.botDir, ['.', ...extraPaths])) return true
   const heldSet = new Set(g.held.map(h => h.path))
+  const keep = g.held.filter(h => isHeldDeletion(h)).map(h => `:(exclude,top,literal)${h.path}`)
+  if (await hasTrackedChanges(ctx.botDir, ['.', ...extraPaths, ...keep])) return true
   return g.untracked.some(f => !heldSet.has(f))
 }
 
@@ -198,7 +238,7 @@ export async function pushWithRebase(ctx: BotContext, log: Logger): Promise<0 | 
   return 1
 }
 
-export async function autosync(ctx: BotContext, log: Logger): Promise<void> {
+export async function autosync(ctx: BotContext, log: Logger, now: () => number = Date.now): Promise<void> {
   if (!(await botIsGit(ctx.botDir, ctx.gitSync))) return
 
   if (await Bun.file(join(ctx.stateDir, 'RECONCILE_INPROGRESS')).exists()) {
@@ -212,7 +252,7 @@ export async function autosync(ctx: BotContext, log: Logger): Promise<void> {
   await withRepoLock(
     ctx.botDir,
     async () => {
-      const guard = await holdBackWorkingFiles(ctx, log, extraPaths)
+      const guard = await holdBackWorkingFiles(ctx, log, extraPaths, now)
       if (!(await hasCommittable(ctx, guard, extraPaths))) return
       await log('local changes detected — committing')
       if (!(await stageAll(ctx, log, guard, extraPaths))) return
@@ -227,7 +267,7 @@ export async function autosync(ctx: BotContext, log: Logger): Promise<void> {
   )
 }
 
-export async function watchdogSyncRepo(ctx: BotContext, log: Logger): Promise<void> {
+export async function watchdogSyncRepo(ctx: BotContext, log: Logger, now: () => number = Date.now): Promise<void> {
   if (!(await botIsGit(ctx.botDir, ctx.gitSync))) {
     await log('non-git bot — skipping git sync')
     return
@@ -238,7 +278,7 @@ export async function watchdogSyncRepo(ctx: BotContext, log: Logger): Promise<vo
   await withRepoLock(
     ctx.botDir,
     async () => {
-      const guard = await holdBackWorkingFiles(ctx, log, extraPaths)
+      const guard = await holdBackWorkingFiles(ctx, log, extraPaths, now)
       if ((await hasCommittable(ctx, guard, extraPaths)) && (await stageAll(ctx, log, guard, extraPaths))) {
         await log('local changes detected — committing')
         const committed = await commit(ctx.botDir, `${ctx.botName}: sync ${timestamp()}`)

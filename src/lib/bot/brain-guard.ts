@@ -23,7 +23,9 @@ const ANY_DEPTH_FOLDERS = new Set(['node_modules'])
 // history/ is its own explicit opt-in (HISTORY_TO_REPO=on) and holds attachments on purpose.
 const HISTORY_FOLDER = 'history'
 
-export interface Held { path: string; reason: string }
+/** A deletion pin also records the held file it is paired with and when it began (ms), so it ends with the pair or after a day. */
+export interface Held { path: string; reason: string; partner?: string; since?: number }
+export const MAX_PIN_MS = 24 * 60 * 60 * 1000
 
 export function parseAllow(text: string): string[] {
   return text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))
@@ -76,7 +78,7 @@ export interface MoveProbe {
  * holding it would push the deletion and lose the file from the remote, so it is let through.
  */
 export async function findHeld(botDir: string, root: string, prefix: string, files: string[], move?: MoveProbe): Promise<Held[]> {
-  const allow = parseAllow(await readFile(join(botDir, BRAIN_ALLOW_FILE), 'utf8').catch(() => ''))
+  const allow = await readAllow(botDir)
   const held: Held[] = []
   let deleted: Set<string> | null = null
   for (const f of files) {
@@ -95,6 +97,54 @@ export async function findHeld(botDir: string, root: string, prefix: string, fil
     held.push({ path: f, reason })
   }
   return held
+}
+
+export interface DeletedFile { path: string; blob: string; size: number }
+
+const extOf = (p: string): string => (p.split('/').pop()!.split('.').pop() ?? '').toLowerCase()
+const baseOf = (p: string): string => {
+  const n = p.split('/').pop()!
+  return (n.includes('.') ? n.slice(0, n.lastIndexOf('.')) : n).toLowerCase()
+}
+const DELETION_REASON = 'deleted; kept on the remote because a similar new file is held back (likely a move)'
+export const isHeldDeletion = (h: Held): boolean => h.reason === DELETION_REASON
+
+/**
+ * Tracked files that are gone from the working tree and that the guard's own rules would hold
+ * (by extension or size). A deletion is pinned (not committed) only while it pairs with a held
+ * untracked file: same extension AND (same base name, OR that file is new this tick). The pin
+ * records its partner and start time; it lasts only while that exact file stays held, and at most
+ * MAX_PIN_MS. `reappeared` = blob ids of un-held untracked files (same content elsewhere = a plain
+ * move, so the deletion goes through). `previous` = last tick's list.
+ */
+export function findHeldDeletions(allow: string[], prefix: string, deleted: DeletedFile[], reappeared: Set<string>, heldNew: Held[], previous: Held[] = [], now = Date.now()): { held: Held[]; released: string[] } {
+  const prevPaths = new Set(previous.filter(h => !isHeldDeletion(h)).map(h => h.path))
+  const prevPins = new Map(previous.filter(isHeldDeletion).map(h => [h.path, h]))
+  const heldNow = new Set(heldNew.map(h => h.path))
+  const held: Held[] = []
+  const released: string[] = []
+  for (const d of deleted) {
+    if (prefix && !d.path.startsWith(prefix)) continue
+    const rel = d.path.slice(prefix.length)
+    if (isAllowed(allow, rel)) continue
+    if (rel.split('/')[0] === HISTORY_FOLDER && rel.includes('/')) continue
+    if (!(whyHeldByName(rel) ?? whyHeldBySize(d.size)) || reappeared.has(d.blob)) continue
+    const ext = extOf(d.path)
+    const pin = prevPins.get(d.path)
+    if (pin?.partner && heldNow.has(pin.partner)) {
+      if (now - (pin.since ?? now) > MAX_PIN_MS) { released.push(d.path); continue }
+      held.push({ path: d.path, reason: DELETION_REASON, partner: pin.partner, since: pin.since ?? now })
+      continue
+    }
+    const same = heldNew.filter(h => extOf(h.path) === ext)
+    const partner = same.find(h => baseOf(h.path) === baseOf(d.path)) ?? same.find(h => !prevPaths.has(h.path))
+    if (partner) held.push({ path: d.path, reason: DELETION_REASON, partner: partner.path, since: now })
+  }
+  return { held, released }
+}
+
+export async function readAllow(botDir: string): Promise<string[]> {
+  return parseAllow(await readFile(join(botDir, BRAIN_ALLOW_FILE), 'utf8').catch(() => ''))
 }
 
 function isHeldList(v: unknown): v is Held[] {
@@ -127,7 +177,7 @@ export async function saveHeld(stateDir: string, held: Held[]): Promise<Held[]> 
 
 export function formatHeld(held: Held[]): string {
   if (!held.length) return 'Nothing is held back: every new file in the brain is being committed.\n'
-  const lines = [`${held.length} new file${held.length === 1 ? ' is' : 's are'} not being committed to the brain (left untouched on disk):`]
+  const lines = [`${held.length} file${held.length === 1 ? ' is' : 's are'} held back from the brain sync (left untouched on disk):`]
   for (const h of held) lines.push(`  ${h.path}  (${h.reason})`)
   lines.push('', 'Working files belong in the agent\'s data folder ($SEEYOURAI_DATA_DIR), not in git. Move them there,',
     `or add a line to ${BRAIN_ALLOW_FILE} in the agent's folder to let one in (see docs/SYNC.md).`)

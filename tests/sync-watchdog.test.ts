@@ -7,7 +7,8 @@ import { makeLogger } from '../src/lib/core/log.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import type { BotProvider } from '../src/lib/bot/provider.ts'
-import { autosync, pushWithRebase, watchdogSyncRepo } from '../src/commands/sync.ts'
+import { autosync, currentHeld, pushWithRebase, watchdogSyncRepo } from '../src/commands/sync.ts'
+import { addAllExcluding } from '../src/lib/system/git.ts'
 import { provisionAgentFolder, provisionHooks, provisionMcpApproval, provisionSkills, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from '../src/commands/bot-folder.ts'
 import { mkdtemp } from './tmp'
 
@@ -1391,5 +1392,140 @@ describe('brain guard: working files stay out of the commit', () => {
     await autosync(ctx, log)
     expect(await Bun.file(join(ctx.stateDir, 'BRAIN_HELD')).exists()).toBe(false)
     expect(await tracked(brain)).toContain('a.png')
+  })
+})
+
+describe('brain guard follow-ups', () => {
+  async function setup() {
+    const root = await tempDir()
+    const origin = join(root, 'origin.git')
+    const brain = join(root, 'brain')
+    await initBare(origin)
+    await initNoUpstream(origin, brain)
+    await writeFile(join(brain, 'README.md'), 'x\n')
+    await writeFile(join(brain, '.gitignore'), '.watchdog/\n')
+    await writeFile(join(brain, 'pic.png'), 'v1')
+    await commitAll(brain, 'init')
+    await git(brain, ['push', '-q', 'origin', 'main'])
+    const ctx = makeTestCtx('helperbot', { botDir: brain, stateDir: join(brain, '.watchdog'), gitSync: 'on', seeyouraiHome: root })
+    await mkdir(ctx.stateDir, { recursive: true })
+    const log = makeLogger(join(root, 'log.txt'))
+    return { root, origin, brain, ctx, log, logFile: join(root, 'log.txt') }
+  }
+  const remoteFiles = async (origin: string) => (await git(origin, ['ls-tree', '-r', '--name-only', 'main'])).stdout.split('\n')
+
+  test('a tracked image moved AND edited keeps its old copy on the remote, and the owner is told', async () => {
+    const { origin, brain, ctx, log, logFile } = await setup()
+    await rm(join(brain, 'pic.png'))
+    await mkdir(join(brain, 'archive'))
+    await writeFile(join(brain, 'archive', 'pic.png'), 'v2 edited')
+    await writeFile(join(brain, 'n.md'), 'note\n')
+    await autosync(ctx, log)
+    expect(await remoteFiles(origin)).toContain('pic.png')
+    expect(await remoteFiles(origin)).toContain('n.md')
+    expect(await remoteFiles(origin)).not.toContain('archive/pic.png')
+    expect((await git(brain, ['status', '--porcelain'])).stdout).toContain('D pic.png')
+    expect(await readFile(logFile, 'utf8')).toContain('kept on the remote')
+    await autosync(ctx, log) // stable next tick: still held
+    expect(await remoteFiles(origin)).toContain('pic.png')
+  })
+
+  test('a deliberate deletion is not pinned by an unrelated file that was already held', async () => {
+    const { origin, brain, ctx, log } = await setup()
+    await writeFile(join(brain, 'clip.mp4'), 'v')
+    await autosync(ctx, log) // clip.mp4 is held, and no longer new
+    await rm(join(brain, 'pic.png'))
+    await writeFile(join(brain, 'n.md'), 'note\n')
+    await autosync(ctx, log)
+    expect(await remoteFiles(origin)).not.toContain('pic.png')
+    expect(await remoteFiles(origin)).toContain('n.md')
+  })
+
+  test('a renamed and edited image stays kept across ticks; freed once its pair is allowed', async () => {
+    const { origin, brain, ctx, log } = await setup()
+    await rm(join(brain, 'pic.png'))
+    await writeFile(join(brain, 'renamed.png'), 'v2 edited')
+    await autosync(ctx, log)
+    await autosync(ctx, log)
+    expect(await remoteFiles(origin)).toContain('pic.png')
+    await writeFile(join(brain, '.brain-allow'), 'renamed.png\n')
+    await autosync(ctx, log)
+    expect(await remoteFiles(origin)).not.toContain('pic.png')
+    expect(await remoteFiles(origin)).toContain('renamed.png')
+  })
+
+  test('once the paired new file is removed, the deletion commits', async () => {
+    const { origin, brain, ctx, log } = await setup()
+    await rm(join(brain, 'pic.png'))
+    await mkdir(join(brain, 'archive'))
+    await writeFile(join(brain, 'archive', 'pic.png'), 'v2 edited')
+    await autosync(ctx, log)
+    expect(await remoteFiles(origin)).toContain('pic.png')
+    await rm(join(brain, 'archive', 'pic.png'))
+    await autosync(ctx, log)
+    expect(await remoteFiles(origin)).not.toContain('pic.png')
+  })
+
+  test('the pin ends when its exact partner goes, even if another file of that extension stays held', async () => {
+    const { origin, brain, ctx, log } = await setup()
+    await writeFile(join(brain, 'other.png'), 'o')
+    await autosync(ctx, log) // other.png is held from now on, no longer new
+    await rm(join(brain, 'pic.png'))
+    await writeFile(join(brain, 'renamed.png'), 'v2 edited')
+    await autosync(ctx, log)
+    expect(await remoteFiles(origin)).toContain('pic.png')
+    await rm(join(brain, 'renamed.png')) // other.png is still held, but is not the partner
+    await autosync(ctx, log)
+    expect(await remoteFiles(origin)).not.toContain('pic.png')
+  })
+
+  test('a pin is released after 24 h, and the release is logged', async () => {
+    const { origin, brain, ctx, log, logFile } = await setup()
+    await rm(join(brain, 'pic.png'))
+    await writeFile(join(brain, 'renamed.png'), 'v2 edited')
+    let t = 1_000_000
+    await autosync(ctx, log, () => t)
+    t += 23 * 3600_000
+    await autosync(ctx, log, () => t)
+    expect(await remoteFiles(origin)).toContain('pic.png')
+    t += 2 * 3600_000
+    await autosync(ctx, log, () => t)
+    expect(await remoteFiles(origin)).not.toContain('pic.png')
+    expect(await readFile(logFile, 'utf8')).toContain('released the pin on deleted pic.png')
+  })
+
+  test('a plain deletion of a tracked image, nothing held, commits as before', async () => {
+    const { origin, brain, ctx, log } = await setup()
+    await rm(join(brain, 'pic.png'))
+    await autosync(ctx, log)
+    expect(await remoteFiles(origin)).not.toContain('pic.png')
+  })
+
+  test('git older than 2.25: exclusions as arguments, and as batches of files when too long; held files never staged', async () => {
+    const { brain } = await setup()
+    const old: typeof execCapture = async (cmd, opts) =>
+      cmd.some(a => a.startsWith('--pathspec-from-file'))
+        ? { code: 129, stdout: '', stderr: "error: unknown option `pathspec-from-file'" }
+        : execCapture(cmd, opts)
+    await writeFile(join(brain, 'a.png'), 'x')
+    await writeFile(join(brain, 'b.md'), 'b')
+    expect(await addAllExcluding(brain, ['.'], ['a.png'], old)).toBe(true)
+    expect((await git(brain, ['diff', '--cached', '--name-only'])).stdout.split('\n').filter(f => f !== 'pic.png')).toEqual(['b.md'])
+    await git(brain, ['reset', '-q'])
+    const long = 'x'.repeat(120)
+    const held: string[] = []
+    for (let i = 0; i < 1200; i++) { held.push(`${long}-${i}.png`); await writeFile(join(brain, held[i]!), 'x') }
+    expect(await addAllExcluding(brain, ['.'], held, old)).toBe(true)
+    expect((await git(brain, ['diff', '--cached', '--name-only'])).stdout.split('\n').sort()).toEqual(['a.png', 'b.md'])
+  })
+
+  test('brain-check computes held files fresh, without staging or writing', async () => {
+    const { brain, ctx } = await setup()
+    await writeFile(join(brain, 'new.png'), 'x')
+    expect((await currentHeld(ctx)).map(h => h.path)).toEqual(['new.png'])
+    expect(await Bun.file(join(ctx.stateDir, 'BRAIN_HELD')).exists()).toBe(false)
+    expect((await git(brain, ['diff', '--cached', '--name-only'])).stdout).toBe('')
+    await writeFile(join(brain, '.brain-allow'), '*.png\n')
+    expect(await currentHeld(ctx)).toEqual([])
   })
 })

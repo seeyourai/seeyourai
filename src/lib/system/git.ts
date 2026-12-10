@@ -160,16 +160,46 @@ export async function hasTrackedChanges(dir: string, paths: string[] = ['.']): P
   return unstaged.code !== 0 || staged.code !== 0
 }
 
+/** Tracked files missing from the working tree (deleted or moved away), with their blob ids: two calls, however many. */
+export async function deletedTracked(dir: string): Promise<{ path: string; blob: string }[]> {
+  const gone = await git(dir, ['ls-files', '--deleted', '--full-name', '-z'])
+  if (gone.code !== 0) return []
+  const paths = new Set(gone.stdout.split('\0').filter(Boolean))
+  if (!paths.size) return []
+  const staged = await git(dir, ['ls-files', '-s', '--full-name', '-z'])
+  if (staged.code !== 0) return []
+  const out: { path: string; blob: string }[] = []
+  for (const rec of staged.stdout.split('\0').filter(Boolean)) {
+    const m = /^\d+ ([0-9a-f]+) \d+\t(.*)$/s.exec(rec)
+    if (m && paths.delete(m[2]!)) out.push({ blob: m[1]!, path: m[2]! })
+  }
+  return out
+}
+
 /** Blob ids of tracked files that are missing from the working tree (deleted or moved away). */
 export async function deletedTrackedBlobs(dir: string): Promise<Set<string>> {
-  const r = await git(dir, ['ls-files', '--deleted', '--full-name', '-z'])
-  const ids = new Set<string>()
-  if (r.code !== 0) return ids
-  for (const path of r.stdout.split('\0').filter(Boolean)) {
-    const id = await git(dir, ['rev-parse', '--verify', '--quiet', `HEAD:${path}`])
-    if (id.code === 0 && id.stdout) ids.add(id.stdout)
+  return new Set((await deletedTracked(dir)).map(d => d.blob))
+}
+
+/** Sizes in bytes of blobs, one call. */
+export async function blobSizes(dir: string, ids: string[]): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>()
+  if (!ids.length) return sizes
+  const r = await execCapture(['git', '-C', dir, '-c', 'core.fsmonitor=false', 'cat-file', '--batch-check=%(objectname) %(objectsize)'], { stdin: ids.join('\n') + '\n' })
+  if (r.code !== 0) return sizes
+  for (const line of r.stdout.split('\n')) {
+    const [id, size] = line.split(' ')
+    if (id && size && /^\d+$/.test(size)) sizes.set(id, Number(size))
   }
-  return ids
+  return sizes
+}
+
+/** Blob ids for many files in one call (same order; '' for any that git could not read). */
+export async function hashObjects(dir: string, absPaths: string[]): Promise<string[]> {
+  if (!absPaths.length) return []
+  const r = await execCapture(['git', '-C', dir, '-c', 'core.fsmonitor=false', 'hash-object', '--stdin-paths'], { stdin: absPaths.join('\n') + '\n' })
+  const ids = r.stdout.split('\n').filter(Boolean)
+  return r.code === 0 && ids.length === absPaths.length ? ids : absPaths.map(() => '')
 }
 
 /** The blob id git would give this file's content. */
@@ -178,13 +208,44 @@ export async function hashObject(dir: string, absPath: string): Promise<string> 
   return r.code === 0 ? r.stdout : ''
 }
 
+type Runner = typeof execCapture
+const BATCH_BYTES = 100 * 1024
+const lit = (p: string) => `:(top,literal)${p}`
+
+function batches(items: string[]): string[][] {
+  const out: string[][] = []
+  let cur: string[] = []
+  let size = 0
+  for (const it of items) {
+    if (cur.length && size + it.length + 1 > BATCH_BYTES) { out.push(cur); cur = []; size = 0 }
+    cur.push(it)
+    size += it.length + 1
+  }
+  if (cur.length) out.push(cur)
+  return out
+}
+
 /**
  * `git add -A` over the pathspecs, leaving out `exclude` (paths from the repo root, taken literally).
- * Pathspecs go in on stdin, NUL separated, so a long list can never overflow the argument limit.
- * Returns false if git refused.
+ * Pathspecs go in on stdin (git 2.25+). An older git rejects that flag: then the exclusions go as
+ * arguments, or, when they would not fit, the files to stage are listed and added in batches.
+ * Either way a held file is never staged. Returns false if git refused.
  */
-export async function addAllExcluding(dir: string, paths: string[], exclude: string[]): Promise<boolean> {
+export async function addAllExcluding(dir: string, paths: string[], exclude: string[], run: Runner = execCapture): Promise<boolean> {
   const specs = [...paths, ...exclude.map(p => `:(exclude,top,literal)${p}`)]
-  const r = await execCapture(['git', '-C', dir, '-c', 'core.fsmonitor=false', 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], { stdin: specs.join('\0') + '\0' })
-  return r.code === 0
+  const base = ['git', '-C', dir, '-c', 'core.fsmonitor=false']
+  const r = await run([...base, 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], { stdin: specs.join('\0') + '\0' })
+  if (r.code === 0) return true
+  if (!/pathspec-from-file|pathspec-file-nul/i.test(r.stderr)) return false
+  if (specs.join('').length + specs.length < BATCH_BYTES) {
+    return (await run([...base, 'add', '-A', '--', ...specs])).code === 0
+  }
+  const held = new Set(exclude)
+  const listed = await run([...base, 'ls-files', '--others', '--modified', '--deleted', '--exclude-standard', '--full-name', '-z', '--', ...paths])
+  if (listed.code !== 0) return false
+  const files = [...new Set(listed.stdout.split('\0').filter(Boolean))].filter(f => !held.has(f))
+  for (const batch of batches(files.map(lit))) {
+    if ((await run([...base, 'add', '-A', '--', ...batch])).code !== 0) return false
+  }
+  return true
 }

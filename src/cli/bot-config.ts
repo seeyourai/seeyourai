@@ -17,7 +17,8 @@ import { webOverMcp } from '../lib/channels/channel-status.ts'
 import { gapsForBotDir } from '../commands/idle-fit.ts'
 import { fitThreshold, formatFit } from '../lib/bot/idle-fit.ts'
 import { enableHint, missingImports } from '../commands/talk-journal.ts'
-import { formatHeld, readHeld } from '../lib/bot/brain-guard.ts'
+import { formatHeld } from '../lib/bot/brain-guard.ts'
+import { currentHeld } from '../commands/sync.ts'
 import { infoReport } from '../commands/info.ts'
 import { accessBot, accessFileOf, botStateDir, type AccessSub } from '../commands/access.ts'
 import { configGet, configList, configSet, configUnset, listBots } from '../commands/bots.ts'
@@ -73,7 +74,7 @@ const brainCheck: Command = {
     const names = args[0] ? [args[0]] : (await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)).map(e => e.name)
     for (const name of names) {
       const ctx = await resolveBot(name)
-      process.stdout.write((names.length > 1 ? `${name}\n` : '') + formatHeld(await readHeld(ctx.stateDir)))
+      process.stdout.write((names.length > 1 ? `${name}\n` : '') + formatHeld(await currentHeld(ctx)))
     }
   },
 }
