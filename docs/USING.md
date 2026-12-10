@@ -506,7 +506,7 @@ read the agent list, and other computers see it in theirs.
 
 ![A renamed bot: the list, its page title and the Name field](media/bot-renamed-desktop.webp)
 
-An agent has three names, as in a chat app. Its **ID** (`BOT_ID`, like `bot_` and 32 hex digits) is made when the
+An agent has three names, as in a chat app. Its **ID** (`BOT_ID`, like `agent_` and 32 hex digits; older agents keep their `bot_` ones) is made when the
 agent is, never changes and is unique everywhere; `seeyourai update` gives older agents one. Its **username** is
 what people mention and mail (shown as `@username` beside its display name in agent lists, the header, and Settings);
 it starts as the agent's name and you can change it under **Username** in Settings, or:

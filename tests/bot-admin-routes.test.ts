@@ -212,7 +212,7 @@ describe('make', () => {
     const base = await up()
     const r = await call(`${base}/api/new-bot`, NEW)
     expect(r).toMatchObject({ status: 200, body: { made: { name: 'scout' } } })
-    expect(r.body.made.dir).toMatch(/\/brain\/bots\/bot_[0-9a-f]{32}$/)
+    expect(r.body.made.dir).toMatch(/\/brain\/bots\/agent_[0-9a-f]{32}$/)
     expect(r.body.ready).toBeUndefined()
     expect(sessions.has('scout')).toBe(true)
     expect(statSync(join(bh, 'bots', 'scout.env')).mode & 0o777).toBe(0o600)

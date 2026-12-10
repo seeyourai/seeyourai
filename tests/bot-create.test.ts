@@ -78,7 +78,7 @@ describe('what comes out', () => {
 
   test('a declaration launch accepts, with nothing left to do', async () => {
     expect(await add({ model: 'big' })).toEqual({ envPath: envFile(), botDir: dir })
-    expect(env()).toEqual({ BOT_ID: expect.stringMatching(/^bot_[0-9a-f]{32}$/), BOT_DIR: dir, TMUX_SESSION: 'pip', IDLE_CLEAR_MINUTES: '30', BOT_CMD: `${GOOD_CMD} ${photos()}`, BOT_PROVIDER: 'ollama', BOT_PROVIDER_URL: url, BOT_PROVIDER_MODEL: 'big:latest', BOT_PROVIDER_CONTEXT: '65536', BOT_PROVIDER_REPLY_FALLBACK: '1' })
+    expect(env()).toEqual({ BOT_ID: expect.stringMatching(/^agent_[0-9a-f]{32}$/), BOT_DIR: dir, TMUX_SESSION: 'pip', IDLE_CLEAR_MINUTES: '30', BOT_CMD: `${GOOD_CMD} ${photos()}`, BOT_PROVIDER: 'ollama', BOT_PROVIDER_URL: url, BOT_PROVIDER_MODEL: 'big:latest', BOT_PROVIDER_CONTEXT: '65536', BOT_PROVIDER_REPLY_FALLBACK: '1' })
     expect(statSync(envFile()).mode & 0o777).toBe(0o600)
     const { command, args } = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers.web
     expect([command, existsSync(args.at(-1))]).toEqual(['bun', true])
