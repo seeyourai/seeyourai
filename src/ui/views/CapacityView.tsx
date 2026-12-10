@@ -37,7 +37,7 @@ function span(ms: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`
 }
 
-const label = (k: string) => <div className="tiny faint uppercase tracking-[.08em]">{k}</div>
+const label = (k: ReactNode) => <div className="tiny faint uppercase tracking-[.08em]">{k}</div>
 
 function ModelDot({ model }: { model: string | null }) {
   return <span className="dot bg-(--c)" style={{ '--c': model ? modelColor(model) : '#555' } as CSSProperties} />
@@ -92,6 +92,17 @@ function ProviderMeterSection({ name, meter }: { name: string; meter: ProviderPl
 
 // The meter as cached (bot sessions keep it warm). Refresh reads it live once, on the daemon,
 // and updates that cache; nothing here reads it live on its own.
+/** The plan name and where it came from: read live, or only as of the last sign-in. */
+function PlanName({ plan }: { plan: Extract<PlanMeter, { ok: true }> }) {
+  if (!plan.plan) return null
+  if (plan.planSource === 'live') return <> · {plan.plan}</>
+  return (
+    <span title="Saved when Claude Code was last signed in. Signing in again refreshes it.">
+      {' · '}{plan.plan} <span className="faint">(as of last sign-in; sign in again to refresh)</span>
+    </span>
+  )
+}
+
 function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, codexPlan: codexPolled }: { plan: PlanMeter; agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter; codexPlan?: ProviderPlanMeter }) {
   const [refreshed, setRefreshed] = useState<(PlanMeter & { agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter; codexPlan?: ProviderPlanMeter }) | null>(null)
   const [busy, setBusy] = useState(false)
@@ -153,7 +164,7 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, code
     return (
       <Card><CardContent>
         <div className="row between mb-2.5 gap-2">
-          {label(`Plan meter${plan.plan ? ` · ${plan.plan}` : ''}`)}
+          {label(<>Plan meter<PlanName plan={plan} /></>)}
           <span className="row gap-2">
             <span className="tiny faint">read {ageText(plan.ageSeconds)}</span>
             {button}
@@ -174,7 +185,7 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, code
 
       <div>
         <div className="row between mb-1.5">
-          <span className="tiny muted font-medium">Claude{plan.ok && plan.plan ? ` · ${plan.plan}` : ''}</span>
+          <span className="tiny muted font-medium">Claude{plan.ok && <PlanName plan={plan} />}</span>
           {plan.ok && <span className="tiny faint">read {ageText(plan.ageSeconds)}</span>}
         </div>
         {plan.ok ? (

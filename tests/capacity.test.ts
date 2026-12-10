@@ -346,7 +346,7 @@ describe('GET /api/capacity', () => {
     const calls: string[] = []
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'example-token'
     globalThis.fetch = (async (u: string | URL | Request) => {
-      calls.push(String(u))
+      if (String(u).endsWith('/api/oauth/usage')) calls.push(String(u)) // the plan-name read is a separate call
       return Response.json({ five_hour: { utilization: 3 }, seven_day: { utilization: sevenDayPct } })
     }) as typeof fetch
     return run(calls)

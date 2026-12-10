@@ -937,7 +937,7 @@ export interface CapacitySession {
 }
 export interface PlanWindow { pct: number; resetsAt: string | null }
 export type PlanMeter =
-  | { ok: true; fiveHour: PlanWindow; sevenDay: PlanWindow; limits: Array<{ kind: string; group: string; pct: number; severity: string; resetsAt: string | null; model: string | null; active: boolean }>; plan: string | null; fetchedAt: string; ageSeconds: number; stale: boolean; error?: string }
+  | { ok: true; fiveHour: PlanWindow; sevenDay: PlanWindow; limits: Array<{ kind: string; group: string; pct: number; severity: string; resetsAt: string | null; model: string | null; active: boolean }>; plan: string | null; planSource?: 'live' | 'sign-in' | null; fetchedAt: string; ageSeconds: number; stale: boolean; error?: string }
   | { ok: false; error: string }
 export interface ProviderLimitWindow {
   group: string
