@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import { api } from '../api.ts'
+import { BIG_WINDOW_IDLE_MINUTES, bigWindowHint, CONTEXT_WINDOW_KEY, contextWindowOf, windowLabel } from '../../lib/bot/context-window.ts'
 import { DEFAULT_COMPACT_TOKENS, idleSummary, minutesLabel } from '../../lib/bot/idle-defaults.ts'
 import { Button } from './ui/button.tsx'
 import { ErrorBox } from './basics.tsx'
@@ -15,6 +16,7 @@ const TOUCH = 'max-desk:min-h-11 pointer-coarse:min-h-11'
 const TRIGGER = 'w-full max-w-full min-w-0 sm:w-auto sm:min-w-44 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11'
 const MINUTES = [15, 30, 60, 120, 240]
 const TOKENS = [50_000, 100_000, 200_000, 400_000]
+const WINDOWS = [200_000, 300_000, 500_000, 1_000_000]
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const tokensLabel = (t: number) => `${Math.round(t / 1000)}k tokens`
@@ -35,11 +37,15 @@ function Pick({ label, value, options, onChange, disabled }: {
   )
 }
 
-export function IdleClearPanel({ bot, minutes, tokens, onSaved }: {
+export function IdleClearPanel({ bot, minutes, tokens, window: windowRaw = '', claudeCode = true, onSaved }: {
   bot: string
   /** The .env values as they are now ('' = not set). */
   minutes: string
   tokens: string
+  /** CONTEXT_WINDOW_TOKENS as it is now ('' = Claude Code's own default). */
+  window?: string
+  /** Only Claude Code agents take a context window. */
+  claudeCode?: boolean
   /** A value was written: the config re-reads. No restart is due. */
   onSaved: () => void
 }) {
@@ -66,6 +72,9 @@ export function IdleClearPanel({ bot, minutes, tokens, onSaved }: {
   const t = Number(tokens)
   const curTokens = Number.isFinite(t) && t > 0 ? t : DEFAULT_COMPACT_TOKENS
   const minuteOpts = [...new Set([...MINUTES, ...(cur ? [cur] : [])])].sort((a, b) => a - b)
+  const win = contextWindowOf(windowRaw)
+  const windowOpts = [...new Set([...WINDOWS, ...(win ? [win] : [])])].sort((a, b) => a - b)
+  const hint = bigWindowHint(win, cur)
   const tokenOpts = [...new Set([...TOKENS, curTokens])].sort((a, b) => a - b)
 
   return (
@@ -81,6 +90,22 @@ export function IdleClearPanel({ bot, minutes, tokens, onSaved }: {
           options={tokenOpts.map(x => ({ value: String(x), label: tokensLabel(x) }))}
           onChange={v => void set('IDLE_COMPACT_TOKENS', v)} />
       </div>
+      <div className="flex flex-wrap gap-3" data-testid="context-window">
+        <Pick label="Context window" disabled={busy || !claudeCode} value={claudeCode ? String(win ?? 'default') : 'default'}
+          options={[{ value: 'default', label: 'Default' }, ...windowOpts.map(x => ({ value: String(x), label: windowLabel(x) }))]}
+          onChange={v => void set(CONTEXT_WINDOW_KEY, v === 'default' ? '' : v)} />
+      </div>
+      <div className={NOTE} data-testid="context-window-note">
+        {claudeCode
+          ? 'How much a conversation holds before Claude Code compacts it. Default is Claude Code’s own. Takes effect at the next restart.'
+          : 'Only Claude Code agents use this. This agent’s tool ignores it.'}
+      </div>
+      {claudeCode && hint && (
+        <div className={`${NOTE} flex flex-wrap items-center gap-2`} data-testid="context-window-hint">
+          {hint}
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void set('IDLE_CLEAR_MINUTES', String(BIG_WINDOW_IDLE_MINUTES))}>Use {BIG_WINDOW_IDLE_MINUTES} min</Button>
+        </div>
+      )}
       {fit !== null && (
         <div className={`${NOTE} flex flex-wrap items-center gap-2`} data-testid="idle-clear-fit">
           This agent’s history suggests {minutesLabel(fit)}.

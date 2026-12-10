@@ -540,6 +540,8 @@ export function BotConfigPanel({ bot, sdk }: { bot: string; sdk?: boolean }) {
           {sdk && <SdkPanel bot={bot} edits={edits} onChanged={() => setDirty(true)} />}
           <BillingPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
           <IdleClearPanel bot={bot} minutes={entries.find(e => e.key === 'IDLE_CLEAR_MINUTES')?.value ?? ''} tokens={entries.find(e => e.key === 'IDLE_COMPACT_TOKENS')?.value ?? ''}
+            window={entries.find(e => e.key === 'CONTEXT_WINDOW_TOKENS')?.value ?? ''}
+            claudeCode={!/^(claude-agent-sdk|sdk)$/i.test(entries.find(e => e.key === 'BOT_HARNESS')?.value.trim() ?? '') && !otherToolIn(entries) && !entries.find(e => e.key === 'BOT_PROVIDER')?.value.trim()}
             onSaved={() => void load(reveal)} />
           {shownGroups(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
