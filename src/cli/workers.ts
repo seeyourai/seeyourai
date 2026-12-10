@@ -14,6 +14,8 @@ import { cliOwnerTerminal } from './owner-terminal.ts'
 import { ensureDaemonRunning } from '../commands/daemon-service.ts'
 import type { WorkerServiceStatus } from '../commands/job-routes.ts'
 import { runJobCli } from '../commands/job-cli.ts'
+import { runQueueCli } from '../commands/queue-cli.ts'
+import type { QueueRun } from '../lib/jobs/work-queue.ts'
 import { asOwner, runWorkerCli, type WorkerServiceBridge } from '../commands/worker-cli.ts'
 import { DAEMON_PORT, SEEYOURAI_HOME, SELF_RUN } from './context.ts'
 import { askHidden } from './prompt.ts'
@@ -124,4 +126,29 @@ const job: Command = {
   },
 }
 
-export const workerCommands: readonly Command[] = [worker, job]
+const queue: Command = {
+  name: 'queue',
+  startsDaemon: false,
+  help: [
+    '  seeyourai queue work [--bot NAME] [--slots 2] [--window now|overnight|HH:MM-HH:MM] [--max-jobs 10] [--max-hours H] [--max-usd 10] [--stop-at-plan 90]   work the ready cards overnight, within a budget; one summary in the morning  [whole computer]',
+    '  seeyourai queue status | stop   what the queue is doing / stop taking cards (running jobs finish)',
+  ],
+  run: async args => {
+    const terminal = { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden }
+    const code = await runQueueCli(args, {
+      home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, write: s => process.stdout.write(s),
+      // Starting is the owner's hand: signed in at this terminal, the same sign-in a job on this computer uses.
+      startAsOwner: async body => {
+        const r = await asOwner<{ ok: true; run: QueueRun } | { ok: false; error: string }>({ home: SEEYOURAI_HOME, port: DAEMON_PORT, tailnet: localTailnet, write: s => process.stdout.write(s), terminal }, authDir(SEEYOURAI_HOME), 'work the queue', async call => {
+          const res = await call('/api/queue/work', body)
+          const b = await res.json().catch(() => null) as { run?: QueueRun; error?: string } | null
+          return res.ok && b?.run ? { ok: true, run: b.run } : { ok: false, error: b?.error ?? `the dashboard answered ${res.status}` }
+        })
+        return r.ok ? r.value : r
+      },
+    })
+    if (code) process.exitCode = code
+  },
+}
+
+export const workerCommands: readonly Command[] = [worker, job, queue]

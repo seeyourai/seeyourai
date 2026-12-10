@@ -592,12 +592,11 @@ export async function revokeOwnerSessions(authDirPath: string, now = Date.now())
     const keep: [string, AuthState['sessions'][string]][] = []
     const dropped: [string, AuthState['sessions'][string]][] = []
     for (const e of Object.entries(s.sessions)) (e[1].expiresAt > now && sessionScope(e[1], now) === 'owner' ? dropped : keep).push(e)
-    if (!dropped.length) return null
     for (const [k, v] of dropped) gone.push(sessionHandle(k, v))
     const still = new Set(keep.map(([, v]) => v.deviceId).filter(Boolean))
     const goneDevices = dropped.map(([, v]) => v.deviceId).filter((d): d is string => !!d && !still.has(d))
     const devices = Object.fromEntries(Object.entries(s.devices ?? {}).filter(([id]) => !goneDevices.includes(id)))
-    return { ...s, sessions: Object.fromEntries(keep), devices }
+    return { ...s, sessions: Object.fromEntries(keep), devices, ownerRevokes: (s.ownerRevokes ?? 0) + 1 }
   })
   return gone
 }

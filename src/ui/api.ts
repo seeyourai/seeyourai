@@ -7,6 +7,7 @@
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
 import type { RunRecordJob as Job } from '../lib/jobs/run-record.ts'
+import type { QueueRun, QueueStatus } from '../lib/jobs/work-queue-defaults.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { Surface } from '../lib/channels/surface.ts'
 import { currentSurface } from './surface.ts'
@@ -1472,6 +1473,11 @@ export const api = {
     getJSON<{ jobs: Job[] }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
   runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
+  /** Work the queue (commands/queue-routes.ts): what it is doing now, for this agent's board. */
+  queueStatus: (bot: string) => getJSON<QueueStatus>(`/api/queue?bot=${encodeURIComponent(bot)}`),
+  /** Start working the queue: the owner's hand. The choices are checked by the daemon. */
+  queueWork: (body: Record<string, string>) => postJSON<{ ok: true; run: QueueRun }>('/api/queue/work', body),
+  queueStop: () => postJSON<{ ok: true }>('/api/queue/stop', {}),
   workerInfo: (name: string) => postJSON<{ worker: string; info: WorkerInstanceInfo; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/info`, {}),
   workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
   workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),

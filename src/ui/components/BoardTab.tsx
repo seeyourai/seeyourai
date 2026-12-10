@@ -32,6 +32,7 @@ import { ErrorBox, ReadError, RemoteNote } from './basics.tsx'
 import { NeedsYouChip, PriorityChip, WhoChip } from './board-chips.tsx'
 import { Section } from './Section.tsx'
 import { TimelineView } from './Timeline.tsx'
+import { WorkQueueBox } from './WorkQueueBox.tsx'
 
 export { PriorityChip } from './board-chips.tsx'
 
@@ -172,6 +173,7 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
           </span>
         </UiCard>
       )}
+      {!readOnly && <WorkQueueBox bot={bot} />}
       <Ideas ideas={ideas} act={act} readOnly={readOnly} />
       <div ref={lanesRef} className="mb-2 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-2 [-webkit-overflow-scrolling:touch] max-desk:overscroll-x-contain" data-testid="board-lanes">
         {board.statuses.map(status => {

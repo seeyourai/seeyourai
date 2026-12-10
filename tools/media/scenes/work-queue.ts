@@ -1,0 +1,27 @@
+// Work the queue on a bot's Board: the choices and the one button, and the status line while a run works. The queue's
+// status is answered with an example record: the stages have no daemon work to do.
+
+import { shot, text, type Scene } from '../scene-kit.ts'
+import { NOW } from '../lib/clock.ts'
+
+const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText) && !!document.querySelector('[data-testid="work-queue"]')`
+const options = { bot: 'helperbot', slots: 2, window: { kind: 'daily', from: '22:00', until: '07:00' }, maxJobs: 10, maxHours: null, maxUsd: 10, stopAtPlan: 90 }
+const working = {
+  run: { id: 'q-1', options, apiKey: true, startedAt: NOW, state: 'working', deadline: { at: NOW + 7 * 3600_000, reason: 'window' }, summary: 'none', skipped: [],
+    jobs: [1, 2, 3].map(n => ({ id: `j-00000${n}`, card: `TASK-${n}`, title: `Example card ${n}`, at: NOW })) },
+  words: 'Working the queue until 07:00: 2 running of 2, 3 of 10 jobs, $4.00 of $10.00 of API key. Weekly plan used: 41%.',
+  open: 2, committedUsd: 4, plan: 41, ready: 4,
+}
+const idle = { run: null, words: 'The queue is not being worked.', open: 0, committedUsd: 0, plan: 41, ready: 4 }
+const base = { path: '/bot/helperbot/board', size: [390, 844] as [number, number], motion: 'reduce' as const }
+
+export const scenes: Scene[] = [
+  shot('work-queue-phone', 'The Board of an agent with the Work the queue box: when, how many at once, how much, and one button (phone)', 'board', {
+    ...base, answer: { '**/api/queue?*': idle }, ready: drawn,
+    final: `${text('The queue is not being worked.')} && document.querySelector('[data-testid="work-queue-start"]')?.textContent === 'Work the queue'`,
+  }),
+  shot('work-queue-running-phone', 'The same box while the queue works: its state, what it has taken and spent, and Stop (phone)', 'board', {
+    ...base, answer: { '**/api/queue?*': working }, ready: drawn,
+    final: `${text('Working the queue until 07:00')} && !!document.querySelector('[data-testid="work-queue-stop"]')`,
+  }),
+]

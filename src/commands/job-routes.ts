@@ -22,7 +22,7 @@
 //   POST /api/worker-service/join {link}                   (the link from the primary's Add worker)
 
 import { dirname, join } from 'node:path'
-import { authDir } from '../lib/access/auth-store.ts'
+import { authDir, loadAuth, terminalOn } from '../lib/access/auth-store.ts'
 import type { NodeIdentifier } from '../lib/access/host-credential.ts'
 import { botEnvPath, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { readFile } from 'node:fs/promises'
@@ -47,7 +47,7 @@ import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local
 import type { LocalJobRunner } from './local-jobs.ts'
 import { cancelInvite, consumeInvite, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
-import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
+import { TERMINAL_REFUSAL_TEXT, terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { homeOf, isOwnerSession, knownBots, ownerSessionRefusal, no, nostore, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface WorkerServiceStatus {
@@ -484,7 +484,25 @@ async function requireOwnerTerminal(req: Request, ctx: RouteCtx, o: JobRouteOpts
   return t.ok ? null : terminalRefusalResponse(t)
 }
 
-async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: Record<string, unknown>): Promise<Response> {
+/**
+ * What an owner's queue run is allowed (commands/work-queue.ts): the owner started it from an owner session and its limits
+ * were checked then, so each card it takes is made as Run now would be, without the owner's session being there at 3 a.m.
+ * `apiKey`: that session may bill an API key. `remainingUsd`: what is left of the run's API-key budget; a job whose cap
+ * (worked out here, with the owner's own ceilings) is more than that is refused. Never reachable from a request: only the
+ * queue service builds one.
+ */
+export interface QueueGrant { queue: string; apiKey: boolean; remainingUsd?: number }
+
+/** One card of a queue run as a job, through the same checks as Run now (card, runner, where, package). */
+export async function startQueuedJob(o: JobRouteOpts, bot: string, card: string, grant: QueueGrant): Promise<{ ok: true; job: Job } | { ok: false; error: string }> {
+  const res = await createJob(new Request('http://127.0.0.1/api/jobs'), { access: 'full', via: 'loopback' }, o, { bot, card }, grant)
+  const b = (await res.json().catch(() => null)) as { job?: Job; error?: string } | null
+  return res.ok && b?.job ? { ok: true, job: b.job } : { ok: false, error: b?.error ?? `refused (${res.status})` }
+}
+
+async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: Record<string, unknown>, grant?: QueueGrant): Promise<Response> {
+  // A queue run's grant stands in for the owner's session it was started from (only for the API key, which asks for it).
+  if (grant?.apiKey) ctx = { ...ctx, access: 'full', via: 'session', scope: 'owner', signIn: true }
   const b = parsed ?? await body(req)
   if (!b) return no('expected a JSON body', 400)
   const extra = typeof b.prompt === 'string' ? b.prompt : ''
@@ -524,10 +542,12 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   // A job on this computer is a shell here, with the owner's own git credentials: the owner's hand
   // only. A bot on loopback, a no-terminal or limited device and the network alone are refused;
   // jobs for other workers keep the full-access rule above.
-  if (worker === LOCAL_WORKER) {
+  if (worker === LOCAL_WORKER && !grant) {
     const owner = await requireOwnerTerminal(req, ctx, o)
     if (owner) return owner
   }
+  // A queue run stands in for the owner's session, but not for the Terminal switch of the whole computer: off is off.
+  if (worker === LOCAL_WORKER && grant && !terminalOn(await loadAuth(authDir(homeOf(o))))) return terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
   let repo: string | undefined
   if (b.repo !== undefined) {
     if (typeof b.repo !== 'string') return no('repo must be a URL string', 400)
@@ -596,6 +616,10 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   if (limits && ((typeof b.shownBudgetUsd === 'number' && limits.maxBudgetUsd > b.shownBudgetUsd) || (typeof b.shownTurns === 'number' && limits.maxTurns > b.shownTurns))) {
     return no('the limits changed since you looked, check and press again', 409)
   }
+  // A queue run's budget is held to the same caps (the owner's ceilings included): one source of truth.
+  if (grant && limits && grant.remainingUsd !== undefined && limits.maxBudgetUsd > grant.remainingUsd + 0.005) {
+    return no(`its API-key cap ($${limits.maxBudgetUsd.toFixed(2)}) does not fit in what is left of the queue's budget ($${grant.remainingUsd.toFixed(2)})`, 409)
+  }
   const r = await o.jobs.create({
     worker, prompt, timeoutSec,
     ...(buildPackage ? { buildPackage } : {}),
@@ -607,6 +631,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(model ? { model } : {}),
     ...(askedBy ? { askedBy } : {}),
     ...(card ? { card } : {}),
+    ...(grant ? { queue: grant.queue } : {}),
     // The card is In Progress while its job is open: moved inside the jobs chain, right after the job is saved, so the
     // board says so before anything can end the job.
     ...(parsed && card && cardBot ? { afterCreate: () => startCard(cardBot, card, ctx, o) } : {}),

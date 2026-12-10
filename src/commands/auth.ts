@@ -311,7 +311,7 @@ export async function authSetPassword(password: string | null, deps: AuthCliDeps
   if (password === null) {
     // Removing the only way in is a foot-gun worth refusing outright.
     const only = (s: AuthState) => !s.credentials.some(c => !c.localOnly) && !s.pinHash
-    const state = await updateAuth(dir, s => (only(s) ? null : { ...s, passwordHash: null }))
+    const state = await updateAuth(dir, s => (only(s) ? null : { ...s, passwordHash: null, ownerRevokes: (s.ownerRevokes ?? 0) + 1 }))
     if (only(state)) return 'Refusing: that is the only login method configured — you would lock yourself out.\n'
     return state.pinHash ? 'Password fallback removed. The PIN still works.\n' : 'Password fallback removed. Passkeys only.\n'
   }
@@ -319,7 +319,7 @@ export async function authSetPassword(password: string | null, deps: AuthCliDeps
     return 'Too short — use at least 12 characters. This is the fallback for a device with no biometrics,\nso it is the weakest way in and should not be guessable.\n'
   }
   const passwordHash = await hashPassword(password)
-  await updateAuth(dir, s => ({ ...s, passwordHash }))
+  await updateAuth(dir, s => ({ ...s, passwordHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1 }))
   return 'Password fallback set (argon2id).\n'
 }
 
@@ -350,7 +350,7 @@ export async function authPin(pin: string | null, deps: AuthCliDeps = {}): Promi
         return null
       }
       said = 'PIN off. Browsers that used it stay signed in; end that with: seeyourai auth logout-all\n'
-      return { ...s, pinHash: null }
+      return { ...s, pinHash: null, ownerRevokes: (s.ownerRevokes ?? 0) + 1 }
     })
     return said
   }
@@ -358,7 +358,7 @@ export async function authPin(pin: string | null, deps: AuthCliDeps = {}): Promi
   if (problem) return `Not set: ${problem}.\n`
   const pinHash = await hashPassword(pin)
   let before: AuthState | undefined
-  const state = await updateAuth(dir, s => { before = s; return { ...s, pinHash } })
+  const state = await updateAuth(dir, s => { before = s; return { ...s, pinHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1 } })
   const had = !!before?.pinHash
   return [
     `PIN ${had ? 'changed' : 'set'}.${had ? ' Browsers that used the old one stay signed in; end that with: seeyourai auth logout-all' : ''}`,

@@ -8,7 +8,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
-import { localChatFeed, localJobs, localPush, localWorkerCommands, webRoute, type DashboardOpts } from './web-routes.ts'
+import { localChatFeed, localJobs, localPush, localWorkerCommands, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
 import { FEED_IDLE_S, NOTIFY_FEED_PATH } from './notify-routes.ts'
 import { createRemoteServices } from './remote-services.ts'
 import { dashboardSpeech } from './voice-routes.ts'
@@ -54,6 +54,7 @@ import { probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { ensureWorkerCert, probeCert } from '../lib/jobs/worker-trust.ts'
 import { RESERVED_WORKER_NAMES } from '../lib/jobs/local-jobs.ts'
 import { createLocalJobRunner, type LocalJobRunner } from './local-jobs.ts'
+import type { WorkQueue } from './work-queue.ts'
 import { createWorkerService, type DaemonWorkerService, type WorkerServiceOpts } from './worker-service.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { checkShortSignIn } from '../lib/access/short-signin.ts'
@@ -247,9 +248,11 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false })
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
+  let workQueue: WorkQueue | undefined
   const jobTimer = setInterval(() => {
     void jobs.sweepAll().catch(e => console.error('daemon: jobs: sweep failed:', e))
     void workerCommands.sweep().catch(e => console.error('daemon: worker management: sweep failed:', e))
+    void workQueue?.tick()
   }, opts.jobSweepMs ?? 15_000)
   jobTimer.unref?.()
   // The open full terminals: the devices page ends a browser's at once when its switch goes off.
@@ -291,6 +294,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         : undefined
   const localRunner: LocalJobRunner | undefined = opts.localRunner === false ? undefined : (opts.localRunner ?? (opts.seeyouraiHome ? createLocalJobRunner({ home: opts.seeyouraiHome, jobs }) : undefined))
   localRunnerRef = localRunner
+  workQueue = opts.workQueue ?? localWorkQueue({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify: identifyNode, workerCommands, ...(localRunner ? { localRunner } : {}) })
   let tlsServer: { stop: (force?: boolean) => void; port?: number } | undefined
   const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
   let workerServer: { stop: (force?: boolean) => void; port?: number } | undefined
@@ -310,7 +314,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // Owner grants waiting to be told (lib/access/owner-notice): at once after a grant, and on the sweep below.
   const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
   const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
-  const web = webRoute({ ...opts, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workerCommands, identifyNode, terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
+  const web = webRoute({ ...opts, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workQueue, workerCommands, identifyNode, terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
