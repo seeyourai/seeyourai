@@ -20,6 +20,7 @@ import { Link } from './bot-parts.tsx'
 import { BotMenuProvider } from './BotPageMenu.tsx'
 import { BotSidebar, sidebarOpenFrom } from './BotSidebar.tsx'
 import { BotTopbar } from './BotTopbar.tsx'
+import { CallBubble } from './CallBubble.tsx'
 import { ListSplit } from './ListSplit.tsx'
 import { NavMenu } from './NavMenu.tsx'
 import { OpenInAppBar } from './OpenInApp.tsx'
@@ -146,6 +147,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
         <SidebarProvider defaultOpen={openOnLoad()} className="contents!">
           <BotMenuProvider>
           <ReplyAlert route={route} />
+          <CallBubble talkPage={route.tab === 'talk'} embed={false} />
           <ListSplit sidebar={<BotSidebar route={route} signOut={signOut && <SignOut onSignOut={signOut} />} />}>
           <div className="app">
             <header className="topbar">
