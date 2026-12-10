@@ -90,7 +90,7 @@ Settings → Model starts with **Runs on**: Claude Code, Antigravity, Grok Build
 | "Working" on Home, model on Home | yes, from its hooks |
 | Its instructions and skills | `AGENTS.md` / `CLAUDE.md`; skills from `.agents/skills/` and `.grok/skills/` |
 | Telegram | no |
-| Plan limits | shown beside Claude's in `seeyourai limits` and on Usage → Agents and limits when `grok usage --json` reports them (grok 1.0.106 prints "can't show your plan's usage here yet" outside its TUI, shown as "not available from Grok yet") |
+| Plan limits | shown in `seeyourai limits` and on Usage → Agents and limits. Uses `grok usage --json` or Grok's billing lookup on the shell route. Both read account usage without sending a model prompt. |
 | Cost, token use, signed-out alert, sub-agent count | no |
 | Permission prompts in chat | no |
 

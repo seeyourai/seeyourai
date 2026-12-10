@@ -28,6 +28,26 @@ const SAMPLE_WINDOWS_JSON = JSON.stringify({
 })
 
 const CANT_SHOW_YET_MSG = "Error: `grok usage` can't show your plan's usage here yet. Run /usage inside grok instead."
+const BILLING_REQUEST = '{"jsonrpc":"2.0","id":1,"method":"_x.ai/billing","params":{}}'
+const BILLING_REPLY = JSON.stringify({ jsonrpc: '2.0', id: 1, result: JSON.parse(SAMPLE_BILLING_JSON) })
+const BILLING_SIGNED_OUT = '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Authentication required"}}'
+
+function billingFallback(reply: string, marker?: string): string {
+  return `
+if [ "$*" = 'usage --json' ]; then
+  cat <<'EOF' >&2
+${CANT_SHOW_YET_MSG}
+EOF
+  exit 1
+fi
+[ "$#" -eq 5 ] && [ "$1" = agent ] && [ "$2" = --no-leader ] &&
+  [ "$3" = stdio ] && [ "$4" = --leader-socket ] && [ "$5" = "$HOME/leader.sock" ] || exit 2
+[ "$GROK_HOME" != "$HOME/.grok" ] || exit 3
+IFS= read -r request && [ "$request" = '${BILLING_REQUEST}' ] || exit 4
+${marker ? `printf '%s\\n' billing >> "${marker}"` : ''}
+printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"pct":99}}' '${reply}'
+`
+}
 
 function writeFakeGrok(dir: string, scriptBody: string): string {
   mkdirSync(dir, { recursive: true })
@@ -159,7 +179,7 @@ describe('grokLimits', () => {
     expect(formatGrokLimits(r)).toBe('')
   })
 
-  test('maps "can\'t show your plan\'s usage here yet" to unavailable (not an error)', async () => {
+  test('shows unavailable when neither source can report usage', async () => {
     const home = join(root, 'home')
     const binDir = join(root, 'bin')
     writeFakeGrok(binDir, `cat <<'EOF' >&2\n${CANT_SHOW_YET_MSG}\nEOF\nexit 1`)
@@ -173,12 +193,23 @@ describe('grokLimits', () => {
       ok: false,
       installed: true,
       unavailable: true,
-      error: 'not available from Grok yet',
+      error: 'Grok plan usage unavailable: billing lookup did not return usage',
     })
     const text = formatGrokLimits(r)
     expect(text).toContain('Grok plan usage')
-    expect(text).toContain('not available from Grok yet')
+    expect(text).toContain('Grok plan usage unavailable')
     expect(text).not.toContain("couldn't read")
+  })
+
+  test('reports a signed-out billing lookup as unavailable', async () => {
+    const bin = writeFakeGrok(join(root, 'bin'), billingFallback(BILLING_SIGNED_OUT))
+    const result = await grokLimits({ bin, home: join(root, 'home'), env: { HOME: root, PATH: '/bin:/usr/bin' } })
+    expect(result).toEqual({
+      ok: false,
+      installed: true,
+      unavailable: true,
+      error: 'Grok plan usage unavailable: sign in to Grok Build',
+    })
   })
 
   test('maps other failures to "couldn\'t read"', async () => {
@@ -329,14 +360,15 @@ describe('seeyourai limits CLI with fake grok', () => {
     expect(parsed.codex.limits.map((w: { windowLabel: string }) => w.windowLabel)).toEqual(['5-hour', '7-day'])
     expect(parsed.grok.limits[0].pct).toBe(28)
 
-    // "can't show your plan's usage here yet" -> "not available from Grok yet"
+    // Both sources unavailable: keep the old reading and label it stale.
     writeFakeGrok(binDir, `cat <<'EOF' >&2\n${CANT_SHOW_YET_MSG}\nEOF\nexit 1`)
     const unavailRes = await execCapture([process.execPath, 'run', 'src/cli.ts', 'limits', '--fresh'], {
       cwd: join(import.meta.dir, '..'),
       env: cliEnv,
     })
     expect(unavailRes.code).toBe(0)
-    expect(unavailRes.stdout).toContain('not available from Grok yet')
+    expect(unavailRes.stdout).toContain('Grok plan usage unavailable')
+    expect(unavailRes.stdout).toContain('stale')
     expect(unavailRes.stdout).not.toContain("couldn't read")
 
     // Other failure -> "couldn't read"
@@ -372,7 +404,7 @@ describe('Usage page /api/capacity and /api/capacity/plan with fake grok', () =>
     rmSync(root, { recursive: true, force: true })
   })
 
-  test('GET /api/capacity reads cached grokPlan; POST /api/capacity/plan runs fake grok and updates cache', async () => {
+  test('POST refresh falls back to billing and GET serves the updated meter from cache', async () => {
     const home = join(root, 'home')
     const botsDir = join(root, 'bots')
     const binDir = join(root, 'bin')
@@ -387,7 +419,7 @@ describe('Usage page /api/capacity and /api/capacity/plan with fake grok', () =>
     writeFileSync(join(home, 'cache', 'grok-limits.json'), JSON.stringify(cachedGrok))
 
     const marker = join(root, 'grok-ran')
-    writeFakeGrok(binDir, `echo ran >> "${marker}"\nprintf '%s\\n' '${SAMPLE_BILLING_JSON}'`)
+    writeFakeGrok(binDir, billingFallback(BILLING_REPLY, marker))
     writeFakeCodex(binDir)
     process.env.PATH = `${binDir}:/usr/bin:/bin`
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'example-token'
@@ -413,12 +445,12 @@ describe('Usage page /api/capacity and /api/capacity/plan with fake grok', () =>
     expect(refreshed.status).toBe(200)
     expect(refreshed.body.ok).toBe(true)
     expect(refreshed.body.grokPlan.ok).toBe(true)
-    expect(refreshed.body.grokPlan.limits[0].pct).toBe(28)
-    const grokRuns = readFileSync(marker, 'utf8').trim().split('\n').length
-    expect(grokRuns).toBe(1)
+    expect(refreshed.body.grokPlan.limits[0]).toMatchObject({ pct: 28, resetsAt: '2027-01-01T00:00:00.000Z' })
 
     const after = await call('/api/capacity?window=today')
     expect(after.body.grokPlan.limits[0].pct).toBe(28)
+    expect(after.body.grokPlan.source).toBe('cache')
+    expect(readFileSync(marker, 'utf8')).toBe('billing\n')
     expect(refreshed.body.codexPlan.limits[0].pct).toBe(17)
     expect(after.body.codexPlan.limits[1].pct).toBe(41)
   })
