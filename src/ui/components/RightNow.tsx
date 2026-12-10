@@ -30,6 +30,7 @@ import { Link } from './bot-parts.tsx'
 import { holdFocus, previewCard, setPaneBot, usePreview } from '../card-preview.ts'
 import { CardPreviewPane } from './CardPreview.tsx'
 import { Badge } from '@/components/ui/badge'
+import { HelpersSheet } from './HelpersSheet.tsx'
 import { NeedsYouChip } from './board-chips.tsx'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -132,13 +133,29 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
       {data.running > 0 && (
         <Section title="Running now" count={String(data.running)} testid="right-now-running">
           <ItemGroup className="gap-0">
-            <Item size="xs" role="listitem">
-              <ItemMedia><LoaderCircleIcon className="size-4 text-ok motion-safe:animate-spin" aria-hidden="true" /></ItemMedia>
-              <ItemContent>
-                <ItemTitle className="font-normal">{data.running === 1 ? '1 helper at work' : `${data.running} helpers at work`}</ItemTitle>
-                <ItemDescription className="text-xs">Sub-agents in its session</ItemDescription>
-              </ItemContent>
-            </Item>
+            <HelpersSheet
+              bot={bot} side="right"
+              plain={(
+                <Item size="xs" role="listitem">
+                  <ItemMedia><LoaderCircleIcon className="size-4 text-ok motion-safe:animate-spin" aria-hidden="true" /></ItemMedia>
+                  <ItemContent>
+                    <ItemTitle className="font-normal">{data.running === 1 ? '1 helper at work' : `${data.running} helpers at work`}</ItemTitle>
+                    <ItemDescription className="text-xs">Sub-agents in its session</ItemDescription>
+                  </ItemContent>
+                </Item>
+              )}
+            >
+              <Item asChild size="xs" role="listitem">
+                <button type="button" className="w-full text-left" data-testid="right-now-helpers">
+                  <ItemMedia><LoaderCircleIcon className="size-4 text-ok motion-safe:animate-spin" aria-hidden="true" /></ItemMedia>
+                  <ItemContent>
+                    <ItemTitle className="font-normal">{data.running === 1 ? '1 helper at work' : `${data.running} helpers at work`}</ItemTitle>
+                    <ItemDescription className="text-xs">Tap to see what they are doing</ItemDescription>
+                  </ItemContent>
+                  <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                </button>
+              </Item>
+            </HelpersSheet>
           </ItemGroup>
         </Section>
       )}

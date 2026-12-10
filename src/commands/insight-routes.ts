@@ -7,6 +7,7 @@ import { homedir } from 'node:os'
 import { leadBot, leadHasFullScope } from '../lib/bot/lead-bot.ts'
 import { botEnvPath, botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { gatherCapacity, isCapacityWindow } from '../lib/claude/capacity.ts'
+import { helperSteps, listHelpers } from '../lib/claude/helpers.ts'
 import { planLimits } from '../lib/claude/plan-limits.ts'
 import { browseBotDir, fileBrowserPolicy, readBotAsset, readBotFile } from '../lib/bot/botfiles.ts'
 import { gatherLinks, LINKS_FILE } from '../lib/bot/bot-links.ts'
@@ -77,6 +78,7 @@ function withClaudeModel(botCmd: string, model: string): string {
   return model ? withFlagValue(botCmd, '--model', model) : withModelFlag(botCmd, '--model', '')
 }
 
+const HELPERS_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/helpers$/
 const MODEL_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/model$/
 const ACTIVITY_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/activity$/
 /** The same for a bot on another host: `<bot>@<host>` (the `@` arrives as %40). */
@@ -389,6 +391,34 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   // carries `operator: true` when it is the operator's own direct chat.
   // For `<bot>@<host>` the same list is read from that host (remote-chat-proxy.ts activity()): this
   // device needs full access, so a host calling in can never relay through here to a third.
+  // GET /api/bot/<name>/helpers: what each sub-agent of its live session is doing (lib/claude/helpers.ts):
+  // running first, then those that finished in the last two hours, each with its newest step as one
+  // line. ?id=<helper> answers that helper's last steps instead. The same level as the sub-agent count
+  // in /api/fleet and /api/capacity (a chat device): descriptions and tool names, never a tool's output.
+  const helpersRoute = HELPERS_RE.exec(url.pathname)
+  if (helpersRoute) {
+    if (req.method !== 'GET') return no('GET only', 405)
+    try {
+      const ref = await resolveBotRef(helpersRoute[1]!, bots)
+      if (!ref) return no(`unknown bot: ${helpersRoute[1]}`, 404)
+      const home = homeOf(o)
+      const bot = {
+        name: ref.name,
+        dir: ref.dir,
+        running: await o.hasSession(ref.session),
+        projectsRoot: await readFile(botEnvPath(botsDirOf(home), ref.name), 'utf8')
+          .then(t => declaredProjectsRoot(parseEnvFile(t), home, ref.name)).catch(() => undefined),
+      }
+      const id = url.searchParams.get('id')
+      if (id !== null) {
+        const steps = await helperSteps(bot, id)
+        return steps ? Response.json({ id, steps }, nostore) : no(`no such helper: ${id}`, 404)
+      }
+      return Response.json({ helpers: await listHelpers(bot) }, nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
   // GET /api/bot/<name>/model: the model it last ran on (read off its transcript), the model its
   // launch command names if any, and the configured effort with where that comes from. A model
   // id and a level are no one's words, so no full access is needed. Cheap: one tail read.

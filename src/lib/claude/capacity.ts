@@ -59,6 +59,8 @@ export interface AgentRecord {
   startedAt: number
   lastAt: number
   running: boolean
+  /** The agent's transcript file (read for its latest steps: helpers.ts). Never sent to the page. */
+  file?: string
   /** [bucket start ms, tokens], see agent-scan.ts BUCKET_MS. */
   buckets: Array<[number, Tokens]>
 }
@@ -331,6 +333,8 @@ export interface GatherCapacityOpts {
   root?: string
   /** Default: one cache for the process, so polls only read what was appended. */
   cache?: ScanCache
+  /** Look back to this time (ms) instead of the window's start (helpers.ts asks for the last two hours). */
+  since?: number
 }
 
 let shared: ScanCache | null = null
@@ -351,7 +355,7 @@ interface Found {
 export async function gatherCapacityInput(o: GatherCapacityOpts): Promise<CapacityInput> {
   const now = o.now ?? Date.now()
   const cache = o.cache ?? (shared ??= createScanCache())
-  const start = windowStart(o.window, now)
+  const start = o.since ?? windowStart(o.window, now)
   // `now` looks only at files that could still be running.
   const fileStart = start === null ? now - FRESH_MS : Math.min(start, now - FRESH_MS)
   const sessions: SessionRecord[] = []
@@ -438,6 +442,7 @@ export async function gatherCapacityInput(o: GatherCapacityOpts): Promise<Capaci
           startedAt: f.scan.firstTs ?? lastAt,
           lastAt,
           running: isRunning.has(f.id),
+          file: join(sub, `agent-${f.id}.jsonl`),
           buckets: [...f.scan.buckets],
         })
       }
