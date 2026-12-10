@@ -160,13 +160,14 @@ export async function hasTrackedChanges(dir: string, paths: string[] = ['.']): P
   return unstaged.code !== 0 || staged.code !== 0
 }
 
-/** Tracked files missing from the working tree (deleted or moved away), with their blob ids: two calls, however many. */
-export async function deletedTracked(dir: string): Promise<{ path: string; blob: string }[]> {
-  const gone = await git(dir, ['ls-files', '--deleted', '--full-name', '-z'])
+/** Tracked files missing from the working tree (deleted or moved away), with their blob ids: two calls, however many. Under the folder `dir` is in, and under `also` (pathspecs) too. */
+export async function deletedTracked(dir: string, also: string[] = []): Promise<{ path: string; blob: string }[]> {
+  // `ls-files --deleted` does not see a file behind a link that now stands where its folder was (a moved agent folder), `diff` does.
+  const gone = await git(dir, also.length ? ['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', '--', '.', ...also] : ['ls-files', '--deleted', '--full-name', '-z'])
   if (gone.code !== 0) return []
   const paths = new Set(gone.stdout.split('\0').filter(Boolean))
   if (!paths.size) return []
-  const staged = await git(dir, ['ls-files', '-s', '--full-name', '-z'])
+  const staged = await git(dir, ['ls-files', '-s', '--full-name', '-z', ...(also.length ? ['--', '.', ...also] : [])])
   if (staged.code !== 0) return []
   const out: { path: string; blob: string }[] = []
   for (const rec of staged.stdout.split('\0').filter(Boolean)) {

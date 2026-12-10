@@ -174,7 +174,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         </Field>
 
         {!settled && <>
-        <div className="small muted mt-3" data-testid="where-path">Its folder will be inside your brain folder: {info?.botsFolder ?? '~/brain/bots'}/agent_… · <Link to="/machines#brain-folder">Change in Brain folder</Link></div>
+        <div className="small muted mt-3" data-testid="where-path">Its folder will be inside your brain folder: {info?.agentsFolder ?? '~/brain/agents'}/agent_… · <Link to="/machines#brain-folder">Change in Brain folder</Link></div>
 
         <Section title="Runs on" className="mt-4">
           <div role="radiogroup" aria-label="Runs on">

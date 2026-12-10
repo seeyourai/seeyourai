@@ -11,8 +11,7 @@ import { wakeBot } from './bot-lifecycle.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { readFile } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
-import { join } from 'node:path'
-import { brainRoot } from '../lib/core/brain-root.ts'
+import { agentsDirOf, brainRoot, legacyBotsDirOf } from '../lib/core/brain-root.ts'
 import { tildeify } from '../lib/core/paths.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import { BotBusyError, botBusy } from '../lib/bot/bot-lock.ts'
@@ -409,7 +408,8 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     if (newPath === 'new-bot' && req.method === 'GET') {
       const home = create.home ?? homedir()
       const hs = await readHarnessState('', d.harnessProbe ?? realProbe)
-      return Response.json({ host: (d.hostName ?? hostname)().split('.')[0], user: userInfo().username, botsFolder: tildeify(join(brainRoot(create.seeyouraiHome), 'bots'), home), consent: CONSENT, replies: REPLIES, minContext: MIN_CONTEXT, harnesses: hs.harnesses }, nostore)
+      return Response.json({ host: (d.hostName ?? hostname)().split('.')[0], user: userInfo().username, agentsFolder: tildeify(agentsDirOf(brainRoot(create.seeyouraiHome)), home), botsFolder: tildeify(legacyBotsDirOf(brainRoot(create.seeyouraiHome)), home), // botsFolder: kept for a dashboard page older than this daemon
+        consent: CONSENT, replies: REPLIES, minContext: MIN_CONTEXT, harnesses: hs.harnesses }, nostore)
     }
     if (newPath) {
       const body = request(await req.json().catch(() => null))

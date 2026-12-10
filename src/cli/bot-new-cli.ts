@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from '../lib/core/args.ts'
 import { expandTilde, tildeify } from '../lib/core/paths.ts'
 import { newBotId } from '../lib/bot/bot-id.ts'
-import { brainRoot } from '../lib/core/brain-root.ts'
+import { agentsDirOf, brainRoot } from '../lib/core/brain-root.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
 import { chooseModel, chooseReplies } from '../commands/bot-create.ts'
 import { listModels } from '../commands/bot-provider.ts'
@@ -108,7 +108,7 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
     await need('name', 'Name? ', v => { r.name = v }, r.name !== '')
     if (values.dir === undefined && values.repo === undefined) {
       say('Where does it live?')
-      say(`  1) A new folder in your brain, ${tildeify(join(brainRoot(d.seeyouraiHome), 'bots', r.id ?? ''), d.home ?? homedir())}  (Enter)`)
+      say(`  1) A new folder in your brain, ${tildeify(join(agentsDirOf(brainRoot(d.seeyouraiHome)), r.id ?? ''), d.home ?? homedir())}  (Enter)`)
       say('  2) A folder you have')
       const kinds: Record<string, Where> = { '': 'new', 1: 'new', 2: 'existing' }
       let w: Where | undefined

@@ -3,6 +3,7 @@
 // changes process.env: what a child gets is in `childEnv`. The .env files are read with
 // env-file.ts's plain KEY=VALUE parser, so nothing in them is expanded or run.
 
+import { repairLegacyLink } from './agent-folder.ts'
 import { mkdir, readdir } from 'node:fs/promises'
 import { DATA_DIR_ENV, agentDataDir, ensureAgentDataDir } from './data-dir.ts'
 import { defaultHarnessHome } from '../core/harness-home.ts'
@@ -186,6 +187,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   // the clone, and the clone itself would then fail. So does one with no repo to
   // clone and no BOT_DIR, which would start in an empty folder instead of failing.
   const isClone = declared.BOT_REPO || (declaredName && botDir === cloneDir(seeyouraiHome, declaredName))
+  // A move to agents/ that stopped half way: make its link first, so the next line does not make an empty folder in its place.
+  repairLegacyLink(botDir)
   if (!isClone || existsSync(botDir)) {
     await mkdir(stateDir, { recursive: true })
     // The state dir ignores itself. Without this, a git brain with no .gitignore

@@ -34,6 +34,7 @@ import {
   verifyRef,
 } from '../lib/system/git.ts'
 import { isDir } from '../lib/core/paths.ts'
+import { legacyPathOf } from '../lib/bot/agent-folder.ts'
 import { findHeld, findHeldDeletions, isHeldDeletion, readAllow, readHeld, saveHeld, type Held } from '../lib/bot/brain-guard.ts'
 import { relative } from 'node:path'
 import { realpath } from 'node:fs/promises'
@@ -53,7 +54,11 @@ export async function computeGuard(ctx: BotContext, extraPaths: string[], now: (
   if (!root) return { held: [], untracked }
   const prefix = relative(root, await realpath(ctx.botDir))
   const pre = prefix ? `${prefix}/` : ''
-  const deleted = await deletedTracked(ctx.botDir)
+  // A folder moved from bots/<id> to agents/<id> (lib/bot/agent-folder.ts): the same files at the old path
+  // are gone from the tree, and a plain look from here does not see them. Seen, a moved file is a move and
+  // not a new working file to hold back. Only the new place is committed here; the old one is left as it is.
+  const legacy = legacyPathOf(prefix)
+  const deleted = await deletedTracked(ctx.botDir, legacy ? [`:(top)${legacy}`] : [])
   const deletedBlobs = new Set(deleted.map(d => d.blob))
   const held = await findHeld(ctx.botDir, root, pre, untracked, {
     deletedBlobs: async () => deletedBlobs,

@@ -9,7 +9,7 @@ import { defaultClaudeProjects } from '../lib/core/harness-home.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { breakTotal, costParts, zeroBreak, type CostBreakdown } from '../lib/claude/pricing.ts'
 import { hasAny, TranscriptCache, type TranscriptFold } from '../lib/claude/transcript-cache.ts'
-import { escapeCwd } from '../lib/claude/transcript.ts'
+import { cwdKeys, escapeCwd } from '../lib/claude/transcript.ts'
 
 // Re-exported for callers of this module; pricing itself is in lib/claude/pricing.ts.
 export type { CostBreakdown }
@@ -240,7 +240,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
   const weekStart = startOfWeek(now)
   const base = expandTilde(opts.claudeProjectsDir ?? defaultClaudeProjects())
   const byEncoded = new Map<string, string>() // encoded dir → bot name
-  for (const b of opts.bots ?? []) byEncoded.set(escapeCwd(b.dir), b.name)
+  for (const b of opts.bots ?? []) for (const k of cwdKeys(b.dir)) byEncoded.set(k, b.name)
 
   let dirs: string[] = []
   try {

@@ -212,7 +212,7 @@ describe('make', () => {
     const base = await up()
     const r = await call(`${base}/api/new-bot`, NEW)
     expect(r).toMatchObject({ status: 200, body: { made: { name: 'scout' } } })
-    expect(r.body.made.dir).toMatch(/\/brain\/bots\/agent_[0-9a-f]{32}$/)
+    expect(r.body.made.dir).toMatch(/\/brain\/agents\/agent_[0-9a-f]{32}$/)
     expect(r.body.ready).toBeUndefined()
     expect(sessions.has('scout')).toBe(true)
     expect(statSync(join(bh, 'bots', 'scout.env')).mode & 0o777).toBe(0o600)
@@ -297,7 +297,8 @@ describe('make', () => {
   test('the folder it would use is named by the host, and no personal path leaks', async () => {
     const base = await up()
     const r = (await call(`${base}/api/new-bot`)).body
-    expect(r.botsFolder).toBe('~/.seeyourai/brain/bots')
+    expect(r.agentsFolder).toBe('~/.seeyourai/brain/agents')
+    expect(r.botsFolder).toBe('~/.seeyourai/brain/bots') // kept for a dashboard page older than this daemon
     expect(r.consent.claude).toContain('auto mode')
   })
 })

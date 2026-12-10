@@ -17,7 +17,7 @@ import { declaredBotDir } from '../lib/bot/config.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { expandTilde } from '../lib/core/paths.ts'
-import { brainRoot } from '../lib/core/brain-root.ts'
+import { agentsDirOf, brainRoot } from '../lib/core/brain-root.ts'
 import { readAboutYou } from '../lib/bot/about-you.ts'
 import { mailServerSpec, missingChannelServer } from '../lib/channels/channel-setup.ts'
 import { execGroup } from '../lib/system/proc.ts'
@@ -54,7 +54,7 @@ export interface NewBotRequest {
   where: Where
   /** Its permanent ID (lib/bot/bot-id.ts). Absent = made here. A new folder is named after it. */
   id?: string
-  /** Default <brain>/bots/<its ID> (lib/core/brain-root.ts); the page never sends one, `seeyourai bot new --dir` may. */
+  /** Default <brain>/agents/<its ID> (lib/core/brain-root.ts); the page never sends one, `seeyourai bot new --dir` may. */
   dir?: string
   repo?: string
   /** A starting point (lib/bot/bot-templates.ts); absent = assistant. */
@@ -247,7 +247,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
 
   // --- folder
   const typed = oneLine(r.dir ?? '')
-  const asked = expandTilde(typed || join(brainRoot(d.seeyouraiHome), 'bots', id), home)
+  const asked = expandTilde(typed || join(agentsDirOf(brainRoot(d.seeyouraiHome)), id), home)
   const dir = isAbsolute(asked) ? resolve(asked) : asked
   let instructionsFile: string | null = null
   const folder = (): string | null => {

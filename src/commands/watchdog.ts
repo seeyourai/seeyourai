@@ -36,6 +36,7 @@ import {
 import { OWN_TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
+import { moveAtLaunch } from '../lib/bot/agent-folder.ts'
 import { writeStartedFrom } from '../lib/bot/started-from-file.ts'
 import { permissionModeOf } from '../lib/bot/permission-mode.ts'
 import type { StartedFrom } from '../lib/bot/started-from.ts'
@@ -148,6 +149,8 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   // Its BOT_HARNESS names a tool this seeyourai cannot start (lib/harness/harness.ts).
   if (ctx.harnessError) throw new Error(`${ctx.botName} is not launched: ${ctx.harnessError}`)
   if (ctx.harnessWarning) await log(`WARNING: ${ctx.harnessWarning}`)
+  // Its agent is down here: the moment to move a folder at <brain>/bots/<id> to agents/<id> (lib/bot/agent-folder.ts).
+  await moveAtLaunch(ctx.seeyouraiHome, ctx.botEnvPath, ctx.botDir, log)
   await maybeAutoUpdate(ctx, log)
   await watchdogSyncRepo(ctx, log)
   // Another agent tool: none of the Claude Code steps below apply (agy-watchdog.ts).
@@ -511,6 +514,8 @@ export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: St
   let crashes = 0
   const told = new Set<string>()
   for (;;) {
+    // Its agent is down here. A folder at <brain>/bots/<id> moves to agents/<id> now, so the declaration read next names the new one.
+    if (reload) await moveAtLaunch(ctx.seeyouraiHome, ctx.botEnvPath, ctx.botDir, log)
     ctx = await refreshContext(ctx, reload, log)
     const startedAt = Date.now()
     let switched = false
