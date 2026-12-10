@@ -65,19 +65,22 @@ todo('a. new install, SYA-410: after signing in at localhost the owner can add t
 
 // ---------------------------------------------------------------- b. step-up: "confirm it is you"
 
-flow('b. step-up: past 5 minutes, an owner action opens the sign-in sheet in place and then succeeds', async j => {
+flow('b. step-up: past 5 minutes, the computer itself still starts an agent, and "It\'s me" unlocks the rest in place', async j => {
   await setPin(j.inst.home)
   const { page } = await j.open()
   await signInWithPin(page, j.inst.local(), '/bot/helperbot')
   await ageSessions(j.inst.home, FRESH_PROOF_MS + 1000)
+  await page.reload()
+  // At the computer itself an old sign-in keeps everything but Terminal-level and Owner: no sheet to start an agent.
   await page.getByRole('button', { name: 'Start helperbot' }).click()
-  // No terminal, no new tab: the page asks for the PIN where the person is.
-  await page.locator(SHEET_SECRET).waitFor({ state: 'visible', timeout: 10_000 })
-  expect(j.inst.calls.filter(c => c.includes('new-session')), 'it must not start before the sign-in').toEqual([])
-  await confirmInSheet(page)
-  // ...and the action the person tapped is carried out, with no second tap.
   await until(() => j.inst.sessions.has('helperbot'), true)
   await expect(page.locator(SHEET_SECRET).isVisible()).resolves.toBe(false)
+  // The menu offers to unlock the rest: the same sheet, in place; then the offer is gone, no reload.
+  await page.locator('[data-testid="access-unlock"]').click()
+  await page.locator(SHEET_SECRET).waitFor({ state: 'visible', timeout: 10_000 })
+  await confirmInSheet(page)
+  await until(async () => page.locator('[data-testid="access-unlock"]').isVisible(), false)
+  await expect(page.locator('[data-testid="access-signout"]').isVisible()).resolves.toBe(true)
 })
 
 flow('b. step-up: a wrong PIN says so and keeps the sheet open', async j => {
@@ -85,11 +88,12 @@ flow('b. step-up: a wrong PIN says so and keeps the sheet open', async j => {
   const { page } = await j.open()
   await signInWithPin(page, j.inst.local(), '/bot/helperbot')
   await ageSessions(j.inst.home, FRESH_PROOF_MS + 1000)
-  await page.getByRole('button', { name: 'Start helperbot' }).click()
+  await page.reload()
+  await page.locator('[data-testid="access-unlock"]').click()
   await page.locator(SHEET_SECRET).fill('000000')
   await page.getByRole('button', { name: 'Sign in and continue' }).click()
   await page.locator('[data-testid="owner-signin-error"]').waitFor({ state: 'visible', timeout: 10_000 })
-  expect(j.inst.sessions.has('helperbot')).toBe(false)
+  await expect(page.locator(SHEET_SECRET).isVisible()).resolves.toBe(true)
 })
 
 todo('b. step-up, SYA-409: past 5 minutes, opening an agent\'s Terminal offers to sign in again in place', async j => {

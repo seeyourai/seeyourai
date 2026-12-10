@@ -335,7 +335,9 @@ describe('the daemon, end to end', () => {
       const a = await (await fetch(`http://127.0.0.1:${h.port}/api/access`)).json() as AccessInfo
       expect([a.profile, a.signIn, a.terminal, a.configured]).toEqual(['locked', 'on', false, false])
       expect((await fetch(`http://127.0.0.1:${h.port}/api/fleet`)).status).toBe(200)
-      expect((await fetch(`http://127.0.0.1:${h.port}/api/fleet`, { headers: BROWSER })).status).not.toBe(200)
+      // A browser here is not let in: it is sent to the sign-in page (which says what to set up), never given JSON.
+      const nav = await fetch(`http://127.0.0.1:${h.port}/api/fleet`, { headers: BROWSER, redirect: 'manual' })
+      expect([nav.status, nav.headers.get('location')]).toEqual([302, '/login?next=%2Fapi%2Ffleet'])
       for (const r of [...OWNER_ROUTES, ...POWER_ROUTES]) expect([r[1], (await send(h.port, r)).status]).toEqual([r[1], 403])
     })
   }, 30_000)

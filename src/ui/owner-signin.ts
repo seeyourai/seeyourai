@@ -4,6 +4,7 @@
 // This file is the logic with no DOM, so tests can run it; the sheet is components/OwnerSignInSheet.tsx.
 
 import { signInText, type SignInMethod } from '../lib/access/sign-in-text.ts'
+import { ACCESS_CHANGED } from './access-state.ts'
 
 export type { SignInMethod }
 
@@ -136,4 +137,7 @@ export function finishOwnerSignIn(ok: boolean): void {
   current = null
   publish()
   c?.resolve(ok)
+  // What this browser may do changed: the menu and every other reader of /api/access ask again, no reload.
+  const g = globalThis as { dispatchEvent?: (e: Event) => boolean }
+  if (ok && typeof g.dispatchEvent === 'function' && typeof Event === 'function') g.dispatchEvent(new Event(ACCESS_CHANGED))
 }

@@ -9,7 +9,7 @@
 //
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
 
-import { useEffect, type ReactNode } from 'react'
+import { useEffect } from 'react'
 import { ClipboardListIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
 import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
@@ -29,6 +29,7 @@ import { BotRowMenu } from './BotRowMenu.tsx'
 import { GroupLabel, NewGroupButton, useBotGroups, type BotGroupsApi } from './BotGroups.tsx'
 import { computersAction } from '../app-computers.ts'
 import { MenuPanel, pageActions } from './NavMenu.tsx'
+import { AccessActions } from './AccessActions.tsx'
 import { VersionText } from './DashboardVersion.tsx'
 import { ThemeToggle } from './ThemeRow.tsx'
 import { Wordmark } from './Wordmark.tsx'
@@ -123,8 +124,8 @@ function Places({ route }: { route: SidebarRoute }) {
   )
 }
 
-/** `signOut`: the Sign out button, on a shared device (at the foot of the column). */
-export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: ReactNode }) {
+/** At the foot of the column: unlock full access and Sign out (AccessActions). */
+export function BotSidebar({ route }: { route: SidebarRoute }) {
   const { bots, factsOf, needCount, list } = useBotList()
   useBotNames()
   const { isMobile, setOpenMobile, open } = useSidebar()
@@ -230,12 +231,14 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
         {isMobile && (
           <SidebarGroup className="border-t border-sidebar-border">
             <MenuPanel items={menuItems(route).filter(i => !TOP.includes(i.id))} id="sidebar-menu" onPick={close} actions={{ ...pageActions, computers: typeof window === 'undefined' ? null : computersAction(window) }} />
+            <AccessActions onPick={close} />
           </SidebarGroup>
         )}
         <SidebarGroup className="pt-0"><VersionText /></SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className={`gap-0 p-0${!isMobile && signOut ? ' border-t border-sidebar-border' : ''}`}>
-        {!isMobile && signOut && <div className="p-2">{signOut}</div>}
+      <SidebarFooter className={`gap-0 p-0${!isMobile ? ' border-t border-sidebar-border' : ''}`}>
+        {/* Unlock and Sign out (any session; a shared device's Sign out is this one too). */}
+        {!isMobile && <AccessActions />}
       </SidebarFooter>
     </Sidebar>
   )
