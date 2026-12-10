@@ -28,7 +28,7 @@ import { botEnvPath, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { readFile } from 'node:fs/promises'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
-import { findJobApiKey } from '../lib/jobs/job-key.ts'
+import { agentAllowsJobsFrom, findJobApiKey } from '../lib/jobs/job-key.ts'
 import { chooseRunner, isRunnerChoice, jobLimits, RUNNER_CHOICES, type RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { changeBoard, loadBoard, resolveCardId } from '../lib/bot/board.ts'
 import { HUMAN, isDone, isHuman } from '../lib/bot/board-model.ts'
@@ -423,7 +423,12 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (owner) return owner
     const b = await body(req)
     if (!b || typeof b.bot !== 'string' || typeof b.card !== 'string') return no('send {bot, card, on?}', 400)
-    return createJob(req, ctx, o, { bot: b.bot, card: b.card, ...(typeof b.on === 'string' && b.on ? { on: b.on } : {}) })
+    // The caps the page showed before the press ride along, so a job is never started on terms the owner did not see.
+    return createJob(req, ctx, o, {
+      bot: b.bot, card: b.card, ...(typeof b.on === 'string' && b.on ? { on: b.on } : {}),
+      ...(typeof b.maxBudgetUsd === 'number' ? { shownBudgetUsd: b.maxBudgetUsd } : {}),
+      ...(typeof b.maxTurns === 'number' ? { shownTurns: b.maxTurns } : {}),
+    })
   }
   if (p === '/api/jobs/terms') {
     if (req.method !== 'GET') return no('GET only', 405)
@@ -586,11 +591,16 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   const buildPackage = agentRef
     ? (jobId: string) => buildAgentPackage({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory') })
     : undefined
+  // An API-key job the owner pressed Run now on: refused if its caps are now higher than the ones the page showed.
+  const limits = pick.runner === 'agent-sdk' ? jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}), owner: await readOwnerLimits(homeOf(o)) }) : undefined
+  if (limits && ((typeof b.shownBudgetUsd === 'number' && limits.maxBudgetUsd > b.shownBudgetUsd) || (typeof b.shownTurns === 'number' && limits.maxTurns > b.shownTurns))) {
+    return no('the limits changed since you looked, check and press again', 409)
+  }
   const r = await o.jobs.create({
     worker, prompt, timeoutSec,
     ...(buildPackage ? { buildPackage } : {}),
     ...(billing ? { billing } : {}),
-    ...(pick.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}), owner: await readOwnerLimits(homeOf(o)) }) } : {}),
+    ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
     ...(repo ? { repo } : {}),
     ...(ref ? { ref } : {}),
     ...(harness ? { harness } : {}),
@@ -628,10 +638,12 @@ async function sdkTerms(url: URL, o: JobRouteOpts): Promise<Response> {
   const limits = jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(decl ? { decl } : {}), owner: await readOwnerLimits(homeOf(o)) })
   const worker = (cardTask && cardWorker(cardTask)) || LOCAL_WORKER
   let keyFrom: 'agent' | 'jobs' | 'none' | 'worker' = 'worker'
+  let problem: string | undefined
+  if (decl) { try { agentAllowsJobsFrom(decl, undefined) } catch (e) { problem = e instanceof Error ? e.message : String(e) } } // the real rule (BOT_JOBS_FROM=*), not a vague "no key"
   if (worker === LOCAL_WORKER) {
-    keyFrom = await findJobApiKey({ home: homeOf(o), agent: ref.name, local: true }).then(f => (f ? (f.from === 'this computer' ? 'jobs' : 'agent') : 'none'), () => 'none' as const)
+    keyFrom = await findJobApiKey({ home: homeOf(o), agent: ref.name, local: true }).then(f => (f ? (f.from === 'this computer' ? 'jobs' : 'agent') : 'none'), (e: unknown) => { problem ??= e instanceof Error ? e.message : String(e); return 'none' as const })
   }
-  return Response.json({ billed: true, ...limits, keyFrom, ...(worker === LOCAL_WORKER ? {} : { worker }) }, nostore)
+  return Response.json({ billed: true, ...limits, keyFrom, ...(problem ? { problem } : {}), ...(worker === LOCAL_WORKER ? {} : { worker }) }, nostore)
 }
 
 /** Move the card to In Progress, as the person when they pressed Run now. A card already there, or a board with no such lane, stays. */

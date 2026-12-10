@@ -3,6 +3,7 @@
 // quiet hours, after a restart). All invented (helperbot, demo-linux), in temp folders. The clock is the test's;
 // nothing sleeps and nothing is sent: the notifier is a fake.
 
+import { billedWords } from '../src/ui/run-now.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -498,5 +499,29 @@ describe('an API-key job (the Agent SDK runner)', () => {
     const req = new Request(`http://x/api/jobs/terms?bot=helperbot&card=${plain.cardId}`)
     const r = (await jobRoutes(req, new URL(req.url), owner, { seeyouraiHome: plain.home, botsDir: join(plain.home, 'bots'), jobs: plain.jobs, identify: async () => null }))!
     expect(await r.json()).toEqual({ billed: false })
+  })
+
+  test('Run now sends the caps it showed; higher caps now are refused with a 409, equal or lower are fine', async () => {
+    const t = await setup({ labels: ['runner:agent-sdk'] })
+    const press = (shown: object) => t.post('/api/jobs/run-now', { bot: 'helperbot', card: t.cardId, ...shown })
+    await writeFile(join(t.home, 'job-limits.json'), '{"maxBudgetUsd": 20, "maxTurns": 300}')
+    // The page showed the default caps, then the owner raised them: refused, nothing made.
+    const r = await press({ maxBudgetUsd: 5, maxTurns: 100 })
+    expect(r.status).toBe(409)
+    expect(await r.text()).toContain('the limits changed since you looked, check and press again')
+    expect(await t.jobs.list()).toEqual([])
+    expect((await press({ maxBudgetUsd: 20, maxTurns: 100 })).status).toBe(409) // one of the two is enough
+    // Showing what it is now (or more) starts it.
+    expect((await press({ maxBudgetUsd: 20, maxTurns: 300 })).status).toBe(201)
+  })
+
+  test('the terms say the real reason when BOT_JOBS_FROM=* is declared, not a vague "no key"', async () => {
+    const t = await setup({ labels: ['runner:agent-sdk'] })
+    await writeFile(join(t.home, 'bots', 'helperbot.env'), `BOT_DIR=${t.botDir}\nBOT_CMD=true\nBOT_JOBS_FROM=*\n`)
+    const req = new Request(`http://x/api/jobs/terms?bot=helperbot&card=${t.cardId}`)
+    const r = (await jobRoutes(req, new URL(req.url), owner, { seeyouraiHome: t.home, botsDir: join(t.home, 'bots'), jobs: t.jobs, identify: async () => null }))!
+    const j = (await r.json()) as { problem?: string; keyFrom?: string }
+    expect(j.problem).toContain('BOT_JOBS_FROM=* is not accepted')
+    expect(billedWords({ billed: true, maxBudgetUsd: 5, maxTurns: 100, keyFrom: 'none', ...(j.problem ? { problem: j.problem } : {}) })).toContain('BOT_JOBS_FROM=* is not accepted')
   })
 })

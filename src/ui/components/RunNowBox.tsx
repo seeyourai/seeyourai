@@ -32,10 +32,11 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
     setBusy(true)
     setError(null)
     try {
-      await api.runNow(bot, task.id)
+      await api.runNow(bot, task.id, terms.data?.billed ? { ...(terms.data.maxBudgetUsd !== undefined ? { maxBudgetUsd: terms.data.maxBudgetUsd } : {}), ...(terms.data.maxTurns !== undefined ? { maxTurns: terms.data.maxTurns } : {}) } : undefined)
       poll.reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+      terms.reload() // the terms may have changed: show the new ones before the next press
     } finally {
       setBusy(false)
     }
