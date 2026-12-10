@@ -3,6 +3,11 @@
 // "This machine". Every decision is made in bot-new.ts, bot-lifecycle.ts,
 // bot-ready.ts, bot-provider.ts and machine-check.ts, which the CLI calls too.
 
+import { readSleepWhy } from './idle-sleep.ts'
+import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
+import { asleepRefusal } from './terminal-routes.ts'
+import { SLEEP_KEY, SleepRefusedError, sleepMinutes } from '../lib/bot/sleep-rules.ts'
+import { wakeBot } from './bot-lifecycle.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { readFile } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
@@ -119,7 +124,7 @@ const jobState = (key: string) => {
 
 let machineCache: { key: string; at: number; checks: Promise<MachineCheck[]> } | undefined
 
-const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove|rename-id)$/
+const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove|rename-id|wake)$/
 const NEW_RE = /^\/api\/(new-bot|new-bot\/plan|new-bot\/models|machine)$/
 
 export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
@@ -240,6 +245,12 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
     if (!allowed.ok) return terminalRefusalResponse(allowed)
     try {
       const body = (await req.json().catch(() => ({}))) as { command?: string }
+      // Asleep: its pane is the watchdog's. Wake it and say so; never type there.
+      const declared = await declaredBot(o.seeyouraiHome, name)
+      if (declared && sleepStateOf(declared.dir) !== 'awake') {
+        if (sleepStateOf(declared.dir) !== 'waking') requestWake(declared.dir, 'a command was sent to it')
+        return asleepRefusal(name)
+      }
       const running = await o.hasSession(name)
       const pane = running ? await capturePane(name) : null
       const decision = decideSend({ raw: String(body.command ?? ''), pane, running })
@@ -341,6 +352,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         if (ownerBypass && key === 'BOT_CMD') await configSet(botsDir, name, PERMISSIONS_KEY, 'bypass')
         return Response.json({ ok: true, path: f, key }, nostore)
       } catch (err) {
+        if (err instanceof SleepRefusedError) return no(err.message, 409)
         return failed(err)
       }
     }
@@ -428,6 +440,8 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       return Response.json({
         bot: name, ...now, dir: bot.dir, session: bot.session, envPath: bot.envPath,
         ...(trouble ? { trouble } : {}),
+        // Sleep when idle is on and it is awake: why it has not gone to sleep (idle-sleep.ts).
+        ...(now.state === 'ready' && sleepMinutes(bot.raw[SLEEP_KEY]) > 0 && readSleepWhy(bot.dir) ? { sleepWhy: readSleepWhy(bot.dir) } : {}),
         ...jobState(jobKey(name)),
         ...(managedElsewhere(bot) ? { managed: managedElsewhere(bot) } : {}),
         ...(service ? { service: { manager: service.manager, id: service.id, file: service.file, loaded: service.loaded } } : {}),
@@ -445,6 +459,10 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       } catch (e) {
         return no(errorText(e), e instanceof UsernameError ? e.status : 500)
       }
+    }
+    if (what === 'wake') {
+      // Asleep (idle-sleep.ts): its watchdog launches it within seconds. Awake: nothing to do.
+      return Response.json({ ok: true, did: await wakeBot(name, life) }, nostore)
     }
     if (what === 'remove' && body?.confirm !== name) return no(`type its name (${name}) to remove it`, 400)
     return await run(jobKey(name), name, what as What, () =>

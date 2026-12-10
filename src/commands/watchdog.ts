@@ -46,7 +46,7 @@ import { assertProviderLaunchable, noteRunning, providerStateDir, seedProviderCo
 import { dropTurn } from './inject.ts'
 import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
 import { notify, launchFastExitsPath } from './notify.ts'
-import { sleep } from '../lib/system/proc.ts'
+import { descendantPids, pidAlive, readProcTable, sleep, type ProcRow } from '../lib/system/proc.ts'
 import { watchdogSyncRepo } from './sync.ts'
 import { provisionAboutYou, provisionAgentFolder, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
 import { checkLaunchDelivery, planLaunchDelivery, undeliveredSnapshot, type DeliveryDeps } from './delivery.ts'
@@ -54,6 +54,8 @@ import { runAgyOnce } from './agy-watchdog.ts'
 import { runCodexOnce } from './codex-watchdog.ts'
 import { runGrokOnce } from './grok-watchdog.ts'
 import { runSdkOnce, type SdkOnceOpts } from './sdk-watchdog.ts'
+import { markAwakeWhenReady, newsSince, noteSleepActive, settleExit, stillBusy, waitForWake, watchForSleep } from './idle-sleep.ts'
+import { clearWakeRequest, markSleepWatcher, sleepStateOf, writeSleepState } from '../lib/bot/sleep-state.ts'
 
 
 // Opt-in harness update (SEEYOURAI_AUTO_UPDATE) at the restart boundary, for a shared clone.
@@ -227,6 +229,26 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
     running = false
   })
 
+  // Sleeping agents (idle-sleep.ts): stop it when the tick says so, and after a wake say awake
+  // once its input box is up. Idle is measured from now.
+  noteSleepActive(ctx.botDir)
+  // Set while stopping it for sleep: the loop waits for it, so `asleep` is written only once every
+  // process of the launch is gone.
+  let sleepStop: Promise<void> | null = null
+  if (tmuxAvailable()) {
+    const stop = () => (sleepStop = stopLaunch(child, fileLog))
+    void watchForSleep({
+      botDir: ctx.botDir, alive: () => running, pane: () => capturePane(ctx.tmuxSession), stop, log: fileLog,
+      news: since => newsSince(ctx, since),
+      busy: pane => stillBusy(ctx, pane),
+    }).catch(err => fileLog(`sleep: watch failed: ${err instanceof Error ? err.message : String(err)}`).catch(() => {}))
+    if (sleepStateOf(ctx.botDir) === 'waking') {
+      void markAwakeWhenReady({ botDir: ctx.botDir, alive: () => running, pane: () => capturePane(ctx.tmuxSession, { escapes: true }) })
+        .then(up => (up ? fileLog('sleep: awake') : undefined))
+        .catch(() => {})
+    }
+  }
+
   // Fire-and-forget, same as bash's backgrounded `auto_accept_dev_channels &`.
   if (tmuxAvailable()) {
     void autoAcceptStartupPrompts(ctx, fileLog, tmuxStartupPane(ctx.tmuxSession, { alive: () => running, stateDir: providerStateDir(ctx.seeyouraiHome, ctx.botName) }), {
@@ -334,6 +356,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   })
 
   const exitCode = await child.exited
+  if (sleepStop) await sleepStop
   if ((await checked) === 'switched') o.onSwitched?.()
 
   // What it said as it ended is still on its screen until the next launch clears it.
@@ -400,6 +423,51 @@ export async function tellCrashLoop(ctx: BotContext, crashes: number, sinceMs: n
   return true
 }
 
+/**
+ * Stop a launch for sleep: SIGTERM to the shell and every process under it (the agent first), then,
+ * once the shell is gone, wait until all of them are, and SIGKILL what is left. Its MCP servers end
+ * with it; a process that outlived it would hold memory the sleep was meant to free.
+ */
+export async function stopLaunch(
+  child: { pid: number; exited: Promise<unknown> },
+  log: Logger,
+  d: { table?: () => Promise<ProcRow[]>; kill?: (pid: number, sig: NodeJS.Signals) => void; alive?: (pid: number) => boolean; wait?: (ms: number) => Promise<void>; graceMs?: number } = {},
+): Promise<void> {
+  const table = d.table ?? readProcTable
+  const kill = d.kill ?? ((pid: number, sig: NodeJS.Signals) => { try { process.kill(pid, sig) } catch { /* gone */ } })
+  const alive = d.alive ?? pidAlive
+  const wait = d.wait ?? sleep
+  const grace = d.graceMs ?? 20_000
+  const before = await table().catch(() => [] as ProcRow[])
+  const pids = [...descendantPids(child.pid, before)]
+  // Who each one is: a pid with another start time or command later is someone else's process.
+  const who = new Map(before.filter(r => pids.includes(r.pid)).map(r => [r.pid, `${r.start}\0${r.command}`]))
+  for (const pid of [...pids].reverse()) kill(pid, 'SIGTERM')
+  kill(child.pid, 'SIGTERM')
+  if (!(await Promise.race([child.exited.then(() => true), wait(grace).then(() => false)]))) kill(child.pid, 'SIGKILL')
+  for (let waited = 0; waited < 10_000 && pids.some(alive); waited += 500) await wait(500)
+  const now = pids.some(alive) ? await table().catch(() => [] as ProcRow[]) : []
+  const left = now.filter(r => who.get(r.pid) === `${r.start}\0${r.command}`).map(r => r.pid)
+  for (const pid of left) kill(pid, 'SIGKILL')
+  if (left.length) await log(`sleep: ${left.length} process(es) of the launch outlived it; killed (pid ${left.join(', ')})`).catch(() => {})
+}
+
+/**
+ * After a launch ended: put to sleep (then no backoff, no crash count, no alert: the loop waits for
+ * a wake), or exited (the usual relaunch delay, and whether to tell the operator of a crash loop).
+ */
+export function exitOutcome(o: { botDir: string; ran: boolean; ranForMs: number; fastExits: number; crashes: number; now?: number }):
+  | { asleep: true; fastExits: 0; crashes: 0 }
+  | { asleep: false; delayMs: number; fastExits: number; crashes: number; tellCrash: boolean } {
+  if (o.ran && settleExit(o.botDir, o.now) === 'asleep') return { asleep: true, fastExits: 0, crashes: 0 }
+  // A woken agent that exits on its own is not waking any more: show it as it is (running, or
+  // crash-looping), and let the crash be told.
+  if (sleepStateOf(o.botDir) === 'waking') writeSleepState(o.botDir, { state: 'awake', at: o.now ?? Date.now() })
+  const decision = relaunchDelay(o.ranForMs, o.fastExits)
+  const crashes = crashStreak(o.crashes, decision.fastExits, o.ran)
+  return { asleep: false, delayMs: decision.delayMs, fastExits: decision.fastExits, crashes, tellCrash: decision.fastExits > 0 && o.ran }
+}
+
 /** What this watchdog (and the channel servers it starts) run from, for the dashboard's old-version flag. Best effort. */
 export async function recordWatchdogStart(ctx: Pick<BotContext, 'stateDir'>, log: Logger, started: StartedFrom): Promise<boolean> {
   const ok = writeStartedFrom(ctx.stateDir, started)
@@ -433,6 +501,12 @@ export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: St
     log('watchdog received SIGTERM/SIGINT, exiting').finally(() => process.exit(0))
   })
 
+  // A watchdog that can put its agent to sleep says so (the tick sleeps no agent without one), and
+  // starts it awake: a restart or a reboot brings the agent up, whatever it was before.
+  markSleepWatcher(ctx.botDir)
+  if (sleepStateOf(ctx.botDir) !== 'awake') writeSleepState(ctx.botDir, { state: 'awake', at: Date.now() })
+  clearWakeRequest(ctx.botDir)
+
   let fastExits = 0
   let crashes = 0
   const told = new Set<string>()
@@ -444,14 +518,21 @@ export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: St
     // Switched to typed delivery (delivery.ts): ended on purpose, so no backoff.
     const ranForMs = switched ? HEALTHY_UPTIME_MS : Date.now() - startedAt
 
-    const decision = relaunchDelay(ranForMs, fastExits)
+    const decision = exitOutcome({ botDir: ctx.botDir, ran, ranForMs, fastExits, crashes })
+    if (decision.asleep) {
+      // Put to sleep on purpose (idle-sleep.ts): not a crash. Launched again when there is a reason.
+      fastExits = 0
+      crashes = 0
+      await waitForWake(ctx, log)
+      continue
+    }
     fastExits = decision.fastExits
-    crashes = crashStreak(crashes, fastExits, ran)
+    crashes = decision.crashes
     if (fastExits > 0) {
       const backoff = `backing off ${(decision.delayMs / 1000).toFixed(0)}s before relaunch`
       await log(ran ? `agent exited after ${(ranForMs / 1000).toFixed(1)}s (fast exit #${fastExits}) — ${backoff}` : `${NO_AGENT} (try #${fastExits}) — ${backoff}`)
       // Not when no agent ran: that is not Claude Code exiting, and was told as it is.
-      if (ran) await tellCrashLoop(ctx, crashes, startedAt)
+      if (decision.tellCrash) await tellCrashLoop(ctx, crashes, startedAt)
     }
     await sleep(decision.delayMs)
   }

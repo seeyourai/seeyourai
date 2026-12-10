@@ -24,7 +24,7 @@ export type PictureSize = 'xs' | 'sm' | 'md' | 'lg'
 export type PictureStatus = 'online' | 'working' | 'needs' | 'starting' | 'off'
 
 /** A bot's status word (bot-status.ts) as the corner mark. */
-export const PICTURE_STATUS: Record<BotStatusKind, PictureStatus> = { online: 'online', needs: 'needs', starting: 'starting', stopped: 'off', offline: 'off' }
+export const PICTURE_STATUS: Record<BotStatusKind, PictureStatus> = { online: 'online', needs: 'needs', starting: 'starting', stopped: 'off', offline: 'off', sleeping: 'off' }
 
 const BOX: Record<PictureSize, string> = { xs: 'size-5', sm: 'size-7', md: 'size-10', lg: 'size-16' }
 const TEXT: Record<PictureSize, string> = { xs: 'text-[9px]', sm: 'text-[12px]', md: 'text-[16px]', lg: 'text-[26px]' }

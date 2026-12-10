@@ -30,6 +30,7 @@ import { parseAtDate } from '../lib/bot/schedule-when.ts'
 import { windowNote } from '../lib/bot/schedule-repeat.ts'
 import { runTag } from '../lib/bot/schedule-runs.ts'
 import { mapImagePaths } from '../../channels/web/inject.ts'
+import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 
 export { tickStamp }
 
@@ -67,6 +68,15 @@ const isFile = (path: string) => {
 const waitingDir = (ctx: BotContext) => join(providerStateDir(ctx.seeyouraiHome, ctx.botName), 'waiting')
 const MAX_WAIT_MS = 60 * 60_000
 
+/** How many schedules wait to be handed to this agent. */
+export function waitingCount(ctx: Pick<BotContext, 'seeyouraiHome' | 'botName'>): number {
+  try {
+    return readdirSync(join(providerStateDir(ctx.seeyouraiHome, ctx.botName), 'waiting')).length
+  } catch {
+    return 0
+  }
+}
+
 /** A wrap-up waits under its own name, so a start that is still waiting does not swallow it. */
 const WINDOW_WAIT = '--window-end'
 
@@ -94,7 +104,7 @@ function readWait(dir: string, name: string): { at: number; prompt?: string; sch
 }
 
 /** Called each tick: one that waits longer than an hour is dropped, and logged. */
-export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Date.now()): Promise<void> {
+export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Date.now(), run: typeof runSchedule = runSchedule): Promise<void> {
   const dir = waitingDir(ctx)
   let names: string[]
   try {
@@ -107,13 +117,21 @@ export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Da
     try {
       const prepared = prompt ? { prompt } : undefined
       if (now - at > MAX_WAIT_MS) await log(`schedule ${schedule} NOT delivered: the bot was busy, or not running, for an hour`)
-      else if (!(await runSchedule(ctx, schedule, log, new Date(at), prepared))) return
+      else if (!(await run(ctx, schedule, log, new Date(at), prepared))) return
       rmSync(join(dir, file), { force: true })
     } catch (e) {
       // It goes on waiting, but not the ones behind it.
       await log(`waiting schedule ${schedule} failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
+}
+
+/** File a schedule to be handed over by runWaitingSchedules. A wrap-up keeps its prompt, under its own key. */
+function parkSchedule(ctx: BotContext, name: string, prepared?: PreparedRun): void {
+  const windowEnd = prepared?.kind === 'window-end'
+  mkdirSync(waitingDir(ctx), { recursive: true, mode: 0o700 })
+  const body = windowEnd || prepared?.prompt ? JSON.stringify({ at: Date.now(), prompt: prepared!.prompt }) : String(Date.now())
+  writeFileSync(join(waitingDir(ctx), windowEnd ? `${name}${WINDOW_WAIT}` : name), body, { mode: 0o600 })
 }
 
 /** A check that already ran, or a window wrap-up: wake the agent with this prompt. */
@@ -142,6 +160,16 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
   if (!due && followsRuns(ctx)) {
     await queueRun(ctx, name, log, {}, prepared)
     await advanceRuns(ctx, log)
+    return true
+  }
+
+  // Asleep (idle-sleep.ts): no agent to type into. It waits for the agent, which is woken for it.
+  if (sleepStateOf(ctx.botDir) !== 'awake') {
+    if (due) return false
+    if (name !== basename(name)) return true
+    parkSchedule(ctx, name, prepared)
+    requestWake(ctx.botDir, `schedule ${name} is due`)
+    await log(`schedule ${name} waits: ${ctx.botName} is asleep, so it is woken for it`)
     return true
   }
 
@@ -179,9 +207,7 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     const r = await injectText(ctx.tmuxSession, keepImagePaths(prompt), providerStateDir(ctx.seeyouraiHome, ctx.botName), sessionConfigDir(ctx))
     if (r.ok && due) await log(`schedule ${name} delivered after a wait`)
     if (!r.ok && !due && r.wait && name === basename(name)) {
-      mkdirSync(waitingDir(ctx), { recursive: true, mode: 0o700 })
-      const body = waitKey.endsWith(WINDOW_WAIT) ? JSON.stringify({ at: Date.now(), prompt }) : String(Date.now())
-      writeFileSync(join(waitingDir(ctx), waitKey), body, { mode: 0o600 })
+      parkSchedule(ctx, name, prepared)
       await log(`schedule ${name} waits: ${r.reason}`)
     } else if (!r.ok && !due) await log(`schedule ${name} NOT delivered: ${r.reason}`)
     return r.ok || !due

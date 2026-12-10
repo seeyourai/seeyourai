@@ -1,6 +1,7 @@
 // Sending to the operator: an external command, the built-in Telegram sender
 // (NOTIFY_CMD_INTERNAL_TELEGRAM), or nothing, as config.ts resolved NOTIFY_CMD.
 
+import { sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { dirname, join } from 'node:path'
 import { stat, mkdir, writeFile, readFile, appendFile } from 'node:fs/promises'
 import { execCapture } from '../lib/system/proc.ts'
@@ -198,6 +199,11 @@ async function logOnlinePingSuppressed(ctx: BotContext, fastExits: number): Prom
 // tested without the network.
 export async function decideOnlinePing(ctx: BotContext): Promise<{ ping: boolean; fastExits: number; suppressed: boolean }> {
   const fastExits = await readLaunchFastExits(ctx)
+  // Woken from sleep (idle-sleep.ts): an ordinary event, many times a day. Not news for the operator.
+  if (sleepStateOf(ctx.botDir) === 'waking') {
+    await appendFile(ctx.logFile, `${timestamp()} back-online ping not sent: woken from sleep\n`).catch(() => {})
+    return { ping: false, fastExits, suppressed: true }
+  }
   if (fastExits > 0) {
     if (await onlinePingThrottled(ctx)) {
       await logOnlinePingSuppressed(ctx, fastExits)

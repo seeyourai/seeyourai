@@ -1,6 +1,7 @@
 // The all-in-one daemon: one HTTP server hosting the dashboard, the JSON API
 // (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
 
+import { sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { assets } from '../lib/core/assets.ts'
 import { join } from 'node:path'
@@ -419,6 +420,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     const asked = new Request(req.url, { headers: req.headers })
     const data: TerminalSocketData & { admitted: () => Promise<boolean> } = {
       kind: 'terminal', bot, session: target.session, ...termSize(url.searchParams.get('cols'), url.searchParams.get('rows')),
+      ...(target.dir ? { asleep: () => sleepStateOf(target.dir!) !== 'awake' } : {}),
       handle: v.handle, who: v.who, ip: at,
       // The sweep asks again: still let in, and this browser still has the switch on.
       admitted: async () => (await admitted()) && (await terminalPermission(asked, ctx, authDirPath, Date.now(), { held: true })).ok,

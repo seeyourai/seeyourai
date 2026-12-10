@@ -1,6 +1,7 @@
 // What a bot is doing right now, observed: its session, its screen, its channel
 // processes, its log. The verdict is lib/bot/bot-readiness.ts.
 
+import { sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { join } from 'node:path'
 import { classify, classifyOtherTool, logSince, type Observed, type Readiness } from '../lib/bot/bot-readiness.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
@@ -101,6 +102,9 @@ async function observedChannels(bot: DeclaredBot): Promise<ChannelState[]> {
   return resolveChannelStates(await botSubtreePids(bot.session, rows), expectedChannels(bot), rows)
 }
 
+/** What an asleep agent's page says. */
+export const SLEEPING_SAYS = 'Asleep: idle, so its session was stopped to save memory. A web message, mail, a schedule, opening its terminal or Wake starts it again.'
+
 export interface BotNow extends Readiness {
   session: string
   ageSec: number | null
@@ -142,6 +146,12 @@ export async function botNow(bot: DeclaredBot, deps: ReadyDeps = {}): Promise<Bo
     } as const : null
     return { ...classifyOtherTool({ bot: bot.name, sessionUp: up, ...(missing ? { missingBinary: missing } : {}), log, label: tool.label, ownScreen }), session: bot.session, ageSec, channels: [] }
   }
+  // Put to sleep when idle (idle-sleep.ts): the session waits, with no agent in it, and that is fine.
+  const sleep = up ? sleepStateOf(bot.dir) : 'awake'
+  if (sleep === 'asleep' || sleep === 'sleeping') {
+    return { state: 'asleep', detail: SLEEPING_SAYS, session: bot.session, ageSec, channels: [] }
+  }
+  if (sleep === 'waking') return { state: 'starting', detail: 'Waking up.', session: bot.session, ageSec, channels: [] }
   const channels = up ? await (deps.channels ?? observedChannels)(bot) : expectedChannels(bot).map(c => ({ name: c.name, health: 'not-connected' as const }))
   const o: Observed = {
     bot: bot.name,

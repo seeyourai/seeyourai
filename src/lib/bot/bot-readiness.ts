@@ -23,7 +23,8 @@ export type StuckKind =
   | 'slow'
 
 export interface Readiness {
-  state: 'stopped' | 'starting' | 'ready' | 'stuck'
+  /** asleep: put to sleep when idle (commands/idle-sleep.ts); its session waits to launch it again. */
+  state: 'stopped' | 'starting' | 'ready' | 'stuck' | 'asleep'
   stuck?: StuckKind
   /** One plain sentence. */
   detail: string

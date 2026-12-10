@@ -9,6 +9,7 @@
 // service file is left in place: at the next login (or `seeyourai bot restart`)
 // the bot comes back, and every caller says so.
 
+import { clearWakeRequest, requestWake, sleepStateOf, writeSleepState } from '../lib/bot/sleep-state.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { existsSync, rmSync } from 'node:fs'
 import { harnessOf, launchCmdOf } from '../lib/harness/harness.ts'
@@ -223,6 +224,8 @@ async function start(name: string, deps: StartDeps, viaDaemon: boolean): Promise
   assertSure(name, services)
   if (await d.hasSession(bot.session)) {
     await ours(bot, deps, d)
+    // Asleep (idle-sleep.ts): its session is there, waiting; Start wakes it.
+    if (sleepStateOf(bot.dir) !== 'awake') return { ok: true, did: await wakeBot(name, deps) }
     const did = [`${name} was already running.`]
     // After a Stop and a `run`, nothing supervises it. Loading its service adopts the session.
     if (services.length === 1 && !services[0]!.loaded && (await d.exec(loadCommand(services[0]!, d))).code === 0) did.push(`Its service '${services[0]!.id}' was not loaded; it is again.`)
@@ -306,6 +309,20 @@ export async function bringUp(name: string, service: boolean | undefined, deps: 
   }
 }
 
+// --- wake --------------------------------------------------------------------
+
+/** Wake an agent that sleeps when idle (commands/idle-sleep.ts): its watchdog launches it within seconds. */
+export async function wakeBot(name: string, deps: LifecycleDeps): Promise<string[]> {
+  const d = fill(deps)
+  const bot = await mustBe(name, deps)
+  if (!(await d.hasSession(bot.session))) return [`${name} is not running, so there is nothing to wake. Start it instead.`]
+  const state = sleepStateOf(bot.dir)
+  if (state === 'awake') return [`${name} is awake.`]
+  if (state === 'waking') return [`${name} is waking up.`]
+  requestWake(bot.dir, 'woken by its owner')
+  return [`${name} was asleep; it is waking up and answers in a few seconds.`]
+}
+
 // --- stop --------------------------------------------------------------------
 
 export async function stopBot(name: string, deps: LifecycleDeps): Promise<LifecycleResult> {
@@ -331,6 +348,9 @@ async function stop(name: string, deps: LifecycleDeps): Promise<LifecycleResult 
     if (await d.hasSession(bot.session)) throw new Error(`its session '${bot.session}' is still running`)
     did.push(`Ended its session '${bot.session}' (the bot and its watchdog).`)
   } else did.push('It had no session running.')
+  // Stopped is not asleep: nothing is left waiting to wake it.
+  writeSleepState(bot.dir, { state: 'awake', at: Date.now() })
+  clearWakeRequest(bot.dir)
   for (const s of services) did.push(staysSays(s.file))
   return { ok: true, did, services }
 }

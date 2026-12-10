@@ -31,7 +31,7 @@ export interface BotTrouble {
 
 export interface TroubleInput {
   /** The readiness verdict (bot-readiness.ts Readiness, written out: the page imports this file and not that one). */
-  verdict: { state: 'stopped' | 'starting' | 'ready' | 'stuck'; stuck?: string; fix?: { text: string; command?: string }; channels: { name: string; health: string }[] }
+  verdict: { state: 'stopped' | 'starting' | 'ready' | 'stuck' | 'asleep'; stuck?: string; fix?: { text: string; command?: string }; channels: { name: string; health: string }[] }
   /** The watchdog's log: the tail of it, since the session started when it runs. */
   log: string
   /** When its session started (ms); null when it is not running. */

@@ -1,5 +1,7 @@
 // `seeyourai bot run|launch|attach|peek|answer|logs`: a bot's session and its terminal.
 
+import { sleepStateOf } from '../lib/bot/sleep-state.ts'
+import { wakeForAttach } from '../commands/idle-sleep.ts'
 import { parseArgs } from '../lib/core/args.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { hasSession } from '../lib/system/tmux.ts'
@@ -67,6 +69,12 @@ async function cmdAttach(args: string[]): Promise<void> {
     return
   }
   const ctx = await resolveBot(name)
+  // Asleep (SLEEP_AFTER_MINUTES): its pane is the watchdog's, and keys typed there would sit in it.
+  // Wake it, and attach once it is awake.
+  if (sleepStateOf(ctx.botDir) !== 'awake') {
+    process.stderr.write(`${name} is asleep (idle). Waking it; attaching once it is up…\n`)
+    if (!(await wakeForAttach(ctx.botDir))) die(`${name} did not wake within 2 minutes. Its log: seeyourai agent logs ${name}`)
+  }
   try {
     process.exit(await attachBot(ctx))
   } catch (err) {
@@ -172,3 +180,4 @@ async function cmdLogs(args: string[]): Promise<void> {
 }
 
 export const botSessionCommands: Command[] = [runBot, launch, attach, peek, answer, logs]
+

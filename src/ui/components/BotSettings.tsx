@@ -17,6 +17,7 @@ import { ProviderPanel } from './ProviderPanel.tsx'
 import { Pick } from './form-parts.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
 import { SdkPanel } from './SdkPanel.tsx'
+import { SleepPanel } from './SleepPanel.tsx'
 import { IdleClearPanel } from './IdleClearPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
@@ -542,6 +543,8 @@ export function BotConfigPanel({ bot, sdk }: { bot: string; sdk?: boolean }) {
           <IdleClearPanel bot={bot} minutes={entries.find(e => e.key === 'IDLE_CLEAR_MINUTES')?.value ?? ''} tokens={entries.find(e => e.key === 'IDLE_COMPACT_TOKENS')?.value ?? ''}
             window={entries.find(e => e.key === 'CONTEXT_WINDOW_TOKENS')?.value ?? ''}
             claudeCode={!/^(claude-agent-sdk|sdk)$/i.test(entries.find(e => e.key === 'BOT_HARNESS')?.value.trim() ?? '') && !otherToolIn(entries) && !entries.find(e => e.key === 'BOT_PROVIDER')?.value.trim()}
+            onSaved={() => void load(reveal)} />
+          <SleepPanel bot={bot} minutes={entries.find(e => e.key === 'SLEEP_AFTER_MINUTES')?.value ?? ''} botCmd={entries.find(e => e.key === 'BOT_CMD')?.value ?? ''}
             onSaved={() => void load(reveal)} />
           {shownGroups(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)

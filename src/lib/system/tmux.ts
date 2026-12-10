@@ -170,6 +170,14 @@ export async function sessionCreated(session: string): Promise<string | null> {
   return new Date(secs * 1000).toISOString()
 }
 
+// How many tmux clients are attached to the session (a terminal open on it), or null if it can't be read.
+export async function sessionClients(session: string): Promise<number | null> {
+  const r = await execCapture(['tmux', 'display-message', '-p', '-t', exactPane(session), '#{session_attached}'])
+  if (r.code !== 0) return null
+  const n = Number(r.stdout.trim())
+  return Number.isFinite(n) ? n : null
+}
+
 // Name of the tmux session the CURRENT process is attached inside, if any
 // (mirrors `tmux display-message -p '#S'`, only meaningful when $TMUX is set).
 export async function currentSessionName(): Promise<string | null> {

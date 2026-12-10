@@ -4,6 +4,7 @@
 // terminal's socket (terminal-ws); reading a pane does not. GET /api/terminal-access tells
 // the page which it is, and why not.
 
+import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { randomBytes } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
 import { botRoster, botsDirOf, readDeclared, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
@@ -103,6 +104,8 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
       }
       if (action === 'send') {
         if (!running) return Response.json({ error: `'${name}' is not running (no tmux session '${session}')` }, { status: 409 })
+        // Asleep: its pane is the watchdog's, not the agent's. Woken above; the keys wait for it.
+        if (target.dir && sleepStateOf(target.dir) !== 'awake') return asleepRefusal(name)
         const body = (await req.json().catch(() => ({}))) as { text?: string; key?: unknown }
         // A bare key (Enter, Esc, an arrow...): only a name from the allow-list, never a raw string.
         if (body.key !== undefined) {
@@ -129,12 +132,14 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
 }
 
 /** The tmux session a bot or ad-hoc name stands for, and whether it runs; null = neither. */
-export async function terminalTarget(name: string, o: TerminalOpts): Promise<{ session: string; adhoc: boolean; running: boolean } | null> {
+export async function terminalTarget(name: string, o: TerminalOpts): Promise<{ session: string; adhoc: boolean; running: boolean; dir?: string } | null> {
   const ref = await resolveBotRef(name, { ...knownBots(o), seeyouraiHome: homeOf(o) })
   const session = ref?.session ?? name // ad-hoc sessions aren't bots — address them directly
   const adhoc = !ref && session.startsWith('adhoc-')
   const running = await o.hasSession(session)
-  return !ref && !running ? null : { session, adhoc, running }
+  // Asleep (idle-sleep.ts): opening its terminal, or typing into it, wakes it.
+  if (ref && running && sleepStateOf(ref.dir) !== 'awake') requestWake(ref.dir, 'its terminal was opened')
+  return !ref && !running ? null : { session, adhoc, running, ...(ref ? { dir: ref.dir } : {}) }
 }
 
 /** A new ad-hoc session with no command: the user's own login shell. */
@@ -145,4 +150,10 @@ export const DEFAULT_ADHOC_CMD = 'exec "${SHELL:-/bin/sh}" -l'
 async function autoAcceptTrust(session: string, cwd: string, cmd: string): Promise<void> {
   const log = async (line: string) => console.error(`terminal spawn '${session}': ${line}`)
   await autoAcceptStartupPrompts({ botDir: cwd, botCmd: cmd, tmuxSession: session }, log, tmuxStartupPane(session), { prompts: [], polls: 30 }).catch(() => {})
+}
+
+/** What a send to an agent that is asleep, or still waking, answers: woken, try again shortly. */
+export function asleepRefusal(name: string): Response {
+  const detail = `${name} was asleep and is waking up: try again in a few seconds`
+  return Response.json({ ok: false, reason: 'waking', detail, error: detail }, { status: 409, headers: { 'cache-control': 'no-store', 'retry-after': '5' } })
 }
