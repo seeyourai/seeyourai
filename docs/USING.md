@@ -176,6 +176,8 @@ When the session is big, it is compacted instead, which keeps a summary. The lin
 
 Change it on the agent's Settings page (Clear when idle), or in its `.env`: `IDLE_CLEAR_MINUTES=0` is off. `seeyourai idle-fit <agent>` suggests a number from that agent's own history (`--apply` writes it); Settings shows the same suggestion. The check runs every minute, so a change applies without a restart.
 
+**Big windows.** Some conversations are worth a long window: set **Context window** on Settings (or `CONTEXT_WINDOW_TOKENS=500000` in the `.env`, 100000 to 1000000; unset = Claude Code's own default). It becomes `--autocompact <tokens>` when the agent launches, so it applies at the next restart, and only Claude Code agents use it. The catch is the cache: it lasts about an hour, and coming back to a cold one re-writes the whole conversation at 1.25 times the normal input price. At 500k tokens that one message costs as much as about 12 normal, warm ones. So with a window of 400k or more, clear or compact at 45 minutes idle, which lands before the cache goes cold. Settings suggests this with a "Use 45 min" button and never changes it for you.
+
 ![Clear when idle on a phone](media/idle-clear-phone.webp)
 
 ### Which harness an agent runs

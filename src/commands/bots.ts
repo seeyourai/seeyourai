@@ -3,6 +3,7 @@
 // are thin IO around it.
 
 import { BOT_ID_KEY, newBotId } from '../lib/bot/bot-id.ts'
+import { CONTEXT_WINDOW_KEY, parseContextWindow } from '../lib/bot/context-window.ts'
 import { DEFAULT_COMPACT_TOKENS, DEFAULT_IDLE_CLEAR_MINUTES } from '../lib/bot/idle-defaults.ts'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -192,6 +193,7 @@ export async function configGet(botsDir: string, name: string, key: string): Pro
 }
 
 export async function configSet(botsDir: string, name: string, key: string, value: string): Promise<string> {
+  if (key === CONTEXT_WINDOW_KEY) parseContextWindow(value) // throws on a value out of range: nothing is written
   const f = botEnvPath(botsDir, name)
   let text = ''
   if (await Bun.file(f).exists()) {

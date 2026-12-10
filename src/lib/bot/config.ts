@@ -21,6 +21,7 @@ import { applyProviderEnv, dropLeakedProviderEnv, providerBotCmd, resolveProvide
 import { HARNESS_KEY, harnessOf, launchCmdOf, type HarnessKind } from '../harness/harness.ts'
 import { applyAgyEnv } from '../harness/antigravity.ts'
 import { applyCodexEnv } from '../harness/codex.ts'
+import { contextWindowLaunchCmd } from './context-window.ts'
 import { applyGrokEnv } from '../harness/grok.ts'
 import { applySdkEnv } from '../harness/sdk.ts'
 
@@ -175,6 +176,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   if (provider) botCmd = providerBotCmd(provider, botCmd)
   // Billed to an API key (lib/bot/billing.ts): its settings are added here, BOT_CMD stays as written.
   else if (harness === 'claude-code') botCmd = billingLaunchCmd(botCmd, raw, seeyouraiHome, botName)
+  // The context window (lib/bot/context-window.ts): Claude Code only; another tool or a model provider ignores it.
+  if (harness === 'claude-code' && !provider) botCmd = contextWindowLaunchCmd(botCmd, raw)
 
   const schedulesDir = join(botDir, 'schedules')
   const memoryDir = join(botDir, 'memory')
