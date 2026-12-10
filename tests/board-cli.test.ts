@@ -55,6 +55,30 @@ describe('which bot', () => {
   })
 })
 
+describe('a session whose folder is not named after its agent', () => {
+  test('uses the board it was given, same as --bot', async () => {
+    await rig(async ({ home, run }) => {
+      const folder = join(home, 'folders', 'agent_1a2b3c')
+      await mkdir(folder, { recursive: true })
+      await writeFile(join(home, 'bots', 'helper.env'), `BOT_DIR=${folder}\nBOT_CMD=true\n`)
+      const shared = join(home, 'brain', 'boards')
+      for (const [space, prefix] of [['default', 'task'], ['garden', 'gard']] as const) {
+        await mkdir(join(shared, space, 'tasks'), { recursive: true })
+        await writeFile(join(shared, space, 'config.yml'), `project_name: "Board"\ndefault_status: "To Do"\nstatuses: ["To Do", "In Progress", "Done"]\nlabels: []\ntask_prefix: "${prefix}"\n`)
+      }
+      await writeFile(join(shared, 'bot-spaces.json'), JSON.stringify({ bots: { helper: 'garden' } }))
+      const env = { BOT_NAME: 'helper', BOT_DIR: folder }
+      // the session first: nothing has read the roster yet, so only the env names the agent
+      const inSession = await run(['prefix'], { env })
+      const viaFlag = await run(['prefix', '--bot', 'helper'])
+      expect(inSession.text).toBe(viaFlag.text)
+      expect(inSession.text).toContain('GARD')
+      await run(['add', 'Water the beds'], { env })
+      expect((await run(['list', '--bot', 'helper'])).text).toContain('GARD-1  Water the beds')
+    })
+  })
+})
+
 describe('the verbs', () => {
   test('add, list, show, start, note, done, move: what a bot does in a day', async () => {
     await rig(async ({ run, feed, dirs }) => {
