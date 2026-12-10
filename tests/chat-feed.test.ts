@@ -29,7 +29,7 @@ function write(bot: string, thread: string, text: string) {
 }
 
 /** A feed with hand-driven watches and timers. */
-function harness(bots = ['helperbot', 'notesbot']) {
+function harness(bots = ['helperbot', 'notesbot'], modes?: () => Record<string, 'on' | 'urgent' | 'off'>) {
   const watchers = new Map<string, (name: string | null) => void>()
   const timers = new Set<{ fn: () => void; ms: number }>()
   const feed = createChatFeed({
@@ -39,6 +39,7 @@ function harness(bots = ['helperbot', 'notesbot']) {
     watch: (dir, on) => { watchers.set(dir, on); return { close: () => watchers.delete(dir) } },
     setTimer: (fn, ms) => { const t = { fn, ms }; timers.add(t); return t },
     clearTimer: t => { timers.delete(t as { fn: () => void; ms: number }) },
+    ...(modes ? { modes } : {}),
   })
   /** The file changed: what fs.watch would say. */
   const changed = (bot: string, thread: string) => watchers.get(dirOf(bot))?.(`${thread}.jsonl`)
@@ -117,6 +118,37 @@ describe('the feed', () => {
     await new Promise(r => setImmediate(r))
     fire(45_000)
     expect(await idle).toEqual({ cursor: r.cursor, items: [] })
+    expect(feed.stats().waiting).toBe(0)
+  })
+
+  test('a held read is not answered by a line its reader would not see (a muted bot): it holds on', async () => {
+    write('helperbot', 'voice', '')
+    write('notesbot', 'voice', '')
+    const { feed, changed, fire } = track(harness(undefined, () => ({ notesbot: 'off' })))
+    const { cursor } = await feed.read({})
+    let answered = false
+    const held = feed.read({ cursor, waitMs: 60_000 }).then(r => { answered = true; return r })
+    await new Promise(r => setImmediate(r))
+    write('notesbot', 'voice', line('out', 'muted, so no early answer'))
+    changed('notesbot', 'voice')
+    await new Promise(r => setImmediate(r))
+    expect(answered).toBe(false)
+    expect(feed.stats().waiting).toBe(1)
+    write('helperbot', 'voice', line('out', 'this one counts'))
+    changed('helperbot', 'voice')
+    const r = await held
+    expect(r.items.map(i => i.text)).toEqual(['this one counts'])
+    expect(r.cursor).toBe('e1.2') // past the muted line too
+
+    // Only muted lines until the deadline: one quiet empty answer at the end, the cursor past them.
+    const idle = feed.read({ cursor: r.cursor, waitMs: 45_000 }).then(x => { answered = false; return x })
+    await new Promise(r => setImmediate(r))
+    write('notesbot', 'voice', line('out', 'still muted'))
+    changed('notesbot', 'voice')
+    await new Promise(r => setImmediate(r))
+    expect(feed.stats().waiting).toBe(1)
+    fire(45_000)
+    expect(await idle).toEqual({ cursor: 'e1.3', items: [] })
     expect(feed.stats().waiting).toBe(0)
   })
 

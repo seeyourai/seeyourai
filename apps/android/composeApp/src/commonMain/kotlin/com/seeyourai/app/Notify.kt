@@ -70,6 +70,31 @@ const val FEED_WAIT_MS = 210_000L
 /** The app's own timeout for a held read: the hold and some, for a slow network. */
 const val FEED_READ_TIMEOUT_MS = (FEED_WAIT_MS + 30_000L).toInt()
 
+/**
+ * The shortest time from one ask to the next when an answer brings nothing. A dashboard holds an
+ * empty read for [FEED_WAIT_MS], so this only matters when something answers early with nothing
+ * (an older dashboard woken by a muted agent's line, a proxy that cuts long requests): without it
+ * the phone would ask again at once, and on mobile data every ask wakes the radio for seconds.
+ * Nothing is lost by waiting: the next ask starts from the cursor, so a message written meanwhile
+ * comes with it.
+ */
+const val FEED_MIN_CYCLE_MS = 30_000L
+
+/** How long to wait before the next ask, after an answer that took [elapsedMs]. */
+fun nextAskDelayMs(elapsedMs: Long, gotItems: Boolean, reset: Boolean): Long =
+    if (gotItems || reset) 0L else (FEED_MIN_CYCLE_MS - elapsedMs).coerceIn(0L, FEED_MIN_CYCLE_MS)
+
+/**
+ * With no usable network (none at all, or Android blocks this app's in Doze or battery saver),
+ * there is no point trying: wait for the network to come back (Android says so, and that wakes the
+ * wait at once), with this as a long safety net in case it never says.
+ */
+const val FEED_OFFLINE_WAIT_MS = 15L * 60_000
+
+/** How long to wait after a failure: the [Backoff]'s turn, or, with no usable network, until it is back. */
+fun retryDelayMs(backoffMs: Long, networkUsable: Boolean): Long =
+    if (networkUsable) backoffMs else maxOf(backoffMs, FEED_OFFLINE_WAIT_MS)
+
 /** The feed's address for a read after [cursor] (null: the first read) and [since] (the newest message notified). */
 fun feedUrl(origin: String, cursor: String?, since: String?, waitMs: Long = FEED_WAIT_MS, notices: Boolean = false): String {
     val q = buildList {

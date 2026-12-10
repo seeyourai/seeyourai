@@ -419,33 +419,44 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
         }
         const after = () => ring.filter(i => i.seq > c.seq)
         const gap = () => c.seq < seq && (ring[0]?.seq ?? seq + 1) > c.seq + 1
-        let items = after()
+        let shown = allowed(after(), q.kinds)
         const waitMs = Math.min(FEED_MAX_WAIT_MS, Math.max(0, Math.floor(q.waitMs ?? 0)))
-        if (!items.length && waitMs > 0 && running && !q.signal?.aborted) {
+        if (!shown.length && waitMs > 0 && running && !q.signal?.aborted) {
           await new Promise<void>(resolve => {
             let timer: unknown
             let looking: unknown
-            const done = () => {
-              waiters.delete(done)
+            let finished = false
+            const finish = () => {
+              if (finished) return
+              finished = true
+              waiters.delete(woken)
               if (timer !== undefined) clearTimer(timer)
               if (looking !== undefined) clearTimer(looking)
               looking = undefined
-              q.signal?.removeEventListener('abort', done)
+              q.signal?.removeEventListener('abort', finish)
               resolve()
             }
-            waiters.add(done)
-            timer = setTimer(done, waitMs)
+            // Something new: answer only if this reader would see it. A muted bot's line, or a notice this reader
+            // did not ask for, keeps the read held until its deadline: on a phone every early empty answer is
+            // another request, and a radio woken for nothing.
+            function woken(): void {
+              if (finished) return
+              if (!running || allowed(after(), q.kinds).length) finish()
+              else waiters.add(woken)
+            }
+            waiters.add(woken)
+            timer = setTimer(finish, waitMs)
             const look = () => {
-              if (!waiters.has(done)) return
+              if (finished) return
               void scan() // wakes this read (and the others) when it finds a message
-              if (waiters.has(done)) looking = setTimer(look, d.heldScanMs ?? FEED_HELD_SCAN_MS)
+              if (!finished) looking = setTimer(look, d.heldScanMs ?? FEED_HELD_SCAN_MS)
             }
             looking = setTimer(look, d.heldScanMs ?? FEED_HELD_SCAN_MS)
-            q.signal?.addEventListener('abort', done)
+            q.signal?.addEventListener('abort', finish)
           })
-          items = after()
+          shown = allowed(after(), q.kinds)
         }
-        return { cursor: cursorNow(), items: allowed(items, q.kinds), ...(gap() ? { gap: true } : {}) }
+        return { cursor: cursorNow(), items: shown, ...(gap() ? { gap: true } : {}) }
       } finally {
         readerOut()
       }

@@ -396,7 +396,12 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         val lifecycle = (context as? LifecycleOwner)?.lifecycle
         val watch = LifecycleEventObserver { _, e ->
             when (e) {
+                // Off screen: pause the page (unless a call is on), so nothing but the message service's one
+                // connection runs in the background (Background.kt).
+                Lifecycle.Event.ON_START -> webView.onScreen = true
+                Lifecycle.Event.ON_STOP -> webView.onScreen = false
                 Lifecycle.Event.ON_RESUME -> {
+                    webView.onScreen = true
                     AppUpdater.resumed(context); updater.resumeInstall(); updater.foreground(); NotifyHub.foreground(context.applicationContext, true)
                     // A Compose-hosted WebView is never told the app is back: wake it, then tell the page
                     // (on every resume; it is cheap) so it re-reads and renews its socket without a reload.
