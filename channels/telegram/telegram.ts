@@ -35,6 +35,8 @@ import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { Bot, GrammyError, InlineKeyboard, InputFile, type Context, type FetchLike, type ReactionTypeEmoji } from './bot-api.ts'
 import { realProbe, releaseTokenLock, tokenLockPath, tryTokenLock, isTelegramServerCommand, isTelegramPluginCommand, type ProcessProbe } from './poller-lock.ts'
 import { formatPermissionPrompt, permissionChats, type PermissionRequest } from './permissions.ts'
+// PATCH(seeyourai): typed delivery for an agent that is not pushed channel messages (./typed.ts).
+import { createTypedDelivery, typedDeliveryOn, type TypedDelivery } from './typed.ts'
 // PATCH(seeyourai): HISTORY_TO_REPO, messages kept in the bot's repo (docs/SYNC.md).
 import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
 import { randomBytes } from 'crypto'
@@ -71,6 +73,8 @@ export interface TelegramChannel {
   /** Settles when polling has ended for good (after stop()). */
   polling: Promise<void>
   stop(): Promise<void>
+  /** PATCH(seeyourai): the typed delivery, when BOT_CHANNEL_DELIVERY=inject. */
+  typed: TypedDelivery | null
 }
 
 type PendingEntry = {
@@ -273,6 +277,12 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   }
 
   const bot = new Bot(TOKEN, { client: { fetch: o.fetch, apiRoot: o.apiRoot } })
+  // PATCH(seeyourai): an agent whose Claude Code drops channel notifications (a local model) gets each
+  // allowed message typed into its session instead (./typed.ts). Delivery only: ./telegram.ts's gate
+  // above decides who is let in, and is the same for both.
+  const typed = typedDeliveryOn(env)
+    ? createTypedDelivery({ stateDir: STATE_DIR, env, sleep, now, log: err, tell: async (chat, text) => void (await bot.api.sendMessage(chat, text)) })
+    : null
   let botUsername = ''
 
   // PATCH(seeyourai): HISTORY_TO_REPO=on writes every message in and out to the bot's repo,
@@ -531,6 +541,13 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
       instructions: [
         'The sender reads Telegram, not this session. Anything you want them to see must go through the reply tool — your transcript output never reaches their chat.',
         '',
+        ...(typed ? [
+          // PATCH(seeyourai): typed delivery. The final text is sent only where the reply-fallback hook runs (a local model).
+          'These messages are typed into your session by the harness, not pushed. Your tools work as usual.' + (env.BOT_PROVIDER_REPLY_FALLBACK === '1'
+            ? ' If you do not call reply, your final answer is sent to the chat for you; call reply to send files, to answer an earlier message, or to send more than one message.'
+            : ''),
+          '',
+        ] : []),
         'Messages from Telegram arrive as <channel source="telegram" chat_id="..." message_id="..." user="..." ts="...">. If the tag has an image_path attribute, Read that file — it is a photo the sender attached. If the tag has attachment_file_id, call download_attachment with that file_id to fetch the file, then Read the returned path. Reply with the reply tool — pass chat_id back. Use reply_to (set to a message_id) only when replying to an earlier message; the latest message doesn\'t need a quote-reply, omit reply_to for normal responses.',
         '',
         'reply accepts file paths (files: ["/abs/path.png"]) for attachments. Use react to add emoji reactions, and edit_message for interim progress updates. Edits don\'t trigger push notifications — when a long task completes, send a new reply so the user\'s device pings.',
@@ -796,6 +813,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   const clientReady = new Promise<void>(r => (ready = r))
   whenClientReady(mcp, how => {
     if (how === 'fallback') err('telegram channel: Claude Code never said it was ready; polling anyway')
+    typed?.resume() // PATCH(seeyourai): what an earlier process left to type
     ready()
   }, { settleMs: o.readySettleMs, fallbackMs: o.readyFallbackMs })
 
@@ -810,6 +828,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
     shuttingDown = true
     err('telegram channel: shutting down')
     ready() // a poll loop still waiting for the client sees shuttingDown and ends
+    typed?.stop()
     for (const t of timers) clearInterval(t)
     try {
       if (parseInt(readFileSync(PID_FILE, 'utf8'), 10) === PID) rmSync(PID_FILE)
@@ -1114,26 +1133,26 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
 
     // image_path goes in meta only — an in-content "[image attached — read: PATH]"
     // annotation is forgeable by any allowlisted sender typing that string.
-    mcp.notification({
+    const meta: Record<string, string> = {
+      chat_id,
+      ...(msgId != null ? { message_id: String(msgId) } : {}),
+      user: from.username ?? String(from.id),
+      user_id: String(from.id),
+      ts: new Date((ctx.message?.date ?? 0) * 1000).toISOString(),
+      ...(imagePath ? { image_path: imagePath } : {}),
+      ...(attachment ? {
+        attachment_kind: attachment.kind,
+        attachment_file_id: attachment.file_id,
+        ...(attachment.size != null ? { attachment_size: String(attachment.size) } : {}),
+        ...(attachment.mime ? { attachment_mime: attachment.mime } : {}),
+        ...(attachment.name ? { attachment_name: attachment.name } : {}),
+      } : {}),
+    }
+    // PATCH(seeyourai): typed into the session, for an agent that is not pushed channel messages.
+    if (typed && msgId != null) typed.enqueue({ content: text, meta })
+    else mcp.notification({
       method: 'notifications/claude/channel',
-      params: {
-        content: text,
-        meta: {
-          chat_id,
-          ...(msgId != null ? { message_id: String(msgId) } : {}),
-          user: from.username ?? String(from.id),
-          user_id: String(from.id),
-          ts: new Date((ctx.message?.date ?? 0) * 1000).toISOString(),
-          ...(imagePath ? { image_path: imagePath } : {}),
-          ...(attachment ? {
-            attachment_kind: attachment.kind,
-            attachment_file_id: attachment.file_id,
-            ...(attachment.size != null ? { attachment_size: String(attachment.size) } : {}),
-            ...(attachment.mime ? { attachment_mime: attachment.mime } : {}),
-            ...(attachment.name ? { attachment_name: attachment.name } : {}),
-          } : {}),
-        },
-      },
+      params: { content: text, meta },
     }).catch(e => {
       err(`telegram channel: failed to deliver inbound to Claude: ${e}`)
     })
@@ -1291,5 +1310,5 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   }
   const polling = pollLoop()
 
-  return { mcp, bot, checkApprovals, polling, stop }
+  return { mcp, bot, checkApprovals, polling, stop, typed }
 }

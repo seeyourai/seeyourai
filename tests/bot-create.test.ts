@@ -282,7 +282,6 @@ describe('the command', () => {
     const r = await cli('--provider', 'ollama', '--ollama-url', url, '--dir', dir, '--model', 'big', '--replies', 'fallback')
     expect([r.code, r.err]).toEqual([0, ''])
     expect(r.out).toContain(`created ${envFile()}`)
-    expect(r.out).toContain('no Telegram')
     expect(env()).toMatchObject({ BOT_PROVIDER: 'ollama', BOT_PROVIDER_MODEL: 'big:latest', BOT_PROVIDER_REPLY_FALLBACK: '1' })
   })
 })

@@ -442,13 +442,11 @@ describe('telegram', () => {
     })
   })
 
-  test('on is refused for a bot on a local model, and nothing is written', async () => {
+  test('on works for a bot on a local model: its launch loads our channel and types messages in', async () => {
     declare('one', `BOT_PROVIDER=ollama\nTELEGRAM_BOT_TOKEN=123:abc\nBOT_CMD=claude\n`)
-    const before = env('one')
     const r = await tg(await up(), { action: 'enable' })
-    expect(r.status).toBe(409)
-    expect(r.body.error).toContain('local model')
-    expect(env('one')).toBe(before)
+    expect(r.status).toBe(200)
+    expect(env('one')).toContain('server:telegram')
   })
 
   test('on is refused without a token, and nothing is written', async () => {

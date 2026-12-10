@@ -19,6 +19,7 @@ import { providerStateDir } from '../lib/bot/provider.ts'
 import { closeTurn, forgetDropped, giveUpTurn, openTurn, readDropped, readOpenTurn } from '../lib/claude/turn.ts'
 import { sleep } from '../lib/system/proc.ts'
 import { chatDir, sanitizeId, threadHistory, threadPath, withThreadStore } from './chat.ts'
+import { noteTelegramTold, sendToTelegramChat, telegramChatOf, telegramThread, telegramTold, toldKey } from '../lib/channels/telegram-typed.ts'
 
 /** Longest text posted; the rest stays in the session. */
 export const MAX_FALLBACK_CHARS = 8000
@@ -33,6 +34,7 @@ type Rec = Record<string, any>
 
 export interface Envelope {
   id: string
+  /** A web thread, or `telegram:<chat id>` for a message of the Telegram channel (telegramThread). */
   thread: string
   kind?: string
 }
@@ -50,12 +52,16 @@ export function parseEnvelope(prompt: string): Envelope | null {
     if (wrap[1] !== wrap[3]) return null
     s = wrap[2]!.trim()
   }
-  const m = /^<channel source="web"((?: [a-z_]+="[^"<>\n]*")*)>\n[^<>]*\n<\/channel>$/.exec(s)
+  const m = /^<channel source="(web|telegram)"((?: [a-z_]+="[^"<>\n]*")*)>\n[^<>]*\n<\/channel>$/.exec(s)
   if (!m) return null
   const attrs: Record<string, string> = {}
-  for (const [, k, v] of m[1]!.matchAll(/ ([a-z_]+)="([^"]*)"/g)) {
+  for (const [, k, v] of m[2]!.matchAll(/ ([a-z_]+)="([^"]*)"/g)) {
     if (k! in attrs) return null
     attrs[k!] = unescape(v!)
+  }
+  // The Telegram channel's own tag (channels/telegram/typed.ts): the chat and message ids say where the answer goes.
+  if (m[1] === 'telegram') {
+    return /^-?\d{1,20}$/.test(attrs.chat_id ?? '') && /^\d{1,20}$/.test(attrs.message_id ?? '') ? { id: attrs.message_id!, thread: telegramThread(attrs.chat_id!) } : null
   }
   if (!attrs.id || !attrs.thread) return null
   return { id: attrs.id, thread: attrs.thread, ...(attrs.kind ? { kind: attrs.kind } : {}) }
@@ -146,6 +152,8 @@ export function readTurn(lines: readonly Rec[], promptId: string): Turn | null {
     }
   }
   const calls = new Set<string>()
+  /** Telegram `reply` calls: tool use id -> the chat it was for. */
+  const tgCalls = new Map<string, string>()
   let last: { id: unknown; text: string[]; tool: boolean } | null = null
   for (let i = start; i < lines.length; i++) {
     const o = lines[i]!
@@ -157,6 +165,7 @@ export function readTurn(lines: readonly Rec[], promptId: string): Turn | null {
         if (b.type === 'tool_use') {
           last.tool = true
           if (/^mcp__(?:plugin_\w+_)?web__reply$/.test(b.name)) calls.add(b.id)
+          if (/^mcp__(?:plugin_\w+_)?telegram__reply$/.test(b.name) && b.input?.chat_id != null) tgCalls.set(b.id, String(b.input.chat_id))
         }
       }
     } else if (isPromptLine(o)) {
@@ -167,6 +176,12 @@ export function readTurn(lines: readonly Rec[], promptId: string): Turn | null {
       prompt(o.attachment.prompt, o.attachment.prompt, o.attachment.origin)
     } else if (o.type === 'user') {
       for (const b of blocks(o)) {
+        if (b.type === 'tool_result' && !b.is_error && tgCalls.has(b.tool_use_id)) {
+          // Answered in its own chat.
+          const thread = telegramThread(tgCalls.get(b.tool_use_id)!)
+          for (let k = pending.length - 1; k >= 0; k--) if (pending[k]!.thread === thread) pending.splice(k, 1)
+          continue
+        }
         if (b.type !== 'tool_result' || b.is_error || !calls.has(b.tool_use_id)) continue
         // Where it really went (channels/web/server.ts), not what the model asked for.
         const thread = sentTo(b)?.[1]
@@ -229,8 +244,26 @@ function cap(text: string): string {
  * an answer at or after the message's `at` (else `since`), other than those in `except`. A
  * message marked `unmatched` is settled.
  */
-export async function postNotice(o: { home: string; bot: string; messages: readonly { id: string; thread: string; at?: number }[]; text: string; since?: string; except?: ReadonlySet<string>; mark?: 'unmatched' | 'unsure' }): Promise<string[]> {
+export async function postNotice(o: { home: string; bot: string; messages: readonly { id: string; thread: string; at?: number }[]; text: string; since?: string; except?: ReadonlySet<string>; mark?: 'unmatched' | 'unsure'; env?: Record<string, string | undefined> }): Promise<string[]> {
   const told: string[] = []
+  // A Telegram chat is told in the chat, once per message.
+  const tg = o.messages.filter(m => telegramChatOf(m.thread))
+  if (tg.length) {
+    const dir = providerStateDir(o.home, o.bot)
+    const done = new Set(telegramTold(dir))
+    const sent: string[] = []
+    for (const m of tg) {
+      const chat = telegramChatOf(m.thread)!
+      const key = toldKey(chat, m.id)
+      if (done.has(key) || sent.includes(key)) continue
+      if ((await sendToTelegramChat(o.env ?? process.env, chat, o.text, m.id)).ok) {
+        sent.push(key)
+        told.push(m.id)
+      }
+    }
+    noteTelegramTold(dir, sent)
+    o = { ...o, messages: o.messages.filter(m => !telegramChatOf(m.thread)) }
+  }
   const threads = new Set(o.messages.map(m => m.thread).filter(t => sanitizeId(t) === t))
   if (!threads.size) return told
   const kept = threadHistory(o.home, o.bot)
@@ -301,7 +334,9 @@ async function replyFallback(input: Rec, env: Record<string, string | undefined>
   const said = !failed && typeof input.last_assistant_message === 'string' ? input.last_assistant_message.trim() : undefined
   // A turn that failed or was interrupted can leave nothing between its prompts and
   // the next turn's. One already told to send again is not this turn's to answer.
+  const tgTold = new Set(telegramTold(providerStateDir(home, bot)))
   const wasTold = (e: Envelope) =>
+    (telegramChatOf(e.thread) !== null && tgTold.has(toldKey(telegramChatOf(e.thread)!, e.id))) ||
     sanitizeId(e.thread) === e.thread && existsSync(threadPath(home, bot, e.thread)) &&
     readLines(threadPath(home, bot, e.thread)).some(r => Array.isArray(r.unmatched) && r.unmatched.includes(e.id))
   const read = () => {
@@ -369,11 +404,18 @@ async function replyFallback(input: Rec, env: Record<string, string | undefined>
   // before it that a hook ended (and told), but one that was only given up counts.
   const gaveUp = (e: Envelope) => !!dropped && (dropped.unreadable || isIn(dropped.web)(e))
   const over = (e: Turn['given'][number]) => e.earlier && wasTold(e) && !gaveUp(e)
-  if (new Set(turn.given.filter(e => !over(e)).map(e => e.thread)).size > 1) return not('it is not clear which thread the text is for')
+  if (new Set(turn.given.filter(e => !over(e)).map(e => e.thread)).size > 1) return not('it is not clear which thread or chat the text is for')
   if (dropped && turn.insideAnother) return not('the turn before it may not have been over')
 
   const byThread = new Map<string, string[]>()
+  /** Telegram chats the turn was given a message from, and the last such message of each. */
+  const chats = new Map<string, string>()
   for (const { id, thread } of turn.unanswered) {
+    const chat = telegramChatOf(thread)
+    if (chat) {
+      chats.set(chat, id)
+      continue
+    }
     if (sanitizeId(thread) !== thread) {
       await log(`reply fallback: skipped message ${JSON.stringify(id)}: '${thread}' is not a thread id`)
       continue
@@ -403,6 +445,12 @@ async function replyFallback(input: Rec, env: Record<string, string | undefined>
       notes.push(`reply fallback: posted the turn's final text to thread ${thread} for ${JSON.stringify(due)} (no reply call)`)
     }
   }))
+  // At most one origin is left here (more than one was told to send again above); a chat only ever gets a text meant for it.
+  for (const [chat, id] of chats) {
+    let r = await sendToTelegramChat(env, chat, cap(text), id)
+    if (!r.ok) r = await sendToTelegramChat(env, chat, cap(text), id) // once more: a network blip
+    notes.push(r.ok ? `reply fallback: posted the turn's final text to Telegram chat ${chat} for ${JSON.stringify([id])} (no reply call)` : `reply fallback: could not post to Telegram chat ${chat}: ${r.reason}`)
+  }
   for (const n of notes) await log(n)
   return ended()
 }

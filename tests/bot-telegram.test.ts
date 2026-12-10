@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { botsSharingToken, LOCAL_MODEL_REFUSAL, readTelegramState, runsLocalModel, setTelegramEnabled } from '../src/commands/bot-telegram.ts'
+import { botsSharingToken, readTelegramState, runsLocalModel, setTelegramEnabled } from '../src/commands/bot-telegram.ts'
 import { botEnvPath } from '../src/lib/bot/bot-roster.ts'
 import { telegramGetMe, type FetchLike } from '../src/lib/channels/telegram-bot-api.ts'
 import { mkdtempSync } from './tmp'
@@ -84,20 +84,20 @@ describe('a bot on a local model', () => {
     expect(runsLocalModel({ BOT_PROVIDER: ' ' })).toBe(false)
     expect(runsLocalModel({})).toBe(false)
   })
-  test('Telegram is refused, since Claude Code turns channel plugins off there', async () => {
+  test('Telegram can be turned on: the launch loads our own channel, which types messages in', async () => {
     const botsDir = mkdtempSync(join(tmpdir(), 'tg-local-'))
     const file = botEnvPath(botsDir, 'pip')
     writeFileSync(file, `BOT_PROVIDER=ollama\nTELEGRAM_BOT_TOKEN=${TOKEN}\nBOT_CMD='claude --model qwen'\n`)
     const p = { seeyouraiHome: botsDir, botsDir, bot: 'pip' }
-    await expect(setTelegramEnabled(p, true)).rejects.toMatchObject({ message: LOCAL_MODEL_REFUSAL, status: 409 })
-    expect(readFileSync(file, 'utf8')).toContain("BOT_CMD='claude --model qwen'")
-    // Off is still allowed, and here changes nothing.
-    expect(await setTelegramEnabled(p, false)).toEqual({ changed: false })
+    expect(await setTelegramEnabled(p, true)).toEqual({ changed: true })
+    expect(readFileSync(file, 'utf8')).toContain('server:telegram')
+    expect(await setTelegramEnabled(p, false)).toEqual({ changed: true })
+    expect(readFileSync(file, 'utf8')).not.toContain('telegram')
   })
-  test('reads as off even when BOT_CMD still loads it: the launch leaves it out', async () => {
+  test('reads as on when BOT_CMD loads it', async () => {
     const botsDir = mkdtempSync(join(tmpdir(), 'tg-local-'))
     writeFileSync(botEnvPath(botsDir, 'pip'), `BOT_PROVIDER=ollama\nTELEGRAM_BOT_TOKEN=${TOKEN}\nBOT_CMD='claude --channels plugin:telegram@claude-plugins-official'\n`)
     const st = await readTelegramState({ seeyouraiHome: botsDir, botsDir, bot: 'pip' })
-    expect(st).toMatchObject({ enabled: false, localModel: true, hasToken: true })
+    expect(st).toMatchObject({ enabled: true, localModel: true, hasToken: true })
   })
 })

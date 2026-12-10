@@ -259,7 +259,7 @@ async function readBrief(
   const status = await botChannelStatus(s.bot, session, botCmd, procRows, { mcpWeb: typedWeb }).catch(() => null)
   // An Antigravity bot's BOT_CMD names no channel: its mail and web servers are its plugin's (agy-watchdog.ts).
   const tool = harnessOf(raw).harness.kind
-  const channels = tool === 'antigravity' ? [...AGY_CHANNELS] : tool === 'grok' ? [...GROK_CHANNELS] : tool === 'codex' ? [...CODEX_CHANNELS] : tool === 'claude-agent-sdk' ? [...SDK_CHANNELS] : channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram'))
+  const channels = tool === 'antigravity' ? [...AGY_CHANNELS] : tool === 'grok' ? [...GROK_CHANNELS] : tool === 'codex' ? [...CODEX_CHANNELS] : tool === 'claude-agent-sdk' ? [...SDK_CHANNELS] : channelsFromCmd(botCmd)
   const updateReady = s.running && (await isStale(home, session))
   const queued = sharedRestartQueue()?.stateOf(s.bot)
   const wkey = `${s.bot}\0${s.dir}`
@@ -279,7 +279,6 @@ async function readBrief(
       effort: effortOf(botCmd) ?? 'session-default',
       ...(agy ? agy.model : provider ? {} : cachedModel(s, projects, botCmd, raw)),
       ...(agy && (tool === 'antigravity' || tool === 'grok' || tool === 'codex' || tool === 'claude-agent-sdk') ? { harness: tool } : {}),
-      // A provider bot launches without Telegram (providerBotCmd), so it is not one of its channels.
       channels: typedWeb && !channels.includes('web') ? [...channels, 'web'] : channels,
       ...(typedWeb ? { typedWeb: true } : {}),
       webServer,

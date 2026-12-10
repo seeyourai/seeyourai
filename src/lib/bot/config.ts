@@ -233,8 +233,9 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   delete (childEnv as any).TELEGRAM_CHAT_ID
   delete (childEnv as any).TELEGRAM_ADMIN_CHAT_ID
   childEnv.TELEGRAM_STATE_DIR = telegramStateDir
-  // Only a launch that loads the channel gets the token; a provider bot's does not (providerBotCmd).
-  if (botCmd.includes('telegram')) {
+  // Only a launch that loads the channel gets the token. A provider (local-model) launch loads it too,
+  // but its channel reads the token from $TELEGRAM_STATE_DIR/.env, so it is left out of that env.
+  if (botCmd.includes('telegram') && !provider) {
     if (telegramBotToken) childEnv.TELEGRAM_BOT_TOKEN = telegramBotToken
     if (telegramChatId) childEnv.TELEGRAM_CHAT_ID = telegramChatId
   }

@@ -50,6 +50,12 @@ of rewriting.
    message shape, photos and sent files kept by sha256 ([`docs/SYNC.md`](../../docs/SYNC.md)).
    Off by default; beside delivery, never on its path.
 
+8. **Typed delivery** ([`typed.ts`](typed.ts)). With `BOT_CHANNEL_DELIVERY=inject` (an agent whose Claude
+   Code drops channel messages: a local model, or channels turned off) each message the gate lets
+   through is typed into the agent's session by `seeyourai internal inject` instead of being
+   pushed. The gate, `access.json` and pairing are not touched. The answer is sent by the
+   reply-fallback hook ([`docs/TELEGRAM.md`](../../docs/TELEGRAM.md#an-agent-on-a-local-model)).
+
 Not changed: the `<channel source="telegram" …>` messages and their attributes, the four tools
 and their schemas, `access.json`, pairing, groups and mentions, attachments, chunking,
 `reply_to`, files, typing, the ack reaction, edits, the `approved/` folder, static mode.

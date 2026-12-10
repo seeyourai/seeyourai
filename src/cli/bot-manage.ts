@@ -161,7 +161,7 @@ async function cmdAdd(args: string[]): Promise<void> {
   }
   if (ollama) {
     process.stdout.write(`start it:  seeyourai agent run ${name}   then talk to it in the dashboard's Talk tab\n`)
-    process.stdout.write(`on Ollama there is no Telegram, Remote Control or pushed mail, and permission prompts stay on (docs/OLLAMA.md)\n`)
+    process.stdout.write(`on Ollama there is no Remote Control or pushed mail, Telegram is typed in (docs/TELEGRAM.md), and permission prompts stay on (docs/OLLAMA.md)\n`)
   } else if (values.repo) process.stdout.write(`run 'seeyourai agent run ${name}' to clone + start it.\n`)
   else if (!alias) process.stdout.write(`start it with:  seeyourai agent run ${name}\n`)
   else process.stdout.write(`join it any time with:  ${name}\n`)

@@ -20,7 +20,7 @@ import type { EnvRecord } from './env-file.ts'
 import { endTurn, leaveTurn, LOOKS_RUNNING_MS, looksRunningFile, looksRunningOk, ONE_AT_A_TIME } from '../claude/turn.ts'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { applyTypedDelivery } from '../channels/delivery.ts'
-import { setTelegramChannel } from './channel-flags.ts'
+import { channelsOf, isTelegramChannel, setTelegramChannel } from './channel-flags.ts'
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434'
 /** Nothing listens on the discard port: where a bad declaration's env points. */
@@ -167,16 +167,18 @@ export function resolveProvider(i: ResolveProviderInput): BotProvider | undefine
 }
 
 /**
- * BOT_CMD as a provider bot launches it. Telegram is taken out: Claude Code turns channel
- * plugins off on any endpoint but Anthropic's, so it could never reach the bot, and a poller
- * nobody listens to only takes the messages. The saved BOT_CMD keeps it, for a switch back.
+ * BOT_CMD as a provider bot launches it. Telegram is ours alone: Claude Code turns channel
+ * plugins off on any endpoint but Anthropic's, so the plugin could never reach the bot (and a
+ * poller nobody listens to only takes the messages). Whichever form BOT_CMD names, the launch
+ * has `server:telegram` instead, which types each message into the session (typed delivery,
+ * docs/TELEGRAM.md). The saved BOT_CMD keeps what it says, for a switch back.
  *
  * Claude Code's default permission mode is `auto`: the model judges its own tool
  * calls. On a small local model that is no check at all, so ask for prompts
  * unless BOT_CMD already picked a mode.
  */
 export function providerBotCmd(p: BotProvider, botCmd: string): string {
-  botCmd = setTelegramChannel(botCmd, false)
+  if (channelsOf(botCmd).some(isTelegramChannel)) botCmd = setTelegramChannel(setTelegramChannel(botCmd, false), true)
   if (p.error || BYPASS.test(botCmd) || /--permission-mode\b/.test(botCmd)) return botCmd
   return `${botCmd} --permission-mode default`
 }

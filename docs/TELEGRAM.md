@@ -16,7 +16,7 @@ steps below are the same thing from the command line.
 
 ![The agent page's Telegram section, with example data: on, token tested, a warning that another agent shares the token, and a two-id allowlist](media/telegram-form.webp)
 
-Telegram needs an agent that runs on Claude. An agent on a local model ([Ollama](OLLAMA.md)) can't use it, because Claude Code turns channel plugins off for those. So Telegram is off for such a bot: its launch leaves the channel out even when `BOT_CMD` names it, and the section shows it off and won't turn it on. Switch the agent back to Claude and it comes back.
+An agent on a local model ([Ollama](OLLAMA.md)) gets Telegram too, a different way: see [An agent on a local model](#an-agent-on-a-local-model) below. The steps are the same.
 
 1. **Token:** DM [@BotFather](https://t.me/BotFather) → `/newbot` → copy the token.
    ```bash
@@ -39,6 +39,18 @@ Telegram needs an agent that runs on Claude. An agent on a local model ([Ollama]
    ```bash
    seeyourai agent access <agent> policy allowlist
    ```
+
+## An agent on a local model
+
+Claude Code turns channels off for any model that isn't Anthropic's, so a local-model agent is never *pushed* a Telegram message and can't count on the channel's reply tools. It gets Telegram by **typed delivery** instead, the way [web chat](OLLAMA.md#how-a-web-message-arrives) already reaches it:
+
+- The launch loads seeyourai's own `server:telegram` for such an agent, also when `BOT_CMD` names the plugin (the plugin can't work there; `BOT_CMD` keeps what you wrote, for a switch back to Claude). The same typed delivery is used for an agent on Claude whose organization has channels turned off ([Using](USING.md#when-your-organization-turns-channels-off)); that agent answers with `reply`, since the final-text hook below is for local models only.
+- Who may write is exactly what it is on Claude, decided before delivery by the same gate and the same `access.json`: pairing, the allowlist, the DM policy, group policy and `requireMention`. A message from someone not allowed is never typed.
+- Each allowed message is typed into the agent's tmux session in the same `<channel source="telegram" chat_id="…" message_id="…" …>` tag, one at a time: the next is typed when the agent's turn is over. One that can't be typed yet is kept in `typed-queue.json` of the state folder and retried, and survives a restart. After a minute of trying (ten when the agent is only busy) the sender is told in the chat.
+- **The answer:** the agent may call `reply` (the tools work as on Claude). When a turn ends without it, the turn's final text is sent to the chat for it, as a reply to the message, by the same hook that posts web answers (`BOT_PROVIDER_REPLY_FALLBACK`, on by default). It is sent only to a chat `access.json` still allows. A turn that failed, or that left no answer, tells the chat to send it again, once.
+- **A merged turn never crosses origins.** Several messages from the same chat in one turn get one answer. If a turn holds messages from more than one origin (two chats, or a chat and a web thread), the text goes nowhere and each sender is told to send again.
+
+Limits: messages arrive one at a time (no live typing), so the agent is slow to answer when it is on a long turn; there are no permission buttons (permission prompts stay on the agent's terminal and dashboard, [Ollama](OLLAMA.md)); a photo reaches it as a line `[attached image: <path>]`, another file by `download_attachment`; and the final text is sent as plain text, with no Markdown.
 
 ## Switching an agent to `server:telegram`
 
