@@ -22,7 +22,7 @@ export interface NewCliIO {
   say: (line: string) => void
 }
 
-const NEW_USAGE = 'usage: seeyourai agent new [name] [--dir PATH] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--harness claude-code|antigravity|grok|codex | --provider ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
+const NEW_USAGE = 'usage: seeyourai agent new [name] [--dir PATH] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--harness claude-code|antigravity|grok|codex | --provider ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--no-service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
 
 const FLAG: Record<NewBotField, string> = {
   name: 'name', displayName: '--display-name', template: '--template', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', effort: 'reasoning effort', context: '--context', replies: '--replies', consent: '--yes',
@@ -43,7 +43,7 @@ function inUse(dir: string): boolean {
 export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO): Promise<NewBotRequest> {
   const { positionals, values, bools } = parseArgs(args, {
     valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'harness', 'model', 'context', 'ollama-url', 'replies', 'git-sync', 'template', 'display-name'],
-    boolFlags: ['yes', 'service', 'no-alias', 'no-remote-control', 'no-thinking', 'reuse-retired-id'],
+    boolFlags: ['yes', 'service', 'no-service', 'no-alias', 'no-remote-control', 'no-thinking', 'reuse-retired-id'],
   })
   if (positionals.length > 1) throw new Error(NEW_USAGE)
   const { ask, say } = io
@@ -85,7 +85,7 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
     noThinking: bools['no-thinking'] === true,
     remoteControl: !bools['no-remote-control'],
     ...(sync !== undefined ? { gitSync: sync === 'on' } : {}),
-    service: bools.service === true,
+    service: !bools['no-service'],
     consent: bools.yes === true,
   }
   const problem = async (f: NewBotField) => (await planBot(r, d)).errors[f]
@@ -152,7 +152,7 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
   if (r.provider === 'ollama' && r.replies === undefined && ask) r.replies = await chooseReplies(ask, say)
 
   if (ask && r.where !== 'new' && r.gitSync === undefined && !r.consent) r.gitSync = /^y(es)?$/i.test((await ask('Commit and push everything in this folder every minute? (y/N) ')).trim())
-  if (ask && !r.service && !r.consent) r.service = /^y(es)?$/i.test((await ask('Start it at login too? (y/N) ')).trim())
+  if (ask && r.service && !r.consent) r.service = !/^no?$/i.test((await ask('Start it at login too? (Y/n) ')).trim())
 
   const plan = await planBot(r, d)
   const bad = Object.entries(plan.errors) as [NewBotField, string][]

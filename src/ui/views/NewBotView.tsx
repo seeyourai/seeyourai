@@ -31,7 +31,7 @@ export function NewBotView({ made }: { made?: string }) {
   )
 }
 
-const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', repo: '', provider: 'claude', model: '', context: '', replies: 'fallback', remoteControl: true, service: false, board: 'own' }
+const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', repo: '', provider: 'claude', model: '', context: '', replies: 'fallback', remoteControl: true, service: true, board: 'own' }
 
 // What was typed survives a failed try; agreeing to it does not.
 let draft = EMPTY

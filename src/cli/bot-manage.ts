@@ -11,7 +11,7 @@ import { daemonOwner, otherDaemon } from '../lib/access/daemon-proof.ts'
 import { freshly, restartService, restartFleet, formatFleetResults } from '../commands/restart.ts'
 import { daemonServiceAction } from '../commands/daemon-service.ts'
 import { addOllamaBot } from '../commands/bot-create.ts'
-import { bringUp, declaredBot, removeDeclaration, retireServices, startBot, stayedStopped, STAYS_MS, stopAndRemove, stopBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
+import { bringUp, declaredBot, removeDeclaration, retireServices, setBotService, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
 import { cloneQuietly, createBot, NOT_SIGNED_IN_YET, type NewBotDeps } from '../commands/bot-new.ts'
 import { loginCheck, type MachineCheck } from '../commands/machine-check.ts'
 import { daemonMachine } from '../commands/ask-daemon.ts'
@@ -52,7 +52,7 @@ const newBot: Command = {
   botVerb: true,
   help: [
     '  seeyourai agent new [name]           [whole computer] make an agent and start it; asks for what is left out (at a terminal)',
-    '                   [--dir PATH] [--template NAME|list] [--purpose TEXT | --purpose-file PATH|-] [--yes] [--git-sync on|off] [--service] [--no-alias] [--no-remote-control]',
+    '                   [--dir PATH] [--template NAME|list] [--purpose TEXT | --purpose-file PATH|-] [--yes] [--git-sync on|off] [--no-service] [--no-alias] [--no-remote-control]',
     '                   [--provider claude|antigravity|grok|codex|ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking]]',
     '                   [--reuse-retired-id]   take the name of an agent you removed (its leftovers come back with it)',
     '                                       exit 0 = it can be reached, 1 = nothing was made, 2 = made, but not up (and why)',
@@ -228,12 +228,20 @@ async function cmdRemove(args: string[], daemon: DaemonStart): Promise<void> {
 const start: Command = {
   name: 'start',
   botVerb: true,
-  help: ['  seeyourai agent start <agent>        [this agent\'s config] start it in the background and wait until it can be reached (exit 2 = not up, and why)'],
+  help: [
+    '  seeyourai agent start <agent>|--all  [this agent\'s config] start it in the background and wait until it can be reached (exit 2 = not up, and why); --all = [whole computer] each stopped local agent in turn (exit 1 if any fails)',
+  ],
   run: cmdStart,
 }
 
 async function cmdStart(args: string[], daemon: DaemonStart): Promise<void> {
-  const name = args[0] ?? die('usage: seeyourai agent start <agent>')
+  const { positionals, bools } = parseArgs(args, { boolFlags: ['all'] })
+  if (bools.all && !positionals.length) {
+    process.exitCode = await startFleet(lifecycle(daemon), line => say([line]))
+    return
+  }
+  const name = positionals[0]
+  if (bools.all || !name || positionals.length !== 1) die('usage: seeyourai agent start <agent> | --all')
   const bot = (await declaredBot(SEEYOURAI_HOME, name)) ?? die(`no such agent: ${name} (seeyourai agent list)`)
   say((await startBot(name, lifecycle(daemon))).did)
   await reportReady(bot)
@@ -253,6 +261,20 @@ const stop: Command = {
   startsDaemon: false,
   help: ['  seeyourai agent stop <agent>         [this agent\'s config] stop it, and its OS service when it has one'],
   run: cmdStop,
+}
+
+const service: Command = {
+  name: 'service',
+  botVerb: true,
+  startsDaemon: false,
+  help: ['  seeyourai agent service <agent> on|off  [this agent\'s config] set whether it starts at login'],
+  run: async (args, daemon) => {
+    const [name, mode] = args
+    if (!name || (mode !== 'on' && mode !== 'off') || args.length !== 2) die('usage: seeyourai agent service <agent> on|off')
+    await managedHere(name)
+    const { did, enabled } = await setBotService(name, mode === 'on', lifecycle(daemon))
+    say([...did, `Start at login for ${name}: ${enabled ? 'on' : 'off'}.`])
+  },
 }
 
 async function cmdStop(args: string[], daemon: DaemonStart): Promise<void> {
@@ -358,4 +380,4 @@ export async function reportReady(bot: DeclaredBot): Promise<boolean> {
   return false
 }
 
-export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, stop, restart, alias]
+export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, stop, service, restart, alias]

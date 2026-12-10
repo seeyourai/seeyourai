@@ -634,8 +634,9 @@ export interface BotState {
   dir?: string
   envPath?: string
   managed?: string
+  canSetService?: boolean
   service?: { manager: string; id: string; file: string; loaded: boolean }
-  job?: { what: 'create' | 'start' | 'stop' | 'remove'; running: boolean; result?: ActionResult; failed?: { error: string; field?: string } }
+  job?: { what: 'create' | 'start' | 'stop' | 'remove' | 'service'; running: boolean; result?: ActionResult; failed?: { error: string; field?: string } }
   /** What is wrong, when it is not fine (lib/bot/bot-trouble.ts). */
   trouble?: import('../lib/bot/bot-trouble.ts').BotTrouble
   /** Sleep when idle is on and it is awake: why it has not gone to sleep (commands/idle-sleep.ts). */
@@ -1314,6 +1315,8 @@ export const api = {
   newBotPlan: (r: NewBotRequest) => postJSON<NewBotPlan>('/api/new-bot/plan', r),
   createBot: (r: NewBotRequest) => postJSON<ActionResult>('/api/new-bot', r),
   machine: () => getJSON<{ ok: boolean; checks: MachineCheck[] }>('/api/machine'),
+  daemonService: () => getJSON<{ installed: boolean; isOwner: boolean }>('/api/daemon-service'),
+  installDaemonService: () => postJSON<{ installed: boolean }>('/api/daemon-service', {}),
   brainFolder: () => getJSON<BrainFolderInfo>('/api/brain-folder'),
   aboutYou: () => getJSON<AboutYouInfo>('/api/about-you'),
   setAboutYou: (text: string) => requestJSON<AboutYouInfo>('/api/about-you', { method: 'PUT', json: { text } }),
@@ -1334,6 +1337,8 @@ export const api = {
   botScreen: (bot: string) => getJSON<{ screen: BotScreen | null }>(`/api/setup/screen/${encodeURIComponent(bot)}`),
   answerScreen: (bot: string, id: string, choice: string) => postJSON<{ ok: true }>(`/api/setup/screen/${encodeURIComponent(bot)}`, { id, choice }),
   botState: (bot: string) => getJSON<BotState>(`/api/bot/${encodeURIComponent(bot)}/state`),
+  setBotService: (bot: string, enabled: boolean) =>
+    postJSON<ActionResult>(`/api/bot/${encodeURIComponent(bot)}/service`, { enabled }),
   // Same as `seeyourai bot restart <bot>`. One that fails is an ApiError (HTTP 500).
   /** Queue a restart for when the bot is idle (cancel: take it out of the queue). */
   restartWhenIdle: (bot: string, cancel = false) => postJSON<{ ok: boolean; state: 'waiting' | 'restarting' | null }>(`/api/bot/${encodeURIComponent(bot)}/restart-when-idle`, { cancel }),

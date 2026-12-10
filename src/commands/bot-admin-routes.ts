@@ -27,7 +27,8 @@ import { authDir } from '../lib/access/auth-store.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
 import { renameUsername, UsernameError } from './bot-username.ts'
-import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
+import { botService, bringUp, declaredBot, managedElsewhere, setBotService, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
+import { daemonServiceInstalled, installDaemonService, type DaemonInstallOpts } from './daemon-service.ts'
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
 import { codexModels } from '../lib/harness/codex-models.ts'
@@ -55,6 +56,7 @@ import { chosenBypass, decideDefault, PERMISSIONS_KEY } from '../lib/bot/permiss
 
 export interface BotAdminDeps {
   lifecycle?: Partial<LifecycleDeps> & { watchdogCommand?: string[] }
+  daemonService?: Pick<DaemonInstallOpts, 'platform' | 'home' | 'env' | 'exec'>
   create?: Partial<NewBotDeps>
   ready?: ReadyDeps
   machine?: Partial<MachineDeps>
@@ -87,8 +89,8 @@ export interface BotAdminOpts {
   clock?: () => number
 }
 
-type What = 'create' | 'start' | 'stop' | 'remove'
-const DOING: Record<What, string> = { create: 'made', start: 'started', stop: 'stopped', remove: 'removed' }
+type What = 'create' | 'start' | 'stop' | 'remove' | 'service'
+const DOING: Record<What, string> = { create: 'made', start: 'started', stop: 'stopped', remove: 'removed', service: 'configured' }
 
 // One thing at a time per bot: a Stop must not meet a Start half way. The server
 // drops a connection that is silent for 10 seconds, and a clone or a service can
@@ -123,13 +125,14 @@ const jobState = (key: string) => {
 
 let machineCache: { key: string; at: number; checks: Promise<MachineCheck[]> } | undefined
 
-const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove|rename-id|wake)$/
+const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove|rename-id|wake|service)$/
 const NEW_RE = /^\/api\/(new-bot|new-bot\/plan|new-bot\/models|machine)$/
 
 export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
   return (
     (await controlRoutes(req, url, ctx, o)) ??
     (await lifecycleRoutes(req, url, ctx, o)) ??
+    (await dashboardServiceRoute(req, url, ctx, o)) ??
     (await providerRoutes(req, url, ctx, o)) ??
     (await telegramRoutes(req, url, ctx, o)) ??
     (await sdkRoutes(req, url, ctx, o)) ??
@@ -146,6 +149,24 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
       },
     }))
   )
+}
+
+async function dashboardServiceRoute(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  if (url.pathname !== '/api/daemon-service') return null
+  const refused = requireFull(ctx.access) ?? (req.method === 'POST' ? requireOwner(ctx) : null)
+  if (refused) return refused
+  if (req.method !== 'GET' && req.method !== 'POST') return no('GET or POST only', 405)
+  const service = { harnessDir: o.harnessDir, seeyouraiHome: o.seeyouraiHome, port: o.port, ...o.deps?.daemonService }
+  try {
+    let installed = await daemonServiceInstalled(service)
+    if (req.method === 'POST' && !installed) {
+      await installDaemonService(service, { fromWeb: true })
+      installed = await daemonServiceInstalled(service)
+    }
+    return Response.json({ installed, isOwner: isOwnerSession(ctx) }, nostore)
+  } catch (e) {
+    return no(errorText(e), 500)
+  }
 }
 
 /**
@@ -366,7 +387,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
   const botPath = BOT_RE.exec(url.pathname)
   const newPath = NEW_RE.exec(url.pathname)?.[1]
   if (!botPath && !newPath) return null
-  const refused = requireFull(ctx.access)
+  const refused = requireFull(ctx.access) ?? (botPath?.[2] === 'service' ? requireOwner(ctx) : null)
   if (refused) return refused
 
   const d = o.deps ?? {}
@@ -432,6 +453,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       const job = jobState(jobKey(name))
       return what === 'state' && 'job' in job ? Response.json({ bot: name, state: 'none', detail: 'There is no such agent.', channels: [], ...job }, nostore) : no(`unknown agent: ${name} (unknown bot)`, 404)
     }
+    const elsewhere = managedElsewhere(bot)
     if (what === 'state') {
       const service = await botService(name, life)
       const now = await botNow(bot, { service: service !== null, ...ready })
@@ -443,13 +465,18 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
         // Sleep when idle is on and it is awake: why it has not gone to sleep (idle-sleep.ts).
         ...(now.state === 'ready' && sleepMinutes(bot.raw[SLEEP_KEY]) > 0 && readSleepWhy(bot.dir) ? { sleepWhy: readSleepWhy(bot.dir) } : {}),
         ...jobState(jobKey(name)),
-        ...(managedElsewhere(bot) ? { managed: managedElsewhere(bot) } : {}),
+        canSetService: isOwnerSession(ctx) && !elsewhere,
+        ...(elsewhere ? { managed: elsewhere } : {}),
         ...(service ? { service: { manager: service.manager, id: service.id, file: service.file, loaded: service.loaded } } : {}),
       }, nostore)
     }
-    const elsewhere = managedElsewhere(bot)
     if (elsewhere && what !== 'start') return no(elsewhere, 409)
-    const body = (await req.json().catch(() => null)) as { confirm?: unknown; to?: unknown; dryRun?: unknown } | null
+    const body = (await req.json().catch(() => null)) as { confirm?: unknown; to?: unknown; dryRun?: unknown; enabled?: unknown } | null
+    if (what === 'service') {
+      const enabled = body?.enabled
+      if (typeof enabled !== 'boolean') return no('send { enabled: true or false }', 400)
+      return await run(jobKey(name), name, 'service', () => setBotService(name, enabled, life), within)
+    }
     if (what === 'rename-id') {
       // The username only: instant, nothing restarts. `dryRun` lists what changes, for the page's confirmation.
       const to = typeof body?.to === 'string' ? body.to.trim() : ''

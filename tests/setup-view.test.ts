@@ -71,8 +71,8 @@ test('New bot: the same fields, ids and defaults on the shared components', () =
   expect(h).toMatch(/data-testid="create"[^>]*disabled=""|disabled=""[^>]*data-testid="create"/)
   const sw = switches(h)
   expect(sw.some(s => /data-state="unchecked"/.test(s) && /role="switch"/.test(s))).toBe(true)
-  // Only Remote Control starts on; consent and Start at login do not.
-  expect(sw.filter(s => /aria-checked="true"/.test(s))).toHaveLength(1)
+  // Remote Control and Start at login start on; consent does not.
+  expect(sw.filter(s => /aria-checked="true"/.test(s))).toHaveLength(2)
   expect(h).toMatch(/<div[^>]*data-testid="consent"[^>]*>.*?aria-checked="false"/)
 })
 
@@ -82,7 +82,7 @@ test('New bot, in setup: the settled choices are not asked again, and Remote Con
   expect(h).not.toContain('name="nb-on"')
   expect(h).toContain('id="nb-name"')
   expect(h).toContain('Remote Control')
-  expect(switches(h).filter(s => /aria-checked="true"/.test(s))).toHaveLength(1)
+  expect(switches(h).filter(s => /aria-checked="true"/.test(s))).toHaveLength(2)
 })
 
 // Speech setup and "Runs on", on the shared components: the same words, buttons and values as before, none of the

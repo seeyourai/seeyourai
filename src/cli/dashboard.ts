@@ -9,7 +9,7 @@ import { tlsSetup, tlsStatus } from '../commands/tls.ts'
 import { startDaemon } from '../commands/daemon.ts'
 import { switchAllDefaultBypass } from '../commands/bot-permissions.ts'
 import { botsDirOf } from '../lib/bot/bot-roster.ts'
-import { alreadyAnswering, daemonAction, daemonHow, daemonRunning, daemonServiceAction, describePortHolder, foregroundAppApi, foregroundRefusal } from '../commands/daemon-service.ts'
+import { alreadyAnswering, daemonAction, daemonHow, daemonRunning, daemonServiceAction, daemonServiceInstalled, describePortHolder, foregroundAppApi, foregroundRefusal, installDaemonService } from '../commands/daemon-service.ts'
 import { backgroundDeps, claimBackground } from '../commands/daemon-background.ts'
 import { daemonStatus, machineChecks } from '../commands/machine-check.ts'
 import { daemonUnit, DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
@@ -58,7 +58,7 @@ const daemon: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai daemon [status|start|stop|restart]   [whole computer] the always-on dashboard: as a service, or as a background',
-    '                                       process where it has none (no systemd --user, as in a container or WSL).',
+    '                                       process where a service cannot be installed. Start installs a missing service.',
     '                                       status exits 3 when it is not running',
   ],
   run: cmdDaemon,
@@ -78,6 +78,12 @@ async function cmdDaemon(args: string[]): Promise<void> {
     return
   }
   if (sub === 'start' || sub === 'stop' || sub === 'restart') {
+    if (sub === 'start') {
+      const service = { seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, port }
+      if (daemonUnit().whose === 'ours' && !(await daemonServiceInstalled(service)) && await userServicesUp()) {
+        await installDaemonService(service)
+      }
+    }
     // An explicit `daemon start` may re-load an unloaded unit (e.g. after
     // `daemon stop`, which is a launchd bootout); the implicit self-heal never does.
     const said = await daemonAction(sub, {

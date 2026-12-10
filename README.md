@@ -72,8 +72,8 @@ Read [docs/SECURITY.md](docs/SECURITY.md) first. Also good to know:
 - **From a phone:** reach the dashboard over [Tailscale](https://tailscale.com). The
   microphone needs HTTPS: `seeyourai tls setup`.
 - **Backup** commits as you: set `git config --global user.name` and `user.email`.
-- **Agents stop when the machine restarts,** unless you tick **Start at login** (New agent,
-  under Advanced).
+- **New agents start at login by default.** Turn this off under **Advanced** when creating
+  one, in the agent's Settings, or with `seeyourai agent new helperbot --no-service`.
 
 ## Install
 

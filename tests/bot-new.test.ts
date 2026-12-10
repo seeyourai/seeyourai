@@ -756,13 +756,19 @@ describe('seeyourai bot new', () => {
     expect(o.said.join('\n')).toMatch(/Make the folder .*\/brain\/agents\/agent_[0-9a-f]{32}/)
   })
 
-  test('a service: asked for or a flag, and in what it will do', async () => {
-    const o = io(['1', 'y', 'y'])
-    expect((await newBotRequest(['scout', '--purpose', 'p', '--provider', 'claude'], deps(), o)).service).toBe(true)
+  test('start at login defaults on, with an interactive or flag opt-out', async () => {
+    const args = ['helperbot', '--purpose', 'p', '--provider', 'claude']
+    const o = io(['1', '', 'y'])
+    expect((await newBotRequest(args, deps(), o)).service).toBe(true)
+    expect(o.said).toContain('Start it at login too? (Y/n) ')
+    expect((await newBotRequest(args, deps(), io(['1', 'n', 'y']))).service).toBe(false)
+    expect((await newBotRequest([...args, '--no-service'], deps(), io(['1', 'y']))).service).toBe(false)
     const f = io()
-    expect((await newBotRequest(['scout', '--purpose', 'p', '--yes', '--service'], deps(), f)).service).toBe(true)
+    expect((await newBotRequest([...args, '--yes'], deps(), f)).service).toBe(true)
     if (['darwin', 'linux'].includes(process.platform)) expect(f.said.join('\n')).toContain('so it starts at login')
-    expect((await newBotRequest(['scout', '--purpose', 'p', '--yes'], deps(), io())).service).toBe(false)
+    expect((await newBotRequest([...args, '--yes', '--service'], deps(), io())).service).toBe(true)
+    expect((await newBotRequest([...args, '--yes', '--no-service'], deps(), io())).service).toBe(false)
+    expect((await newBotRequest([...args, '--yes', '--no-service', '--service'], deps(), io())).service).toBe(false)
   })
   test('no at the end makes nothing', async () => {
     await expect(newBotRequest(['scout', '--purpose', 'p', '--provider', 'claude'], deps(), io(['1', '', 'n']))).rejects.toThrow('nothing was created')

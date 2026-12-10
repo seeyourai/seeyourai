@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { botService, botServices, declaredBot, managedElsewhere, removeDeclaration, retireServices, startBot, stayedStopped, STAYS_MS, stopAndRemove, stopBot, type LifecycleDeps } from '../src/commands/bot-lifecycle.ts'
+import { botService, botServices, declaredBot, managedElsewhere, removeDeclaration, retireServices, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, type LifecycleDeps } from '../src/commands/bot-lifecycle.ts'
 import { aliasBot, noteShortcut } from '../src/commands/bot-shortcut.ts'
 import { BotBusyError, withBotLock } from '../src/lib/bot/bot-lock.ts'
 import { mkdtempSync } from './tmp'
@@ -92,6 +92,41 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 describe('start', () => {
+  test('start --all skips running agents and keeps going after a failed start', async () => {
+    declare('activebot', 'TMUX_SESSION=demo-session\n')
+    sessions.add('demo-session')
+    writeFileSync(join(services, 'activebot.plist'), plist('activebot'))
+    declare('firstbot')
+    const missing = declare('missingbot')
+    rmSync(missing, { recursive: true })
+    declare('nextbot')
+    declare('appbot', 'PROVISIONED=1\n')
+
+    const reports: string[] = []
+    const lifecycle = deps()
+    const code = await startFleet({ ...lifecycle, newSession: async (session, opts) => {
+      if (session === 'nextbot') expect(reports).toContain(`missingbot: failed — its folder does not exist: ${missing}`)
+      return lifecycle.newSession!(session, opts)
+    } }, line => reports.push(line))
+
+    expect(code).toBe(1)
+    expect(reports.filter(line => !line.startsWith('  '))).toEqual([
+      'activebot: already running',
+      'appbot: skipped — appbot was made by an app through provisioning. It is managed there, or with: seeyourai provision remove --bot appbot',
+      'firstbot: started',
+      `missingbot: failed — its folder does not exist: ${missing}`,
+      'nextbot: started',
+    ])
+    expect(calls.map(line => line.split(' ').slice(0, 2).join(' '))).toEqual(['new firstbot', 'new nextbot'])
+
+    reports.length = 0
+    calls.length = 0
+    rmSync(join(home, 'bots', 'missingbot.env'))
+    expect(await startFleet(lifecycle, line => reports.push(line))).toBe(0)
+    expect(reports.filter(line => !line.startsWith('appbot:'))).toEqual(['activebot: already running', 'firstbot: already running', 'nextbot: already running'])
+    expect(calls).toEqual([])
+  })
+
   test('a detached session in its folder, told which home it belongs to', async () => {
     const dir = declare('one')
     const r = await startBot('one', deps())
