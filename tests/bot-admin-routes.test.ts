@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { botAdminRoutes, type BotAdminDeps } from '../src/commands/bot-admin-routes.ts'
+import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
@@ -116,6 +117,27 @@ const declare = (name: string, extra = '') => {
 const tree = () => [...new Bun.Glob('**/*').scanSync({ cwd: root, dot: true, onlyFiles: false })].filter(f => !/auth|daemon-key|\.watchdog/.test(f)).sort()
 
 describe('who may', () => {
+  test('only an Owner dashboard session pre-trusts an Antigravity agent', async () => {
+    const url = new URL('http://localhost/api/new-bot')
+    const o = { seeyouraiHome: bh, harnessDir: join(root, 'harness'), port: 0, hasSession: async () => false, deps: admin() }
+    const settings = join(home, '.gemini', 'antigravity-cli', 'settings.json')
+    const create = (name: string, ctx: RouteCtx) => botAdminRoutes(new Request(url.href, {
+      method: 'POST',
+      body: JSON.stringify({ ...NEW, name, harness: 'antigravity', trustAgy: true }),
+    }), url, ctx, o)
+    for (const [name, ctx] of [
+      ['helperbot', { access: 'full', via: 'loopback' }],
+      ['reviewbot', { access: 'full', via: 'session', scope: 'full' }],
+    ] as const) {
+      expect((await create(name, ctx))?.status).toBe(200)
+      expect(existsSync(settings)).toBe(false)
+    }
+    const owner = await create('researchbot', { access: 'full', via: 'session', scope: 'owner' })
+    expect(owner?.status).toBe(200)
+    const { made } = await owner!.json() as { made: { dir: string } }
+    expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual({ trustedWorkspaces: [made.dir] })
+  })
+
   const ROUTES: [string, string][] = [
     ['POST', '/api/new-bot'], ['POST', '/api/new-bot/plan'], ['GET', '/api/new-bot'], ['GET', '/api/new-bot/models'], ['GET', '/api/machine'],
     ['GET', '/api/bot/one/state'], ['POST', '/api/bot/one/start'], ['POST', '/api/bot/one/stop'], ['POST', '/api/bot/one/remove'],

@@ -349,6 +349,7 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
       {next ? <b>{title}</b> : <h1 className="page">{title}</h1>}
       <Card className={cn('gap-0 px-4', next && 'mt-4 bg-transparent p-0 ring-0 first:mt-0')} data-testid="progress" data-state={failed ? 'failed' : settled ? s.state : 'starting'}>
         {error && <ErrorBox error={error} />}
+        {job?.result?.made?.warnings?.map(warning => <Warn key={warning}>{warning}</Warn>)}
         {failed && <><ErrorBox error={failed.error} /><p className="small muted">Nothing was left behind.</p><Button asChild><Link to={again}>Try again</Link></Button></>}
         {gone && <p className="small muted m-0">There is no agent called {name} on this machine. <Link to={again}>New agent</Link></p>}
         {!failed && !gone && (

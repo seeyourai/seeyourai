@@ -17,11 +17,11 @@ On the computer that will run the agent, once, in a terminal:
 2. Sign in with your Google account when it asks. agy uses that account's plan.
 3. On the **Terms of Service & Data Use** screen, the box that lets Google collect your
    interactions is **ticked already**. Untick it if you do not want that, then accept.
-4. Run `agy` once more from inside the agent's folder and say yes when it asks whether to
-   trust that folder: agy only loads a folder's plugins and hooks once it is trusted.
+4. If agy asks about folder trust, choose **Yes, I trust this folder** in the agent's terminal.
 
-seeyourai never signs in, accepts terms or trusts a folder for you. If one of these steps
-is missing, the agent waits on agy's own screen: the watchdog types nothing while it shows (a
+When you create an Antigravity agent from your own terminal or a signed-in Owner dashboard, seeyourai trusts only that agent's folder in agy (its `trustedWorkspaces` setting). It never signs in or accepts terms for you.
+
+If agy is waiting for one of these steps, the watchdog types nothing while its prompt shows (a
 line typed there would answer it), and the agent's status says what it waits on. Answer it in
 its terminal; the agent starts its first turn a few seconds later.
 
