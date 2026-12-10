@@ -98,8 +98,8 @@ export function VideoBlock({ part, onOpen, onLoad, onBroken }: { part: Attachmen
  * HTML, only http/https/mailto links); anything else is a monospaced block drawn as text. `cut`: the
  * file was longer than what was fetched. Collapsed, only the first lines show.
  */
-export function TextPreviewBody({ name, kind, text, cut, expanded, onToggle }: {
-  name: string; kind: PreviewKind; text: string; cut: boolean; expanded: boolean; onToggle?: () => void
+export function TextPreviewBody({ name, kind, text, cut, expanded, onToggle, ownBot }: {
+  ownBot?: string; name: string; kind: PreviewKind; text: string; cut: boolean; expanded: boolean; onToggle?: () => void
 }) {
   const short = collapsedText(text)
   const shown = expanded ? text : short.text
@@ -108,7 +108,7 @@ export function TextPreviewBody({ name, kind, text, cut, expanded, onToggle }: {
     <div className={`chat-textprev${expanded ? ' open' : ''}`}>
       <div className="chat-textprev-body">
         {kind === 'markdown'
-          ? <Markdown text={shown} compact remoteImages="tap" />
+          ? <Markdown text={shown} compact remoteImages="tap" ownBot={ownBot} />
           : <CodeBlock code={shown} copy={text} lang={kind === 'code' ? codeLang(name) || undefined : undefined} wrap={kind === 'text'} />}
       </div>
       {expanded && cut ? <div className="chat-textprev-cut tiny faint">Only the first {Math.round(PREVIEW_MAX_BYTES / 1024)} KB is shown. Download the file for the rest.</div> : null}
@@ -150,6 +150,13 @@ export function FileOrPreview({ part }: { part: FilePart }) {
   return <TextPreview part={part} kind={kind} />
 }
 
+/** The bot in a stored attachment's address (`/api/chat/<bot>/...`), percent-decoded (a bot on another computer is `name%40host`). */
+export function botOfAttachmentUrl(url: string): string | undefined {
+  const raw = /^\/api\/chat\/([^/?#]+)\//.exec(url)?.[1]
+  if (raw === undefined) return undefined
+  try { return decodeURIComponent(raw) } catch { return raw }
+}
+
 function TextPreview({ part, kind }: { part: FilePart; kind: PreviewKind }) {
   const [got, setGot] = useState<{ text: string; cut: boolean; binary: boolean } | 'failed' | null>(null)
   const [open, setOpen] = useState(false)
@@ -168,7 +175,7 @@ function TextPreview({ part, kind }: { part: FilePart; kind: PreviewKind }) {
   return (
     <div className="chat-textfile" ref={box}>
       {got && got !== 'failed' && !got.binary && got.text.trim()
-        ? <TextPreviewBody name={label} kind={kind} text={got.text} cut={got.cut} expanded={open} onToggle={() => setOpen(o => !o)} />
+        ? <TextPreviewBody name={label} kind={kind} text={got.text} cut={got.cut} expanded={open} onToggle={() => setOpen(o => !o)} ownBot={botOfAttachmentUrl(part.url)} />
         : null}
       <FileBubble part={part} />
     </div>

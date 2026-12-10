@@ -4,7 +4,7 @@
 // release notes, and a bot's messages in the chat. Fenced code is the chat's CodeBlock (own Copy);
 // `bot` makes a board card id in the text a link to its card.
 
-import { Children, isValidElement, useState, type ComponentProps, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, useContext, useState, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { CodeBlock } from './CodeBlock.tsx'
@@ -26,34 +26,48 @@ export function httpsHref(url: string): string {
 }
 
 /** One of this dashboard's own stored attachments (a picture the agent sent): the only picture address that is not https. */
-const OWN_PICTURE = /^\/api\/chat\/[^/?#]+\/attachments\/[^/?#]+$/
+const OWN_PICTURE = /^\/api\/chat\/([A-Za-z0-9._@-]+)\/attachments\/([A-Za-z0-9._@-]+)$/
+
+/** An own attachment address: plain names only (no %, no `.` or `..` segment), and when `bot` is given, that bot's own chat. */
+export function isOwnPicture(url: string, bot?: string): boolean {
+  const m = OWN_PICTURE.exec(url)
+  if (!m || m[1] === '.' || m[1] === '..' || m[2] === '.' || m[2] === '..') return false
+  return bot === undefined || m[1] === bot
+}
 
 /**
  * What a Markdown may do with an address: a link is http, https or mailto (https only when `httpsOnly`);
  * a picture is https or one of this dashboard's own attachments, never http.
  */
-export function urlFor(httpsOnly: boolean | undefined) {
+export function urlFor(httpsOnly: boolean | undefined, ownBot?: string) {
   return (url: string, key?: string): string => {
-    if (key === 'src') return OWN_PICTURE.test(url.trim()) ? url.trim() : httpsHref(url)
+    if (key === 'src') return isOwnPicture(url.trim(), ownBot) ? url.trim() : httpsHref(url)
     return httpsOnly ? httpsHref(url) : safeHref(url)
   }
 }
 
 /** The host of an https address, for a label; '' when it will not parse. */
-const hostOf = (src: string): string => { try { return new URL(src).hostname } catch { return '' } }
+const hostOf = (src: string): string => { try { return new URL(src).host } catch { return '' } }
+
+/** True inside a link: a picture there cannot be a button (a button in an <a> is invalid HTML). */
+const InLink = createContext(false)
+
+/** Pictures already tapped to load, kept by the Markdown so they stay loaded when its text changes (Show more / less). */
+const Loaded = createContext<{ has: (src: string) => boolean; add: (src: string) => void }>({ has: () => false, add: () => {} })
 
 /** A picture from a document. Another site's picture is a request to that site: with `tap` it waits to be tapped (so opening a file is not a read receipt), with `off` it is never loaded. */
 function Picture({ src, alt, remote }: { src: string; alt: string; remote: 'load' | 'tap' | 'off' }) {
-  const [go, setGo] = useState(false)
+  const loaded = useContext(Loaded)
+  const inLink = useContext(InLink)
+  const go = loaded.has(src)
   const own = src.startsWith('/')
   if (own || remote === 'load' || go) return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" />
   const host = hostOf(src)
   if (remote === 'off') return <span className="md-image-off">{alt || `Image from ${host}`}</span>
-  return (
-    <button type="button" className="md-image-tap" onClick={e => { e.stopPropagation(); setGo(true) }}>
-      Image from {host || 'another site'} · tap to load
-    </button>
-  )
+  const label = `Image from ${host || 'another site'} · tap to load`
+  // Inside a link a tap follows the link; the picture there is only a label.
+  if (inLink) return <span className="md-image-tap">{label}</span>
+  return <button type="button" className="md-image-tap" onClick={e => { e.stopPropagation(); loaded.add(src) }}>{label}</button>
 }
 
 /** Text runs get the chat's card-id links when the bot is known; everything else passes. */
@@ -79,7 +93,7 @@ function components(bot: string | undefined, remote: 'load' | 'tap' | 'off'): Co
     }
   return {
     a: ({ node: _n, href, children }) => href
-      ? <a className="chat-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+      ? <a className="chat-link" href={href} target="_blank" rel="noopener noreferrer"><InLink.Provider value>{children}</InLink.Provider></a>
       : <>{children}</>,
     p: text('p'), li: text('li'), td: text('td'), th: text('th'), blockquote: text('blockquote'),
     h1: text('h1'), h2: text('h2'), h3: text('h3'), h4: text('h4'), h5: text('h5'), h6: text('h6'),
@@ -95,12 +109,14 @@ function components(bot: string | undefined, remote: 'load' | 'tap' | 'off'): Co
   }
 }
 
-/** `text` as Markdown. Nothing when it is empty. `compact`: the chat bubble's tighter spacing. `httpsOnly`: links must be https (the canvas). `remoteImages`: another site's pictures wait for a tap ('tap') or are never loaded ('off'); left out they load (https only, no referrer). */
-export function Markdown({ text, className, bot, compact, httpsOnly, remoteImages }: { text: string; className?: string; bot?: string; compact?: boolean; httpsOnly?: boolean; remoteImages?: 'off' | 'tap' }) {
+/** `text` as Markdown. Nothing when it is empty. `compact`: the chat bubble's tighter spacing. `httpsOnly`: links must be https (the canvas). `ownBot`: the bot whose chat this is (its own attachments only; `bot` counts too). `remoteImages`: another site's pictures wait for a tap ('tap') or are never loaded ('off'); left out they load (https only, no referrer). */
+export function Markdown({ text, className, bot, compact, httpsOnly, remoteImages, ownBot }: { text: string; className?: string; bot?: string; ownBot?: string; compact?: boolean; httpsOnly?: boolean; remoteImages?: 'off' | 'tap' }) {
+  const [tapped, setTapped] = useState<ReadonlySet<string>>(new Set())
   if (!text.trim()) return null
+  const loaded = { has: (src: string) => tapped.has(src), add: (src: string) => setTapped(t => new Set(t).add(src)) }
   return (
-    <div className={`md${compact ? ' md-chat' : ''}${className ? ` ${className}` : ''}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={urlFor(httpsOnly)} components={components(bot, remoteImages ?? 'load')}>{text}</ReactMarkdown>
-    </div>
+    <Loaded.Provider value={loaded}><div className={`md${compact ? ' md-chat' : ''}${className ? ` ${className}` : ''}`}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={urlFor(httpsOnly, ownBot ?? bot)} components={components(bot, remoteImages ?? 'load')}>{text}</ReactMarkdown>
+    </div></Loaded.Provider>
   )
 }

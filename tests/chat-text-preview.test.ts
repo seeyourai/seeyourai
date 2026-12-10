@@ -11,6 +11,7 @@ const { TextPreviewBody, fetchText } = (await ui('components/chat-media-parts.ts
   TextPreviewBody: (p: any) => unknown
   fetchText: (url: string, signal: AbortSignal, fetcher: typeof fetch) => Promise<{ text: string; cut: boolean; binary: boolean }>
 }
+const { botOfAttachmentUrl } = (await ui('components/chat-media-parts.tsx')) as { botOfAttachmentUrl: (u: string) => string | undefined }
 const { Markdown } = (await ui('components/Markdown.tsx')) as { Markdown: (p: any) => unknown }
 const draw = (p: { name?: string; kind: 'markdown' | 'text' | 'code'; text: string; cut?: boolean; expanded?: boolean }) =>
   renderToStaticMarkup(createElement(TextPreviewBody as never, { name: 'f.md', cut: false, expanded: true, ...p }))
@@ -109,6 +110,36 @@ describe('pictures in a previewed file', () => {
     expect(https.toLowerCase()).toContain('referrerpolicy="no-referrer"')
     expect(https).toContain('loading="lazy"')
     expect(bubble('![a](http://x.example/a.png)')).not.toContain('<img')
+  })
+})
+
+describe('tidy-ups (SYA-390)', () => {
+  const bubble = (text: string, p: object = {}) => renderToStaticMarkup(createElement(Markdown as never, { text, compact: true, ...p }))
+  test('own attachment addresses: plain names only, and only the chat\'s own bot when known', () => {
+    for (const bad of ['/api/chat/helperbot/attachments/%2e%2e', '/api/chat/%2e%2e/attachments/a.png', '/api/chat/helperbot/attachments/..', '/api/chat/../attachments/a.png', '/api/chat/helperbot/attachments/a%2fb.png'])
+      expect(draw({ kind: 'markdown', text: `![a](${bad})` })).not.toContain('<img')
+    const mine = '![a](/api/chat/helperbot/attachments/a.png)'
+    expect(bubble(mine, { ownBot: 'helperbot' })).toContain('<img src="/api/chat/helperbot/attachments/a.png"')
+    expect(bubble(mine, { ownBot: 'otherbot' })).not.toContain('<img')
+    expect(bubble(mine, { bot: 'otherbot' })).not.toContain('<img')
+    expect(bubble(mine, { ownBot: '' })).not.toContain('<img')
+  })
+  test('the preview takes the bot from the file address, percent-decoded', () => {
+    expect(botOfAttachmentUrl('/api/chat/helperbot%40demo-host/attachments/a.md')).toBe('helperbot@demo-host')
+    expect(botOfAttachmentUrl('/api/chat/helperbot/attachments/a.md')).toBe('helperbot')
+    expect(botOfAttachmentUrl('/elsewhere/a.md')).toBeUndefined()
+    expect(bubble('![a](/api/chat/helperbot@demo-host/attachments/a.png)', { ownBot: botOfAttachmentUrl('/api/chat/helperbot%40demo-host/attachments/a.md') })).toContain('<img')
+  })
+  test('a remote picture inside a link is a plain span, not a button in the anchor', () => {
+    const h = bubble('[![x](https://img.example/a.png)](https://site.example)', { remoteImages: 'tap' })
+    expect(h).toContain('tap to load')
+    expect(h).not.toContain('<button')
+    expect(h).toContain('<a ')
+  })
+  test('the placeholder shows the punycode host, so a look-alike name is revealed', () => {
+    const h = bubble('![x](https://exаmple.com/a.png)', { remoteImages: 'tap' })
+    expect(h).toContain('Image from xn--')
+    expect(h).not.toContain('exаmple')
   })
 })
 
