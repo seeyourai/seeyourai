@@ -147,3 +147,44 @@ export async function worktreeAdd(dir: string, args: string[]): Promise<{ code: 
 export async function worktreePrune(dir: string): Promise<void> {
   await git(dir, ['worktree', 'prune'])
 }
+
+/** Untracked, not-ignored files under the pathspecs, as paths from the repo root. */
+export async function untrackedFiles(dir: string, paths: string[] = ['.']): Promise<string[]> {
+  const r = await git(dir, ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ...paths])
+  return r.code === 0 ? r.stdout.split('\0').filter(Boolean) : []
+}
+
+/** Edits to files git already tracks (unstaged or staged), under the pathspecs. */
+export async function hasTrackedChanges(dir: string, paths: string[] = ['.']): Promise<boolean> {
+  const [unstaged, staged] = await Promise.all([git(dir, ['diff', '--quiet', '--', ...paths]), git(dir, ['diff', '--cached', '--quiet', '--', ...paths])])
+  return unstaged.code !== 0 || staged.code !== 0
+}
+
+/** Blob ids of tracked files that are missing from the working tree (deleted or moved away). */
+export async function deletedTrackedBlobs(dir: string): Promise<Set<string>> {
+  const r = await git(dir, ['ls-files', '--deleted', '--full-name', '-z'])
+  const ids = new Set<string>()
+  if (r.code !== 0) return ids
+  for (const path of r.stdout.split('\0').filter(Boolean)) {
+    const id = await git(dir, ['rev-parse', '--verify', '--quiet', `HEAD:${path}`])
+    if (id.code === 0 && id.stdout) ids.add(id.stdout)
+  }
+  return ids
+}
+
+/** The blob id git would give this file's content. */
+export async function hashObject(dir: string, absPath: string): Promise<string> {
+  const r = await git(dir, ['hash-object', '--', absPath])
+  return r.code === 0 ? r.stdout : ''
+}
+
+/**
+ * `git add -A` over the pathspecs, leaving out `exclude` (paths from the repo root, taken literally).
+ * Pathspecs go in on stdin, NUL separated, so a long list can never overflow the argument limit.
+ * Returns false if git refused.
+ */
+export async function addAllExcluding(dir: string, paths: string[], exclude: string[]): Promise<boolean> {
+  const specs = [...paths, ...exclude.map(p => `:(exclude,top,literal)${p}`)]
+  const r = await execCapture(['git', '-C', dir, '-c', 'core.fsmonitor=false', 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], { stdin: specs.join('\0') + '\0' })
+  return r.code === 0
+}
