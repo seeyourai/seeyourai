@@ -2,7 +2,6 @@
 // Pure, so the tests compile it. (The button and the job: components/RunNowBox.tsx, commands/job-routes.ts.)
 
 import { cardWorker } from '../lib/jobs/card-where.ts'
-import { chooseRunner } from '../lib/jobs/job-runner.ts'
 import { computerLabel, withRunRecord, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
 import { durationWords } from './run-rows.ts'
 
@@ -29,10 +28,11 @@ export function jobWords(job: Job, now: number): string {
   return `Failed on ${where}${j.reason ? ` (${j.reason})` : ''}`
 }
 
-/** Before a press: the API key pays for it when the card's label or the agent's Runs on picks the Agent SDK (the same order the daemon uses). Null = not that. */
-export function billedWords(task: { labels?: readonly string[] }, agentRunsOn?: string): string | null {
-  const pick = chooseRunner({ card: task, ...(agentRunsOn ? { agentHarness: agentRunsOn } : {}) })
-  return pick.ok && pick.runner === 'agent-sdk' ? 'Billed to an API key (Agent SDK), not your plan.' : null
+/** Before a press, when an API key pays for it: the terms, in words (up to what, from which key). Null = not an API-key job. */
+export function billedWords(t: { billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: string; worker?: string } | null | undefined): string | null {
+  if (!t?.billed) return null
+  const from = t.keyFrom === 'agent' ? "from the agent's key." : t.keyFrom === 'jobs' ? "from this computer's jobs key." : t.keyFrom === 'worker' ? `from a key on ${t.worker ?? 'that computer'}.` : 'but this computer has no key for it yet, so it will be refused.'
+  return `Billed to an API key (Agent SDK), not your plan: up to $${t.maxBudgetUsd ?? '?'}, ${t.maxTurns ?? '?'} turns, ${from}`
 }
 
 /** Where a press runs the card, in words: its label `on:<computer>`, else this computer. */

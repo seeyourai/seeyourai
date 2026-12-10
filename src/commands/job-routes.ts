@@ -27,6 +27,8 @@ import type { NodeIdentifier } from '../lib/access/host-credential.ts'
 import { botEnvPath, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { readFile } from 'node:fs/promises'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
+import { findJobApiKey } from '../lib/jobs/job-key.ts'
 import { chooseRunner, isRunnerChoice, jobLimits, RUNNER_CHOICES, type RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { changeBoard, loadBoard, resolveCardId } from '../lib/bot/board.ts'
 import { HUMAN, isDone, isHuman } from '../lib/bot/board-model.ts'
@@ -423,6 +425,10 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (!b || typeof b.bot !== 'string' || typeof b.card !== 'string') return no('send {bot, card, on?}', 400)
     return createJob(req, ctx, o, { bot: b.bot, card: b.card, ...(typeof b.on === 'string' && b.on ? { on: b.on } : {}) })
   }
+  if (p === '/api/jobs/terms') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    return sdkTerms(url, o)
+  }
   if (p === '/api/jobs/package') {
     if (req.method !== 'POST') return no('POST only', 405)
     return previewPackage(req, o)
@@ -563,7 +569,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   if (!pick.ok) return no(pick.error, 400)
   // An API key pays for this job. Who is asking is self-declared for an agent (`bot`), so only the owner's own signed-in
   // session may start one: an agent cannot bill its own key, another agent's, or this computer's jobs key by asking.
-  if (pick.runner === 'agent-sdk' && ownerSessionRefusal(ctx) !== null) return no('a job billed to an API key can only be started from the owner\'s signed-in session (the Run now button, or the dashboard): an agent cannot start one', 403)
+  if (pick.runner === 'agent-sdk' && ownerSessionRefusal(ctx) !== null) return no('a job billed to an API key can only be started from the owner\'s signed-in session (the Run now button, or the dashboard): an agent cannot start one. An agent whose Runs on is the Agent SDK must send runner: claude-code to start its own jobs', 403)
   if (pick.runner === 'agent-sdk' && harness && harness !== 'claude') return no(`the Agent SDK runner runs Claude Code jobs only, not ${harness}`, 400)
   let billing: JobBilling | undefined
   if (b.billing !== undefined) {
@@ -584,7 +590,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     worker, prompt, timeoutSec,
     ...(buildPackage ? { buildPackage } : {}),
     ...(billing ? { billing } : {}),
-    ...(pick.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}) }) } : {}),
+    ...(pick.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}), owner: await readOwnerLimits(homeOf(o)) }) } : {}),
     ...(repo ? { repo } : {}),
     ...(ref ? { ref } : {}),
     ...(harness ? { harness } : {}),
@@ -597,6 +603,35 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   })
   if (!r.ok) return no(r.error, r.status)
   return Response.json({ job: jobView(r.job) }, { status: 201, ...nostore })
+}
+
+/**
+ * What a press of Run now would cost and be paid with, before the press: the runner (the same order createJob uses), the
+ * caps, and where the key comes from. Nothing is made, and no key is read out: only where it is from.
+ */
+async function sdkTerms(url: URL, o: JobRouteOpts): Promise<Response> {
+  const bot = url.searchParams.get('bot') ?? ''
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(bot)) return no('which agent? send ?bot=', 400)
+  const ref = await resolveBotRef(bot, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
+  if (!ref) return no(`no bot called '${bot}' on this computer`, 404)
+  let cardTask: BoardTask | undefined
+  const cardId = url.searchParams.get('card')
+  if (cardId) {
+    const board = await loadBoard(ref.dir, ref.name)
+    const pick = resolveCardId(board.tasks, board.ideas ?? [], cardId, board.prefix, board.prefixAliases)
+    if ('error' in pick) return no(pick.error, 404)
+    if (!pick.idea) cardTask = pick.card
+  }
+  const decl = o.botsDir ? await readFile(botEnvPath(o.botsDir, ref.name), 'utf8').then(parseEnvFile, () => undefined) : undefined
+  const pick = chooseRunner({ ...(cardTask ? { card: cardTask } : {}), ...(decl?.BOT_HARNESS ? { agentHarness: decl.BOT_HARNESS } : {}) })
+  if (!pick.ok || pick.runner !== 'agent-sdk') return Response.json({ billed: false }, nostore)
+  const limits = jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(decl ? { decl } : {}), owner: await readOwnerLimits(homeOf(o)) })
+  const worker = (cardTask && cardWorker(cardTask)) || LOCAL_WORKER
+  let keyFrom: 'agent' | 'jobs' | 'none' | 'worker' = 'worker'
+  if (worker === LOCAL_WORKER) {
+    keyFrom = await findJobApiKey({ home: homeOf(o), agent: ref.name, local: true }).then(f => (f ? (f.from === 'this computer' ? 'jobs' : 'agent') : 'none'), () => 'none' as const)
+  }
+  return Response.json({ billed: true, ...limits, keyFrom, ...(worker === LOCAL_WORKER ? {} : { worker }) }, nostore)
 }
 
 /** Move the card to In Progress, as the person when they pressed Run now. A card already there, or a board with no such lane, stays. */

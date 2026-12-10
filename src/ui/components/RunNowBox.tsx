@@ -16,7 +16,7 @@ import { ErrorBox } from './basics.tsx'
 
 export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
   const poll = usePoll(() => api.jobs({ agent: bot, card: task.id }), 8_000, [bot, task.id])
-  const harness = usePoll(() => api.botHarness(bot), 60_000, [bot])
+  const terms = usePoll(() => api.jobTerms(bot, task.id).catch(() => null), 60_000, [bot, task.id, task.labels.join('|')])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const same = (a?: string, b?: string) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
@@ -56,7 +56,7 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
           </div>
         )}
       </div>
-      {!open && canRun && billedWords(task, harness.data?.current) && <div className="text-xs text-muted-foreground" data-testid="run-now-billed">{billedWords(task, harness.data?.current)}</div>}
+      {!open && canRun && billedWords(terms.data) && <div className="text-xs text-muted-foreground" data-testid="run-now-billed">{billedWords(terms.data)}</div>}
       {job && <div className="text-xs text-muted-foreground" data-testid="run-now-run">{runLine(job)}</div>}
       {!open && canRun && <div className="text-xs text-muted-foreground" data-testid="run-now-where">{job ? `Run again goes to ${runsOnWords(task)}.` : `Runs on ${runsOnWords(task)}. You hear back once, when it ends.`}</div>}
       {error && <ErrorBox error={error} />}

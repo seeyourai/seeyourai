@@ -7,7 +7,7 @@
 //   2. the agent's own "bill to an API key" key (`seeyourai agent billing <agent> api-key`),
 //   3. this computer's key for jobs: `<home>/job-credentials/anthropic-api-key` (mode 600, one line).
 // The agent's own keys (1, 2) are used only for a job from this computer itself, or from a main computer the agent
-// allows (`BOT_JOBS_FROM` in its declaration: a list of main-computer ids, or `*`); otherwise only the jobs key (3).
+// allows (`BOT_JOBS_FROM` in its declaration: a list of main-computer ids); otherwise only the jobs key (3).
 // A key file that is refused (others can read it) fails the job with the reason: it never falls through to another key.
 
 import { readFile } from 'node:fs/promises'
@@ -27,10 +27,17 @@ export type FoundKey = { key: string; from: 'agent sdk key' | 'agent billing key
 /** A key file that exists but may not be used (others can read it): the job fails with this, it does not look further. */
 export class KeyFileError extends Error {}
 
-/** Does the agent's declaration allow jobs from this main computer (`BOT_JOBS_FROM`: ids, or `*`)? */
+/** A rule of the agent's declaration that is not accepted (said as it is; the job fails with it, nothing falls back to another key). */
+export class KeyRuleError extends Error {}
+
+/**
+ * Does the agent's declaration allow jobs from this main computer (`BOT_JOBS_FROM`: a list of main-computer ids)?
+ * `*` (any main computer) is not accepted: an agent's key is handed out one main computer at a time.
+ */
 export function agentAllowsJobsFrom(decl: Record<string, string>, primaryNodeId: string | undefined): boolean {
   const list = (decl.BOT_JOBS_FROM ?? '').split(',').map(x => x.trim()).filter(Boolean)
-  return list.includes('*') || (!!primaryNodeId && list.includes(primaryNodeId))
+  if (list.some(x => x.includes('*'))) throw new KeyRuleError("BOT_JOBS_FROM=* is not accepted: list the main computer's id (or ids, comma separated) instead of a wildcard")
+  return !!primaryNodeId && list.includes(primaryNodeId)
 }
 
 const readKeyFile = (file: string): Promise<string | null> =>

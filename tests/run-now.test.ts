@@ -474,4 +474,29 @@ describe('an API-key job (the Agent SDK runner)', () => {
     const claimed = await t2.jobs.claimNext(LOCAL_WORKER)
     expect(claimed?.job).toMatchObject({ maxBudgetUsd: 2.5, maxTurns: 40 })
   })
+
+  test('the terms are told before the click: the caps (an owner value raises them, a label lowers) and where the key comes from', async () => {
+    const t = await setup({ labels: ['runner:agent-sdk'] })
+    const get = async (card: string) => {
+      const req = new Request(`http://x/api/jobs/terms?bot=helperbot&card=${encodeURIComponent(card)}`)
+      const r = (await jobRoutes(req, new URL(req.url), owner, { seeyouraiHome: t.home, botsDir: join(t.home, 'bots'), jobs: t.jobs, identify: async () => null }))!
+      return (await r.json()) as Record<string, unknown>
+    }
+    expect(await get(t.cardId)).toEqual({ billed: true, maxBudgetUsd: 5, maxTurns: 100, keyFrom: 'none' })
+    // An agent declaration above the default changes nothing; the owner's own file does.
+    await writeFile(join(t.home, 'bots', 'helperbot.env'), `BOT_DIR=${t.botDir}\nBOT_CMD=true\nBOT_JOB_MAX_BUDGET_USD=50\n`)
+    expect(await get(t.cardId)).toMatchObject({ maxBudgetUsd: 5 })
+    await writeFile(join(t.home, 'job-limits.json'), '{"maxBudgetUsd": 20}')
+    expect((await t.start()).maxBudgetUsd).toBe(20)
+    await mkdir(join(t.home, 'job-credentials'), { recursive: true })
+    await writeFile(join(t.home, 'job-credentials', 'anthropic-api-key'), 'sk-ant-fake-key-for-terms-0001\n', { mode: 0o600 })
+    const terms = await get(t.cardId)
+    expect(terms).toMatchObject({ billed: true, maxBudgetUsd: 20, keyFrom: 'jobs' })
+    expect(JSON.stringify(terms)).not.toContain('sk-ant')
+    // A card that is not an API-key job says so.
+    const plain = await setup()
+    const req = new Request(`http://x/api/jobs/terms?bot=helperbot&card=${plain.cardId}`)
+    const r = (await jobRoutes(req, new URL(req.url), owner, { seeyouraiHome: plain.home, botsDir: join(plain.home, 'bots'), jobs: plain.jobs, identify: async () => null }))!
+    expect(await r.json()).toEqual({ billed: false })
+  })
 })

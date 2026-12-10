@@ -26,7 +26,7 @@ import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jo
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { checkInit } from '../lib/jobs/init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS } from '../lib/jobs/job-runner.ts'
-import { findJobApiKey, KeyFileError, noKeyMessage } from '../lib/jobs/job-key.ts'
+import { findJobApiKey, KeyFileError, KeyRuleError, noKeyMessage } from '../lib/jobs/job-key.ts'
 import { sdkJobArgs, sdkJobEnv, withKeyHelper } from '../lib/jobs/job-sdk.ts'
 import type { JobTokens, RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { redactSecrets } from '../lib/harness/sdk.ts'
@@ -634,7 +634,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     try { found = await (d.apiKey ?? (a => findJobApiKey({ home: d.home, agent: a, ...(d.localJobs ? { local: true } : {}), ...(d.primaryNodeId ? { primaryNodeId: d.primaryNodeId } : {}) })))(job.agent) }
     catch (e) {
       // A key file that is refused is said as that, never as "no key" and never replaced by another key.
-      await failEarly(e instanceof KeyFileError ? `the API key file was refused: ${e.message}` : noKeyMessage(job.agent))
+      await failEarly(e instanceof KeyRuleError ? e.message : e instanceof KeyFileError ? `the API key file was refused: ${e.message}` : noKeyMessage(job.agent))
       return 'ok'
     }
     if (!found) {

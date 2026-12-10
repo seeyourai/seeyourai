@@ -19,10 +19,10 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-button"]')`,
     final: `${text('Runs on this computer. You hear back once')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run now'`,
   }),
-  ...pair('run-now-billed', "A card's page for an agent that runs on the Agent SDK: Run now says before the press that an API key pays for it", 'board', {
-    ...base, path: '/bot/helperbot/task/task-7', answer: { ...jobsOf([]), '**/api/bot/helperbot/harness': { bot: 'helperbot', current: 'claude-agent-sdk', harnesses: [], imports: [], usesTelegram: false, previous: {} } },
+  ...pair('run-now-billed', "A card's page for an agent that runs on the Agent SDK: Run now says before the press that an API key pays for it, up to what, and from which key", 'board', {
+    ...base, path: '/bot/helperbot/task/task-7', answer: { ...jobsOf([]), '**/api/jobs/terms**': { billed: true, maxBudgetUsd: 5, maxTurns: 100, keyFrom: 'agent' } },
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-button"]')`,
-    final: `${text('Billed to an API key (Agent SDK), not your plan.')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run now'`,
+    final: `${text("Billed to an API key (Agent SDK), not your plan: up to $5, 100 turns, from the agent's key.")} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run now'`,
   }),
   ...pair('run-now-running', "A card's page (In Progress) while its job runs on demo-linux: its state and the way to the run, and no second button", 'board', {
     ...base, path: '/bot/helperbot/task/task-2', answer: jobsOf([job({}, 'TASK-2')]),
