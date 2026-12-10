@@ -148,6 +148,50 @@ class NotifyTest {
         assertEquals(300_000L, high.next()) // never past the cap
     }
 
+    // --- pacing: how often the phone asks
+
+    @Test fun anEarlyEmptyAnswerWaitsOutTheMinimumCycle() {
+        // Answered at once with nothing (should have been held): wait the rest of the cycle, not a tight loop.
+        assertEquals(FEED_MIN_CYCLE_MS, nextAskDelayMs(0, gotItems = false, reset = false))
+        assertEquals(FEED_MIN_CYCLE_MS - 5_000, nextAskDelayMs(5_000, gotItems = false, reset = false))
+        // A normal held read that ran its time: ask again at once (the hold is the interval).
+        assertEquals(0L, nextAskDelayMs(FEED_WAIT_MS, gotItems = false, reset = false))
+        assertEquals(0L, nextAskDelayMs(FEED_MIN_CYCLE_MS, gotItems = false, reset = false))
+        // A clock that went backwards never makes it longer than one cycle.
+        assertEquals(FEED_MIN_CYCLE_MS, nextAskDelayMs(-10_000, gotItems = false, reset = false))
+    }
+
+    @Test fun messagesOrAFreshCursorAskAgainAtOnce() {
+        assertEquals(0L, nextAskDelayMs(100, gotItems = true, reset = false))
+        assertEquals(0L, nextAskDelayMs(100, gotItems = false, reset = true)) // the first read only fetches a cursor
+    }
+
+    @Test fun theSteadyStateIsAboutOneAskPerHold() {
+        // Nothing to say for an hour: one ask per held read (about 17), never one per second.
+        var t = 0L
+        var asks = 0
+        while (t < 3_600_000L) { asks++; t += FEED_WAIT_MS + nextAskDelayMs(FEED_WAIT_MS, gotItems = false, reset = false) }
+        assertTrue(asks <= 18, "asks=$asks")
+        // An answer that always comes back early and empty (a proxy cutting it after 1 s): at most 120 an hour.
+        t = 0L; asks = 0
+        while (t < 3_600_000L) { asks++; t += 1_000 + nextAskDelayMs(1_000, gotItems = false, reset = false) }
+        assertTrue(asks <= 3_600_000 / FEED_MIN_CYCLE_MS, "asks=$asks")
+    }
+
+    @Test fun withNoUsableNetworkItWaitsForTheNetworkNotTheBackoff() {
+        assertEquals(4_000L, retryDelayMs(4_000, networkUsable = true))
+        assertEquals(FEED_OFFLINE_WAIT_MS, retryDelayMs(4_000, networkUsable = false))
+        assertTrue(FEED_OFFLINE_WAIT_MS >= 300_000) // never shorter than the longest backoff
+    }
+
+    @Test fun backoffWithJitterNeverRetriesFasterThanHalfTheFirstStep() {
+        val b = Backoff(random = { 0.0 })
+        val waits = List(12) { b.next() }
+        assertTrue(waits.all { it >= 1_000 })
+        assertTrue(waits.zipWithNext().all { (a, z) -> z >= a }, "grows: $waits")
+        assertEquals(240_000L, waits.last()) // the cap, less a fifth
+    }
+
     // --- the bridge
 
     private class FakeNotifications : AppNotifications {

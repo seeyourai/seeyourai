@@ -32,10 +32,13 @@ import java.net.URL
  * BOOT_COMPLETED. It needs FOREGROUND_SERVICE_REMOTE_MESSAGING, a normal permission (no prompt).
  *
  * Battery: one connection; the thread sleeps in the read (the dashboard holds it up to
- * [FEED_WAIT_MS]); after a failure it waits [Backoff] (2 s doubling to 5 min, with jitter), and a
- * new network wakes it at once. No wake lock while waiting: only a short one (10 s) while it posts
- * what arrived. In Doze Android cuts the network anyway; the read fails and the next maintenance
- * window or the screen coming on brings it back.
+ * [FEED_WAIT_MS]); an answer with nothing in it is never followed by another ask sooner than
+ * [FEED_MIN_CYCLE_MS] after the last began; after a failure it waits [Backoff] (2 s doubling to
+ * 5 min, with jitter), and a new network wakes it at once. With no usable network (none, or this
+ * app's blocked by Doze or battery saver) it does not try at all: it waits for Android to say the
+ * network is back. No wake lock while waiting: only a short one (10 s) while it posts what arrived.
+ * The web view is paused while the app is off screen (Background.kt), so this is the app's only
+ * traffic in the background.
  *
  * Swiped from recents: it keeps running (that is what a foreground service is for). Killed by
  * the system: START_STICKY brings it back. Phone restarted or app updated: MessageReceivers starts
@@ -49,6 +52,8 @@ class MessageService : Service() {
     @Volatile private var wakeEarly = false
     private val backoff = Backoff()
     private var network: ConnectivityManager.NetworkCallback? = null
+    /** This app may use the network now (a default network, not blocked by Doze or battery saver). */
+    @Volatile private var usable = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -76,12 +81,24 @@ class MessageService : Service() {
         running = true
         NotifyHub.setState(this, FeedState.Connecting)
         val cm = getSystemService(ConnectivityManager::class.java)
+        usable = cm.activeNetwork != null
         network = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network) {
                 // A network (back, or a new one): the read in progress may be on the old one.
+                usable = true
                 backoff.reset()
                 current?.disconnect()
                 wake()
+            }
+            override fun onLost(n: Network) {
+                // The default network went; a new default comes with onAvailable.
+                usable = false
+            }
+            override fun onBlockedStatusChanged(n: Network, blocked: Boolean) {
+                // Doze or battery saver: Android blocks this app's network. Wait for it, do not knock.
+                val was = usable
+                usable = !blocked
+                if (!blocked && !was) { backoff.reset(); wake() }
             }
         }.also { runCatching { cm.registerDefaultNetworkCallback(it) } }
         thread = Thread({ loop(server) }, "seeyourai-messages").apply { isDaemon = true; start() }
@@ -107,6 +124,7 @@ class MessageService : Service() {
         while (running) {
             val started = System.currentTimeMillis()
             var got = 0
+            var wasReset = false
             try {
                 val cursor = prefs.cursor
                 // since: only used by the dashboard when the cursor is stale (it restarted), to fill the gap.
@@ -118,6 +136,7 @@ class MessageService : Service() {
                         val text = h.inputStream.use { String(readAtMost(it, 512 * 1024), Charsets.UTF_8) }
                         val page = parseFeedPage(text) ?: throw IOException("not a feed answer")
                         backoff.reset()
+                        wasReset = page.reset
                         show(FeedState.Connected, name)
                         if (page.items.isNotEmpty()) {
                             got = page.items.size
@@ -151,7 +170,7 @@ class MessageService : Service() {
                 h.disconnect()
             } catch (e: Exception) {
                 if (!running) break
-                val wait = backoff.next()
+                val wait = retryDelayMs(backoff.next(), usable)
                 Log.i(TAG, "feed: ${e.message}; again in ${wait / 1000}s")
                 show(FeedState.Retrying, name, wait)
                 pause(wait)
@@ -159,8 +178,9 @@ class MessageService : Service() {
             } finally {
                 current = null
             }
-            // An answer that came at once with nothing in it (it should have been held): not a tight loop.
-            if (got == 0 && System.currentTimeMillis() - started < 1_000) pause(1_000)
+            // An answer that came early with nothing in it (it should have been held): not a tight loop.
+            val delay = nextAskDelayMs(System.currentTimeMillis() - started, gotItems = got > 0, reset = wasReset)
+            if (delay > 0) pause(delay)
         }
         if (NotifyHub.state == FeedState.SignedOut || NotifyHub.state == FeedState.Unsupported) stopSelf()
     }

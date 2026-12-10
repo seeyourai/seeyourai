@@ -167,7 +167,11 @@ as an update.
     service (`MessageService`, type `remoteMessaging`) holds it, with a silent "Connected to
     <computer>" line on its own **Connection** channel: turn that channel off in Android's
     settings to hide the line; messages still come. One connection, no wake lock while it waits,
-    after a failure 2 s doubling to 5 minutes, and a new network tries again at once. It keeps
+    after a failure 2 s doubling to 5 minutes, and a new network tries again at once. An empty
+    answer is never followed by another ask within 30 s, and with no usable network (none, or
+    blocked by Doze) it waits for Android to say the network is back instead of retrying. The
+    dashboard page itself is paused while the app is off screen (unless a call is on), so this
+    connection is the app's only traffic in the background. It keeps
     running when the app is swiped away, comes back after a restart or an app update only if it
     is on, and stops when you turn it off, change server, or are signed out (then one quiet note
     says to sign in again; the next page load starts it by itself).
