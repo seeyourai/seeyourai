@@ -1,13 +1,12 @@
-// How much of the operator's Grok plan is left, from `grok usage --json`.
-//
-// In grok 1.0.106, `grok usage --json` exits non-zero outside its background service with:
-//   Error: `grok usage` can't show your plan's usage here yet. Run /usage inside grok instead.
-// We surface that as "not available from Grok yet" (not an error); other failures become
-// "couldn't read". When `grok usage --json` succeeds, we parse its JSON tolerantly (billing
-// config fields observed in the grok binary, or generic window/limit shapes).
-//
-// Never runs `grok` when it is not installed (findHarnessBin). Cached on disk for 60s.
+// Grok plan usage from `grok usage --json`, or the CLI's local ACP billing method when
+// the usage subcommand cannot serve it. Both are account lookups. Cached on disk for 60s.
 
+import { mkdtemp, rm } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { Readable } from 'node:stream'
+import { COMPAT_ENV } from './grok.ts'
 import {
   DEFAULT_LIMITS_TIMEOUT_MS,
   formatProviderLimits,
@@ -29,6 +28,8 @@ export type GrokLimitsOpts = ProviderLimitsOpts
 
 const UNAVAILABLE_RE = /can't show your plan's usage here yet|background service can't report usage yet/i
 const TEAM_MANAGED_RE = /usage limits are managed by your team/i
+const SIGN_IN_RE = /authentication required|not signed in|not authenticated/i
+const BILLING_REQUEST = { jsonrpc: '2.0', id: 1, method: '_x.ai/billing', params: {} }
 
 const USED_PCT_KEYS = [
   'pct',
@@ -112,9 +113,10 @@ function parseResetAt(obj: Record<string, unknown>): string | null {
       const ms = Date.parse(v.trim())
       if (Number.isFinite(ms)) return new Date(ms).toISOString()
     }
-    if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+    if (typeof v === 'number' && v > 0) {
       const ms = v < 1e12 ? v * 1000 : v
-      return new Date(ms).toISOString()
+      const date = new Date(ms)
+      if (Number.isFinite(date.getTime())) return date.toISOString()
     }
   }
   return null
@@ -242,16 +244,73 @@ export function parseGrokUsage(
   return { ok: true, limits }
 }
 
-/** Run `grok usage --json` with a 10s hard timeout and clean process teardown. */
+/**
+ * Ask the shell backend for the billing data used by the TUI. One ACP request, with
+ * no session or prompt. Keep the existing Grok login and use an isolated working
+ * directory and home for everything else.
+ */
+async function runGrokBilling(bin: string, env: Record<string, string>, timeoutMs: number): Promise<string> {
+  const scratch = await mkdtemp(join(tmpdir(), 'grok-usage-'))
+  try {
+    const child = Bun.spawn([bin, 'agent', '--no-leader', 'stdio', '--leader-socket', join(scratch, 'leader.sock')], {
+      cwd: scratch,
+      env: {
+        ...env,
+        ...Object.fromEntries(COMPAT_ENV.map(key => [key, '0'])),
+        GROK_HOME: env.GROK_HOME || join(env.HOME || homedir(), '.grok'),
+        HOME: scratch,
+        XDG_CONFIG_HOME: scratch,
+        GROK_LOGIN_ENV: '0',
+      },
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: 'ignore',
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
+    })
+    const lines = createInterface({ input: Readable.fromWeb(child.stdout) })
+    try {
+      // Closing stdin cancels Grok's in-flight lookups.
+      child.stdin.write(JSON.stringify(BILLING_REQUEST) + '\n')
+      child.stdin.flush()
+      for await (const line of lines) {
+        let reply
+        try { reply = asObj(JSON.parse(line)) } catch { continue }
+        if (reply?.jsonrpc !== '2.0' || reply.id !== BILLING_REQUEST.id) continue
+        if (reply.result != null) return JSON.stringify(reply.result)
+        const message = asObj(reply.error)?.message
+        if (typeof message === 'string' && SIGN_IN_RE.test(message)) {
+          throw new Error('Grok plan usage unavailable: sign in to Grok Build')
+        }
+        break
+      }
+    } finally {
+      lines.close()
+      child.kill('SIGKILL')
+      await child.exited
+    }
+    throw new Error('Grok plan usage unavailable: billing lookup did not return usage')
+  } finally {
+    await rm(scratch, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/** Use the documented command first and share its timeout with the ACP fallback. */
 export async function runGrokUsage(
   bin: string,
   opts: { timeoutMs?: number; env?: Record<string, string> } = {},
 ): Promise<string> {
-  return runProviderCommand(bin, ['usage', '--json'], {
-    label: 'grok usage',
-    timeoutMs: opts.timeoutMs ?? DEFAULT_LIMITS_TIMEOUT_MS,
-    env: opts.env ?? grokUsageEnv(),
-  })
+  const env = opts.env ?? grokUsageEnv()
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_LIMITS_TIMEOUT_MS
+  const started = performance.now()
+  try {
+    return await runProviderCommand(bin, ['usage', '--json'], { label: 'grok usage', timeoutMs, env })
+  } catch (err) {
+    if (!(err instanceof Error) || !UNAVAILABLE_RE.test(err.message)) throw err
+    const remainingMs = Math.floor(timeoutMs - (performance.now() - started))
+    if (remainingMs <= 0) throw err
+    return runGrokBilling(bin, env, remainingMs)
+  }
 }
 
 const GROK_SPEC: ProviderLimitsSpec = {
@@ -262,6 +321,8 @@ const GROK_SPEC: ProviderLimitsSpec = {
   parse: parseGrokUsage,
   isUnavailable: err => {
     const msg = err instanceof Error ? err.message : String(err)
+    if (msg.startsWith('Grok plan usage unavailable:')) return msg
+    if (SIGN_IN_RE.test(msg)) return 'Grok plan usage unavailable: sign in to Grok Build'
     return UNAVAILABLE_RE.test(msg) ? 'not available from Grok yet' : null
   },
 }

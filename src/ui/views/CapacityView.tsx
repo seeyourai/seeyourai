@@ -43,7 +43,9 @@ function ModelDot({ model }: { model: string | null }) {
   return <span className="dot bg-(--c)" style={{ '--c': model ? modelColor(model) : '#555' } as CSSProperties} />
 }
 
-function MeterRows({ rows }: { rows: Array<{ key: string; label: string; pct: number }> }) {
+const resetTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+function MeterRows({ rows }: { rows: Array<{ key: string; label: string; pct: number; resetsAt?: string | null }> }) {
   return (
     <div className="list">
       {rows.map(r => (
@@ -53,6 +55,9 @@ function MeterRows({ rows }: { rows: Array<{ key: string; label: string; pct: nu
             <span className={`mono-sm ${r.pct >= 90 ? 'text-err' : r.pct >= 70 ? 'text-warn' : ''}`}>{Math.round(r.pct)}%</span>
           </div>
           <div className="bar"><i className="w-(--w)" style={{ '--w': `${Math.max(1.5, Math.min(100, r.pct))}%` } as CSSProperties} /></div>
+          {r.resetsAt && Number.isFinite(Date.parse(r.resetsAt)) && (
+            <div className="tiny faint mt-1">Resets {resetTimeFormat.format(new Date(r.resetsAt))}</div>
+          )}
         </div>
       ))}
     </div>
@@ -77,6 +82,7 @@ function ProviderMeterSection({ name, meter }: { name: string; meter: ProviderPl
             key: `${l.group}-${l.window}`,
             label: l.group && l.group !== name ? `${l.group} · ${l.windowLabel}` : l.windowLabel,
             pct: l.pct,
+            resetsAt: l.resetsAt,
           }))}
         />
       ) : (
