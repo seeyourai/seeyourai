@@ -21,6 +21,33 @@ committed and nothing is pushed; an `origin` that was there and is gone is a fai
 (removed on purpose: delete `.watchdog/HAD_REMOTE`). The tick half
 needs the tick (`seeyourai install-cron`; the one-line install sets it up).
 
+## What the brain holds
+
+The brain is for what the agent *is*: its definition, instructions, memory and task boards.
+Everything it *produces or receives* stays out of git:
+
+- **In the brain:** the agent's definition and instructions, `memory/`, `schedules/`, the task board.
+- **In the seeyourai home, never in git:** chat threads, attachments, canvas, mail, Telegram state, logs.
+- **In the agent's data folder** (`$SEEYOURAI_DATA_DIR`): screenshots, videos, downloads, scratch and any other working file.
+
+The sync enforces this for **new** files. Before each commit it leaves out any new, untracked file
+that is an image or video or archive (`png jpg jpeg gif webp mp4 mov webm mkv heic zip tar tgz gz 7z`; not `pdf`, which can be a real note), is over
+5 MB, or sits in a folder seeyourai owns for state: `.watchdog`, `attachments` and `canvas` at the top of
+the agent's folder, or `node_modules` anywhere.
+Ordinary folder names such as `data` or `logs` are not held by name. Held files are not deleted or moved. Each is written to the agent's log once, and the owner gets at most one warning per sync
+(the count and the first few paths), only for files not warned about before; the rest of the sync carries on. Files git already tracks keep syncing their edits, and a file moved to a new path (same content as a
+tracked file that went missing in the same sync) is committed as the move. `history/` (below) is its
+own opt-in and is never held. The guard never stages a held file, and if it fails the sync carries on
+without it.
+
+```
+seeyourai agent brain-check [agent]   # what is being held back, and where to move it
+```
+
+To keep one on purpose, list it in `.brain-allow` in the agent's folder, one pattern per line
+(`#` for comments): `docs/diagram.png`, `*.png`, `assets/`. Anything in `.gitignore` is never
+committed either.
+
 ## Keep the conversations too (opt-in)
 
 Off by default. With `HISTORY_TO_REPO=on` in the agent's `.env`, the agent's channels write its

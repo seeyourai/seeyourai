@@ -18,6 +18,11 @@ import {
   fetchQuiet,
   hadRemote,
   hasLocalChanges,
+  hasTrackedChanges,
+  untrackedFiles,
+  addAllExcluding,
+  deletedTrackedBlobs,
+  hashObject,
   hasRemote,
   pushQuiet,
   rebaseAbort,
@@ -27,6 +32,62 @@ import {
   verifyRef,
 } from '../lib/system/git.ts'
 import { isDir } from '../lib/core/paths.ts'
+import { findHeld, saveHeld, type Held } from '../lib/bot/brain-guard.ts'
+import { relative } from 'node:path'
+import { realpath } from 'node:fs/promises'
+
+// New working files (media, archives, big files, state folders) are kept out of the commit and
+// warned about once each. Never touches the disk.
+interface Guard { held: Held[]; untracked: string[] }
+
+// Fails open: if anything in the guard breaks, the sync works as it did before it existed and
+// nothing is reported held.
+async function holdBackWorkingFiles(ctx: BotContext, log: Logger, extraPaths: string[]): Promise<Guard> {
+  let untracked: string[] = []
+  try {
+    const root = await topLevel(ctx.botDir)
+    untracked = await untrackedFiles(ctx.botDir, ['.', ...extraPaths])
+    if (!root) return { held: [], untracked }
+    const prefix = relative(root, await realpath(ctx.botDir))
+    const held = await findHeld(ctx.botDir, root, prefix ? `${prefix}/` : '', untracked, {
+      deletedBlobs: () => deletedTrackedBlobs(ctx.botDir),
+      hash: p => hashObject(ctx.botDir, p),
+    })
+    const fresh = await saveHeld(ctx.stateDir, held)
+    for (const h of fresh) await log(`held back from the brain: ${h.path} (${h.reason}); left on disk. Move it to the agent's data folder (see docs/SYNC.md)`)
+    if (fresh.length) {
+      // One warning per tick, however many files: the count and the first few paths.
+      const shown = fresh.slice(0, 3).map(h => h.path).join(', ')
+      const more = fresh.length > 3 ? ` and ${fresh.length - 3} more` : ''
+      const host = await shortHostName().catch(() => ctx.botName)
+      await notify(ctx, `⚠️ ${operatorIdentity(ctx.botName, host)}: not committing ${fresh.length} new file${fresh.length === 1 ? '' : 's'} to the brain (${shown}${more}).\nMove them to the agent's data folder, or list them in .brain-allow.`).catch(() => false)
+      await log(`warned the owner once: ${fresh.length} new file${fresh.length === 1 ? '' : 's'} held back`)
+    }
+    return { held, untracked }
+  } catch (err) {
+    await log(`brain guard failed, syncing without it: ${err instanceof Error ? err.message : String(err)}`).catch(() => {})
+    return { held: [], untracked }
+  }
+}
+
+// Anything to commit once the held files are set aside?
+async function hasCommittable(ctx: BotContext, g: Guard, extraPaths: string[]): Promise<boolean> {
+  if (await hasTrackedChanges(ctx.botDir, ['.', ...extraPaths])) return true
+  const heldSet = new Set(g.held.map(h => h.path))
+  return g.untracked.some(f => !heldSet.has(f))
+}
+
+// Stage everything but the held files, which are never staged. True = go on and commit; false = git
+// refused the exclusions, so nothing is committed this tick (a held file is never committed).
+async function stageAll(ctx: BotContext, log: Logger, g: Guard, extraPaths: string[]): Promise<boolean> {
+  if (!g.held.length) {
+    await addAll(ctx.botDir, extraPaths)
+    return true
+  }
+  if (await addAllExcluding(ctx.botDir, ['.', ...extraPaths], g.held.map(h => h.path))) return true
+  await log('could not stage the brain without its held files — nothing committed this tick')
+  return false
+}
 
 async function flagReconcileNeeded(ctx: BotContext): Promise<void> {
   await writeFile(join(ctx.stateDir, 'RECONCILE_NEEDED'), `${timestamp()}\n`)
@@ -151,8 +212,10 @@ export async function autosync(ctx: BotContext, log: Logger): Promise<void> {
   await withRepoLock(
     ctx.botDir,
     async () => {
+      const guard = await holdBackWorkingFiles(ctx, log, extraPaths)
+      if (!(await hasCommittable(ctx, guard, extraPaths))) return
       await log('local changes detected — committing')
-      await addAll(ctx.botDir, extraPaths)
+      if (!(await stageAll(ctx, log, guard, extraPaths))) return
       const committed = await commit(ctx.botDir, `${ctx.botName}: autosync ${timestamp()}`)
       if (committed) {
         await pushWithRebase(ctx, log)
@@ -175,9 +238,9 @@ export async function watchdogSyncRepo(ctx: BotContext, log: Logger): Promise<vo
   await withRepoLock(
     ctx.botDir,
     async () => {
-      if (await hasLocalChanges(ctx.botDir, extraPaths)) {
+      const guard = await holdBackWorkingFiles(ctx, log, extraPaths)
+      if ((await hasCommittable(ctx, guard, extraPaths)) && (await stageAll(ctx, log, guard, extraPaths))) {
         await log('local changes detected — committing')
-        await addAll(ctx.botDir, extraPaths)
         const committed = await commit(ctx.botDir, `${ctx.botName}: sync ${timestamp()}`)
         if (!committed) await log('commit skipped')
       }

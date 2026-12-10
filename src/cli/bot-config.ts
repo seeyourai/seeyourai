@@ -17,6 +17,7 @@ import { webOverMcp } from '../lib/channels/channel-status.ts'
 import { gapsForBotDir } from '../commands/idle-fit.ts'
 import { fitThreshold, formatFit } from '../lib/bot/idle-fit.ts'
 import { enableHint, missingImports } from '../commands/talk-journal.ts'
+import { formatHeld, readHeld } from '../lib/bot/brain-guard.ts'
 import { infoReport } from '../commands/info.ts'
 import { accessBot, accessFileOf, botStateDir, type AccessSub } from '../commands/access.ts'
 import { configGet, configList, configSet, configUnset, listBots } from '../commands/bots.ts'
@@ -62,6 +63,19 @@ async function cmdStatus(args: string[]): Promise<void> {
     )
   }
   process.stdout.write(json ? JSON.stringify({ bots: rows }, null, 2) + '\n' : formatFleetStatus(rows))
+}
+
+const brainCheck: Command = {
+  name: 'brain-check',
+  botVerb: true,
+  help: ['  seeyourai agent brain-check [agent]  [this agent\'s folder] new files the brain sync is holding back (media, archives, big files), and where to move them'],
+  async run(args) {
+    const names = args[0] ? [args[0]] : (await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)).map(e => e.name)
+    for (const name of names) {
+      const ctx = await resolveBot(name)
+      process.stdout.write((names.length > 1 ? `${name}\n` : '') + formatHeld(await readHeld(ctx.stateDir)))
+    }
+  },
 }
 
 const info: Command = {
@@ -412,4 +426,4 @@ async function cmdIdleFit(args: string[]): Promise<void> {
   }
 }
 
-export const botConfigCommands: Command[] = [status, info, config, rename, renameId, lead, provider, permissions, billing, access, idleFit]
+export const botConfigCommands: Command[] = [status, brainCheck, info, config, rename, renameId, lead, provider, permissions, billing, access, idleFit]
