@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { normalizeUsage, formatPlanLimits, planLimits, readCredentials, type PlanLimits } from '../src/lib/claude/plan-limits.ts'
+import { normalizeUsage, formatPlanLimits, planFromProfile, planLabel, planLimits, readCredentials, type PlanLimits } from '../src/lib/claude/plan-limits.ts'
 import { SIGN_IN_COMMAND, SIGN_IN_LINE } from '../src/lib/claude/sign-in.ts'
 import { mkdtempSync } from './tmp'
 
@@ -123,5 +123,60 @@ describe('planLimits caching', () => {
     expect(r.stale).toBe(false) // cache used because it was fresh, not because a fetch failed
     expect(r.ageSeconds).toBeGreaterThanOrEqual(4)
     expect(r.sevenDay.pct).toBe(60)
+  })
+})
+
+describe('live plan name', () => {
+  const creds = async () => ({ accessToken: 'fake-token', subscriptionType: 'max' })
+  const withFetch = async <T>(fake: (url: string) => Response | Promise<Response>, run: () => Promise<T>): Promise<T> => {
+    const real = globalThis.fetch
+    globalThis.fetch = (async (u: any) => fake(String(u))) as any
+    try { return await run() } finally { globalThis.fetch = real }
+  }
+  const json = (o: unknown) => new Response(JSON.stringify(o), { status: 200 })
+
+  test('planFromProfile: display name first, then tier, then type, ignoring the account', () => {
+    const account = { email: 'someone@example.com', full_name: 'Demo Person' }
+    expect(planFromProfile({ account, organization: { plan_display_name: 'Demo Plus', rate_limit_tier: 'default_claude_max_20x' } })).toBe('Demo Plus')
+    expect(planFromProfile({ organization: { rate_limit_tier: 'default_claude_max_20x', organization_type: 'claude_max' } })).toBe('Max 20x')
+    expect(planFromProfile({ organization: { rate_limit_tier: 'default_claude_max_5x' } })).toBe('Max 5x')
+    expect(planFromProfile({ organization: { organization_type: 'claude_team' } })).toBe('Team')
+    expect(planFromProfile({ organization: { organization_type: 'claude_enterprise' } })).toBe('Enterprise')
+    expect(planFromProfile({ organization: { organization_type: 'claude_pro' } })).toBe('Pro')
+    expect(planFromProfile({ organization: { rate_limit_tier: 'some_new_tier' } })).toBe('some_new_tier')
+    expect(planFromProfile({ account })).toBeNull()
+    expect(planFromProfile(null)).toBeNull()
+    expect(planLabel('max')).toBe('Max')
+  })
+
+  test('uses the live name, caches it ~10 minutes, and never stores the account', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'plan-limits-'))
+    let profileCalls = 0
+    const fake = (url: string) => {
+      if (url.endsWith('/api/oauth/profile')) {
+        profileCalls++
+        return json({ account: { email: 'someone@example.com', uuid: 'acct-1' }, organization: { plan_display_name: 'Demo Plus' } })
+      }
+      return json(SAMPLE_PAYLOAD)
+    }
+    const a = await withFetch(fake, () => planLimits({ home, fresh: true, credentials: creds }))
+    const b = await withFetch(fake, () => planLimits({ home, fresh: true, credentials: creds }))
+    expect(a.ok && a.plan).toBe('Demo Plus')
+    expect(a.ok && a.planSource).toBe('live')
+    expect(b.ok && b.plan).toBe('Demo Plus')
+    expect(profileCalls).toBe(1)
+    const stored = readFileSync(join(home, 'cache', 'plan-name.json'), 'utf8') + readFileSync(join(home, 'cache', 'plan-limits.json'), 'utf8')
+    expect(stored).not.toContain('someone@example.com')
+    expect(stored).not.toContain('acct-1')
+  })
+
+  test('a failing profile falls back quietly to the sign-in value, labelled as such', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'plan-limits-'))
+    const fake = (url: string) => (url.endsWith('/api/oauth/profile') ? new Response('no', { status: 500 }) : json(SAMPLE_PAYLOAD))
+    const r = await withFetch(fake, () => planLimits({ home, fresh: true, credentials: creds }))
+    expect(r.ok && r.plan).toBe('Max')
+    expect(r.ok && r.planSource).toBe('sign-in')
+    expect(r.ok && r.stale).toBe(false)
+    expect(formatPlanLimits(r)).toContain('as of last sign-in')
   })
 })

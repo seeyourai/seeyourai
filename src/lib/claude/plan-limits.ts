@@ -22,6 +22,8 @@ import { writeFileAtomicSync } from '../core/atomic-write.ts'
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
 const FETCH_TIMEOUT_MS = 8000
 const DEFAULT_TTL_MS = 60_000
+const PROFILE_URL = 'https://api.anthropic.com/api/oauth/profile'
+const PROFILE_TTL_MS = 10 * 60_000
 
 export interface LimitWindow {
   /** Percent of the window consumed, 0–100. */
@@ -53,8 +55,10 @@ export interface PlanLimits {
   /** The window closest to its cap — the one worth deciding on. */
   tightest: ScopedLimit | null
   extraUsage: { enabled: boolean; pct: number; usedCredits: number; monthlyLimit: number } | null
-  /** Plan tier as the credentials store reports it (e.g. `max`). */
+  /** Plan name for people: the live name when the profile answered, else the sign-in's tier. */
   plan: string | null
+  /** Where `plan` came from: `live` (the profile endpoint) or `sign-in` (saved at last login). */
+  planSource?: 'live' | 'sign-in' | null
   /** When these numbers were fetched from the API (ISO). */
   fetchedAt: string
   /** Seconds since `fetchedAt`. 0-ish on a live read; large when serving stale cache. */
@@ -184,6 +188,57 @@ export function normalizeUsage(raw: any, plan: string | null): PlanLimits {
   }
 }
 
+const TIER_NAMES: Record<string, string> = {
+  free: 'Free', pro: 'Pro', max: 'Max', team: 'Team', enterprise: 'Enterprise', ultra: 'Ultra',
+  max_5x: 'Max 5x', max_20x: 'Max 20x',
+}
+
+/** A plan name people know from a tier or type string; unknown values come back as-is. */
+export function planLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const key = raw.toLowerCase().replace(/^default_/, '').replace(/^claude_/, '')
+  return TIER_NAMES[key] ?? raw
+}
+
+/** The plan out of a `GET /api/oauth/profile` body. Reads ONLY the organization's plan fields:
+ *  never the account (email, name, ids). The display name wins; then the rate-limit tier
+ *  (tells Max 5x from 20x); then the organization type. */
+export function planFromProfile(raw: any): string | null {
+  const org = raw?.organization
+  if (!org || typeof org !== 'object') return null
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
+  return str(org.plan_display_name) ?? planLabel(str(org.rate_limit_tier)) ?? planLabel(str(org.organization_type))
+}
+
+function profileCachePath(home?: string): string {
+  return join(dirname(cachePath(home)), 'plan-name.json')
+}
+
+/** The live plan name, cached ~10 minutes. Null on any failure: the caller falls back quietly. */
+async function livePlan(token: string, home?: string): Promise<string | null> {
+  const file = profileCachePath(home)
+  try {
+    const c = JSON.parse(readFileSync(file, 'utf8'))
+    if (typeof c?.plan === 'string' && Date.now() - c.at < PROFILE_TTL_MS && Date.now() >= c.at) return c.plan
+  } catch { /* no cache */ }
+  try {
+    const res = await fetch(PROFILE_URL, {
+      headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    })
+    if (!res.ok) return null
+    const plan = planFromProfile(await res.json())
+    if (!plan) return null
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileAtomicSync(file, JSON.stringify({ plan, at: Date.now() }))
+    } catch { /* a slower next call */ }
+    return plan
+  } catch {
+    return null
+  }
+}
+
 function readCache(home?: string): PlanLimits | null {
   try {
     const cached = JSON.parse(readFileSync(cachePath(home), 'utf8')) as PlanLimits
@@ -259,7 +314,10 @@ export async function planLimits(opts: PlanLimitsOpts = {}): Promise<PlanLimitsR
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     })
     if (!res.ok) return fail(`GET /api/oauth/usage → HTTP ${res.status}`)
-    const data = normalizeUsage(await res.json(), creds.subscriptionType ?? null)
+    const data = normalizeUsage(await res.json(), planLabel(creds.subscriptionType))
+    data.planSource = data.plan ? 'sign-in' : null
+    const live = await livePlan(creds.accessToken, opts.home)
+    if (live) { data.plan = live; data.planSource = 'live' }
     writeCache(data, opts.home)
     return { ok: true, ...data }
   } catch (err) {
@@ -286,7 +344,7 @@ export function formatPlanLimits(r: PlanLimitsResult): string {
   if (!r.ok) return r.signedOut ? r.error : `plan limits unavailable: ${r.error}`
 
   const lines: string[] = []
-  lines.push(`Claude plan usage${r.plan ? ` (${r.plan})` : ''}`)
+  lines.push(`Claude plan usage${r.plan ? ` (${r.plan}${r.planSource === 'sign-in' ? ', as of last sign-in; sign in again to refresh' : ''})` : ''}`)
   lines.push(`  5-hour   ${bar(r.fiveHour.pct)} ${r.fiveHour.pct.toFixed(0).padStart(3)}%${untilReset(r.fiveHour.resetsAt)}`)
   lines.push(`  7-day    ${bar(r.sevenDay.pct)} ${r.sevenDay.pct.toFixed(0).padStart(3)}%${untilReset(r.sevenDay.resetsAt)}`)
 

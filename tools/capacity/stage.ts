@@ -92,7 +92,7 @@ export function writeExampleFleet(p: StagePaths, now = NOW): string[] {
     fiveHour: { pct: 38, resetsAt: new Date(now + 2 * H).toISOString() },
     sevenDay: { pct: 61, resetsAt: new Date(now + 3 * 24 * H).toISOString() },
     limits: [{ kind: 'weekly_scoped', group: 'weekly', pct: 74, severity: 'warning', resetsAt: null, model: 'Fable', active: false }],
-    tightest: null, extraUsage: null, plan: 'max',
+    tightest: null, extraUsage: null, plan: 'Max 20x', planSource: 'live',
     fetchedAt: new Date(now - 4 * MIN).toISOString(), ageSeconds: 0, source: 'live', stale: false,
   }))
   writeFileSync(join(p.home, 'cache', 'agy-limits.json'), JSON.stringify({
