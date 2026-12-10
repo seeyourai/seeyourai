@@ -189,6 +189,15 @@ export function requirePower(ctx: RouteCtx): Response | null {
 }
 
 /**
+ * For secrets and the launch command in every profile, Home included: a signed-in session below
+ * Full (No Terminal, Chat) asks to be confirmed, which the sign-in sheet answers. No session at all
+ * (the computer itself, the network) is left to requirePower, as before. Null = allowed.
+ */
+export function requireFullScope(ctx: RouteCtx): Response | null {
+  return ctx.via === 'session' ? requireFullDevice(ctx) : null
+}
+
+/**
  * What a bot's name may be in a dashboard path: the same characters the path patterns
  * (`/api/bot/([A-Za-z0-9._-]+)/…`) match. A new bot's name has its own, stricter rule
  * (lib/bot/bot-name.ts); this one only has to keep a name from leaving its folder.
@@ -238,7 +247,7 @@ export function knownBots(o: { botsDir?: string; seeyouraiHome?: string }): { bo
 /** A session made at localhost whose sign-in is too old (the gate has already made it chat-level): it asks to be confirmed, and signing in again fixes it. By age only: a fresh one that is merely below Owner is a lesser device, and a new sign-in would not change that. */
 const staleLocal = (ctx: RouteCtx, now: number = Date.now()): boolean =>
   ctx.local === true && ctx.via === 'session' && !(ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
-const confirmItIsYou = (ctx: RouteCtx): Response =>
+export const confirmItIsYou = (ctx: RouteCtx): Response =>
   no('confirm it is you: this browser signed in on this computer more than 5 minutes ago. Sign in again with the PIN, password or a passkey to do this. It only counts if it is less than 5 minutes old.', 403, { reason: CONFIRM_REASON, ...signInPart(ctx) })
 
 /** The `reason` of the refusal that asks an Owner device to prove it is the owner again: the page answers it with its sign-in sheet, titled "Confirm it's you". */
