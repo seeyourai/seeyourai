@@ -54,18 +54,24 @@ const posNum = (v: unknown, cap: number): number | undefined => {
 }
 
 /**
- * The caps for a job: a card's labels (`budget:2.50`, `turns:40`), else the agent's declaration
- * (`BOT_JOB_MAX_BUDGET_USD`, `BOT_JOB_MAX_TURNS`), else the defaults. Never above the caps above; a value that is not a
- * positive number is ignored, not guessed.
+ * The caps for a job. The ceiling is the default, or the owner's own value (lib/jobs/job-limits.ts), never above the
+ * hard caps. A card's labels (`budget:2.50`, `turns:40`) and an agent's declaration (`BOT_JOB_MAX_BUDGET_USD`,
+ * `BOT_JOB_MAX_TURNS`) can only LOWER it: the card label wins over the agent, and neither can go above the ceiling.
+ * A value that is not a positive number is ignored, not guessed.
  */
-export function jobLimits(o: { card?: { labels?: readonly string[] }; decl?: Record<string, string | undefined> }): { maxBudgetUsd: number; maxTurns: number } {
+export function jobLimits(o: { card?: { labels?: readonly string[] }; decl?: Record<string, string | undefined>; owner?: { maxBudgetUsd?: number; maxTurns?: number } }): { maxBudgetUsd: number; maxTurns: number } {
   const label = (name: string) => {
     for (const l of o.card?.labels ?? []) { const m = new RegExp(`^${name}:\\s*(.+)$`, 'i').exec(l.trim()); if (m) return m[1]!.trim() }
     return undefined
   }
-  const budget = Math.round((posNum(label('budget'), CAP_MAX_BUDGET_USD) ?? posNum(o.decl?.BOT_JOB_MAX_BUDGET_USD, CAP_MAX_BUDGET_USD) ?? DEFAULT_MAX_BUDGET_USD) * 100) / 100
-  const turns = Math.floor(posNum(label('turns'), CAP_MAX_TURNS) ?? posNum(o.decl?.BOT_JOB_MAX_TURNS, CAP_MAX_TURNS) ?? DEFAULT_MAX_TURNS)
-  return { maxBudgetUsd: budget, maxTurns: Math.max(1, turns) }
+  const budgetCeil = posNum(o.owner?.maxBudgetUsd, CAP_MAX_BUDGET_USD) ?? DEFAULT_MAX_BUDGET_USD
+  const turnsCeil = Math.floor(posNum(o.owner?.maxTurns, CAP_MAX_TURNS) ?? DEFAULT_MAX_TURNS)
+  const asked = posNum(label('budget'), CAP_MAX_BUDGET_USD) ?? posNum(o.decl?.BOT_JOB_MAX_BUDGET_USD, CAP_MAX_BUDGET_USD)
+  const askedTurns = posNum(label('turns'), CAP_MAX_TURNS) ?? posNum(o.decl?.BOT_JOB_MAX_TURNS, CAP_MAX_TURNS)
+  return {
+    maxBudgetUsd: Math.round(Math.min(asked ?? budgetCeil, budgetCeil) * 100) / 100,
+    maxTurns: Math.max(1, Math.min(Math.floor(askedTurns ?? turnsCeil), turnsCeil)),
+  }
 }
 
 /** What each runner is billed to. The Agent SDK is always an API key; a Claude Code job is whatever that computer is logged in with, which the primary does not know, so it stays unknown unless set. */

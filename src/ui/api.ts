@@ -129,6 +129,9 @@ export interface BotModelInfo {
   choices?: import('../lib/harness/model-choices.ts').ModelList
 }
 
+/** The terms of an Agent SDK job before it starts: the caps and where its key comes from. */
+export interface JobTerms { billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: 'agent' | 'jobs' | 'none' | 'worker'; worker?: string }
+
 /** Which tool a bot runs on, and which this computer can run (GET /api/bot/<name>/harness; commands/bot-harness.ts). */
 export type RunsOnId = 'claude-code' | 'claude-agent-sdk' | 'antigravity' | 'grok' | 'codex' | 'ollama'
 export interface BotHarnessState {
@@ -1455,6 +1458,8 @@ export const api = {
     postJSON<{ ok: true; name: string; hidden: boolean }>(hidden ? '/api/peers/hide' : '/api/peers/unhide', { name }),
   workers: () => getJSON<WorkersResponse>('/api/workers'),
   /** Runs (job records) of an agent, a card or a computer. */
+  /** What Run now would be billed with, before the press (GET /api/jobs/terms). */
+  jobTerms: (bot: string, card: string) => getJSON<JobTerms>(`/api/jobs/terms?${new URLSearchParams({ bot, card })}`),
   jobs: (f: { agent?: string; card?: string; worker?: string }) =>
     getJSON<{ jobs: Job[] }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */

@@ -14,7 +14,8 @@ import { jobArgs, jobSettings, JOB_TOOLS } from '../src/lib/jobs/job-command.ts'
 import { parseSdkJobFlags, sdkJobArgs, sdkJobEnv, sdkJobOptions, withKeyHelper } from '../src/lib/jobs/job-sdk.ts'
 import { checkInit } from '../src/lib/jobs/init-guard.ts'
 import { parseStreamLine } from '../src/lib/jobs/stream-events.ts'
-import { computerKeyFile, findJobApiKey, KeyFileError } from '../src/lib/jobs/job-key.ts'
+import { agentAllowsJobsFrom, computerKeyFile, findJobApiKey, KeyFileError, KeyRuleError } from '../src/lib/jobs/job-key.ts'
+import { ownerLimitsFile, readOwnerLimits } from '../src/lib/jobs/job-limits.ts'
 import { finish, newJob } from '../src/lib/jobs/job-store.ts'
 import { runLine } from '../src/ui/run-rows.ts'
 import { runJobSdk } from '../src/commands/job-sdk-run.ts'
@@ -164,18 +165,43 @@ describe('the key stays on the computer it was given to', () => {
 })
 
 describe('caps and the billed-to line', () => {
-  test('a card label, then the agent, then the default; never above the hard caps; junk ignored', () => {
+  test('labels and the agent can only LOWER the caps; raising needs the owner value; junk ignored', () => {
     expect(jobLimits({})).toEqual({ maxBudgetUsd: 5, maxTurns: 100 })
-    expect(jobLimits({ decl: { BOT_JOB_MAX_BUDGET_USD: '12', BOT_JOB_MAX_TURNS: '300' } })).toEqual({ maxBudgetUsd: 12, maxTurns: 300 })
-    expect(jobLimits({ card: { labels: ['budget:2.5', 'turns:40'] }, decl: { BOT_JOB_MAX_BUDGET_USD: '12' } })).toEqual({ maxBudgetUsd: 2.5, maxTurns: 40 })
-    expect(jobLimits({ card: { labels: ['budget:99999', 'turns:99999'] } })).toEqual({ maxBudgetUsd: 100, maxTurns: 1000 })
+    // Above the default: ignored without an owner value.
+    expect(jobLimits({ decl: { BOT_JOB_MAX_BUDGET_USD: '12', BOT_JOB_MAX_TURNS: '300' } })).toEqual({ maxBudgetUsd: 5, maxTurns: 100 })
+    expect(jobLimits({ card: { labels: ['budget:99999', 'turns:99999'] } })).toEqual({ maxBudgetUsd: 5, maxTurns: 100 })
+    // Lower: taken, the card before the agent.
+    expect(jobLimits({ card: { labels: ['budget:2.5', 'turns:40'] }, decl: { BOT_JOB_MAX_BUDGET_USD: '1' } })).toEqual({ maxBudgetUsd: 2.5, maxTurns: 40 })
+    expect(jobLimits({ decl: { BOT_JOB_MAX_BUDGET_USD: '1', BOT_JOB_MAX_TURNS: '10' } })).toEqual({ maxBudgetUsd: 1, maxTurns: 10 })
+    // The owner's value raises the ceiling, itself never above the hard caps; labels still only lower it.
+    expect(jobLimits({ owner: { maxBudgetUsd: 20, maxTurns: 300 } })).toEqual({ maxBudgetUsd: 20, maxTurns: 300 })
+    expect(jobLimits({ owner: { maxBudgetUsd: 20 }, card: { labels: ['budget:12', 'turns:500'] } })).toEqual({ maxBudgetUsd: 12, maxTurns: 100 })
+    expect(jobLimits({ owner: { maxBudgetUsd: 9999, maxTurns: 99999 } })).toEqual({ maxBudgetUsd: 100, maxTurns: 1000 })
     expect(jobLimits({ card: { labels: ['budget:-3', 'turns:abc'] }, decl: { BOT_JOB_MAX_TURNS: '0' } })).toEqual({ maxBudgetUsd: 5, maxTurns: 100 })
   })
-  test('Run now says it before the click when the API key pays', () => {
-    expect(billedWords({ labels: ['runner:agent-sdk'] })).toBe('Billed to an API key (Agent SDK), not your plan.')
-    expect(billedWords({ labels: [] }, 'claude-agent-sdk')).toContain('API key')
-    expect(billedWords({ labels: ['runner:claude-code'] }, 'claude-agent-sdk')).toBeNull()
-    expect(billedWords({ labels: [] })).toBeNull()
+  test("the owner's limits file: read from the home, junk ignored, hard caps kept", async () => {
+    const home = await temp('limits')
+    expect(await readOwnerLimits(home)).toEqual({})
+    await writeFile(ownerLimitsFile(home), '{"maxBudgetUsd": 20, "maxTurns": 300.7}')
+    expect(await readOwnerLimits(home)).toEqual({ maxBudgetUsd: 20, maxTurns: 300 })
+    await writeFile(ownerLimitsFile(home), '{"maxBudgetUsd": 1e9, "maxTurns": "x"}')
+    expect(await readOwnerLimits(home)).toEqual({ maxBudgetUsd: 100 })
+    await writeFile(ownerLimitsFile(home), 'not json')
+    expect(await readOwnerLimits(home)).toEqual({})
+  })
+  test('BOT_JOBS_FROM=* is refused with a clear message; ids are accepted', () => {
+    expect(() => agentAllowsJobsFrom({ BOT_JOBS_FROM: '*' }, 'node-main')).toThrow(/not accepted.*list the main computer/)
+    expect(() => agentAllowsJobsFrom({ BOT_JOBS_FROM: 'node-a, *' }, 'node-a')).toThrow(KeyRuleError)
+    expect(agentAllowsJobsFrom({ BOT_JOBS_FROM: 'node-a, node-main' }, 'node-main')).toBe(true)
+    expect(agentAllowsJobsFrom({ BOT_JOBS_FROM: 'node-a' }, 'node-main')).toBe(false)
+    expect(agentAllowsJobsFrom({}, 'node-main')).toBe(false)
+  })
+  test('Run now says the terms before the click when the API key pays', () => {
+    expect(billedWords({ billed: true, maxBudgetUsd: 5, maxTurns: 100, keyFrom: 'agent' })).toBe("Billed to an API key (Agent SDK), not your plan: up to $5, 100 turns, from the agent's key.")
+    expect(billedWords({ billed: true, maxBudgetUsd: 2.5, maxTurns: 40, keyFrom: 'jobs' })).toContain("from this computer's jobs key.")
+    expect(billedWords({ billed: true, maxBudgetUsd: 5, maxTurns: 100, keyFrom: 'none' })).toContain('no key')
+    expect(billedWords({ billed: false })).toBeNull()
+    expect(billedWords(null)).toBeNull()
   })
 })
 
