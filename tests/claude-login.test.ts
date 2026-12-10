@@ -2,25 +2,32 @@
 // about what may be shown.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkCode, ClaudeLogin, findUrl, loginEnv, signInUrl, type LoginDeps } from '../src/commands/claude-login.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { parseServerEnv } from '../src/lib/system/tmux.ts'
+import { fakeClock } from './talk-sdk-fakes.ts'
 import { mkdtempSync } from './tmp'
 
-const FAKE = join(import.meta.dir, 'fixtures', 'fake-claude-login.ts')
+const FIXTURE = join(import.meta.dir, 'fixtures', 'fake-claude-login.ts')
 const CODE = 'good-Code_1234567890#state-ABCDEF'
 let dir: string
+let fake: string
 let live: ClaudeLogin[] = []
-beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'syai-login-'))) })
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'syai-login-')))
+  // Process checks must only see the fixture started by this test.
+  fake = join(dir, 'fake-claude-login.ts')
+  symlinkSync(FIXTURE, fake)
+})
 afterEach(() => { for (const l of live) l.cancel(); live = []; rmSync(dir, { recursive: true, force: true }) })
 
 const make = (env: Record<string, string> = {}, over: LoginDeps = {}): ClaudeLogin => {
   const all = { PATH: process.env.PATH, HOME: dir, FAKE_CLAUDE_DIR: dir, ANTHROPIC_API_KEY: 'sk-secret', CLAUDE_CODE_OAUTH_REFRESH_TOKEN: 'r', ...env }
   const l = new ClaudeLogin({
-    which: () => FAKE, path: async () => process.env.PATH!, home: dir, platform: 'linux', env: all,
+    which: () => fake, path: async () => process.env.PATH!, home: dir, platform: 'linux', env: all,
     exec: cmd => execCapture(cmd, { env: all }), ...over,
   })
   live.push(l)
@@ -216,21 +223,52 @@ describe('a sign-in', () => {
 })
 
 describe('it always ends', () => {
-  const pids = async () => (await execCapture(['/usr/bin/pgrep', '-f', `${FAKE} auth login`])).stdout.split('\n').filter(Boolean)
+  const pids = async () => (await execCapture(['/usr/bin/pgrep', '-f', `${fake} auth login`])).stdout.split('\n').filter(Boolean)
   const gone = async () => {
     for (let i = 0; i < 100 && (await pids()).length; i++) await Bun.sleep(30)
     return (await pids()).length === 0
   }
 
   test('cancel ends the process, also one that ignores being asked', async () => {
-    for (const mode of ['', 'stubborn']) {
-      const l = make({ FAKE_CLAUDE_MODE: mode }, { killMs: 150 })
+    for (const stubborn of [false, true]) {
+      const clock = fakeClock()
+      const signals: boolean[] = []
+      const { promise: exited, resolve: exit } = Promise.withResolvers<number>()
+      let output!: (text: string) => void
+      const killMs = 150
+      const l = make({}, {
+        exec: async () => ({ code: 1, stdout: '{"loggedIn":false}', stderr: '' }),
+        spawn: (cmd, { onData }) => {
+          expect(cmd).toEqual([fake, 'auth', 'login'])
+          output = onData
+          return {
+            write() {},
+            kill(hard) {
+              signals.push(hard)
+              if (hard || !stubborn) exit(1)
+            },
+            exited,
+          }
+        },
+        killMs, now: clock.now, timers: clock,
+      })
       await l.start()
-      await until(l, 'waiting')
-      expect((await pids()).length).toBeGreaterThan(0)
+      output('https://claude.ai/oauth/authorize?code=true\n')
+      expect(l.state().state).toBe('waiting')
       l.cancel()
       expect(l.state()).toEqual({ state: 'cancelled', detail: 'The sign-in was cancelled.' })
-      expect(await gone()).toBe(true)
+      expect(signals).toEqual([false])
+      if (stubborn) {
+        clock.advance(killMs - 1)
+        expect(signals).toEqual([false])
+        clock.advance(1)
+        expect(signals).toEqual([false, true])
+      }
+      await exited
+      await Promise.resolve()
+      clock.advance(killMs)
+      expect(signals).toEqual(stubborn ? [false, true] : [false])
+      expect(clock.pending()).toBe(0)
     }
   })
 
@@ -265,7 +303,7 @@ describe('it always ends', () => {
       const script = join(dir, 'host.ts')
       writeFileSync(script, `
         import { ClaudeLogin } from ${JSON.stringify(join(import.meta.dir, '..', 'src', 'commands', 'claude-login.ts'))}
-        const l = new ClaudeLogin({ which: () => ${JSON.stringify(FAKE)}, path: async () => process.env.PATH!, home: ${JSON.stringify(dir)}, env: process.env })
+        const l = new ClaudeLogin({ which: () => ${JSON.stringify(fake)}, path: async () => process.env.PATH!, home: ${JSON.stringify(dir)}, env: process.env })
         await l.start()
         while (l.state().state !== 'waiting') await Bun.sleep(20)
         console.log('waiting')

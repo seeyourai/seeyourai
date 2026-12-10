@@ -1,7 +1,7 @@
 // The capacity view: who ran, on what, how deep, and what it used. The summary is pure, so
 // most cases are plain records and a fixed clock; the rest read a made-up transcript tree on
 // disk (tools/capacity/example-tree.ts) with every mtime set from the same clock.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test'
 import { appendFileSync, chmodSync, mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -316,8 +316,10 @@ describe('GET /api/capacity', () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'syai-capacity-route-'))
     process.env.CLAUDE_CONFIG_DIR = join(root, 'claude')
+    setSystemTime(new Date(NOW))
   })
   afterEach(() => {
+    setSystemTime()
     globalThis.fetch = realFetch
     if (prevToken === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN
     else process.env.CLAUDE_CODE_OAUTH_TOKEN = prevToken
@@ -329,7 +331,10 @@ describe('GET /api/capacity', () => {
     const home = join(root, 'home')
     const botsDir = join(root, 'bots')
     const url = new URL(`http://127.0.0.1/api/capacity${q}`)
-    const r = await insightRoutes(new Request(url.href, init), url, ctx, { botsDir, seeyouraiHome: home, hasSession: async () => true, remote: {} as never })
+    const r = await insightRoutes(new Request(url.href, init), url, ctx, {
+      botsDir, seeyouraiHome: home, hasSession: async () => true, remote: {} as never,
+      providerLimits: { pathEnv: root, userHome: home },
+    })
     return { status: r!.status, body: await r!.json() as Record<string, unknown> }
   }
   const cachePlan = (pct: number) => {
