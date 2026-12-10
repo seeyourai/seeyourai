@@ -37,6 +37,11 @@ export function useCallSession() {
   return session
 }
 
+/** The call session, or null outside the dashboard provider (layouts drawn alone, as in tests). */
+export function useOptionalCallSession(): CallSession | null {
+  return useContext(CallContext)
+}
+
 export function CallSessionProvider({ pathname, talk, children }: { pathname: string; talk: boolean; children: ReactNode }) {
   const query = pathname.split('?')[1] ?? ''
   const queryBot = new URLSearchParams(query).get('bot')
