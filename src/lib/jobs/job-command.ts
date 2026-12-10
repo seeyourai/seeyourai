@@ -12,6 +12,24 @@ import { DEFAULT_OLLAMA_URL } from '../bot/provider.ts'
 import { COMPAT_ENV } from '../harness/grok.ts'
 import { JOB_HARNESSES, type JobHarness } from './job-store.ts'
 
+/** How a job's Claude Code starts its tool server (commands/job-tools-server.ts): the command and its arguments. */
+export interface JobToolServer { command: string; args: string[] }
+
+/**
+ * How the job's tool server is started. Bun reads `bunfig.toml` (a `preload` runs any code) and `.env` from the
+ * folder it starts in, and the server is not inside the job's sandbox, so it must never start in the job's folder
+ * (which the job writes). It starts in `runDir`, which the job cannot write; a run from source (`bun x.ts`) is also told
+ * to ignore `.env` and to use `emptyConfig` (the null device) as its config.
+ */
+export function toolServerCommand(o: { runDir: string; argv: readonly string[]; bridgeDir: string; emptyConfig?: string }): JobToolServer {
+  const argv = o.emptyConfig && o.argv[1]?.endsWith('.ts')
+    ? [o.argv[0]!, '--no-env-file', `--config=${o.emptyConfig}`, ...o.argv.slice(1)]
+    : [...o.argv]
+  return { command: '/bin/sh', args: ['-c', 'cd "$1" && shift && exec "$@"', 'sh', o.runDir, ...argv, '--dir', o.bridgeDir] }
+}
+/** The name its tools carry (`mcp__job__ask`). */
+export const JOB_TOOLS_SERVER_NAME = 'job'
+
 /** The tools a job gets. No WebFetch/WebSearch in step 1 (owner's call to widen). */
 export const JOB_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
 
@@ -47,19 +65,22 @@ export function findHarnessBin(bin: string, pathEnv: string | undefined = proces
 /**
  * The exact command line for Claude Code. The prompt goes on stdin; the settings by file.
  *
- * Always `--safe-mode` and `--setting-sources ''`: no CLAUDE.md/AGENTS.md, skills, plugins, hooks,
- * MCP, custom agents, and no settings but the file below, so nothing in the job's own (writable)
- * folder can change how the job is loaded. An agent package (lib/jobs/agent-package.ts) is given
- * the one safe way: `--append-system-prompt-file` naming a file in a READ-ONLY folder outside the
- * job's folder (checked against Claude Code 2.1.341: it works with --safe-mode, and nothing else
- * from that folder is read as configuration).
+ * `--setting-sources ''` and `--strict-mcp-config`, and NOT `--safe-mode`: safe mode starts no MCP server at all
+ * (not even one named by --mcp-config), so the job's own tool server could never connect. Without it, these two
+ * flags alone were probed against Claude Code 2.1.341 with a throwaway home, a mock API and a hostile job folder
+ * (project and local settings with apiKeyHelper, hooks, env and allow-all permissions, .mcp.json, CLAUDE.md,
+ * CLAUDE.local.md, rules, AGENTS.md, skills, agents, commands, a plugin marketplace; user-level settings, memory,
+ * skills and commands in the home): none of it loaded, and the one server named here connected. The same probe
+ * with project and local sources on loaded every one of them. Auto memory is off by env (jobEnv). An agent package
+ * (lib/jobs/agent-package.ts) is given the one safe way: `--append-system-prompt-file` naming a file in a READ-ONLY
+ * folder outside the job's folder.
  */
-export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string): string[] {
+export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string, toolServer?: JobToolServer): string[] {
   return [
     claudeBin, '-p',
     '--output-format', 'stream-json', '--verbose',
-    '--safe-mode',
-    '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+    // Still strict: no user or project server loads. The only one is this job's own tool server.
+    '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: toolServer ? { [JOB_TOOLS_SERVER_NAME]: { command: toolServer.command, args: toolServer.args } } : {} }),
     '--setting-sources', '', // none: only the file below
     '--settings', settingsFile,
     '--tools', JOB_TOOLS,
@@ -125,14 +146,14 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
  * The job's settings: the Bash sandbox on and required (no running outside it), writes only in
  * the job folder, and the worker's private places (privatePlaces) unreadable by every tool.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageDir?: string }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageDir?: string; withTools?: boolean }): Record<string, unknown> {
   const deny = o.privateDirs.flatMap(d => [`Read(${abs(d)})`, `Edit(${abs(d)})`, `Write(${abs(d)})`])
   // The agent package: readable, never writable (permissions and sandbox both say so).
   if (o.packageDir) deny.push(`Edit(${abs(o.packageDir)})`, `Write(${abs(o.packageDir)})`)
   return {
     permissions: {
       defaultMode: 'dontAsk',
-      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, 'Glob', 'Grep'],
+      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, 'Glob', 'Grep', ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : [])],
       deny,
     },
     sandbox: {
@@ -190,13 +211,15 @@ export function buildJobCommand(o: {
   ollama?: { url: string; configDir: string }
   /** The agent package's system prompt file, in a read-only folder outside the job's (claude and ollama only). */
   promptFile?: string
+  /** This job's tool server (claude and ollama only): the one MCP server it may use. */
+  toolServer?: JobToolServer
 }): { args: string[]; env: Record<string, string>; stdin?: string } {
   switch (o.harness) {
     case 'claude':
-      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile), env: jobEnv(o.ambient), stdin: o.prompt }
+      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer), env: jobEnv(o.ambient), stdin: o.prompt }
     case 'ollama':
       return {
-        args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile),
+        args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer),
         env: ollamaJobEnv(o.ambient, { url: o.ollama?.url ?? DEFAULT_OLLAMA_URL, configDir: o.ollama!.configDir, model: o.model }),
         stdin: o.prompt,
       }

@@ -60,6 +60,7 @@ import { isLoopback } from '../lib/access/request-guard.ts'
 import { createNodeIdentifier, type NodeIdentifier } from '../lib/access/host-credential.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { createJobService, type JobService } from '../lib/jobs/job-files.ts'
+import { createJobMail } from './job-mail.ts'
 import { createWorkerCommandService, type WorkerCommandService } from '../lib/jobs/worker-commands.ts'
 import { loadLocalJobs } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
@@ -317,6 +318,8 @@ export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localAc
     botDir: async bot => (await resolveBotRef(bot, knownBots(o)))?.dir ?? null,
     // On in the setting AND the runner is taking jobs: never a job nobody will run.
     localEnabled: async () => (await loadLocalJobs(home)).enabled && (o.localActive?.() ?? true),
+    // A job's questions and proposals reach its agent as mail from the job's own plus-address.
+    mail: createJobMail({ home, botsDir: o.botsDir }),
   })
 }
 

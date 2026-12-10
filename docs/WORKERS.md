@@ -97,6 +97,7 @@ seeyourai job run --on demo-linux --harness grok --model grok-3 "summarize chang
 seeyourai job run --on demo-linux --card SYA-12 --detach     # the job is the card; prints its id
 seeyourai job logs <id> --follow
 seeyourai job status <id>
+seeyourai job answer <id> "<answer>" [--question q1]
 seeyourai job cancel <id>
 seeyourai job list [--card SYA-12]
 ```
@@ -127,7 +128,7 @@ The primary can also run jobs itself. It is **off until you turn it on**, and on
 dashboard session, or `seeyourai worker local` / `seeyourai job run --on this-computer` at a terminal where you sign
 in. A bot, a limited ("No Terminal") device, the network alone and another computer are all refused, because a job
 here is a shell on this computer, and a repo checkout uses your own git credentials. It runs claude (or a local
-Ollama model) the way a worker does: its own folder per job, `--safe-mode`, short environment, timeout, cancel,
+Ollama model) the way a worker does: its own folder per job, no setting source, short environment, timeout, cancel,
 events, repo checkout and run record. **Codex, Grok and Antigravity jobs do not run here** (they have no sandbox
 of ours; use a worker computer). The computer is named `this-computer` (or `local`, `this`) and shows as "this
 computer" in runs; those three names cannot be enrolled as workers.
@@ -172,12 +173,57 @@ seeyourai job package helperbot --card HELP-7 --memory tomato-plan   # list what
 seeyourai job run --on demo-linux --bot helperbot --card HELP-7 --memory tomato-plan
 ```
 
-How it loads: the job runs exactly as any other (safe mode, no settings source: nothing in its own folder counts as
+How it loads: the job runs exactly as any other (no settings source and strict MCP: nothing in its own folder counts as
 settings, hooks, agents or instructions, so it cannot change how it is loaded), plus the agent's instructions as extra
 system prompt from the read-only file. The agent's skills are listed there by name and description with the path of
 each; the job Reads one when it needs it. They are written instructions, not Claude Code skills: no Skill tool, and a
 `!command` in one is only text. A job with a `--repo`, or run by another tool than Claude Code or Ollama, goes without a
 package, as before.
+
+## Questions, proposals and the end: the job tools
+
+A job's Claude Code has one tool server of its own (`mcp__job__*`), the only MCP server it may use. It
+talks to this job's primary about this job and nothing else:
+
+| Tool | What it does |
+|---|---|
+| `ask(question)` | The job is **blocked**. The question goes on the card and to the agent as mail from `<agent>+<job id>`. The call waits (up to about 20 minutes) and returns the answer, so the job carries on. |
+| `propose(kind, name, content)` | A `skill` or `note` for the agent to consider. Sent as mail, quoted as data. Nothing writes it to any memory; the agent decides. |
+| `note(text)`, `link(url)` | On the card. |
+| `done(summary, blocked?)` | Ends the job. `blocked: true` records that it stopped on an unanswered question. The agent checks the work and closes the card. |
+
+Answer with `seeyourai job answer <id> "<text>"` (add `--question q2` when several are open), from the
+dashboard, or by replying to the question's mail: the reply goes to the job's own address and is its
+answer. Only a reply from the agent itself counts. A question that asks for a secret (a password,
+token, key or login) is never sent on or answered by itself: an ALARM note goes on the card and only the
+owner can answer it. Each tool has limits (10 questions, 5 proposals, 60 notes, 20 links, 400 calls
+a job; text over 2 KB, or content that looks like a secret, is refused). `seeyourai job status <id>`
+lists the questions and answers; the run record shows the job as blocked while one is open.
+
+A job does not run with `--safe-mode`: Claude Code starts no MCP server at all under it, not even the job's own. What keeps the
+job's folder from changing how it loads is `--setting-sources ''` plus `--strict-mcp-config` (checked against a hostile
+folder: settings, hooks, `.mcp.json`, CLAUDE.md, AGENTS.md, skills, agents, commands and plugins in it were all ignored).
+A worker older than this feature (it does not send `x-worker-features: job-tools`) is not given a job for an agent: the
+job ends at once with the reason.
+
+The tool server holds no key and no address: it writes request files in a folder in the worker's own run folder
+(`<home>/worker/run/<job>.bridge`), which the job's sandbox cannot write, and the worker sends them to the primary
+with the job's own key, which opens only that job. So the job cannot forge a request or an answer, or play tricks
+with links in that folder; the worker also ignores a link, a file with other links or an oversize file, takes at most
+two calls at a time, and does not wait forever for a stuck one. The server is not in the job's sandbox, so it never
+starts in the job's folder (where a `bunfig.toml` or `.env` would load): it starts in the run folder, and a run from source
+also ignores `.env` and uses an empty config. A call the primary cannot read still counts toward the job's 400 calls, and a
+question can have only one live `wait`.
+
+The mail about a question or proposal quotes the job's text with `> ` in front of every line, so nothing in it can pass for
+the end of the quote or for our own words; a proposal is labelled as untrusted text from the job, and nothing is saved
+unless the agent decides to and the owner accepts. An answer over the dashboard's API comes from the owner's signed-in session
+or from the job's own agent, nobody else.
+
+The worker also reads Claude Code's start-up report and stops the job at once, with a reason, if more loaded than asked: any
+MCP server other than the job's own, a plugin that is not built in, a tool outside the six plus the job tools, a skill, command
+or agent that does not ship with Claude Code, no sandbox, a permission mode other than `dontAsk`, or a key from a helper program.
+The check also stops a job whose first event is not that report, or whose report does not arrive within 45 seconds. It detects after Claude Code has started, so a hook or key helper would already have run: the real protection is `--setting-sources ''` plus `--strict-mcp-config`, and this check is a second net that makes a failure of that visible. (`bot` on the answer route is self-declared: it prevents mistakes, not a hostile local caller.) (A new Claude Code release that adds a bundled skill or command may need `src/lib/jobs/init-guard.ts` updated.)
 
 ## What a job can and cannot do
 
@@ -185,7 +231,7 @@ A job **can**:
 
 - read and write files in its own folder,
 - run commands in that folder, inside Claude Code's sandbox,
-- use these tools: Bash, Read, Edit, Write, Glob, Grep.
+- use these tools: Bash, Read, Edit, Write, Glob, Grep, and its own job tools (above).
 
 A job **cannot**:
 
@@ -195,7 +241,7 @@ A job **cannot**:
 - see the worker's environment, apart from a short list it needs to run (`HOME`, `PATH`, the
   locale, proxy settings, Claude Code's login). In particular, no bot tokens, no `SEEYOURAI_*`
   settings, no `GH_TOKEN` and no API keys,
-- load `CLAUDE.md` or skills of the worker or its agents, or any plugins, hooks or MCP servers (only the
+- load `CLAUDE.md` or skills of the worker or its agents, or any plugins, hooks or MCP servers other than its own job tools (only the
   agent's own package, above, as text). That means no Telegram, no mail and no dashboard tools,
 - ask anyone for permission (anything not allowed is refused), use the web tools (WebFetch, WebSearch), or keep a session.
 

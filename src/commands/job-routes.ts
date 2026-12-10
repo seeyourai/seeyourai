@@ -7,11 +7,13 @@
 //   GET  /api/worker/next?wait=25                                → 204, or {job: {id, prompt, timeoutSec, jobKey}}
 //   POST /api/worker/jobs/<id>/events  (x-job-key) {seq, events} → {cancel}   (also the heartbeat)
 //   POST /api/worker/jobs/<id>/finish  (x-job-key) {status, result, exitCode}
+//   POST /api/worker/jobs/<id>/tool    (x-job-key) {tool: ask|wait|propose|note|link|done, ...}   (lib/jobs/job-tools.ts)
 //
 // THIS computer's routes, for its own bots (loopback) and its signed-in owner; never a worker
 // token, never another host:
 //   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=&agent=]  GET /api/jobs/<id>
 //   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
+//   POST /api/jobs/<id>/answer {text, question?, bot?}     answers a blocked job's question
 //   GET  /api/workers   and, for the owner's full signed-in session only (a bot, this machine's
 //   programs and a limited device must not grant trust):
 //   POST /api/workers/invite {name} → {link, command, expiresAt}
@@ -39,7 +41,7 @@ import type { LocalJobRunner } from './local-jobs.ts'
 import { cancelInvite, consumeInvite, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
-import { homeOf, isOwnerSession, knownBots, no, nostore, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { homeOf, isOwnerSession, knownBots, ownerSessionRefusal, no, nostore, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface WorkerServiceStatus {
   joined: { name: string; url: string } | null
@@ -135,7 +137,8 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     o.workerCommands?.touchWorker(enrollment)
-    const features = { package: (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim()).includes('package') }
+    const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
+    const features = { package: said.includes('package'), tools: said.includes('job-tools') }
     const got = await o.jobs.claimNext(worker, waitOf(url), 1, features)
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
     return Response.json({
@@ -199,7 +202,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.workerCommands.finish(cm[1]!, worker, enrollment, { nonce: b.nonce, ok: b.ok, result: b.result, error: b.error, auditWriteFailed: b.auditWriteFailed })
     return r.ok ? Response.json({ ok: true, status: r.command.status }, nostore) : no(r.error, r.status)
   }
-  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package)$/.exec(p)
+  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package|tool)$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return null
   if (m[2] === 'package') {
     if (req.method !== 'GET') return no('GET only', 405)
@@ -209,6 +212,11 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   if (req.method !== 'POST') return no('POST only', 405)
   const b = (await body(req)) ?? {}
   const key = req.headers.get('x-job-key')
+  if (m[2] === 'tool') {
+    // The job tool server's calls, through the worker that runs the job: this job's key, this job only.
+    const r = await o.jobs.tool(m[1]!, worker, key, b)
+    return r.ok ? Response.json(r, nostore) : no(r.error, r.status)
+  }
   if (m[2] === 'events') {
     const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
     return r.ok ? Response.json({ cancel: r.job.cancel }, nostore) : no(r.error, r.status)
@@ -403,7 +411,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'POST') return no('POST only', 405)
     return previewPackage(req, o)
   }
-  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel))?$/.exec(p)
+  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel|answer))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
   const id = m[1]!
   if (!m[2]) {
@@ -415,6 +423,23 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'GET') return no('GET only', 405)
     const r = await o.jobs.events(id, Number(url.searchParams.get('after')) || 0, waitOf(url))
     return r ? Response.json({ job: jobView(r.job), events: r.events, next: r.next }, nostore) : no('no such job', 404)
+  }
+  if (m[2] === 'answer') {
+    if (req.method !== 'POST') return no('POST only', 405)
+    const b = await body(req)
+    const text = typeof b?.text === 'string' ? b.text : ''
+    if (!text.trim()) return no('send {text, question?}', 400)
+    if (b?.question !== undefined && (typeof b.question !== 'string' || !/^q[0-9]{1,3}$/.test(b.question))) return no('question must be a question id like q1', 400)
+    // Only the owner's own signed-in session may answer even a secret-looking question. Anyone else must be the job's own agent.
+    const owner = ownerSessionRefusal(ctx) === null
+    const job = await o.jobs.get(id)
+    if (!job) return no('no such job', 404)
+    // `bot` is self-declared: this stops mistakes (the wrong agent answering), not a hostile local caller.
+    const named = typeof b?.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : ''
+    if (!owner && (!job.agent || named !== job.agent)) return no('only the job\'s own agent or the owner may answer its question', 403)
+    const by = owner ? 'the owner' : named
+    const r = await o.jobs.answer(id, { text, by, force: owner, ...(typeof b?.question === 'string' ? { question: b.question } : {}) })
+    return r.ok ? Response.json({ job: jobView(r.job), question: r.question }, nostore) : no(r.error, r.status)
   }
   if (req.method !== 'POST') return no('POST only', 405)
   const j = await o.jobs.cancel(id)

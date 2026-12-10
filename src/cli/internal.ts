@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance'].includes(args[0] ?? ''),
+  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -42,6 +42,15 @@ async function cmdInternal(args: string[]): Promise<void> {
     const task = parseMaintenance(args[1])
     if (!task) die('worker maintenance: missing command delivery')
     await runWorkerMaintenance({ home: SEEYOURAI_HOME, task, runner: SELF_RUN, harnessDir: SELF_HARNESS, binary: !!compiledBinary(), port: DAEMON_PORT })
+    return
+  }
+
+  // A job's tool server, on stdio, as the job's Claude Code starts it (lib/jobs/job-command.ts).
+  if (sub === 'job-tools') {
+    const dir = args[1] === '--dir' ? args[2] : undefined
+    if (!dir) die('usage: seeyourai internal job-tools --dir <folder>')
+    const { runJobTools } = await import('../commands/job-tools-server.ts')
+    await runJobTools(dir)
     return
   }
 
