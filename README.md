@@ -143,7 +143,7 @@ The same from a terminal:
 
 ```bash
 seeyourai setup          # the same steps
-seeyourai agent new mybot  # another bot: asks the rest, starts it, waits until it can be reached
+seeyourai agent new mybot  # another agent: asks the rest, starts it, waits until it can be reached
 seeyourai doctor         # is this machine ready? a fix for each thing that is not
 ```
 
