@@ -6,6 +6,7 @@ import { api, modelMix, modelNotes, money, relative, shortModel, type BotHarness
 import { agyModel } from '../run-label.ts'
 import { sameOllamaModel } from '../../lib/harness/ollama-models.ts'
 import { usePoll } from '../hooks.ts'
+import { bytes as sizeText } from '../format.ts'
 import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { ChannelChips, LinksSection } from './bot-badges.tsx'
@@ -448,6 +449,18 @@ export function BotSkillsPanel({ bot }: { bot: string }) {
   )
 }
 
+/** One read-only line: how big the agent's working-files folder is (it is not in the brain). */
+export function DataFolderLine({ bot }: { bot: string }) {
+  const state = usePoll(() => api.botDataFolder(bot), 60_000, [bot])
+  const d = state.data
+  if (!d) return null
+  return (
+    <div className={`${NOTE} mb-2`} data-testid="data-folder-line">
+      Working files: {d.bytes === 0 ? 'none yet' : `${d.partial ? 'at least ' : ''}${sizeText(d.bytes)}`} in {d.path}
+    </div>
+  )
+}
+
 export function BotConfigPanel({ bot, sdk }: { bot: string; sdk?: boolean }) {
   const [entries, setEntries] = useState<ConfigEntry[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -518,6 +531,7 @@ export function BotConfigPanel({ bot, sdk }: { bot: string; sdk?: boolean }) {
           <Label htmlFor="config-reveal" className="font-normal text-muted-foreground">Reveal secrets</Label>
         </div>
       </div>
+      <DataFolderLine bot={bot} />
       {err && <ErrorBox error={err} />}
       {entries === null ? <Loading what="config" /> : (
         <div className="mt-2.5">

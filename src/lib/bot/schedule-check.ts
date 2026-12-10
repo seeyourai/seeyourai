@@ -9,6 +9,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, utimesSync 
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { machineLockHeld } from '../system/machine-lock.ts'
+import { agentDataDir } from './data-dir.ts'
 
 /** Output kept in the prompt: at most this many bytes and this many lines. Past either, the file is named instead. */
 export const INLINE_MAX_BYTES = 2048
@@ -50,7 +51,7 @@ export interface CheckMark {
 
 export const newCheckId = (now: number): string => `${now.toString(36)}-${randomBytes(4).toString('hex')}`
 
-export const agentDataDir = (home: string, agent: string) => join(home, 'data', agent)
+export { agentDataDir }
 export const runsDir = (home: string, agent: string) => join(agentDataDir(home, agent), 'runs')
 export const payloadPath = (home: string, agent: string, id: string) => join(runsDir(home, agent), `${id}.txt`)
 /** Shown in the run list: no machine path, and the same place the prompt names in full. */

@@ -1250,6 +1250,9 @@ export const api = {
   },
   botConfig: (bot: string, reveal = false) =>
     getJSON<BotConfig>(`/api/bot/${encodeURIComponent(bot)}/config${reveal ? '?reveal=1' : ''}`),
+  /** The size of an agent's working-files folder (commands/data-folder-routes.ts); partial = "at least". */
+  botDataFolder: (bot: string) =>
+    getJSON<{ bot: string; path: string; exists: boolean; bytes: number; partial: boolean }>(`/api/bot/${encodeURIComponent(bot)}/data-folder`),
   /** The skills library and which skills this bot has on (commands/skills-routes.ts). */
   botSkills: (bot: string) => getJSON<BotSkills>(`/api/bot/${encodeURIComponent(bot)}/skills`),
   setBotSkill: (bot: string, skill: string, on: boolean) =>

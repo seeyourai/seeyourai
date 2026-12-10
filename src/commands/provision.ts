@@ -23,6 +23,7 @@
 // second `provision add` for the same (app, external id) finds the bot, creates
 // only what is missing (normally nothing), and never overwrites a file that exists.
 
+import { ensureAgentDataDir } from '../lib/bot/data-dir.ts'
 import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile, chmod } from 'node:fs/promises'
 import { copyFolder } from '../lib/bot/copy-folder.ts'
 import { dirname, join } from 'node:path'
@@ -419,6 +420,7 @@ export async function provisionAdd(opts: ProvisionAddOpts, deps: ProvisionDeps):
   await mkdir(paths.botDir, { recursive: true, mode: 0o700 })
   await chmod(paths.botDir, 0o700).catch(() => {})
   await mkdir(join(paths.botDir, 'memory'), { recursive: true })
+  ensureAgentDataDir(deps.seeyouraiHome, bot)
   await mkdir(paths.watchdogDir, { recursive: true })
   for (const f of files) {
     if (f.action === 'keep') continue

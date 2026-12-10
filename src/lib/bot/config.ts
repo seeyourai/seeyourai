@@ -4,6 +4,7 @@
 // env-file.ts's plain KEY=VALUE parser, so nothing in them is expanded or run.
 
 import { mkdir, readdir } from 'node:fs/promises'
+import { DATA_DIR_ENV, agentDataDir, ensureAgentDataDir } from './data-dir.ts'
 import { defaultHarnessHome } from '../core/harness-home.ts'
 import { basename, join, resolve } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -250,6 +251,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   childEnv.PATH = botPath(ambient.PATH, extraPath, selfBinDirs(seeyouraiHome))
   childEnv.BOT_DIR = botDir
   childEnv.SEEYOURAI_HOME = seeyouraiHome
+  // Working files (screenshots, downloads, probe output) go here, not in the brain. Made on every launch.
+  childEnv[DATA_DIR_ENV] = ensureAgentDataDir(seeyouraiHome, botName)
   // Always set, both ways: the channel servers inherit this env, and an inherited
   // value must never describe some other bot.
   const restricted = isRestrictedBot(raw, botCmd)
@@ -311,6 +314,7 @@ export function watchdogEnv(
 ): Record<string, string> {
   return {
     SEEYOURAI_HOME: resolve(ctx.seeyouraiHome),
+    [DATA_DIR_ENV]: agentDataDir(resolve(ctx.seeyouraiHome), ctx.botName),
     ...(env.SEEYOURAI_PORT ? { SEEYOURAI_PORT: env.SEEYOURAI_PORT } : {}),
     BOT_DIR: ctx.botDir,
     BOT_NAME: ctx.botName,
