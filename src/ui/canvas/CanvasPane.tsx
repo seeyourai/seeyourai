@@ -454,7 +454,7 @@ export function CanvasSplit({ bot, thread, full = false, call = false, children 
       direction="horizontal"
       autoSaveId={beside ? SPLIT_KEY : undefined}
       style={beside ? undefined : { display: 'contents' }}
-      className={beside ? `h-auto! ${full ? 'mx-auto min-h-0 w-full max-w-350 flex-1 items-stretch' : 'items-start'} overflow-visible!` : 'contents'}
+      className={beside ? `h-auto! min-w-0 ${full ? 'mx-auto min-h-0 w-full max-w-350 flex-1 items-stretch' : 'items-start'} overflow-visible!` : 'contents'}
     >
       <ResizablePanel
         ref={chat} id="chat" order={1} defaultSize={CHAT_DEFAULT} minSize={beside ? 35 : undefined}

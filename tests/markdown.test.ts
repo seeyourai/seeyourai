@@ -44,14 +44,14 @@ describe('the elements', () => {
   })
   test('a fenced block is the chat code block with a Copy button, whatever is inside it', () => {
     const h = draw('```ts\nconst a = **1**\n```')
-    expect(h).toContain('class="chat-code"')
+    expect(h).toContain('class="chat-code min-w-0 max-w-full"')
     expect(h).toContain('const a = **1**')
     expect(h).toContain('aria-label="Copy ts code"')
     expect(h).not.toContain('<strong>')
   })
   test('a table is wrapped so it scrolls inside its bubble', () => {
     const h = draw('| Name | Count |\n| --- | --- |\n| tea | 3 |')
-    expect(h).toContain('<div class="md-table"><table>')
+    expect(h).toContain('<div class="md-table min-w-0 max-w-full overflow-x-auto"><table>')
     expect(h).toContain('<th>Name</th>')
     expect(h).toContain('<td>tea</td>')
   })
@@ -93,7 +93,7 @@ describe('in the chat', () => {
     const h = chat('Done: **three** files\n\n- a\n- b\n\n[attached image: /nowhere/pic.png]', true)
     expect(h).toContain('<strong>three</strong>')
     expect(h).toContain('<li>a</li>')
-    expect(h).toContain('md md-chat')
+    expect(h).toContain(' md-chat"')
   })
   test('the person\'s own message stays plain text', () => {
     const h = chat('I **really** want `this`', false)

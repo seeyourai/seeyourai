@@ -47,9 +47,9 @@ export function CodeBlock({ code, copy, lang, wrap }: { code: string; copy: stri
     return () => clearTimeout(t)
   }, [state])
   return (
-    <div className={`chat-code${wrap ? ' chat-code-wrap' : ''}`}>
+    <div className={`chat-code min-w-0 max-w-full${wrap ? ' chat-code-wrap' : ''}`}>
       {lang && <span className="chat-code-lang" aria-hidden="true">{lang}</span>}
-      <pre><code><Tokens tokens={tokens} code={code} /></code></pre>
+      <pre className={wrap ? 'whitespace-pre-wrap wrap-anywhere' : 'overflow-x-auto whitespace-pre'}><code><Tokens tokens={tokens} code={code} /></code></pre>
       <button type="button" className="chat-code-copy" aria-label={lang ? `Copy ${lang} code` : 'Copy code'}
         onClick={e => { e.stopPropagation(); copyText(copy).then(() => setState('copied'), () => setState('failed')) }}>
         {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy'}

@@ -92,6 +92,7 @@ export const STAGES = {
   'chat-textfile': { host: 'demo-host', port: 4388, about: 'one agent that sent a Markdown file and a Python file in the chat: their previews' },
   'canvas-markdown': { module: 'chat-textfile', arg: 'canvas', host: 'demo-host', port: 4388, about: "helperbot's canvas holds a Markdown part: a short plan with a heading, list, table, quote and code" },
   'chat-markdown': { host: 'demo-host', port: 4388, about: 'one agent whose reply is Markdown: heading, lists, a table, a quote, inline code and a code block' },
+  'chat-wide-content': { module: 'chat-markdown', arg: 'wide', host: 'demo-host', port: 4388, about: 'one agent with wide messages and a long mail subject' },
   'call-speed': { host: 'demo-host', port: 4388, about: 'one agent with a short spoken chat, and how fast this computer heard each answer: its last turns on two versions' },
   'talk-caption': { module: 'home', arg: 'long-caption', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's last reply is a long summary of a sample run, so a call on the chat can show the whole of it" },
   skills: { host: 'demo-host', port: 4388, about: "one agent with a skills library in the brain: one skill on for it, two off, and a skill of its own" },

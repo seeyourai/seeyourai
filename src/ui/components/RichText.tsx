@@ -13,7 +13,7 @@ export function RichText({ text, bot, markdown = false }: { text: string; bot?: 
     <>
       {splitCode(text).map((c, i) => c.kind === 'code'
         ? <CodeBlock key={i} code={c.code} copy={c.copy} lang={c.lang} />
-        : <div key={i} className="chat-text"><LinkedText text={c.text} links bot={bot} /></div>)}
+        : <div key={i} className="chat-text min-w-0 wrap-anywhere"><LinkedText text={c.text} links bot={bot} /></div>)}
     </>
   )
 }

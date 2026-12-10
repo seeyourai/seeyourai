@@ -67,7 +67,7 @@ function Picture({ src, alt, remote }: { src: string; alt: string; remote: 'load
   const label = `Image from ${host || 'another site'} · tap to load`
   // Inside a link a tap follows the link; the picture there is only a label.
   if (inLink) return <span className="md-image-tap">{label}</span>
-  return <button type="button" className="md-image-tap" onClick={e => { e.stopPropagation(); loaded.add(src) }}>{label}</button>
+  return <button type="button" className="md-image-tap max-w-full wrap-anywhere" onClick={e => { e.stopPropagation(); loaded.add(src) }}>{label}</button>
 }
 
 /** Text runs get the chat's card-id links when the bot is known; everything else passes. */
@@ -99,12 +99,12 @@ function components(bot: string | undefined, remote: 'load' | 'tap' | 'off'): Co
     h1: text('h1'), h2: text('h2'), h3: text('h3'), h4: text('h4'), h5: text('h5'), h6: text('h6'),
     pre: ({ node: _n, children }) => {
       const c = codeOf(children)
-      return c ? <CodeBlock code={c.code} copy={c.code} lang={c.lang} /> : <pre>{children}</pre>
+      return c ? <CodeBlock code={c.code} copy={c.code} lang={c.lang} /> : <pre className="overflow-x-auto whitespace-pre">{children}</pre>
     },
     img: ({ node: _n, src, alt }) => (typeof src === 'string' && src ? <Picture src={src} alt={alt ?? ''} remote={remote} /> : <>{alt ?? ''}</>),
     code: ({ node: _n, children }) => <code className="chat-inline-code">{children}</code>,
     // A wide table scrolls inside its own box; it never widens the page or the bubble.
-    table: ({ node: _n, children }) => <div className="md-table"><table>{children}</table></div>,
+    table: ({ node: _n, children }) => <div className="md-table min-w-0 max-w-full overflow-x-auto"><table>{children}</table></div>,
     input: ({ node: _n, checked }) => <span className="md-box" aria-label={checked ? 'done' : 'not done'}>{checked ? '☑' : '☐'}</span>,
   }
 }
@@ -115,7 +115,7 @@ export function Markdown({ text, className, bot, compact, httpsOnly, remoteImage
   if (!text.trim()) return null
   const loaded = { has: (src: string) => tapped.has(src), add: (src: string) => setTapped(t => new Set(t).add(src)) }
   return (
-    <Loaded.Provider value={loaded}><div className={`md${compact ? ' md-chat' : ''}${className ? ` ${className}` : ''}`}>
+    <Loaded.Provider value={loaded}><div className={`md min-w-0 max-w-full wrap-anywhere${compact ? ' md-chat' : ''}${className ? ` ${className}` : ''}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={urlFor(httpsOnly, ownBot ?? bot)} components={components(bot, remoteImages ?? 'load')}>{text}</ReactMarkdown>
     </div></Loaded.Provider>
   )

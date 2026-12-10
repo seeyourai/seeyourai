@@ -120,7 +120,7 @@ describe('MessageBody renders links', () => {
 
   test('an address inside a code block stays literal (no link), next to a linked one outside', () => {
     const html = render('Run this:\n```\ncurl https://example.com/api\n```\nthen open https://example.com/ui', true)
-    expect(html).toContain('<pre><code>curl https://example.com/api</code></pre>')
+    expect(html).toContain('<pre class="overflow-x-auto whitespace-pre"><code>curl https://example.com/api</code></pre>')
     expect(html.match(/<a class="chat-link"/g)?.length).toBe(1)
     expect(html).toContain('href="https://example.com/ui"')
     const shell = render('$ open https://example.com/x', true)
@@ -137,7 +137,7 @@ describe('MessageBody renders links', () => {
   test('links off: the address is plain text, exactly as before', () => {
     const html = render('open http://example.com/x now', false)
     expect(html).not.toContain('<a')
-    expect(html).toBe('<div class="chat-text">open http://example.com/x now</div>')
+    expect(html).toBe('<div class="chat-text min-w-0 wrap-anywhere">open http://example.com/x now</div>')
   })
 
   test('default (no links prop) is off', () => {
