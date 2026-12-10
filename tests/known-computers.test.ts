@@ -24,6 +24,7 @@ import { mkdtempSync } from './tmp'
 
 const T0 = Date.parse('2026-12-05T09:00:00Z')
 const H = 3_600_000
+const realFetch = globalThis.fetch
 
 const homes: string[] = []
 const newHome = () => { const h = mkdtempSync(join(tmpdir(), 'known-computers-')); homes.push(h); return h }
@@ -326,6 +327,8 @@ describe('when the list cannot be saved', () => {
 })
 
 describe('hiding a computer', () => {
+  afterEach(() => { globalThis.fetch = realFetch })
+
   test('the store: hidden is kept, survives being seen again, and the one check matches it by name, hostname or address', () => {
     const { known } = rememberSeen([], [m1, linux], T0)
     const hid = setHidden(known, 'DEMO-LINUX', true)
@@ -421,16 +424,11 @@ describe('hiding a computer', () => {
     const home = newHome()
     await saveKnownComputers(home, setHidden(rememberSeen([], [linux], T0).known, 'demo-linux', true).known)
     expect(hiddenComputer(home, { name: 'demo-linux' })?.name).toBe('demo-linux')
-    const realFetch = globalThis.fetch
     const called: string[] = []
     globalThis.fetch = (async (u: string | URL | Request) => { called.push(String(u)); return new Response('no', { status: 500 }) }) as unknown as typeof fetch
-    try {
-      for (const host of ['demo-linux', '100.64.0.3']) {
-        await expect(routeMessage(home, join(home, 'bots'), { bot: 'buildbot', host }, 'hi', { from: 'helperbot', originHost: 'demo-host' }))
-          .rejects.toThrow('demo-linux is hidden on this computer')
-      }
-    } finally {
-      globalThis.fetch = realFetch
+    for (const host of ['demo-linux', '100.64.0.3']) {
+      await expect(routeMessage(home, join(home, 'bots'), { bot: 'buildbot', host }, 'hi', { from: 'helperbot', originHost: 'demo-host' }))
+        .rejects.toThrow('demo-linux is hidden on this computer')
     }
     expect(called).toEqual([])
   })
@@ -472,21 +470,15 @@ describe('hiding a computer', () => {
   test('discovery never probes a hidden computer', async () => {
     const home = newHome()
     await saveKnownComputers(home, setHidden(rememberSeen([], [m1, linux], T0).known, 'demo-linux', true).known)
-    const realFetch = globalThis.fetch
     const called: string[] = []
     globalThis.fetch = (async (u: string | URL | Request) => {
       called.push(String(u))
       return Response.json({ service: 'seeyourai', version: '2026.12.1' })
     }) as unknown as typeof fetch
-    let found: DiscoverResult[]
-    try {
-      found = await discover({
-        seeyouraiHome: home, port: 4300,
-        nodes: async () => [{ name: 'demo-mac', ip: '100.64.0.2', os: 'macOS' }, { name: 'demo-linux', ip: '100.64.0.3', os: 'linux' }],
-      })
-    } finally {
-      globalThis.fetch = realFetch
-    }
+    const found = await discover({
+      seeyouraiHome: home, port: 4300,
+      nodes: async () => [{ name: 'demo-mac', ip: '100.64.0.2', os: 'macOS' }, { name: 'demo-linux', ip: '100.64.0.3', os: 'linux' }],
+    })
     expect(found.map(r => r.name)).toEqual(['demo-mac'])
     expect(called).toEqual(['http://100.64.0.2:4300/healthz'])
   })

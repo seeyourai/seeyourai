@@ -14,6 +14,7 @@ import { mkdtempSync } from './tmp'
 const NOW = Date.parse('2026-12-02T14:53:00Z')
 const MIN = 60_000
 const H = 60 * MIN
+const realFetch = globalThis.fetch
 
 const rec = (o: Partial<AgentRecord> & { id: string }): AgentRecord => ({
   bot: 'helperbot', session: 'sess-0001-aaaa', agentType: 'general-purpose', description: null, requestedModel: null,
@@ -311,11 +312,15 @@ describe('readLines', () => {
 describe('GET /api/capacity', () => {
   let root: string
   const prev = process.env.CLAUDE_CONFIG_DIR
+  const prevToken = process.env.CLAUDE_CODE_OAUTH_TOKEN
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'syai-capacity-route-'))
     process.env.CLAUDE_CONFIG_DIR = join(root, 'claude')
   })
   afterEach(() => {
+    globalThis.fetch = realFetch
+    if (prevToken === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+    else process.env.CLAUDE_CODE_OAUTH_TOKEN = prevToken
     if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = prev
     rmSync(root, { recursive: true, force: true })
@@ -332,22 +337,14 @@ describe('GET /api/capacity', () => {
     writeFileSync(join(root, 'home', 'cache', 'plan-limits.json'), JSON.stringify({ fiveHour: { pct: 12, resetsAt: null }, sevenDay: { pct, resetsAt: null }, limits: [], tightest: null, extraUsage: null, plan: 'max', fetchedAt: new Date(Date.now() - 3 * 3600_000).toISOString(), ageSeconds: 0, source: 'live', stale: false }))
   }
   // The live read, stubbed: an env token (so no keychain) and a fetch that counts its calls.
-  const live = async <T>(sevenDayPct: number, run: (calls: string[]) => Promise<T>): Promise<T> => {
+  const live = <T>(sevenDayPct: number, run: (calls: string[]) => Promise<T>): Promise<T> => {
     const calls: string[] = []
-    const realFetch = globalThis.fetch
-    const token = process.env.CLAUDE_CODE_OAUTH_TOKEN
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'example-token'
     globalThis.fetch = (async (u: string | URL | Request) => {
       calls.push(String(u))
       return Response.json({ five_hour: { utilization: 3 }, seven_day: { utilization: sevenDayPct } })
     }) as typeof fetch
-    try {
-      return await run(calls)
-    } finally {
-      globalThis.fetch = realFetch
-      if (token === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN
-      else process.env.CLAUDE_CODE_OAUTH_TOKEN = token
-    }
+    return run(calls)
   }
 
   test('the page reads only the cached meter, however old; Refresh reads it live once and updates the cache', async () => {

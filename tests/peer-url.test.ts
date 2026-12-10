@@ -1,7 +1,7 @@
 // The https address a computer reports for its dashboard is accepted in one shape only
 // (lib/access/peer-url.ts), and a bad one is dropped on the way through discovery.
 
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { PEER_URL_MAX, peerDashboardUrl, peerUrlFor } from '../src/lib/access/peer-url.ts'
 import { discoverPeers, parseTailscaleStatus, type PeerRecord } from '../src/commands/discover.ts'
 import { createRemoteServices } from '../src/commands/remote-services.ts'
@@ -11,6 +11,8 @@ import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync } from './tmp'
+
+const realFetch = globalThis.fetch
 
 describe('peerDashboardUrl', () => {
   const ok: [unknown, string][] = [
@@ -71,26 +73,23 @@ describe('peerUrlFor', () => {
 })
 
 describe('discoverPeers', () => {
+  afterEach(() => { globalThis.fetch = realFetch })
+
   test('keeps a good url and drops a bad one, from what the peer said', async () => {
     const said: Record<string, unknown> = { '10.0.0.1': 'https://one.example.ts.net', '10.0.0.2': 'http://10.0.0.2:4300', '10.0.0.3': undefined, '10.0.0.4': 'https://elsewhere.example.com', '10.0.0.5': 'https://five.example.ts.net' }
-    const real = globalThis.fetch
     globalThis.fetch = (async (input: string | URL | Request) => {
       const u = new URL(String(input))
       if (u.pathname === '/healthz') return Response.json({ service: 'seeyourai', version: '1.0.0' })
       return Response.json({ service: 'seeyourai', version: '1.0.0', hostname: u.hostname, bots: [], url: said[u.hostname] })
     }) as typeof fetch
-    try {
-      const peers = await discoverPeers({
-        port: 4300,
-        seeyouraiHome: mkdtempSync(join(tmpdir(), 'peer-url-')),
-        // Node 5 has no tailnet name from Tailscale, so what it says cannot be held to anything.
-        nodes: async () => Object.keys(said).map(ip => ({ name: `n${ip.slice(-1)}`, ip, os: 'linux', ...(ip.endsWith('5') ? {} : { dns: `${['', 'one', 'two', 'three', 'four'][Number(ip.slice(-1))]}.example.ts.net` }) })),
-      })
-      const byIp = Object.fromEntries(peers.map(p => [p.ip, p.url]))
-      expect(byIp).toEqual({ '10.0.0.1': 'https://one.example.ts.net', '10.0.0.2': undefined, '10.0.0.3': undefined, '10.0.0.4': undefined, '10.0.0.5': undefined })
-    } finally {
-      globalThis.fetch = real
-    }
+    const peers = await discoverPeers({
+      port: 4300,
+      seeyouraiHome: mkdtempSync(join(tmpdir(), 'peer-url-')),
+      // Node 5 has no tailnet name from Tailscale, so what it says cannot be held to anything.
+      nodes: async () => Object.keys(said).map(ip => ({ name: `n${ip.slice(-1)}`, ip, os: 'linux', ...(ip.endsWith('5') ? {} : { dns: `${['', 'one', 'two', 'three', 'four'][Number(ip.slice(-1))]}.example.ts.net` }) })),
+    })
+    const byIp = Object.fromEntries(peers.map(p => [p.ip, p.url]))
+    expect(byIp).toEqual({ '10.0.0.1': 'https://one.example.ts.net', '10.0.0.2': undefined, '10.0.0.3': undefined, '10.0.0.4': undefined, '10.0.0.5': undefined })
   })
 })
 
