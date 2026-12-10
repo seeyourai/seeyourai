@@ -48,6 +48,8 @@ import { parseSdkStatus, SDK_CHANNELS, SDK_GENERATION, SDK_MODEL_KEY, SDK_STATUS
 import { GROK_CHANNELS, GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
 import { AGY_STATE, agyWorking, parseAgyState } from '../lib/harness/antigravity.ts'
 import { readFileSync } from 'node:fs'
+import { readAuth } from '../lib/claude/auth-read.ts'
+import type { AuthInfo } from '../lib/claude/auth-kind.ts'
 
 /** What a bot is and whether it can hear: read from its declaration, its folder and one
  *  process-table read. No transcripts and no usage, so it is cheap enough for a page to wait
@@ -117,6 +119,8 @@ export interface BotBrief {
    *  when it skips all checks only because auto mode would not work on what it runs (commands/bot-permissions.ts).
    *  Absent: no declaration, or an older host. */
   permissions?: PermissionSummary
+  /** How its Claude Code pays: the plan or an API key; a label only, never a key (lib/claude/auth-kind.ts). Absent: unknown, another tool, or a local model. */
+  auth?: AuthInfo
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
   /** Its screen shows a turn under way right now (the busy test of the restart queue and idle-clear,
@@ -253,6 +257,8 @@ async function readBrief(
   }
   const started = readStartedFrom(join(s.dir, '.watchdog'))
   const permissions = botCmd ? await readPermissionSummary({ botsDir: botsDirOf(home), bot: s.bot, home, dir: s.dir, running: s.running, started }).catch(() => null) : null
+  // Claude Code only: another tool or a local model has its own billing, and nothing is said.
+  const auth = harnessOf(raw).harness.kind === 'claude-code' && !provider && botCmd ? await readAuth({ botDir: s.dir, botCmd, env: raw, home }).catch(() => null) : null
   const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')) })
   const webServer = await hasWebServer(s.dir)
   const still = picture === 'image' ? await pictureImage(s.dir) : await ownStill(s.dir)
@@ -299,6 +305,7 @@ async function readBrief(
       ...(updateReady ? { updateReady } : {}),
       ...(started ? { startedVersion: started.version, startedKind: started.kind, startedPath: started.path } : {}),
       ...(permissions ? { permissions } : {}),
+      ...(auth ? { auth } : {}),
       ...(queued ? { restartWhenIdle: queued } : {}),
       ...(working ? { working: true as const } : {}),
       ...(sleep !== 'awake' ? { sleep } : {}),

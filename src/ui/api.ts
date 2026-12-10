@@ -26,6 +26,7 @@ import { feedUrl } from './board-timeline.ts'
 import type { PromptView } from './permission-card.ts'
 import type { BotGroup } from '../lib/bot/bot-groups-shape.ts'
 import type { SpeedRecord, SpeedReport } from '../../packages/talk-sdk/src/browser/call-speed.ts'
+import type { AuthInfo } from '../lib/claude/auth-kind.ts'
 import type { PermissionModeName, PermissionSummary } from '../lib/bot/permission-label.ts'
 export type { ActivityEvent }
 
@@ -90,6 +91,8 @@ export interface FleetBot {
   startedPath?: string
   /** How it answers permission prompts (commands/bot-permissions.ts PermissionSummary). Absent: an older computer. */
   permissions?: PermissionSummary
+  /** How its Claude Code pays (lib/claude/auth-kind.ts): a label only. Absent: unknown or another tool. */
+  auth?: AuthInfo
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
   /** Runs another agent tool than Claude Code (Antigravity, Grok Build); absent = Claude Code. */
@@ -212,7 +215,7 @@ export interface Fleet {
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
-  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'sleep' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'harness'>>
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'sleep' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'auth' | 'harness'>>
 /** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
   id: string
