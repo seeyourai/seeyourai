@@ -2,6 +2,7 @@
 // layout (components/AppLayout.tsx), which owns the navigation: a sidebar on a desktop, a header with
 // a Menu on a phone. Where things are is nav.ts.
 
+import { ComputersSheet } from './components/ComputersSheet.tsx'
 import { OwnerSignInSheet } from './components/OwnerSignInSheet.tsx'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { navigate, usePathname } from './hooks.ts'
@@ -139,6 +140,7 @@ export function App() {
           : <TabView tab={route.tab} />}
       </AppLayout>
       <OwnerSignInSheet />
+      <ComputersSheet />
     </CallSessionProvider>
   )
 }

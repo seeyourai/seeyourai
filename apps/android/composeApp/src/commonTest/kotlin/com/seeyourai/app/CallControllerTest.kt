@@ -256,11 +256,11 @@ class FallbackTest {
 }
 
 class BridgeTest {
-    @Test fun pageCannotAddOrSwitchDoorsThroughTheBridge() {
+    @Test fun appComputersOnlyOpensTheSwitcherAndNothingElseIsOldNamed() {
         var opened = 0
         var reply: BridgeReply? = null
         val d = BridgeDispatcher(CallController(FakePlatform()), openSwitcher = { opened++ })
-        // Doors are not reachable by name or by args: the only call is app.computers, and it ignores what it is given.
+        // The version-1 call is app.computers: it only opens the switcher and ignores its args. These other names are not calls (and computers.* needs a host).
         for (n in listOf("app.computers.add", "app.computers.switch", "computers.add", "app.switchComputer")) {
             d.handle(n, mapOf("url" to "https://example.com", "id" to "d1")) { reply = it }
             assertEquals("unsupported", (reply as BridgeReply.Err).code, n)
@@ -346,7 +346,7 @@ class BridgeTest {
         val s = bridgeScript()
         assertTrue(s.contains("shellVersion: \"$SHELL_VERSION\""))
         assertTrue(s.contains("bridgeVersion: $BRIDGE_VERSION"))
-        assertTrue(s.contains("""Object.freeze({"call":4,"update":2,"notify":1,"computers":1})"""))
+        assertTrue(s.contains("""Object.freeze({"call":4,"update":2,"notify":1,"computers":2})"""))
         assertTrue(s.contains("window.$BRIDGE_NATIVE_NAME"))
     }
 
@@ -631,5 +631,131 @@ class SpeakerRouteTest {
         c.speakerThen(true) { got = it }
         c.end()
         assertEquals(false, got)
+    }
+}
+
+class ComputersBridgeTest {
+    private class Host(var list: FrontDoorList) : ComputersHost {
+        var asked = 0
+        var addScreens = 0
+        var busy = false
+        var answer = true
+        override fun doors() = list
+        override fun switchTo(id: String) = true.also { list = list.switchTo(id) }
+        override fun move(id: String, by: Int) = list.doors.any { it.id == id }.also { if (it) list = list.move(id, by) }
+        override fun openAddScreen() { addScreens++ }
+        override fun askRename(id: String, prefill: String, done: (Boolean) -> Unit): Boolean {
+            if (busy) return false
+            asked++
+            if (answer) list = list.edit(id, prefill, list.doors.first { it.id == id }.url, "")
+            done(answer); return true
+        }
+        override fun askRemove(id: String, done: (Boolean) -> Unit): Boolean {
+            if (busy) return false
+            asked++
+            if (answer) list = list.remove(id)
+            done(answer); return true
+        }
+    }
+    private fun host() = Host(FrontDoorList().add("Demo Mac", "https://demo-mac.example.ts.net:4301", newId = "a").add("", "https://demo-linux.example.ts.net:4301", newId = "b"))
+    private fun call(h: Host?, name: String, args: Map<String, Any?> = emptyMap()): BridgeReply {
+        var r: BridgeReply? = null
+        BridgeDispatcher(CallController(FakePlatform()), computers = h).handle(name, args) { r = it }
+        return r!!
+    }
+
+    @Test fun listsNamesAndAddresses() {
+        val r = call(host(), "computers.list") as BridgeReply.Ok
+        assertEquals("a", r.result["current"])
+        val rows = r.result["computers"] as List<*>
+        assertEquals(2, rows.size)
+        assertEquals("demo-linux.example.ts.net:4301", (rows[1] as Map<*, *>)["name"])
+    }
+
+    @Test fun noHostMeansUnsupported() {
+        assertEquals("unsupported", (call(null, "computers.list") as BridgeReply.Err).code)
+    }
+
+    @Test fun switchAndMoveWork() {
+        val h = host()
+        call(h, "computers.switch", mapOf("id" to "b"))
+        assertEquals("b", h.list.currentId)
+        call(h, "computers.move", mapOf("id" to "b", "by" to -1))
+        assertEquals("b", h.list.doors.first().id)
+        assertEquals("bad-args", (call(h, "computers.move", mapOf("id" to "b", "by" to 5)) as BridgeReply.Err).code)
+        assertEquals("failed", (call(h, "computers.switch", mapOf("id" to "zz")) as BridgeReply.Err).code)
+    }
+
+    @Test fun addNeverTakesAnAddressFromThePage() {
+        val h = host()
+        val r = call(h, "computers.add", mapOf("url" to "https://demo-new.example.ts.net:4301", "name" to "New"))
+        assertEquals(BridgeReply.Ok(mapOf("opened" to true)), r)
+        assertEquals(1, h.addScreens)
+        assertEquals(2, h.list.doors.size)
+        assertEquals(0, h.asked)
+    }
+
+    @Test fun renameAndRemoveAskThePersonAndCanBeDeclined() {
+        val h = host()
+        h.answer = false
+        assertEquals("declined", (call(h, "computers.rename", mapOf("id" to "a", "name" to "Home")) as BridgeReply.Err).code)
+        assertEquals("declined", (call(h, "computers.remove", mapOf("id" to "a")) as BridgeReply.Err).code)
+        assertEquals("Demo Mac", h.list.doors.first().name)
+        assertEquals(2, h.list.doors.size)
+        h.answer = true
+        call(h, "computers.rename", mapOf("id" to "a", "name" to "Home"))
+        assertEquals("Home", h.list.doors.first().name)
+        call(h, "computers.remove", mapOf("id" to "a"))
+        assertEquals(1, h.list.doors.size)
+    }
+
+    @Test fun aSecondQuestionWhileOneIsOpenIsBusy() {
+        val h = host()
+        h.busy = true
+        assertEquals("busy", (call(h, "computers.remove", mapOf("id" to "a")) as BridgeReply.Err).code)
+        assertEquals("busy", (call(h, "computers.rename", mapOf("id" to "a")) as BridgeReply.Err).code)
+        assertEquals(2, h.list.doors.size)
+    }
+
+    @Test fun theQuestionSlotRefusesASecondAndIgnoresEarlyTaps() {
+        var t = 0L
+        val slot = AskSlot { t }
+        val first = Ask.Remove("a") {}
+        assertTrue(slot.open(first))
+        assertFalse(slot.open(Ask.Remove("b") {}))
+        assertEquals(first, slot.current)
+        assertFalse(slot.canConfirm())
+        t = CONFIRM_DELAY_MS - 1
+        assertFalse(slot.canConfirm())
+        t = CONFIRM_DELAY_MS
+        assertTrue(slot.canConfirm())
+        slot.close()
+        assertFalse(slot.canConfirm())
+        t = 10_000
+        assertTrue(slot.open(Ask.Rename("a", "x") {}))
+        assertFalse(slot.canConfirm()) // the clock restarts with each question
+    }
+}
+
+class DoorNamesTest {
+    @Test fun labelsLoseControlFormatAndBidiCharacters() {
+        val evil = "Home\u202Egnp.exe\u0000\u200B\u2066x\u2029\n"
+        val l = FrontDoorList().add(evil, "https://demo-mac.example.ts.net:4301", newId = "a")
+        assertEquals("Homegnp.exex", l.doors.first().name)
+        assertEquals("Fine", FrontDoorList().add("a", "https://demo-linux.example.ts.net", note = "\u202EFine\u0007", newId = "b").doors.first().note)
+        assertEquals("demo-mac.example.ts.net:4301", FrontDoorList().add("\u200B\u202E", "https://demo-mac.example.ts.net:4301", newId = "c").doors.first().name)
+        val e = l.edit("a", "\u202Ex", "https://demo-mac.example.ts.net:4301", "")
+        assertEquals("x", e.doors.first().name)
+    }
+
+    @Test fun defaultPortsAreTheSameComputer() {
+        assertEquals("https://demo-host.example.ts.net", originOf("https://demo-host.example.ts.net:443/x"))
+        assertEquals("http://demo-host", originOf("http://demo-host:80"))
+        assertEquals("https://demo-host:80", originOf("https://demo-host:80"))
+        assertEquals("http://demo-host:443", originOf("http://demo-host:443"))
+        val l = FrontDoorList().add("", "https://demo-host.example.ts.net", newId = "a")
+        assertEquals(l, l.add("", "https://demo-host.example.ts.net:443", newId = "b"))
+        assertEquals(l, l.add("", "HTTPS://Demo-Host.example.ts.net:443/", newId = "c"))
+        assertEquals(2, l.add("", "https://demo-host.example.ts.net:4301", newId = "d").doors.size)
     }
 }

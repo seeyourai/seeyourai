@@ -56,7 +56,7 @@ import androidx.lifecycle.LifecycleOwner
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError: (String) -> Unit, modifier: Modifier) {
+actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError: (String) -> Unit, modifier: Modifier, computers: ComputersHost?) {
     val context = LocalContext.current
     var canGoBack by remember { mutableStateOf(false) }
     val currentOnLoadError by rememberUpdatedState(onLoadError)
@@ -129,7 +129,7 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             override fun battery() = NotifyHub.openBatterySettings(context)
         }
     }
-    val dispatcher = remember { BridgeDispatcher(call, updater, notifications, openSwitcher = { Handler(Looper.getMainLooper()).post { currentOnSwitcher() } }) }
+    val dispatcher = remember { BridgeDispatcher(call, updater, notifications, openSwitcher = { Handler(Looper.getMainLooper()).post { currentOnSwitcher() } }, computers = computers) }
     /** The way back to the page's current document (from its hello). */
     var pageProxy by remember { mutableStateOf<JavaScriptReplyProxy?>(null) }
 
