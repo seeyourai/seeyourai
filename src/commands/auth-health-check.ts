@@ -22,6 +22,7 @@ import {
   type AuthState,
   type Decision,
 } from '../lib/claude/auth-health.ts'
+import { newestInboundMs } from '../lib/claude/inbound.ts'
 import { notify, resolveNotify } from './notify.ts'
 import { resolveAlertContext } from './ops-alert.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -62,6 +63,38 @@ export function findNewestAssistantTurn(botDir: string, root = projectsRoot()): 
       if (t) return t
     }
     return null
+  } catch {
+    return null
+  }
+}
+
+/** When the newest real inbound message arrived (lib/claude/inbound.ts), over the same newest sessions; null = none found. */
+export function findNewestInboundMs(botDir: string, root = projectsRoot()): number | null {
+  try {
+    const dir = transcriptDir(botDir, root)
+    if (!dir) return null
+    const files: { path: string; m: number }[] = []
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.jsonl')) continue
+      try {
+        const st = statSync(join(dir, f))
+        if (st.isFile()) files.push({ path: join(dir, f), m: st.mtimeMs })
+      } catch {}
+    }
+    files.sort((a, b) => b.m - a.m)
+    let best: number | null = null
+    for (const { path } of files.slice(0, LOOKBACK_FILES)) {
+      const small = readTail(path, TAIL_BYTES)
+      if (!small) continue
+      let ms = newestInboundMs(small.text, small.truncated)
+      if (ms === null && small.truncated) {
+        const big = readTail(path, WIDE_TAIL_BYTES)
+        if (big) ms = newestInboundMs(big.text, big.truncated)
+      }
+      if (ms !== null && (best === null || ms > best)) best = ms
+      if (best !== null) break // newest session holding one is the newest
+    }
+    return best
   } catch {
     return null
   }

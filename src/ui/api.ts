@@ -1297,6 +1297,8 @@ export const api = {
   fleetRequests: () => getJSON<{ requests: FleetRequestView[]; refusal: null | 'sign-in-off' | 'no-session' | 'needs-owner' }>('/api/fleet/requests'),
   answerFleetRequest: (id: string, approve: boolean) =>
     postJSON<{ ok: true; request: FleetRequestView }>(`/api/fleet/requests/${encodeURIComponent(id)}`, { approve }),
+  /** What `seeyourai idle-fit` recommends for this agent, in minutes; null = not enough history. */
+  idleFit: (bot: string) => getJSON<{ bot: string; recommended: number | null; reason: string }>(`/api/bot/${encodeURIComponent(bot)}/idle-fit`),
   permissionMode: (bot: string) => getJSON<PermissionModeState>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`),
   setPermissionMode: (bot: string, mode: 'auto' | 'bypass') =>
     postJSON<PermissionModeState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`, { mode }),

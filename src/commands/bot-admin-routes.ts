@@ -35,6 +35,8 @@ import { staleBots } from './stale-bots.ts'
 import { botNow, type ReadyDeps } from './bot-ready.ts'
 import { botTrouble } from './bot-trouble.ts'
 import { configSet, configUnset, isSecretKey } from './bots.ts'
+import { gapsForBotDir } from './idle-fit.ts'
+import { fitThreshold } from '../lib/bot/idle-fit.ts'
 import { BillingError, readBilling, setBilling, type BillingChange } from './bot-billing.ts'
 import { changeTelegramAccess, readTelegramState, setTelegramEnabled, TelegramError, testTelegram } from './bot-telegram.ts'
 import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
@@ -254,6 +256,22 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         { ok: true, sent: decision.text, queued: decision.queued },
         nostore,
       )
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // What `seeyourai idle-fit` would recommend for this agent's own history: a number of minutes, or none.
+  if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/idle-fit')) {
+    if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
+    const name = botFromPath(url.pathname, 'idle-fit')
+    if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    const home = homeOf(o)
+    const f = botEnvPath(o.botsDir ?? botsDirOf(home), name)
+    if (!(await Bun.file(f).exists())) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+    try {
+      const raw = parseEnvFile(await readFile(f, 'utf8'))
+      const fit = fitThreshold(gapsForBotDir(declaredBotDir(home, name, raw)))
+      return Response.json({ bot: name, recommended: fit.recommended, reason: fit.reason }, nostore)
     } catch (err) {
       return failed(err)
     }

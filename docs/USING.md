@@ -166,6 +166,18 @@ Each agent's Settings tab shows the effort in force, and
 `session-default` where none is set. A change takes effect at the agent's next
 restart, since `BOT_CMD` is read when the watchdog relaunches the agent.
 
+### Clear when idle
+
+An agent made from now on clears its session after 30 minutes with nothing happening (`IDLE_CLEAR_MINUTES=30` in its `.env`). Agents made earlier keep their setting; with no such line they stay off.
+
+Why: the prompt cache lasts about an hour. An agent left idle longer sends its whole history again, at full price, on its next message. Clearing while it is idle avoids that. Its files and memory stay; only the chat in its head goes.
+
+When the session is big, it is compacted instead, which keeps a summary. The line is `IDLE_COMPACT_TOKENS` (default 100000): at or over it the agent gets `/compact`, under it `/clear`. If the size cannot be read it is cleared. Nothing is typed while the agent is working or waiting on a prompt, and a session that is already empty is left alone.
+
+Change it on the agent's Settings page (Clear when idle), or in its `.env`: `IDLE_CLEAR_MINUTES=0` is off. `seeyourai idle-fit <agent>` suggests a number from that agent's own history (`--apply` writes it); Settings shows the same suggestion. The check runs every minute, so a change applies without a restart.
+
+![Clear when idle on a phone](media/idle-clear-phone.webp)
+
 ### Which harness an agent runs
 
 By default an agent uses the installed harness. To dogfood a source you develop, or

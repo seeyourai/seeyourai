@@ -250,7 +250,7 @@ describe('a provider bot\'s idle clear', () => {
 
     noteRunning({ ...ctx, provider: undefined })
     const { provider: _, ...ordinary } = ctx
-    expect(await idleClear(ordinary, async () => {}, later + 3_600_000)).toEqual({ clear: true, reason: 'idle' })
+    expect(await idleClear(ordinary, async () => {}, later + 3_600_000)).toEqual({ clear: true, reason: 'idle', action: 'clear' })
   }, 20000)
 })
 
