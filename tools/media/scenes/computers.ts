@@ -32,15 +32,26 @@ export const EXAMPLE_LINK = formatJoinLink({
 })
 const addWorker: Omit<Shot, 'size'> = {
   ...workers,
-  answer: { '**/api/workers/invite': { ok: true, name: 'demo-box', expiresAt: NOW + 60 * 60_000, link: EXAMPLE_LINK, command: `seeyourai worker join '${EXAMPLE_LINK}'`, warnings: [] } },
+  answer: { '**/api/workers/invite': { ok: true, name: 'demo-box', expiresAt: NOW + 60 * 60_000, link: EXAMPLE_LINK, command: `seeyourai worker join '${EXAMPLE_LINK}'`, warnings: [], version: '2026.12.40', code: 'K7P-4QX', address: '100.64.0.1:4303', fingerprint: '1A2B3-C4D5E' } },
   act: async page => {
     await page.getByRole('button', { name: 'Add worker', exact: true }).click()
     await page.getByLabel('Worker name').fill('demo-box')
-    await page.getByRole('button', { name: 'Make join link', exact: true }).click()
+    await page.getByRole('button', { name: 'Make the command', exact: true }).click()
   },
-  then: `!!document.querySelector('[data-testid="add-worker"] button[aria-label="Copy the join command"]')`,
+  then: `!!document.querySelector('[data-testid="add-worker"] [data-testid="add-worker-code"]')`,
   clip: undefined,
 }
+
+// Sign-in not required: Add worker explains why it must be, and offers the one thing to do.
+const signInStep = (step: string, init: string): Omit<Shot, 'size'> => ({
+  ...still,
+  path: '/machines',
+  init,
+  ready: `!!document.querySelector('[data-testid="worker-instances"]')`,
+  act: async page => { await page.getByRole('button', { name: 'Add worker', exact: true }).click() },
+  then: `!!document.querySelector('[data-testid="add-worker-signin"][data-step="${step}"]')`,
+})
+const OWNER = "document.cookie = 'sya_session=example-media-owner; Path=/'"
 
 const busy: Omit<Shot, 'size'> = {
   ...workers,
@@ -81,6 +92,9 @@ export const scenes: Scene[] = [
   shot('machines-worker-desktop', 'Computers with an enrolled worker instance on desktop', 'worker-management', { ...workers, size: [1280, 880] }),
   shot('machines-add-worker-phone', 'Add worker on a phone: one join link to copy to the new worker', 'worker-management', { ...addWorker, size: [390, 844] }),
   shot('machines-add-worker-desktop', 'Add worker on desktop: one join link to copy to the new worker', 'worker-management', { ...addWorker, size: [1280, 880] }),
+  shot('machines-add-worker-require-phone', 'Add worker while sign-in is off, on a phone: why it must be on, and Require sign-in', 'worker-signin-off', { ...signInStep('require', OWNER), size: [390, 844] }),
+  shot('machines-add-worker-require-desktop', 'Add worker while sign-in is off, on desktop', 'worker-signin-off', { ...signInStep('require', OWNER), size: [1280, 880] }),
+  shot('machines-add-worker-pin-phone', 'Add worker with nothing to sign in with yet, on a phone: the terminal command for a PIN', 'worker-no-pin', { ...signInStep('set-pin', ''), size: [390, 844] }),
   shot('machines-worker-busy-phone', 'A worker refuses maintenance while running a job on a phone', 'worker-busy', { ...busy, size: [390, 844] }),
   shot('machines-worker-busy-desktop', 'A worker refuses maintenance while running a job on desktop', 'worker-busy', { ...busy, size: [1280, 880] }),
   shot('fleet-computer-offline', 'Home with one computer offline', 'computers', { ...still, path: '/', size: [1100, 980], ready: OFFLINE }),

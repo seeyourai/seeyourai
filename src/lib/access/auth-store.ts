@@ -336,6 +336,13 @@ export function isConfigured(s: AuthState): boolean {
   return s.credentials.some(c => !c.localOnly) || s.passwordHash !== null || s.pinHash !== null
 }
 
+/** Why sign-in cannot be required yet, as a code the dashboard can act on; null = it can. */
+export function requireBlocker(s: AuthState): 'no-credential' | 'passkey-only' | null {
+  if (!isConfigured(s)) return 'no-credential'
+  if (s.credentials.some(c => !c.localOnly) && !s.recoveryHash && !s.passwordHash && !s.pinHash) return 'passkey-only'
+  return null
+}
+
 // base64url everywhere, as WebAuthn uses it on the wire.
 
 export function toB64Url(bytes: Uint8Array | ArrayBuffer): string {

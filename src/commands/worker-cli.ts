@@ -1,7 +1,7 @@
 // `seeyourai worker <verb>` (docs/WORKERS.md). Two sides:
 //
 //   on the primary, by the owner:  invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent>
-//   on the worker computer:        join '<link>' | status | start | stop | run | leave
+//   on the worker computer:        join [<primary> <code> | '<link>'] | status | start | stop | run | leave
 //
 // Management uses a signed-in dashboard session obtained at the local terminal.
 
@@ -16,7 +16,7 @@ import { LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
 import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
 import { SESSION_COOKIE } from './auth-routes.ts'
 import type { WorkerServiceStatus } from './job-routes.ts'
-import { hasLegacyPrimary, isWorkerPaused, LEGACY_PRIMARY_NOTE, joinPrimary, leavePrimary, loadPrimary, runWorker, setWorkerPaused, type RunDeps } from './worker-agent.ts'
+import { hasLegacyPrimary, isWorkerPaused, LEGACY_PRIMARY_NOTE, joinPrimary, joinPrimaryWithCode, leavePrimary, loadPrimary, runWorker, setWorkerPaused, type RunDeps } from './worker-agent.ts'
 
 export interface WorkerServiceBridge {
   start: () => Promise<{ ok: true } | { ok: false; error: string }>
@@ -45,9 +45,11 @@ export interface WorkerCliDeps {
   workerPort?: number
   /** Join: check the primary's certificate against the pin (tests: a fake network). */
   probe?: Parameters<typeof joinPrimary>[1]['probe']
+  /** Join by code: read the primary's certificate before trusting it (tests: a fake network). */
+  peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
 }
 
-const USAGE = "usage: seeyourai worker local [status|on|off] | invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join '<link>' | status | start | stop | run | leave\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code>] | status | start | stop | run | leave\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -163,6 +165,8 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         '',
         `On that computer, paste it into its dashboard's setup page, or run:`,
         `    ${r.command}`,
+        `or, at that computer's own keyboard, just: seeyourai worker join`,
+        `    it asks for ${r.address} and the code ${r.code}; then compare the fingerprint it shows with ${r.fingerprint}`,
         `then check: seeyourai worker status`,
         ...r.warnings.map(w => `\nWarning: ${w}`),
         '',
@@ -282,9 +286,34 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       return 0
     }
     case 'join': {
-      if (rest.includes('--code')) { d.write("seeyourai: joining takes a join link now (it pins the primary's certificate): on the primary, open Computers → Add worker, or run seeyourai worker invite <name>, then: seeyourai worker join '<link>'\n"); return 1 }
-      if (rest.length !== 1) { d.write("usage: seeyourai worker join '<link>'   (the link from the primary's Computers page → Add worker; quote it)\n"); return 1 }
-      const r = await joinPrimary(rest[0]!, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, probe: d.probe, now })
+      const fi = rest.indexOf('--fingerprint')
+      const given = fi >= 0 ? rest[fi + 1] : undefined
+      const pos = rest.filter((_, k) => fi < 0 || (k !== fi && k !== fi + 1))
+      const JOIN_USAGE = "usage: seeyourai worker join              (asks for the primary and the code its Add worker dialog shows)\n       seeyourai worker join <primary> <code> [--fingerprint <12345-ABCDE>]\n       seeyourai worker join '<link>'   (the link from Add worker; quote it)\n"
+      if (pos.length > 2 || (fi >= 0 && !given) || pos.some(a => a.startsWith('--'))) { d.write(JOIN_USAGE); return 1 }
+      let r: Awaited<ReturnType<typeof joinPrimary>>
+      if (pos.length === 1) {
+        r = await joinPrimary(pos[0]!, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, probe: d.probe, now })
+      } else {
+        let primary = pos[0], code = pos[1]
+        if (!primary || !code) {
+          if (!d.terminal?.isTTY) { d.write(JOIN_USAGE); return 1 }
+          primary = primary ?? (await d.terminal.ask('Primary computer (the name or address Add worker shows): ')).trim()
+          code = (await d.terminal.ask('Code (like K7P-4QX): ')).trim()
+        }
+        const confirm = async (fp: string): Promise<boolean | null> => {
+          if (given) return given.trim().toUpperCase() === fp
+          if (!d.terminal?.isTTY) { d.write('seeyourai: no terminal to confirm on; pass --fingerprint <the one shown in the Add worker dialog>\n'); return null }
+          d.write([
+            '',
+            `  Fingerprint of the computer answering here:  ${fp}`,
+            '  Fingerprint in the Add worker dialog:        look at it: it must read the same',
+            '',
+          ].join('\n') + '\n')
+          return /^y(es)?$/i.test((await d.terminal.ask('Do they match? [y/N] ')).trim())
+        }
+        r = await joinPrimaryWithCode({ primary, code, confirm, port: d.workerPort }, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, now, ...(d.peek ? { peek: d.peek } : {}) })
+      }
       if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
       d.write(r.text)
       if (d.service) {

@@ -1425,6 +1425,8 @@ export const api = {
   setProfile: (profile: 'locked' | 'home') => postJSON<AccessInfo & { ok: true }>('/api/access/profile', { profile }),
   setTerminal: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/terminal', { on }),
   setRemoteSignIn: (body: { pin?: boolean; password?: boolean }) => postJSON<AccessInfo & { ok: true }>('/api/access/remote-signin', body),
+  /** Require sign-in on this computer (owner only, with a way to sign in set up). */
+  requireSignIn: () => postJSON<AccessInfo & { ok: true }>('/api/access/require-signin', { on: true }),
   setHttpsOnly: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/https-only', { on }),
   deviceGrantOwner: (id: string) => postJSON<{ ok: true; id: string; scope: 'owner'; ownerUntil: number }>('/api/devices/grant-owner', { id }),
   deviceRemoveLocalPasskey: (id: string) => postJSON<{ ok: true }>('/api/devices/remove-local-passkey', { id }),
@@ -1505,6 +1507,12 @@ export interface WorkerInviteResult {
   link: string
   command: string
   warnings: string[]
+  /** This computer's version: the worker's install is pinned to it. Absent from an older computer. */
+  version?: string
+  /** The short code to type at the worker, this computer's address as the worker types it, and the certificate fingerprint to compare. */
+  code: string
+  address: string
+  fingerprint: string
 }
 
 export interface LocalJobsState {

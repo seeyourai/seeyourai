@@ -8,7 +8,7 @@
 // Owner only means a signed-in browser, in either profile: never this machine by itself, so a
 // bot asked in chat to "let that computer in" has no route here that does it.
 
-import { accessProfile, authDir, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
+import { accessProfile, authDir, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
 import { remotePasskeys } from '../lib/access/local-link.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
@@ -40,6 +40,7 @@ export function accessSummary(state: AuthState, ctx: RouteCtx, env: PeerAccessOp
     configured: isConfigured(state),
     pin: state.pinHash !== null,
     password: state.passwordHash !== null,
+    recovery: state.recoveryHash !== null,
     passkeys: remotePasskeys(state).length,
     remoteSignIn: remoteSignInMethods(state),
     httpsOnly: httpsOnlyOn(state),
@@ -76,6 +77,7 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     : p === '/api/access/terminal' ? 'terminal'
     : p === '/api/access/remote-signin' ? 'remote-signin'
     : p === '/api/access/https-only' ? 'https-only'
+    : p === '/api/access/require-signin' ? 'require-signin'
     : null
   if (!which) return no('not found', 404)
   if (req.method !== 'POST') return no('POST only', 405)
@@ -130,6 +132,27 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
     const next = remoteSignInMethods(state)
     log(`daemon: ACCESS: remote sign-in set to pin=${next.pin ? 'on' : 'off'}, password=${next.password ? 'on' : 'off'} (by a signed-in browser)`)
+    return Response.json({ ok: true, ...accessSummary(state, ctx, env, { tlsServing }) }, nostore)
+  }
+
+  if (which === 'require-signin') {
+    // Only ever ON, and only with a way to sign in: never lock the owner out, and no new way in is made here.
+    // Like turning the profile Locked, it asks for a sign-in under 5 minutes old, even from an Owner browser.
+    if (body?.on !== true) return no('on must be true: sign-in is turned off at this computer (seeyourai auth require off)', 400)
+    const cur = await loadAuth(dir)
+    if (cur.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
+    // Already on: nothing to change, so nothing to prove and nothing is written.
+    if (signInMode(cur) === 'on') return Response.json({ ok: true, ...accessSummary(cur, ctx, env, { tlsServing }) }, nostore)
+    const stale = requireFreshProof(ctx, (o.now ?? Date.now)(), 'require sign-in')
+    if (stale) return stale
+    let blocked: ReturnType<typeof requireBlocker> = null
+    const state = await updateAuth(dir, s => {
+      blocked = requireBlocker(s)
+      return s.damaged || blocked ? null : { ...s, enforce: true, watch: false }
+    })
+    if (blocked === 'no-credential') return no('set a PIN first: on this computer, in a terminal, run seeyourai auth pin', 409, { reason: 'no-credential' })
+    if (blocked === 'passkey-only') return no('your only way in is a passkey on one device: add a PIN first (on this computer, in a terminal, run seeyourai auth pin)', 409, { reason: 'passkey-only' })
+    log(`daemon: ACCESS: sign-in is now REQUIRED (turned on by a signed-in browser)`)
     return Response.json({ ok: true, ...accessSummary(state, ctx, env, { tlsServing }) }, nostore)
   }
 

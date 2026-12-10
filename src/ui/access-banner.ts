@@ -9,6 +9,8 @@ export interface AccessInfo {
   configured: boolean
   pin: boolean
   password: boolean
+  /** A recovery code is set (counts as a way in, like a PIN or password). */
+  recovery?: boolean
   passkeys: number
   remoteSignIn?: { pin: boolean; password: boolean }
   httpsOnly?: boolean

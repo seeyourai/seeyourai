@@ -19,6 +19,7 @@ import {
   loadAuth,
   pinProblem,
   remoteSignInMethods,
+  requireBlocker,
   signInMode,
   type AuthState,
   type ListedHost,
@@ -408,7 +409,7 @@ export async function authRequire(want: 'on' | 'off' | 'watch', deps: AuthCliDep
 }
 
 function whyNotRequire(s: AuthState): string {
-  if (!isConfigured(s)) return 'Refusing: no PIN, password or passkey is set up, so no other device could get in.\n  Run: seeyourai auth pin\n'
+  if (requireBlocker(s) === 'no-credential') return 'Refusing: no PIN, password or passkey is set up, so no other device could get in.\n  Run: seeyourai auth pin\n'
   if (s.credentials.some(c => !c.localOnly) && !s.recoveryHash && !s.passwordHash && !s.pinHash) {
     return [
       'Refusing: your only way in would be a passkey on a single device, with no',

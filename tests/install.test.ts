@@ -460,6 +460,29 @@ case "$url" in file://*) cp "\${url#file://}" "$out" ;; *) exit 22 ;; esac`)
     expect(calls()).toContain('binary update --app')
   })
 
+  test.if(supported)('--worker with no terminal installs, then prints the exact join command instead of asking', () => {
+    const r = binstall(['--worker'], { SEEYOURAI_TTY: join(dir, 'no-such-tty') })
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('no terminal to ask on')
+    expect(r.out).toContain('seeyourai worker join <primary> <code>')
+    expect(calls()).not.toContain('binary worker join')
+  })
+
+  test.if(supported)('--worker with a terminal runs `worker join` reading from it, even when the script is piped', () => {
+    const tty = join(dir, 'fake-tty')
+    writeFileSync(tty, 'answers\n')
+    const r = bare(['--binary', '--worker'], { SEEYOURAI_TTY: tty }, { piped: true })
+    expect(r.code).toBe(0)
+    expect(calls()).toContain('binary worker join')
+  })
+
+  test.if(supported)('--worker only goes with a binary install, and is in --help', () => {
+    const r = install(['--compiled', '--worker'])
+    expect(r.code).not.toBe(0)
+    expect(r.err).toContain('--worker is for --binary')
+    expect(install(['--help']).out).toContain('--worker')
+  })
+
   test.if(supported)('a binary that does not match SHA256SUMS is not installed', () => {
     writeFileSync(join(rel, asset), '#!/bin/bash\necho tampered\n')
     const r = binstall()

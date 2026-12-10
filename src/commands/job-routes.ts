@@ -22,6 +22,8 @@
 //   POST /api/worker-service/join {link}                   (the link from the primary's Add worker)
 
 import { dirname, join } from 'node:path'
+import { assets } from '../lib/core/assets.ts'
+import { repoVersion } from '../lib/core/release-version.ts'
 import { authDir, loadAuth, terminalOn } from '../lib/access/auth-store.ts'
 import type { NodeIdentifier } from '../lib/access/host-credential.ts'
 import { botEnvPath, resolveBotRef } from '../lib/bot/bot-roster.ts'
@@ -45,7 +47,7 @@ import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORK
 import { hasLegacyPrimary } from './worker-agent.ts'
 import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
-import { cancelInvite, consumeInvite, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
+import { cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { TERMINAL_REFUSAL_TEXT, terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { homeOf, isOwnerSession, knownBots, ownerSessionRefusal, no, nostore, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
@@ -119,8 +121,9 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (req.method !== 'POST') return no('POST only', 405)
     const b = await body(req)
     const token = typeof b?.token === 'string' ? b.token : ''
+    const code = typeof b?.code === 'string' ? b.code : ''
     const publicKey = typeof b?.publicKey === 'string' ? b.publicKey : ''
-    if (!token || !publicKey) return no('send {token, publicKey}', 400)
+    if ((!token && !code) || !publicKey) return no('send {token, publicKey} or {code, publicKey}', 400)
     const log = o.log ?? ((l: string) => console.error(l))
     const who = await o.identify(ctx.peerIp)
     const from = who ? `'${who.node.name}' (${ctx.peerIp})` : (ctx.peerIp ?? '<unknown>')
@@ -129,7 +132,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
       return no("Tailscale does not say this is one of the owner's own untagged computers", 403)
     }
     if (o.hidden?.({ name: who.node.name }) || o.hidden?.({ ip: ctx.peerIp ?? '' })) return no('this computer is hidden here, so it cannot join', 403)
-    const r = await consumeInvite(aDir, token, { nodeId: who.node.nodeId, publicKey }, (o.now ?? Date.now)())
+    const r = token ? await consumeInvite(aDir, token, { nodeId: who.node.nodeId, publicKey }, (o.now ?? Date.now)()) : await consumeInviteByCode(aDir, code, { nodeId: who.node.nodeId, publicKey }, (o.now ?? Date.now)())
     if (!r.ok) {
       log(`daemon: WORKER JOIN REFUSED from ${from}: ${r.error}`)
       return no(r.error, 403)
@@ -272,9 +275,9 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (!o.workerEndpoint) return no('this computer does not serve workers (no worker port)', 409)
     const b = await body(req)
     const r = await inviteWorker({ authDirPath: aDir, name: typeof b?.name === 'string' ? b.name : '', endpoint: o.workerEndpoint, now: (o.now ?? Date.now)() })
-    if (!r.ok) return no(r.error, 409)
+    if (!r.ok) return no(r.error, 409, r.reason ? { reason: r.reason } : undefined)
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER INVITE for '${r.name}' made by the owner from ${ctx.peerIp ?? 'this computer'}, until ${new Date(r.expiresAt).toISOString()}`)
-    return Response.json(r, nostore)
+    return Response.json({ ...r, version: assets().build()?.version ?? repoVersion(assets().root()).version }, nostore)
   }
   const ci = /^\/api\/workers\/([^/]+)\/cancel-invite$/.exec(p)
   if (ci) {

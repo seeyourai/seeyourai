@@ -40,6 +40,10 @@ export interface WorkerInvite {
   /** SHA-256 (base64url) of the join token. */
   codeHash: string
   expiresAt: number
+  /** SHA-256 of the short code typed at the worker's own keyboard (normalised), when the invite has one. */
+  shortHash?: string
+  /** Wrong short codes tried since it was made; at SHORT_CODE_TRIES the whole invite is burned. */
+  fails?: number
 }
 
 export interface WorkerFile {
@@ -50,6 +54,22 @@ export interface WorkerFile {
 /** Prefix that makes a leaked token recognisable in a log or a paste. */
 export const WORKER_TOKEN_PREFIX = 'syaw_'
 export const INVITE_TTL_MS = 60 * 60 * 1000
+/** Wrong short codes allowed before the invite is withdrawn (the link would be useless to a guesser anyway). */
+export const SHORT_CODE_TRIES = 5
+/** No 0/O, 1/I/L or U: a code read off a screen and typed by hand. 30 symbols, 7 of them: about 2^34. */
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ23456789'
+export const newShortCode = (): string => {
+  // Rejection sampling: 240 = 8 * 30, so a byte below it maps to a symbol with no bias.
+  let c = ''
+  while (c.length < 7) for (const x of crypto.getRandomValues(new Uint8Array(16))) if (x < 240 && c.length < 7) c += CODE_ALPHABET[x % 30]
+  return `${c.slice(0, 3)}-${c.slice(3)}`
+}
+/** What was typed, forgiven (case, a dash, spaces), or null when it cannot be a code. */
+export function normalizeShortCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const c = raw.toUpperCase().replace(/[\s-]/g, '')
+  return c.length === 7 && [...c].every(ch => CODE_ALPHABET.includes(ch)) ? c : null
+}
 /** A worker's name: one DNS label, as the owner types it. */
 export const WORKER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 const HASH_RE = /^[A-Za-z0-9_-]{43}$/
@@ -82,7 +102,11 @@ export function sanitizeWorkers(raw: unknown): WorkerFile {
     const x = i && typeof i === 'object' ? (i as Record<string, unknown>) : {}
     if (typeof x.name !== 'string' || !WORKER_NAME_RE.test(x.name)) continue
     if (typeof x.codeHash !== 'string' || !HASH_RE.test(x.codeHash) || typeof x.expiresAt !== 'number') continue
-    invites.push({ name: x.name, codeHash: x.codeHash, expiresAt: x.expiresAt })
+    invites.push({
+      name: x.name, codeHash: x.codeHash, expiresAt: x.expiresAt,
+      ...(typeof x.shortHash === 'string' && HASH_RE.test(x.shortHash) ? { shortHash: x.shortHash } : {}),
+      ...(typeof x.fails === 'number' && x.fails > 0 ? { fails: x.fails } : {}),
+    })
   }
   return { workers, invites }
 }
@@ -130,19 +154,26 @@ function change<T>(authDirPath: string, fn: (f: WorkerFile) => Promise<{ file: W
 }
 
 /** A one-time join token for the worker the owner calls `name`. A new invite for the same name replaces the old one. */
-export async function createInvite(authDirPath: string, name: string, now = Date.now()): Promise<{ ok: true; token: string; expiresAt: number } | { ok: false; error: string }> {
+export async function createInvite(authDirPath: string, name: string, now = Date.now(), gen: () => string = newShortCode): Promise<{ ok: true; token: string; code: string; expiresAt: number } | { ok: false; error: string }> {
   const n = name.trim().toLowerCase()
   if (!WORKER_NAME_RE.test(n)) return { ok: false, error: `'${name}' is not a worker name (letters, digits and '-', like demo-linux)` }
   if (RESERVED_WORKER_NAMES.includes(n)) return { ok: false, error: `'${n}' is the name of this computer's own job runner: pick another name` }
   const token = newJoinToken()
   const codeHash = await digest(token)
-  type Out = { ok: true; token: string; expiresAt: number } | { ok: false; error: string }
+  type Out = { ok: true; token: string; code: string; expiresAt: number } | { ok: false; error: string }
   return change<Out>(authDirPath, async f => {
     if (f.workers.some(w => w.name === n)) return { file: null, out: { ok: false as const, error: `'${n}' is already a worker. To enroll it again, first revoke it (seeyourai worker revoke ${n})` } }
     const expiresAt = now + INVITE_TTL_MS
     const invites = f.invites.filter(i => i.name !== n && i.expiresAt > now)
-    invites.push({ name: n, codeHash, expiresAt })
-    return { file: { ...f, invites }, out: { ok: true as const, token, expiresAt } }
+    // A code is how the invite is found, so it must not match another open one: draw again until it differs.
+    let code = gen()
+    let shortHash = await digest(normalizeShortCode(code)!)
+    for (let k = 0; invites.some(i => i.shortHash === shortHash); k++) {
+      if (k >= 50) return { file: null, out: { ok: false as const, error: 'could not make a unique code: try again' } }
+      code = gen(); shortHash = await digest(normalizeShortCode(code)!)
+    }
+    invites.push({ name: n, codeHash, expiresAt, shortHash })
+    return { file: { ...f, invites }, out: { ok: true as const, token, code, expiresAt } }
   })
 }
 
@@ -173,14 +204,45 @@ export async function consumeInvite(
     if (!hit) {
       return { file: live.length === f.invites.length ? null : { ...f, invites: live }, out: { ok: false as const, error: 'that join link is wrong, used, expired or revoked: make a new one (Computers page, Add worker)' } }
     }
-    // Spent whatever happens next: one use.
-    const invites = live.filter(i => i !== hit)
-    if (f.workers.some(w => w.name === hit.name || w.nodeId === caller.nodeId)) {
-      return { file: { ...f, invites }, out: { ok: false as const, error: `'${hit.name}' or this computer is already a worker here` } }
-    }
-    const bearer = `${WORKER_TOKEN_PREFIX}${randomToken(32)}`
-    const worker: Worker = { name: hit.name, tokenHash: await digest(bearer), nodeId: caller.nodeId, publicKey, createdAt: now }
-    return { file: { workers: [...f.workers, worker], invites }, out: { ok: true as const, token: bearer, worker } }
+    return spend(f, live, hit, caller.nodeId, publicKey, now)
+  })
+}
+
+/** Spent whatever happens next: one use. Enrols the worker under the invite's name. */
+async function spend(f: WorkerFile, live: WorkerInvite[], hit: WorkerInvite, nodeId: string, publicKey: string, now: number) {
+  const invites = live.filter(i => i !== hit)
+  if (f.workers.some(w => w.name === hit.name || w.nodeId === nodeId)) {
+    return { file: { ...f, invites }, out: { ok: false as const, error: `'${hit.name}' or this computer is already a worker here` } }
+  }
+  const bearer = `${WORKER_TOKEN_PREFIX}${randomToken(32)}`
+  const worker: Worker = { name: hit.name, tokenHash: await digest(bearer), nodeId, publicKey, createdAt: now }
+  return { file: { workers: [...f.workers, worker], invites }, out: { ok: true as const, token: bearer, worker } }
+}
+
+/**
+ * Spend an invite by its SHORT code (typed at the worker's keyboard). The same rules as the join
+ * token, and a wrong code counts: SHORT_CODE_TRIES wrong ones withdraw every open invite that has
+ * a code, so it cannot be guessed (make a new one). The code is never written to a log.
+ */
+export async function consumeInviteByCode(
+  authDirPath: string, code: string, caller: { nodeId: string; publicKey: string }, now = Date.now(),
+): Promise<{ ok: true; token: string; worker: Worker } | { ok: false; error: string }> {
+  const norm = normalizeShortCode(code)
+  const publicKey = parseWorkerPublicKey(caller.publicKey)
+  type Out = { ok: true; token: string; worker: Worker } | { ok: false; error: string }
+  if (!publicKey) return { ok: false, error: 'the worker sent no valid public key' }
+  const given = norm ? await digest(norm) : ''
+  return change<Out>(authDirPath, async f => {
+    const live = f.invites.filter(i => i.expiresAt > now)
+    let hit: WorkerInvite | undefined
+    for (const i of live) if (given && i.shortHash && timingSafeEqual(given, i.shortHash) && !hit) hit = i
+    if (hit) return spend(f, live, hit, caller.nodeId, publicKey, now)
+    const withCode = live.filter(i => i.shortHash)
+    if (!withCode.length) return { file: live.length === f.invites.length ? null : { ...f, invites: live }, out: { ok: false as const, error: 'that code is wrong, used, expired or revoked: make a new one (Computers page, Add worker)' } }
+    const bumped = live.map(i => i.shortHash ? { ...i, fails: (i.fails ?? 0) + 1 } : i)
+    const burned = bumped.filter(i => !i.shortHash || (i.fails ?? 0) < SHORT_CODE_TRIES)
+    const gone = burned.length < bumped.length
+    return { file: { ...f, invites: burned }, out: { ok: false as const, error: gone ? 'too many wrong codes: that invite is withdrawn. Make a new one (Computers page, Add worker)' : 'that code is wrong, used, expired or revoked: check it and try again' } }
   })
 }
 
