@@ -566,3 +566,75 @@ describe('cliCommand: how the daemon runs its own CLI', () => {
     expect(cliCommand(false, '/src/seeyourai', ['bot', 'restart', 'one'])).toEqual([process.execPath, '--no-env-file', '--config=/dev/null', '/src/seeyourai/src/cli.ts', 'bot', 'restart', 'one'])
   })
 })
+
+describe('launch control needs Full scope, in Home too', () => {
+  const noTerm: RouteCtx = { access: 'full', via: 'session', scope: 'no-terminal', profile: 'home' }
+  const full: RouteCtx = { ...noTerm, scope: 'full' }
+  const owner: RouteCtx = { ...noTerm, scope: 'owner', signIn: true }
+  const opts = () => ({ seeyouraiHome: bh, harnessDir: join(root, 'harness'), port: 0, hasSession: async () => false, deps: admin() })
+  const send = (path: string, ctx: RouteCtx, body?: unknown, q = '') => {
+    const url = new URL(`http://localhost${path}${q}`)
+    return botAdminRoutes(new Request(url.href, body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body) }), url, ctx, opts())
+  }
+  const envText = () => readFileSync(join(bh, 'bots', 'helperbot.env'), 'utf8')
+  const reason = async (r: Response | null) => ((await r!.json()) as { reason?: string }).reason
+
+  test('config: reveal and every key outside the display/tuning set are refused below Full', async () => {
+    declare('helperbot', 'BOT_CMD=claude\nTELEGRAM_BOT_TOKEN=demo-token\nBOT_DESCRIPTION=hi\n')
+    const cfg = '/api/bot/helperbot/config'
+    const reveal = await send(cfg, noTerm, undefined, '?reveal=1')
+    expect(reveal?.status).toBe(403)
+    expect(await reason(reveal)).toBeDefined()
+    for (const key of ['BOT_CMD', 'NOTIFY_CMD', 'BOT_HARNESS', 'BOT_DIR', 'BOT_CLAUDE_CONFIG_DIR', 'EXTRA_PATH', 'LOG_FILE', 'TELEGRAM_STATE_DIR', 'BOT_MAIL_DIR', 'BOT_PROVIDER_URL', 'TELEGRAM_BOT_TOKEN']) {
+      expect([key, (await send(cfg, noTerm, { key, value: 'x' }))?.status]).toEqual([key, 403])
+      expect([key, (await send(cfg, noTerm, { key, unset: true }))?.status]).toEqual([key, 403])
+    }
+    expect(envText()).toContain('BOT_CMD=claude\n')
+    expect(envText()).not.toContain('NOTIFY_CMD')
+    expect((await send(cfg, full, undefined, '?reveal=1'))?.status).toBe(200)
+    for (const key of ['NOTIFY_CMD', 'EXTRA_PATH', 'BOT_CMD']) expect([key, (await send(cfg, full, { key, value: 'claude --model opus' }))?.status]).toEqual([key, 200])
+    // Display and tuning edits are unchanged for No Terminal.
+    expect((await send(cfg, noTerm, { key: 'GIT_SYNC', value: 'auto' }))?.status).toBe(403)
+    expect((await send(cfg, full, { key: 'BOT_HARNESS', value: 'codex' }))?.status).toBe(403)
+    expect((await send(cfg, owner, { key: 'BOT_HARNESS', value: 'codex' }))?.status).toBe(200)
+    expect((await send(cfg, noTerm))?.status).toBe(200)
+    expect((await send(cfg, noTerm, { key: 'BOT_DESCRIPTION', value: 'hello' }))?.status).toBe(200)
+    expect((await send(cfg, noTerm, { key: 'IDLE_CLEAR_MINUTES', unset: true }))?.status).toBe(200)
+  })
+
+  test('a remote No Terminal device is told what it needs, not that its sign-in is old', async () => {
+    declare('helperbot', 'BOT_CMD=claude\n')
+    const r = await send('/api/bot/helperbot/config', noTerm, { key: 'BOT_CMD', value: 'x' })
+    expect(((await r!.json()) as { error: string }).error).toContain('Full or Owner')
+  })
+
+  test('harness switch: Full scope for any, Owner for a tool whose default skips approvals', async () => {
+    declare('helperbot', 'BOT_CMD=claude\n')
+    const h = '/api/bot/helperbot/harness'
+    expect((await send(h, noTerm, { harness: 'claude-code' }))?.status).toBe(403)
+    expect((await send(h, noTerm, { harness: 'antigravity' }))?.status).toBe(403)
+    expect((await send(h, full, { harness: 'antigravity' }))?.status).toBe(403)
+    expect(envText()).not.toContain('BOT_HARNESS')
+    expect((await send(h, noTerm))?.status).toBe(200)
+    expect((await send(h, owner, { harness: 'antigravity' }))!.status).not.toBe(403)
+  })
+
+  test('new agent: another tool, a folder or a repo needs Full; a plain Claude one does not', async () => {
+    const mk = (ctx: RouteCtx, extra: object) => send('/api/new-bot', ctx, { ...NEW, ...extra })
+    for (const extra of [{ harness: 'codex' }, { provider: 'ollama' }, { dir: '/tmp/demo-dir' }, { repo: 'https://example.com/demo.git' }]) {
+      expect([JSON.stringify(extra), (await mk(noTerm, extra))?.status]).toEqual([JSON.stringify(extra), 403])
+    }
+    expect((await mk(noTerm, {}))?.status).toBe(200)
+  })
+
+  test('telegram allow needs Full scope', async () => {
+    declare('helperbot', 'BOT_CMD=claude\n')
+    const t = '/api/bot/helperbot/telegram'
+    expect((await send(t, noTerm, { action: 'policy', policy: 'allowlist' }))?.status).toBe(403)
+    expect((await send(t, full, { action: 'policy', policy: 'allowlist' }))?.status).not.toBe(403)
+    expect((await send('/api/bot/helperbot/provider', noTerm, { provider: 'ollama' }))?.status).toBe(403)
+    expect((await send('/api/bot/helperbot/provider', full, { provider: 'ollama' }))?.status).not.toBe(403)
+    expect((await send(t, noTerm, { action: 'allow', id: '123' }))?.status).toBe(403)
+    expect((await send(t, full, { action: 'allow', id: '123' }))?.status).not.toBe(403)
+  })
+})

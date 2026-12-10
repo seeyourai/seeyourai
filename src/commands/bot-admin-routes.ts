@@ -53,7 +53,7 @@ import { shortcutTarget } from './bot-shortcut.ts'
 import { skillsRoutes } from './skills-routes.ts'
 import { sdkRoutes } from './sdk-routes.ts'
 import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
-import { botFromPath, errorText, failed, hasFullAccess, homeOf, isOwnerSession, no, nostore, ownerSessionRefusal, requireFreshProof, requireFull, requireOwner, requireOwnerSession, requirePower, type RouteCtx } from './route-kit.ts'
+import { botFromPath, errorText, failed, hasFullAccess, homeOf, isOwnerSession, no, nostore, ownerSessionRefusal, requireFreshProof, requireFull, requireOwner, requireFullScope, requireOwnerSession, requirePower, type RouteCtx } from './route-kit.ts'
 import { PermissionsError, readPermissionState, setPermissions } from './bot-permissions.ts'
 import { permissionModeOf, turnsBypassOn } from '../lib/bot/permission-mode.ts'
 import { chosenBypass, decideDefault, PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
@@ -331,7 +331,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
     if (req.method === 'GET') {
       try {
         const reveal = url.searchParams.get('reveal') === '1'
-        const secretRefused = reveal ? requirePower(ctx) : null
+        const secretRefused = reveal ? requirePower(ctx) ?? requireFullScope(ctx) : null
         if (secretRefused) return secretRefused
         // What an agent is billed to is the owner's alone: a reveal by anyone else leaves these masked.
         const ownerReveal = reveal && requireOwner(ctx) === null
@@ -354,6 +354,11 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         const key = body?.key
         if (!key || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
           return Response.json({ error: 'missing or invalid key (must match [A-Za-z_][A-Za-z0-9_]*)' }, { status: 400 })
+        }
+        // Below Full scope (No Terminal, Chat) only a few display and tuning keys may change, set or unset, in every profile: the launch command, secrets, paths and the like are Full's.
+        if (!SAFE_CONFIG_KEYS.has(key)) {
+          const lowScope = requireFullScope(ctx)
+          if (lowScope) return lowScope
         }
         // Billing and the Owner-only "agents answer for themselves" setting: a full session may not go around their switches.
         if (isBillingKey(key) || key === OWN_RESPONSIBILITY_KEY) {
@@ -447,6 +452,11 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       const body = request(await req.json().catch(() => null))
       if (!body) return no('that is not a request for an agent', 400)
       if (newPath === 'new-bot/plan') return Response.json(await planBot(body, create), nostore)
+      // Another tool, a provider other than Claude, or a folder or repo of its own is launch control: Full's.
+      if ((body.harness && body.harness !== 'claude-code') || body.provider !== 'claude' || body.dir || body.repo) {
+        const lowScope = requireFullScope(ctx)
+        if (lowScope) return lowScope
+      }
       const name = body.name.trim()
       const bad = nameError(name)
       if (bad) return no(bad, 400, { field: 'name' })
@@ -529,6 +539,13 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       if (req.method === 'GET') return Response.json({ bot, ...(await (async () => { const text = await readFile(envPath, 'utf8'); const raw = parseEnvFile(text); return readHarnessState(text, probe, claudeImports(declaredBotDir(home, bot, raw)), await sdkKeyConfigured(sdkAuthFileOf(home, bot, raw))) })()) }, nostore)
       if (req.method !== 'POST') return Response.json({ error: 'GET or POST only' }, { status: 405 })
       const body = (await req.json().catch(() => null)) as HarnessChoice | null
+      const lowScope = requireFullScope(ctx)
+      if (lowScope) return lowScope
+      // A signed-in session below Owner may not; no session at all (this computer itself) is as before.
+      if (ctx.via === 'session' && typeof body?.harness === 'string' && SKIP_APPROVALS_HARNESSES.has(body.harness)) {
+        const notOwner = requireOwnerSession(ctx)
+        if (notOwner) return notOwner
+      }
       const r = await switchHarness({ envPath, bot, seeyouraiHome: home, harnessDir: o.harnessDir }, body ?? {}, probe)
       return Response.json({ ok: true, ...r, restart: r.changed }, nostore)
     } catch (err) {
@@ -550,6 +567,8 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       }
       if (req.method === 'GET') return Response.json(await readProviderState(paths), nostore)
       if (req.method !== 'POST') return Response.json({ error: 'GET or POST only' }, { status: 405 })
+      const lowScope = requireFullScope(ctx)
+      if (lowScope) return lowScope
       const body = (await req.json().catch(() => null)) as ProviderChoice | null
       return Response.json({ ok: true, ...saveProvider(paths, body ?? {}) }, nostore)
     } catch (err) {
@@ -591,6 +610,11 @@ async function billingRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
 // The Telegram section (bot-telegram.ts): GET what it shows, POST one change. Full access only,
 // as the provider routes. The token goes out of this machine only to Telegram's getMe, and
 // never back to the page.
+/** The keys a session below Full may write: display and tuning only, none of which runs anything or points at a file. */
+const SAFE_CONFIG_KEYS = new Set(['BOT_DISPLAY_NAME', 'BOT_DESCRIPTION', 'BOT_EMOJI', 'IDLE_CLEAR_MINUTES', 'IDLE_COMPACT_TOKENS', 'BOT_TURN_LOOKS_RUNNING_MS', 'BOT_WEB_REPLIES', 'CONTEXT_WINDOW_TOKENS'])
+/** Tools whose stock launch command skips approvals: switching to one turns bypass on, so it is the Owner's. */
+const SKIP_APPROVALS_HARNESSES = new Set(['antigravity', 'grok', 'codex'])
+
 const TELEGRAM_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/telegram$/
 async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
   const m = TELEGRAM_RE.exec(url.pathname)
@@ -610,10 +634,16 @@ async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
         return Response.json({ ok: true, ...(await setTelegramEnabled(paths, b.action === 'enable')), ...(await readTelegramState(paths)) }, nostore)
       case 'test':
         return Response.json(await testTelegram(paths, str('token') || undefined, { fetch: o.deps?.telegramFetch }), nostore)
-      case 'policy':
+      case 'policy': {
+        const lowScope = requireFullScope(ctx)
+        if (lowScope) return lowScope
         return Response.json({ ok: true, access: await changeTelegramAccess(paths, { policy: str('policy') }) }, nostore)
-      case 'allow':
+      }
+      case 'allow': {
+        const lowScope = requireFullScope(ctx)
+        if (lowScope) return lowScope
         return Response.json({ ok: true, access: await changeTelegramAccess(paths, { add: str('id') }) }, nostore)
+      }
       case 'disallow':
         return Response.json({ ok: true, access: await changeTelegramAccess(paths, { remove: str('id') }) }, nostore)
       default:
@@ -627,6 +657,7 @@ async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
 /** Would setting `key` to `value` turn permission checks off for this bot? */
 function bypassKey(key: string, value: string, before: Record<string, string>): boolean {
   if (key === 'BOT_CMD') return turnsBypassOn(before.BOT_CMD || 'claude', value) || escapesDefaultSwitch(before, value)
+  if (key === 'BOT_HARNESS') return SKIP_APPROVALS_HARNESSES.has(value.trim()) && !SKIP_APPROVALS_HARNESSES.has((before.BOT_HARNESS ?? '').trim())
   if (key === 'BOT_PROVIDER_ALLOW_BYPASS') return value.trim() === '1' && before.BOT_PROVIDER_ALLOW_BYPASS !== '1'
   // The record that keeps bypass (PERMISSIONS=bypass): written only by the owner.
   if (key === PERMISSIONS_KEY) return value.trim().toLowerCase() === 'bypass' && !chosenBypass(before)
