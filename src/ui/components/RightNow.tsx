@@ -15,7 +15,7 @@ import { botLabel } from '../bot-identity.ts'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { ImperativePanelHandle } from 'react-resizable-panels'
 import { deviceKV } from '../chat-seen.ts'
-import { RIGHT_NOW_RAIL, RIGHT_NOW_WIDTH, clampWidth, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../panel-widths.ts'
+import { RIGHT_NOW_RAIL, RIGHT_NOW_WIDTH, clampWidth, rightNowMax, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../panel-widths.ts'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable.tsx'
 import { CheckIcon, ChevronRightIcon, LoaderCircleIcon, PanelRightCloseIcon, PanelRightOpenIcon } from 'lucide-react'
 import { api } from '../api.ts'
@@ -105,13 +105,15 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
     )
   }
   const open = (
-    <aside className={beside ? 'absolute inset-0 flex flex-col gap-4 overflow-y-auto overscroll-contain pb-3' : 'sticky top-3 flex max-h-[calc(var(--vvh,100dvh)-24px)] w-75 flex-none flex-col gap-4 overflow-y-auto overscroll-contain pb-3'} aria-label={`What ${botLabel(bot)} is doing`} data-testid="right-now" data-collapsed="false">
+    <aside className={beside ? 'absolute inset-0 @container flex flex-col gap-4 overflow-y-auto overscroll-contain pb-3' : 'sticky top-3 flex max-h-[calc(var(--vvh,100dvh)-24px)] w-75 flex-none flex-col gap-4 overflow-y-auto overscroll-contain pb-3'} aria-label={`What ${botLabel(bot)} is doing`} data-testid="right-now" data-collapsed="false">
       <div className="flex items-center justify-between pl-1">
         <h2 className="m-0 text-sm font-semibold">Right now</h2>
         <Button type="button" variant="ghost" size="icon-sm" onClick={onToggle} aria-expanded={true} aria-label={`Hide what ${botLabel(bot)} is doing`} title="Hide Right now" data-testid="right-now-toggle">
           <PanelRightCloseIcon />
         </Button>
       </div>
+      {/* Wide (the pane dragged out), the sections sit in two columns; narrow, one. */}
+      <div className="grid grid-cols-1 items-start gap-4 @min-[600px]:grid-cols-2">
       {data.working.length > 0 && (
         <Section title="Working on" testid="right-now-working">
           {data.working.map(c => (
@@ -186,6 +188,7 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
           </Button>
         </Section>
       )}
+      </div>
       {!hasAnything(data) && (
         <div className="flex flex-col gap-2 px-1 text-sm text-muted-foreground" data-testid="right-now-empty">
           <p className="m-0">Nothing active on the board right now.</p>
@@ -261,7 +264,8 @@ export function RightNowSplit({ bot, children, full = false, wide, collapsed: co
     ro.observe(el)
     return () => ro.disconnect()
   }, [panel])
-  const max = Math.min(RIGHT_NOW_WIDTH.max, Math.max(RIGHT_NOW_WIDTH.min, Math.round(total * 0.5)))
+  // A remembered width that no longer fits (the window shrank) is shown clamped, and kept for when it fits again.
+  const max = rightNowMax(total)
   const shown = collapsed ? RIGHT_NOW_RAIL : Math.min(width, max)
   useEffect(() => { if (panel && total > 0) pane.current?.resize(toPercent(shown, total)) }, [shown, total, panel, collapsed])
   if (!panel) {

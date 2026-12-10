@@ -10,10 +10,19 @@ export interface WidthSpec { key: string; def: number; min: number; max: number 
 export const LIST_WIDTH: WidthSpec = { key: 'sya:panel-list', def: 320, min: 240, max: 480 }
 /** The list folded to pictures (shadcn's 4.25rem): not draggable. */
 export const LIST_ICON_PX = 68
-/** "Right now" beside the chat: today's 18.75rem (w-75). Wide enough for a card, never most of the row. */
-export const RIGHT_NOW_WIDTH: WidthSpec = { key: 'sya:panel-right-now', def: 300, min: 240, max: 480 }
+/** "Right now" beside the chat: today's 18.75rem (w-75) to start. `max` is only the outer bound of what is remembered;
+ *  what fits is `rightNowMax(row)`: the pane may take nearly the row, leaving the chat a readable column. */
+export const RIGHT_NOW_WIDTH: WidthSpec = { key: 'sya:panel-right-now', def: 300, min: 240, max: 4000 }
+/** The chat column always keeps at least this much of the row (or a quarter of it, whichever is more). */
+export const CHAT_MIN_PX = 320
 /** The pane folded to its rail (w-11): not draggable. */
 export const RIGHT_NOW_RAIL = 44
+
+/** The widest "Right now" can be in a row `total` px wide: all but the chat's share, never under its own minimum. */
+export function rightNowMax(total: number): number {
+  const chat = Math.max(CHAT_MIN_PX, total * 0.25)
+  return Math.max(RIGHT_NOW_WIDTH.min, Math.min(RIGHT_NOW_WIDTH.max, Math.floor(total - chat)))
+}
 
 export function clampWidth(spec: WidthSpec, px: number): number {
   if (!Number.isFinite(px)) return spec.def

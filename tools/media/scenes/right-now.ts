@@ -44,6 +44,25 @@ export const scenes: Scene[] = [
     },
     final: `!document.querySelector('[data-testid="right-now-line"]') && document.querySelectorAll('[data-testid="right-now-working"] [data-testid="right-now-card"]').length === 2 && document.querySelectorAll('[data-testid="right-now-next"] [data-testid="right-now-card"]').length === 3`,
   }),
+  shot('right-now-wide-desktop', "Right now dragged far to the left: the pane takes most of the row (the chat keeps a readable column) and its sections flow into two columns. The width is remembered on this device", 'board', {
+    path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, answer: twoHelpers, storage: { 'sya:right-now': 'open' },
+    ready: `${drawn} && ${panelOpen} && !!document.querySelector('[data-testid="right-now-running"]') && ${text('started 12 min ago')}`,
+    act: async page => {
+      const width = async () => await page.evaluate(`document.querySelector('[data-testid="right-now"]').getBoundingClientRect().width`) as number
+      const h = await page.getByRole('separator', { name: 'Resize Right now' }).boundingBox()
+      if (!h || h.height < 200) throw new Error(`Right now's handle is missing or flat (${h ? Math.round(h.height) : 0}px)`)
+      const w0 = await width()
+      const x = h.x + Math.max(h.width / 2, 1), y = h.y + Math.min(400, h.height / 2)
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      for (let i = 1; i <= 12; i++) await page.mouse.move(x - (700 * i) / 12, y)
+      await page.mouse.up()
+      await page.waitForTimeout(500)
+      const w1 = await width()
+      if (!(w1 > 700)) throw new Error(`Right now did not go wide: ${w0} -> ${w1}`)
+    },
+    final: `document.querySelector('[data-testid="right-now"]').getBoundingClientRect().width > 700 && document.querySelector('.chat-scroll').getBoundingClientRect().width >= 300`,
+  }),
   shot('right-now-collapsed-desktop', 'Right now hidden (Hide side panel in the agent menu): no rail, and the chat takes the width', 'board', {
     path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, storage: { 'sya:right-now': 'closed' },
     ready: `${drawn} && !!document.querySelector('.chat-scroll')`,
