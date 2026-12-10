@@ -25,7 +25,7 @@ export const scenes: Scene[] = [
   shot('chat-not-sent-phone', 'A message that did not go: it stays in the chat as "Not sent", with Retry and Delete (phone)', 'chat-status', {
     ...base, size, ready: drawn,
     // The server rejected the send: it stays as "Not sent" with Retry and Delete.
-    init: `(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('/send') ? Promise.resolve(new Response(JSON.stringify({ error: 'Could not reach the bot' }), { status: 500, headers: { 'Content-Type': 'application/json' } })) : f(u, o)) })()`,
+    init: `(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('/send') ? Promise.resolve(new Response(JSON.stringify({ error: 'Could not reach the agent' }), { status: 500, headers: { 'Content-Type': 'application/json' } })) : f(u, o)) })()`,
     act: send,
     then: `[...document.querySelectorAll('button')].some(b => b.textContent === 'Retry')`,
   }),

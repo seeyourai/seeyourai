@@ -33,8 +33,10 @@ const typeFerry: Shot['act'] = async page => {
 const searching = { ...base, ready: drawn, act: typeFerry, then: `!!document.querySelector('.chat-hit') && /^2 of/.test(document.querySelector('[data-testid="chat-search-count"]').textContent)` } as const
 
 export const scenes: Scene[] = [
-  shot('chat-search-closed-phone', 'A chat with search closed: the magnifying glass at the end of the tab row, beside "All", and no extra row above the chat (phone)', 'chat-history', {
-    ...base, size: [390, 844], ready: drawn, then: `!!document.querySelector('[data-testid="chat-search-button"]')`,
+  shot('chat-search-closed-phone', 'A chat with search closed: the agent menu (⋯) open with Search in it, and no extra row above the chat (phone)', 'chat-history', {
+    ...base, size: [390, 844], ready: drawn,
+    act: async page => { await page.locator('[data-testid="bot-menu-button"]:visible').first().click() },
+    then: `!!document.querySelector('[data-testid="menu-search"]') && !document.querySelector('[data-testid="chat-search"]')`,
   }),
   ...pair('chat-search', 'Search inside a chat: the field with its count and arrows, and the message found marked', 'chat-history', searching),
   ...pair('chat-history', 'A long chat scrolled up: the day lines, and the round button that jumps to the newest message', 'chat-history', {
