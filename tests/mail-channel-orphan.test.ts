@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gone, startOrphanable } from './channel-server.ts'
+import { gone, goneSoon, startOrphanable } from './channel-server.ts'
 import { mkdtempSync } from './tmp'
 
 const SERVER = 'channels/mail/server.ts'
@@ -44,5 +44,5 @@ test('it exits when its session is killed, though its stdin stays open', async (
   s.proc.kill('SIGKILL')
   await s.ended()
   expect(s.stderr()).toContain('is gone (reparented to')
-  expect(gone(s.pid)).toBe(true)
+  expect(await goneSoon(s.pid)).toBe(true)
 })
