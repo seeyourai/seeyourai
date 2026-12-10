@@ -305,6 +305,20 @@ describe('when it cannot be typed yet', () => {
     expect(inj.typed()).toHaveLength(1)
   })
 
+  test('past 100 waiting, each sender whose message is dropped is told once, in their own chat', async () => {
+    const chats = Array.from({ length: 106 }, (_, i) => String(2000 + i))
+    const { ch, api, clock, inj } = await start({ access: { dmPolicy: 'allowlist', allowFrom: [ADMIN, ...chats], groups: {} } })
+    inj.exit(75)
+    for (const [i, c] of chats.entries()) ch.typed!.enqueue({ content: 'hi', meta: { chat_id: c, message_id: String(i + 1), user: 'someone', user_id: c, ts: '2030-01-01T00:00:00.000Z' } })
+    await clock.nextSleep()
+    expect(ch.typed!.size()).toBe(100)
+    while (api.named('sendMessage').length < 6) await new Promise<void>(r => setImmediate(r))
+    const told = api.named('sendMessage')
+    expect(told.map(c => c.params.chat_id).sort()).toEqual(chats.slice(0, 6).sort())
+    expect(new Set(told.map(c => c.params.chat_id)).size).toBe(6)
+    expect(told[0]!.params.text).toContain('dropped this message')
+  })
+
   test('a message that was waiting when the process stopped is typed by the next one', async () => {
     const first = await start({ access: allowed })
     first.inj.exit(75)

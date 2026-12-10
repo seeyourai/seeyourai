@@ -19,7 +19,7 @@ import { providerStateDir } from '../lib/bot/provider.ts'
 import { closeTurn, forgetDropped, giveUpTurn, openTurn, readDropped, readOpenTurn } from '../lib/claude/turn.ts'
 import { sleep } from '../lib/system/proc.ts'
 import { chatDir, sanitizeId, threadHistory, threadPath, withThreadStore } from './chat.ts'
-import { noteTelegramTold, sendToTelegramChat, telegramChatOf, telegramThread, telegramTold, toldKey } from '../lib/channels/telegram-typed.ts'
+import { noteTelegramTold, sendToTelegramChat, telegramOut, telegramChatOf, telegramThread, telegramTold, toldKey } from '../lib/channels/telegram-typed.ts'
 
 /** Longest text posted; the rest stays in the session. */
 export const MAX_FALLBACK_CHARS = 8000
@@ -500,8 +500,14 @@ export async function cmdReplyFallback(env: Record<string, string | undefined> =
   try {
     if (env.BOT_PROVIDER_REPLY_FALLBACK !== '1' || !env.BOT_PROVIDER) return
     if (env.BOT_LOG_FILE) log = makeLogger(env.BOT_LOG_FILE)
+    const warnings: Promise<void>[] = []
+    telegramOut.log = l => void warnings.push(log(`reply fallback: ${l}`).catch(() => {}))
     const input = JSON.parse(await new Response(Bun.stdin.stream()).text())
-    await turnHook(input && typeof input === 'object' ? input : {}, env, log)
+    try {
+      await turnHook(input && typeof input === 'object' ? input : {}, env, log)
+    } finally {
+      await Promise.all(warnings)
+    }
   } catch (e) {
     await log(`reply fallback FAILED: ${e instanceof Error ? e.message : String(e)}`).catch(() => {})
   }

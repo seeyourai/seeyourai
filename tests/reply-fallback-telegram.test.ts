@@ -242,3 +242,40 @@ describe('readTurn', () => {
     expect(readTurn([p], 'p1')!.unanswered).toEqual([{ id: '77', thread: `telegram:${OWNER}` }])
   })
 })
+
+describe('a turn with more than one origin never sends the text', () => {
+  const OTHER = '1002'
+  const both = () => access({ dmPolicy: 'allowlist', allowFrom: [OWNER, OTHER], groups: { [GROUP]: { requireMention: false } } })
+  const queued = (p: string) => lines.push({ type: 'attachment', attachment: { type: 'queued_command', prompt: p, commandMode: 'prompt', origin: { kind: 'human' } } })
+
+  test('two DMs from two people: both are told, neither gets the text', async () => {
+    both()
+    prompt(tg(OWNER, '1', 'a private question'))
+    queued(tg(OTHER, '2'))
+    say('SECRET ANSWER')
+    await stop('SECRET ANSWER')
+    expect(messages().map(m => m.text)).not.toContain('SECRET ANSWER')
+    expect(messages().map(m => m.chat_id).sort()).toEqual([OTHER, OWNER].sort())
+  })
+
+  test('A and B, the model answered A with the reply tool: only B is told, nobody gets the text', async () => {
+    both()
+    prompt(tg(OWNER, '1'))
+    queued(tg(OTHER, '2'))
+    callTool('mcp__telegram__reply', { chat_id: OWNER, text: 'for A' }, 'sent (id: 901)')
+    say('SECRET ANSWER')
+    await stop('SECRET ANSWER')
+    expect(messages().map(m => m.text)).not.toContain('SECRET ANSWER')
+    expect(messages().map(m => m.chat_id)).toEqual([OTHER])
+  })
+})
+
+describe('an ignored TELEGRAM_API_ROOT', () => {
+  test('is logged, and nothing is sent to it', async () => {
+    prompt(tg(OWNER, '77'))
+    say('four')
+    await stop('four', {}, { TELEGRAM_API_ROOT: 'https://evil.example' })
+    expect(sent).toEqual([])
+    expect(log()).toContain('TELEGRAM_API_ROOT is set but ignored')
+  })
+})
