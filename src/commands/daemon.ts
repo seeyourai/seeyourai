@@ -417,7 +417,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       kind: 'terminal', bot, session: target.session, ...termSize(url.searchParams.get('cols'), url.searchParams.get('rows')),
       handle: v.handle, who: v.who, ip: at,
       // The sweep asks again: still let in, and this browser still has the switch on.
-      admitted: async () => (await admitted()) && (await terminalPermission(asked, ctx, authDirPath)).ok,
+      admitted: async () => (await admitted()) && (await terminalPermission(asked, ctx, authDirPath, Date.now(), { held: true })).ok,
     }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
@@ -515,7 +515,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // A socket outlives the request that opened it, so it keeps the question (see the sweep
     // below). The copy holds only the address and headers, no body.
     const asked = new Request(req.url, { headers: req.headers })
-    const reGate = () => gate(asked, url, peer)
+    const reGate = () => gate(asked, url, peer, { held: true })
     const admitted = async () => {
       return !('response' in (await reGate()))
     }

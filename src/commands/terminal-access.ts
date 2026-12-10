@@ -37,8 +37,8 @@ export type TerminalVerdict = TerminalGrant | { ok: false; reason: TerminalRefus
 
 const refuse = (reason: TerminalRefusal): TerminalVerdict => ({ ok: false, reason, error: TERMINAL_REFUSAL_TEXT[reason] })
 
-/** The verdict for this request. Reads auth.json every time, so a switch turned off counts at once. */
-export async function terminalPermission(req: Request, ctx: RouteCtx, authDirPath: string, now = Date.now()): Promise<TerminalVerdict> {
+/** The verdict for this request. `held`: for a terminal already open (fresh when it opened): a localhost session's age is not counted again. Reads auth.json every time, so a switch turned off counts at once. */
+export async function terminalPermission(req: Request, ctx: RouteCtx, authDirPath: string, now = Date.now(), o: { held?: boolean } = {}): Promise<TerminalVerdict> {
   if (!hasFullAccess(ctx.access)) return refuse('no-session')
   const state = await loadAuth(authDirPath)
   if ((state as { terminal?: unknown }).terminal === false) return refuse('instance-off')
@@ -52,7 +52,7 @@ export async function terminalPermission(req: Request, ctx: RouteCtx, authDirPat
   const s = Object.hasOwn(state.sessions, key) ? state.sessions[key] : undefined
   if (!s || s.expiresAt <= now) return refuse('no-session')
   // Made at localhost, its cookie reaches every localhost port: the shell needs a sign-in under 5 minutes old.
-  if (s.local && !(now - s.createdAt >= 0 && now - s.createdAt < FRESH_PROOF_MS)) return refuse('no-session')
+  if (!o.held && s.local && !(now - s.createdAt >= 0 && now - s.createdAt < FRESH_PROOF_MS)) return refuse('no-session')
   const level = sessionScope(s)
   if (level !== 'full' && level !== 'owner') return refuse('device-off')
   if (!capabilityOn(s, 'terminal')) return refuse('device-off')
