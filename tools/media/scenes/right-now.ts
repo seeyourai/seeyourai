@@ -3,15 +3,34 @@
 // already says what the bot is doing). helperbot on the board machine (stages.ts `board`): two cards in
 // progress, nine queued, one finished today.
 
+import { NOW } from '../lib/clock.ts'
 import { COMPOSER_NOISE, shot, text, type Scene } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 const panelOpen = `!!document.querySelector('[data-testid="right-now"][data-collapsed="false"]') && !!document.querySelector('[data-testid="right-now-next"]') && !!document.querySelector('.chat-scroll')`
 /** The panel's sub-agent count is the fleet's (GET /api/fleet), which reads live sessions this machine does not have: answered here. */
-const twoHelpers = { '**/api/fleet': { bots: [{ bot: 'helperbot', running: true, channels: [], activeAgents: 2 }], peers: [] } }
+const twoHelpers = {
+  '**/api/fleet': { bots: [{ bot: 'helperbot', running: true, channels: [], activeAgents: 2 }], peers: [] },
+  // The live list under the count: two helpers in its session and one job on another computer (all invented).
+  '**/api/bot/helperbot/helpers': { helpers: [
+    { id: 'a1', description: 'Check the soil sensor readings', agentType: 'general-purpose', model: null, startedAt: new Date(NOW - 12 * 60_000).toISOString(), lastAt: new Date(NOW).toISOString(), running: true, depth: 1, step: null },
+    { id: 'a2', description: 'Compare battery prices', agentType: 'Explore', model: null, startedAt: new Date(NOW - 4 * 60_000).toISOString(), lastAt: new Date(NOW).toISOString(), running: true, depth: 1, step: null },
+  ] },
+  '**/api/jobs**': { jobs: [{ id: 'job-1', worker: 'demo-linux', status: 'running', createdAt: NOW - 9 * 60_000, startedAt: NOW - 8 * 60_000, agent: 'helperbot', card: { bot: 'helperbot', id: 'task-2' } }] },
+}
 const WIDE: [number, number] = [1440, 900]
 
 export const scenes: Scene[] = [
+  shot('right-now-running-open', "Right now with Running now opened: tap the line and the live list sits right under it, each helper or job with a short label, which agent or computer, and how long it has run. Closed unless opened; the choice is remembered on this device", 'board', {
+    path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, answer: twoHelpers, storage: { 'sya:right-now': 'open' },
+    ready: `${drawn} && ${panelOpen} && !!document.querySelector('button[data-testid="right-now-helpers"]')`,
+    act: async page => {
+      await page.waitForSelector('button[data-testid="right-now-helpers"]')
+      await page.click('button[data-testid="right-now-helpers"]')
+      await page.waitForSelector('[data-testid="right-now-running-item"]')
+    },
+    final: `document.querySelectorAll('[data-testid="right-now-running-item"]').length === 3 && ${text('Check the soil sensor readings')} && ${text('on demo-linux')}`,
+  }),
   shot('right-now-none-phone', "An agent's Chat on a phone, with a busy board: no 'Working on' line above the chat, the chat has the screen", 'board', {
     path: '/bot/helperbot', size: [390, 844], motion: 'reduce', maxChanged: COMPOSER_NOISE,
     ready: `${drawn} && !!document.querySelector('.chat-scroll')`,
@@ -19,7 +38,7 @@ export const scenes: Scene[] = [
   }),
   shot('right-now-desktop', "An agent's Chat on a wide screen with Right now beside it: the cards it is working on, helpers running, what it finished today and what is next. A drag handle between the chat and the pane sets the pane's width (here dragged wider, then double-clicked back)", 'board', {
     path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, answer: twoHelpers, storage: { 'sya:right-now': 'open' },
-    ready: `${drawn} && ${panelOpen} && !!document.querySelector('[data-testid="right-now-running"]') && ${text('started 12 min ago')}`,
+    ready: `${drawn} && ${panelOpen} && !!document.querySelector('[data-testid="right-now-running"]') && ${text('3 running')}`,
     act: async page => {
       const width = async () => await page.evaluate(`document.querySelector('[data-testid="right-now"]').getBoundingClientRect().width`) as number
       const h = await page.getByRole('separator', { name: 'Resize Right now' }).boundingBox()
@@ -46,7 +65,7 @@ export const scenes: Scene[] = [
   }),
   shot('right-now-wide-desktop', "Right now dragged far to the left: the pane takes most of the row (the chat keeps a readable column) and its sections flow into two columns. The width is remembered on this device", 'board', {
     path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, answer: twoHelpers, storage: { 'sya:right-now': 'open' },
-    ready: `${drawn} && ${panelOpen} && !!document.querySelector('[data-testid="right-now-running"]') && ${text('started 12 min ago')}`,
+    ready: `${drawn} && ${panelOpen} && !!document.querySelector('[data-testid="right-now-running"]') && ${text('3 running')}`,
     act: async page => {
       const width = async () => await page.evaluate(`document.querySelector('[data-testid="right-now"]').getBoundingClientRect().width`) as number
       const h = await page.getByRole('separator', { name: 'Resize Right now' }).boundingBox()
