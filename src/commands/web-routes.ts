@@ -60,6 +60,7 @@ import { botNames, dashboardSpeech, voiceRoutes } from './voice-routes.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
 import { createNodeIdentifier, type NodeIdentifier } from '../lib/access/host-credential.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { jobNotifier } from './job-notice-send.ts'
 import { createJobService, type JobService } from '../lib/jobs/job-files.ts'
 import { createJobMail } from './job-mail.ts'
 import { createWorkerCommandService, type WorkerCommandService } from '../lib/jobs/worker-commands.ts'
@@ -321,6 +322,8 @@ export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localAc
     localEnabled: async () => (await loadLocalJobs(home)).enabled && (o.localActive?.() ?? true),
     // A job's questions and proposals reach its agent as mail from the job's own plus-address.
     mail: createJobMail({ home, botsDir: o.botsDir }),
+    // The owner is told once, at the end, through the agent's own channel (commands/job-notice-send.ts).
+    notifier: jobNotifier({ seeyouraiHome: home, botsDir: o.botsDir, log: l => console.error(`daemon: jobs: ${l}`) }),
   })
 }
 

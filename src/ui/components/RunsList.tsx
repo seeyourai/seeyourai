@@ -29,7 +29,7 @@ export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { fi
           {runs.slice(0, SHOWN).map(j => {
             const st = runState(j)
             return (
-              <Item key={j.id} role="listitem" variant="muted" size="sm" data-testid={`run-${j.id}`}>
+              <Item key={j.id} id={`run-${j.id}`} role="listitem" variant="muted" size="sm" data-testid={`run-${j.id}`}>
                 <ItemContent>
                   <ItemTitle className="flex-wrap">
                     <Badge variant={st.tone}>{st.text}</Badge>

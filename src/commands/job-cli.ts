@@ -2,7 +2,8 @@
 // computer's OWN daemon on loopback (commands/job-routes.ts). It never starts or restarts a
 // daemon, and it only talks to the daemon of its own home (lib/access/daemon-proof.ts).
 //
-//   run --on <worker> [--card <id>] [--memory a,b] [--bot <name>] [--timeout 30m] [--detach] "<prompt>"
+//   run [--on <worker>] [--card <id>] [--memory a,b] [--bot <name>] [--timeout 30m] [--detach] "<prompt>"
+//   (--on left out with --card: the card's label on:<computer>, else this computer)
 //   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
 //   logs <id> [--follow]     status <id>     cancel <id>     list [--card <id>] [--worker <name>]
 //
@@ -13,6 +14,8 @@ import { exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-s
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
 import { boardBot } from './board-cli.ts'
+import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
+import { cardWorker } from '../lib/jobs/card-where.ts'
 
 export interface JobCliDeps {
   home: string
@@ -82,15 +85,26 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   switch (verb) {
     case 'run': {
       const f = flags(rest, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model'], ['detach'])
-      const on = f.v.on ?? (() => { throw new Stop('which worker? --on <name> (seeyourai worker list)') })()
+      if (!f.v.on && !f.v.card) throw new Stop('which worker? --on <name> (seeyourai worker list)')
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
       if (f.v.ref && !f.v.repo) throw new Stop('--ref requires --repo <url>')
       if (f.v.memory && !(f.v.bot ?? d.env.BOT_NAME)) throw new Stop('--memory needs the asking agent: --bot <name>')
       let bot = f.v.bot ?? d.env.BOT_NAME
-      if ((f.v.card || f.v.memory) && !bot) bot = (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
+      let botDir: string | undefined
+      if ((f.v.card || f.v.memory) && !bot) { const r = await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd }); bot = r.name; botDir = r.dir }
+      // Where, when --on is left out: the SERVER decides (the card's label on:<computer>, else this computer), and
+      // the body carries no `on`. Here the card is only read to know which way to send it: this computer needs
+      // the owner's sign-in at this terminal, another computer does not.
+      let on = f.v.on ?? ''
+      if (!on) {
+        botDir ??= (await boardBot(bot, { home: d.home, env: d.env, cwd: d.cwd })).dir
+        const board = await loadBoard(botDir, bot!)
+        const pick = resolveCardId(board.tasks, board.ideas ?? [], f.v.card!, board.prefix, board.prefixAliases)
+        on = 'error' in pick ? 'local' : (cardWorker(pick.card) ?? 'local')
+      }
       const body = {
-        on, prompt,
+        ...(f.v.on ? { on: f.v.on } : {}), prompt,
         ...(f.v.card ? { card: f.v.card } : {}),
         ...(f.v.memory ? { memory: f.v.memory } : {}),
         ...(bot ? { bot } : {}),

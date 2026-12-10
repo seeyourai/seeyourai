@@ -25,8 +25,10 @@ import { dirname, join } from 'node:path'
 import { authDir } from '../lib/access/auth-store.ts'
 import type { NodeIdentifier } from '../lib/access/host-credential.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
-import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
+import { changeBoard, loadBoard, resolveCardId } from '../lib/bot/board.ts'
+import { HUMAN, isDone, isHuman } from '../lib/bot/board-model.ts'
 import { cardBrief } from '../lib/jobs/job-card.ts'
+import { cardWorker, inProgressLane } from '../lib/jobs/card-where.ts'
 import { buildAgentPackage, describePackage, PackageError, parseMemoryList, type BuiltPackage } from '../lib/jobs/agent-package.ts'
 import type { BoardTask } from '../lib/bot/board-model.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
@@ -407,6 +409,15 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'POST') return no('GET or POST', 405)
     return createJob(req, ctx, o)
   }
+  if (p === '/api/jobs/run-now') {
+    // The Run now button: the owner's signed-in hand only. A bot starts a job with POST /api/jobs, and a worker never starts one.
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwner(ctx)
+    if (owner) return owner
+    const b = await body(req)
+    if (!b || typeof b.bot !== 'string' || typeof b.card !== 'string') return no('send {bot, card, on?}', 400)
+    return createJob(req, ctx, o, { bot: b.bot, card: b.card, ...(typeof b.on === 'string' && b.on ? { on: b.on } : {}) })
+  }
   if (p === '/api/jobs/package') {
     if (req.method !== 'POST') return no('POST only', 405)
     return previewPackage(req, o)
@@ -457,25 +468,16 @@ async function requireOwnerTerminal(req: Request, ctx: RouteCtx, o: JobRouteOpts
   return t.ok ? null : terminalRefusalResponse(t)
 }
 
-async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<Response> {
-  const b = await body(req)
+async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: Record<string, unknown>): Promise<Response> {
+  const b = parsed ?? await body(req)
   if (!b) return no('expected a JSON body', 400)
-  let worker = typeof b.on === 'string' ? b.on.trim().toLowerCase() : ''
-  if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
-  if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}', 400)
-  // A job on this computer is a shell here, with the owner's own git credentials: the owner's hand
-  // only. A bot on loopback, a no-terminal or limited device and the network alone are refused;
-  // jobs for other workers keep the full-access rule above.
-  if (worker === LOCAL_WORKER) {
-    const owner = await requireOwnerTerminal(req, ctx, o)
-    if (owner) return owner
-  }
   const extra = typeof b.prompt === 'string' ? b.prompt : ''
   const timeoutSec = typeof b.timeoutSec === 'number' ? b.timeoutSec : DEFAULT_TIMEOUT_S
   const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
   let prompt = extra
   let card: { bot: string; id: string } | undefined
   let cardTask: BoardTask | undefined
+  let cardBot: { dir: string; statuses: string[] } | undefined
   let memory: string[] = []
   try { memory = memoryOf(b.memory) } catch (e) { return no(e instanceof Error ? e.message : String(e), 400) }
   if (b.card !== undefined) {
@@ -490,7 +492,25 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<
     if (pick.idea) return no(`${pick.card.id} is an idea, not in the queue yet`, 400)
     card = { bot: ref.name, id: pick.card.id }
     cardTask = pick.card
+    // Run now only starts work that is open and not waiting on the person: a Done card, or one assigned to them, is refused.
+    if (parsed) {
+      if (isDone(pick.card.status, board.statuses)) return no(`${pick.card.id} is already done: move it back before running it again`, 409)
+      if (pick.card.assignee.some(isHuman)) return no(`${pick.card.id} is assigned to you, it is waiting on you: assign it to the agent first`, 409)
+    }
+    cardBot = { dir: ref.dir, statuses: board.statuses }
     prompt = cardBrief(pick.card, extra)
+  }
+  // Where: what was asked, else the card's own choice (a label `on:<computer>`), else this computer.
+  let worker = typeof b.on === 'string' ? b.on.trim().toLowerCase() : ''
+  if (!worker && cardTask) worker = cardWorker(cardTask) ?? LOCAL_WORKER
+  if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
+  if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}', 400)
+  // A job on this computer is a shell here, with the owner's own git credentials: the owner's hand
+  // only. A bot on loopback, a no-terminal or limited device and the network alone are refused;
+  // jobs for other workers keep the full-access rule above.
+  if (worker === LOCAL_WORKER) {
+    const owner = await requireOwnerTerminal(req, ctx, o)
+    if (owner) return owner
   }
   let repo: string | undefined
   if (b.repo !== undefined) {
@@ -551,8 +571,26 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<
     ...(model ? { model } : {}),
     ...(askedBy ? { askedBy } : {}),
     ...(card ? { card } : {}),
+    // The card is In Progress while its job is open: moved inside the jobs chain, right after the job is saved, so the
+    // board says so before anything can end the job.
+    ...(parsed && card && cardBot ? { afterCreate: () => startCard(cardBot, card, ctx, o) } : {}),
   })
-  return r.ok ? Response.json({ job: jobView(r.job) }, { status: 201, ...nostore }) : no(r.error, r.status)
+  if (!r.ok) return no(r.error, r.status)
+  return Response.json({ job: jobView(r.job) }, { status: 201, ...nostore })
+}
+
+/** Move the card to In Progress, as the person when they pressed Run now. A card already there, or a board with no such lane, stays. */
+async function startCard(b: { dir: string; statuses: string[] }, card: { bot: string; id: string }, ctx: RouteCtx, o: JobRouteOpts): Promise<void> {
+  const lane = inProgressLane(b.statuses)
+  if (!lane) return
+  try {
+    const now = new Date((o.now ?? Date.now)())
+    const board = await loadBoard(b.dir, card.bot)
+    if (board.tasks.find(t => t.id === card.id)?.status === lane) return
+    await changeBoard(b.dir, { action: 'move', id: card.id, status: lane, why: 'Run now' }, now, isOwnerSession(ctx) ? HUMAN : 'Run now', { bot: card.bot, by: isOwnerSession(ctx) ? 'person' : 'bot' })
+  } catch (e) {
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: jobs: could not move ${card.id} to ${lane}: ${e instanceof Error ? e.message : String(e)}`)
+  }
 }
 
 function memoryOf(raw: unknown): string[] {

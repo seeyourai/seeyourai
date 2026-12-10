@@ -1,0 +1,61 @@
+// Run now: one button on a card's page that hands the card to a job, and the card's job beside it once there is
+// one (queued, running on a computer, ended), with the way to its run record below on the same page. It moves the
+// card to In Progress; the owner is told once when the job ends, by the harness (lib/jobs/job-notice.ts).
+// Only the owner's signed-in hand starts a job: for anyone else the daemon says so, and that is shown as it is.
+
+import { useState } from 'react'
+import { api } from '../api.ts'
+import { usePoll } from '../hooks.ts'
+import { jobOfCard, jobWords, isOpenJob, runsOnWords } from '../run-now.ts'
+import { runState } from '../run-rows.ts'
+import { isHuman, type BoardTask } from '../../lib/bot/board-model.ts'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { ErrorBox } from './basics.tsx'
+
+export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
+  const poll = usePoll(() => api.jobs({ agent: bot, card: task.id }), 8_000, [bot, task.id])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const same = (a?: string, b?: string) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
+  const job = jobOfCard((poll.data?.jobs ?? []).filter(j => same(j.agent, bot) && same(j.card?.id, task.id)))
+  // Not allowed to read jobs here (a limited device): nothing is drawn, and no error is shouted at the page.
+  if (!poll.data) return null
+  const open = job !== null && isOpenJob(job)
+  // A card assigned to the person is waiting on them: the daemon refuses it, so no button is drawn (its job, if any, still is).
+  const canRun = !task.assignee.some(isHuman)
+  if (!canRun && !job) return null
+
+  const press = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.runNow(bot, task.id)
+      poll.reload()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const st = job ? runState(job) : null
+  return (
+    <div className="flex flex-col gap-2" data-testid="run-now">
+      <div className="flex flex-wrap items-center gap-3">
+        {!open && canRun && (
+          <Button size="lg" className="min-h-11" disabled={busy} onClick={press} data-testid="run-now-button">{busy ? 'Starting…' : job ? 'Run again' : 'Run now'}</Button>
+        )}
+        {job && st && (
+          <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="run-now-job">
+            <Badge variant={st.tone}>{st.text}</Badge>
+            <span className="min-w-0 text-sm [overflow-wrap:anywhere]" data-testid="run-now-words">{jobWords(job, Date.now())}</span>
+            <a className="text-sm underline underline-offset-2" href={`#run-${job.id}`} data-testid="run-now-record">The run</a>
+          </div>
+        )}
+      </div>
+      {!open && canRun && <div className="text-xs text-muted-foreground" data-testid="run-now-where">{job ? `Run again goes to ${runsOnWords(task)}.` : `Runs on ${runsOnWords(task)}. You hear back once, when it ends.`}</div>}
+      {error && <ErrorBox error={error} />}
+    </div>
+  )
+}
