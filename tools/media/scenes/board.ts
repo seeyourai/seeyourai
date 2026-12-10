@@ -156,9 +156,9 @@ export const scenes: Scene[] = [
   shot('home-board-one-bot-phone', 'Home as a board narrowed to one agent with its chip: only its cards, the chip row still there to go back to All (phone)', 'board', {
     path: '/', size: [390, 844], motion: 'reduce', storage: { 'sya:home-view': 'board' },
     ready: homeBoard,
-    act: `[...document.querySelectorAll('[data-testid="board-bots"] button')].find(b => b.getAttribute('aria-label').startsWith('researchbot')).click()`,
+    act: `[...document.querySelectorAll('[data-testid="board-bots"] button')].find(b => b.getAttribute('aria-label').startsWith('Research')).click()`,
     then: `document.querySelectorAll('[data-testid="card-bot"]').length > 0`,
-    final: `[...document.querySelectorAll('[data-testid="card-bot"] b')].every(b => b.textContent === 'researchbot') && document.querySelector('[data-testid="board-bots"] button[aria-pressed="true"]')?.getAttribute('aria-label').startsWith('researchbot')`,
+    final: `[...document.querySelectorAll('[data-testid="card-bot"] b')].every(b => b.textContent === 'Research') && document.querySelector('[data-testid="board-bots"] button[aria-pressed="true"]')?.getAttribute('aria-label').startsWith('Research')`,
   }),
   // Activity opens on Tasks and its Status changes: the lines that tell where things stand, newest first,
   // by day, the card's title a link, the reason under the line it was given for. A row that has more to show has a Details button.

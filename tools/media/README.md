@@ -14,9 +14,9 @@ bun run media --check-churn [base] # pictures changed against base (origin/main)
 
 Each scene prints one line: `unchanged` (with `(N px noise)` if some pixels moved), `updated (N px differ, P%)`, `updated (new size)` or `new`.
 
-**Needs** Bun, Chrome or Chromium, and the webp tools `cwebp` and `dwebp` (`brew install webp`,
-`apt install webp`). Chrome is looked for in this order: `SEEYOURAI_MEDIA_CHROME`, the system's
-Chrome or Chromium, then playwright's own download (`bunx playwright-core install chromium`).
+**Needs** Bun, chrome-headless-shell, and the webp tools `cwebp` and `dwebp` (`brew install webp`,
+`apt install webp`). It is looked for in this order: `SEEYOURAI_MEDIA_CHROME`, `chrome-headless-shell` on PATH, then
+playwright's own download (`bunx playwright-core install chromium-headless-shell`). Never Google Chrome.app.
 There is no fallback encoder: if a webp tool is missing the run stops before it starts.
 `--check-churn` needs only git and `dwebp`, no browser.
 

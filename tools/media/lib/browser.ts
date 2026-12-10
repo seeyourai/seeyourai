@@ -1,10 +1,11 @@
-// The browser the pictures are taken in: Chrome, headless, driven by playwright-core. Software
+// The browser the pictures are taken in: chrome-headless-shell, driven by playwright-core. Software
 // WebGL (swiftshader), so the 3D buddy draws the same on any machine, with or without a GPU.
 
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
+import { findHeadlessShell } from '../../../src/lib/browser/agent-browser.ts'
 
 // The made-up host names of the example machines resolve to this machine in this browser only: a
 // page opened by name is plain http on a name that is not loopback, so no secure context.
@@ -13,36 +14,14 @@ const FLAGS = ['--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swift
   // Live talk needs a microphone: a fake one, so a page on loopback has one and a page on demo-host (no secure context) still has none.
   '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
 
-/** Chrome or Chromium: SEEYOURAI_MEDIA_CHROME, then the system's, then playwright's own download. */
+/** chrome-headless-shell, never Google Chrome.app: SEEYOURAI_MEDIA_CHROME (a path to one), then the shared finder. */
 export function findChrome(env = process.env): string {
   const given = env.SEEYOURAI_MEDIA_CHROME
   if (given) {
     if (!existsSync(given)) throw new Error(`SEEYOURAI_MEDIA_CHROME=${given}: no such file`)
     return given
   }
-  const system = [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    join(homedir(), 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
-    ...['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].map(n => Bun.which(n) ?? ''),
-  ]
-  const found = system.find(p => p && existsSync(p))
-  if (found) return found
-  // playwright's cache: ~/Library/Caches/ms-playwright (macOS) or ~/.cache/ms-playwright.
-  const own = (() => {
-    try { return chromium.executablePath() } catch { return '' }
-  })()
-  if (own && existsSync(own)) return own
-  for (const cache of [env.PLAYWRIGHT_BROWSERS_PATH, join(homedir(), 'Library/Caches/ms-playwright'), join(homedir(), '.cache/ms-playwright')]) {
-    if (!cache || !existsSync(cache)) continue
-    for (const d of readdirSync(cache).filter(d => /^chromium-\d+$/.test(d)).sort().reverse()) {
-      for (const sub of ['chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium', 'chrome-linux64/chrome', 'chrome-linux/chrome']) {
-        const p = join(cache, d, sub)
-        if (existsSync(p)) return p
-      }
-    }
-  }
-  throw new Error('no Chrome or Chromium found: install Google Chrome, or set SEEYOURAI_MEDIA_CHROME to a Chrome binary, or run `bunx playwright-core install chromium`')
+  return findHeadlessShell(env)
 }
 
 /** One second of silence as a WAV file, looped by Chrome's fake microphone: with the default beep the

@@ -44,8 +44,8 @@ export const scenes: Scene[] = [
     },
     final: `!document.querySelector('[data-testid="right-now-line"]') && document.querySelectorAll('[data-testid="right-now-working"] [data-testid="right-now-card"]').length === 2 && document.querySelectorAll('[data-testid="right-now-next"] [data-testid="right-now-card"]').length === 3`,
   }),
-  shot('right-now-collapsed-desktop', 'Right now hidden by default: no rail, and the chat takes the width', 'board', {
-    path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE,
+  shot('right-now-collapsed-desktop', 'Right now hidden (Hide side panel in the agent menu): no rail, and the chat takes the width', 'board', {
+    path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, storage: { 'sya:right-now': 'closed' },
     ready: `${drawn} && !!document.querySelector('.chat-scroll')`,
     final: `!document.querySelector('[data-testid="right-now"]') && !document.querySelector('[data-testid="right-now-line"]')`,
   }),

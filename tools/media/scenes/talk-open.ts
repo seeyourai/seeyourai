@@ -55,22 +55,26 @@ export const scenes: Scene[] = [
   // Telegram, mail and schedules read from demo-mac, and only the tabs that can come from there.
   shot('chat-remote-bot-phone', "An agent on another computer: its Chat with Telegram, mail and schedules, read through this dashboard (phone)", 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: '/bot/buildbot%40demo-mac', size: [390, 844],
-    ready: `${tabOpen('Chat')} && document.body.innerText.includes('412 tests passed')
-      && document.body.innerText.includes('ship the beta') && !!document.querySelector('[data-testid="chat-filter"]') && document.querySelectorAll('.chat-event').length >= 2`,
+    ready: `location.pathname === '/bot/buildbot%40demo-mac' && !!document.querySelector('.chat-scroll') && document.body.innerText.includes('412 tests passed')
+      && document.body.innerText.includes('ship the beta') && !!document.querySelector('[data-testid="bot-menu-button"]') && document.querySelectorAll('.chat-event').length >= 2`,
   }),
   // Just us, chosen from the filter at the right of the tab row: the same chat with everything in the background taken away.
   shot('chat-timeline-just-us', 'Just us, chosen in the filter: only the operator and the agent', 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 844], ready: chatDrawn,
     act: async page => {
+      await page.locator('[data-testid="bot-menu-button"]:visible').first().click()
       await page.locator('[data-testid="chat-filter"]').click()
       await page.getByRole('menuitemradio', { name: 'Just us' }).click()
     },
-    then: `!document.querySelector('.chat-event') && document.querySelector('[data-testid="chat-filter"]')?.textContent === 'Just us' && !document.querySelector('[role="menu"]')`,
+    then: `!document.querySelector('.chat-event') && !document.querySelector('[role="menu"]')`,
   }),
   // The filter opened on a phone: what the chat can show, the chosen one ticked.
-  shot('chat-filter-open', "The Chat tab's filter opened on a phone: All, Just us, Telegram, Mail, Schedules", 'talk-open', {
+  shot('chat-filter-open', "The Chat filter, in the agent menu (⋯), opened on a phone: All, Just us, Telegram, Mail, Schedules", 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 844], ready: chatDrawn,
-    act: async page => { await page.locator('[data-testid="chat-filter"]').click() },
+    act: async page => {
+      await page.locator('[data-testid="bot-menu-button"]:visible').first().click()
+      await page.locator('[data-testid="chat-filter"]').click()
+    },
     then: `document.querySelectorAll('[role="menuitemradio"]').length === 5 && document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent === 'All'`,
   }),
 ]

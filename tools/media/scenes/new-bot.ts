@@ -43,6 +43,8 @@ const SETUP_BRAIN = { motion: 'reduce', answer: { '**/api/setup': SETUP_BRAIN_NO
 // Add worker, pasted (example values only).
 const SETUP_JOIN = {
   ...SETUP_BRAIN,
+  // The page's visitor is the owner (on that computer itself), so Join is not held back by a sign-in notice.
+  answer: { ...SETUP_BRAIN.answer, '**/api/worker-service': { joined: null, paused: false, running: false, currentJob: null, lastError: null, isOwner: true } },
   ready: `${SETUP_BRAIN.ready} && !!document.getElementById('su-join-link')`,
   act: `(() => {
     const el = document.getElementById('su-join-link')

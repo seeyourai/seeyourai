@@ -14,7 +14,7 @@ export const scenes: Scene[] = [
   shot('schedule-chat-phone', "helperbot's chat with schedule runs as small centred lines: the morning brief once, and the sprinkler check that ran eight times, folded into one line, \"8 runs since the last message\", with how often it runs and a link to all its runs (phone)", 'schedule-timeline', {
     ...base, path: '/bot/helperbot', storage: {},
     ready: `document.body.innerText.includes('8 runs since the last message') && document.body.innerText.includes('Dry until evening')`,
-    act: `(() => { const s = document.querySelector('.chat-scroll'); s.scrollTop = s.scrollHeight; s.dispatchEvent(new Event('scroll')) })()`,
-    then: `(() => { const s = document.querySelector('.chat-scroll'); s.scrollTop = s.scrollHeight; return s.scrollTop > 0 && s.scrollTop + s.clientHeight >= s.scrollHeight - 2 })()`,
+    // The whole chat fits the screen now, so there is nothing to scroll: its last line is in view.
+    then: `(() => { const s = document.querySelector('.chat-scroll'); return s.scrollTop + s.clientHeight >= s.scrollHeight - 2 && document.body.innerText.includes('sprinkler-check') })()`,
   }),
 ]

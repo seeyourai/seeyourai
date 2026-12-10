@@ -120,7 +120,7 @@ export function CostTimeline({ usage }: { usage: Usage }) {
               ))}
           </span>
         ) : (
-          <span className="tiny faint">Hover a day for its {mode} breakdown.</span>
+          <span className="tiny faint">Hover a day for its {mode === 'bot' ? 'agent' : mode} breakdown.</span>
         )}
       </div>
 
@@ -129,7 +129,7 @@ export function CostTimeline({ usage }: { usage: Usage }) {
         width="100%"
         className="h-auto block"
         role="img"
-        aria-label={`Daily cost by ${mode} for the last ${seriesDays} days`}
+        aria-label={`Daily cost by ${mode === 'bot' ? 'agent' : mode} for the last ${seriesDays} days`}
         onMouseLeave={() => setHover(null)}
       >
         <defs>
