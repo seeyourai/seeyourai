@@ -451,7 +451,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       // closes an open live-view socket even if sign-in is later turned off or watched.
       admitted: async () => {
         const fresh = await reGate()
-        return !('response' in fresh) && requireFullDevice({ peerIp: peer, ...fresh }) === null
+        return !('response' in fresh) && requireFullDevice({ peerIp: peer, ...fresh }, { held: true }) === null
       },
     }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })

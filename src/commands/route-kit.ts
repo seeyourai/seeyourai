@@ -95,10 +95,11 @@ export type OwnerRefusal = 'sign-in-off' | 'no-session' | 'needs-owner' | 'needs
  * Is this a signed-in session at Full or Owner? (Terminal, launch command, secrets, answering
  * an agent's permission prompts.) A request no gate looked at counts, as before.
  */
-export function isFullSession(ctx: RouteCtx, now: number = Date.now()): boolean {
+export function isFullSession(ctx: RouteCtx, now: number = Date.now(), o: { held?: boolean } = {}): boolean {
   if (!(ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'full' || ctx.scope === 'owner'))) return false
   // A session made on localhost: its cookie goes to every localhost port, so the shell and the like want a fresh sign-in too.
-  return !ctx.local || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
+  // `held`: a socket already open (fresh when it opened), asked again by the sweep: its age is not counted again.
+  return !ctx.local || o.held === true || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
 }
 
 /** Is this a signed-in session at Owner (the owner scope)? Full no longer means owner. */
@@ -165,12 +166,14 @@ export function requireOwnerSession(ctx: RouteCtx): Response | null {
  */
 export function requireOwner(ctx: RouteCtx): Response | null {
   if (isOwnerSession(ctx)) return null
+  if (staleLocal(ctx)) return confirmItIsYou(ctx)
   return no(`${ctx.via === 'session' ? NEEDS_OWNER_TEXT : 'only the owner can change this: sign in on this dashboard and do it there.'} ${ctx.signInHave?.text ?? 'Use the PIN, password or a passkey if one is set.'}`, 403, { reason: 'owner-only', ...signInPart(ctx) })
 }
 
 /** A signed-in session at Full or Owner (sign-in need not be required): the shell, launch command and secrets in Locked. */
-export function requireFullDevice(ctx: RouteCtx): Response | null {
-  if (isFullSession(ctx)) return null
+export function requireFullDevice(ctx: RouteCtx, o: { held?: boolean } = {}): Response | null {
+  if (isFullSession(ctx, Date.now(), o)) return null
+  if (staleLocal(ctx)) return confirmItIsYou(ctx)
   return no(`only a signed-in Full or Owner device can do this: sign in on this dashboard and do it there. ${ctx.signInHave?.text ?? 'Use the PIN, password or a passkey if one is set.'}`, 403, { reason: 'owner-only', ...signInPart(ctx) })
 }
 
@@ -225,6 +228,12 @@ export function homeOf(o: { seeyouraiHome?: string }): string {
 export function knownBots(o: { botsDir?: string; seeyouraiHome?: string }): { botsDir?: string; seeyouraiHome?: string; includeDeclared: true } {
   return { botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, includeDeclared: true }
 }
+
+/** A session made at localhost whose sign-in is too old (the gate has already made it chat-level): it asks to be confirmed, and signing in again fixes it. By age only: a fresh one that is merely below Owner is a lesser device, and a new sign-in would not change that. */
+const staleLocal = (ctx: RouteCtx, now: number = Date.now()): boolean =>
+  ctx.local === true && ctx.via === 'session' && !(ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
+const confirmItIsYou = (ctx: RouteCtx): Response =>
+  no('confirm it is you: this browser signed in on this computer more than 5 minutes ago. Sign in again with the PIN, password or a passkey to do this. It only counts if it is less than 5 minutes old.', 403, { reason: CONFIRM_REASON, ...signInPart(ctx) })
 
 /** The `reason` of the refusal that asks an Owner device to prove it is the owner again: the page answers it with its sign-in sheet, titled "Confirm it's you". */
 export const CONFIRM_REASON = 'confirm-it-is-you'
