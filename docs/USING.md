@@ -928,6 +928,17 @@ or their mail is refused, and with `--chat` their chats work too
 ([what that lets in](SECURITY.md#sign-in)). **Access** in the dashboard shows the state and the
 signed-in browsers. Details: [SECURITY](SECURITY.md#sign-in).
 
+### Access levels and Owner
+
+Every signed-in browser has a level. **Chat only** talks to agents. **No Terminal** (the default for an approved device) also runs agents and changes settings. **Full** adds the Terminal, the launch command and secrets. **Owner** decides who gets in. The full list is in [SECURITY](SECURITY.md#sign-in).
+
+- **Make your phone Owner.** Approve it as Owner, or open **Access**, find the device and tap **Make Owner**. You are asked to sign in again first (under 5 minutes old), and the phone must be on the https address. At a terminal: `seeyourai auth owner grant <id>`. Your other Owner devices and your alert channel are told.
+- **What Owner can do.** Approve, deny and revoke devices, change levels and the profile, switch the Terminal on or off, turn on remote sign-in, bypass mode and HTTPS-only, and add workers.
+- **Owner lasts 30 days.** Then the device signs in again.
+- **This Mac's own browser.** At a terminal on this Mac run `seeyourai auth browser`. Touch ID (or the Mac password) is asked, then it prints a one-time link good for 2 minutes. Open it in this Mac's browser and choose **Add a passkey (Touch ID)**. After that, **Sign in here with Touch ID** works on `localhost` with no terminal.
+- **The 12 hour and 5 minute rules at this Mac.** A sign-in made at `localhost` lasts 12 hours. For the first 5 minutes it does everything its level allows. After 5 minutes it only chats, and anything bigger (the Terminal, settings, Owner actions) opens a **Confirm it's you** sheet. Sign in again there (Touch ID, PIN or password) and the action carries on. A Terminal or live view that was already open is not cut off.
+- **Take Owner away.** On **Access**, tap **Revoke** on the device, or **Sign out all Owner devices** (`seeyourai auth owner revoke --all`). It takes effect at once and closes that device's open chats and terminals. Your PIN, password and passkeys are untouched, and this Mac's terminal always works, so you cannot lock yourself out.
+
 ## Skills
 
 Skills live in `.agents/skills/`; `.claude/skills` is a symlink to it, because Claude

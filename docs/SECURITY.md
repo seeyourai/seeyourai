@@ -119,6 +119,8 @@ same idea in brackets:
 - **Full** (Maintain): Terminal, the launch command, secrets, and answering an agent's permission prompts. Full is not the owner.
 - **Owner** (Admin): decides who gets in. Only Owner can approve, deny or revoke devices, change a device's level, change the profile, switch Terminal on or off, turn on remote sign-in or HTTPS-only, turn on bypass mode, change Bill to, add workers or run local jobs. Full also keeps the agent browser (live view and takeover); push and per-agent notification settings stay open to any signed-in browser.
 
+Short how-to: [Access levels and Owner](USING.md#access-levels-and-owner).
+
 A browser that signs in with the PIN, password, a passkey or the recovery code is **Owner**.
 Sessions stored before this level existed follow the same rule: one with no stored level (a PIN,
 password, passkey or recovery-code sign-in) is Owner, and an approved device keeps the level it was
