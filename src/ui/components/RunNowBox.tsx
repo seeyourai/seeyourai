@@ -17,7 +17,7 @@ import { ErrorBox } from './basics.tsx'
 export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
   const poll = usePoll(() => api.jobs({ agent: bot, card: task.id }), 8_000, [bot, task.id])
   const terms = usePoll(() => api.jobTerms(bot, task.id).catch(() => null), 60_000, [bot, task.id, task.labels.join('|')])
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'start' | 'cancel' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const same = (a?: string, b?: string) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
   const job = jobOfCard((poll.data?.jobs ?? []).filter(j => same(j.agent, bot) && same(j.card?.id, task.id)))
@@ -29,7 +29,7 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
   if (!canRun && !job) return null
 
   const press = async () => {
-    setBusy(true)
+    setBusy('start')
     setError(null)
     try {
       await api.runNow(bot, task.id, terms.data?.billed ? { ...(terms.data.maxBudgetUsd !== undefined ? { maxBudgetUsd: terms.data.maxBudgetUsd } : {}), ...(terms.data.maxTurns !== undefined ? { maxTurns: terms.data.maxTurns } : {}) } : undefined)
@@ -38,7 +38,20 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
       setError(e instanceof Error ? e.message : String(e))
       terms.reload() // the terms may have changed: show the new ones before the next press
     } finally {
-      setBusy(false)
+      setBusy(null)
+    }
+  }
+
+  const cancel = async (id: string) => {
+    setBusy('cancel')
+    setError(null)
+    try {
+      await api.cancelJob(id)
+      poll.reload()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(null)
     }
   }
 
@@ -47,13 +60,18 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
     <div className="flex flex-col gap-2" data-testid="run-now">
       <div className="flex flex-wrap items-center gap-3">
         {!open && canRun && (
-          <Button size="lg" className="min-h-11" disabled={busy} onClick={press} data-testid="run-now-button">{busy ? 'Starting…' : job ? 'Run again' : 'Run now'}</Button>
+          <Button size="lg" className="min-h-11" disabled={busy !== null} onClick={press} data-testid="run-now-button">{busy === 'start' ? 'Starting…' : job ? 'Run again' : 'Run now'}</Button>
         )}
         {job && st && (
           <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="run-now-job">
             <Badge variant={st.tone}>{st.text}</Badge>
             <span className="min-w-0 text-sm [overflow-wrap:anywhere]" data-testid="run-now-words">{jobWords(job, Date.now())}</span>
             <a className="text-sm underline underline-offset-2" href={`#run-${job.id}`} data-testid="run-now-record">The run</a>
+            {open && (
+              <Button variant="outline" className="min-h-11" disabled={busy !== null || job.cancelRequested} onClick={() => cancel(job.id)} data-testid="run-now-cancel">
+                {busy === 'cancel' || job.cancelRequested ? 'Cancelling…' : 'Cancel'}
+              </Button>
+            )}
           </div>
         )}
       </div>

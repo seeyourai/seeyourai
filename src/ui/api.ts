@@ -1453,6 +1453,7 @@ export const api = {
     getJSON<{ jobs: Job[] }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
   runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
+  cancelJob: (id: string) => postJSON<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
   /** Work the queue (commands/queue-routes.ts): what it is doing now, for this agent's board. */
   queueStatus: (bot: string) => getJSON<QueueStatus>(`/api/queue?bot=${encodeURIComponent(bot)}`),
   /** Start working the queue: the owner's hand. The choices are checked by the daemon. */
