@@ -196,7 +196,7 @@ fetch_binary() {
   mkdir -p "$BINDIR"
   DOWNLOADED="$BINDIR/.seeyourai.download.$$"
   SUMS="$DOWNLOADED.sums"
-  trap 'rm -f "$DOWNLOADED" "$DOWNLOADED.gz" "$SUMS"' EXIT
+  trap 'rm -f "$DOWNLOADED" "$DOWNLOADED.gz" "$DOWNLOADED.sign" "$SUMS"' EXIT
   curl -fsSL -o "$SUMS" "$base/SHA256SUMS" || { echo "install: could not download $base/SHA256SUMS" >&2; exit 1; }
   want="$(sum_of "$asset")"
   # The release's gzip copy of the binary is about half the download. An older release has
@@ -236,6 +236,14 @@ fetch_binary() {
   if [ "$asset" = seeyourai-darwin-arm64 ] && command -v codesign >/dev/null 2>&1 && ! codesign -v "$DOWNLOADED" 2>/dev/null; then
     codesign --sign - --force "$DOWNLOADED" >/dev/null 2>&1 && echo "signed: ad hoc, for this Mac" ||
       echo "warn: could not sign $asset; macOS may refuse to run it" >&2
+  fi
+  # Then this Mac's own identity (a fixed identifier and certificate), so macOS keeps the privacy answers it is
+  # given across updates. A copy is signed and renamed into place; it must still run (`version`) before it replaces the ad-hoc one; a failure keeps that.
+  if [ "$asset" = seeyourai-darwin-arm64 ]; then
+    cp -p "$DOWNLOADED" "$DOWNLOADED.sign" && "$DOWNLOADED" internal sign-for-mac "$DOWNLOADED.sign" &&
+      "$DOWNLOADED.sign" version >/dev/null 2>&1 &&
+      mv -f "$DOWNLOADED.sign" "$DOWNLOADED" || echo "note: kept the ad-hoc signature; macOS may ask about privacy again after an update" >&2
+    rm -f "$DOWNLOADED.sign"
   fi
 }
 [ "$MODE" != binary ] || fetch_binary

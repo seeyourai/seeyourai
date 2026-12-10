@@ -33,6 +33,8 @@ import {
   releaseAsset, releaseSource, sha256Of, SUMS_ASSET, type ReleaseFile, type ReleaseSource,
 } from '../lib/core/binary-install.ts'
 import { execCapture, type ExecResult } from '../lib/system/proc.ts'
+import { signForThisMac } from '../lib/system/macos-signing.ts'
+import { SIGNED_SAYS } from './sign-for-mac.ts'
 import { botsLines, type DaemonControl } from './update-apply.ts'
 import { EXIT, withRunFrame, type FrameDeps, type FrameOpts } from './update-run.ts'
 import type { UpdateState } from './update-state.ts'
@@ -58,6 +60,8 @@ export interface ReleaseDeps {
   /** A GitHub token, or null. Default: githubToken (GH_TOKEN, GITHUB_TOKEN, `gh auth token`). */
   token?: () => Promise<{ token: string; from: string } | null>
   exec?: Exec
+  /** Sign a staged file with this Mac's identity (macOS). Default: lib/system/macos-signing.ts. */
+  signLocal?: (path: string) => Promise<unknown>
 }
 
 export interface BinaryUpdateDeps extends FrameDeps, ReleaseDeps {
@@ -166,7 +170,7 @@ const sha256Hex = (bytes: Uint8Array | ArrayBuffer): string => new Bun.CryptoHas
  * `expect`: the version it must say; null = whatever it says is its version (a folder).
  * Throws, with the temporary file removed, when any of that fails.
  */
-export async function stageBinary(rel: FoundRelease, asset: string, binary: string, expect: string | null, o: { fetch?: typeof fetch; exec?: Exec; platform?: string; signal?: AbortSignal; say?: (line: string) => void } = {}): Promise<Staged> {
+export async function stageBinary(rel: FoundRelease, asset: string, binary: string, expect: string | null, o: { fetch?: typeof fetch; exec?: Exec; signLocal?: (path: string) => Promise<unknown>; platform?: string; signal?: AbortSignal; say?: (line: string) => void } = {}): Promise<Staged> {
   const http = o.fetch ?? fetch
   const exec = o.exec ?? defaultExec
   const say = o.say ?? (() => {})
@@ -207,10 +211,22 @@ export async function stageBinary(rel: FoundRelease, asset: string, binary: stri
     await Bun.write(tmp, bytes)
     say(`checksum: ok (${pick.binarySha256 ?? pick.sha256})${pick.gzip ? `, decompressed from ${pick.name}` : ''}`)
     chmodSync(tmp, 0o755)
-    // Apple silicon runs nothing unsigned. Should the release's ad-hoc signature not hold here, sign it ad hoc, as install.sh does.
-    if ((o.platform ?? process.platform) === 'darwin' && (await exec(['codesign', '-v', tmp]).catch(() => ({ code: 1 }))).code !== 0) {
-      const signed = await exec(['codesign', '-s', '-', '-f', tmp]).catch(() => ({ code: 1, stderr: '' }))
-      say(signed.code === 0 ? 'signed: ad hoc, for this Mac' : 'warn: could not sign it; macOS may refuse to run it')
+    // On a Mac, sign it with this Mac's own identity: a fixed identifier and certificate, so macOS keeps its privacy
+    // answers across updates (lib/system/macos-signing.ts). `tmp` is a new file, never the running one.
+    if ((o.platform ?? process.platform) === 'darwin') {
+      let local = false
+      try {
+        await (o.signLocal ?? ((p: string) => signForThisMac(p, { exec })))(tmp)
+        local = true
+        say(SIGNED_SAYS)
+      } catch (e) {
+        say(`warn: could not sign it with this Mac's identity (${e instanceof Error ? e.message : String(e)}); macOS may ask about privacy again after this update`)
+      }
+      // Apple silicon runs nothing unsigned. Should no signature hold here, sign it ad hoc, as install.sh does.
+      if (!local && (await exec(['codesign', '-v', tmp]).catch(() => ({ code: 1 }))).code !== 0) {
+        const signed = await exec(['codesign', '-s', '-', '-f', tmp]).catch(() => ({ code: 1, stderr: '' }))
+        say(signed.code === 0 ? 'signed: ad hoc, for this Mac' : 'warn: could not sign it; macOS may refuse to run it')
+      }
     }
     const v = await exec([tmp, 'version'], { timeoutMs: 60_000 }).catch(e => ({ code: 1, stdout: '', stderr: String(e) }))
     const says = v.code === 0 ? printedVersion(v.stdout) : null
@@ -248,7 +264,7 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
     const ac = new AbortController()
     let staged: Staged | null = null
     const stage = async (expect: string | null) => {
-      staged = await stageBinary(rel, asset, o.binary, expect, { fetch: d.fetch, exec: d.exec, platform, signal: ac.signal, say })
+      staged = await stageBinary(rel, asset, o.binary, expect, { fetch: d.fetch, exec: d.exec, signLocal: d.signLocal, platform, signal: ac.signal, say })
       return staged
     }
     try {
