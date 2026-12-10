@@ -13,7 +13,7 @@
 //
 // THE CATALOG. Only what a glanceable pane needs, and nothing that reaches off the page:
 //   Text, Image, Row, Column, List, Card, Tabs, Divider, Button, and our own Metric, Bars, Badge, Item,
-//   Link and Section. Text takes the heading variants h1-h5 (A2UI 0.9's names; 1.0's basic catalog kept only
+//   Link, Section and Markdown. Text takes the heading variants h1-h5 (A2UI 0.9's names; 1.0's basic catalog kept only
 //   caption and body) and 0.8's `usageHint` as another name for `variant`; a Card may have a title.
 //   No Video or AudioPlayer (a bot's way to play sound is its voice), no inputs (a tap is the
 //   only thing that goes back), no Modal, no Icon (its glyphs come from a font file).
@@ -23,6 +23,8 @@
 //   - no function call anywhere in a component (`openUrl` is a function, and would open any
 //     address in a new tab): a Button's action is an `event` only;
 //   - a component id and a surface id are identifiers, as the renderer demands: a bad one draws nothing.
+//   - a Markdown's text is a LITERAL too (never a binding); its links are https only and its pictures wait for nothing
+//     but are https only, with no referrer;
 //   - a link is https only, LITERAL (never a binding), and opens in a new tab with no opener and no
 //     referrer: a Link {text?, url}, or a bare https address inside a Text, which the page draws as one.
 
@@ -38,6 +40,8 @@ export const MAX_SURFACES = 6
 export const MAX_COMPONENTS = 400
 export const MAX_BARS = 40
 const MAX_STRING = 4000
+/** A Markdown part's text may be a page long. */
+export const MAX_MARKDOWN = 16000
 const MAX_NAME = 64
 
 export type A2uiMessage = Record<string, unknown>
@@ -173,6 +177,11 @@ function action(v: unknown, at: string): void {
 
 type Check = (v: unknown, at: string, refs: string[]) => void
 const str: Check = (v, at) => dynString(v, at)
+/** The text of a Markdown: a LITERAL up to MAX_MARKDOWN characters, never a data binding (a data update could then swap in any document, as with a link). */
+const markdown: Check = (v, at) => {
+  if (typeof v !== 'string') bad(`${at} must be a literal string (no data binding)`)
+  else if (v.length > MAX_MARKDOWN) bad(`${at}: text is longer than ${MAX_MARKDOWN} characters`)
+}
 const num: Check = (v, at) => dynNumber(v, at)
 const child: Check = (v, at, refs) => idRef(v, at, refs)
 const kids: Check = children
@@ -242,6 +251,8 @@ const COMPONENTS: Record<string, Record<string, { check: Check; required?: true 
   // Ours: a link that opens in a new tab (https only), and a titled group with a small line above and under its title.
   Link: { url: { check: link, required: true }, text: { check: str } },
   Section: { title: { check: str, required: true }, eyebrow: { check: str }, description: { check: str }, children: { check: kids, required: true } },
+  // Ours: a document as Markdown (the chat's safe renderer: no HTML, https links only).
+  Markdown: { text: { check: markdown, required: true } },
 }
 export const CANVAS_COMPONENTS: readonly string[] = Object.keys(COMPONENTS)
 

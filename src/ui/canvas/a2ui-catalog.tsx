@@ -1,7 +1,7 @@
 // The one catalog a canvas surface is drawn with: the A2UI 1.0 basic catalog's components, drawn with
 // the dashboard's own kit (src/ui/components/ui, shadcn/ui) instead of the renderer's stock web
 // components, so what a bot shows looks like the rest of the dashboard and no spacing is written by hand;
-// plus six of our own (Metric, Bars, Badge, Item, Link, Section), and Text and Card widened (headings; a
+// plus seven of our own (Metric, Bars, Badge, Item, Link, Section, Markdown), and Text and Card widened (headings; a
 // Card's title). What a bot may use is decided by
 // lib/channels/canvas-a2ui.ts (CANVAS_COMPONENTS); this builds the matching catalog for the renderer, so
 // the two lists are one (tests/canvas-a2ui.test.ts checks that they agree).
@@ -32,6 +32,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/co
 import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Markdown } from '../components/Markdown.tsx'
 import { CANVAS_CATALOG_ID, CANVAS_COMPONENTS, DELTA_TONES, linkParts, safeLinkUrl, TEXT_VARIANTS, TRENDS } from '../../lib/channels/canvas-a2ui.ts'
 
 type Child = string | { id: string; basePath: string }
@@ -287,8 +288,17 @@ export const SectionPart = createComponentImplementation(SectionApi, ({ props, b
   </section>
 ))
 
+/** A document as Markdown, drawn by the chat's own renderer: React elements only (never HTML), links and pictures https only, links in a new tab. */
+export const MarkdownApi = { name: 'Markdown', schema: z.object({ text: z.string(), weight }) }
+export const MarkdownBlock = ({ text, extra }: { text: unknown; extra?: object }) => (
+  <div {...extra} className="min-w-0 text-[15px] wrap-anywhere desk:text-sm">
+    <Markdown text={typeof text === 'string' ? text : String(text ?? '')} httpsOnly />
+  </div>
+)
+export const MarkdownPart = createComponentImplementation(MarkdownApi, ({ props }) => <MarkdownBlock text={props.text} extra={grow(props.weight)} />)
+
 // Implementations by the A2UI component name they answer to (the API's own `name`).
-const IMPLEMENTATIONS = [Text, Image, Row, Column, List, CardPart, Tab, Divider, Tap, Metric, Bars, BadgePart, ItemPart, LinkPart, SectionPart]
+const IMPLEMENTATIONS = [Text, Image, Row, Column, List, CardPart, Tab, Divider, Tap, Metric, Bars, BadgePart, ItemPart, LinkPart, SectionPart, MarkdownPart]
 
 export function canvasCatalog() {
   const names = new Set(IMPLEMENTATIONS.map(c => c.name))

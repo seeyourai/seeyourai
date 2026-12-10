@@ -4,18 +4,56 @@
 // release notes, and a bot's messages in the chat. Fenced code is the chat's CodeBlock (own Copy);
 // `bot` makes a board card id in the text a link to its card.
 
-import { Children, isValidElement, type ComponentProps, type ReactNode } from 'react'
+import { Children, isValidElement, useState, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { CodeBlock } from './CodeBlock.tsx'
 import { LinkedText } from './LinkedText.tsx'
 
 const SAFE_URL = /^(?:https?:|mailto:)/i
+const HTTPS_URL = /^https:/i
 
 /** The address when it is http, https or mailto; nothing otherwise (javascript:, data:, relative ones too). */
 export function safeHref(url: string): string {
   const u = url.trim()
   return SAFE_URL.test(u) ? u : ''
+}
+
+/** The address when it is https; nothing otherwise (the canvas's stricter rule). */
+export function httpsHref(url: string): string {
+  const u = url.trim()
+  return HTTPS_URL.test(u) ? u : ''
+}
+
+/** One of this dashboard's own stored attachments (a picture the agent sent): the only picture address that is not https. */
+const OWN_PICTURE = /^\/api\/chat\/[^/?#]+\/attachments\/[^/?#]+$/
+
+/**
+ * What a Markdown may do with an address: a link is http, https or mailto (https only when `httpsOnly`);
+ * a picture is https or one of this dashboard's own attachments, never http.
+ */
+export function urlFor(httpsOnly: boolean | undefined) {
+  return (url: string, key?: string): string => {
+    if (key === 'src') return OWN_PICTURE.test(url.trim()) ? url.trim() : httpsHref(url)
+    return httpsOnly ? httpsHref(url) : safeHref(url)
+  }
+}
+
+/** The host of an https address, for a label; '' when it will not parse. */
+const hostOf = (src: string): string => { try { return new URL(src).hostname } catch { return '' } }
+
+/** A picture from a document. Another site's picture is a request to that site: with `tap` it waits to be tapped (so opening a file is not a read receipt), with `off` it is never loaded. */
+function Picture({ src, alt, remote }: { src: string; alt: string; remote: 'load' | 'tap' | 'off' }) {
+  const [go, setGo] = useState(false)
+  const own = src.startsWith('/')
+  if (own || remote === 'load' || go) return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" />
+  const host = hostOf(src)
+  if (remote === 'off') return <span className="md-image-off">{alt || `Image from ${host}`}</span>
+  return (
+    <button type="button" className="md-image-tap" onClick={e => { e.stopPropagation(); setGo(true) }}>
+      Image from {host || 'another site'} · tap to load
+    </button>
+  )
 }
 
 /** Text runs get the chat's card-id links when the bot is known; everything else passes. */
@@ -33,7 +71,7 @@ function codeOf(pre: ReactNode): { code: string; lang?: string } | null {
   return { code, ...(lang ? { lang } : {}) }
 }
 
-function components(bot: string | undefined): Components {
+function components(bot: string | undefined, remote: 'load' | 'tap' | 'off'): Components {
   const text = (Tag: 'p' | 'li' | 'td' | 'th' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'blockquote') =>
     function Block({ node: _n, children, ...rest }: ComponentProps<typeof Tag> & { node?: unknown }) {
       const T = Tag as 'p'
@@ -49,6 +87,7 @@ function components(bot: string | undefined): Components {
       const c = codeOf(children)
       return c ? <CodeBlock code={c.code} copy={c.code} lang={c.lang} /> : <pre>{children}</pre>
     },
+    img: ({ node: _n, src, alt }) => (typeof src === 'string' && src ? <Picture src={src} alt={alt ?? ''} remote={remote} /> : <>{alt ?? ''}</>),
     code: ({ node: _n, children }) => <code className="chat-inline-code">{children}</code>,
     // A wide table scrolls inside its own box; it never widens the page or the bubble.
     table: ({ node: _n, children }) => <div className="md-table"><table>{children}</table></div>,
@@ -56,12 +95,12 @@ function components(bot: string | undefined): Components {
   }
 }
 
-/** `text` as Markdown. Nothing when it is empty. `compact`: the chat bubble's tighter spacing. */
-export function Markdown({ text, className, bot, compact }: { text: string; className?: string; bot?: string; compact?: boolean }) {
+/** `text` as Markdown. Nothing when it is empty. `compact`: the chat bubble's tighter spacing. `httpsOnly`: links must be https (the canvas). `remoteImages`: another site's pictures wait for a tap ('tap') or are never loaded ('off'); left out they load (https only, no referrer). */
+export function Markdown({ text, className, bot, compact, httpsOnly, remoteImages }: { text: string; className?: string; bot?: string; compact?: boolean; httpsOnly?: boolean; remoteImages?: 'off' | 'tap' }) {
   if (!text.trim()) return null
   return (
     <div className={`md${compact ? ' md-chat' : ''}${className ? ` ${className}` : ''}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeHref} components={components(bot)}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={urlFor(httpsOnly)} components={components(bot, remoteImages ?? 'load')}>{text}</ReactMarkdown>
     </div>
   )
 }

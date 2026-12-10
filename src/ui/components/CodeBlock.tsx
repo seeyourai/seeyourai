@@ -38,7 +38,7 @@ function useTokens(code: string, lang: string | undefined) {
   return tokens
 }
 
-export function CodeBlock({ code, copy, lang }: { code: string; copy: string; lang?: string }) {
+export function CodeBlock({ code, copy, lang, wrap }: { code: string; copy: string; lang?: string; wrap?: boolean }) {
   const [state, setState] = useState<'' | 'copied' | 'failed'>('')
   const tokens = useTokens(code, lang)
   useEffect(() => {
@@ -47,7 +47,7 @@ export function CodeBlock({ code, copy, lang }: { code: string; copy: string; la
     return () => clearTimeout(t)
   }, [state])
   return (
-    <div className="chat-code">
+    <div className={`chat-code${wrap ? ' chat-code-wrap' : ''}`}>
       {lang && <span className="chat-code-lang" aria-hidden="true">{lang}</span>}
       <pre><code><Tokens tokens={tokens} code={code} /></code></pre>
       <button type="button" className="chat-code-copy" aria-label={lang ? `Copy ${lang} code` : 'Copy code'}

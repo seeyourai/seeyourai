@@ -55,7 +55,7 @@ import { AttachMenu } from './AttachMenu.tsx'
 import { extLabel, fileIcon, safeDownloadName } from '../chat-files.ts'
 import { bytes } from '../format.ts'
 import { MediaViewer } from './MediaViewer.tsx'
-import { Album, FileBubble, PictureBlock, VideoBlock, labelOf } from './chat-media-parts.tsx'
+import { Album, FileOrPreview, PictureBlock, VideoBlock, labelOf } from './chat-media-parts.tsx'
 import { SOURCE_LABEL } from '../chat-activity.ts'
 import { partiesOf, whoOf } from '../chat-people.ts'
 import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, promptOf, runsLine, cadenceOf, scheduleOf, isRemoteBot, type Channel, type ChatFilter } from '../chat-timeline.ts'
@@ -126,7 +126,7 @@ export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false
             </div>
           )
         }
-        return <FileBubble key={i} part={p} />
+        return <FileOrPreview key={i} part={p} />
       })}
     </>
   )
@@ -144,7 +144,7 @@ function MediaParts({ parts, onOpen, onLoad, onBroken }: {
         const p = b.part
         if (p.kind === 'image') return <PictureBlock key={i} part={p} {...media} />
         if (p.kind === 'video') return <VideoBlock key={i} part={p} {...media} />
-        return <FileBubble key={i} part={p as Exclude<ChatPart, { kind: 'text' }>} />
+        return <FileOrPreview key={i} part={p as Exclude<ChatPart, { kind: 'text' }>} />
       })}
     </>
   )

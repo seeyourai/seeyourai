@@ -6,7 +6,11 @@ import { describe, expect, test } from 'bun:test'
 import { MessageProcessor } from '@a2ui/web_core'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { canvasCatalog, LinkOut, unitFor } from '../src/ui/canvas/a2ui-catalog.tsx'
+// Loaded by a computed path: the catalog draws Markdown, which reaches the page's own code (DOM types the server's typecheck has not got); tsconfig.ui.json checks it.
+const catalogFile = '../src/ui/canvas/a2ui-catalog.tsx'
+const { canvasCatalog, LinkOut, MarkdownBlock, unitFor } = (await import(catalogFile)) as {
+  canvasCatalog: () => any; LinkOut: (p: any) => any; MarkdownBlock: (p: { text: unknown }) => any; unitFor: (unit: string, n: number) => string
+}
 import {
   CANVAS_CATALOG_ID, CANVAS_COMPONENTS, isIdentifier, linkParts, MAX_A2UI_BYTES, MAX_COMPONENTS, safeImageUrl, safeLinkUrl, surfaceIds, validateA2ui,
 } from '../src/lib/channels/canvas-a2ui.ts'
@@ -130,7 +134,7 @@ describe('validateA2ui', () => {
       expect(bad(btn({ event: { name: 'x', context: { '@evil': 1 } } }))).toContain('not allowed')
     })
     test('no raw markup: text is text, and there is no component that takes HTML', () => {
-      expect(CANVAS_COMPONENTS).toEqual(['Text', 'Image', 'Row', 'Column', 'List', 'Card', 'Tabs', 'Divider', 'Button', 'Metric', 'Bars', 'Badge', 'Item', 'Link', 'Section'])
+      expect(CANVAS_COMPONENTS).toEqual(['Text', 'Image', 'Row', 'Column', 'List', 'Card', 'Tabs', 'Divider', 'Button', 'Metric', 'Bars', 'Badge', 'Item', 'Link', 'Section', 'Markdown'])
       expect(validateA2ui([create(), comps([T('root', '<img src=x onerror=alert(1)><script>alert(1)</script>')])]).ok).toBe(true) // allowed as TEXT; drawn escaped (canvas-pane.test.tsx)
       bad([create(), comps([{ id: 'root', component: 'Html', html: '<b>x</b>' }])])
       bad([create(), comps([{ id: 'root', component: 'Text', text: 'x', dangerouslySetInnerHTML: { __html: 'x' } }])])
@@ -262,11 +266,12 @@ describe('agrees with the renderer', () => {
     const all = [
       create(),
       comps([
-        { id: 'root', component: 'Column', justify: 'start', align: 'stretch', children: ['row', 'list', 'card', 'tabs', 'div', 'img', 'btn', 'met', 'bars', 'badge', 'item', 'cap', 'head', 'hint', 'link', 'sec', 'tcard', 'delta'] },
+        { id: 'root', component: 'Column', justify: 'start', align: 'stretch', children: ['row', 'list', 'card', 'tabs', 'div', 'img', 'btn', 'met', 'bars', 'badge', 'item', 'cap', 'head', 'hint', 'link', 'sec', 'tcard', 'delta', 'doc'] },
         { id: 'head', component: 'Text', variant: 'h2', text: 'Ship it? https://example.com/pull/1' },
         { id: 'hint', component: 'Text', usageHint: 'h3', text: 'A group' },
         { id: 'link', component: 'Link', url: 'https://example.com/pull/1', text: 'The change' },
         { id: 'sec', component: 'Section', title: 'This week', eyebrow: 'Overview', description: { '@path': '/label' }, children: ['cap'] },
+        { id: 'doc', component: 'Markdown', text: '# Plan\n\n- one\n- [two](https://example.com/two)', weight: 1 },
         { id: 'tcard', component: 'Card', title: 'A card', description: 'with a line', child: 'cap' },
         { id: 'delta', component: 'Metric', label: 'Size', value: '38 MB', delta: '-38%', trend: 'down', deltaTone: 'good', note: 'smaller' },
         { id: 'row', component: 'Row', justify: 'spaceBetween', align: 'center', children: ['cap'], weight: 1 },
@@ -314,5 +319,64 @@ describe('agrees with the renderer', () => {
     const names = [...(canvasCatalog().components.keys() as Iterable<string>)].sort()
     expect(names).toEqual([...CANVAS_COMPONENTS].sort())
     expect([...canvasCatalog().functions.keys()]).toEqual([])
+  })
+})
+
+describe('the Markdown part', () => {
+  const doc = (text: unknown) => [create(), comps([{ id: 'root', component: 'Markdown', text }])]
+  /** What the part draws for this text, as HTML (the page's processor accepting the payload is checked too). */
+  function html(text: string): string {
+    const r = validateA2ui(doc(text))
+    expect(r.ok).toBe(true)
+    expect(drawn((r as { messages: unknown[] }).messages)).toBeNull()
+    return renderToStaticMarkup(createElement(MarkdownBlock, { text }))
+  }
+  test('is in the catalog, needs its text, and may be a page long (but not more)', () => {
+    expect(validateA2ui(doc('# Hi')).ok).toBe(true)
+    expect(bad(doc({ '@path': '/doc' }))).toContain('literal')
+    expect(validateA2ui(doc('x'.repeat(16000))).ok).toBe(true)
+    expect(bad(doc('x'.repeat(16001)))).toContain('longer than 16000')
+    expect(bad([create(), comps([{ id: 'root', component: 'Markdown' }])])).toContain('needs "text"')
+    expect(bad(doc(7))).toContain('literal string')
+    expect(canvasCatalog().components.has('Markdown')).toBe(true)
+  })
+  test('draws headings, lists, a table, code and a link as elements', () => {
+    const h = html('# Plan\n\n- one\n- two\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```sh\nls\n```\n\n[ok](https://example.com/x)')
+    expect(h).toContain('<h1>Plan</h1>')
+    expect(h).toContain('<li>one</li>')
+    expect(h).toContain('<table>')
+    expect(h).toContain('chat-code')
+    expect(h).toContain('href="https://example.com/x"')
+    expect(h).toContain('target="_blank"')
+    expect(h).toContain('rel="noopener noreferrer"')
+  })
+  test('raw HTML, script, an onerror picture and javascript: links are inert text', () => {
+    const h = html([
+      '<script>alert(1)</script>',
+      '',
+      '<img src=x onerror="alert(2)">',
+      '',
+      '<a href="javascript:alert(3)">raw anchor</a>',
+      '',
+      '[md link](javascript:alert(4))',
+      '',
+      '[data link](data:text/html;base64,AAAA)',
+      '',
+      '[plain http](http://example.com/a)',
+      '',
+      '![pic](javascript:alert(5))',
+      '',
+      '<div onclick="alert(6)">raw div</div>',
+    ].join('\n'))
+    expect(h).not.toMatch(/<script/i)
+    expect(h).not.toMatch(/<img[^>]*onerror/i)
+    expect(h).not.toMatch(/<div[^>]*onclick/i)
+    expect(h).not.toMatch(/href="(?:javascript|data|http:)/i)
+    expect(h).not.toMatch(/src="javascript/i)
+    expect(h).not.toContain('dangerouslySetInnerHTML')
+    // The markup is shown, as text.
+    expect(h).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+    expect(h).toContain('&lt;img src=x onerror=&quot;alert(2)&quot;&gt;')
+    expect(h).toContain('md link')
   })
 })

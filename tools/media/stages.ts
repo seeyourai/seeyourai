@@ -89,6 +89,8 @@ export const STAGES = {
   'chat-edit': { host: 'demo-host', port: 4388, about: 'one agent with a short chat that has an edited message from Alex' },
   'chat-decision': { host: 'demo-host', port: 4388, about: 'one agent that wrote a newsletter piece and asks, in the chat, whether to post it: a decision card with two choices' },
   'chat-code': { host: 'demo-host', port: 4388, about: 'one agent whose reply has inline code and a highlighted TypeScript block' },
+  'chat-textfile': { host: 'demo-host', port: 4388, about: 'one agent that sent a Markdown file and a Python file in the chat: their previews' },
+  'canvas-markdown': { module: 'chat-textfile', arg: 'canvas', host: 'demo-host', port: 4388, about: "helperbot's canvas holds a Markdown part: a short plan with a heading, list, table, quote and code" },
   'chat-markdown': { host: 'demo-host', port: 4388, about: 'one agent whose reply is Markdown: heading, lists, a table, a quote, inline code and a code block' },
   'call-speed': { host: 'demo-host', port: 4388, about: 'one agent with a short spoken chat, and how fast this computer heard each answer: its last turns on two versions' },
   'talk-caption': { module: 'home', arg: 'long-caption', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's last reply is a long summary of a sample run, so a call on the chat can show the whole of it" },

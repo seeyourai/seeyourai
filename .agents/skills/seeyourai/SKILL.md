@@ -252,7 +252,7 @@ numbers, a status list, a page of the dashboard. Decisions in conversation go in
   id `root`. Besides the standard parts: `Metric` (`label`, `value` as a string, `delta`, `trend` up/down/flat,
   `deltaTone` good/bad/neutral, `note`), `Bars` (`items` of `{label, value, note?}`, `max`, `unit`),
   `Badge` (`text`, `tone`), `Item` (`title`, `description`, `badge`, `tone`), `Link` (`url`, `text`) and
-  `Section` (`title`, `eyebrow`, `description`, `children`); a `Card` may have a `title`. Tones: outline,
+  `Section` (`title`, `eyebrow`, `description`, `children`) and `Markdown` (`text`: a document with headings, lists, tables, code and https links; never HTML); a `Card` may have a `title`. Tones: outline,
   brand, ok, info, warn, attention, dashed. Make the things to tap `Button`s and put the item's id in the
   action's `context`.
 - A tap arrives as a message from them: `[canvas tap: <name> on <component id> — <context>]`. They can
