@@ -798,6 +798,12 @@ export class ApiError extends Error {
   }
 }
 
+type ConfirmFresh = {
+  /** Allow a read to open the owner sheet when the server asks for fresh proof. */
+  confirmFresh?: () => boolean
+  signal?: AbortSignal
+}
+
 /** 401 with a `login` page: this browser is not (or no longer) signed in. Go there, and come back. */
 function signInIfAsked(status: number, body: unknown): void {
   if (status !== 401 || typeof location === 'undefined') return
@@ -812,15 +818,19 @@ function signInIfAsked(status: number, body: unknown): void {
  */
 async function request(
   path: string,
-  o: { method?: 'GET' | 'POST' | 'PUT'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal; /** What this does, for the sign-in sheet if the owner is asked for. */ action?: string } = {},
+  o: ConfirmFresh & { method?: 'GET' | 'POST' | 'PUT'; json?: unknown; body?: BodyInit; type?: string; /** What this does, for the sign-in sheet if the owner is asked for. */ action?: string } = {},
 ): Promise<Response> {
   const res = await send(path, o)
   if (res.ok) return res
   const body: unknown = await res.json().catch(() => null)
   // "Only the owner can change this": sign in right here, then do what was tapped, once more.
-  // Only for something the person did (not a background read), and only where a sheet is mounted.
-  const refusal = (o.method ?? 'GET') !== 'GET' && hasOwnerSignInHost() ? ownerRefusalOf(res.status, body, o.action ?? actionFor(path)) : null
-  if (refusal && (await askOwnerSignIn(refusal))) {
+  // A foreground read can also ask for fresh proof. Background reads leave the sheet alone.
+  const write = (o.method ?? 'GET') !== 'GET'
+  const refusal = (write || o.confirmFresh) && !o.signal?.aborted && hasOwnerSignInHost()
+    ? ownerRefusalOf(res.status, body, o.action ?? actionFor(path))
+    : null
+  if (refusal && (write || (refusal.reason === 'confirm-it-is-you' && o.confirmFresh?.()))
+    && (await askOwnerSignIn(refusal)) && !o.signal?.aborted) {
     const again = await send(path, o)
     if (again.ok) return again
     const body2: unknown = await again.json().catch(() => null)
@@ -1292,7 +1302,8 @@ export const api = {
   sdkRemoveKey: (bot: string) => postJSON<SdkState & { ok: true }>(`/api/bot/${encodeURIComponent(bot)}/sdk`, { action: 'remove-key' }),
   sdkWorkspace: (bot: string, id: string) => postJSON<SdkState & { ok: true }>(`/api/bot/${encodeURIComponent(bot)}/sdk`, { action: 'workspace', id }),
   sdkRetry: (bot: string) => postJSON<SdkState & { ok: true; retried: number }>(`/api/bot/${encodeURIComponent(bot)}/sdk`, { action: 'retry' }),
-  sdkTranscript: (bot: string) => getJSON<{ bot: string; entries: SdkTranscriptEntry[] }>(`/api/bot/${encodeURIComponent(bot)}/sdk-transcript`),
+  sdkTranscript: (bot: string, o?: ConfirmFresh) => requestJSON<{ bot: string; entries: SdkTranscriptEntry[] }>(
+    `/api/bot/${encodeURIComponent(bot)}/sdk-transcript`, { ...o, action: 'open the agent transcript' }),
   provider: (bot: string) => getJSON<ProviderState>(`/api/bot/${encodeURIComponent(bot)}/provider`),
   providerModels: (bot: string) => getJSON<ModelList>(`/api/bot/${encodeURIComponent(bot)}/provider/models`),
   setProvider: (bot: string, choice: ProviderChoice) =>
@@ -1341,15 +1352,15 @@ export const api = {
     postJSON<{ ok: true; sent: string; queued: boolean }>(
       `/api/bot/${encodeURIComponent(bot)}/send-command`, { command }),
 
-  termSessions: () => getJSON<TermSessions>('/api/terminal/sessions'),
-  termPane: (name: string) => getJSON<TermPane>(`/api/terminal/${encodeURIComponent(name)}`),
+  termSessions: (o?: ConfirmFresh) => requestJSON<TermSessions>('/api/terminal/sessions', { ...o, action: 'open Terminal' }),
+  termPane: (name: string, o?: ConfirmFresh) => requestJSON<TermPane>(`/api/terminal/${encodeURIComponent(name)}`, { ...o, action: 'open Terminal' }),
   termSend: (name: string, text: string) => postJSON<{ ok: true }>(`/api/terminal/${encodeURIComponent(name)}/send`, { text }),
   termKey: (name: string, key: string) => postJSON<{ ok: true }>(`/api/terminal/${encodeURIComponent(name)}/send`, { key }),
   // Spawn an ad-hoc session; kill only touches adhoc-* sessions.
   termSpawn: (opts: { name?: string; cwd?: string; cmd?: string }) =>
     postJSON<{ ok: true; session: string; cwd: string; cmd: string }>('/api/terminal/spawn', opts),
   termKill: (name: string) => postJSON<{ ok: true }>(`/api/terminal/${encodeURIComponent(name)}/kill`, {}),
-  termAccess: () => getJSON<TermAccess>('/api/terminal-access'),
+  termAccess: (o?: ConfirmFresh) => requestJSON<TermAccess>('/api/terminal-access', { ...o, action: 'open Terminal' }),
 
   // The agent canvas (lib/channels/canvas.ts): what the bot has put up, and a tap on it.
   canvas: (bot: string) => getJSON<{ bot: string; canvas: CanvasState }>(`/api/bot/${encodeURIComponent(bot)}/canvas`),
