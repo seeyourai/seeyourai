@@ -615,7 +615,7 @@ name. An agent with no picture yet shows a card, **Give the agent a face**, at t
 The choice is one line in the agent's declaration, `BOT_PICTURE=avatar`, `BOT_PICTURE=image`,
 `BOT_PICTURE=emoji:🦊:teal` or `BOT_PICTURE=text:GB:rose`, so it travels with the agent's other
 settings and other computers see it in the agent list. An uploaded picture is kept beside the
-agent as `picture.webp` (or `.png` / `.jpg`) and served the same way as an avatar still, so other
+agent as `agent-picture.webp` (or `.png` / `.jpg`) and served the same way as an avatar still, so other
 computers see it too. The older `BOT_EMOJI` still shows until a picture is chosen. The
 Avatar still is the same for every agent (Eye-agent); an agent's own `avatar.vrm` shows only on the
 Talk page.

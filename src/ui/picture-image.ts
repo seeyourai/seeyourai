@@ -7,7 +7,7 @@ import { MAX_PICTURE_IMAGE_BYTES } from '../lib/bot/picture.ts'
 /** The square the page sends: sharp at the largest picture on a 3x screen, and still small. */
 export const PICTURE_IMAGE_PX = 256
 
-/** Where the uploaded still is, before or after it is the chosen kind. `version` makes a new one a new address. */
+/** Where the chosen image is. `version` makes a new one a new address. */
 export function pictureImageUrl(bot: string, version = ''): string {
   const v = version ? `?v=${encodeURIComponent(version)}` : ''
   return `/api/bot/${encodeURIComponent(bot)}/picture-image${v}`
@@ -17,7 +17,7 @@ export function pictureImageUrl(bot: string, version = ''): string {
 export async function hasPictureImage(bot: string): Promise<boolean> {
   if (bot.includes('@')) return false
   try {
-    const res = await fetch(pictureImageUrl(bot), { method: 'HEAD', cache: 'no-store' })
+    const res = await fetch(`${pictureImageUrl(bot)}?stored=1`, { method: 'HEAD', cache: 'no-store' })
     return res.ok
   } catch {
     return false
