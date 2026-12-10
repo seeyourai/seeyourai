@@ -10,6 +10,7 @@ import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { ChannelChips, LinksSection } from './bot-badges.tsx'
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, parseBotCmd } from '../botcmd.ts'
+import { isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../../lib/bot/channel-flags.ts'
 import { BillingPanel } from './BillingPanel.tsx'
 import { ProviderPanel } from './ProviderPanel.tsx'
 import { Pick } from './form-parts.tsx'
@@ -107,15 +108,19 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
     setPermission(p.permission)
     const knownSpecs = new Set(KNOWN_CHANNELS.map(c => c.spec))
     setBase(p.base); setModel(p.model); setEffort(p.effort); setFlags(p.flags)
-    setChans(new Set(p.channels.filter(c => knownSpecs.has(c))))
-    setOtherChans(p.channels.filter(c => !knownSpecs.has(c)).join(' '))
+    const known = (c: string) => knownSpecs.has(c) || isTelegramChannel(c)
+    setChans(new Set(p.channels.filter(known)))
+    setOtherChans(p.channels.filter(c => !known(c)).join(' '))
     setRest(p.rest.join(' ')); setDirty(false)
   }, [value])
 
   // Known channels first in canonical order, then anything unrecognized verbatim —
   // so an unusual channel spec survives a round-trip through this editor untouched.
+  const channelsFor = (spec: string) => spec === OWN_TELEGRAM_CHANNEL
+    ? [...chans].filter(isTelegramChannel)
+    : chans.has(spec) ? [spec] : []
   const allChannels = [
-    ...KNOWN_CHANNELS.filter(c => chans.has(c.spec)).map(c => c.spec),
+    ...KNOWN_CHANNELS.flatMap(c => channelsFor(c.spec)),
     ...otherChans.trim().split(/\s+/).filter(Boolean),
   ]
   const built = buildBotCmd(base, model, flags, allChannels, rest.trim() ? rest.trim().split(/\s+/) : [], effort, permission)
@@ -124,7 +129,8 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
     setDirty(true)
   }
   const toggleChan = (spec: string, on: boolean) => {
-    setChans(prev => { const n = new Set(prev); if (on) n.add(spec); else n.delete(spec); return n })
+    const remove = channelsFor(spec)
+    setChans(prev => on ? new Set([...prev, spec]) : new Set([...prev].filter(c => !remove.includes(c))))
     setDirty(true)
   }
   const effortOpts = EFFORT_OPTIONS.some(o => o.value === effort)
@@ -168,7 +174,7 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
         </div>
         <div className="flex flex-wrap gap-x-4">
           {KNOWN_CHANNELS.map(c => (
-            <Toggle key={c.spec} id={`chan-${c.spec}`} checked={chans.has(c.spec)} onChange={on => toggleChan(c.spec, on)}>
+            <Toggle key={c.spec} id={`chan-${c.spec}`} checked={channelsFor(c.spec).length > 0} onChange={on => toggleChan(c.spec, on)}>
               <span className={MONO}>{c.label}</span>
               <span className={NOTE}>{c.hint}</span>
             </Toggle>

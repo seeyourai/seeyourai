@@ -400,7 +400,7 @@ describe('start, stop, remove', () => {
 
 describe('telegram', () => {
   const TOKEN = '123456789:AAHsecretSECRETsecret_-x'
-  const TG = 'plugin:telegram@claude-plugins-official'
+  const TG = 'server:telegram'
   const env = (name: string) => readFileSync(join(bh, 'bots', `${name}.env`), 'utf8')
   const accessFile = (name: string) => join(bh, 'channels', name, 'telegram', 'access.json')
   /** Telegram, as the test says it answers; every address asked is kept. */
@@ -443,7 +443,7 @@ describe('telegram', () => {
     const base = await up()
     const on = await tg(base, { action: 'enable' })
     expect([on.status, on.body.changed, on.body.enabled]).toEqual([200, true, true])
-    expect(env('one')).toContain(`BOT_CMD='claude --dangerously-skip-permissions --dangerously-load-development-channels ${TG} server:mail server:web'`)
+    expect(env('one')).toContain(`BOT_CMD='claude --dangerously-skip-permissions --dangerously-load-development-channels server:mail server:web ${TG}'`)
     expect((await tg(base, { action: 'enable' })).body.changed).toBe(false)
     const got = await fetch(`${base}/api/bot/one/telegram`)
     const text = await got.text()
@@ -453,6 +453,17 @@ describe('telegram', () => {
     expect([off.status, off.body.changed, off.body.enabled]).toEqual([200, true, false])
     expect(env('one')).toContain("BOT_CMD='claude --dangerously-skip-permissions --dangerously-load-development-channels server:mail server:web'")
     expect(env('one')).toContain(`TELEGRAM_BOT_TOKEN=${TOKEN}`)
+  })
+
+  test('enabling an existing plugin leaves it in place until it is turned off', async () => {
+    declare('one', `BOT_CMD='claude --channels plugin:telegram@claude-plugins-official'\nTELEGRAM_BOT_TOKEN=${TOKEN}\n`)
+    const before = env('one')
+    const base = await up()
+    expect((await tg(base, { action: 'enable' })).body).toMatchObject({ enabled: true, changed: false })
+    expect(env('one')).toBe(before)
+    expect((await tg(base, { action: 'disable' })).body).toMatchObject({ enabled: false, changed: true })
+    expect((await tg(base, { action: 'enable' })).body).toMatchObject({ enabled: true, changed: true })
+    expect(env('one')).toContain(`BOT_CMD='claude --dangerously-load-development-channels ${TG}'`)
   })
 
   test('a token another bot has: that bot is named, the token is not', async () => {

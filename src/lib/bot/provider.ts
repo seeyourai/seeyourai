@@ -20,7 +20,7 @@ import type { EnvRecord } from './env-file.ts'
 import { endTurn, leaveTurn, LOOKS_RUNNING_MS, looksRunningFile, looksRunningOk, ONE_AT_A_TIME } from '../claude/turn.ts'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { applyTypedDelivery } from '../channels/delivery.ts'
-import { setChannel, TELEGRAM_CHANNEL } from './channel-flags.ts'
+import { setTelegramChannel } from './channel-flags.ts'
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434'
 /** Nothing listens on the discard port: where a bad declaration's env points. */
@@ -176,7 +176,7 @@ export function resolveProvider(i: ResolveProviderInput): BotProvider | undefine
  * unless BOT_CMD already picked a mode.
  */
 export function providerBotCmd(p: BotProvider, botCmd: string): string {
-  botCmd = setChannel(botCmd, TELEGRAM_CHANNEL, false)
+  botCmd = setTelegramChannel(botCmd, false)
   if (p.error || BYPASS.test(botCmd) || /--permission-mode\b/.test(botCmd)) return botCmd
   return `${botCmd} --permission-mode default`
 }

@@ -45,8 +45,7 @@ const SERVER_CHANNEL_RE = /^server:([\w.-]+)$/
 const PLUGIN_CHANNEL_RE = /^plugin:([^@\s]+)@(\S+)$/
 const CHANNEL_FLAGS = new Set(['--channels', '--dangerously-load-development-channels'])
 
-/** Every channel a BOT_CMD declares, plugin: AND server:, with its process marker.
- *  channel-health tracks only plugin channels, because it KILLS on absence. */
+/** Every channel a BOT_CMD declares, plugin: AND server:, with its process marker. */
 export function declaredChannels(botCmd: string): DeclaredChannel[] {
   const tokens = botCmd.split(/\s+/).filter(Boolean)
   const out: DeclaredChannel[] = []

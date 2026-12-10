@@ -11,7 +11,7 @@ import { launcherOf } from '../lib/core/assets.ts'
 import { ensureBotSkillsDir, harnessSkillsDir } from '../lib/bot/skills-dir.ts'
 import { librarySkillsDir, parseSkillList, SKILLS_KEY } from '../lib/bot/library-skills.ts'
 import { hasChannelFlag, isChannelServerSpec, mergeMcpServer, removeMcpServer, telegramServerSpec } from '../lib/channels/channel-setup.ts'
-import { channelsOf } from '../lib/bot/channel-flags.ts'
+import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 
 async function ensureGitignoreLine(path: string, line: string): Promise<void> {
@@ -22,7 +22,8 @@ async function ensureGitignoreLine(path: string, line: string): Promise<void> {
     // no .gitignore yet — appendFile below creates it.
   }
   if (content.split('\n').includes(line)) return
-  await appendFile(path, `${line}\n`)
+  const newline = content && !content.endsWith('\n') ? '\n' : ''
+  await appendFile(path, `${newline}${line}\n`)
 }
 
 // Harness skills as gitignored symlinks in the bot. A bot's own (non-symlink) skill of the
@@ -131,6 +132,45 @@ export async function provisionTelegramEnv(ctx: BotContext): Promise<void> {
   const lines = [`TELEGRAM_BOT_TOKEN=${ctx.telegramBotToken}`]
   if (ctx.telegramChatId) lines.push(`TELEGRAM_CHAT_ID=${ctx.telegramChatId}`)
   await writeFile(join(ctx.telegramStateDir, '.env'), `${lines.join('\n')}\n`, { mode: 0o600 })
+}
+
+const TELEGRAM_RULE_MARKER = '<!-- Managed by seeyourai -->'
+const telegramRule = (tool: string) =>
+  `${TELEGRAM_RULE_MARKER}\n\nFor Telegram messages, call \`${tool}\` with the chat_id from the message.\n`
+const SERVER_TELEGRAM_RULE = telegramRule('mcp__telegram__reply')
+const PLUGIN_TELEGRAM_RULE = telegramRule('mcp__plugin_telegram_telegram__reply')
+
+/** Refresh our project rule at launch, including when BOT_CMD was edited by hand. */
+export async function provisionTelegramInstructions(ctx: BotContext): Promise<void> {
+  const channels = ctx.provider ? [] : channelsOf(ctx.botCmd)
+  const rule = channels.includes(OWN_TELEGRAM_CHANNEL) ? SERVER_TELEGRAM_RULE
+    : channels.some(isTelegramChannel) ? PLUGIN_TELEGRAM_RULE : null
+  const claudeDir = join(ctx.botDir, '.claude')
+  const rulePath = 'rules/seeyourai-telegram.md'
+  const file = join(claudeDir, rulePath)
+  const ignoreRule = () => ensureGitignoreLine(join(claudeDir, '.gitignore'), `/${rulePath}`)
+  const stat = await lstat(file).catch(e => {
+    if (e.code !== 'ENOENT') throw e
+    return null
+  })
+  if (!stat) {
+    if (!rule) return
+    await mkdir(join(claudeDir, 'rules'), { recursive: true })
+    await ignoreRule()
+    await writeFile(file, rule, { flag: 'wx' }).catch(e => {
+      if (e.code !== 'EEXIST') throw e
+    })
+    return
+  }
+  if (!stat.isFile()) return
+  const before = await readFile(file, 'utf8')
+  if (!before.startsWith(TELEGRAM_RULE_MARKER)) return
+  if (!rule) {
+    await unlink(file)
+    return
+  }
+  await ignoreRule()
+  if (before !== rule) await writeFileAtomic(file, rule)
 }
 
 // seeyourai's own Telegram channel (channels/telegram, `server:telegram`) is an MCP server in the

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { buildBotCmd, parseBotCmd } from '../src/ui/botcmd.ts'
+import { buildBotCmd, KNOWN_CHANNELS, parseBotCmd } from '../src/ui/botcmd.ts'
 import { declaredPluginChannels } from '../src/lib/channels/channel-health.ts'
 
 const TELEGRAM = 'plugin:telegram@claude-plugins-official'
@@ -10,6 +10,15 @@ const CHANNELS = [TELEGRAM, 'server:mail', 'server:web']
 // silently un-reaches a bot — and then channel-health restart-loops it for the
 // channel it was told to load but never got.
 describe('buildBotCmd channel flags', () => {
+  test('the Telegram checkbox defaults to the built-in server and reads existing plugin specs', () => {
+    const spec = KNOWN_CHANNELS.find(c => c.label === 'Telegram')!.spec
+    expect(buildBotCmd('claude', '', new Set(), [spec], []))
+      .toBe('claude --dangerously-load-development-channels server:telegram')
+    const p = parseBotCmd(`claude --channels='${TELEGRAM}'`)
+    expect(p.channels).toEqual([TELEGRAM])
+    expect(buildBotCmd(p.base, p.model, p.flags, p.channels, p.rest)).toBe(`claude --channels ${TELEGRAM}`)
+  })
+
   test('a mix of plugin: and server: goes in ONE flag, never two', () => {
     const cmd = buildBotCmd('claude', '', new Set(), CHANNELS, [])
     expect(cmd).toContain(`--dangerously-load-development-channels ${TELEGRAM} server:mail server:web`)

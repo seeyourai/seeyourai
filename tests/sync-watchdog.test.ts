@@ -8,7 +8,7 @@ import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import type { BotProvider } from '../src/lib/bot/provider.ts'
 import { autosync, pushWithRebase, watchdogSyncRepo } from '../src/commands/sync.ts'
-import { provisionAgentFolder, provisionHooks, provisionMcpApproval, provisionSkills, provisionTelegramEnv, provisionTelegramPluginOff, provisionTelegramServer } from '../src/commands/bot-folder.ts'
+import { provisionAgentFolder, provisionHooks, provisionMcpApproval, provisionSkills, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from '../src/commands/bot-folder.ts'
 import { mkdtemp } from './tmp'
 
 async function git(dir: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -811,6 +811,44 @@ describe('provisionTelegramEnv (telegram plugin token file)', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+})
+
+test('the managed Telegram reply rule follows switches and preserves user instructions', async () => {
+  const botDir = await tempDir()
+  const ctx = makeTestCtx('helperbot', { botDir, seeyouraiHome: botDir })
+  const agents = join(botDir, 'AGENTS.md')
+  const claude = join(botDir, 'CLAUDE.md')
+  const rulePath = '.claude/rules/seeyourai-telegram.md'
+  const rule = join(botDir, rulePath)
+  const gitignore = join(botDir, '.claude', '.gitignore')
+  expect((await git(botDir, ['init', '-q'])).code).toBe(0)
+  await mkdir(join(botDir, '.claude'))
+  await writeFile(gitignore, '/settings.local.json')
+  await writeFile(agents, '# Helperbot\n')
+  await writeFile(claude, '# Helperbot instructions\n')
+  const plugin = 'claude --channels plugin:telegram@claude-plugins-official'
+  const server = 'claude --dangerously-load-development-channels server:telegram'
+  const setup = (botCmd: string) => provisionTelegramInstructions({ ...ctx, botCmd })
+
+  await setup(plugin)
+  expect(await readFile(rule, 'utf8')).toContain('mcp__plugin_telegram_telegram__reply')
+  expect((await git(botDir, ['check-ignore', '--', rulePath])).stdout).toBe(rulePath)
+  await writeFile(rule, '<!-- Managed by seeyourai -->\n\nOld reply instructions.\n')
+  await setup(server)
+  expect(await readFile(rule, 'utf8')).toContain('mcp__telegram__reply')
+  await setup(plugin)
+  expect(await readFile(rule, 'utf8')).toContain('mcp__plugin_telegram_telegram__reply')
+  expect(await readFile(gitignore, 'utf8')).toBe('/settings.local.json\n/rules/seeyourai-telegram.md\n')
+  await writeFile(rule, '<!-- Managed by seeyourai -->\n\nOld reply instructions.\n')
+  await setup('claude')
+  expect(await Bun.file(rule).exists()).toBe(false)
+
+  await writeFile(rule, 'Use the reply tool named in the channel message.\n')
+  await setup(server)
+  await setup('claude')
+  expect(await readFile(rule, 'utf8')).toBe('Use the reply tool named in the channel message.\n')
+  expect(await readFile(agents, 'utf8')).toBe('# Helperbot\n')
+  expect(await readFile(claude, 'utf8')).toBe('# Helperbot instructions\n')
 })
 
 describe('provisionTelegramServer (.mcp.json follows BOT_CMD for server:telegram)', () => {

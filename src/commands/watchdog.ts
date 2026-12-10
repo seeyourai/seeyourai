@@ -16,6 +16,7 @@ import {
 } from '../lib/system/git.ts'
 import {
   CHANNEL_WAIT_MS,
+  checkedChannelSpec,
   declaredPluginChannels,
   hasSplitChannelFlags,
   verifyChannelsAfterLaunch,
@@ -32,6 +33,7 @@ import {
   readClaudeVersion,
   recordGoodVersion,
 } from '../lib/claude/claude-version.ts'
+import { OWN_TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
 import { writeStartedFrom } from '../lib/bot/started-from-file.ts'
@@ -46,7 +48,7 @@ import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
 import { notify, launchFastExitsPath } from './notify.ts'
 import { sleep } from '../lib/system/proc.ts'
 import { watchdogSyncRepo } from './sync.ts'
-import { provisionAgentFolder, provisionTelegramEnv, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
+import { provisionAgentFolder, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
 import { checkLaunchDelivery, planLaunchDelivery, undeliveredSnapshot, type DeliveryDeps } from './delivery.ts'
 import { runAgyOnce } from './agy-watchdog.ts'
 import { runCodexOnce } from './codex-watchdog.ts'
@@ -167,6 +169,9 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   await provisionTelegramEnv(ctx)
   await provisionTelegramServer(ctx, log)
   await provisionTelegramPluginOff(ctx, log)
+  await provisionTelegramInstructions(ctx).catch(err =>
+    log(`Could not update the Telegram reply instructions. ${err instanceof Error ? err.message : String(err)}`),
+  )
 
   // So the back-online ping can tell a deliberate restart (0) from a crash-loop relaunch
   // (>0) and throttle only the loop. See notify.ts readLaunchFastExits.
@@ -231,30 +236,37 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
     )
   }
 
-  // A declared plugin channel can silently fail to spawn (channel-health.ts): watch for it
+  // A declared plugin channel or Telegram poller can silently fail to start: watch for it
   // in the background and bounce the agent. Not when messages are typed: channels are off for
   // it, or it doesn't use them.
   void verifyChannelsAfterLaunch(delivery.mode === 'typed' ? '' : ctx.botCmd, child.pid, fileLog, {
     // Say WHAT changed: claude is a binary that updates itself.
     diagnose: async missing => {
       const drift = await claudeVersionDrift(ctx.stateDir, claudeBinFromBotCmd(ctx.botCmd))
-      const specs = missing.map(c => `plugin:${c.name}@${c.marketplace}`).join(', ')
-      // Name only a cause we have CHECKED.
-      const splitFlags = hasSplitChannelFlags(ctx.botCmd)
-      const cause = splitFlags
-        ? `CONFIRMED on this BOT_CMD: channels are split across --channels AND ` +
-          `--dangerously-load-development-channels. claude keeps the development list and silently drops the rest, ` +
-          `so ${specs} is never loaded. Put every channel in the ONE development flag.`
-        : `Channels are correctly in a single flag and ${specs} is spelled fine, so BOT_CMD is NOT the problem. ` +
-          `Do NOT just restart it on its own — that does not fix this. ` +
-          `Look at whether claude even TRIED: ~/Library/Caches/claude-cli-nodejs/<cwd-slug>/ has one ` +
-          `mcp-logs-<server>/ dir per server, with a file named for each launch. If every other server wrote one ` +
-          `for this launch and the channel wrote NOTHING, claude dropped it from its config before starting it, ` +
-          `and the cause is configuration, not a race. The known cause of that is a per-project MCP allowlist ` +
-          `(enabledMcpServers) in ~/.claude.json, keyed to the GIT ROOT and therefore shared by every bot in the ` +
-          `repo — created by toggling any single server in /mcp. The harness now repairs that before launch, so if ` +
-          `you are reading this, it is something new: check for "1 setup issue: MCP" in the claude debug log.`
-      return `${describeDrift(drift)} ${cause} Full log: ${ctx.logFile}`
+      const diagnosis = [describeDrift(drift)]
+      const missingSpecs = missing.map(checkedChannelSpec)
+      if (missingSpecs.includes(OWN_TELEGRAM_CHANNEL)) {
+        diagnosis.push('Check the Telegram token and the mcp-logs-telegram log for this launch.')
+      }
+      const specs = missingSpecs.filter(spec => spec !== OWN_TELEGRAM_CHANNEL).join(', ')
+      if (specs) {
+        // Name only a cause we have CHECKED.
+        const splitFlags = hasSplitChannelFlags(ctx.botCmd)
+        diagnosis.push(splitFlags
+          ? `CONFIRMED on this BOT_CMD: channels are split across --channels AND ` +
+            `--dangerously-load-development-channels. claude keeps the development list and silently drops the rest, ` +
+            `so ${specs} is never loaded. Put every channel in the ONE development flag.`
+          : `Channels are correctly in a single flag and ${specs} is spelled fine, so BOT_CMD is NOT the problem. ` +
+            `Do NOT just restart it on its own — that does not fix this. ` +
+            `Look at whether claude even TRIED: ~/Library/Caches/claude-cli-nodejs/<cwd-slug>/ has one ` +
+            `mcp-logs-<server>/ dir per server, with a file named for each launch. If every other server wrote one ` +
+            `for this launch and the channel wrote NOTHING, claude dropped it from its config before starting it, ` +
+            `and the cause is configuration, not a race. The known cause of that is a per-project MCP allowlist ` +
+            `(enabledMcpServers) in ~/.claude.json, keyed to the GIT ROOT and therefore shared by every bot in the ` +
+            `repo — created by toggling any single server in /mcp. The harness now repairs that before launch, so if ` +
+            `you are reading this, it is something new: check for "1 setup issue: MCP" in the claude debug log.`)
+      }
+      return [...diagnosis, `Full log: ${ctx.logFile}`].join(' ')
     },
     onHealthy: async () => {
       await recordGoodVersion(ctx.stateDir, await readClaudeVersion(claudeBinFromBotCmd(ctx.botCmd)))
@@ -282,7 +294,8 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
       // notify() POSTs the Bot API directly, so it arrives with the channel down.
       await notify(
         ctx,
-        `🛑 ${ctx.botName}: ${missing.map(c => c.name).join(', ')} channel FAILED TO SPAWN — no process appeared ` +
+        `🛑 ${ctx.botName}: ${missing.map(c => c.name).join(', ')} channel FAILED TO SPAWN — no ` +
+          (missing.some(c => checkedChannelSpec(c) === OWN_TELEGRAM_CHANNEL) ? 'running poller found ' : 'process appeared ') +
           `within ${Math.round(CHANNEL_WAIT_MS / 1000)}s of launch, across ${afterRestarts} restart attempts. ` +
           `${diagnosis} ` +
           `GIVING UP on channel restarts: the agent is LEFT RUNNING and fine everywhere else, but it is OFF on ` +

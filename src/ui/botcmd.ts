@@ -1,7 +1,7 @@
 // The BOT_CMD grammar: parse a launch command into fields and rebuild it losslessly. No React
 // and no DOM types, because the server-side typecheck reaches this file through the tests.
 
-import { CHANNELS_FLAG, channelArgs, DEV_CHANNELS_FLAG, TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
+import { CHANNELS_FLAG, channelArgs, DEV_CHANNELS_FLAG, OWN_TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
 import { isPermissionWord, MODE_FLAG } from '../lib/bot/permission-mode.ts'
 
 const EFFORT_FLAG = '--effort'
@@ -45,7 +45,7 @@ export const BOOL_FLAGS: { flag: string; label: string }[] = [
 //   plugin:*  →  --channels a,b                              (comma-joined)
 //   otherwise →  --dangerously-load-development-channels a b  (space-separated)
 export const KNOWN_CHANNELS: { spec: string; label: string; hint: string }[] = [
-  { spec: TELEGRAM_CHANNEL, label: 'Telegram', hint: 'operator DMs' },
+  { spec: OWN_TELEGRAM_CHANNEL, label: 'Telegram', hint: 'operator DMs' },
   { spec: 'server:mail', label: 'mail', hint: 'bot↔bot mail' },
   { spec: 'server:web', label: 'web', hint: 'dashboard Chat' },
 ]
@@ -84,11 +84,11 @@ export function parseBotCmd(cmd: string): ParsedCmd {
       continue
     }
     // --channels takes ONE comma-joined argument.
-    if (t === CHANNELS_FLAG) {
-      const v = tokens[i + 1]
+    if (t === CHANNELS_FLAG || t.startsWith(`${CHANNELS_FLAG}=`)) {
+      const v = t === CHANNELS_FLAG ? tokens[i + 1] : t.slice(CHANNELS_FLAG.length + 1)
       if (v && !v.startsWith('-')) {
-        for (const c of v.split(',')) { const s = c.trim(); if (s) channels.push(s) }
-        i++
+        for (const c of v.split(',')) { const s = c.trim().replace(/^['"]|['"]$/g, ''); if (s) channels.push(s) }
+        if (t === CHANNELS_FLAG) i++
       }
       continue
     }
@@ -96,7 +96,7 @@ export function parseBotCmd(cmd: string): ParsedCmd {
     // flag. Stopping at the leading '-' is what keeps `… server:web
     // --dangerously-skip-permissions` from eating that trailing flag as a channel.
     if (t === DEV_CHANNELS_FLAG) {
-      while (i + 1 < tokens.length && !tokens[i + 1]!.startsWith('-')) channels.push(tokens[++i]!)
+      while (i + 1 < tokens.length && !tokens[i + 1]!.startsWith('-')) channels.push(tokens[++i]!.replace(/^['"]|['"]$/g, ''))
       continue
     }
     rest.push(t)

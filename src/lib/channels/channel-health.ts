@@ -1,16 +1,15 @@
-// Check after a launch that a bot's declared plugin channels came up. One can silently
+// Check after a launch that a bot's declared plugin channels and Telegram poller came up. One can silently
 // fail to spawn: no error, no log, a session that looks healthy and a deaf bot.
 // launch-gate.ts makes that rarer; this is the backstop.
 //
-// PLUGIN channels only: each is a long-running child process, so its absence means
-// something. `server:web` spawns no process, and checking it would restart-loop a healthy
-// bot.
+// Other built-in channels keep their own delivery checks.
 
 import { descendantPids, pidAlive, readProcTable, sleep, type ProcRow } from '../system/proc.ts'
 import { existsSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { channelsOf } from '../bot/channel-flags.ts'
+import { channelsOf, hasChannel, OWN_TELEGRAM_CHANNEL } from '../bot/channel-flags.ts'
+import { runsChannelServer } from './channel-setup.ts'
 import type { Logger } from '../core/log.ts'
 
 export interface PluginChannel {
@@ -21,6 +20,13 @@ export interface PluginChannel {
   /** Substring that identifies the channel's process in a ps listing. */
   marker: string
 }
+
+const BUILT_IN_TELEGRAM = { name: 'telegram', marker: '/channels/telegram/server.ts', marketplace: undefined } as const
+type CheckedChannel = PluginChannel | typeof BUILT_IN_TELEGRAM
+type ReadMissing = (pid: number, channels: CheckedChannel[]) => Promise<CheckedChannel[]>
+
+export const checkedChannelSpec = (c: CheckedChannel): string =>
+  c.marketplace ? `plugin:${c.name}@${c.marketplace}` : OWN_TELEGRAM_CHANNEL
 
 /** A healthy spawn takes a few seconds; the rest is slack for a cold plugin cache and a
  *  loaded machine. */
@@ -125,27 +131,34 @@ export function declaredPluginChannels(botCmd: string): PluginChannel[] {
 }
 
 /** Which of `channels` have no process under `pid`. */
-export function channelsMissingIn(pid: number, channels: PluginChannel[], rows: readonly Pick<ProcRow, 'pid' | 'ppid' | 'command'>[]): PluginChannel[] {
+export function channelsMissingIn<C extends CheckedChannel>(
+  pid: number, channels: C[], rows: readonly (Pick<ProcRow, 'pid' | 'ppid' | 'command'> & Partial<Pick<ProcRow, 'stat'>>)[],
+): C[] {
   if (!rows.length) return [] // no process table — can't tell, don't cry wolf
   const mine = descendantPids(pid, rows)
-  const commands = rows.filter(r => mine.has(r.pid)).map(r => r.command)
-  return channels.filter(c => !commands.some(cmd => cmd.includes(c.marker)))
+  const children = rows.filter(r => mine.has(r.pid) && !r.stat?.startsWith('Z'))
+  return channels.filter(c => !children.some(r => c.marketplace
+    ? r.command.includes(c.marker)
+    : runsChannelServer(r.command, c.name)))
 }
 
-/** Poll until every declared plugin channel has a live process under `pid`. Returns the
+const missingProcesses: ReadMissing = async (pid, channels) => channelsMissingIn(pid, channels, await readProcTable())
+
+/** Poll until every checked channel comes up under `pid`. Returns the
  *  ones missing at the deadline (empty = healthy). */
 async function awaitChannels(
   pid: number,
-  channels: PluginChannel[],
+  channels: CheckedChannel[],
+  readMissing: ReadMissing,
   waitMs = CHANNEL_WAIT_MS,
   pollMs = POLL_MS,
-): Promise<PluginChannel[]> {
+): Promise<CheckedChannel[]> {
   if (!channels.length) return []
 
   const deadline = Date.now() + waitMs
   let missing = channels
   for (;;) {
-    missing = channelsMissingIn(pid, channels, await readProcTable())
+    missing = await readMissing(pid, channels)
     if (!missing.length) return []
     if (Date.now() >= deadline) return missing
     await sleep(pollMs)
@@ -161,16 +174,17 @@ async function awaitChannels(
  */
 export async function watchForLateChannels(
   pid: number,
-  channels: PluginChannel[],
+  channels: CheckedChannel[],
   watchMs = POST_GIVEUP_WATCH_MS,
   pollMs = POST_GIVEUP_POLL_MS,
   alive: (p: number) => boolean = pidAlive,
+  readMissing: ReadMissing = missingProcesses,
 ): Promise<'recovered' | 'absent' | 'agent-gone'> {
   if (!channels.length) return 'recovered'
   const deadline = Date.now() + watchMs
   for (;;) {
     if (!alive(pid)) return 'agent-gone'
-    if (!channelsMissingIn(pid, channels, await readProcTable()).length) return 'recovered'
+    if (!(await readMissing(pid, channels)).length) return 'recovered'
     if (Date.now() >= deadline) return 'absent'
     await sleep(pollMs)
   }
@@ -202,7 +216,7 @@ export interface ChannelDecision {
  * killing the agent and report it. `rand` is for the jitter; `() => 0.5` gives the exact delay.
  */
 export function channelRecovery(
-  missing: PluginChannel[],
+  missing: CheckedChannel[],
   priorRestarts: number,
   ceiling = CHANNEL_RESTART_CEILING,
   rand: () => number = Math.random,
@@ -235,17 +249,17 @@ export async function verifyChannelsAfterLaunch(
     /** Restarts before conceding; 0 never bounces the agent for this. */
     ceiling?: number
     /** The WHY for the log and the alert, chiefly the claude version change. */
-    diagnose?: (missing: PluginChannel[]) => Promise<string>
+    diagnose?: (missing: CheckedChannel[]) => Promise<string>
     /** The channels are present: the running claude version is known-good. */
     onHealthy?: () => Promise<void>
     /** Durable one-alert-per-streak latch. `read()` true: already reported. */
     alertLatch?: { read: () => Promise<boolean>; set: (v: boolean) => Promise<void> }
-    onDegraded?: (missing: PluginChannel[], decision: ChannelDecision) => Promise<void>
-    onGaveUp?: (missing: PluginChannel[], afterRestarts: number, diagnosis: string) => Promise<void>
+    onDegraded?: (missing: CheckedChannel[], decision: ChannelDecision) => Promise<void>
+    onGaveUp?: (missing: CheckedChannel[], afterRestarts: number, diagnosis: string) => Promise<void>
     onRecovered?: (afterRestarts: number) => Promise<void>
     streak?: ChannelStreak
     /** Which channels are missing NOW, read again right before a relaunch. Default: the process table. */
-    recheck?: (pid: number, channels: PluginChannel[]) => Promise<PluginChannel[]>
+    recheck?: ReadMissing
     /** The settle wait; a test passes its own clock. */
     wait?: (ms: number) => Promise<void>
     /** Is the launch still the one running? Default: the pid is alive. */
@@ -254,10 +268,11 @@ export async function verifyChannelsAfterLaunch(
 ): Promise<void> {
   const streak = opts.streak ?? watchdogStreak
   try {
-    const channels = declaredPluginChannels(botCmd)
+    const channels: CheckedChannel[] = declaredPluginChannels(botCmd)
+    if (hasChannel(botCmd, OWN_TELEGRAM_CHANNEL)) channels.push(BUILT_IN_TELEGRAM)
     if (!channels.length) return
 
-    const missing = await awaitChannels(pid, channels, opts.waitMs ?? CHANNEL_WAIT_MS)
+    const missing = await awaitChannels(pid, channels, missingProcesses, opts.waitMs ?? CHANNEL_WAIT_MS)
     const priorRestarts = streak.restarts
     const decision = channelRecovery(missing, priorRestarts, opts.ceiling)
     streak.restarts = decision.restarts
@@ -275,8 +290,7 @@ export async function verifyChannelsAfterLaunch(
       return
     }
 
-    const names = missing.map(c => `${c.name}@${c.marketplace}`).join(', ')
-
+    const names = missing.map(c => c.marketplace ? `${c.name}@${c.marketplace}` : checkedChannelSpec(c)).join(', ')
     if (decision.action === 'give-up') {
       // The agent stays up. This is the one message a human gets.
       const alreadyReported = streak.gaveUp || (await opts.alertLatch?.read().catch(() => false)) === true
@@ -285,8 +299,8 @@ export async function verifyChannelsAfterLaunch(
         await opts.alertLatch?.set(true).catch(() => {})
         const diagnosis = (await opts.diagnose?.(missing).catch(() => '')) || ''
         await log(
-          `channel check: ${names} FAILED TO SPAWN — expected a process matching ` +
-            `${missing.map(c => c.marker).join(', ')} within ${Math.round((opts.waitMs ?? CHANNEL_WAIT_MS) / 1000)}s ` +
+          `channel check: ${names} FAILED TO SPAWN — expected a live child process for each channel` +
+            ` within ${Math.round((opts.waitMs ?? CHANNEL_WAIT_MS) / 1000)}s ` +
             `of launch, found none, across ${decision.restarts} restart(s). GIVING UP on channel restarts.` +
             (diagnosis ? ` ${diagnosis}` : '') +
             ` The agent is LEFT RUNNING; it can neither send nor receive on ${names} until this is fixed.`,
@@ -294,7 +308,7 @@ export async function verifyChannelsAfterLaunch(
         await opts.onGaveUp?.(missing, decision.restarts, diagnosis)
       }
       // Keep looking: a channel that turns up late must clear the latch. Detached.
-      void watchForLateChannels(pid, missing)
+      void watchForLateChannels(pid, missing, undefined, undefined, opts.alive)
         .then(async outcome => {
           // 'absent': the give-up stands. 'agent-gone': a relaunch owns the latch now.
           if (outcome !== 'recovered') return
@@ -304,7 +318,7 @@ export async function verifyChannelsAfterLaunch(
           await opts.alertLatch?.set(false).catch(() => {})
           await log(
             `channel check: ${names} came up on its own after we gave up — recovered. ` +
-              `It was late, not absent; the FAILED TO SPAWN alert above is now stale.`,
+              `The earlier channel alert is now stale.`,
           )
           await opts.onRecovered?.(decision.restarts).catch(() => {})
           await opts.onHealthy?.().catch(() => {})
@@ -330,7 +344,7 @@ export async function verifyChannelsAfterLaunch(
     // Look again: the plugin can connect late, after the deadline. A healthy agent is never
     // relaunched on a reading that is minutes old.
     if (!(opts.alive ?? pidAlive)(pid)) return // already gone: the watchdog loop relaunches it
-    const stillMissing = await (opts.recheck ?? ((p, c) => readProcTable().then(rows => channelsMissingIn(p, c, rows))))(pid, channels)
+    const stillMissing = await (opts.recheck ?? missingProcesses)(pid, channels)
     if (!stillMissing.length) {
       streak.restarts = 0
       await log(`channel check: ${names} connected during the settle wait (late, not absent) — NOT relaunching`)

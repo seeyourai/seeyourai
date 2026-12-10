@@ -19,7 +19,7 @@ import { isModelId, withModelFlag } from '../lib/harness/model-choices.ts'
 import { isOllamaModel } from '../lib/harness/ollama-models.ts'
 import { PROVIDER_KEYS, providerUrl } from '../lib/bot/provider.ts'
 import { DEFAULT_PERMISSION_ARGS, SKIP_FLAG, setPermissionMode } from '../lib/bot/permission-mode.ts'
-import { channelArgs, channelsOf, TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
+import { channelArgs, channelsOf, setTelegramChannel } from '../lib/bot/channel-flags.ts'
 import { sdkAuthFileOf, sdkKeyConfigured } from '../lib/harness/sdk-auth.ts'
 import { listModels, ProviderSaveError, readProviderState, saveProvider, type ProviderPaths } from './bot-provider.ts'
 
@@ -215,8 +215,8 @@ function commentedClaudeCmd(text: string): string | null {
 
 /** The launch command a fresh Claude Code agent gets, with this agent's channels (mail, web, and Telegram when it has a token). All behind the development flag: with both flags Claude Code drops `--channels`. */
 export function stockClaudeCmd(raw: EnvRecord): string {
-  const channels = ['server:mail', 'server:web', ...(raw.TELEGRAM_BOT_TOKEN?.trim() ? [TELEGRAM_CHANNEL] : [])]
-  return ['claude', ...DEFAULT_PERMISSION_ARGS, '--no-chrome', '--remote-control', ...channelArgs(channels)].join(' ')
+  const cmd = ['claude', ...DEFAULT_PERMISSION_ARGS, '--no-chrome', '--remote-control', ...channelArgs(['server:mail', 'server:web'])].join(' ')
+  return raw.TELEGRAM_BOT_TOKEN?.trim() ? setTelegramChannel(cmd, true) : cmd
 }
 
 /**
