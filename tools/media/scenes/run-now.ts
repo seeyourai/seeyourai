@@ -19,14 +19,19 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-button"]')`,
     final: `${text('Runs on this computer. You hear back once')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run now'`,
   }),
+  ...pair('run-now-billed', "A card's page for an agent that runs on the Agent SDK: Run now says before the press that an API key pays for it", 'board', {
+    ...base, path: '/bot/helperbot/task/task-7', answer: { ...jobsOf([]), '**/api/bot/helperbot/harness': { bot: 'helperbot', current: 'claude-agent-sdk', harnesses: [], imports: [], usesTelegram: false, previous: {} } },
+    ready: `${drawn} && !!document.querySelector('[data-testid="run-now-button"]')`,
+    final: `${text('Billed to an API key (Agent SDK), not your plan.')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run now'`,
+  }),
   ...pair('run-now-running', "A card's page (In Progress) while its job runs on demo-linux: its state and the way to the run, and no second button", 'board', {
     ...base, path: '/bot/helperbot/task/task-2', answer: jobsOf([job({}, 'TASK-2')]),
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-job"]')`,
     final: `${text('Running on demo-linux · 6m')} && !document.querySelector('[data-testid="run-now-button"]') && !!document.querySelector('#run-j-5c2e91')`,
   }),
   ...pair('run-now-ended', "A card's page after its job ended: Done on demo-linux, the way to the run, and Run again", 'board', {
-    ...base, path: '/bot/helperbot/task/task-7', answer: jobsOf([job({ status: 'done', outcome: 'done', endedAt: NOW - ago('2m'), card: { bot: 'helperbot', id: 'TASK-7', written: 4, noteAt: 0, started: true, closed: true } })]),
+    ...base, path: '/bot/helperbot/task/task-7', answer: jobsOf([job({ status: 'done', outcome: 'done', endedAt: NOW - ago('2m'), runner: 'agent-sdk', billing: 'api-key', costUsd: 0.0421, tokens: { input: 38200, output: 3100 }, modelUsed: 'claude-example-1', card: { bot: 'helperbot', id: 'TASK-7', written: 4, noteAt: 0, started: true, closed: true } })]),
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-job"]')`,
-    final: `${text('Done on demo-linux · 4m')} && ${text('Run again goes to this computer')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run again'`,
+    final: `${text('Done on demo-linux · 4m')} && ${text('Agent SDK · API key · $0.04 · 41.3k tokens')} && ${text('Run again goes to this computer')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run again'`,
   }),
 ]

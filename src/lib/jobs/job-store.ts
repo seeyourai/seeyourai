@@ -6,8 +6,9 @@
 // ends at once; a claimed or running one is told on its next heartbeat reply and ends when the
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
-import { runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner } from './run-record.ts'
-export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner } from './run-record.ts'
+import { billingOfRunner, cleanTokens } from './job-runner.ts'
+import { runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
+export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 
 export type JobStatus = 'queued' | 'claimed' | 'running' | 'done' | 'failed' | 'cancelled'
 export const FINAL: readonly JobStatus[] = ['done', 'failed', 'cancelled']
@@ -111,6 +112,14 @@ export interface Job {
   billing?: JobBilling
   /** What the runner reported it cost, in US dollars; absent = not known (never a guess). */
   costUsd?: number
+  /** What the runner reported it used (input, output, cache); absent = not reported. */
+  tokens?: JobTokens
+  /** The model the runner said it ran, as opposed to `model`, the one asked for. */
+  modelUsed?: string
+  /** The caps an Agent SDK job runs under (the worker clamps them again), and which one stopped it. */
+  maxBudgetUsd?: number
+  maxTurns?: number
+  limitHit?: 'budget' | 'turns'
   /** How it ended; absent while it is open. */
   outcome?: JobOutcome
   /** The agent package sent with it (hash, files, bytes); the package itself is deleted when the job ends. */
@@ -138,12 +147,16 @@ export function newJob(
     timeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
+    runner?: JobRunner
     billing?: JobBilling
+    maxBudgetUsd?: number
+    maxTurns?: number
     package?: JobPackage
   },
   now: number,
 ): Job {
   const t = Math.round(o.timeoutSec ?? DEFAULT_TIMEOUT_S)
+  const runner = o.runner ?? runnerOf(o.harness)
   return {
     id: o.id, worker: o.worker, prompt: o.prompt, status: 'queued', createdAt: now,
     timeoutSec: Math.min(MAX_TIMEOUT_S, Math.max(10, Number.isFinite(t) ? t : DEFAULT_TIMEOUT_S)),
@@ -154,8 +167,10 @@ export function newJob(
     ...(o.model ? { model: o.model } : {}),
     ...(o.askedBy ? { askedBy: o.askedBy } : {}),
     ...(o.askedBy || o.card ? { agent: o.askedBy ?? o.card!.bot } : {}),
-    ...(runnerOf(o.harness) ? { runner: runnerOf(o.harness) } : {}),
-    ...(o.billing ? { billing: o.billing } : {}),
+    ...(runner ? { runner } : {}),
+    ...((o.billing ?? billingOfRunner(runner)) ? { billing: o.billing ?? billingOfRunner(runner) } : {}),
+    ...(runner === 'agent-sdk' && o.maxBudgetUsd ? { maxBudgetUsd: o.maxBudgetUsd } : {}),
+    ...(runner === 'agent-sdk' && o.maxTurns ? { maxTurns: o.maxTurns } : {}),
     ...(o.package ? { package: o.package } : {}),
     ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false }, notice: { state: 'due' as const } } : {}),
   }
@@ -234,7 +249,7 @@ function end(job: Job, status: JobStatus, now: number, reason?: string, more: Pa
 }
 
 /** The worker reports the end. Asked to stop, anything short of done counts as cancelled. */
-export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -244,7 +259,10 @@ export function finish(job: Job, worker: string, o: { status?: unknown; result?:
   const exitCode = typeof o.exitCode === 'number' && Number.isInteger(o.exitCode) ? o.exitCode : null
   // Cost only when the runner gave a real number; a blocked run is a done one that stopped on a question.
   const costUsd = typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) && o.costUsd >= 0 && o.costUsd < 1e6 ? o.costUsd : undefined
-  const more: Partial<Job> = { result, exitCode, ...(costUsd !== undefined ? { costUsd } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}) }
+  const tokens = cleanTokens(o.tokens)
+  const modelUsed = typeof o.modelUsed === 'string' && /^[\w.:/@+-]{1,120}$/.test(o.modelUsed) ? o.modelUsed : undefined
+  const limitHit = o.limitHit === 'budget' || o.limitHit === 'turns' ? o.limitHit : undefined
+  const more: Partial<Job> = { result, exitCode, ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 

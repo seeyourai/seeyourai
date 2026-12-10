@@ -225,6 +225,29 @@ MCP server other than the job's own, a plugin that is not built in, a tool outsi
 or agent that does not ship with Claude Code, no sandbox, a permission mode other than `dontAsk`, or a key from a helper program.
 The check also stops a job whose first event is not that report, or whose report does not arrive within 45 seconds. It detects after Claude Code has started, so a hook or key helper would already have run: the real protection is `--setting-sources ''` plus `--strict-mcp-config`, and this check is a second net that makes a failure of that visible. (`bot` on the answer route is self-declared: it prevents mistakes, not a hostile local caller.) (A new Claude Code release that adds a bundled skill or command may need `src/lib/jobs/init-guard.ts` updated.)
 
+## Which runner a job uses, and what it is billed to
+
+A job runs on one of two runners, both Claude. The record of every job (the Runs lists and the card's job box) says which, what it was billed to, and what it cost, in small text.
+
+| Runner | Billed to | Notes |
+|---|---|---|
+| `claude-code` (default) | Whatever the computer is logged in with (usually its plan; shown as unknown until set) | `claude -p`. A cost shown beside a plan is the list price of what it used, not a charge. |
+| `agent-sdk` | An Anthropic API key | The Claude Agent SDK. Use it when a plan is near its limit, or when you want a job paid by key. |
+
+The runner is chosen in this order: `--runner` on `seeyourai job run`, else a label on the card (`runner:agent-sdk` or `runner:claude-code`), else the agent's own "Runs on" setting (an agent that runs on the Agent SDK sends its jobs there), else `claude-code`. A label that names no runner is refused, not guessed. Codex, Antigravity and Grok jobs keep their `--harness` setting and have no runner choice.
+
+An Agent SDK job has exactly the limits of a Claude Code job: the same tools, only the job's own tool server, no user, project or local settings, plugins, hooks, MCP servers or memory (a `CLAUDE.md`, `.mcp.json` or `.claude/settings.json` planted in the job's folder does not load), its own folder as the working folder, the same deny rules and Bash sandbox, the same environment allowlist, and the same time limit. The worker checks the real start-up report of Claude Code before the job does anything, and stops the job if more was loaded than asked for, or if the key did not come from the job's key file. If a limit cannot be held, the job is refused with the reason, never run looser.
+
+**Only the owner starts a job billed to a key.** The Run now button and the owner's signed-in dashboard can; an agent cannot start one by asking, not even for its own key (who an agent says it is is not proof). The card box says "Billed to an API key" before you press.
+
+**Caps.** An Agent SDK job stops at a spending cap (default $5) and a turn cap (default 100), and the record says when one stopped it. Set them on a card (labels `budget:2.50`, `turns:40`) or on an agent (`BOT_JOB_MAX_BUDGET_USD`, `BOT_JOB_MAX_TURNS`); never above $100 and 1000 turns.
+
+**A Linux computer needs `bubblewrap` and `socat` installed** for any job: the job runs only inside Claude Code's Bash sandbox and fails with that reason when it cannot start, never without it.
+
+**Keys stay on the computer they were given to.** An Agent SDK job needs a key on the computer that runs it, and a computer with none refuses the job. A key file that cannot be used (others can read it, or it is not a file) fails the job with that reason; it never falls through to another key. The worker looks, in order, for the job's agent's own key on that computer (`seeyourai agent config <agent> sdk-key`, then its bill-to-key key), but only if the agent allows jobs from this main computer (`BOT_JOBS_FROM` in its declaration: the main computer's node ids, or `*`; this computer's own agents are always allowed here), then this computer's key for jobs: a file `job-credentials/anthropic-api-key` in the seeyourai home, one line, readable by you only (`chmod 600`). The key is never in an agent package, a job, an event, a log or the record. While the job runs it is a private file in the worker's run folder (which the job's sandbox cannot read), named by Claude Code's key helper, and it is deleted when the job ends. It is not in the job's environment.
+
+The record keeps the runner, the model the runner said it ran, the billing (`plan` or `api-key`), and the cost and token counts when the runner reports them (the `result` line of Claude Code's stream-json carries both). A number the runner did not report is shown as unknown, never estimated.
+
 ## What a job can and cannot do
 
 A job **can**:

@@ -25,7 +25,7 @@ export type InitCheck = { ok: true } | { ok: false; why: string }
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => (typeof x === 'string' ? x : String((x as { name?: unknown })?.name ?? '?'))) : [])
 
 /** Check a parsed init event. `withTools`: the job's own tool server is expected, and is the only server allowed. */
-export function checkInit(init: Record<string, unknown>, o: { withTools: boolean }): InitCheck {
+export function checkInit(init: Record<string, unknown>, o: { withTools: boolean; /** An Agent SDK job: its key comes from the key helper the worker wrote, and from nowhere else. */ keyHelper?: boolean }): InitCheck {
   const ver = typeof init.claude_code_version === 'string' ? init.claude_code_version.slice(0, 40) : 'this version'
   const added = (what: string, list: string[]): InitCheck => ({ ok: false, why: `Claude Code ${ver} added ${what} ${list.slice(0, 5).map(x => `'${x}'`).join(', ')}; update the allowlist in init-guard.ts` })
   const bad = (why: string): InitCheck => ({ ok: false, why })
@@ -52,6 +52,9 @@ export function checkInit(init: Record<string, unknown>, o: { withTools: boolean
   if (agents.length) return added('the agent', agents)
   if (init.sandbox_enabled !== true) return bad('the sandbox was not on')
   if (init.permissionMode !== 'dontAsk') return bad(`the permission mode was ${String(init.permissionMode)}, not dontAsk`)
-  if (init.apiKeySource === 'apiKeyHelper') return bad('the key came from a helper program')
+  if (o.keyHelper) {
+    // The job is billed to an API key; any other source (a plan login, an environment key) means the bill would go somewhere else.
+    if (init.apiKeySource !== 'apiKeyHelper') return bad(`the API key did not come from the job's key file (source: ${String(init.apiKeySource).slice(0, 40)})`)
+  } else if (init.apiKeySource === 'apiKeyHelper') return bad('the key came from a helper program')
   return { ok: true }
 }

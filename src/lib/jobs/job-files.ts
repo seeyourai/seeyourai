@@ -22,7 +22,7 @@ import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.
 import type { BuiltPackage } from './agent-package.ts'
 import {
   claim, finish, isFinal, JOB_ID_RE, MAX_JOB_EVENT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
-  type Job, type JobBilling, type JobEvent, type JobHarness, type Step,
+  type Job, type JobBilling, type JobEvent, type JobHarness, type JobRunner, type Step,
 } from './job-store.ts'
 
 /** How the owner and the main agent hear a job ended (commands/job-notice-send.ts); tests pass fakes. */
@@ -64,7 +64,10 @@ export interface JobService {
     timeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
+    runner?: JobRunner
     billing?: JobBilling
+    maxBudgetUsd?: number
+    maxTurns?: number
     /** Makes the agent package for the job once its id is known; an error refuses the job (nothing is saved). */
     buildPackage?: (jobId: string) => Promise<BuiltPackage>
     /** Runs inside the jobs chain right after the job is saved (the card moves here, so nothing can end the job between). Must not throw. */
@@ -76,11 +79,11 @@ export interface JobService {
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   cancel(id: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; tools?: boolean }): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; tools?: boolean; sdk?: boolean }): Promise<{ job: Job; jobKey: string } | null>
   /** The package of a job, for the worker it is on and only with the job's key; null when there is none (any more). */
   getPackage(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown }): Promise<Step>
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown }): Promise<Step>
   /** A job's tool call (lib/jobs/job-tools.ts): only with the job's own key, only about that job. */
   tool(id: string, worker: string, jobKey: string | null, call: unknown): Promise<ToolResult>
   /** The agent or owner answers a question (the oldest open one when none is named). */
@@ -393,6 +396,12 @@ export function createJobService(o: JobServiceOpts): JobService {
       // Likewise a job for an agent expects the job tools (ask, propose, done): an older worker has none to give it.
       if (step.job.agent && features.tools === false && ['claude', 'ollama'].includes(step.job.harness ?? 'claude')) {
         const ended = finish(step.job, worker, { status: 'failed', result: 'this job is for an agent and expects the job tools (ask, propose, done), and this worker is too old to give them: update it (seeyourai update) and run the job again', exitCode: null }, now())
+        if (ended.ok) { await save(ended.job); wake() }
+        return null
+      }
+      // The Agent SDK runner is new: an older worker would run the job with `claude -p` and the record would say otherwise.
+      if (step.job.runner === 'agent-sdk' && features.sdk === false) {
+        const ended = finish(step.job, worker, { status: 'failed', result: 'this job asks for the Agent SDK runner, and this worker is too old to run it: update it (seeyourai update) and run the job again, or set the runner to claude-code', exitCode: null }, now())
         if (ended.ok) { await save(ended.job); wake() }
         return null
       }
