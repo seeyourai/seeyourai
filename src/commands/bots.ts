@@ -3,6 +3,7 @@
 // are thin IO around it.
 
 import { BOT_ID_KEY, newBotId } from '../lib/bot/bot-id.ts'
+import { DEFAULT_COMPACT_TOKENS, DEFAULT_IDLE_CLEAR_MINUTES } from '../lib/bot/idle-defaults.ts'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -99,6 +100,10 @@ export function renderBotEnvScaffold(name: string, opts: BotEnvScaffoldOpts = {}
   lines.push('# TELEGRAM_STATE_DIR=')
   lines.push('# SEEYOURAI_VERSION=v2026.12.1')
   lines.push(opts.gitSync ? `GIT_SYNC=${opts.gitSync}` : '# GIT_SYNC=off')
+  // Clear (or compact) the session after this many idle minutes: a cold prompt cache re-sends
+  // the whole history at full price (commands/idle-clear.ts). 0 turns it off.
+  lines.push(`IDLE_CLEAR_MINUTES=${DEFAULT_IDLE_CLEAR_MINUTES}`)
+  lines.push(`# IDLE_COMPACT_TOKENS=${DEFAULT_COMPACT_TOKENS}   (compact instead of clear when the context is at least this big)`)
   return lines.join('\n') + '\n'
 }
 

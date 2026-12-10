@@ -17,7 +17,12 @@
 // It is only safe because bots write their state to disk as they go (held
 // messages, caches, logs). Anything held only in context is lost by a clear.
 //
-// OPT-IN per bot: set IDLE_CLEAR_MINUTES in the bot's .env. Unset or 0 = off.
+// ON for every agent made from now on (IDLE_CLEAR_MINUTES=30 is written into its .env); an agent
+// without the key, made earlier, stays off. 0 = off.
+//
+// Why: the prompt cache lasts about an hour. An agent idle past that re-sends its whole history at
+// the cache-write price on its next message. A small session is cleared; one holding at least
+// IDLE_COMPACT_TOKENS (default 100000) is compacted instead, so it keeps its thread.
 //
 // ONE clear per quiet spell. The clear restarts the idle clock like any activity, so without a
 // memory of it a bot nobody talks to was cleared again every IDLE_CLEAR_MINUTES, all day, on a
@@ -34,7 +39,8 @@ import { tmuxAvailable, hasSession, capturePane, sendKeysLiteral, sendEnter } fr
 import { inputBoxState, looksBlockedOnPrompt } from '../lib/bot/prompt-detect.ts'
 import { showsTurn } from '../lib/claude/turn.ts'
 import { projectsRoot } from '../lib/claude/transcript.ts'
-import { findNewestAssistantTurn } from './auth-health-check.ts'
+import { DEFAULT_COMPACT_TOKENS } from '../lib/bot/idle-defaults.ts'
+import { findNewestAssistantTurn, findNewestInboundMs } from './auth-health-check.ts'
 
 /** Is it safe to type into this pane? `busy` = a turn is running (or the pane can't be seen), `blocked` = a numbered prompt is open. */
 export function paneFree(pane: string | null): 'free' | 'busy' | 'blocked' {
@@ -46,7 +52,24 @@ export function paneFree(pane: string | null): 'free' | 'busy' | 'blocked' {
 
 export type ClearDecision =
   | { clear: false; reason: 'disabled' | 'busy' | 'blocked' | 'not-idle-yet' | 'already-clear' }
-  | { clear: true; reason: 'idle' }
+  | { clear: true; reason: 'idle'; action: IdleAction }
+
+export type IdleAction = 'clear' | 'compact'
+
+export { DEFAULT_COMPACT_TOKENS }
+
+/** Pure: `/compact` when the session's context is known and at least `compactTokens`, else `/clear`. */
+export function idleAction(contextTokens: number | null | undefined, compactTokens: number = DEFAULT_COMPACT_TOKENS): IdleAction {
+  if (!contextTokens || contextTokens <= 0) return 'clear'
+  if (!(compactTokens > 0)) return 'clear'
+  return contextTokens >= compactTokens ? 'compact' : 'clear'
+}
+
+/** IDLE_COMPACT_TOKENS from the .env; unset or not a positive number = the default. */
+export function compactTokensOf(raw: string | undefined): number {
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_COMPACT_TOKENS
+}
 
 /**
  * Pure decision: should we send `/clear` right now?
@@ -69,7 +92,7 @@ export function decideClear(args: {
   if (free !== 'free') return { clear: false, reason: free }
   if (idleMs < thresholdMs) return { clear: false, reason: 'not-idle-yet' }
   if (!turnSinceClear) return { clear: false, reason: 'already-clear' }
-  return { clear: true, reason: 'idle' }
+  return { clear: true, reason: 'idle', action: 'clear' }
 }
 
 /**
@@ -84,6 +107,23 @@ export function idleFacts(o: { now: number; markerMs: number; lastTurnMs: number
   const lastActive = Math.max(o.markerMs, o.lastTurnMs ?? 0)
   const turnSinceClear = o.clearedMs === null || o.lastTurnMs === null || o.lastTurnMs > o.clearedMs
   return { idleMs: o.now - lastActive, turnSinceClear }
+}
+
+/**
+ * Pure: what to believe about the transcript right after a `/compact`. Compaction writes records of
+ * its own (the summary, and an assistant record carrying the whole old context as its usage), so
+ * until a REAL inbound message arrives after it, nothing in the transcript counts as activity or as
+ * the context size: the session is already compacted. After one, the newest assistant turn counts,
+ * but its size only if it answers that message.
+ */
+export function afterCompact(o: { clearedMs: number; inboundMs: number | null; turnMs: number | null; tokens: number | null }): {
+  turnSinceClear: boolean
+  lastTurnMs: number | null
+  tokens: number | null
+} {
+  if (o.inboundMs === null || o.inboundMs <= o.clearedMs) return { turnSinceClear: false, lastTurnMs: null, tokens: null }
+  const answered = o.turnMs !== null && o.turnMs >= o.inboundMs
+  return { turnSinceClear: true, lastTurnMs: Math.max(o.inboundMs, o.turnMs ?? 0), tokens: answered ? o.tokens : null }
 }
 
 function markerPath(ctx: BotContext): string {
@@ -103,19 +143,21 @@ async function readMarkerMs(path: string): Promise<number | null> {
   }
 }
 
-async function readClearedMs(path: string): Promise<number | null> {
+/** The last idle action as written: `<ms>` (a clear, as older versions wrote it) or `<ms> compact`. */
+async function readCleared(path: string): Promise<{ ms: number; action: IdleAction } | null> {
   try {
-    const ms = Number((await readFile(path, 'utf8')).trim())
-    return Number.isFinite(ms) && ms > 0 ? ms : null
+    const [first, second] = (await readFile(path, 'utf8')).trim().split(/\s+/)
+    const ms = Number(first)
+    return Number.isFinite(ms) && ms > 0 ? { ms, action: second === 'compact' ? 'compact' : 'clear' } : null
   } catch {
     return null
   }
 }
 
-function newestTurnMs(ctx: BotContext): number | null {
+function newestTurn(ctx: BotContext): { ms: number | null; contextTokens: number | null } {
   const turn = findNewestAssistantTurn(ctx.botDir, providerProjectsRoot(ctx.provider) ?? projectsRoot())
   const ms = turn ? Date.parse(turn.ts) : NaN
-  return Number.isFinite(ms) ? ms : null
+  return { ms: Number.isFinite(ms) ? ms : null, contextTokens: turn?.contextTokens ?? null }
 }
 
 async function touchMarker(path: string): Promise<void> {
@@ -154,12 +196,27 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
   }
 
   let idleMs = now - markerMs
+  let size = ''
   let decision = decideClear({ pane, idleMs, thresholdMs })
   // The pane and the marker say idle: only now read the transcript (a few stats and a tail).
   if (decision.clear) {
-    const facts = idleFacts({ now, markerMs, lastTurnMs: newestTurnMs(ctx), clearedMs: await readClearedMs(clearedPath(ctx)) })
+    let turn = newestTurn(ctx)
+    const cleared = await readCleared(clearedPath(ctx))
+    let quietSinceCompact = false
+    if (cleared?.action === 'compact') {
+      const a = afterCompact({ clearedMs: cleared.ms, inboundMs: findNewestInboundMs(ctx.botDir, providerProjectsRoot(ctx.provider) ?? projectsRoot()), turnMs: turn.ms, tokens: turn.contextTokens })
+      turn = { ms: a.lastTurnMs, contextTokens: a.tokens }
+      quietSinceCompact = !a.turnSinceClear
+    }
+    // Nothing real since a compact: its own records are not activity, and there is nothing to compact again.
+    const facts = { ...idleFacts({ now, markerMs, lastTurnMs: turn.ms, clearedMs: cleared?.ms ?? null }), ...(quietSinceCompact ? { turnSinceClear: false } : {}) }
     idleMs = facts.idleMs
     decision = decideClear({ pane, thresholdMs, ...facts })
+    if (decision.clear) {
+      const compactAt = compactTokensOf(ctx.raw.IDLE_COMPACT_TOKENS)
+      decision = { ...decision, action: idleAction(turn.contextTokens, compactAt) }
+      size = turn.contextTokens === null ? 'size unknown' : `context ${turn.contextTokens} tokens, compact from ${compactAt}`
+    }
   }
 
   if (!decision.clear) {
@@ -169,12 +226,14 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
     return decision
   }
 
+  const action = decision.action
   // A provider bot runs with permission prompts on (as in run-schedule.ts): only
   // its empty input box is safe to type at, and not every dialog is a known one.
   const clear = async () => {
     const idleMin = Math.round(idleMs / 60_000)
-    await log(`idle ${idleMin}m ≥ ${minutes}m — sending /clear to tmux(${ctx.tmuxSession})`)
-    await sendKeysLiteral(ctx.tmuxSession, '/clear')
+    const cmd = `/${action}`
+    await log(`idle ${idleMin}m ≥ ${minutes}m (${size}) — sending ${cmd} to tmux(${ctx.tmuxSession})`)
+    await sendKeysLiteral(ctx.tmuxSession, cmd)
     await sendEnter(ctx.tmuxSession)
   }
   if (typeWithCare(ctx)) {
@@ -191,6 +250,6 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
     }
   } else await clear()
   await touchMarker(path)
-  await writeFile(clearedPath(ctx), `${now}\n`).catch(() => {})
+  await writeFile(clearedPath(ctx), `${now}${action === 'compact' ? ' compact' : ''}\n`).catch(() => {})
   return decision
 }

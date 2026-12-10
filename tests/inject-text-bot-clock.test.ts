@@ -29,7 +29,7 @@ describe('a bot that answers by its final text', () => {
     writeFileSync(notes, JSON.stringify({ text: 'x', at: Date.now() })) // a paste that may still land
     expect(await idleClear(ctx, async () => {}, Date.now() + 180_000)).toEqual({ clear: false, reason: 'blocked' })
     writeFileSync(notes, before)
-    expect(await idleClear(ctx, async () => {}, Date.now() + 240_000)).toEqual({ clear: true, reason: 'idle' })
+    expect(await idleClear(ctx, async () => {}, Date.now() + 240_000)).toEqual({ clear: true, reason: 'idle', action: 'clear' })
   }, 60000)
 
   test('while one with a reply tool alone still gets them as they come', async () => {

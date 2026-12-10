@@ -17,6 +17,7 @@ import { ProviderPanel } from './ProviderPanel.tsx'
 import { Pick } from './form-parts.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
 import { SdkPanel } from './SdkPanel.tsx'
+import { IdleClearPanel } from './IdleClearPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
 import { HelpersSheet } from './HelpersSheet.tsx'
@@ -538,6 +539,8 @@ export function BotConfigPanel({ bot, sdk }: { bot: string; sdk?: boolean }) {
           <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
           {sdk && <SdkPanel bot={bot} edits={edits} onChanged={() => setDirty(true)} />}
           <BillingPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
+          <IdleClearPanel bot={bot} minutes={entries.find(e => e.key === 'IDLE_CLEAR_MINUTES')?.value ?? ''} tokens={entries.find(e => e.key === 'IDLE_COMPACT_TOKENS')?.value ?? ''}
+            onSaved={() => void load(reveal)} />
           {shownGroups(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
             const telegram = g.title === TELEGRAM_GROUP

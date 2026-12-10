@@ -19,6 +19,9 @@ import {
 } from '../src/commands/bots.ts'
 import { aliasBot, removeAlias, renderAliasWrapper } from '../src/commands/bot-shortcut.ts'
 import { mkdtemp } from './tmp'
+import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { idleClear } from '../src/commands/idle-clear.ts'
+import type { BotContext } from '../src/lib/bot/config.ts'
 
 describe('pure helpers', () => {
   test('isSecretKey flags token/secret/password/apikey/_KEY', () => {
@@ -90,6 +93,18 @@ describe('registry IO', () => {
 
     await removeBot(botsDir, 'demo')
     expect(await listBots(botsDir, home, neverRunning)).toEqual([])
+  })
+
+  test('a new agent gets IDLE_CLEAR_MINUTES=30; one declared earlier without it stays off', async () => {
+    const f = await addBot(botsDir, 'demo')
+    expect(parseEnvFile(await Bun.file(f).text()).IDLE_CLEAR_MINUTES).toBe('30')
+    // An agent made before this default has no such line, and nothing adds one.
+    const old = join(botsDir, 'oldbot.env')
+    await Bun.write(old, 'BOT_ID=bot_x\nTMUX_SESSION=oldbot\n')
+    const ctx = { raw: parseEnvFile(await Bun.file(old).text()), tmuxSession: 'oldbot' } as unknown as BotContext
+    expect(ctx.raw.IDLE_CLEAR_MINUTES).toBeUndefined()
+    expect(await idleClear(ctx, async () => {}, Date.now())).toEqual({ clear: false, reason: 'disabled' })
+    expect(await Bun.file(old).text()).toBe('BOT_ID=bot_x\nTMUX_SESSION=oldbot\n')
   })
 
   test('add refuses to clobber an existing declaration', async () => {

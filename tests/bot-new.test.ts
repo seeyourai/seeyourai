@@ -271,6 +271,12 @@ describe('create', () => {
     expect(Object.keys(JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers).sort()).toEqual(['mail', 'web'])
   })
 
+  test('a new agent clears when idle after 30 minutes, by default', async () => {
+    await createBot(req(), deps())
+    expect(envOf().IDLE_CLEAR_MINUTES).toBe('30')
+    expect(envOf().IDLE_COMPACT_TOKENS).toBeUndefined() // the default applies; the line is only a comment
+  })
+
   test('without Remote Control', async () => {
     await createBot(req({ remoteControl: false }), deps())
     expect(envOf().BOT_CMD).not.toContain('remote-control')

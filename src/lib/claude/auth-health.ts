@@ -19,6 +19,8 @@ export interface AssistantTurn {
   error: string | null
   /** First text content of the turn, for the alert body. */
   text: string
+  /** Size of the context this turn was answered with: input + cache read + cache write tokens. Absent or 0 = unknown. */
+  contextTokens?: number
 }
 
 /** One parsed transcript record -> an assistant turn, or null if it isn't one. */
@@ -41,7 +43,10 @@ export function assistantTurnFromRecord(rec: unknown): AssistantTurn | null {
   } else if (typeof content === 'string') {
     text = content
   }
-  return { ts: r.timestamp, uuid: typeof r.uuid === 'string' ? r.uuid : undefined, error, text }
+  const u = (r.message as { usage?: Record<string, unknown> } | undefined)?.usage
+  const num = (k: string) => (u && typeof u[k] === 'number' && Number.isFinite(u[k] as number) ? (u[k] as number) : 0)
+  const contextTokens = num('input_tokens') + num('cache_read_input_tokens') + num('cache_creation_input_tokens')
+  return { ts: r.timestamp, uuid: typeof r.uuid === 'string' ? r.uuid : undefined, error, text, ...(contextTokens > 0 && !error ? { contextTokens } : {}) }
 }
 
 /**
