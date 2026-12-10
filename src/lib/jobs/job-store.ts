@@ -51,6 +51,19 @@ export interface JobCard {
   closed: boolean
 }
 
+/**
+ * Whether the owner was told how this job ended (lib/jobs/job-notice.ts). Only a job from a card has one, set when
+ * it is made, so a record from before this existed is never told about. `sending` is written BEFORE the message
+ * goes: a crash in between loses one notice and never sends two.
+ */
+export interface JobNotice {
+  state: 'due' | 'held' | 'sending' | 'sent' | 'skipped' | 'unreached'
+  /** When the state last changed (ms). */
+  at?: number
+  /** The text, kept while it is held for the morning and once it is sent. */
+  text?: string
+}
+
 export const JOB_HARNESSES = ['claude', 'antigravity', 'grok', 'codex', 'ollama'] as const
 export type JobHarness = (typeof JOB_HARNESSES)[number]
 
@@ -89,6 +102,8 @@ export interface Job {
   /** The bot that asked, if a bot did. */
   askedBy?: string
   card?: JobCard
+  /** Told once at the end, by the harness (job-notice.ts). Absent = this job is not told about. */
+  notice?: JobNotice
   // The run record (what ran, where, what it cost). All optional: records written before them still load.
   /** The agent the run is for: the one that asked, or owns the card. */
   agent?: string
@@ -142,7 +157,7 @@ export function newJob(
     ...(runnerOf(o.harness) ? { runner: runnerOf(o.harness) } : {}),
     ...(o.billing ? { billing: o.billing } : {}),
     ...(o.package ? { package: o.package } : {}),
-    ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false } } : {}),
+    ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false }, notice: { state: 'due' as const } } : {}),
   }
 }
 

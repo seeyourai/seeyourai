@@ -12,17 +12,26 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { digest, randomToken, timingSafeEqual } from '../access/auth-store.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
-import { changeBoard } from '../bot/board.ts'
+import { changeBoard, loadBoard } from '../bot/board.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import { asksForSecret, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
+import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from './agent-package.ts'
 import {
   claim, finish, isFinal, JOB_ID_RE, MAX_JOB_EVENT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
   type Job, type JobBilling, type JobEvent, type JobHarness, type Step,
 } from './job-store.ts'
+
+/** How the owner and the main agent hear a job ended (commands/job-notice-send.ts); tests pass fakes. */
+export interface JobNotifier {
+  /** Tell the owner through the agent's own channel (its chat, and Telegram if it has it). True = it reached them. */
+  tell(agent: string, text: string): Promise<boolean>
+  /** Mail the agent the result, from the job's plus-address (`agent+j-xxxx`). Best effort. */
+  mail?(agent: string, job: Job, text: string): Promise<void>
+}
 
 export interface JobServiceOpts {
   home: string
@@ -38,6 +47,10 @@ export interface JobServiceOpts {
   }
   now?: () => number
   log?: (line: string) => void
+  /** Who is told, once, when a card's job ends. Absent = nobody is. */
+  notifier?: JobNotifier
+  /** Is it quiet hours now (default 21:30 to 07:00 local)? Notices wait for the morning. */
+  quiet?: (ms: number) => boolean
 }
 
 export interface JobService {
@@ -54,6 +67,8 @@ export interface JobService {
     billing?: JobBilling
     /** Makes the agent package for the job once its id is known; an error refuses the job (nothing is saved). */
     buildPackage?: (jobId: string) => Promise<BuiltPackage>
+    /** Runs inside the jobs chain right after the job is saved (the card moves here, so nothing can end the job between). Must not throw. */
+    afterCreate?: (job: Job) => Promise<void>
   }): Promise<Step>
   get(id: string): Promise<Job | null>
   list(o?: { card?: string; worker?: string; agent?: string }): Promise<Job[]>
@@ -72,6 +87,8 @@ export interface JobService {
   answer(id: string, o: { question?: string; text: string; by: string; force?: boolean }): Promise<{ ok: true; job: Job; question: string } | { ok: false; error: string; status: number }>
   /** Time's effects on every open job (lost, timed out, revoked), and late card notes. */
   sweepAll(): Promise<void>
+  /** Wait until the notices sent so far have gone (the daemon never needs this; tests do). */
+  flushNotices(): Promise<void>
 }
 
 export const jobsDir = (home: string): string => join(home, 'jobs')
@@ -91,7 +108,44 @@ export function createJobService(o: JobServiceOpts): JobService {
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = chain.then(fn)
     chain = run.catch(() => {})
+    // What the change decided to send goes after it, outside the chain: a slow Telegram never holds the jobs.
+    void run.then(kick, kick)
     return run
+  }
+  const quiet = o.quiet ?? inQuietHours
+  /** Notices decided inside the chain, waiting to go. The `sending` marker is already saved for each. */
+  const outbox: { agent: string; /** For the owner; absent = only the mail goes (held for the morning). */ text?: string; ids: string[]; mail?: { job: Job; text: string } }[] = []
+  let flushing: Promise<void> = Promise.resolve()
+  function kick(): void {
+    if (outbox.length) flushing = flushing.then(flush)
+  }
+  async function flush(): Promise<void> {
+    const note = o.notifier
+    for (const n of outbox.splice(0)) {
+      let reached = n.text === undefined
+      if (n.text !== undefined) {
+        try { reached = note ? await note.tell(n.agent, n.text) : false } catch (e) { log(`notice for ${n.ids.join(', ')}: ${e instanceof Error ? e.message : String(e)}`) }
+      }
+      if (n.mail) await note?.mail?.(n.agent, n.mail.job, n.mail.text).catch(e => log(`mail for ${n.mail!.job.id}: ${e instanceof Error ? e.message : String(e)}`))
+      if (reached) {
+        // Delivered: only now is it `sent` (a crash before this leaves `sending`, which is never sent again).
+        if (n.ids.length) await serial(async () => {
+          for (const id of n.ids) {
+            const j = await read(id)
+            if (j?.notice?.state === 'sending') await save({ ...j, notice: { ...j.notice, state: 'sent', at: now() } })
+          }
+        }).catch(() => {})
+        continue
+      }
+      // Said out loud, never silently: the owner was not reached. It is not tried again (that could send twice).
+      log(`NOTICE NOT DELIVERED for ${n.ids.join(', ')} (agent ${n.agent}): ${n.text}`)
+      await serial(async () => {
+        for (const id of n.ids) {
+          const j = await read(id)
+          if (j?.notice?.state === 'sending') await save({ ...j, notice: { ...j.notice, state: 'unreached', at: now() } })
+        }
+      }).catch(() => {})
+    }
   }
   // Long polls wait for a change, not on a clock of their own.
   let waiters: (() => void)[] = []
@@ -166,11 +220,48 @@ export function createJobService(o: JobServiceOpts): JobService {
     return next
   }
 
-  /** Sweep one job: revoked, lost, timed out; then its card. Inside serial. */
+  /**
+   * A card's job has ended and the owner is not told yet: work out what to say and save that it is being said, then
+   * queue it (or hold it for the morning). The main agent's mail goes at once either way: it is not a ping. Inside serial.
+   */
+  const planNotice = async (job: Job): Promise<Job> => {
+    if (!o.notifier || !job.card || job.notice?.state !== 'due' || !isFinal(job.status)) return job
+    const events = await allEvents(job.id)
+    const kind = noticeKind(job, events)
+    if (!kind) {
+      const next = { ...job, notice: { state: 'skipped' as const, at: now() } }
+      await save(next)
+      return next
+    }
+    let title: string | undefined
+    const botDir = await o.botDir(job.card.bot)
+    if (botDir) title = (await loadBoard(botDir, job.card.bot).catch(() => null))?.tasks.find(t => t.id.toLowerCase() === job.card!.id.toLowerCase())?.title
+    const text = noticeText({ job, kind, ...(title ? { title } : {}), events })
+    const held = quiet(now())
+    const next: Job = { ...job, notice: { state: held ? 'held' : 'sending', at: now(), text } }
+    await save(next)
+    // Held: only the mail goes now; the owner's message waits (see releaseHeld).
+    outbox.push({ agent: job.card.bot, ...(held ? {} : { text }), ids: held ? [] : [job.id], mail: { job: next, text } })
+    return next
+  }
+
+  /** Quiet hours are over: every held notice of an agent goes as ONE message. Inside serial. */
+  const releaseHeld = async (jobs: Job[]) => {
+    if (!o.notifier || quiet(now())) return
+    const byAgent = new Map<string, Job[]>()
+    for (const j of jobs) if (j.notice?.state === 'held' && j.card) byAgent.set(j.card.bot, [...(byAgent.get(j.card.bot) ?? []), j])
+    for (const [agent, held] of byAgent) {
+      held.sort((a, b) => (a.endedAt ?? 0) - (b.endedAt ?? 0))
+      for (const j of held) await save({ ...j, notice: { ...j.notice!, state: 'sending', at: now() } })
+      outbox.push({ agent, text: summaryText(held.map(j => j.notice!.text ?? `job ${j.id} ended`)), ids: held.map(j => j.id) })
+    }
+  }
+
+  /** Sweep one job: revoked, lost, timed out; then its card, then telling the owner. Inside serial. */
   const settle = async (job: Job, enrolled: Set<string>): Promise<Job> => {
     const swept = sweep(job, now(), enrolled.has(job.worker))
     if (swept !== job) { await save(swept); wake() }
-    return toCard(swept)
+    return planNotice(await toCard(swept))
   }
   const enrolledNow = async () => {
     const names = new Set((await loadWorkers(o.authDirPath)).workers.map(w => w.name))
@@ -223,7 +314,14 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   const svc: JobService = {
     create: c => serial(async () => {
-      if (!(await enrolledNow()).has(c.worker)) return { ok: false, error: `no worker called '${c.worker}' (seeyourai worker list)`, status: 404 }
+      if (!(await enrolledNow()).has(c.worker)) {
+        return { ok: false, error: c.worker === LOCAL_WORKER ? 'jobs on this computer are off: turn them on under Computers, then run it again' : `no worker called '${c.worker}' (seeyourai worker list)`, status: 404 }
+      }
+      // One open job per card, decided here inside the chain so two presses at once cannot both start one.
+      if (c.card) {
+        const open = (await all()).find(j => !isFinal(j.status) && j.card && j.card.id.toLowerCase() === c.card!.id.toLowerCase() && j.card.bot.toLowerCase() === c.card!.bot.toLowerCase())
+        if (open) return { ok: false, error: `${c.card.id} already has a job (${open.id}, ${open.status} on ${open.worker}): wait for it, or cancel it first`, status: 409 }
+      }
       if (!c.prompt.trim()) return { ok: false, error: 'a job needs a prompt', status: 400 }
       if (Buffer.byteLength(c.prompt) > MAX_PROMPT_BYTES) return { ok: false, error: `the prompt is over ${MAX_PROMPT_BYTES / 1024} KB`, status: 400 }
       let id = newJobId()
@@ -232,7 +330,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (c.buildPackage) {
         try { built = await c.buildPackage(id) } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e), status: 422 } }
       }
-      const { buildPackage: _b, ...rest } = c
+      const { buildPackage: _b, afterCreate, ...rest } = c
       const job = newJob({ id, ...rest, ...(built ? { package: built.record } : {}) }, now())
       if (built) {
         await mkdir(dir, { recursive: true, mode: 0o700 })
@@ -241,6 +339,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       // No package file without a saved job: if the save fails, the file goes too.
       try { await save(job) } catch (e) { await rm(pkgFile(id), { force: true }).catch(() => {}); throw e }
       wake()
+      if (afterCreate) await afterCreate(job).catch(e => log(`job ${id}: after create: ${e instanceof Error ? e.message : String(e)}`))
       return { ok: true, job }
     }),
     get: async id => {
@@ -270,7 +369,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!job) return null
       const next = requestCancel(job, now())
       if (next !== job) { await save(next); wake() }
-      return toCard(next)
+      return planNotice(await toCard(next))
     }),
     claimNext: (worker, waitMs = 0, cap = 1, features = {}) => waitUntil(waitMs, () => serial(async () => {
       const enrolled = await enrolledNow()
@@ -331,7 +430,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!step.ok) return step
       await save(step.job)
       wake()
-      return { ok: true, job: await toCard(step.job) }
+      return { ok: true, job: await planNotice(await toCard(step.job)) }
     }),
     tool: async (id, worker, jobKey, raw) => {
       const parsed = parseToolCall(raw)
@@ -456,8 +555,10 @@ export function createJobService(o: JobServiceOpts): JobService {
     }),
     sweepAll: () => serial(async () => {
       const enrolled = await enrolledNow()
-      for (const j of await all()) if (!isFinal(j.status) || (j.card && !j.card.closed)) await settle(j, enrolled)
+      for (const j of await all()) if (!isFinal(j.status) || (j.card && !j.card.closed) || j.notice?.state === 'due') await settle(j, enrolled)
+      await releaseHeld(await all())
     }),
+    flushNotices: async () => { kick(); await flushing },
   }
   return svc
 }

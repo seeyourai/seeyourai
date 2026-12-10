@@ -72,8 +72,16 @@ async function setup() {
     log: () => {},
   })
   /** A job from the card, claimed by the local runner's name; its key is what the tool server's runner holds. */
+  let started1 = false
   const start = async () => {
-    const made = await jobs.create({ worker: LOCAL_WORKER, prompt: 'do it', askedBy: 'helperbot', card: { bot: 'helperbot', id: cardId } })
+    // A card has one open job at a time: a second job in a test is on a card of its own.
+    let id = cardId
+    if (started1) {
+      await changeBoard(botDir, { action: 'add', title: `Another card ${started.length}` }, new Date())
+      id = (await loadBoard(botDir, 'helperbot')).tasks.at(-1)!.id
+    }
+    started1 = true
+    const made = await jobs.create({ worker: LOCAL_WORKER, prompt: 'do it', askedBy: 'helperbot', card: { bot: 'helperbot', id } })
     if (!made.ok) throw new Error(made.error)
     const got = (await jobs.claimNext(LOCAL_WORKER, 0, 9))!
     started.push({ id: got.job.id, key: got.jobKey })

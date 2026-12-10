@@ -1,0 +1,121 @@
+// The ONE message a card's job sends the owner, at its end (docs/DELEGATION.md "Run now"). Pure: the text,
+// how a job ended, and the quiet hours; the harness sends it (jobs-service in job-files.ts), never the model,
+// so it cannot be forgotten, and never for progress. A job's own words in it are data and are quoted short.
+
+import { computerLabel } from './run-record.ts'
+import { isFinal, type Job, type JobEvent } from './job-store.ts'
+
+/** Quiet from 21:30 to 07:00, local time. A notice that falls in them is held and joined into one morning summary. */
+export const QUIET_FROM_MIN = 21 * 60 + 30
+export const QUIET_UNTIL_MIN = 7 * 60
+
+export function inQuietHours(ms: number): boolean {
+  const d = new Date(ms)
+  const m = d.getHours() * 60 + d.getMinutes()
+  return m >= QUIET_FROM_MIN || m < QUIET_UNTIL_MIN
+}
+
+/** Every notice starts with this, so a line in the chat reads as the harness's and not as a job's. */
+export const NOTICE_PREFIX = 'Job notice: '
+
+export type NoticeKind = 'done' | 'pr' | 'blocked' | 'failed'
+
+/** `host/owner/repo` (lower case, no `.git`) of an http(s), ssh or scp-style repo URL; null when it is not one. */
+export function repoKey(url: string): string | null {
+  const t = url.trim()
+  let host = '', path = ''
+  const scp = /^[\w.-]+@([\w.-]+):(.+)$/.exec(t)
+  if (scp) { host = scp[1]!; path = scp[2]! } else {
+    try { const u = new URL(t); host = u.hostname; path = u.pathname } catch { return null }
+  }
+  const parts = path.replace(/\.git\/?$/i, '').split('/').filter(Boolean)
+  if (!host || parts.length !== 2) return null
+  return `${host}/${parts[0]}/${parts[1]}`.toLowerCase()
+}
+
+/**
+ * The first pull request link the job reported THAT BELONGS TO THE JOB'S OWN REPO, as `{n, url}`; the url is
+ * rebuilt from the parts that matched, never the job's text. A job with no repo, or a link into any other repo, has no PR
+ * here: a job's words are data, and "PR ready" with a link of its choosing is how a notice would be turned on the owner.
+ */
+export function prOf(events: readonly JobEvent[], repo?: string): { n: number; url: string } | null {
+  const want = repo ? repoKey(repo) : null
+  if (!want) return null
+  for (const e of events) {
+    if (e.type !== 'link') continue
+    const m = /^https?:\/\/([^\s/]+)\/([^\s/]+)\/([^\s/]+)\/pull\/(\d+)(?:[/?#]\S*)?$/i.exec(e.url)
+    if (!m || `${m[1]}/${m[2]}/${m[3]}`.toLowerCase() !== want) continue
+    return { n: Number(m[4]), url: `https://${m[1]}/${m[2]}/${m[3]}/pull/${m[4]}` }
+  }
+  return null
+}
+
+/**
+ * How a finished job ended, for the notice; null = no notice (the owner stopped it themselves).
+ * A job that ran out of time was cancelled by the clock, not the owner, and is a failure.
+ */
+export function noticeKind(job: Job, events: readonly JobEvent[]): NoticeKind | null {
+  if (!isFinal(job.status)) return null
+  if (job.status === 'failed') return 'failed'
+  if (job.status === 'cancelled') return job.reason?.startsWith('timed out') ? 'failed' : null
+  if (job.outcome === 'blocked') return 'blocked'
+  return prOf(events, job.repo) ? 'pr' : 'done'
+}
+
+/**
+ * A job's own words (and a card's title) as safe plain text for a line the harness writes: one line, short, and with
+ * everything Markdown reads (links, emphasis, code, HTML) taken out, so they cannot be dressed up as a link or a notice.
+ */
+const oneLine = (s: string, max: number) => {
+  const t = s.replace(/"/g, "'").replace(/[\[\]()<>*_`\\~|#{}]/g, ' ').replace(/\s+/g, ' ').trim()
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t
+}
+
+/** "14 min", "2 h 5 min", "under a minute". */
+export function minutesWords(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60_000))
+  if (m < 1) return 'under a minute'
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
+}
+
+/** The notice, written to stand alone: "SYA-12 *Fix the call button*: PR #340 ready (job on demo-linux, 14 min)." */
+export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; events: readonly JobEvent[] }): string {
+  const { job, kind } = o
+  const head = job.card ? `${job.card.id}${o.title ? ` *${oneLine(o.title, 80)}*` : ''}` : `job ${job.id}`
+  const took = minutesWords((job.endedAt ?? job.createdAt) - (job.startedAt ?? job.claimedAt ?? job.createdAt))
+  const where = `(job on ${computerLabel(job.worker)}, ${took})`
+  switch (kind) {
+    case 'pr': {
+      const pr = prOf(o.events, job.repo)!
+      return `${NOTICE_PREFIX}${head}: PR #${pr.n} ready ${where}. ${pr.url}`
+    }
+    case 'blocked': {
+      const q = oneLine(job.result ?? '', 300)
+      return `${NOTICE_PREFIX}${head}: blocked, it needs an answer ${where}.${q ? ` Question from the job: "${q}"` : ''}`
+    }
+    case 'failed':
+      return `${NOTICE_PREFIX}${head}: failed ${where}. Reason given: "${oneLine(job.reason ?? job.result ?? 'it did not finish', 200)}"`
+    default:
+      return `${NOTICE_PREFIX}${head}: done, ready for you to check ${where}.`
+  }
+}
+
+/** Telegram refuses a message over 4096 characters; the summary stays well under it. */
+const SUMMARY_LINES = 20
+const SUMMARY_CHARS = 3500
+
+/** The one summary sent when quiet hours end: each held notice on its own line, at most 20 and under 3500 characters ("and K more"). One held notice is sent as it is. */
+export function summaryText(texts: readonly string[]): string {
+  if (texts.length === 1) return texts[0]!
+  const head = `${NOTICE_PREFIX}${texts.length} jobs ended while you were away:`
+  const lines: string[] = []
+  let size = head.length
+  for (const t of texts.slice(0, SUMMARY_LINES)) {
+    const line = `- ${t.startsWith(NOTICE_PREFIX) ? t.slice(NOTICE_PREFIX.length) : t}`.slice(0, 400)
+    if (size + line.length + 1 > SUMMARY_CHARS) break
+    lines.push(line)
+    size += line.length + 1
+  }
+  const more = texts.length - lines.length
+  return `${head}\n${lines.join('\n')}${more > 0 ? `\nand ${more} more` : ''}`
+}

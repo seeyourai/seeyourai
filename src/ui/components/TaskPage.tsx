@@ -43,6 +43,7 @@ import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conv
 import { useChatThread } from '../useChatThread.ts'
 import { TimelineView } from './Timeline.tsx'
 import { RunsList } from './RunsList.tsx'
+import { RunNowBox } from './RunNowBox.tsx'
 
 /** Which property's choices are open: one at a time. */
 type Open = 'status' | 'priority' | 'assignee' | 'labels' | null
@@ -156,6 +157,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
           {!readOnly && <Menu bot={bot} task={task} statuses={statuses} onDone={() => leave({ action: 'done', id: task.id })} onSendBack={() => leave({ action: 'sendback', id: task.id })} />}
         </div>
         <Title task={task} act={act} readOnly={readOnly} />
+        {!readOnly && !isDone(task.status, statuses) && <div className="mt-3"><RunNowBox bot={bot} task={task} /></div>}
       </header>
       {host && <ReadOnlyNote host={host} />}
       {error && <ErrorBox error={error} />}
