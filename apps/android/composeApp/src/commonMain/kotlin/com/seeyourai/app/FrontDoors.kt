@@ -148,9 +148,25 @@ data class FrontDoorList(val doors: List<FrontDoor> = emptyList(), val currentId
     }
 }
 
-private fun sameDoor(a: String, b: String) = a.trimEnd('/').equals(b.trimEnd('/'), ignoreCase = true)
-private fun cleanName(name: String, url: String) = name.trim().take(60).ifEmpty { nameFromUrl(url) }
-private fun cleanNote(note: String) = note.trim().take(200)
+/** The same computer: the same origin (default ports dropped) and path, however it was typed. */
+private fun sameDoor(a: String, b: String): Boolean {
+    fun canon(u: String): String {
+        val o = originOf(u) ?: return u.trimEnd('/').lowercase()
+        val rest = u.substringAfter("://").substringAfter('/', "").trimEnd('/')
+        return "$o/$rest"
+    }
+    return canon(a).equals(canon(b), ignoreCase = true)
+}
+
+/** A label or note as the app keeps it: no control, format (including bidi) or line/paragraph separator characters, so it cannot disguise itself in a dialog or a list. */
+fun cleanLabel(s: String): String =
+    s.filter { c ->
+        val cat = c.category
+        cat != CharCategory.CONTROL && cat != CharCategory.FORMAT && cat != CharCategory.LINE_SEPARATOR &&
+            cat != CharCategory.PARAGRAPH_SEPARATOR
+    }.trim()
+private fun cleanName(name: String, url: String) = cleanLabel(name).take(60).trim().ifEmpty { nameFromUrl(url) }
+private fun cleanNote(note: String) = cleanLabel(note).take(200).trim()
 
 /** "https://demo-host:4301/x" -> "demo-host:4301". */
 fun nameFromUrl(url: String): String = url.substringAfter("://").substringBefore('/').substringBefore('?').ifEmpty { url }

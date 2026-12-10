@@ -39,6 +39,10 @@ object SystemBars {
         activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY, argb).apply()
     }
 
+    /** True when the page's last edge colour was a dark one (the dashboard's default): the app's own screens follow it. */
+    fun lastIsDark(context: Context): Boolean =
+        !barIsLight(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY, Color.BLACK))
+
     /** Before the page is up: the colour of last time, else white (the connect screens are light). */
     fun restore(activity: Activity) {
         val argb = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY, Color.WHITE)

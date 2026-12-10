@@ -31,9 +31,9 @@ class MainActivity : ComponentActivity() {
         store = AndroidServerStore(this)
         if (savedInstanceState == null) handle(intent)
         setContent {
-            key(generation.intValue) { App(store, switcher.intValue, ::callIsLive) }
+            key(generation.intValue) { App(store, switcher.intValue, ::callIsLive, dark = SystemBars.lastIsDark(this@MainActivity)) }
             askSwitch.value?.let { (name, go) ->
-                EndCallAndSwitchDialog(name, onConfirm = { askSwitch.value = null; go() }, onCancel = { askSwitch.value = null })
+                EndCallAndSwitchDialog(name, onConfirm = { askSwitch.value = null; go() }, onCancel = { askSwitch.value = null }, dark = SystemBars.lastIsDark(this@MainActivity))
             }
         }
     }

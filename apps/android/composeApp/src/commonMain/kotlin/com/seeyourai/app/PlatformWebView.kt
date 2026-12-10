@@ -17,4 +17,5 @@ expect fun PlatformWebView(
     onChangeServer: () -> Unit,
     onLoadError: (String) -> Unit,
     modifier: Modifier = Modifier,
+    computers: ComputersHost? = null,
 )

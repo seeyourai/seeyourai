@@ -5,7 +5,7 @@
 
 import { Fragment } from 'react'
 import { canSeeNavItem } from '../access-banner.ts'
-import { COMPUTERS_HINT, COMPUTERS_LABEL } from '../app-computers.ts'
+import { COMPUTERS_LABEL } from '../app-computers.ts'
 import { badgeText, OTHER_LABEL, type MenuItem } from '../nav.ts'
 import { Link } from './bot-parts.tsx'
 import { Badge } from './ui/badge.tsx'
@@ -31,6 +31,7 @@ const ROW = 'menu-i h-11 w-full justify-start gap-3 rounded-lg px-3 text-[15px] 
 export function MenuPanel({ items, id, onPick, actions, scope = 'owner' }: { items: readonly MenuItem[]; id: string; onPick?: () => void; actions: PageActions; scope?: 'owner' | 'full' | 'no-terminal' | 'chat' }) {
   const visible = items.filter(i => canSeeNavItem(i.id, scope))
   const controls = [
+    ...(actions.computers ? [{ key: 'computers', icon: '🔀', label: COMPUTERS_LABEL, run: actions.computers }] : []),
     { key: 'back', icon: '←', label: 'Back', run: actions.back },
     { key: 'forward', icon: '→', label: 'Forward', run: actions.forward },
     { key: 'reload', icon: '↻', label: 'Reload', run: actions.reload },
@@ -49,18 +50,14 @@ export function MenuPanel({ items, id, onPick, actions, scope = 'owner' }: { ite
           </Button>
         </Fragment>
       ))}
-      {actions.computers && <div className="mt-1.5 border-t border-border/50" role="presentation" />}
-      {actions.computers && (
-        <Button type="button" variant="ghost" className={`${ROW} ctl computers h-auto min-h-11 py-2`} onClick={() => { onPick?.(); actions.computers?.() }}>
-          <span className="ic w-[22px] flex-none text-center" aria-hidden>🔀</span>
-          <span className="l min-w-0 flex-1 text-left"><span className="block">{COMPUTERS_LABEL}</span><span className="block text-xs font-normal text-faint">{COMPUTERS_HINT}</span></span>
-        </Button>
-      )}
       {controls.map((c, n) => (
-        <Button key={c.key} type="button" variant="ghost" className={`${ROW} ctl ${c.key}${n === 0 && !actions.computers ? ' first mt-1.5 rounded-t-none border-t border-border/50' : ''}`} onClick={() => { onPick?.(); c.run() }}>
-          <span className="ic w-[22px] flex-none text-center" aria-hidden>{c.icon}</span>
-          <span className="l min-w-0 flex-1 text-left">{c.label}</span>
-        </Button>
+        <Fragment key={c.key}>
+          {n === 0 && <div className="mt-1.5 border-t border-border/50" role="presentation" />}
+          <Button type="button" variant="ghost" className={`${ROW} ctl ${c.key}${n === 0 ? ' first' : ''}`} onClick={() => { onPick?.(); c.run() }}>
+            <span className="ic w-[22px] flex-none text-center" aria-hidden>{c.icon}</span>
+            <span className="l min-w-0 flex-1 text-left">{c.label}</span>
+          </Button>
+        </Fragment>
       ))}
     </nav>
   )

@@ -68,12 +68,26 @@ package com.seeyourai.app
  *                             it run unrestricted (delivery is late otherwise). Resolves {opened}.
  *   event notify.status {...} The status above, whenever the connection's state changes.
  *
- * Computers (capability `computers`, FrontDoors.kt): the app keeps a list of saved front doors
+ * Computers (capability `computers`, FrontDoors.kt, Computers.kt): the app keeps a list of saved front doors
  * (your own computer, another install, a website) and shows one at a time.
- *   app.computers {}          Opens the app's switcher over the page, where the PERSON picks another
- *                             saved front door, or adds, renames, reorders or removes one. It only
- *                             opens: the page cannot add, edit, remove or switch doors itself, and
- *                             any args are ignored. Resolves {opened: true}.
+ *   app.computers {}          Version 1, in every version. Opens the app's own switcher over the page, where the
+ *                             PERSON picks another saved front door, or adds, renames, reorders or removes one.
+ *                             It only opens that screen; any args are ignored. Resolves {opened: true}.
+ *   computers.list {}         v2. For the page's own sheet. Resolves {current, max, computers: [{id, name, url,
+ *                             current, encrypted}]}; every call below resolves the same, as it is after. NOTE: a
+ *                             saved computer's page therefore sees the addresses of the OTHER saved computers (and
+ *                             could switch to one of them). Pages on a saved computer are trusted with that.
+ *   computers.switch {id}     v2. Open a saved computer ("failed": no such id; the app asks first when a call is on).
+ *   computers.move {id, by}   v2. by: -1 or 1.
+ *   computers.rename {id, name?}  v2. The APP asks the person on a dialog of its own, the box starting at `name`
+ *                             (or the current one); "declined" when they cancel. The page cannot set a label itself.
+ *   computers.add {}          v2. Opens the app's own add screen, where the person types the address; resolves
+ *                             {opened: true}. The page can never hand over an address (args are ignored).
+ *   computers.remove {id}     v2. The app asks the person first, natively ("declined" when they say no).
+ *                             rename and remove: one question at a time ("busy" while another is open), and taps in
+ *                             the first half second after one appears are ignored.
+ *                             Only the app's WebView on a SAVED computer's origin can call any of this (the
+ *                             message listener is limited to the current computer's origin).
  *
  *   event call.audio {speaker, speakerAvailable, route}
  *                             v4. Where the sound is: once the call is on (if known), and on every
@@ -98,7 +112,7 @@ const val BRIDGE_PLATFORM = "android"
 const val BRIDGE_NATIVE_NAME = "seeyouraiNative"
 
 /** Capability name -> version. Add a name when a native feature lands; bump one when it changes. */
-val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2, "notify" to 1, "computers" to 1)
+val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2, "notify" to 1, "computers" to 2)
 
 /** The document-start script that defines `window.seeyourai` over [BRIDGE_NATIVE_NAME]. */
 fun bridgeScript(
@@ -172,7 +186,9 @@ fun originOf(url: String): String? {
     if (scheme != "https" && scheme != "http") return null
     val authority = url.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
     if (authority.isEmpty() || authority.contains('@')) return null
-    return "$scheme://${authority.lowercase()}"
+    // The default port is no different from none: https://host:443 is https://host.
+    val host = authority.lowercase().removeSuffix(if (scheme == "https") ":443" else ":80")
+    return "$scheme://$host"
 }
 
 /**
@@ -202,6 +218,8 @@ class BridgeDispatcher(
     private val notifications: AppNotifications? = null,
     /** Opens the front-door switcher over the page (capability `computers`); null where the shell has none. */
     private val openSwitcher: (() -> Unit)? = null,
+    /** The saved computers for the page's own sheet (capability `computers` 2, Computers.kt). */
+    private val computers: ComputersHost? = null,
 ) {
     fun handle(name: String, args: Map<String, Any?>, reply: (BridgeReply) -> Unit) {
         when (name) {
@@ -259,7 +277,8 @@ class BridgeDispatcher(
                 reply(BridgeReply.Ok(mapOf("opened" to true)))
             }
             else ->
-                if (name.startsWith("notify.")) handleNotify(notifications, name, args, reply)
+                if (name.startsWith("computers.")) handleComputers(computers, name, args, reply)
+                else if (name.startsWith("notify.")) handleNotify(notifications, name, args, reply)
                 else reply(BridgeReply.Err("unsupported", "the app does not know $name"))
         }
     }

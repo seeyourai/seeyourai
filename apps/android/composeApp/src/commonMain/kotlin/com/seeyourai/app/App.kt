@@ -40,8 +40,8 @@ import androidx.compose.ui.unit.dp
  * MainActivity); the page's own way in is the bridge call `app.computers`.
  */
 @Composable
-fun App(store: ServerStore, switcherSignal: Int = 0, callLive: () -> Boolean = { false }) {
-    MaterialTheme {
+fun App(store: ServerStore, switcherSignal: Int = 0, callLive: () -> Boolean = { false }, dark: Boolean = true) {
+    SyaTheme(dark) {
         var doors by remember { mutableStateOf(store.load()) }
         var loadError by remember { mutableStateOf<String?>(null) }
         var attempt by remember { mutableIntStateOf(0) }
@@ -49,6 +49,28 @@ fun App(store: ServerStore, switcherSignal: Int = 0, callLive: () -> Boolean = {
         LaunchedEffect(switcherSignal) { if (switcherSignal > 0) switcher = true }
         var askSwitch by remember { mutableStateOf<FrontDoor?>(null) }
         val update = { new: FrontDoorList -> store.save(new); doors = new; loadError = null }
+        var addFirst by remember { mutableStateOf(false) }
+        // What the page's own Computers sheet asks for (Computers.kt); rename and remove wait for the person here, one at a time.
+        val slot = remember { AskSlot() }
+        val host = remember {
+            object : ComputersHost {
+                override fun doors() = doors
+                override fun switchTo(id: String): Boolean {
+                    val d = doors.doors.firstOrNull { it.id == id } ?: return false
+                    if (id == doors.currentId) return true
+                    if (callLive()) askSwitch = d else update(doors.switchTo(id))
+                    return true
+                }
+                override fun move(id: String, by: Int): Boolean {
+                    if (doors.doors.none { it.id == id }) return false
+                    update(doors.move(id, by))
+                    return true
+                }
+                override fun openAddScreen() { addFirst = true; switcher = true }
+                override fun askRename(id: String, prefill: String, done: (Boolean) -> Unit) = slot.open(Ask.Rename(id, prefill, done))
+                override fun askRemove(id: String, done: (Boolean) -> Unit) = slot.open(Ask.Remove(id, done))
+            }
+        }
         val current = doors.current
         when {
             current == null -> ConnectScreen(initial = "", onConnect = { url, name -> update(doors.add(name, url, makeCurrent = true)) })
@@ -68,6 +90,7 @@ fun App(store: ServerStore, switcherSignal: Int = 0, callLive: () -> Boolean = {
                         onChangeServer = { switcher = true },
                         onLoadError = { loadError = it },
                         modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+                        computers = host,
                     )
                 }
                 if (switcher) DoorsScreen(
@@ -77,9 +100,41 @@ fun App(store: ServerStore, switcherSignal: Int = 0, callLive: () -> Boolean = {
                         else { update(doors.switchTo(id)); switcher = false }
                     },
                     onChange = update,
-                    onClose = { switcher = false },
+                    onClose = { switcher = false; addFirst = false },
+                    startAdding = addFirst,
                 )
             }
+        }
+        when (val q = slot.current) {
+            is Ask.Remove -> {
+                val d = doors.doors.firstOrNull { it.id == q.id }
+                if (d == null) { slot.close(); q.done(false) } else AlertDialog(
+                    onDismissRequest = { slot.close(); q.done(false) },
+                    title = { Text("Remove ${d.name} from this phone?") },
+                    text = { Text("${nameFromUrl(d.url)}\n\nThe computer itself is not touched. You can add it again later.") },
+                    confirmButton = { TextButton(onClick = { if (slot.canConfirm()) { slot.close(); update(doors.remove(q.id)); q.done(true) } }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
+                    dismissButton = { TextButton(onClick = { slot.close(); q.done(false) }) { Text("Keep") } },
+                )
+            }
+            is Ask.Rename -> {
+                val d = doors.doors.firstOrNull { it.id == q.id }
+                if (d == null) { slot.close(); q.done(false) } else {
+                    var text by remember(q) { mutableStateOf(q.prefill) }
+                    AlertDialog(
+                        onDismissRequest = { slot.close(); q.done(false) },
+                        title = { Text("Rename computer") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(nameFromUrl(d.url), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("Name") })
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { if (slot.canConfirm()) { slot.close(); update(doors.edit(q.id, text, d.url, d.note)); q.done(true) } }) { Text("Save") } },
+                        dismissButton = { TextButton(onClick = { slot.close(); q.done(false) }) { Text("Cancel") } },
+                    )
+                }
+            }
+            null -> {}
         }
         askSwitch?.let { d ->
             EndCallAndSwitchDialog(d.name, onConfirm = { askSwitch = null; update(doors.switchTo(d.id)); switcher = false }, onCancel = { askSwitch = null })
@@ -89,7 +144,7 @@ fun App(store: ServerStore, switcherSignal: Int = 0, callLive: () -> Boolean = {
 
 /** Switching front doors ends the call that is on: ask first. */
 @Composable
-fun EndCallAndSwitchDialog(name: String, onConfirm: () -> Unit, onCancel: () -> Unit) = MaterialTheme {
+fun EndCallAndSwitchDialog(name: String, onConfirm: () -> Unit, onCancel: () -> Unit, dark: Boolean = true) = SyaTheme(dark) {
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text("End the call and switch to $name?") },
@@ -152,9 +207,10 @@ fun DoorsScreen(
     onSwitch: (String) -> Unit,
     onChange: (FrontDoorList) -> Unit,
     onClose: () -> Unit,
+    startAdding: Boolean = false,
 ) {
     // null = the list; a door = editing it; the empty-id door = adding one.
-    var editing by remember { mutableStateOf<FrontDoor?>(null) }
+    var editing by remember { mutableStateOf<FrontDoor?>(if (startAdding) FrontDoor("", "", "", "") else null) }
     var confirmRemove by remember { mutableStateOf<String?>(null) }
     Surface(Modifier.fillMaxSize()) {
         val e = editing
