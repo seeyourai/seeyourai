@@ -9,10 +9,11 @@
 // service file is left in place: at the next login (or `seeyourai bot restart`)
 // the bot comes back, and every caller says so.
 
+import { devCliRun } from '../lib/core/dev-run.ts'
 import { existsSync, rmSync } from 'node:fs'
 import { harnessOf, launchCmdOf } from '../lib/harness/harness.ts'
 import { readFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import { withBotLock } from '../lib/bot/bot-lock.ts'
 import { resolveBotContext, watchdogEnv, declaredBotDir, type BotContext } from '../lib/bot/config.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
@@ -190,7 +191,7 @@ export async function startDetached(
 /** The argv that runs a bot's watchdog. */
 function watchdogCommandFor(harnessDir: string): string[] {
   if (isCompiledPath(import.meta.path)) return [process.execPath, 'internal', 'watchdog']
-  return [process.execPath, join(harnessDir, 'src', 'cli.ts'), 'internal', 'watchdog']
+  return [...devCliRun(process.execPath, harnessDir), 'internal', 'watchdog']
 }
 
 export interface LifecycleResult {

@@ -1,6 +1,7 @@
 // What every CLI command shares: where this harness and its home are, how it runs itself,
 // and the few helpers that turn a bot name into a bot (or stop with a message).
 
+import { bunSafeFlags } from '../lib/core/dev-run.ts'
 import { basename, dirname, join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { mkdir, stat } from 'node:fs/promises'
@@ -25,7 +26,7 @@ import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
 const HERE = fileURLToPath(import.meta.url)
 export const SELF_SCRIPT = isCompiledPath(HERE) ? HERE : fileURLToPath(new URL('../cli.ts', import.meta.url))
 /** argv prefix that re-invokes this CLI (a compiled binary is the CLI; under bun it is [bun, cli.ts]). */
-export const SELF_RUN = isCompiledPath(SELF_SCRIPT) ? [process.execPath] : [process.execPath, SELF_SCRIPT]
+export const SELF_RUN = isCompiledPath(SELF_SCRIPT) ? [process.execPath] : [process.execPath, ...bunSafeFlags(dirname(dirname(SELF_SCRIPT))), SELF_SCRIPT]
 /** What a `<bot>` shortcut calls: the launcher, since bun's own path can name a version an upgrade deletes. */
 const LAUNCHER = join(dirname(SELF_SCRIPT), '..', 'bin', 'seeyourai')
 export const ALIAS_RUN = !isCompiledPath(SELF_SCRIPT) && existsSync(LAUNCHER) ? [LAUNCHER] : SELF_RUN

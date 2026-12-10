@@ -8,6 +8,7 @@
 //   this checkout or binary.
 // Anything else is left to the operator, and the update says so.
 
+import { devCliRun } from '../lib/core/dev-run.ts'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { daemonHow, daemonServiceAction } from './daemon-service.ts'
@@ -100,7 +101,7 @@ async function backgroundControl(o: { port: number; home: string; dir: string; b
   if (!commandRuns(cmd, o.binary ?? join(o.dir, 'src', 'cli.ts'))) {
     return { service: false, why: `the background dashboard (pid ${pid}) runs ${cmd || 'what it was started with'}, not ${target}; it was not restarted and still runs that code` }
   }
-  const selfRun = o.binary ? [o.binary] : [process.execPath, join(o.dir, 'src', 'cli.ts')]
+  const selfRun = o.binary ? [o.binary] : devCliRun(process.execPath, o.dir)
   return {
     service: true,
     describe: `the background process, pid ${pid}`,

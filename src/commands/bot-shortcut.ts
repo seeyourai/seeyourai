@@ -1,6 +1,7 @@
 // A bot's shortcut: a `<bot>` command next to `seeyourai` that runs `seeyourai bot run <bot>`.
 // Where it goes, making and removing it, and the note of where it went.
 
+import { devCliRun } from '../lib/core/dev-run.ts'
 import { existsSync } from 'node:fs'
 import { chmod, lstat, mkdir, readFile, readlink, rm, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
@@ -11,10 +12,9 @@ import { assertBotName } from './bots.ts'
 export function shortcutTarget(seeyouraiHome: string, harnessDir: string): { bindir: string; runner: string[] } {
   const onPath = Bun.which('seeyourai')
   const launcher = join(harnessDir, 'bin', 'seeyourai')
-  const cli = join(harnessDir, 'src', 'cli.ts')
   return {
     bindir: onPath ? dirname(onPath) : join(seeyouraiHome, 'bin'),
-    runner: existsSync(launcher) ? [launcher] : isCompiledPath(import.meta.path) ? [process.execPath] : [process.execPath, cli],
+    runner: existsSync(launcher) ? [launcher] : isCompiledPath(import.meta.path) ? [process.execPath] : devCliRun(process.execPath, harnessDir),
   }
 }
 

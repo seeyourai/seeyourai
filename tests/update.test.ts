@@ -1242,7 +1242,7 @@ describe('the dashboard restart', () => {
     const c = await daemonControl({ port: 4300, home, dir, unit: noSystemd, platform: 'linux', exec: exec({}), background: bg.deps })
     expect(c.service).toBe(true)
     if (c.service) await c.restart()
-    expect(bg.t.spawned).toEqual([[process.execPath, join(dir, 'src', 'cli.ts'), 'internal', 'daemon', '--port', '4300', '--background']])
+    expect(bg.t.spawned).toEqual([[process.execPath, '--no-env-file', '--config=/dev/null', join(dir, 'src', 'cli.ts'), 'internal', 'daemon', '--port', '4300', '--background']])
   })
 
   test('a background dashboard that runs another binary is not restarted, and it says so', async () => {

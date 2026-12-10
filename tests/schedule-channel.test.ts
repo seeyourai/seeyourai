@@ -1873,7 +1873,7 @@ describe('schedules channel on|off', () => {
     expect((await d.set(true)).join('\n')).toMatch(/formatting may have changed[^]*seeyourai agent restart pip/)
     expect(d.env()).toContain('server:web server:scheduler --y')
     expect(d.env()).toContain('SCHEDULE_DELIVERY=channel')
-    expect(JSON.parse(d.mcp())).toEqual({ mcpServers: { web: { command: 'bun', args: ['w'] }, scheduler: { command: 'bun', args: [join(ROOT, 'channels/scheduler/server.ts')] } }, other: 1 })
+    expect(JSON.parse(d.mcp())).toEqual({ mcpServers: { web: { command: 'bun', args: ['w'] }, scheduler: { command: 'bun', args: ['--no-env-file', `--config=${join(ROOT, 'bunfig.toml')}`, join(ROOT, 'channels/scheduler/server.ts')] } }, other: 1 })
     const [onEnv, onMcp] = [d.env(), d.mcp()]
     expect((await d.set(true)).join('\n')).not.toContain('restart')
     expect([d.env(), d.mcp()]).toEqual([onEnv, onMcp])

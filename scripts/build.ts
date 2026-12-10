@@ -40,6 +40,20 @@ function filesUnder(rel: string): string[] {
 /** `seeyourai-darwin-arm64` for `bun-darwin-arm64`; plain `seeyourai` for this machine. */
 export const binaryName = (target?: string): string => (target ? `seeyourai-${target.replace(/^bun-/, '')}` : 'seeyourai')
 
+/**
+ * The `bun build --compile` argv. A compiled bun binary reads `bunfig.toml` (its `preload` runs code)
+ * and `.env` from the folder it is RUN in, so `seeyourai` started in a cloned repo or a job's folder
+ * would run that folder's code. These flags switch that off.
+ */
+export const NO_AUTOLOAD_FLAGS = [
+  '--no-compile-autoload-bunfig', '--no-compile-autoload-dotenv',
+  '--no-compile-autoload-tsconfig', '--no-compile-autoload-package-json',
+] as const
+
+export function compileCommand(bun: string, entry: string, outfile: string, target?: string): string[] {
+  return [bun, 'build', '--compile', ...NO_AUTOLOAD_FLAGS, entry, '--outfile', outfile, ...(target ? [`--target=${target}`] : [])]
+}
+
 async function main(argv: string[]): Promise<void> {
   const { values } = parseArgs(argv, { valueFlags: ['target', 'outfile', 'version'] })
   const target = values.target
@@ -85,7 +99,7 @@ async function main(argv: string[]): Promise<void> {
   ].join('\n')
   writeFileSync(join(WORK, 'entry.ts'), entry)
 
-  const cmd = [process.execPath, 'build', '--compile', join(WORK, 'entry.ts'), '--outfile', outfile, ...(target ? [`--target=${target}`] : [])]
+  const cmd = compileCommand(process.execPath, join(WORK, 'entry.ts'), outfile, target)
   const r = Bun.spawnSync(cmd, { cwd: ROOT, stdout: 'inherit', stderr: 'inherit' })
   if (r.exitCode !== 0) throw new Error(`bun build --compile failed (exit ${r.exitCode})`)
   const shown = relative(process.cwd(), outfile)

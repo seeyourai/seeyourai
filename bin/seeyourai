@@ -59,4 +59,6 @@ if ! command -v bun >/dev/null 2>&1; then
   exit 127
 fi
 
-exec bun "$here/../src/cli.ts" "$@"
+cfg="$here/../bunfig.toml"
+[ -f "$cfg" ] || cfg=/dev/null
+exec bun --no-env-file --config="$cfg" "$here/../src/cli.ts" "$@"

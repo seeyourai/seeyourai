@@ -7,7 +7,7 @@ import { mailServerSpec, mergeMcpServer, ensureChannelFlag } from '../src/lib/ch
 
 describe('mailServerSpec', () => {
   test('points bun at THIS harness mail server', () => {
-    expect(mailServerSpec('/opt/harness')).toEqual({ command: 'bun', args: ['/opt/harness/channels/mail/server.ts'] })
+    expect(mailServerSpec('/opt/harness')).toEqual({ command: 'bun', args: ['--no-env-file', '--config=/dev/null', '/opt/harness/channels/mail/server.ts'] })
   })
 })
 

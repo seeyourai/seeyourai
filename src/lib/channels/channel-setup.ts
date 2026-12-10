@@ -14,6 +14,7 @@
 // A channel server imports no packages (channels/stdio-mcp.ts speaks MCP), so nothing is
 // installed for it: a checkout that has the server file can run it, and a binary has it built in.
 
+import { bunSafeFlags } from '../core/dev-run.ts'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { compiledBinary } from '../core/assets.ts'
@@ -35,7 +36,7 @@ export type ChannelServer = (typeof CHANNEL_SERVERS)[number]
  * `binary`: the binary to name; by default this process, when it is one.
  */
 export function channelServerSpec(name: ChannelServer, harnessDir: string, binary: string | null = compiledBinary()): McpServerSpec {
-  return binary ? { command: binary, args: ['internal', 'channel', name] } : { command: 'bun', args: [join(harnessDir, 'channels', name, 'server.ts')] }
+  return binary ? { command: binary, args: ['internal', 'channel', name] } : { command: 'bun', args: [...bunSafeFlags(harnessDir), join(harnessDir, 'channels', name, 'server.ts')] }
 }
 
 /** Why this harness cannot run channel `name`, or null when it can. Only a checkout too old

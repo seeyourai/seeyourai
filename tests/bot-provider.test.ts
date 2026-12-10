@@ -328,7 +328,7 @@ test('what else needs doing is said, not done', async () => {
   const s = await get()
   expect(s.provider).toBe('claude')
   expect(s.notes.join('\n')).toMatch(/channel flags[\s\S]*--remote-control[\s\S]*--model[\s\S]*MCP server found[\s\S]*mcp__web__reply[\s\S]*does not exist/)
-  expect(JSON.parse(s.mcpSnippet!).mcpServers.web.args).toEqual(['/opt/bh/channels/web/server.ts'])
+  expect(JSON.parse(s.mcpSnippet!).mcpServers.web.args).toEqual(['--no-env-file', '--config=/dev/null', '/opt/bh/channels/web/server.ts'])
   await ollama()
   expect(readdirSync(join(home, 'bot'))).toEqual(['.claude'])
 })

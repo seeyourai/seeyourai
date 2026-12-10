@@ -40,7 +40,7 @@ describe('mailSetup — turns a deaf bot into a channel', () => {
 
     // .mcp.json now defines mail pointing at this harness
     const mcp = JSON.parse(await readFile(join(botDir, '.mcp.json'), 'utf8'))
-    expect(mcp.mcpServers['mail'].args[0]).toBe(join(harnessDir, 'channels', 'mail', 'server.ts'))
+    expect(mcp.mcpServers['mail'].args.at(-1)).toBe(join(harnessDir, 'channels', 'mail', 'server.ts'))
 
     // .env BOT_CMD now loads the channel
     const env = parseEnvFile(await readFile(join(botsDir, `${BOT}.env`), 'utf8'))

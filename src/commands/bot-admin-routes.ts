@@ -3,6 +3,7 @@
 // "This machine". Every decision is made in bot-new.ts, bot-lifecycle.ts,
 // bot-ready.ts, bot-provider.ts and machine-check.ts, which the CLI calls too.
 
+import { devCliRun } from '../lib/core/dev-run.ts'
 import { readFile } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -147,7 +148,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
  * checkout form everywhere, so on a binary install the button answered 500.
  */
 export function cliCommand(compiled: boolean, harnessDir: string, args: readonly string[]): string[] {
-  return compiled ? [process.execPath, ...args] : [process.execPath, join(harnessDir, 'src', 'cli.ts'), ...args]
+  return compiled ? [process.execPath, ...args] : [...devCliRun(process.execPath, harnessDir), ...args]
 }
 
 const restartNow = (o: BotAdminOpts, name: string) =>
