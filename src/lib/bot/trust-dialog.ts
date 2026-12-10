@@ -129,7 +129,7 @@ export class TrustAccepter {
     this.seen = true
     this.gone = 0
     if (!(await this.namesOurFolder(current))) {
-      this.problem = `the dialog does not name this bot's own folder (${this.dir})`
+      this.problem = `the dialog does not name this agent's own folder (${this.dir})`
       return 'open'
     }
     if (dialog.cursor === 'yes') {

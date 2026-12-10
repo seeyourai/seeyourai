@@ -24,7 +24,7 @@ import com.seeyourai.shared.R
  * The message notifications: like a text from a friend. One conversation per bot
  * (MessagingStyle, the bot as a Person with its initials in its colour, a conversation shortcut so
  * Android files it under Conversations), all in one group. Each bot has its own channel (named after
- * it, in the channel group "Bots"; high importance: it sounds and peeks) plus one for what it marks
+ * it, in the channel group "Agents"; high importance: it sounds and peeks) plus one for what it marks
  * urgent, and what it marks low goes to a shared quiet one, so the person can tune each bot in
  * Android's own settings (channels: [channelFor]). Tap = that bot's chat; Reply right from the
  * notification; Mark as read. Main thread (NotifyHub).
@@ -219,7 +219,7 @@ internal object MessageNotifier {
         if (active.isEmpty()) { nm.cancel(SUMMARY_TAG, MESSAGE_ID); return }
         val n = NotificationCompat.Builder(context, QUIET_CHANNEL.id)
             .setSmallIcon(R.drawable.ic_notify_message)
-            .setContentTitle(if (active.size == 1) active[0].label else "${active.size} bots wrote")
+            .setContentTitle(if (active.size == 1) active[0].label else "${active.size} agents wrote")
             .setContentText(watchText(active.joinToString(", ") { it.label }))
             .setStyle(NotificationCompat.InboxStyle().also { s -> active.forEach { s.addLine("${it.label}: ${watchText(it.messages.lastOrNull()?.text ?: "")}") } })
             .setLocalOnly(false)

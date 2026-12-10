@@ -243,7 +243,7 @@ function DevicesPanel() {
           )}
           {sessions.length > 0 && (
             <p className="tiny faint mt-2">
-              Terminal: types into bots and opens a shell on this computer from that browser. Turning it off closes its open terminals at once.
+              Terminal: types into agents and opens a shell on this computer from that browser. Turning it off closes its open terminals at once.
               {d?.signIn?.mode !== 'on' ? ' These switches count only while sign-in is required; with it off, every device here has the terminal.' : ''}
             </p>
           )}

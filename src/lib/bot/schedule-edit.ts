@@ -132,9 +132,9 @@ const schedulesOf = (botDir: string) => join(botDir, 'schedules')
 
 /** The prompt must be there and a size the session can take. */
 export function promptProblem(prompt: unknown): string | null {
-  if (typeof prompt !== 'string' || !prompt.trim()) return 'Write what the bot should do: the prompt is empty.'
+  if (typeof prompt !== 'string' || !prompt.trim()) return 'Write what the agent should do: the prompt is empty.'
   const n = Buffer.byteLength(prompt)
-  return n > MAX_PROMPT_BYTES_SAVED ? `The prompt is ${(n / 1000).toFixed(1)} KB; a schedule has to stay under ${MAX_PROMPT_BYTES_SAVED / 1000} KB, or the session may never run it. Link to a file in the bot's folder for the detail.` : null
+  return n > MAX_PROMPT_BYTES_SAVED ? `The prompt is ${(n / 1000).toFixed(1)} KB; a schedule has to stay under ${MAX_PROMPT_BYTES_SAVED / 1000} KB, or the session may never run it. Link to a file in the agent's folder for the detail.` : null
 }
 
 /** Write `text` to `path` through a temp file in the same folder, keeping the file's mode when it has one. */

@@ -75,8 +75,8 @@ export function resolveNotify(ctx: BotContext): NotifyPlan {
     return {
       kind: 'drop',
       reason:
-        'no bot in the fleet holds a Telegram token — this fleet has NO operator alarm. ' +
-        'Give any bot a TELEGRAM_BOT_TOKEN (or set OPERATOR_TRANSPORT_BOT in ~/.seeyourai/config).',
+        'no agent in the fleet holds a Telegram token — this fleet has NO operator alarm. ' +
+        'Give any agent a TELEGRAM_BOT_TOKEN (or set OPERATOR_TRANSPORT_BOT in ~/.seeyourai/config).',
     }
   }
   return { kind: 'telegram', token: t.token, chatId: ctx.operatorChatId, via: t.via, relayed: t.relayed }

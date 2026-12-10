@@ -72,4 +72,4 @@ export async function daemonTlsServing(port: number, home: string, timeoutMs = 7
 
 /** Said wherever a link to a dashboard that is not this account's would mislead. */
 export const otherDaemon = (port: number): string =>
-  `Port ${port} is answered by another account's seeyourai (or another SEEYOURAI_HOME), which does not show these bots. Give this one its own port: set SEEYOURAI_PORT in your shell profile, then run ./install.sh --with-daemon (another account) or seeyourai dashboard (another home).`
+  `Port ${port} is answered by another account's seeyourai (or another SEEYOURAI_HOME), which does not show these agents. Give this one its own port: set SEEYOURAI_PORT in your shell profile, then run ./install.sh --with-daemon (another account) or seeyourai dashboard (another home).`

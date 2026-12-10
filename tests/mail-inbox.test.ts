@@ -48,7 +48,7 @@ describe('mailbox registration', () => {
 
   test('readInbox({register:true}) registers, then the ordinary send path delivers', async () => {
     // Before registration a known-gated send is refused (no inbox, not declared).
-    await expect(messageBot(home, botsDir(), MAILBOX, INERT, { from: 'fixture-sender' })).rejects.toThrow(/unknown bot/)
+    await expect(messageBot(home, botsDir(), MAILBOX, INERT, { from: 'fixture-sender' })).rejects.toThrow(/unknown agent/)
     // Register, then the SAME send path delivers — no special-casing of the name.
     await readInbox(home, MAILBOX, { register: true })
     const { id } = await messageBot(home, botsDir(), MAILBOX, INERT, { from: 'fixture-sender' })

@@ -49,7 +49,7 @@ export function channelEnvelope(content: string, meta: Record<string, string>, s
 /** Never throws, and never falls back to a notification nobody would receive. */
 export async function inject(text: string, env: Record<string, string | undefined> = process.env): Promise<InjectResult> {
   const { BOT_INJECT_CMD: cmd, BOT_TMUX_SESSION: session } = env
-  if (!cmd || !session) return { ok: false, reason: 'BOT_INJECT_CMD and BOT_TMUX_SESSION are not set (was this bot launched by the harness?)' }
+  if (!cmd || !session) return { ok: false, reason: 'BOT_INJECT_CMD and BOT_TMUX_SESSION are not set (was this agent launched by the harness?)' }
   try {
     const p = Bun.spawn([cmd, 'internal', 'inject', session], { stdin: new Blob([text]), stdout: 'ignore', stderr: 'pipe', env })
     const timer = setTimeout(() => p.kill(), 30_000)

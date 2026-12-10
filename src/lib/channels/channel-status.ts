@@ -136,7 +136,7 @@ export function resolveChannelStates(
     return {
       ...c,
       health: 'not-connected' as const,
-      detail: `${c.spec === MCP_WEB_CHANNEL.spec ? 'in .mcp.json' : 'declared in BOT_CMD'} but no process for it — the bot cannot send or receive here`,
+      detail: `${c.spec === MCP_WEB_CHANNEL.spec ? 'in .mcp.json' : 'declared in BOT_CMD'} but no process for it — the agent cannot send or receive here`,
     }
   })
 }
@@ -176,7 +176,7 @@ export async function botChannelStatus(
       channels: channels.map(c => ({
         ...c,
         health: 'not-connected',
-        detail: 'the bot itself is not running, so no channel can be up',
+        detail: 'the agent itself is not running, so no channel can be up',
       })),
       note: `no tmux session '${tmuxSession}'`,
     }
@@ -195,7 +195,7 @@ const LABEL: Record<ChannelHealth, string> = {
 export function formatChannelStatus(s: BotChannelStatus): string {
   const lines: string[] = []
   if (!s.channels.length) {
-    lines.push('  (no channels declared — this bot is not reachable on any channel)')
+    lines.push('  (no channels declared — this agent is not reachable on any channel)')
     return lines.join('\n')
   }
   const width = Math.max(...s.channels.map(c => c.name.length))

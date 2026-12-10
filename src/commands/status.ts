@@ -112,7 +112,7 @@ export function formatFleetStatus(rows: BotStatus[]): string {
   const body = rows.map(formatBotStatus).join('\n\n')
   const lost = rows.filter(r => r.delivery?.error).map(r => r.bot)
   const summary = lost.length
-    ? `\n\n${lost.length} bot(s) with a delivery error: ${lost.join(', ')}\n`
+    ? `\n\n${lost.length} agent(s) with a delivery error: ${lost.join(', ')}\n`
     : down.length
     ? `\n\n${down.length} channel(s) NOT connected: ${down.join(', ')}\n`
     : rows.some(r => r.channels.length) ? '\n\nall declared channels connected\n' : '\n'

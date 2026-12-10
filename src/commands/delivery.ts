@@ -159,7 +159,7 @@ async function act(ctx: BotContext, o: CheckOpts, check: ChannelCheck): Promise<
   const isNew = before?.outcome !== rec.outcome || before.kind !== rec.kind || before.server !== rec.server
 
   if (check.outcome === 'config-error') {
-    await log(`delivery: CHANNEL ERROR in the launch command: ${check.server}: ${check.reason}. Not falling back: fix BOT_CMD or the plugin set-up, then restart the bot`)
+    await log(`delivery: CHANNEL ERROR in the launch command: ${check.server}: ${check.reason}. Not falling back: fix BOT_CMD or the plugin set-up, then restart the agent`)
     if (isNew) await o.tell(`🛑 ${ctx.botName}: channel ${check.server} gets no messages: ${check.reason}. Fix it, then: seeyourai agent restart ${ctx.botName}`)
     return 'config-error'
   }

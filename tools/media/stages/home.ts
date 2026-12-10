@@ -77,7 +77,7 @@ function exampleMachine(root: string, host: string, now: number, bots: BotSpec[]
   for (const b of bots) {
     const dir = join(root, 'bots', b.name)
     for (const d of ['memory', 'schedules', '.watchdog']) mkdirSync(join(dir, d), { recursive: true })
-    writeFileSync(join(dir, 'AGENTS.md'), `# ${b.name}\n\nAn example bot.\n`)
+    writeFileSync(join(dir, 'AGENTS.md'), `# ${b.name}\n\nAn example agent.\n`)
     writeFileSync(join(dir, 'memory', 'MEMORY.md'), `- [Reminders](reminders.md) — reminders go out 30 minutes before\n`)
     writeFileSync(join(dir, 'memory', 'reminders.md'), `---\nname: reminders\n---\nReminders go out 30 minutes before.\n`)
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'seeyourai', args: ['internal', 'channel', 'web'] } } }))
@@ -147,7 +147,7 @@ function exampleMachine(root: string, host: string, now: number, bots: BotSpec[]
     [9 * HOUR - 50_000, `channel check: ${tg} never spawned (attempt 1) — letting the launch settle for 240s, THEN relaunching once.`],
     [9 * HOUR - 290_000, 'agent exited with code 143'],
     [9 * HOUR - 288_000, 'launching: claude'],
-    [9 * HOUR - 240_000, `channel check: ${tg} STILL absent after a settled relaunch — the bot is UP but unreachable there. Continuing to retry, backed off (up to 30m).`],
+    [9 * HOUR - 240_000, `channel check: ${tg} STILL absent after a settled relaunch — the agent is UP but unreachable there. Continuing to retry, backed off (up to 30m).`],
     [8 * HOUR, `channel check: ${tg} FAILED TO SPAWN — expected a process matching telegram within 45s of launch, found none, across 2 restart(s). GIVING UP on channel restarts. The agent is LEFT RUNNING; it can neither send nor receive on ${tg} until this is fixed.`],
   ])
 

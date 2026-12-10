@@ -526,16 +526,16 @@ export function createAppApi(opts: AppApiOpts): AppApiHandler {
       const m = ROUTE_RE.exec(rest)
       if (!m) return apiError(404, 'not_found', `unknown path '${url.pathname}'`)
       let bot: string
-      try { bot = decodeURIComponent(m[1]!) } catch { return apiError(400, 'bad_request', 'bad bot name encoding') }
+      try { bot = decodeURIComponent(m[1]!) } catch { return apiError(400, 'bad_request', 'bad agent name encoding') }
       const action = m[2]!
       const allowed = action === 'messages' ? ['GET', 'POST'] : ['POST']
       if (!allowed.includes(req.method)) return apiError(405, 'method_not_allowed', `${allowed.join(' or ')} only`, { allow: allowed.join(', ') })
       if (!BOT_NAME_RE.test(bot) || !appMayUse(app, bot)) {
-        note(`403:${app.name}:${bot.slice(0, 64)}`, `403 app '${app.name}' asked for bot '${bot.slice(0, 64)}' (not in its list)`)
-        return apiError(403, 'forbidden', `this token may not use bot '${bot.slice(0, 64)}'`)
+        note(`403:${app.name}:${bot.slice(0, 64)}`, `403 app '${app.name}' asked for agent '${bot.slice(0, 64)}' (not in its list)`)
+        return apiError(403, 'forbidden', `this token may not use agent '${bot.slice(0, 64)}'`)
       }
       const ref = await resolveBotRef(bot, gather)
-      if (!ref) return apiError(404, 'unknown_bot', `no bot '${bot}' on this host`)
+      if (!ref) return apiError(404, 'unknown_bot', `no agent '${bot}' on this host`)
 
       if (action === 'transcribe') return await transcribe(req, url, bot, ref.dir)
       if (action === 'speak') return await speak(req, url, ref)

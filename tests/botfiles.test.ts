@@ -59,15 +59,15 @@ describe('containment', () => {
     // The case plain string-prefix checking misses: the path never contains
     // '..', and only resolves outside once the link is followed.
     await symlink(join(outside, 'passwd-ish'), join(botDir, 'escape.md'))
-    await expect(readBotFile(BOT, botDir, 'escape.md')).rejects.toThrow(/escapes the bot directory/)
+    await expect(readBotFile(BOT, botDir, 'escape.md')).rejects.toThrow(/escapes the agent directory/)
   })
 
   test('a symlinked DIRECTORY pointing outside cannot be listed through', async () => {
     await symlink(outside, join(botDir, 'outlink'))
-    await expect(browseBotDir(BOT, botDir, 'outlink')).rejects.toThrow(/escapes the bot directory/)
+    await expect(browseBotDir(BOT, botDir, 'outlink')).rejects.toThrow(/escapes the agent directory/)
   })
 
-  test('legitimate paths inside the bot still work', async () => {
+  test('legitimate paths inside the agent still work', async () => {
     const f = await readBotFile(BOT, botDir, 'memory/note.md')
     expect(f.content).toBe('a memory\n')
     const dir = await browseBotDir(BOT, botDir, 'memory')

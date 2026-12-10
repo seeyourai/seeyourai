@@ -58,7 +58,7 @@ describe('insight routes', () => {
   test('the inventory, the file browser and the asset reader name an unknown bot and a missing ?bot=', async () => {
     for (const p of ['/api/bot-inventory', '/api/bot-files', '/api/bot-file', '/api/bot-asset']) {
       expect(await call(p)).toMatchObject({ status: 400, body: '{"error":"missing ?bot="}' })
-      expect(await call(`${p}?bot=nope`)).toMatchObject({ status: 404, body: '{"error":"unknown bot: nope"}' })
+      expect(await call(`${p}?bot=nope`)).toMatchObject({ status: 404, body: '{"error":"unknown agent: nope (unknown bot)"}' })
     }
   })
 
@@ -84,10 +84,10 @@ describe('insight routes', () => {
     const one = await call('/api/links?bot=alpha')
     expect(one.status).toBe(200)
     expect(one.body).toContain('http://127.0.0.1:9/')
-    expect((await call('/api/links?bot=nope')).body).toBe('{"error":"unknown bot: nope"}')
+    expect((await call('/api/links?bot=nope')).body).toBe('{"error":"unknown agent: nope (unknown bot)"}')
   })
 
-  test('identity lists the bots, running or stopped, in name order', async () => {
+  test('identity lists the agents, running or stopped, in name order', async () => {
     const r = await call('/api/identity')
     expect(r.nostore).toBe(true)
     expect(json(r.body).bots).toEqual([
@@ -126,7 +126,7 @@ describe('the terminal viewer', () => {
     // The command to open that session at a terminal on this computer comes from the server.
     expect(beta.attach.host).toBe(hostname().split('.')[0] || hostname())
     expect(beta.attach.command).toMatch(/^tmux (-S \S+ )?attach -t =beta$/)
-    expect(await call('/api/terminal/nope')).toMatchObject({ status: 404, body: `{"error":"unknown bot or session 'nope'"}` })
+    expect(await call('/api/terminal/nope')).toMatchObject({ status: 404, body: `{"error":"unknown agent or session 'nope'"}` })
     expect((await call('/api/terminal/beta/kill')).status).toBe(405)
     expect((await call('/api/terminal/beta/kill', { method: 'POST' })).status).toBe(403)
     expect(await call('/api/terminal/beta/send', post({ text: 'x' }))).toMatchObject({ status: 409, body: `{"error":"'beta' is not running (no tmux session 'beta')"}` })
@@ -137,11 +137,11 @@ describe('the terminal viewer', () => {
 describe("a bot's restart, send-command and config", () => {
   test('restart: POST only, a checked name, and a daemon that knows its harness', async () => {
     expect((await call('/api/bot/alpha/restart')).status).toBe(405)
-    expect(await call('/api/bot/a%20b/restart', { method: 'POST' })).toMatchObject({ status: 400, body: '{"error":"invalid bot name"}' })
+    expect(await call('/api/bot/a%20b/restart', { method: 'POST' })).toMatchObject({ status: 400, body: '{"error":"invalid agent name"}' })
     expect(await call('/api/bot/alpha/restart', { method: 'POST' })).toMatchObject({ status: 500, body: '{"error":"harness dir unknown on this daemon"}' })
   })
 
-  test('send-command: refuses a bot that is not running, and an empty command', async () => {
+  test('send-command: refuses an agent that is not running, and an empty command', async () => {
     expect((await call('/api/bot/alpha/send-command')).status).toBe(405)
     expect((await call('/api/bot/a%20b/send-command', post({}))).status).toBe(400)
     const r = await call('/api/bot/beta/send-command', post({ command: '/clear' }))

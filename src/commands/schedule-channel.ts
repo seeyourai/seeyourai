@@ -94,7 +94,7 @@ function realDeps(ctx: BotContext, log: Logger): Required<RunDeps> {
     screen: async () => (tmuxAvailable() && (await hasSession(ctx.tmuxSession)) ? readScreen(await capturePane(ctx.tmuxSession, { escapes: true })) : null),
     disconnected: async () => {
       const o = await checkOwnership(schedulerRoot(ctx.seeyouraiHome), ctx.botName, await panePids(ctx.tmuxSession))
-      return o.verdict === 'owned' ? null : `the channel is not connected (${o.verdict}): the bot needs a restart?`
+      return o.verdict === 'owned' ? null : `the channel is not connected (${o.verdict}): the agent needs a restart?`
     },
     type: async prompt => {
       const r = await injectText(ctx.tmuxSession, prompt, providerStateDir(ctx.seeyouraiHome, ctx.botName), sessionConfigDir(ctx))
@@ -154,9 +154,9 @@ function textOf(file: string): string {
 
 /** Why this one is typed, or null. */
 async function whyTyped(ctx: BotContext, body: string, disconnected: () => Promise<string | null>): Promise<string | null> {
-  if (ctx.childEnv.BOT_CHANNEL_DELIVERY === 'inject' || typeWithCare(ctx)) return 'this bot takes no channel messages: they are typed into its session (typed delivery, docs/USING.md)'
+  if (ctx.childEnv.BOT_CHANNEL_DELIVERY === 'inject' || typeWithCare(ctx)) return 'this agent takes no channel messages: they are typed into its session (typed delivery, docs/USING.md)'
   if (body.startsWith('/')) return 'it starts with a slash command'
-  if (!isMailboxName(ctx.botName)) return 'the bot name is no mailbox name'
+  if (!isMailboxName(ctx.botName)) return 'the agent name is no mailbox name'
   if (!hasChannelFlag(ctx.botCmd, 'scheduler')) return 'BOT_CMD does not load server:scheduler'
   return unfollowed(ctx.botCmd, ctx.botDir) ?? disconnected()
 }
@@ -464,7 +464,7 @@ export async function advanceRuns(ctx: BotContext, log: Logger, over: RunDeps = 
         } else if (why || ended || idle || sent > STUCK_MS) {
           r.unseen = true
           settle(r, p || back ? 'lost' : 'unknown', why ? `${why}; sent twice` : p ? r.note : 'no transcript to look in')
-          if (blind(runs, session)) r.note = `${r.note ?? 'sent once'}; the second in a row, so until the bot restarts schedules are typed, and not proven`
+          if (blind(runs, session)) r.note = `${r.note ?? 'sent once'}; the second in a row, so until the agent restarts schedules are typed, and not proven`
           await tell(r)
         }
       }

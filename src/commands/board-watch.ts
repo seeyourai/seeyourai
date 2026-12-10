@@ -132,7 +132,7 @@ export function startBoardWatch(deps: BoardWatchDeps): BoardWatch {
   }
 
   async function rescan(): Promise<void> {
-    const now = await deps.bots().catch((e: unknown) => { log(`bot list: ${e instanceof Error ? e.message : String(e)}`); return null })
+    const now = await deps.bots().catch((e: unknown) => { log(`agent list: ${e instanceof Error ? e.message : String(e)}`); return null })
     if (!now || stopped) return
     const names = new Set(now.map(x => x.name))
     for (const [name, b] of bots) {

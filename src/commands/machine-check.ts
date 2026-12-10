@@ -123,7 +123,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     if (!at) {
       const elsewhere = which(bin, `${usual}:${shellPath ?? ''}`)
       if (!elsewhere) return { state: 'fail', detail: 'Not installed, or not in any usual place.', fix }
-      return { state: 'fail', detail: `It is at ${elsewhere}, but not where bots look.`, fix: { text: 'Make it findable for bots.', command: `mkdir -p ~/.local/bin && ln -s ${elsewhere} ~/.local/bin/${bin}` } }
+      return { state: 'fail', detail: `It is at ${elsewhere}, but not where agents look.`, fix: { text: 'Make it findable for agents.', command: `mkdir -p ~/.local/bin && ln -s ${elsewhere} ~/.local/bin/${bin}` } }
     }
     const r = await exec([at, ...args])
     if (r.code !== 0) return { state: 'fail', detail: `${at} does not run (exit ${r.code}).`, fix }
@@ -131,7 +131,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     const found: Found & { version?: string } = { state: 'ok', detail: `${version ? `${version}, ` : ''}${at}`, version }
     if (shellPath !== null && !which(bin, shellPath)) {
       const dir = dirname(at).replace(home, '$HOME')
-      return { ...found, state: 'warn', detail: `${found.detail}. Bots find it, but it is not on this shell's PATH.`, fix: { text: `To use it here, add this line to ${profile} and open a new terminal.`, command: `export PATH="${dir}:$PATH"` } }
+      return { ...found, state: 'warn', detail: `${found.detail}. Agents find it, but it is not on this shell's PATH.`, fix: { text: `To use it here, add this line to ${profile} and open a new terminal.`, command: `export PATH="${dir}:$PATH"` } }
     }
     return found
   }
@@ -141,7 +141,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     const v = r.version
     if (!v) return r
     const update = { text: 'Update it.', command: 'claude update' }
-    if (olderThan(v, MIN_CLAUDE)) return { state: 'fail', detail: `${r.detail}. Older than ${MIN_CLAUDE}: messages cannot reach a bot.`, fix: update }
+    if (olderThan(v, MIN_CLAUDE)) return { state: 'fail', detail: `${r.detail}. Older than ${MIN_CLAUDE}: messages cannot reach an agent.`, fix: update }
     if (r.state === 'ok' && olderThan(v, TESTED_CLAUDE)) return { state: 'warn', detail: `${r.detail}. Older than ${TESTED_CLAUDE}, which this was tested with.`, fix: update }
     return r
   }
@@ -160,7 +160,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   }
 
   async function login(): Promise<Found> {
-    const fix = signInFix('Then restart any bot that was running.')
+    const fix = signInFix('Then restart any agent that was running.')
     // What Claude last answered beats what is stored.
     let newest: AssistantTurn | null = null
     for (const dir of await claudeBotDirs(d.seeyouraiHome)) {
@@ -169,12 +169,12 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     }
     const status = statusFromTurn(newest)
     const age = status.kind === 'unknown' ? 0 : now - Date.parse(status.ts)
-    if (status.kind === 'ok' && age < 24 * 3600_000) return { state: 'ok', detail: `A bot got an answer from Claude ${ago(age)}.` }
+    if (status.kind === 'ok' && age < 24 * 3600_000) return { state: 'ok', detail: `An agent got an answer from Claude ${ago(age)}.` }
     if (status.kind === 'broken' && status.errorKind === 'authentication_failed') {
       // Signed in since? Claude Code is asked first, however recent the failure.
       return (await authStatus()) === true
-        ? { state: 'warn', detail: `Claude Code says it is logged in, but the last thing it told a bot (${ago(age)}) was that it is not.`, fix: { text: 'Restart that bot, or send it a message; the next answer settles it.' } }
-        : { state: 'fail', detail: `Claude told a bot it is not logged in, ${ago(age)}. (This clears at the next answer.)`, fix }
+        ? { state: 'warn', detail: `Claude Code says it is logged in, but the last thing it told an agent (${ago(age)}) was that it is not.`, fix: { text: 'Restart that agent, or send it a message; the next answer settles it.' } }
+        : { state: 'fail', detail: `Claude told an agent it is not logged in, ${ago(age)}. (This clears at the next answer.)`, fix }
     }
     // Nothing recent to go by: is there a login at all?
     if (!which('claude', path)) return { state: 'unknown', detail: 'Not checked until Claude Code is installed.' }
@@ -186,7 +186,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
       if (theirs && theirs.state !== 'unknown') return { state: theirs.state, detail: `${theirs.detail} (Asked the dashboard: an SSH session cannot open the login keychain.)`, fix: theirs.fix }
       return {
         state: 'unknown', detail: 'Over SSH macOS keeps the login keychain shut, so Claude looks logged out here whether it is or not. That may be all this is.',
-        fix: { text: 'Start bots from the dashboard or their service, which run in the login session. To know, run doctor in a terminal at the machine.' },
+        fix: { text: 'Start agents from the dashboard or their service, which run in the login session. To know, run doctor in a terminal at the machine.' },
       }
     }
     if (says === false) return { state: 'fail', detail: 'Claude Code says it is not logged in.', fix }
@@ -244,7 +244,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     if (said === 'yes') return { state: 'ok', detail: 'Services keep running after you log out.' }
     if (said === 'no') {
       return {
-        state: 'warn', detail: 'Your user services stop when you log out (Linger=no): on a machine you SSH into, the dashboard and bots end with your last session.',
+        state: 'warn', detail: 'Your user services stop when you log out (Linger=no): on a machine you SSH into, the dashboard and agents end with your last session.',
         fix: { text: 'Keep them running after logout (asks for your password):', command: 'sudo loginctl enable-linger $USER' },
       }
     }
@@ -258,7 +258,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     }))()
     return r.ok
       ? { state: 'ok', detail: `${r.models} model${r.models === 1 ? '' : 's'}.` }
-      : { state: 'unknown', detail: 'Not running here. Only needed for bots on a local model.', fix: { text: 'See docs/OLLAMA.md.' } }
+      : { state: 'unknown', detail: 'Not running here. Only needed for agents on a local model.', fix: { text: 'See docs/OLLAMA.md.' } }
   }
 
   /** What the microphone needs, where the dashboard looks for it. */
@@ -325,18 +325,18 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   if (old.length) {
     add('units', 'Service files', false, () => ({
       state: 'warn',
-      detail: `Stopping or restarting one of these can end every bot on this machine: ${old.join(', ')}.`,
+      detail: `Stopping or restarting one of these can end every agent on this machine: ${old.join(', ')}.`,
       fix: { text: 'Add the line KillMode=process under [Service] in each, then run this.', command: 'systemctl --user daemon-reload' },
     }))
   }
   const blind = wanted('services') ? await blindServices().catch(() => []) : []
   if (blind.length) {
-    add('services', 'Bot services', false, () => {
+    add('services', 'Agent services', false, () => {
       const tmux = which('tmux', `${env.PATH ?? ''}:${usual}`)
       return {
         state: 'warn',
-        detail: `These cannot find tmux, so their bot does not start at login or come back when it ends: ${blind.join(', ')}.`,
-        fix: { text: `Add ${tmux ? dirname(tmux) : "tmux's folder"} to the PATH each one sets (EnvironmentVariables in a plist, Environment=PATH= in a unit), then stop and start the bot.` },
+        detail: `These cannot find tmux, so their agent does not start at login or come back when it ends: ${blind.join(', ')}.`,
+        fix: { text: `Add ${tmux ? dirname(tmux) : "tmux's folder"} to the PATH each one sets (EnvironmentVariables in a plist, Environment=PATH= in a unit), then stop and start the agent.` },
       }
     })
   }
@@ -371,7 +371,7 @@ async function channelDelivery(seeyouraiHome: string): Promise<Found> {
     const s = deliveryStatus({ raw: env, record: readDeliveryRecord(join(declaredBotDir(seeyouraiHome, name, env), '.watchdog')) })
     if (s.error || (s.mode === 'typed' && env.BOT_DELIVERY?.trim() !== 'typed')) said.push({ bot: name, ...s })
   }
-  if (!said.length) return { state: 'ok', detail: 'No bot has found them off.' }
+  if (!said.length) return { state: 'ok', detail: 'No agent has found them off.' }
   const detail = said.map(s => `${s.bot}: ${s.text}`).join('; ')
   return said.some(s => s.error)
     ? { state: 'fail', detail, fix: { text: 'Fix what it says, then restart that agent (seeyourai agent restart <agent>).' } }
@@ -433,6 +433,6 @@ export function formatChecks(checks: MachineCheck[]): string {
     }
   }
   const bad = checks.filter(c => c.required && c.state === 'fail').length
-  lines.push('', bad ? `${bad} thing${bad === 1 ? '' : 's'} to fix.` : 'This machine is ready for bots.')
+  lines.push('', bad ? `${bad} thing${bad === 1 ? '' : 's'} to fix.` : 'This machine is ready for agents.')
   return lines.join('\n')
 }

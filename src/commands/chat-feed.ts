@@ -277,7 +277,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
 
   /** The bot list again: new bots are watched with their files' present ends as the baseline. */
   async function rescan(): Promise<void> {
-    const names = await d.bots().catch(e => { log(`chat feed: bot list: ${e instanceof Error ? e.message : String(e)}`); return null })
+    const names = await d.bots().catch(e => { log(`chat feed: agent list: ${e instanceof Error ? e.message : String(e)}`); return null })
     if (!names || !running) return
     const want = new Set(names)
     for (const [name, b] of bots) if (!want.has(name)) { b.handle?.close(); b.permHandle?.close(); bots.delete(name) }

@@ -104,11 +104,11 @@ describe('the grant', () => {
   })
 
   test('the terminal: never inside a bot\'s session, never without a terminal', () => {
-    expect(cliOwnerRefusal({ BOT_NAME: 'gardenbot' }, true, 'x')).toContain("bot's session")
+    expect(cliOwnerRefusal({ BOT_NAME: 'gardenbot' }, true, 'x')).toContain("agent's session")
     expect(cliOwnerRefusal({}, false, 'x')).toContain('terminal')
     expect(cliOwnerRefusal({}, true, 'x')).toBeNull()
   })
-  test('seeyourai bot lead --full-scope from a bot, or with no terminal, is refused and writes nothing', async () => {
+  test('seeyourai bot lead --full-scope from an agent, or with no terminal, is refused and writes nothing', async () => {
     await setLeadBot(root, bots, 'gardenbot')
     for (const env of <Record<string, string>[]>[{ BOT_NAME: 'gardenbot', BOT_DIR: join(root, 'brains', 'gardenbot') }, {}]) {
       const r = await cli(['bot', 'lead', 'gardenbot', '--full-scope'], env)

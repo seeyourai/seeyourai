@@ -61,7 +61,7 @@ describe('board summary', () => {
       const r = await run([])
       expect(r.text).toContain(`Done in the last 24 hours (${SUMMARY_CAP + 4}):`)
       expect(r.text).toContain(`gardenbot: Job 1; Job 2; Job 3; Job 4; Job 5 (+3 more)`)
-      expect(r.text).toContain('+1 more on other bots')
+      expect(r.text).toContain('+1 more on other agents')
       const j = JSON.parse((await run(['--json'])).text)
       expect(j.totals.done).toBe(SUMMARY_CAP + 4)
       expect(j.bots.find((b: any) => b.bot === 'gardenbot').done.cards).toHaveLength(SUMMARY_CAP)

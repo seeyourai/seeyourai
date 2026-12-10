@@ -217,20 +217,20 @@ describe('start', () => {
   })
   test('not a path', async () => {
     writeFileSync(join(home, 'x.env'), 'BOT_CMD=claude\n')
-    for (const n of ['../x', '..', '.', '', 'a/b']) await expect(startBot(n, deps())).rejects.toThrow('no such bot')
+    for (const n of ['../x', '..', '.', '', 'a/b']) await expect(startBot(n, deps())).rejects.toThrow('no such agent')
   })
 })
 
 describe('stop', () => {
-  test('an unsupervised bot: its session is ended', async () => {
+  test('an unsupervised agent: its session is ended', async () => {
     declare('one')
     sessions.add('one')
     const r = await stopBot('one', deps())
     expect(sessions.has('one')).toBe(false)
-    expect(r.did).toEqual(["Ended its session 'one' (the bot and its watchdog)."])
+    expect(r.did).toEqual(["Ended its session 'one' (the agent and its watchdog)."])
   })
 
-  test('a supervised bot: the service is unloaded first, or it would come straight back', async () => {
+  test('a supervised agent: the service is unloaded first, or it would come straight back', async () => {
     declare('one')
     sessions.add('one')
     loaded.add('com.example.one')

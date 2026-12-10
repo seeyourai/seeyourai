@@ -15,7 +15,7 @@ export const scenes: Scene[] = [
     answer: { '**/api/bots': bot({ running: true, working: true }) },
     then: `document.querySelectorAll('[data-testid="chat-ticks"]').length === 4 && !!document.querySelector('[data-testid="chat-working"]')`,
   }),
-  shot('chat-ticks-offline-phone', 'The bot is offline: a message waits ("waiting for helperbot") and the chat says so at the foot (phone)', 'chat-ticks-offline', {
+  shot('chat-ticks-offline-phone', 'The agent is offline: a message waits ("waiting for helperbot") and the chat says so at the foot (phone)', 'chat-ticks-offline', {
     ...base, ready: drawn,
     answer: { '**/api/bots': bot({ running: false }) },
     then: `[...document.querySelectorAll('[data-testid="chat-ticks"]')].some(t => t.dataset.kind === 'queued') && document.body.innerText.includes('helperbot is offline')`,

@@ -103,7 +103,7 @@ as an update.
   page's `call.speaker` is answered once Android has moved the sound (at most 1.5 s), with where it
   really is.
   The notification's buttons are a third of its width each, so their words stay short and
-  fixed (Mute or Unmute, Speaker); the state is in the line under the bot's name ("On speaker",
+  fixed (Mute or Unmute, Speaker); the state is in the line under the agent's name ("On speaker",
   "Muted", "On speaker · muted", "On Bluetooth", else "In call") and in the icons (a speaker with
   or without sound waves, a microphone crossed out or not). The words are `callNotice` in
   `CallNotice.kt`, covered by host tests.
@@ -137,27 +137,27 @@ as an update.
     seeing `update` 1 (an older app) has only `app.checkUpdate` and the `app.update` event; it must
     not send `app.install`. The messages are listed at the top of `composeApp/.../Bridge.kt`.
 
-- **Message notifications: a bot writes, your phone shows it** (0.5.0, capability `notify` 1).
-  Off until you turn it on: Home offers "Get notified when a bot writes" (**Turn on**, × to hide
+- **Message notifications: an agent writes, your phone shows it** (0.5.0, capability `notify` 1).
+  Off until you turn it on: Home offers "Get notified when an agent writes" (**Turn on**, × to hide
   the offer) and More always has the switch. Android asks for the notification permission at
   that moment, not at first launch.
-  - **What you get.** A notification like a text from a friend: one conversation per bot (its
-    initials in its colour, since bots have no 2D picture), its last few messages, grouped when
-    several bots write, each bot on its own channel (sound and a peek; see below). A picture says "Sent a
-    picture" (with its caption); a file, "Sent a file". Tap opens that bot's chat. **Reply**
+  - **What you get.** A notification like a text from a friend: one conversation per agent (its
+    initials in its colour, since agents have no 2D picture), its last few messages, grouped when
+    several agents write, each agent on its own channel (sound and a peek; see below). A picture says "Sent a
+    picture" (with its caption); a file, "Sent a file". Tap opens that agent's chat. **Reply**
     sends from the notification through the chat's own send, and the conversation shows your
-    line (or that it did not go). **Mark as read** clears it. Opening the bot's chat clears it
-    too, and while that chat is on screen nothing is notified for that bot. Only messages in the
-    web chat (the thread Talk and the bot's Chat show) and only from this computer's bots;
+    line (or that it did not go). **Mark as read** clears it. Opening the agent's chat clears it
+    too, and while that chat is on screen nothing is notified for that agent. Only messages in the
+    web chat (the thread Talk and the agent's Chat show) and only from this computer's agents;
     never your own lines, never the app talk API's thread.
-  - **Channels, priority, watch.** One notification channel per bot (named after it, in the
-    channel group **Bots**), an "(urgent)" channel per bot for messages it marks `urgent` (let it
+  - **Channels, priority, watch.** One notification channel per agent (named after it, in the
+    channel group **Agents**), an "(urgent)" channel per agent for messages it marks `urgent` (let it
     through Do Not Disturb in Android's settings), and a shared **Quiet messages** channel for
     `low` (no sound; also the group summary's). The pure rules are `channelFor` / `planFor` in
-    `Notify.kt` (host-tested). Muting a bot, or "urgent only", is the dashboard's `notify-settings.json`
+    `Notify.kt` (host-tested). Muting an agent, or "urgent only", is the dashboard's `notify-settings.json`
     applied by the feed, so the app needs nothing. For a Wear OS watch: Android bridges a phone's
     notifications unless they are local-only, so these are not (`planFor(...).localOnly = false`),
-    carry a bridge tag per bot (one per bot on the watch, not duplicates) and a dismissal id (dismissed
+    carry a bridge tag per agent (one per agent on the watch, not duplicates) and a dismissal id (dismissed
     on one, dismissed on both), use a short content line (`watchText`), and the tap is "Open on
     phone" (`setContentIntentAvailableOffline(false)`). The "Connected" line is local-only
     (`CONNECTION_PLAN`). Not tested on a watch. An old feed (no `priority`) means normal.
@@ -184,7 +184,7 @@ as an update.
 
 ## Not there yet
 
-- Message notifications for a bot on another computer: connect the app to that computer.
+- Message notifications for an agent on another computer: connect the app to that computer.
 - A picture's thumbnail in its notification (it says "Sent a picture").
 
 - Scanning a QR code for the address: you type it.
@@ -242,7 +242,7 @@ needs a higher versionCode than the release app on the phone. And the next `seey
 replaces your build with the release's app unless yours has the higher versionCode.
 
 Put the APK and a `latest.json` in the `android` folder of your seeyourai home (the folder the
-dashboard reads its bots from, `~/.seeyourai` by default). `publish-local.sh` does it, reading
+dashboard reads its agents from, `~/.seeyourai` by default). `publish-local.sh` does it, reading
 the version from the APK with `aapt2` from the SDK's build-tools (or give `versionCode
 versionName` after the folder):
 

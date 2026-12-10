@@ -141,7 +141,7 @@ function resolveTarget(
  *  browser never sees where the bot lives, and reads go through botfiles.ts's checks. */
 function imageSrc(raw: unknown, bot: string): { src: string } | { error: string } | null {
   if (raw == null) return null
-  if (typeof raw !== 'string' || !raw.trim()) return { error: '"image" must be a URL or a path inside the bot folder' }
+  if (typeof raw !== 'string' || !raw.trim()) return { error: '"image" must be a URL or a path inside the agent folder' }
   const v = raw.trim()
   if (/^[a-z][a-z0-9+.-]*:/i.test(v) || v.startsWith('//')) {
     const u = validUrl(v)
@@ -151,7 +151,7 @@ function imageSrc(raw: unknown, bot: string): { src: string } | { error: string 
   // are obviously not a path inside the bot's folder.
   const rel = v.replace(/^\.?\//, '')
   if (!rel || rel.startsWith('/') || rel.split(/[\\/]/).includes('..')) {
-    return { error: `image: ${v} is not a path inside the bot folder` }
+    return { error: `image: ${v} is not a path inside the agent folder` }
   }
   return { src: `/api/bot-asset?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(rel)}` }
 }

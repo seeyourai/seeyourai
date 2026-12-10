@@ -303,7 +303,7 @@ describe('a question of Claude Code', () => {
     }
     owner = '/somewhere/else'
     const theirs = await call(`${base}/api/setup/screen/one`, { id: screen.id, choice: 'Yes, I accept' })
-    expect([theirs.status, theirs.body.error]).toEqual([409, expect.stringContaining('is of the bot in /somewhere/else')])
+    expect([theirs.status, theirs.body.error]).toEqual([409, expect.stringContaining('is of the agent in /somewhere/else')])
     expect(keys).toEqual([])
     owner = bh
     expect((await call(`${base}/api/setup/screen/one`, { id: screen.id, choice: 'Yes, I accept' })).status).toBe(200)

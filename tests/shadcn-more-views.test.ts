@@ -21,7 +21,7 @@ describe('pages on shadcn components', () => {
     expect(h).toContain('This harness')
     expect(h).toContain('data-testid="computers"')
     expect(h).toContain('data-slot="section-title"')
-    expect(h).toContain('Bot-to-bot mail')
+    expect(h).toContain('Agent-to-agent mail')
     expect(h).not.toContain('class="h2"')
   })
 

@@ -116,7 +116,7 @@ export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Da
   for (const { file, at, prompt, schedule } of due) {
     try {
       const prepared = prompt ? { prompt } : undefined
-      if (now - at > MAX_WAIT_MS) await log(`schedule ${schedule} NOT delivered: the bot was busy, or not running, for an hour`)
+      if (now - at > MAX_WAIT_MS) await log(`schedule ${schedule} NOT delivered: the agent was busy, or not running, for an hour`)
       else if (!(await run(ctx, schedule, log, new Date(at), prepared))) return
       rmSync(join(dir, file), { force: true })
     } catch (e) {

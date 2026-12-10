@@ -77,7 +77,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     if (denied) return denied
     const addr = remoteBotIn(remote[1])
     if (addr instanceof Response) return addr
-    if (!addr) return no('not a bot name', 400)
+    if (!addr) return no('not an agent name', 400)
     if (!o.remote?.proxy) return no('no other computers are known here', 404)
     return REMOTE_FEED_RE.test(url.pathname) ? o.remote.proxy.boardFeed(req, url, addr) : o.remote.proxy.board(req, url, addr)
   }
@@ -95,7 +95,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     const now = (o.now ?? (() => new Date()))()
     try {
       const refs = fm ? [await resolveBotRef(fm[1]!, bots)] : await botRefs(bots)
-      if (fm && !refs[0]) return no(`unknown bot: ${fm[1]}`, 404)
+      if (fm && !refs[0]) return no(`unknown agent: ${fm[1]} (unknown bot)`, 404)
       const feeds: FeedEvent[][] = await Promise.all(refs.map(r => loadFeed(r!.dir, r!.name, now, { limit, before, id })))
       const events = mergeFeeds(feeds, limit)
       return Response.json({ ...(fm ? { bot: refs[0]!.name } : {}), events, ...(events.length === limit ? { next: events[events.length - 1]!.ts } : {}) }, nostore)
@@ -110,7 +110,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
   if (req.method !== 'GET' && req.method !== 'POST') return no('GET or POST only', 405)
   try {
     const ref = await resolveBotRef(m[1]!, bots)
-    if (!ref) return no(`unknown bot: ${m[1]}`, 404)
+    if (!ref) return no(`unknown agent: ${m[1]} (unknown bot)`, 404)
     if (req.method === 'GET') return Response.json({ bot: ref.name, ...(await loadBoard(ref.dir, ref.name)) }, nostore)
 
     const body = (await req.json().catch(() => null)) as (Record<string, unknown> & { action?: string }) | null

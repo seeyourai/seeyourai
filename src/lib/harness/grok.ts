@@ -90,7 +90,7 @@ export function grokScreenOf(screen: string | null | undefined): GrokScreen | nu
 }
 
 export const GROK_SCREEN_SAYS: Record<GrokScreen, string> = {
-  trust: "Grok Build is asking whether to trust this bot's folder.",
+  trust: "Grok Build is asking whether to trust this agent's folder.",
   login: 'Grok Build is asking to sign in.',
 }
 

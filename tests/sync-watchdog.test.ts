@@ -68,6 +68,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       await commitAll(work, 'initial')
 
       const ctx = makeTestCtx('push-clean', { botDir: work, gitSync: 'auto' })
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
 
       const result = await pushWithRebase(ctx, log)
@@ -224,6 +225,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       await commitAll(workA, 'commit from A')
 
       const ctx = makeTestCtx('push-rebase-ok', { botDir: workA, gitSync: 'auto' })
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
 
       const result = await pushWithRebase(ctx, log)
@@ -261,6 +263,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       await commitAll(workA, 'edit from A')
 
       const ctx = makeTestCtx('push-rebase-conflict', { botDir: workA, gitSync: 'auto' })
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
 
       const result = await pushWithRebase(ctx, log)
@@ -295,6 +298,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const before = await git(work, ['rev-parse', 'HEAD'])
 
       const ctx = makeTestCtx('autosync-clean', { botDir: work, gitSync: 'auto' })
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
       await autosync(ctx, log)
 
@@ -319,6 +323,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       await writeFile(join(work, 'memory.md'), 'the agent learned something\n')
 
       const ctx = makeTestCtx('autosync-dirty', { botDir: work, gitSync: 'auto' })
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
       await autosync(ctx, log)
 
@@ -367,6 +372,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const ctx = makeTestCtx('autosync-inprogress', { botDir: work, gitSync: 'auto' })
       await mkdir(ctx.stateDir, { recursive: true })
       await writeFile(join(ctx.stateDir, 'RECONCILE_INPROGRESS'), 'x')
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
 
       const before = await git(work, ['rev-parse', 'HEAD'])
@@ -402,6 +408,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       await writeFile(join(workA, 'from-a.txt'), 'a\n')
 
       const ctx = makeTestCtx('watchdog-sync-ok', { botDir: workA, gitSync: 'auto' })
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
       await watchdogSyncRepo(ctx, log)
 
@@ -433,6 +440,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       expect(bare.stderr).toContain('no upstream')
 
       const ctx = makeTestCtx('watchdog-no-upstream', { botDir: work, gitSync: 'auto' })
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
       await watchdogSyncRepo(ctx, log)
 
@@ -459,6 +467,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       await commitAll(work, 'alphabot: sync that cannot push')
 
       const ctx = makeTestCtx('watchdog-push-fails', { botDir: work, gitSync: 'auto' })
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
       await watchdogSyncRepo(ctx, log)
 
@@ -493,6 +502,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       await writeFile(join(workA, 'shared.txt'), 'line one, edited by A\n')
 
       const ctx = makeTestCtx('watchdog-sync-conflict', { botDir: workA, gitSync: 'auto' })
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
       await watchdogSyncRepo(ctx, log)
 
@@ -518,11 +528,12 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       await writeFile(join(plain, 'note.txt'), 'not a git repo\n')
 
       const ctx = makeTestCtx('non-git-bot', { botDir: plain, gitSync: 'auto' })
+      await rm(join(ctx.stateDir, 'test.log'), { force: true }) // the shared /tmp dir keeps old lines
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
       await watchdogSyncRepo(ctx, log)
 
       const logText = await readFile(join(ctx.stateDir, 'test.log'), 'utf8')
-      expect(logText).toContain('non-git bot — skipping git sync')
+      expect(logText).toContain('non-git agent — skipping git sync')
     } finally {
       await rm(root, { recursive: true, force: true })
     }

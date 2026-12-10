@@ -150,7 +150,7 @@ export function newSpace(name: string, prefix?: string): Promise<{ space: string
 export function useSpace(bot: string, space: string, bots: readonly string[]): Promise<{ bot: string; space: string }> {
   return serial('boards-spaces', async () => {
     const root = rootOrThrow()
-    if (!bots.includes(bot)) throw new BoardError(`unknown bot: ${bot}`, 404)
+    if (!bots.includes(bot)) throw new BoardError(`unknown agent: ${bot}`, 404)
     const known = space === DEFAULT_SPACE ? DEFAULT_SPACE : (await listSpaces()).find(s => s.space === space)?.space
     if (!known) throw new BoardError(`there is no board called "${space}"; make it first (seeyourai boards new ${space})`, 404)
     await mkdir(root, { recursive: true })

@@ -111,10 +111,10 @@ describe('notifier seam', () => {
     expect(notifierFromEnv({ SEEYOURAI_APPROVER: 'webhook:x' }, { seeyouraiHome: '/nonexistent', port: 1, log: l => logs.push(l) }).kind).toBe('none')
     expect(logs.join('\n')).toContain('IGNORING SEEYOURAI_APPROVER')
     expect(notifierFromEnv({ SEEYOURAI_APPROVER: 'bot:ghost' }, { seeyouraiHome: '/nonexistent', port: 1, log: l => logs.push(l) }).kind).toBe('bot')
-    expect(logs.join('\n')).toContain("approver bot 'ghost'")
+    expect(logs.join('\n')).toContain("approver agent 'ghost'")
   })
 
-  test('the mail: a fixed block, the name labelled untrusted, no way for the bot to approve, no secret', () => {
+  test('the mail: a fixed block, the name labelled untrusted, no way for the agent to approve, no secret', () => {
     const r = {
       id: 'a'.repeat(32), code: 'K7P2', ip: '192.0.2.44', hostname: 'phone.lan', device: 'Chrome on Android', name: "Mia's phone",
       shortSignIn: { label: 'Shared device' }, createdAt: 0, expiresAt: Date.parse('2026-01-10T21:15:00Z'),
@@ -542,7 +542,7 @@ describe('device approval, end to end through the daemon', () => {
       const a = (await r.json()) as Created
       expect(a.notified).toBe(false)
       expect(await inbox(home, 'ghostbot')).toEqual([])
-      expect(logs.join('')).toContain(`DEVICE REQUEST ${a.code} NOT DELIVERED to approver bot 'ghostbot'`)
+      expect(logs.join('')).toContain(`DEVICE REQUEST ${a.code} NOT DELIVERED to approver agent 'ghostbot'`)
       expect((await post(`${full}/api/devices/approve`, { id: a.id, scope: 'full' }, owner)).status).toBe(200)
       expect((await post(`${lan}/api/devices/status`, { id: a.id, secret: a.secret })).status).toBe(200)
     }, { approver: 'ghostbot' })

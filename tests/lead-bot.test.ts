@@ -132,7 +132,7 @@ test('seeyourai bot lead: shows, sets, clears; a bad bot fails', async () => {
   expect((await cli()).out).toContain('Your lead agent is gardenbot')
   const bad = await cli('nobot')
   expect(bad.code).not.toBe(0)
-  expect(bad.out).toContain('unknown bot')
+  expect(bad.out).toContain('unknown agent')
   expect((await cli('--clear')).code).toBe(0)
   expect(leadBot(root, bots)).toBeNull()
   expect((await cli('a', 'b')).code).not.toBe(0)

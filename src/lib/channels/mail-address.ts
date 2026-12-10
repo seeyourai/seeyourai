@@ -30,7 +30,7 @@ export interface BotAddress {
  */
 export function parseBotAddress(raw: string): BotAddress {
   const s = String(raw ?? '').trim()
-  if (!s) throw new Error('empty bot address')
+  if (!s) throw new Error('empty agent address')
 
   const at = s.indexOf('@')
   if (at === -1) return { bot: s, host: null }
@@ -38,12 +38,12 @@ export function parseBotAddress(raw: string): BotAddress {
   // Exactly one `@`. A bot name never contains `@`; a second one is a typo, not
   // a "host with an @ in it", so reject rather than guess.
   if (s.indexOf('@', at + 1) !== -1) {
-    throw new Error(`malformed bot address "${s}" (more than one '@')`)
+    throw new Error(`malformed agent address "${s}" (more than one '@')`)
   }
   const bot = s.slice(0, at).trim()
   const host = s.slice(at + 1).trim()
-  if (!bot) throw new Error(`malformed bot address "${s}" (missing bot name before '@')`)
-  if (!host) throw new Error(`malformed bot address "${s}" (missing host after '@')`)
+  if (!bot) throw new Error(`malformed agent address "${s}" (missing agent name before '@')`)
+  if (!host) throw new Error(`malformed agent address "${s}" (missing host after '@')`)
   if (host.toLowerCase().replace(/\.$/, '').split('.')[0] === UNVERIFIED) {
     throw new Error(`"${s}" is not an address: that sender could not be verified, so there is nowhere to reply to`)
   }

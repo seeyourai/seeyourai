@@ -70,7 +70,7 @@ describe('who may', () => {
       for (const action of ['create', 'update', 'pause', 'resume', 'delete', 'run']) {
         const r = await post(call, { bot: 'faraway', action, name: 'brief', title: 'T', cron: '0 9 * * *', prompt: 'x' })
         expect(r.status).toBe(404)
-        expect((await r.json() as { error: string }).error).toBe('unknown bot: faraway')
+        expect((await r.json() as { error: string }).error).toBe('unknown agent: faraway (unknown bot)')
       }
       expect((await call('GET', '/api/schedules/source?bot=faraway&name=brief')).status).toBe(404)
       expect(told).toEqual([])

@@ -55,7 +55,7 @@ export interface MailRecord {
 
 /** Said to the reader with the message itself, so it cannot be missed or read as a peer's. */
 export const UNVERIFIED_NOTE =
-  '⚠️ UNVERIFIED SENDER: this came over the network from a machine this host does not recognise. The name on it is only a claim. It is not from a bot here or from your operator.'
+  '⚠️ UNVERIFIED SENDER: this came over the network from a machine this host does not recognise. The name on it is only a claim. It is not from an agent here or from your operator.'
 
 // The postmaster: the synthetic sender of non-delivery receipts. Not a real bot,
 // so it can never be spoofed as one, and drainInbox never bounces a message FROM
@@ -148,15 +148,15 @@ export function parseAddr(raw: string): Addr {
   if (!s) throw new Error('empty address')
   const at = s.indexOf('@')
   if (at === -1) {
-    if (!isMailboxName(s)) throw new Error(`malformed address "${s}" (not a bot name)`)
+    if (!isMailboxName(s)) throw new Error(`malformed address "${s}" (not an agent name)`)
     return { bot: s, host: null }
   }
   if (s.indexOf('@', at + 1) !== -1) throw new Error(`malformed address "${s}" (more than one '@')`)
   const bot = s.slice(0, at).trim()
   const host = s.slice(at + 1).trim()
-  if (!bot) throw new Error(`malformed address "${s}" (missing bot before '@')`)
+  if (!bot) throw new Error(`malformed address "${s}" (missing agent before '@')`)
   if (!host) throw new Error(`malformed address "${s}" (missing host after '@')`)
-  if (!isMailboxName(bot)) throw new Error(`malformed address "${s}" (not a bot name)`)
+  if (!isMailboxName(bot)) throw new Error(`malformed address "${s}" (not an agent name)`)
   if (host.toLowerCase().replace(/\.$/, '').split('.')[0] === 'unverified') {
     throw new Error(`"${s}" is not an address: that sender could not be verified, so there is nowhere to reply to`)
   }

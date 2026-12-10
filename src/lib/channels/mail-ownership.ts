@@ -69,13 +69,13 @@ export function classifyOwnership(o: {
     return { verdict: 'dead-reader', detail: `presence names pid ${o.pid}, which is not running (${age}) — nothing is draining this inbox` }
   }
   if (!o.sessionKnown) {
-    return { verdict: 'undetermined', detail: `presence names live pid ${o.pid}, but this bot's session process tree could not be read — ownership unproven` }
+    return { verdict: 'undetermined', detail: `presence names live pid ${o.pid}, but this agent's session process tree could not be read — ownership unproven` }
   }
   if (!o.ownedBySession) {
     return {
       verdict: 'foreign',
       detail:
-        `MAILBOX HIJACKED: live pid ${o.pid} is draining this inbox but is NOT part of this bot's session. ` +
+        `MAILBOX HIJACKED: live pid ${o.pid} is draining this inbox but is NOT part of this agent's session. ` +
         `It claims mail (inbox -> seen, which IS the delivered receipt) and delivers it nowhere — mail is being silently DESTROYED. ` +
         `Almost always an orphaned mail server from a dead session, reparented to launchd. ` +
         `Confirm with: ps -o pid,ppid,lstart= -p ${o.pid} ; then kill it.`,
@@ -84,7 +84,7 @@ export function classifyOwnership(o: {
   if (o.ageMs != null && o.ageMs > freshMs) {
     return { verdict: 'undetermined', detail: `owned by this session (pid ${o.pid}) but the heartbeat is stale (${(o.ageMs / 1000).toFixed(0)}s) — reader may be wedged` }
   }
-  return { verdict: 'owned', detail: `mailbox owned by pid ${o.pid}, a live process in this bot's own session` }
+  return { verdict: 'owned', detail: `mailbox owned by pid ${o.pid}, a live process in this agent's own session` }
 }
 
 /** Check one bot's mailbox. `sessionPids` are its tmux pane pids, empty when unknown. A

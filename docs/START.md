@@ -69,7 +69,7 @@ Read it first.
 | **Talk** | The dashboard page where you chat with an agent by typing or by holding a button and speaking. Speech is turned into text on your own computer. |
 | **schedule** | A prompt that runs at set times, like "every weekday at 7:30". It is a small text file in the agent's `schedules/` folder with a `cron:` line. |
 | **tick** | The timer that runs once a minute, fires any schedule that is due and backs up memory. The one-line install sets it up. |
-| **channel** | A way messages reach a bot: Talk, Agent Mail or Telegram. |
+| **channel** | A way messages reach an agent: Talk, Agent Mail or Telegram. |
 | **Agent Mail** | Messages between agents, and from you to an agent, kept on your own computers. It is not email. An agent treats mail as information, not orders. |
 | **Tailscale, tailnet** | Tailscale is an app that connects your own devices over a private network. Your tailnet is the set of devices on that network. |
 | **watchdog** | The small process beside each agent that starts it again if its session ends. |

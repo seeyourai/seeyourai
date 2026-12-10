@@ -118,7 +118,7 @@ export async function ensureChannelsAllowed(
       `mcp allowlist: ${projectKey} had enabledMcpServers=[${before.join(', ')}], which EXCLUDES ` +
         `${missing.join(', ')} — the declared channel would have been dropped silently before claude ever ` +
         `tried to start it. Added it back. This is a per-project allowlist keyed to the GIT ROOT, so it is ` +
-        `shared by every bot in this repo; it is created by toggling any single server in /mcp.`,
+        `shared by every agent in this repo; it is created by toggling any single server in /mcp.`,
     )
   } catch {
     // Unreadable / not JSON / unwritable — leave it exactly as found.

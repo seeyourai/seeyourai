@@ -26,7 +26,7 @@ export const MAX_MS = 10 * 60_000
 export const SPEED_BOT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(@[A-Za-z0-9][A-Za-z0-9.-]{0,252})?$/
 
 export function speedFile(home: string, bot: string): string {
-  if (!SPEED_BOT.test(bot)) throw new Error(`not a bot name: '${bot}'`)
+  if (!SPEED_BOT.test(bot)) throw new Error(`not an agent name: '${bot}'`)
   return join(home, 'call-speed', `${bot}.jsonl`)
 }
 

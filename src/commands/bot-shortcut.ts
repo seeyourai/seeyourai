@@ -21,7 +21,7 @@ export function shortcutTarget(seeyouraiHome: string, harnessDir: string): { bin
 /** Render the wrapper script an alias installs. */
 export function renderAliasWrapper(runner: string[], name: string): string {
   const quoted = runner.map(a => `'${a.replace(/'/g, "'\\''")}'`).join(' ')
-  return `#!/bin/sh\n# seeyourai alias for '${name}' — join the bot from any terminal.\nexec ${quoted} run '${name}' "$@"\n`
+  return `#!/bin/sh\n# seeyourai alias for '${name}' — join the agent from any terminal.\nexec ${quoted} run '${name}' "$@"\n`
 }
 
 /** Make a `<name>` command on PATH that runs `seeyourai bot run <name>`. A small script, not

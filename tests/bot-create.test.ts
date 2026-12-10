@@ -231,7 +231,7 @@ describe('refused, with nothing left behind', () => {
     writeFileSync(envFile(), 'BOT_DIR=/x\n')
     await refused(add({ model: 'big' }), 'already exists', ['bots'])
     expect(readFileSync(envFile(), 'utf8')).toBe('BOT_DIR=/x\n')
-    await expect(addOllamaBot('../x', { url, model: 'big' }, { botsDir: join(home, 'bots'), seeyouraiHome: home, harnessDir: ROOT, say: () => {}, clone: async () => true })).rejects.toThrow('not a bot name')
+    await expect(addOllamaBot('../x', { url, model: 'big' }, { botsDir: join(home, 'bots'), seeyouraiHome: home, harnessDir: ROOT, say: () => {}, clone: async () => true })).rejects.toThrow('not an agent name')
   })
 
   test('a clone that fails, or whose own settings would not launch', async () => {

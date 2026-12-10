@@ -73,7 +73,7 @@ async function safeResolve(botDir: string, rel: string): Promise<string> {
   }
   const within = targetReal === rootReal
     || targetReal.startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep)
-  if (!within) throw Object.assign(new Error('path escapes the bot directory'), { code: 'EACCES' })
+  if (!within) throw Object.assign(new Error('path escapes the agent directory'), { code: 'EACCES' })
   return targetReal
 }
 
@@ -195,6 +195,6 @@ export async function readBotAsset(bot: string, botDir: string, rel: string): Pr
 }
 
 export const fileBrowserPolicy =
-  `Read-only, scoped to the bot's own folder. Symlinks are resolved and must stay inside it. `
+  `Read-only, scoped to the agent's own folder. Symlinks are resolved and must stay inside it. `
   + `Secret-bearing paths (vault/, .env, keys, .git) are listed but their contents are withheld. `
   + `Reads cap at ${Math.round(MAX_READ_BYTES / 1024)} KB; binary files are not rendered.`

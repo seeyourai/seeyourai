@@ -20,10 +20,10 @@ async function without(home: string): Promise<string[]> {
  */
 export const botIds: Migration = {
   id: '002-bot-ids',
-  description: 'Give every bot a permanent ID (BOT_ID in its declaration); nothing is moved or renamed',
+  description: 'Give every agent a permanent ID (BOT_ID in its declaration); nothing is moved or renamed',
   dryRun: async ctx => {
     const todo = await without(ctx.home)
-    return todo.length ? todo.map(f => `would give ${f.slice(0, -4)} an ID`) : ['every bot has an ID already']
+    return todo.length ? todo.map(f => `would give ${f.slice(0, -4)} an ID`) : ['every agent has an ID already']
   },
   run: async ctx => {
     const done: string[] = []
@@ -33,6 +33,6 @@ export const botIds: Migration = {
       await writeFile(file, setLiveEnvLine(text, BOT_ID_KEY, newBotId())) // keeps the file's mode
       done.push(`gave ${f.slice(0, -4)} an ID`)
     }
-    return done.length ? done : ['every bot has an ID already']
+    return done.length ? done : ['every agent has an ID already']
   },
 }

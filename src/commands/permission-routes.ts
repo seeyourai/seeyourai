@@ -110,7 +110,7 @@ export function createPermissionRoutes(o: PermissionRouteOpts = {}) {
     const home = homeOf(o)
     try {
       const ref = await resolveBotRef((list ?? answer)![1]!, knownBots(o))
-      if (!ref) return no('unknown bot', 404)
+      if (!ref) return no('unknown agent (unknown bot)', 404)
       const file = join(chatDir(home, ref.name), PERMISSIONS_FILE)
 
       if (list) {
@@ -145,7 +145,7 @@ export function createPermissionRoutes(o: PermissionRouteOpts = {}) {
       const rec = reconcilePermissions(chatDir(home, ref.name), ref.dir, { projects: o.projects, now }).find(r => r.pid === pid)
       if (!rec) return no('no such prompt', 404)
       if (rec.state !== 'pending') {
-        return no(rec.state === 'closed' ? 'closed: the bot restarted or asked again' : 'already answered', 409, { state: rec.state, ...(rec.behavior ? { behavior: rec.behavior } : {}) })
+        return no(rec.state === 'closed' ? 'closed: the agent restarted or asked again' : 'already answered', 409, { state: rec.state, ...(rec.behavior ? { behavior: rec.behavior } : {}) })
       }
       // Part of the input was left out (Claude Code elides the middle of a long value, or we cut it):
       // what would be allowed was never on any page, so only the terminal may allow it. Deny is fine.

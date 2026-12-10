@@ -125,10 +125,10 @@ function validate(input: ChangeInput, botsDir: string): { value?: string; bots: 
   }
   const named = [...new Set((input.bots ?? []).map(b => b.trim()).filter(Boolean))]
   const bots = named.length ? named : declaredBots(botsDir)
-  if (!bots.length) throw new FleetError('no bots on this computer', 404)
+  if (!bots.length) throw new FleetError('no agents on this computer', 404)
   for (const b of bots) {
-    if (!BOT_RE.test(b) || b.startsWith('.') || b.includes('@')) throw new FleetError(`only bots on this computer: ${b}`, 400)
-    if (!existsSync(botEnvPath(botsDir, b))) throw new FleetError(`unknown bot: ${b}`, 404)
+    if (!BOT_RE.test(b) || b.startsWith('.') || b.includes('@')) throw new FleetError(`only agents on this computer: ${b}`, 400)
+    if (!existsSync(botEnvPath(botsDir, b))) throw new FleetError(`unknown agent: ${b}`, 404)
   }
   return { value, bots }
 }
@@ -158,13 +158,13 @@ export async function decideChange(input: ChangeInput, d: FleetDeps): Promise<De
     const me = input.asker.bot
     if (bots.length === 1 && bots[0] === me) {
       if (input.action === 'restart' || input.restart) {
-        throw new FleetError(`A bot does not restart its own session from a command: follow the seeyourai skill's restart.md (it ends this session and the watchdog starts it again).`, 400)
+        throw new FleetError(`An agent does not restart its own session from a command: follow the seeyourai skill's restart.md (it ends this session and the watchdog starts it again).`, 400)
       }
       return { kind: 'apply', by: 'self', request }
     }
     const lead = leadBot(d.seeyouraiHome, d.botsDir)
     if (lead !== me) {
-      throw new FleetError(`${me} may change only itself. Changing other bots is for the lead bot${lead ? ` (${lead})` : ''}, with full scope from the owner.`, 403)
+      throw new FleetError(`${me} may change only itself. Changing other agents is for the lead agent${lead ? ` (${lead})` : ''}, with full scope from the owner.`, 403)
     }
     if (!leadHasFullScope(d.seeyouraiHome, d.botsDir)) {
       throw new FleetError(`${me} is the lead agent, but the owner has not given it full scope. They turn it on in ${me}'s Settings → Lead agent on their dashboard, or with  seeyourai agent lead ${me} --full-scope  in their own terminal.`, 403)
@@ -215,7 +215,7 @@ export function listRequests(home: string, status?: FleetRequest['status']): Fle
   return out.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
 }
 
-const NOT_CLAUDE = 'left as it is: not a Claude Code bot on Claude models'
+const NOT_CLAUDE = 'left as it is: not a Claude Code agent on Claude models'
 
 /** One bot's launch command, with the model or effort changed. Its .env is the only file touched. */
 async function changeOne(botsDir: string, bot: string, action: 'set-model' | 'set-effort', value: string): Promise<FleetResult> {
@@ -269,7 +269,7 @@ export async function answerRequest(id: string, approve: boolean, d: FleetDeps &
   }
 }
 
-const whoAsked = (r: FleetRequest) => (r.askedBy === 'owner' ? 'you' : r.askedBy === 'unknown' ? 'a command with no bot or terminal' : r.askedBy)
+const whoAsked = (r: FleetRequest) => (r.askedBy === 'owner' ? 'you' : r.askedBy === 'unknown' ? 'a command with no agent or terminal' : r.askedBy)
 
 /**
  * The Activity feed's lines for fleet changes: one per bot an applied change touched (who asked, what

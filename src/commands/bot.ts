@@ -27,7 +27,7 @@ export async function attachOrStart(ctx: BotContext, watchdogCommand: string[], 
     assertProviderLaunchable(ctx)
     await withBotLock(ctx.seeyouraiHome, ctx.botName, 'start', async () => {
       // It may have been removed or changed just before, and someone else been quicker.
-      if (ctx.botEnvPath && !existsSync(ctx.botEnvPath)) throw new Error(`no such bot: ${ctx.botName}`)
+      if (ctx.botEnvPath && !existsSync(ctx.botEnvPath)) throw new Error(`no such agent: ${ctx.botName}`)
       if (fresh) assertProviderLaunchable((ctx = await fresh()))
       if ((await hasSession(ctx.tmuxSession)) || (await startDetached(ctx, watchdogCommand)) || (await hasSession(ctx.tmuxSession))) return
       throw new Error(`tmux could not start a session called '${ctx.tmuxSession}' in ${ctx.botDir}`)

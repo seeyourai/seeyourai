@@ -56,13 +56,13 @@ export const scenes: Scene[] = [
   // Width stays a phone (390). The window is taller than a phone so the clip, which is a viewport
   // shot, can hold the whole runs card: wrapped rows and the footer run past 844px.
   shot('schedule-runs-phone', 'Did they run, on a phone', 'schedule-runs', { motion: 'reduce', path: '/schedules?view=list', size: [390, 1900], ready: READY, final: CHECKS, clip: '[data-slot=card]:has(.runs-summary)', pad: [12, 8, 8] }),
-  shot('schedule-list-desktop', 'Schedules: one bot, problems first (desktop)', 'schedule-runs', {
+  shot('schedule-list-desktop', 'Schedules: one agent, problems first (desktop)', 'schedule-runs', {
     motion: 'reduce', path: '/schedules?view=list', size: [1100, 980], storage: LIST_PREFS,
     ready: `document.querySelectorAll('.run-row').length === 10 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]')`,
     final: `[...document.querySelectorAll('.run-name')].map(e => e.textContent).slice(0, 3).join() === 'feed-check,inbox-digest,nightly-backup'`,
     trim: true,
   }),
-  shot('schedule-list-phone', 'Schedules: one bot, problems first (phone)', 'schedule-runs', {
+  shot('schedule-list-phone', 'Schedules: one agent, problems first (phone)', 'schedule-runs', {
     motion: 'reduce', path: '/schedules?view=list', size: [390, 1600], storage: LIST_PREFS,
     ready: `document.querySelectorAll('.run-row').length === 10 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]') && !!document.querySelector('[data-testid=ended-badge]') && !!document.querySelector('[data-testid=check-approval-badge]')`,
     trim: true,

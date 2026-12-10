@@ -117,7 +117,7 @@ export function usernameError(home: string, bot: BotNames, username: string, o: 
   if (same(username, 'seeyourai')) return `'${username}' is the harness's own command; pick another`
   for (const b of readBotNames(home)) {
     if (b.name === bot.name) continue
-    if (same(b.name, username) || same(b.username, username) || b.id === username) return `${username} is already ${b.name === username ? "a bot's name" : `${b.name}'s username`}`
+    if (same(b.name, username) || same(b.username, username) || b.id === username) return `${username} is already ${b.name === username ? "an agent's name" : `${b.name}'s username`}`
   }
   if (!o.reuse) {
     const retired = retiredIdError(home, username)

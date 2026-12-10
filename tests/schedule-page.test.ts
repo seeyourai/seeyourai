@@ -195,12 +195,12 @@ describe('the filters', () => {
 
   test('all-bots page: a chip per bot and All, problems first, and a name box', () => {
     const html = render(createElement(agenda.Filters!, props))
-    for (const w of ['All bots', 'alpha', 'helperbot', 'Problems first', 'placeholder="Filter by name"']) expect(html).toContain(w)
+    for (const w of ['All agents', 'alpha', 'helperbot', 'Problems first', 'placeholder="Filter by name"']) expect(html).toContain(w)
     expect(buttons(html)).toBe(4)
-    expect(html).toMatch(/aria-pressed="true"[^>]*>All bots/)
+    expect(html).toMatch(/aria-pressed="true"[^>]*>All agents/)
   })
 
-  test("a bot's own tab has no bot filter", () => {
+  test("an agent's own tab has no agent filter", () => {
     const mine = rows.filter(r => r.bot === 'helperbot')
     const html = render(createElement(agenda.Filters!, { ...props, rows: mine, bot: 'helperbot' }))
     expect(html).not.toContain('All bots')
@@ -217,7 +217,7 @@ describe('the filters', () => {
 
   test('a remembered bot that is gone is not marked: All is', () => {
     const html = render(createElement(agenda.Filters!, { ...props, prefs: { bot: 'retired', problemsFirst: false } }))
-    expect(html).toMatch(/aria-pressed="true"[^>]*>All bots/)
+    expect(html).toMatch(/aria-pressed="true"[^>]*>All agents/)
   })
 })
 

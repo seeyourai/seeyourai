@@ -44,7 +44,7 @@ export async function sdkRoutes(req: Request, url: URL, ctx: RouteCtx, o: SdkRou
   const home = homeOf(o)
   const botsDir = o.botsDir ?? botsDirOf(home)
   const raw = await declared(botsDir, bot)
-  if (!raw) return no(`unknown agent: ${bot}`, 404)
+  if (!raw) return no(`unknown agent: ${bot} (unknown bot)`, 404)
   const botDir = declaredBotDir(home, bot, raw)
   const stateDir = join(botDir, '.watchdog')
   const paths: SdkPaths = { seeyouraiHome: home, botsDir, bot, botDir }

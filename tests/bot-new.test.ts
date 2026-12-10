@@ -429,7 +429,7 @@ describe('create', () => {
     expect((no.reason as NewBotError).status).toBe(409)
     expect(readdirSync(join(bh, 'bots'))).toEqual(['scout.env'])
     // and again, later
-    await expect(createBot(req({ dir: join(home, 'elsewhere') }), deps())).rejects.toThrow('already a bot')
+    await expect(createBot(req({ dir: join(home, 'elsewhere') }), deps())).rejects.toThrow('already an agent')
     expect(existsSync(join(home, 'elsewhere'))).toBe(false)
   })
 

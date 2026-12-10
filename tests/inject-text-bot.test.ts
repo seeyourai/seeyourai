@@ -113,7 +113,7 @@ describe('a bot that answers by its final text', () => {
       if (m.startsWith('schedule b')) throw new Error('boom')
       logged.push(m.split(':').slice(0, 2).join(':'))
     })
-    const late = (n: string) => `schedule ${n} NOT delivered: the bot was busy, or not running, for an hour`
+    const late = (n: string) => `schedule ${n} NOT delivered: the agent was busy, or not running, for an hour`
     expect(logged).toEqual([late('odd'), expect.stringContaining('waiting schedule odd failed'), late('a'), 'waiting schedule b failed: boom', late('c')])
     expect(['a', 'b', 'c'].map(n => existsSync(join(dir, n)))).toEqual([false, true, false])
   })
@@ -125,6 +125,6 @@ describe('a bot that answers by its final text', () => {
     writeFileSync(join(home, 'providers/pip/waiting/ping'), String(Date.now() - 61 * 60_000))
     const logged: string[] = []
     await runWaitingSchedules(ctx, async m => void logged.push(m))
-    expect([logged, existsSync(join(home, 'providers/pip/waiting/ping'))]).toEqual([['schedule ping NOT delivered: the bot was busy, or not running, for an hour'], false])
+    expect([logged, existsSync(join(home, 'providers/pip/waiting/ping'))]).toEqual([['schedule ping NOT delivered: the agent was busy, or not running, for an hour'], false])
   })
 })

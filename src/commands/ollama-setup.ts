@@ -275,7 +275,7 @@ async function prepare(wanted: string, d: OllamaDeps): Promise<Prepared> {
   const m = l.models.find(x => sameModel(x.name, wanted))
   if (!m) throw new Error(`Ollama has no model ${wanted}.`)
   if (m.cloud) throw new Error(cloudSays(m.name))
-  if (m.tools === false) throw new Error(`${m.name} cannot use tools, so a bot on it could neither work nor reply. Choose another.`)
+  if (m.tools === false) throw new Error(`${m.name} cannot use tools, so an agent on it could neither work nor reply. Choose another.`)
   if (m.numCtx && m.numCtx >= MIN_CONTEXT) return { model: m.name, context: m.numCtx, made: false, did: `${m.name} has room for ${m.numCtx} tokens.` }
   if (m.maxContext && m.maxContext < MIN_CONTEXT) throw new Error(`${m.name} takes at most ${m.maxContext} tokens; Claude Code needs ${MIN_CONTEXT}. Choose another.`)
 
@@ -339,6 +339,6 @@ export async function memoryNotes(otherBots: number, d: OllamaDeps = {}): Promis
   const out: string[] = []
   const pct = await (d.freeMemory ?? freeMemoryPct)().catch(() => null)
   if (pct !== null && pct < 40) out.push(`Only ${pct}% of this machine's memory is free. A model has to fit into that, or the whole machine slows to a crawl.`)
-  if (otherBots > 0) out.push(`${otherBots} other bot${otherBots === 1 ? ' runs' : 's run'} on this machine and need${otherBots === 1 ? 's' : ''} memory too.`)
+  if (otherBots > 0) out.push(`${otherBots} other agent${otherBots === 1 ? ' runs' : 's run'} on this machine and need${otherBots === 1 ? 's' : ''} memory too.`)
   return out
 }

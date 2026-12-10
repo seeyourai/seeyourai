@@ -28,7 +28,7 @@ export function partiesOf(item: ChannelItem, bot: string, you: string): Parties 
     return inbound ? { from: person, to: bot } : { from: bot, to: person }
   }
   if (item.source === 'mail') {
-    return inbound ? { from: item.from?.trim() || 'a bot', to: bot } : { from: bot, to: item.to?.trim() || 'a bot' }
+    return inbound ? { from: item.from?.trim() || 'an agent', to: bot } : { from: bot, to: item.to?.trim() || 'an agent' }
   }
   return { from: item.from?.trim() || 'a schedule', to: bot }
 }

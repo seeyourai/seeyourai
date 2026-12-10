@@ -74,7 +74,7 @@ export async function tlsStatus(deps: TlsCommandDeps = {}): Promise<string> {
   const extra = access.extraCidrs ? `, plus ${access.extraCidrs}` : ''
   out.push(
     access.allowAny
-      ? '  perimeter: OPEN TO EVERYONE (SEEYOURAI_ALLOW_ANY_PEER=1) — anyone who can reach the port can read bot tokens'
+      ? '  perimeter: OPEN TO EVERYONE (SEEYOURAI_ALLOW_ANY_PEER=1) — anyone who can reach the port can read agent tokens'
       : `  perimeter: loopback + tailnet only${extra}`,
   )
   return out.join('\n') + '\n'
@@ -168,6 +168,6 @@ export async function tlsSetup(
     lines.push('')
   }
   lines.push('  Reachable from your tailnet only — that is deliberate. The dashboard API')
-  lines.push('  can read bot tokens, so it is not exposed to your LAN or the internet.')
+  lines.push('  can read agent tokens, so it is not exposed to your LAN or the internet.')
   return { ok: true, text: lines.join('\n') + '\n' }
 }

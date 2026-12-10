@@ -148,7 +148,7 @@ export const scenes: Scene[] = [
   questionShot('canvas-questions-two-phone', 'Two of three questions answered, one after the other without waiting (phone): the line counts the answers sent, and the third question is still free', 'canvas-questions-two-phone', PHONE, ['Yes, water it', 'Later'], `2 answers sent · waiting for ${BOT}`, 2, 2, 2),
   questionShot('canvas-questions-one-desktop', 'One of three questions answered, beside the conversation (desktop)', 'canvas-questions-one-desktop', [1280, 800], ['Yes, water it'], `Sent: "Yes, water it" · waiting for ${BOT}`, 1, 1, 4),
   questionShot('canvas-questions-two-desktop', 'Two of three questions answered, beside the conversation (desktop)', 'canvas-questions-two-desktop', [1280, 800], ['Yes, water it', 'Later'], `2 answers sent · waiting for ${BOT}`, 2, 2, 2),
-  callShot('canvas-call-phone', "On a Live call, expanded, the canvas takes the avatar's tile: the bot is a small circle in the corner, and hang up, mute and expand stay in the pill (phone)", PHONE, false, `${panelOnTop} && ${closeClear} && ${parcelClear}`),
+  callShot('canvas-call-phone', "On a Live call, expanded, the canvas takes the avatar's tile: the agent is a small circle in the corner, and hang up, mute and expand stay in the pill (phone)", PHONE, false, `${panelOnTop} && ${closeClear} && ${parcelClear}`),
   callShot('canvas-call-hidden-phone', 'Hide on that call: the avatar fills the tile again, and Show canvas sits on it, clear of the pill (phone)', PHONE, true, chipOnTop),
   callShot('canvas-call-desktop', 'The same expanded call on a wide screen: the canvas in the tile beside the chat', [1280, 800], false, panelOnTop),
   shot('canvas-a2ui-phone', "On a phone the canvas is a bottom sheet over the dimmed conversation, open at half: a grab bar, Refresh, a chevron that collapses it, and Close; two numbers and three things to tap", 'canvas-a2ui', {
@@ -174,13 +174,13 @@ export const scenes: Scene[] = [
     ...live, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
     act: collapse, then: phoneChat, final: phoneChat,
   }),
-  shot('canvas-sheet-new-phone', 'The bot puts up another canvas while the sheet is a strip: it stays a strip, marked New, and does not open over the chat (phone)', 'canvas-a2ui', {
+  shot('canvas-sheet-new-phone', 'The agent puts up another canvas while the sheet is a strip: it stays a strip, marked New, and does not open over the chat (phone)', 'canvas-a2ui', {
     ...live, path: `/bot/${BOT}`, size: PHONE, init: SOCKETS, ready: `${a2uiDrawn} && ${phoneSheet}`,
     act: async page => { await collapse(page); await until(page, phoneChat, false, 'the strip'); await canvasFrame(page, 'new') },
     then: `${phoneChat} && !!document.querySelector('.canvas-new') && (document.querySelector('${SHEET}')?.innerText ?? '').includes('Tomorrow morning')`,
     final: `${phoneChat} && !!document.querySelector('.canvas-new')`,
   }),
-  shot('canvas-pending-phone', "Right after a tap on a phone: the tapped button is pressed with a spinner, and a line at the foot of the sheet says what was sent and that the bot is being waited for", 'canvas-tap-phone', {
+  shot('canvas-pending-phone', "Right after a tap on a phone: the tapped button is pressed with a spinner, and a line at the foot of the sheet says what was sent and that the agent is being waited for", 'canvas-tap-phone', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
     act: tapDentist,
     then: `${phoneSheet} && (document.querySelector('.canvas-status')?.innerText ?? '').includes('Sent: "Confirm the dentist" · waiting for ${BOT}') && [...document.querySelectorAll('.canvas-a2ui button')].filter(b => b.dataset.sent !== undefined).length === 1`,
@@ -196,13 +196,13 @@ export const scenes: Scene[] = [
     },
     then: `${phoneChat} && document.querySelector('.chat-tap')?.innerText.includes('Tapped: Confirm the dentist') && !document.querySelector('.chat-scroll').innerText.includes('[canvas tap')`,
   }),
-  shot('canvas-view-phone', "On a phone a page of the dashboard fills the sheet the same way: the bot's Board, in a frame without the dashboard's own chrome", 'canvas-view', {
+  shot('canvas-view-phone', "On a phone a page of the dashboard fills the sheet the same way: the agent's Board, in a frame without the dashboard's own chrome", 'canvas-view', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${drawn} && !!document.querySelector('.canvas-pane iframe') && ${inFrame} && ${phoneSheet}`,
   }),
-  shot('canvas-work-phone', 'A bot answers "what is everyone working on?": a card per bot with the one in hand, the next three, and what waits on you (phone)', 'canvas-work', {
+  shot('canvas-work-phone', 'An agent answers "what is everyone working on?": a card per agent with the one in hand, the next three, and what waits on you (phone)', 'canvas-work', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${workDrawn} && ${phoneSheet}`,
   }),
-  shot('canvas-throughput-phone', 'A bot answers "how fast are we going?": cards finished a day for a week, and how long the queue takes at that pace (phone)', 'canvas-throughput', {
+  shot('canvas-throughput-phone', 'An agent answers "how fast are we going?": cards finished a day for a week, and how long the queue takes at that pace (phone)', 'canvas-throughput', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${throughputDrawn} && ${phoneSheet}`,
   }),
   shot('canvas-stale-phone', 'A canvas from two hours ago says so, calmly, and offers Refresh (phone)', 'canvas-stale-phone', {
@@ -211,7 +211,7 @@ export const scenes: Scene[] = [
   shot('canvas-stale-desktop', 'The same beside the conversation: "From 2 h ago · may be out of date", and Refresh (desktop)', 'canvas-stale-desktop', {
     ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: `${a2uiDrawn} && ${stale}`,
   }),
-  shot('canvas-a2ui-desktop', "A bot's Chat with its canvas beside it: two numbers and three things to tap (desktop)", 'canvas-a2ui', {
+  shot('canvas-a2ui-desktop', "An agent's Chat with its canvas beside it: two numbers and three things to tap (desktop)", 'canvas-a2ui', {
     ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
   }),
   shot('resizable-panels-desktop', 'The desktop has a drag handle on each side of the conversation: the agent list on the left (here dragged a little wider) and the canvas on the right (dragged a little wider too); each width is remembered on this device (desktop)', 'canvas-resize-desktop', {
@@ -240,10 +240,10 @@ export const scenes: Scene[] = [
   shot('canvas-throughput-desktop', 'Throughput, beside the conversation (desktop)', 'canvas-throughput', {
     ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: throughputDrawn,
   }),
-  shot('canvas-view-desktop', "The canvas showing a page of the dashboard (the bot's Board), in a frame without the dashboard's own chrome (desktop)", 'canvas-view', {
+  shot('canvas-view-desktop', "The canvas showing a page of the dashboard (the agent's Board), in a frame without the dashboard's own chrome (desktop)", 'canvas-view', {
     ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: `${drawn} && !!document.querySelector('.canvas-pane iframe') && ${inFrame}`,
   }),
-  shot('canvas-tap-desktop', 'After a tap on "Confirm the dentist": the bot was told, and the conversation shows it as a slim line', 'canvas-tap-desktop', {
+  shot('canvas-tap-desktop', 'After a tap on "Confirm the dentist": the agent was told, and the conversation shows it as a slim line', 'canvas-tap-desktop', {
     ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
     act: tapDentist,
     then: `!!document.querySelector('.chat-tap') && document.querySelector('.chat-tap').innerText.includes('Tapped: Confirm the dentist') && !document.querySelector('.chat-scroll').innerText.includes('[canvas tap')`,

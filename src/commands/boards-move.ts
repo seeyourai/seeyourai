@@ -76,7 +76,7 @@ const exists = (p: string) => stat(p).then(() => true, () => false)
 export async function moveBoards(d: MoveDeps): Promise<MoveResult> {
   const root = boardsRootOf(d.home, d.env)
   const refs = (await botRefs({ seeyouraiHome: d.home, includeDeclared: true })).filter(r => !d.bot || r.name === d.bot)
-  if (d.bot && !refs.length) return { text: `seeyourai boards move: unknown bot '${d.bot}'`, code: 1 }
+  if (d.bot && !refs.length) return { text: `seeyourai boards move: unknown agent '${d.bot}'`, code: 1 }
   const copyFile = d.copyFile ?? ((from, to) => cp(from, to, { preserveTimestamps: true }))
   const lines: string[] = [`boards folder: ${root}${d.dryRun ? '  (dry run: nothing is written)' : ''}`]
 
@@ -146,6 +146,6 @@ export async function moveBoards(d: MoveDeps): Promise<MoveResult> {
       failed = true
     }
   }
-  if (!items.length) lines.push('no bot has a board folder')
+  if (!items.length) lines.push('no agent has a board folder')
   return { text: lines.join('\n'), code: failed ? 1 : 0 }
 }

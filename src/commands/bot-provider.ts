@@ -229,7 +229,7 @@ export async function readProviderState(p: ProviderPaths): Promise<ProviderState
   let mcpSnippet: string | undefined
   if (!otherMcp && !hasWebServer(dir)) {
     const there = existsSync(join(dir, '.mcp.json'))
-    notes.push(`${join(dir, '.mcp.json')} ${there ? 'has no "web" server' : 'does not exist'}: without one, web chat cannot reach this bot.`)
+    notes.push(`${join(dir, '.mcp.json')} ${there ? 'has no "web" server' : 'does not exist'}: without one, web chat cannot reach this agent.`)
     mcpSnippet = JSON.stringify({ mcpServers: { web: webServerSpec(p.harnessDir) } }, null, 2)
   }
   if (raw.SEEYOURAI_DIR && !existsSync(join(expandTilde(raw.SEEYOURAI_DIR), 'src', 'commands', 'inject.ts'))) {

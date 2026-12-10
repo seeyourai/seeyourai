@@ -391,7 +391,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     if (!chat) return false
     // `<bot>@<host>`: a bot on another host, polled through the chat proxy.
     let addr: ReturnType<typeof parseRemoteBot> = null
-    try { addr = parseRemoteBot(chat.bot) } catch { return new Response('bad bot address', { status: 400 }) }
+    try { addr = parseRemoteBot(chat.bot) } catch { return new Response('bad agent address', { status: 400 }) }
     const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), handle: await sessionHandleOf(authDir(opts.seeyouraiHome), req), admitted }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
@@ -415,7 +415,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       return terminalRefusalResponse(v)
     }
     const target = await terminalTarget(bot, opts)
-    if (!target) return Response.json({ error: `unknown bot or session '${bot}'` }, { status: 404 })
+    if (!target) return Response.json({ error: `unknown agent or session '${bot}'` }, { status: 404 })
     if (!target.running) return Response.json({ error: `'${bot}' is not running` }, { status: 409 })
     const asked = new Request(req.url, { headers: req.headers })
     const data: TerminalSocketData & { admitted: () => Promise<boolean> } = {
@@ -447,7 +447,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     const notOwner = requireFullDevice(ctx)
     if (notOwner) return notOwner
     const ref = await resolveBotRef(bot, knownBots({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome }))
-    if (!ref) return Response.json({ error: `unknown bot '${bot}'` }, { status: 404 })
+    if (!ref) return Response.json({ error: `unknown agent '${bot}' (unknown bot)` }, { status: 404 })
     const data: BrowserSocketData & { admitted: () => Promise<boolean> } = {
       kind: 'browser',
       bot: ref.name,

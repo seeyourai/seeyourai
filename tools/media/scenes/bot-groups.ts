@@ -11,10 +11,10 @@ const grouped = `${drawn} && document.querySelectorAll('[data-testid="group-labe
   && document.querySelectorAll('[data-testid="sidebar-bot"]').length === 4`
 
 export const scenes: Scene[] = [
-  shot('bot-groups-desktop', 'The bot list on a wide screen with two groups: gardenbot (the lead) pinned alone at the top with its star, then "Home" with helperbot, "Projects" with tripbot, and "Other bots" with kitebot', 'bot-groups', {
+  shot('bot-groups-desktop', 'The agent list on a wide screen with two groups: gardenbot (the lead) pinned alone at the top with its star, then "Home" with helperbot, "Projects" with tripbot, and "Other agents" with kitebot', 'bot-groups', {
     path: '/bot/tripbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: grouped,
   }),
-  shot('bot-groups-menu-phone', "The phone's Menu with the same groups: the lead pinned first, then Home, Projects and Other bots", 'bot-groups', {
+  shot('bot-groups-menu-phone', "The phone's Menu with the same groups: the lead pinned first, then Home, Projects and Other agents", 'bot-groups', {
     path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('.menu-btn')`,
     act: async page => {
@@ -25,7 +25,7 @@ export const scenes: Scene[] = [
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),
-  shot('bot-groups-move-phone', 'The "Move to group" choices in a bot\'s row menu in the phone Menu (inline, no sub-menu): one per group, and Other bots', 'bot-groups', {
+  shot('bot-groups-move-phone', 'The "Move to group" choices in an agent\'s row menu in the phone Menu (inline, no sub-menu): one per group, and Other agents', 'bot-groups', {
     path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('.menu-btn')`,
     act: async page => {
@@ -35,14 +35,14 @@ export const scenes: Scene[] = [
       await until(page, `!!document.querySelector('[data-testid="bot-row-menu"]') && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the row menu open')
     },
   }),
-  shot('bot-menu-desktop', 'The menu on a bot in the sidebar, opened with a right-click on helperbot: make lead, open in new tab, copy name, Board, Memory, Settings, Notifications, Move to group, Restart', 'bot-groups', {
+  shot('bot-menu-desktop', 'The menu on an agent in the sidebar, opened with a right-click on helperbot: make lead, open in new tab, copy name, Board, Memory, Settings, Notifications, Move to group, Restart', 'bot-groups', {
     path: '/bot/tripbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: grouped,
     act: async page => {
       await page.locator('[data-testid="sidebar-bot"][data-bot="helperbot"] a').click({ button: 'right' })
       await until(page, `!!document.querySelector('[data-testid="bot-row-menu"]') && document.getAnimations().every(a => a.playState !== 'running')`, true, 'the row menu open')
     },
   }),
-  shot('bot-menu-phone', "The same menu on a phone, opened by a long press on a bot's row in the Menu (the ⋯ button opens it too)", 'bot-groups', {
+  shot('bot-menu-phone', "The same menu on a phone, opened by a long press on an agent's row in the Menu (the ⋯ button opens it too)", 'bot-groups', {
     path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'fixed', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('.menu-btn')`,
     act: async page => {

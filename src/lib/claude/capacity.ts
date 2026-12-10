@@ -283,7 +283,7 @@ function takeaways(c: Capacity, byModelDepth: Array<{ model: string; depth: numb
   const n = c.totals.agents
   const plural = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`
   if (c.window === 'now') {
-    if (c.live.agents === 0) return [`No sub-agents are running right now${c.live.sessions ? `; ${plural(c.live.sessions, 'bot session')} ${c.live.sessions === 1 ? 'is' : 'are'} live` : ''}.`]
+    if (c.live.agents === 0) return [`No sub-agents are running right now${c.live.sessions ? `; ${plural(c.live.sessions, 'agent session')} ${c.live.sessions === 1 ? 'is' : 'are'} live` : ''}.`]
     const bots = new Set(c.sessions.filter(s => s.running > 0).map(s => s.bot)).size
     out.push(`${plural(c.live.agents, 'sub-agent')} ${c.live.agents === 1 ? 'is' : 'are'} running right now, under ${plural(bots, 'bot')}.`)
   } else if (n === 0) {

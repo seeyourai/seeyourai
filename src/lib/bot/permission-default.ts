@@ -130,5 +130,5 @@ export function decideDefault(raw: Readonly<Record<string, string | undefined>>,
 
 /** What the owner is told about a bot that keeps bypass because auto mode would not work on it. */
 export function autoModeWarning(on: string): string {
-  return `This bot can't use auto mode on ${on}, so it still skips all permission checks. Change its model, or confirm with "Skip all permission checks" in Settings → Permissions.`
+  return `This agent can't use auto mode on ${on}, so it still skips all permission checks. Change its model, or confirm with "Skip all permission checks" in Settings → Permissions.`
 }

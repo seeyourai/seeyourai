@@ -28,11 +28,11 @@ export const scenes: Scene[] = [
   // The Queue, the default: To Do numbered in the order the work is done; each card has its priority
   // badge and its dates. On a phone the lanes swipe, so it shows the To Do lane; the whole page of a computer is taken, with
   // the Done lane scrolled to its end, where the 10th card is and "Show all 13" is.
-  shot('board-phone', "A bot's Board as the Queue: the sort control, the first lane numbered in the order of the work, each card's priority badge and dates (phone)", 'board', {
+  shot('board-phone', "An agent's Board as the Queue: the sort control, the first lane numbered in the order of the work, each card's priority badge and dates (phone)", 'board', {
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', ready: onBoard,
     final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Queue' && !!document.querySelector('[data-testid="card-position"]')`,
   }),
-  shot('dim-board-phone', "A bot's Board in the Dim theme (phone)", 'board', {
+  shot('dim-board-phone', "An agent's Board in the Dim theme (phone)", 'board', {
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', storage: { 'sya:theme': 'dim' }, ready: onBoard,
     final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Queue' && !!document.querySelector('[data-testid="card-position"]')`,
   }),
@@ -61,7 +61,7 @@ export const scenes: Scene[] = [
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', ready: `${onBoard} && document.body.innerText.includes('Put a rain sensor')`,
     final: `document.querySelectorAll('[data-testid="board-ideas"] button[aria-label^="Accept"]').length === 2`,
   }),
-  shot('board-desktop', "A bot's Board as the Queue, and a Done lane that shows its newest 10 (desktop)", 'board', {
+  shot('board-desktop', "An agent's Board as the Queue, and a Done lane that shows its newest 10 (desktop)", 'board', {
     path: '/bot/helperbot/board', size: [1280, 800], motion: 'reduce', fullPage: true, ready: `${onBoard} && document.body.innerText.includes('Show all 13')`,
     act: `document.querySelector('[data-lane="Done"] [data-testid="lane-cards"]').scrollTop = 1e6`,
     then: `document.querySelector('[data-lane="Done"] [data-testid="lane-cards"]').scrollTop > 100`,
@@ -81,7 +81,7 @@ export const scenes: Scene[] = [
     final: `document.querySelectorAll('[data-testid="task-criteria"] input[type=checkbox]').length === 3 && !!document.querySelector('[data-testid="task-description"] strong')`,
   }),
   // The two ways to reach the bot from a card: Message (chat, not saved on the card) is the open one; after a message goes, the conversation about the card is under the box.
-  shot('task-message-phone', "A card's page: the choice between Message the bot and Add a note, a message just sent, and the conversation about this card under the box with the way to the whole chat (phone)", 'board', {
+  shot('task-message-phone', "A card's page: the choice between Message the agent and Add a note, a message just sent, and the conversation about this card under the box with the way to the whole chat (phone)", 'board', {
     path: '/bot/researchbot/task/task-4', size: [390, 780], motion: 'reduce',
     ready: `${drawn} && !!document.querySelector('[data-testid="task-reach"] textarea')`,
     act: async page => {
@@ -95,7 +95,7 @@ export const scenes: Scene[] = [
     final: `!!document.querySelector('[data-testid="task-conversation"] a') && ${text('Not saved on this task.')}`,
   }),
   // In the bot's Chat a message sent from a card's page is a chip (card id and title, linking to it) over the text.
-  shot('task-chip-chat-phone', "A bot's Chat: a message sent from a card's page shows a chip with the card's id and title over its text, and the bot's answer below (phone)", 'board', {
+  shot('task-chip-chat-phone', "An agent's Chat: a message sent from a card's page shows a chip with the card's id and title over its text, and the agent's answer below (phone)", 'board', {
     path: '/bot/researchbot/chat', size: [390, 1250], motion: 'reduce',
     ready: `${drawn} && !!document.querySelector('[data-testid="task-chip"]')`,
     act: `(() => { const s = document.querySelector('.chat-scroll'); s.scrollTop = s.scrollHeight; s.dispatchEvent(new Event('scroll')) })()`,
@@ -121,13 +121,13 @@ export const scenes: Scene[] = [
     final: `document.querySelectorAll('[role="listbox"] [role="option"]').length === 3`,
   }),
   // Home folded: Waiting on you is one line with its count; each bot's block in Working on now ends with a closed Queued line.
-  shot('home-folded-phone', 'Home with Waiting on you folded to one line and each bot\'s Queued folded as the last line of its block: the bot\'s mark and name, Call and Text, its cards, then Queued and its count (phone)', 'board', {
+  shot('home-folded-phone', 'Home with Waiting on you folded to one line and each agent\'s Queued folded as the last line of its block: the agent\'s mark and name, Call and Text, its cards, then Queued and its count (phone)', 'board', {
     path: '/', size: [390, 844], motion: 'reduce',
     ready: `${homeDrawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && !!document.querySelector('[data-testid="reach"]')`,
     final: `document.querySelectorAll('[data-testid="queued-fold"] button[aria-expanded="false"]').length >= 2 && document.querySelector('[data-testid="waiting-on-you"] button[aria-expanded="false"]') && !document.querySelector('[data-testid="waiting-bot"]') && !document.querySelector('.wq-numbered')`,
   }),
   // Home with each line a link to its card, and Call and Text beside each bot's name; one bot's Queued tapped open under its cards.
-  shot('home-links-phone', 'Home: work in progress, and one bot\'s queue opened as the last line of its block, each line a link to its card, the bot name a link to its page, Call and Text beside it (phone)', 'board', {
+  shot('home-links-phone', 'Home: work in progress, and one agent\'s queue opened as the last line of its block, each line a link to its card, the agent name a link to its page, Call and Text beside it (phone)', 'board', {
     path: '/', size: [390, 1300], motion: 'reduce',
     ready: `${homeDrawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && !!document.querySelector('[data-testid="reach"]')`,
     act: `document.querySelector('[data-testid="queued-fold"] button').click()`,
@@ -135,7 +135,7 @@ export const scenes: Scene[] = [
     final: `document.querySelectorAll('[data-testid="work-summary"] a.wq-card').length >= 6 && document.querySelector('[data-testid="queued-fold"] button').getAttribute('aria-expanded') === 'true'`,
   }),
   // The same on a desktop: Waiting on you tapped open, as one block per bot, above Working on now; each Queued stays folded.
-  shot('home-waiting-desktop', 'Home: waiting on you opened, one block per bot, the most urgent first, above what each bot is working on, each with its folded Queued line (desktop)', 'board', {
+  shot('home-waiting-desktop', 'Home: waiting on you opened, one block per agent, the most urgent first, above what each agent is working on, each with its folded Queued line (desktop)', 'board', {
     path: '/', size: [1280, 800], motion: 'reduce', fullPage: true,
     ready: `${homeDrawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card')`,
     act: `document.querySelector('[data-testid="waiting-on-you"] button').click()`,
@@ -143,17 +143,17 @@ export const scenes: Scene[] = [
     final: `document.querySelectorAll('[data-testid="waiting-bot"]').length === 2 && !document.querySelector('.wq-numbered')`,
   }),
   // Home's Board view (the choice is remembered on the device): one board for every bot, Now, Queue and Done, a bot's picture and name on each card.
-  shot('home-board-phone', 'Home as a board: the List and Board switch, the bot chips, and the Now lane first, each card with its bot and the ones waiting on you outlined; the other lanes swipe in beside it (phone)', 'board', {
+  shot('home-board-phone', 'Home as a board: the List and Board switch, the agent chips, and the Now lane first, each card with its agent and the ones waiting on you outlined; the other lanes swipe in beside it (phone)', 'board', {
     path: '/', size: [390, 844], motion: 'reduce', storage: { 'sya:home-view': 'board' },
     ready: homeBoard,
     final: `document.querySelectorAll('[data-testid="home-board"] [data-waiting="yes"]').length >= 3 && !document.querySelector('[data-testid="waiting-on-you"]') && !document.querySelector('[data-testid="work-summary"]')`,
   }),
-  shot('home-board-desktop', 'Home as a board on a wide screen: Now, Queue and Done side by side across every bot, cards waiting on you first in their lanes, codebot on another computer marked as such, the Done lane cut with Show more (desktop)', 'board', {
+  shot('home-board-desktop', 'Home as a board on a wide screen: Now, Queue and Done side by side across every agent, cards waiting on you first in their lanes, codebot on another computer marked as such, the Done lane cut with Show more (desktop)', 'board', {
     path: '/', size: [1280, 900], motion: 'reduce', storage: { 'sya:home-view': 'board' },
     ready: homeBoard,
     final: `document.querySelectorAll('[data-testid="home-board-lanes"] > section').length === 3 && !!document.body.innerText.match(/Show \\d+ more/) && document.body.innerText.includes('on demo-mac')`,
   }),
-  shot('home-board-one-bot-phone', 'Home as a board narrowed to one bot with its chip: only its cards, the chip row still there to go back to All (phone)', 'board', {
+  shot('home-board-one-bot-phone', 'Home as a board narrowed to one agent with its chip: only its cards, the chip row still there to go back to All (phone)', 'board', {
     path: '/', size: [390, 844], motion: 'reduce', storage: { 'sya:home-view': 'board' },
     ready: homeBoard,
     act: `[...document.querySelectorAll('[data-testid="board-bots"] button')].find(b => b.getAttribute('aria-label').startsWith('researchbot')).click()`,
@@ -162,7 +162,7 @@ export const scenes: Scene[] = [
   }),
   // Activity opens on Tasks and its Status changes: the lines that tell where things stand, newest first,
   // by day, the card's title a link, the reason under the line it was given for. A row that has more to show has a Details button.
-  shot('board-timeline-phone', "Activity opens on Tasks, showing Status changes: every bot's card moves, newest first, a reason under the line it was given for (phone)", 'board', {
+  shot('board-timeline-phone', "Activity opens on Tasks, showing Status changes: every agent's card moves, newest first, a reason under the line it was given for (phone)", 'board', {
     path: '/activity', size: [390, 844], motion: 'reduce',
     ready: `${drawn} && !!document.querySelector('[data-testid="timeline"] .tl-row') && ${text('The soil sensors reported low batteries tonight.')}`,
     final: `${selected('Tasks')} && ${fits} && [...document.querySelectorAll('.tl-row')].every(r => r.dataset.kind === 'status' && r.querySelector('.tl-bot'))
@@ -201,7 +201,7 @@ export const scenes: Scene[] = [
     then: `${agentOnly} && ${text('Water the tomatoes')}`,
     final: `${selected('Timeline')} && ${agentOnly} && ${fits} && !document.querySelector('[data-testid="board-lanes"]')`,
   }),
-  shot('board-timeline-empty-phone', "A bot with no card changes yet: its Timeline says in one sentence what will show there (phone)", 'board', {
+  shot('board-timeline-empty-phone', "An agent with no card changes yet: its Timeline says in one sentence what will show there (phone)", 'board', {
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce',
     // helperbot has changes on this machine; a bot that has none is shown by answering its feed with none.
     answer: { '**/api/bot/helperbot/board/feed*': { bot: 'helperbot', events: [] } },

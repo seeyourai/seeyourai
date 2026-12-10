@@ -7,7 +7,7 @@ import { shot, type Scene } from '../scene-kit.ts'
 const base = { motion: 'reduce', clock: 'fixed', size: [390, 844] as [number, number] } as const
 
 export const scenes: Scene[] = [
-  shot('schedule-activity-phone', 'Activity with schedule runs: each fire of a schedule is a row for its bot, with its name and cron; one that was skipped or not delivered is marked as a problem, and "schedule" is a filter chip of its own (phone)', 'schedule-timeline', {
+  shot('schedule-activity-phone', 'Activity with schedule runs: each fire of a schedule is a row for its agent, with its name and cron; one that was skipped or not delivered is marked as a problem, and "schedule" is a filter chip of its own (phone)', 'schedule-timeline', {
     ...base, path: '/activity?view=messages',
     ready: `document.querySelectorAll('.act-row[data-kind="schedule"]').length >= 5 && document.body.innerText.includes('sprinkler-check')`,
   }),

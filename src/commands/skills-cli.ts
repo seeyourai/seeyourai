@@ -29,7 +29,7 @@ export async function runSkills(args: string[], d: SkillsCliDeps): Promise<{ tex
     const lines = [`Skills library: ${dir}`]
     for (const s of lib) {
       const on = [...bots].filter(([, l]) => l.includes(s.name)).map(([b]) => b)
-      lines.push(`  ${s.name.padEnd(22)} ${on.length ? `on for ${on.join(', ')}` : 'off for every bot'}${s.description ? `  — ${s.description}` : ''}`)
+      lines.push(`  ${s.name.padEnd(22)} ${on.length ? `on for ${on.join(', ')}` : 'off for every agent'}${s.description ? `  — ${s.description}` : ''}`)
     }
     return { text: lines.join('\n'), code: 0 }
   }

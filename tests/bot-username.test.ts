@@ -188,7 +188,7 @@ describe('a bot username', () => {
     makeBot('otherbot', 'BOT_USERNAME=sparky\n')
     writeFileSync(join(home, 'retired-bots.json'), JSON.stringify({ bots: { oldbot: '2026-12-01T10:00:00.000Z' } }))
     const refuse = async (to: string, o = {}) => ((await renameUsername(home, 'helperbot', to, o).catch((e: Error) => e)) as Error).message
-    expect(await refuse('otherbot')).toContain("a bot's name")
+    expect(await refuse('otherbot')).toContain("an agent's name")
     expect(await refuse('SPARKY')).toContain("otherbot's username")
     expect(await refuse(ID2)).toContain('already')
     expect(await refuse('oldbot')).toContain('removed')

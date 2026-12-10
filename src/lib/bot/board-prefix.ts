@@ -118,7 +118,7 @@ export function renameBoardPrefix(botDir: string, want: string, o: { dryRun?: bo
     const to = want.toUpperCase()
     const clash = prefixClash(to, botDir, prefixesIn)
     if (clash) throw new BoardError(clash, 409)
-    if (!(await stat(boardDir(botDir)).catch(() => null))) throw new BoardError('this bot has no board yet (no backlog/ folder)', 404)
+    if (!(await stat(boardDir(botDir)).catch(() => null))) throw new BoardError('this agent has no board yet (no backlog/ folder)', 404)
     const configText = await readConfigFile(botDir)
     const cfg = readConfig(configText)
     // Every prefix the board's cards may carry now, except the one it is going to.

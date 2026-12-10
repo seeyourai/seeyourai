@@ -10,12 +10,12 @@ const readOnly = `!!document.querySelector('[data-testid="read-only-note"]')`
 const noControls = `!document.querySelector('[aria-label^="Add a task"], [aria-label="Note an idea"], [aria-label^="Accept"], [data-testid="new-schedule"], [draggable="true"]')`
 
 export const scenes: Scene[] = [
-  shot('remote-board-phone', "A bot on another computer, its Board read from there: the read-only line, its lanes and ideas, no add, drag or Accept (phone)", 'remote-tabs', {
+  shot('remote-board-phone', "An agent on another computer, its Board read from there: the read-only line, its lanes and ideas, no add, drag or Accept (phone)", 'remote-tabs', {
     path: '/bot/codebot%40demo-mac/board', size: [390, 844], motion: 'reduce',
     ready: `${drawn} && ${readOnly} && ${text('Update the build image')}`,
     final: `${noControls} && ${text("Read-only here. Open demo-mac's dashboard to change it.")}`,
   }),
-  shot('remote-schedules-phone', "A bot on another computer, its Schedules read from there: the read-only line, did they run, the day's firings, no New schedule (phone)", 'remote-tabs', {
+  shot('remote-schedules-phone', "An agent on another computer, its Schedules read from there: the read-only line, did they run, the day's firings, no New schedule (phone)", 'remote-tabs', {
     path: '/bot/codebot%40demo-mac/schedules?view=list', size: [390, 844], motion: 'reduce',
     ready: `${drawn} && ${readOnly} && document.querySelectorAll('.run-row').length === 3`,
     final: `${noControls} && !document.querySelector('a.run-row')`,

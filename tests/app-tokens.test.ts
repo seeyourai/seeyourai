@@ -130,6 +130,6 @@ describe('app CLI verbs', () => {
       gather: { seeyouraiHome: dir, includeDeclared: true, hasSession: async () => false },
     })
     expect(r.ok).toBe(true)
-    expect(r.text).toContain("no bot 'ghostbot'")
+    expect(r.text).toContain("no agent 'ghostbot'")
   })
 })

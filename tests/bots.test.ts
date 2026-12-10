@@ -113,7 +113,7 @@ describe('registry IO', () => {
   })
 
   test('remove of a missing bot throws', async () => {
-    await expect(removeBot(botsDir, 'ghost')).rejects.toThrow(/no such bot/)
+    await expect(removeBot(botsDir, 'ghost')).rejects.toThrow(/no such agent/)
   })
 
   test('list reports RUNNING via the injected probe and honors TMUX_SESSION/BOT_DIR', async () => {
@@ -173,7 +173,7 @@ describe('registry IO', () => {
     await symlink('/opt/other/bin/tool', join(bindir, 'tool'))
     await symlink('/opt/checkout/bin/seeyourai', join(bindir, 'seeyourai'))
     for (const name of ['claude', 'tool', 'seeyourai', '../claude', '-x', '']) {
-      await expect(aliasBot(['/new'], bindir, name)).rejects.toThrow(/left alone|not a bot name|own command/)
+      await expect(aliasBot(['/new'], bindir, name)).rejects.toThrow(/left alone|not an agent name|own command/)
     }
     expect(await readFile(join(bindir, 'claude'), 'utf8')).toContain('mine')
     expect(await readlink(join(bindir, 'tool'))).toBe('/opt/other/bin/tool')

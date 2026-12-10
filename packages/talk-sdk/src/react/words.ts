@@ -160,14 +160,14 @@ export const LIVE_WORDS: LiveWords = {
   micMuted: 'Mic is muted',
   callTime: 'Call time',
   notes: {
-    queued: (bot, said) => `${bot || 'The bot'} still owes an earlier answer. Sent right after it: “${said}”`,
+    queued: (bot, said) => `${bot || 'The agent'} still owes an earlier answer. Sent right after it: “${said}”`,
     'not-heard': () => "I didn't catch any words. Say it again.",
     failed: (_b, detail) => `That didn't go through${detail ? `: ${detail}` : ''}. Say it again.`,
-    reacted: bot => `${bot || 'The bot'} answered with a reaction.`,
+    reacted: bot => `${bot || 'The agent'} answered with a reaction.`,
     'not-sent': () => 'What you said last was not sent.',
     echo: (bot, said) => said
-      ? `Not sent: it sounded like ${bot || 'the bot'}'s own voice (“${said}”). Say it again, or tap Stop speaking first.`
-      : `Not heard over ${bot || 'the bot'}'s voice. Tap Stop speaking, or hold to talk.`,
+      ? `Not sent: it sounded like ${bot || 'the agent'}'s own voice (“${said}”). Say it again, or tap Stop speaking first.`
+      : `Not heard over ${bot || 'the agent'}'s voice. Tap Stop speaking, or hold to talk.`,
   },
   ends: {
     stopped: () => 'Live is off. The mic is closed.',

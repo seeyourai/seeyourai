@@ -255,7 +255,7 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
   const now = opts.now ?? new Date()
   if (!isPlainName(opts.name)) return { ok: false, status: 400, error: 'not a schedule name' }
   const ref = await resolveBotRef(opts.bot, opts)
-  if (!ref) return { ok: false, status: 404, error: `unknown bot: ${opts.bot}` }
+  if (!ref) return { ok: false, status: 404, error: `unknown agent: ${opts.bot}` }
   const unknown = { ok: false, status: 404, error: `${ref.name} has no schedule named ${opts.name}` } as const
   if (!(await scheduleFiles(ref.dir)).includes(`${opts.name}.md`)) return unknown
   const path = join(ref.dir, scheduleFileOf(opts.name))

@@ -90,7 +90,7 @@ export function fitThreshold(gaps: number[], opts: FitOpts = {}): FitResult {
     return {
       rows,
       recommended: null,
-      reason: `no candidate met harm<=${(maxHarm * 100).toFixed(0)}% and survival>=${(minSurvival * 100).toFixed(0)}% with >=${minFires} firings — this bot may never go cleanly idle`,
+      reason: `no candidate met harm<=${(maxHarm * 100).toFixed(0)}% and survival>=${(minSurvival * 100).toFixed(0)}% with >=${minFires} firings — this agent may never go cleanly idle`,
       totalGaps: sorted.length,
       p99,
     }

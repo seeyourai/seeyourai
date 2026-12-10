@@ -226,7 +226,7 @@ export class ClaudeLogin {
       const found = await this.claude()
       at = found.at
       path = found.path
-      if (!at) this.end(run, 'failed', 'Claude Code is not installed on this machine, or not where bots look for it.')
+      if (!at) this.end(run, 'failed', 'Claude Code is not installed on this machine, or not where agents look for it.')
       else if ((await this.status()).loggedIn === true) this.end(run, 'done', 'This machine is already signed in to Claude.')
     } catch {
       this.end(run, 'failed', 'Claude Code could not be asked whether it is signed in.')

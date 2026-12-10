@@ -8,7 +8,7 @@ const drawn = `${tabOpen('Chat')} && !!document.querySelector('.md-chat table') 
 const light = `document.documentElement.classList.replace('dark', 'light'); document.documentElement.style.colorScheme = 'light'`
 
 export const scenes: Scene[] = [
-  shot('chat-markdown-dark-phone', 'A bot reply in Markdown: heading, bold, lists, table, quote and code (phone, dark)', 'chat-markdown', { ...base, size: [390, 1250], ready: drawn }),
+  shot('chat-markdown-dark-phone', 'An agent reply in Markdown: heading, bold, lists, table, quote and code (phone, dark)', 'chat-markdown', { ...base, size: [390, 1250], ready: drawn }),
   shot('chat-markdown-light-phone', 'The same reply in the light theme (phone)', 'chat-markdown', { ...base, size: [390, 1250], ready: drawn, act: light, then: `document.documentElement.classList.contains('light')` }),
-  shot('chat-markdown-dark-desktop', 'A bot reply in Markdown (desktop, dark)', 'chat-markdown', { ...base, size: [1280, 800], ready: drawn }),
+  shot('chat-markdown-dark-desktop', 'An agent reply in Markdown (desktop, dark)', 'chat-markdown', { ...base, size: [1280, 800], ready: drawn }),
 ]

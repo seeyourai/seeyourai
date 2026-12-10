@@ -52,7 +52,7 @@ test('all good', async () => {
   const c = await machineChecks(deps())
   expect(c.filter(x => x.state !== 'ok')).toEqual([])
   expect(machineOk(c)).toBe(true)
-  expect(formatChecks(c)).toContain('ready for bots')
+  expect(formatChecks(c)).toContain('ready for agents')
 })
 
 test('an optional thing missing is not a failure; a required one is', async () => {
@@ -68,9 +68,9 @@ describe('programs', () => {
     // Bots look in the usual folders (toolDirs), so: a folder only this shell has.
     const c = await get('bun', deps({ shell: true, env: { PATH: '/usual', SEEYOURAI_SHELL_PATH: '/odd' }, which: (b, p) => (p.includes('/odd') && b === 'bun' ? '/odd/bun' : null) }))
     expect(c.state).toBe('fail')
-    expect(c.detail).toContain('not where bots look')
+    expect(c.detail).toContain('not where agents look')
   })
-  test("bots find it, this shell doesn't: the line to add", async () => {
+  test("agents find it, this shell doesn't: the line to add", async () => {
     const d = { shell: true, env: { PATH: '/usual', SEEYOURAI_SHELL_PATH: '/bin' } }
     const c = await get('claude', deps(d))
     expect(c).toMatchObject({ state: 'warn', fix: { command: 'export PATH="/usual:$PATH"' } })

@@ -90,7 +90,7 @@ class CallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> begin(
-                intent.getStringExtra(EXTRA_BOT) ?: "your bot",
+                intent.getStringExtra(EXTRA_BOT) ?: "your agent",
                 telecom = intent.getBooleanExtra(EXTRA_TELECOM, false),
                 dialing = intent.getBooleanExtra(EXTRA_DIALING, false),
             )
@@ -284,7 +284,7 @@ class CallService : Service() {
             if (nm.getNotificationChannel(CHANNEL_ID) != null) return
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Calls", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Shown while a call with a bot is on"
+                    description = "Shown while a call with an agent is on"
                     setSound(null, null)
                 },
             )

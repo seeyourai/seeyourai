@@ -26,17 +26,17 @@ const phone = (path: string, ready: string, more: Partial<Shot> = {}): Shot => (
 const usageReady = 'at API list prices'
 
 export const scenes: Scene[] = [
-  shot('bot', "One bot's page: what it is doing, its chat, and its tabs", 'demo', desk('/bot/gardenbot', 'gardenbot', { clock: 'paused', maxChanged: COMPOSER_NOISE })),
-  shot('talk', 'Talk: push to talk with a bot', 'demo', desk('/talk', 'gardenbot', { storage: talk('talk'), clock: 'paused', maxChanged: COMPOSER_NOISE })),
+  shot('bot', "One agent's page: what it is doing, its chat, and its tabs", 'demo', desk('/bot/gardenbot', 'gardenbot', { clock: 'paused', maxChanged: COMPOSER_NOISE })),
+  shot('talk', 'Talk: push to talk with an agent', 'demo', desk('/talk', 'gardenbot', { storage: talk('talk'), clock: 'paused', maxChanged: COMPOSER_NOISE })),
   shot('schedule', 'Schedules: what runs today and in the next 7 days', 'demo', desk('/schedules?view=list', 'Today')),
   shot('grid', 'The week, hour by hour', 'demo', desk('/schedules?view=week', 'price-check')),
-  shot('activity', 'Activity: every bot, one list', 'demo', desk('/activity?view=messages', 'gardenbot')),
+  shot('activity', 'Activity: every agent, one list', 'demo', desk('/activity?view=messages', 'gardenbot')),
   shot('machines', 'Machines: this computer and what it has', 'demo', desk('/machines', 'demo-mac')),
-  shot('insights', 'Tool calls: what the bots ran, and what it cost', 'demo', desk('/insights', 'Bash', { maxChanged: INSIGHTS_NOISE })),
-  shot('usage', 'Usage: cost by day and by bot', 'demo', desk('/usage', usageReady, { size: [1280, 1030] })),
-  shot('links-phone', 'Links: what the bots serve, one card each (phone)', 'demo', phone('/links', 'Bed planner', { answer: { '**/api/links*': links } })),
-  shot('machines-phone', 'Machines: this computer, its computers and the bot mail (phone)', 'demo', phone('/machines', 'demo-mac', { fullPage: true })),
-  shot('usage-phone', 'Usage on a phone: cost by day and by bot', 'demo', phone('/usage', usageReady, { fullPage: true })),
+  shot('insights', 'Tool calls: what the agents ran, and what it cost', 'demo', desk('/insights', 'Bash', { maxChanged: INSIGHTS_NOISE })),
+  shot('usage', 'Usage: cost by day and by agent', 'demo', desk('/usage', usageReady, { size: [1280, 1030] })),
+  shot('links-phone', 'Links: what the agents serve, one card each (phone)', 'demo', phone('/links', 'Bed planner', { answer: { '**/api/links*': links } })),
+  shot('machines-phone', 'Machines: this computer, its computers and the agent mail (phone)', 'demo', phone('/machines', 'demo-mac', { fullPage: true })),
+  shot('usage-phone', 'Usage on a phone: cost by day and by agent', 'demo', phone('/usage', usageReady, { fullPage: true })),
   shot('insights-phone', 'Tool calls on a phone', 'demo', phone('/insights', 'Bash', { fullPage: true, maxChanged: INSIGHTS_NOISE })),
   shot('phone-chat', 'Talk in chat mode on a phone', 'demo', { path: '/talk', size: [390, 780], storage: talk('chat'), clock: 'paused', maxChanged: COMPOSER_NOISE, ready: `${drawn} && ${text('gardenbot')}` }),
 ]

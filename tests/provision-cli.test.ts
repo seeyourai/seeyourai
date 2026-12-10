@@ -71,7 +71,7 @@ describe('provision CLI', () => {
 
     const u1 = await cli(['provision', 'update', '--app', 'testapp', '--external-id', ID, '--about', 'Plays chess'])
     expect(u1.code).toBe(0)
-    expect(u1.stdout).toContain("takes effect on the bot's next session")
+    expect(u1.stdout).toContain("takes effect on the agent's next session")
     expect(await md()).toContain('> Plays chess\n')
 
     const u2 = await cli(['provision', 'update', '--app', 'testapp', '--external-id', ID, '--about-file', '-', '--json'], "Reads a lot.\n'; rm -rf ~ #\n")
@@ -143,7 +143,7 @@ describe('provision CLI', () => {
     expect(both.stderr).toContain('not both')
     const unknown = await cli(['provision', 'update', '--app', 'testapp', '--external-id', ID, '--about', 'a'])
     expect(unknown.code).not.toBe(0)
-    expect(unknown.stderr).toContain('no provisioned bot')
+    expect(unknown.stderr).toContain('no provisioned agent')
     const remove = await cli(['provision', 'remove', '--bot', 'approverbot'])
     expect(remove.code).not.toBe(0)
     expect(remove.stderr).toContain('not a provisioned agent')

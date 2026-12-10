@@ -229,7 +229,7 @@ export function outageMessage(who: Who, o: Pick<Outage, 'kind' | 'start' | 'text
   const last = `Last reply: "${snippet(o.text)}"`
   if (who.endpoint) {
     return (
-      `⚠️ ${who.botName}: its model endpoint ${who.endpoint} is failing (${o.kind}) since ${since}. Every turn is failing. The other bots are not affected.\n` +
+      `⚠️ ${who.botName}: its model endpoint ${who.endpoint} is failing (${o.kind}) since ${since}. Every turn is failing. The other agents are not affected.\n` +
       `${last}\n` +
       `Check the endpoint, then: tmux attach -t ${who.tmuxSession}.`
     )

@@ -208,7 +208,7 @@ function main(root: HTMLElement) {
   const turn = slider(-1.2, 1.2, 0.05, 0, 'Turn');
   turn.addEventListener('input', () => { buddy?.turn(Number(turn.value)); touchCode.set(`buddy.turn(${num(Number(turn.value))})`); wake(); });
   turn.addEventListener('change', () => { if (Math.abs(Number(turn.value)) < 0.06) { turn.value = '0'; buddy?.turn(0); touchCode.set('buddy.turn(0)'); } });
-  group('Touch', 'Tap the buddy to poke it. Pull a hand or a foot and the limb reaches for it, bending at the elbow or knee; pull an elbow or a knee and the rest hangs down; pull the head and it turns. Let go and it springs back. Drag anywhere else to look around (scroll or pinch to zoom; right-drag, shift-drag or two fingers to pan). Turn turns the figure itself. These belong to the page, not the bot.',
+  group('Touch', 'Tap the buddy to poke it. Pull a hand or a foot and the limb reaches for it, bending at the elbow or knee; pull an elbow or a knee and the rest hangs down; pull the head and it turns. Let go and it springs back. Drag anywhere else to look around (scroll or pinch to zoom; right-drag, shift-drag or two fingers to pan). Turn turns the figure itself. These belong to the page, not the agent.',
     h('div', { class: 'bd-chips' }, h('button', { class: 'bd-chip', type: 'button', onclick: () => { buddy?.poke(); touchCode.set('buddy.poke()'); wake(); } }, 'poke')),
     h('label', { class: 'bd-field' }, h('span', {}, 'Turn'), turn), touchCode);
 

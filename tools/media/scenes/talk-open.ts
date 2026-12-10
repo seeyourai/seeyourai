@@ -14,7 +14,7 @@ const chatDrawn = `!!document.querySelector('.app') && ${tabOpen('Chat')}
 export const scenes: Scene[] = [
   // Opened with ?bot= while the bot list is still coming: the card and the thread are there at
   // once; the picker's picture has no status mark until the list comes.
-  shot('talk-open', 'Talk opened on a bot while the bot list is still coming', 'talk-open', {
+  shot('talk-open', 'Talk opened on an agent while the agent list is still coming', 'talk-open', {
     ...base, size: [390, 760], hold: HOLD,
     ready: `document.body.innerText.includes('pick up the parcel') && !document.querySelector('.talk-head-dot') && !!document.querySelector('.talk-head-face canvas, .talk-head-face .psdk-orb')`,
   }),
@@ -26,7 +26,7 @@ export const scenes: Scene[] = [
     then: `/Loading agents/.test(document.querySelector('.talk-picker-note')?.textContent ?? '')`,
   }),
   // Once the list has come: every bot, the one on the other computer too.
-  shot('talk-open-picker', 'The picker once the list has come: every bot, on every computer', 'talk-open', {
+  shot('talk-open-picker', 'The picker once the list has come: every agent, on every computer', 'talk-open', {
     ...base, size: [390, 760],
     ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-head-dot[data-status=online]')`,
     act: `document.querySelector('.talk-picker-btn').click()`,
@@ -35,10 +35,10 @@ export const scenes: Scene[] = [
   // A bot's Chat: one timeline of everything it received and sent. The operator's messages, on the web
   // and on his own Telegram chat, are bubbles tagged with their channel; mail between bots, a schedule
   // and another person's Telegram are slim dimmed rows, a run of them folded into one.
-  shot('chat-timeline-desktop', "A bot's Chat: the web and the operator's Telegram as bubbles, the rest as background rows (desktop)", 'talk-open', {
+  shot('chat-timeline-desktop', "An agent's Chat: the web and the operator's Telegram as bubbles, the rest as background rows (desktop)", 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [1280, 1180], ready: chatDrawn,
   }),
-  shot('chat-timeline-phone', "A bot's Chat: the web and the operator's Telegram as bubbles, the rest as background rows (phone)", 'talk-open', {
+  shot('chat-timeline-phone', "An agent's Chat: the web and the operator's Telegram as bubbles, the rest as background rows (phone)", 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 1100], ready: chatDrawn,
   }),
   // The same, with the fold and one background row opened by a tap.
@@ -53,13 +53,13 @@ export const scenes: Scene[] = [
   }),
   // A bot on another computer, opened through this dashboard: the same Chat, its web chat with its
   // Telegram, mail and schedules read from demo-mac, and only the tabs that can come from there.
-  shot('chat-remote-bot-phone', "A bot on another computer: its Chat with Telegram, mail and schedules, read through this dashboard (phone)", 'talk-open', {
+  shot('chat-remote-bot-phone', "An agent on another computer: its Chat with Telegram, mail and schedules, read through this dashboard (phone)", 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: '/bot/buildbot%40demo-mac', size: [390, 844],
     ready: `${tabOpen('Chat')} && document.body.innerText.includes('412 tests passed')
       && document.body.innerText.includes('ship the beta') && !!document.querySelector('[data-testid="chat-filter"]') && document.querySelectorAll('.chat-event').length >= 2`,
   }),
   // Just us, chosen from the filter at the right of the tab row: the same chat with everything in the background taken away.
-  shot('chat-timeline-just-us', 'Just us, chosen in the filter: only the operator and the bot', 'talk-open', {
+  shot('chat-timeline-just-us', 'Just us, chosen in the filter: only the operator and the agent', 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 844], ready: chatDrawn,
     act: async page => {
       await page.locator('[data-testid="chat-filter"]').click()

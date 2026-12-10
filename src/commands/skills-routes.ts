@@ -15,13 +15,13 @@ export interface SkillsRouteOpts { seeyouraiHome: string; botsDir?: string }
 export async function skillsRoutes(req: Request, url: URL, ctx: RouteCtx, o: SkillsRouteOpts): Promise<Response | null> {
   if (!url.pathname.startsWith('/api/bot/') || !url.pathname.endsWith('/skills')) return null
   const bot = botFromPath(url.pathname, 'skills')
-  if (!bot) return no('invalid bot name', 400)
+  if (!bot) return no('invalid agent name', 400)
   const refused = requireFull(ctx.access)
   if (refused) return refused
   const home = homeOf(o)
   const botsDir = o.botsDir ?? botsDirOf(home)
   const text = await readFile(botEnvPath(botsDir, bot), 'utf8').catch(() => null)
-  if (text === null) return no(`unknown bot: ${bot}`, 404)
+  if (text === null) return no(`unknown agent: ${bot} (unknown bot)`, 404)
   try {
     if (req.method === 'GET') {
       const on = parseSkillList(parseEnvFile(text)[SKILLS_KEY])

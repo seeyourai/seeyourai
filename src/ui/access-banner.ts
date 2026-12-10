@@ -53,7 +53,7 @@ export function lockStep(a: AccessInfo): LockStep {
     body: [
       'Every browser signs in, on this computer too. This one stays signed in.',
       a.terminal ? 'Terminal turns off. You can turn it back on from the Access page.' : 'Terminal stays off.',
-      'Bots keep working. They can never change who gets in.',
+      'Agents keep working. They can never change who gets in.',
       ...(a.widened.length ? [`${a.widened.join(' and ')} in the dashboard's settings will stop letting anyone in.`] : []),
     ],
   }

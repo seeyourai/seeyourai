@@ -16,7 +16,7 @@ const send = async (page: import('playwright-core').Page) => {
 const bots = { bots: [{ bot: 'helperbot', running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }], working: true }] }
 
 export const scenes: Scene[] = [
-  shot('chat-working-phone', 'Your message went and the bot is on it: a quiet row with its picture and three dots (phone)', 'chat-status', {
+  shot('chat-working-phone', 'Your message went and the agent is on it: a quiet row with its picture and three dots (phone)', 'chat-status', {
     ...base, size, ready: drawn,
     answer: { '**/api/bots': bots, '**/threads/voice/send': { ok: true, id: 'm0005', thread: 'voice' } },
     act: send,

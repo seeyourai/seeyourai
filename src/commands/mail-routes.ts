@@ -116,7 +116,7 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
       try {
         const body = (await req.json().catch(() => null)) as { bot?: string; me?: string } | null
         const markBot = String(body?.bot ?? '').trim()
-        if (!markBot) return Response.json({ error: 'bot required' }, { status: 400 })
+        if (!markBot) return Response.json({ error: 'agent required' }, { status: 400 })
         const markMe = String(body?.me ?? me).trim()
         const moved = await markOperatorRead(home, markMe, markBot)
         return Response.json({ ok: true, moved }, nostore)
@@ -237,7 +237,7 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
       // The Mail tab's own mailbox: nobody has made it yet on a fresh install.
       if (from === OPERATOR_MAILBOX) await registerMailbox(home, from)
       if (!isRegisteredSender(home, botsDirOf(home), from)) {
-        return Response.json({ error: `unregistered sender "${from}" — must be a declared bot, mail participant, or "dashboard"` }, { status: 400 })
+        return Response.json({ error: `unregistered sender "${from}" — must be a declared agent, mail participant, or "dashboard"` }, { status: 400 })
       }
       const addr = parseBotAddress(to)
       // The mail channel refuses to deliver to a name with no mailbox, so make the

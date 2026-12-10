@@ -11,7 +11,7 @@ const a2uiDrawn = `${chatDrawn} && !!document.querySelector('.canvas-pane') && [
 const WIDE: [number, number] = [1728, 1000]
 
 export const scenes: Scene[] = [
-  shot('talk-wide-canvas-desktop', "Talk on a wide screen with the bot's canvas open: the conversation fills the middle, the canvas beside it is wide enough to read, and the composer spans the conversation (desktop)", 'canvas-a2ui', {
+  shot('talk-wide-canvas-desktop', "Talk on a wide screen with the agent's canvas open: the conversation fills the middle, the canvas beside it is wide enough to read, and the composer spans the conversation (desktop)", 'canvas-a2ui', {
     ...base, size: WIDE, ready: a2uiDrawn,
   }),
   shot('talk-wide-desktop', 'Talk on a wide screen with no canvas: the header, conversation and composer use the page width, not a narrow strip (desktop)', 'bots', {

@@ -175,7 +175,7 @@ describe('in plain words', () => {
         `It restarted 5 times since ${at9(31 * MIN)} and keeps stopping.`,
         'Last error: “exited with code 1”',
         `Telegram messages sent to it since ${at9(31 * MIN)} may not have reached it.`,
-        '1 letter from other bots was not delivered.',
+        '1 letter from other agents was not delivered.',
         '1 letter is waiting, and will reach it once it is back.',
       ],
       button: 'Restart helperbot',

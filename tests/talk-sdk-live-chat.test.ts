@@ -871,7 +871,7 @@ describe('live talk and the rest', () => {
     expect([make().sdk.live.missing(), make({ mic: false }).sdk.live.missing(), make({ noMeter: true }).sdk.live.missing()]).toEqual([null, 'mic', 'meter'])
     const r = make()
     r.host.setBot(null)
-    expect(await refused(r.sdk.live.start())).toBe('no bot to talk to')
+    expect(await refused(r.sdk.live.start())).toBe('no agent to talk to')
   })
   test('early transcription only with a host that knows it; what it heard is used', async () => {
     const old = make()

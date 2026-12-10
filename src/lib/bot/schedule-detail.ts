@@ -125,7 +125,7 @@ const KNOWN: Record<string, (value: string) => { label: string; text: string }> 
   ack: v => ({
     label: 'Says when it is done',
     text: v === 'required'
-      ? 'Required: the bot is asked to report back when it finishes (only when the schedule is sent by channel)'
+      ? 'Required: the agent is asked to report back when it finishes (only when the schedule is sent by channel)'
       : `"${v}" does nothing: only "required" is read`,
   }),
   when: v => ({

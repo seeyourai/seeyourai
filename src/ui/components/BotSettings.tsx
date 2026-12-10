@@ -146,7 +146,7 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
       <div className={MONO}>BOT_CMD <span className={NOTE}>launch command</span></div>
       {ollama && (
         <div className="text-[11px] text-warn">
-          This bot runs on Ollama: its model is chosen above, and channels and --remote-control do nothing.
+          This agent runs on Ollama: its model is chosen above, and channels and --remote-control do nothing.
         </div>
       )}
       {agy === 'grok' ? (
@@ -186,7 +186,7 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
         </div>
         {!ollama && allChannels.length === 0 && (
           <div className="text-[11px] text-warn">
-            ⚠ No channels selected — this bot will start, report healthy, and be unreachable on every surface.
+            ⚠ No channels selected — this agent will start, report healthy, and be unreachable on every surface.
           </div>
         )}
       </div>
@@ -619,7 +619,7 @@ export function CodexReach({ channels }: { channels: string[] }) {
     <div data-testid="codex-reach">
       <div className="chips">{channels.map(c => <span key={c} className="tag">{c}</span>)}</div>
       <div className="mt-2 text-[11px]">
-        Reached through its seeyourai setup in .codex/: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach a Codex bot.
+        Reached through its seeyourai setup in .codex/: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach a Codex agent.
       </div>
     </div>
   )
@@ -631,7 +631,7 @@ export function GrokReach({ channels }: { channels: string[] }) {
     <div data-testid="grok-reach">
       <div className="chips">{channels.map(c => <span key={c} className="tag">{c}</span>)}</div>
       <div className="mt-2 text-[11px]">
-        Reached through its seeyourai setup in .grok/: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach a Grok Build bot.
+        Reached through its seeyourai setup in .grok/: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach a Grok Build agent.
       </div>
     </div>
   )
@@ -643,7 +643,7 @@ export function AgyReach({ channels }: { channels: string[] }) {
     <div data-testid="agy-reach">
       <div className="chips">{channels.map(c => <span key={c} className="tag">{c}</span>)}</div>
       <div className="mt-2 text-[11px]">
-        Reached through its seeyourai plugin: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach an Antigravity bot yet.
+        Reached through its seeyourai plugin: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach an Antigravity agent yet.
       </div>
     </div>
   )
@@ -724,7 +724,7 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
         <CodexReach channels={me.channels} />
       ) : states.length === 0 ? (
         <div className="text-[11px] text-warn">
-          No channels declared — this bot will start, report healthy, and be unreachable on every surface.
+          No channels declared — this agent will start, report healthy, and be unreachable on every surface.
         </div>
       ) : (
         <>

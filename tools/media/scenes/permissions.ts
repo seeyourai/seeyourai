@@ -47,7 +47,7 @@ const ASKING = `(() => { const f = window.fetch; window.fetch = async (u, o) => 
 const ready = `!!document.querySelector('[data-testid="permission-card"]') && !!document.querySelector('.chat-composer')`
 
 export const scenes: Scene[] = [
-  ...pair('chat-permission-prompt', "A bot's Chat with a permission prompt above the composer: the tool, the bot's own words, the command, Deny then Allow", 'talk-open', {
+  ...pair('chat-permission-prompt', "An agent's Chat with a permission prompt above the composer: the tool, the agent's own words, the command, Deny then Allow", 'talk-open', {
     path: '/bot/helperbot', motion: 'reduce', maxChanged: COMPOSER_NOISE,
     answer: { '**/api/bot/helperbot/permissions': prompts },
     ready,

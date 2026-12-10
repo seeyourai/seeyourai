@@ -190,13 +190,13 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
   if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/restart-when-idle')) {
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
     const name = botFromPath(url.pathname, 'restart-when-idle')
-    if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    if (!name) return Response.json({ error: 'invalid agent name' }, { status: 400 })
     if (!o.givenHarnessDir) return Response.json({ error: 'harness dir unknown on this daemon' }, { status: 500 })
     const body = (await req.json().catch(() => ({}))) as { cancel?: boolean }
     const q = idleQueue(o)
     if (body.cancel) q.cancel(name)
     else {
-      if (!(await declaredBot(homeOf(o), name))) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+      if (!(await declaredBot(homeOf(o), name))) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
       q.add(name)
     }
     return Response.json({ ok: true, state: q.stateOf(name) }, nostore)
@@ -214,7 +214,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
   if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/restart')) {
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
     const name = botFromPath(url.pathname, 'restart')
-    if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    if (!name) return Response.json({ error: 'invalid agent name' }, { status: 400 })
     if (!o.givenHarnessDir) return Response.json({ error: 'harness dir unknown on this daemon' }, { status: 500 })
     // The command takes the same lock; asked here so that the answer is a plain no.
     const busy = await botBusy(homeOf(o), name)
@@ -238,7 +238,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
   if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/send-command')) {
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
     const name = botFromPath(url.pathname, 'send-command')
-    if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    if (!name) return Response.json({ error: 'invalid agent name' }, { status: 400 })
     // It types into the bot's REPL, so it follows the device's Terminal switch (commands/terminal-access).
     const allowed = await terminalPermission(req, ctx, authDir(homeOf(o)))
     if (!allowed.ok) return terminalRefusalResponse(allowed)
@@ -274,10 +274,10 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
   if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/idle-fit')) {
     if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
     const name = botFromPath(url.pathname, 'idle-fit')
-    if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    if (!name) return Response.json({ error: 'invalid agent name' }, { status: 400 })
     const home = homeOf(o)
     const f = botEnvPath(o.botsDir ?? botsDirOf(home), name)
-    if (!(await Bun.file(f).exists())) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+    if (!(await Bun.file(f).exists())) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
     try {
       const raw = parseEnvFile(await readFile(f, 'utf8'))
       const fit = fitThreshold(gapsForBotDir(declaredBotDir(home, name, raw)))
@@ -292,11 +292,11 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
   // order, chmod 600), and edits apply on the bot's next restart.
   if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/config')) {
     const name = botFromPath(url.pathname, 'config')
-    if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    if (!name) return Response.json({ error: 'invalid agent name' }, { status: 400 })
     const home = homeOf(o)
     const botsDir = o.botsDir ?? botsDirOf(home)
     const f = botEnvPath(botsDir, name)
-    if (!(await Bun.file(f).exists())) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+    if (!(await Bun.file(f).exists())) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
     if (req.method === 'GET') {
       try {
         const reveal = url.searchParams.get('reveal') === '1'
@@ -413,7 +413,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     }
     if (newPath) {
       const body = request(await req.json().catch(() => null))
-      if (!body) return no('that is not a request for a bot', 400)
+      if (!body) return no('that is not a request for an agent', 400)
       if (newPath === 'new-bot/plan') return Response.json(await planBot(body, create), nostore)
       const name = body.name.trim()
       const bad = nameError(name)
@@ -430,7 +430,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     const bot = await declaredBot(o.seeyouraiHome, name)
     if (!bot) {
       const job = jobState(jobKey(name))
-      return what === 'state' && 'job' in job ? Response.json({ bot: name, state: 'none', detail: 'There is no such bot.', channels: [], ...job }, nostore) : no(`unknown bot: ${name}`, 404)
+      return what === 'state' && 'job' in job ? Response.json({ bot: name, state: 'none', detail: 'There is no such agent.', channels: [], ...job }, nostore) : no(`unknown agent: ${name} (unknown bot)`, 404)
     }
     if (what === 'state') {
       const service = await botService(name, life)
@@ -485,7 +485,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
     const home = homeOf(o)
     const bot = harnessPath[1]!
     const envPath = botEnvPath(o.botsDir ?? botsDirOf(home), bot)
-    if (!(await Bun.file(envPath).exists())) return Response.json({ error: `unknown bot: ${bot}` }, { status: 404 })
+    if (!(await Bun.file(envPath).exists())) return Response.json({ error: `unknown agent: ${bot} (unknown bot)` }, { status: 404 })
     const probe = o.deps?.harnessProbe ?? realProbe
     try {
       if (req.method === 'GET') return Response.json({ bot, ...(await (async () => { const text = await readFile(envPath, 'utf8'); const raw = parseEnvFile(text); return readHarnessState(text, probe, claudeImports(declaredBotDir(home, bot, raw)), await sdkKeyConfigured(sdkAuthFileOf(home, bot, raw))) })()) }, nostore)
@@ -503,7 +503,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
     const home = homeOf(o)
     const bot = providerPath[1]!
     const envPath = botEnvPath(o.botsDir ?? botsDirOf(home), bot)
-    if (!(await Bun.file(envPath).exists())) return Response.json({ error: `unknown bot: ${bot}` }, { status: 404 })
+    if (!(await Bun.file(envPath).exists())) return Response.json({ error: `unknown agent: ${bot} (unknown bot)` }, { status: 404 })
     const paths = { envPath, bot, seeyouraiHome: home, harnessDir: o.harnessDir }
     try {
       if (providerPath[2]) {

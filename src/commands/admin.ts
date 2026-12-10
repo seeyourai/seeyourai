@@ -80,8 +80,8 @@ async function setGlobalConfigKey(seeyouraiHome: string, key: string, value: str
   existing[key] = value
   const header =
     '# seeyourai global config — non-git, machine-local settings inherited by\n' +
-    '# EVERY bot. The OPERATOR (admin) identity lives here so it is set once, not\n' +
-    '# repeated per bot (a per-bot setting is a setting that drifts).\n\n'
+    '# EVERY agent. The OPERATOR (admin) identity lives here so it is set once, not\n' +
+    '# repeated per agent (a per-agent setting is a setting that drifts).\n\n'
   const body = Object.entries(existing)
     .map(([k, v]) => `${k}=${v}`)
     .join('\n')
@@ -99,12 +99,12 @@ export async function adminEnroll(seeyouraiHome: string, botsDir: string, opts: 
   const out = opts.out ?? (line => process.stdout.write(line + '\n'))
   const bot = await pickTelegramBot(botsDir, opts.bot)
   if (!bot) {
-    out('No bot with a TELEGRAM_BOT_TOKEN found. Add a Telegram-enabled bot first, then enroll.')
+    out('No agent with a TELEGRAM_BOT_TOKEN found. Add a Telegram-enabled agent first, then enroll.')
     return 1
   }
   const username = await getMeUsername(bot.token)
   const code = randomBytes(3).toString('hex').toUpperCase() // 6 hex chars
-  const handle = username ? `@${username}` : `your bot (${bot.name})`
+  const handle = username ? `@${username}` : `your agent (${bot.name})`
 
   out('')
   out(`Enroll yourself as the See Your AI operator. On Telegram, DM ${handle}:`)
@@ -175,7 +175,7 @@ export async function adminShow(seeyouraiHome: string, botsDir: string, out = (l
   const declared = await readDeclared(botsDir, { sort: false, unreadable: 'skip' })
   if (declared === null) return 0
   out('')
-  out('Per bot:')
+  out('Per agent:')
   for (const { name, env } of declared) {
     const r = resolveOperator(env, seeyouraiHome)
     out(`  ${name}: ${r.chatId ? `id ${r.chatId} (${r.source})` : `⚠️ ${r.problem}`}`)

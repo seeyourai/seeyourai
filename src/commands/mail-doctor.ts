@@ -78,10 +78,10 @@ export function classifyProbe(o: {
     if (o.drained || o.presenceFresh) {
       return {
         verdict: 'swallowed',
-        detail: 'loaded as a TOOL SERVER, not a channel (no `--dangerously-load-development-channels server:mail`). It DRAINS mail but never delivers it to the agent — this bot SILENTLY SWALLOWS mail. Fix: add the channel flag to BOT_CMD.',
+        detail: 'loaded as a TOOL SERVER, not a channel (no `--dangerously-load-development-channels server:mail`). It DRAINS mail but never delivers it to the agent — this agent SILENTLY SWALLOWS mail. Fix: add the channel flag to BOT_CMD.',
       }
     }
-    return { verdict: 'no-reader', detail: 'no mail channel flag and no live reader — mail lands in the inbox and sits. This bot cannot receive mail.' }
+    return { verdict: 'no-reader', detail: 'no mail channel flag and no live reader — mail lands in the inbox and sits. This agent cannot receive mail.' }
   }
 
   // 3) A LIVE process outside this session owns the mailbox and destroys its mail. Before
@@ -90,7 +90,7 @@ export function classifyProbe(o: {
     return {
       verdict: 'foreign-reader',
       detail:
-        'MAILBOX HIJACKED — a live process that is NOT part of this bot\'s session is draining this inbox. ' +
+        'MAILBOX HIJACKED — a live process that is NOT part of this agent\'s session is draining this inbox. ' +
         'It claims mail and delivers it nowhere, so mail is silently DESTROYED while every surface looks healthy. ' +
         'Usually an orphaned mail server from a dead session (reparented to launchd). ' +
         'Run `seeyourai mail doctor` detail for the pid, verify with ps, then kill it.',
@@ -106,7 +106,7 @@ export function classifyProbe(o: {
 
   // 4) Drained but not yet injected into a processed turn. Two ordinary,
   //    non-broken reasons — report each honestly rather than as a failure:
-  if (o.busy) return { verdict: 'ok-queued', detail: 'channel loaded, probe drained; bot is mid-turn, so it enters the view at the next turn boundary — real-time INTO the channel, turn-gated INTO the session' }
+  if (o.busy) return { verdict: 'ok-queued', detail: 'channel loaded, probe drained; agent is mid-turn, so it enters the view at the next turn boundary — real-time INTO the channel, turn-gated INTO the session' }
   if (o.pendingInput) return { verdict: 'ok-queued', detail: 'channel loaded, probe drained; the agent is holding UNSUBMITTED input in its prompt, so the probe is queued behind it and will process once that clears. Mail receive is fine — the session is just parked at the keyboard.' }
 
   // 5) Drained, a channel, idle, but not seen in the window: inconclusive.

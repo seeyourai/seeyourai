@@ -89,11 +89,11 @@ async function startAgain(ctx: BotContext, service: string | undefined, cmd: str
       await log('  it was not loaded (stopped); loaded it again')
       return
     }
-    await log(`  ${cmd.slice(0, 2).join(' ')} failed (exit ${r.code})${r.stderr ? `: ${r.stderr}` : ''}. The service does not supervise this bot until it is loaded again.`)
+    await log(`  ${cmd.slice(0, 2).join(' ')} failed (exit ${r.code})${r.stderr ? `: ${r.stderr}` : ''}. The service does not supervise this agent until it is loaded again.`)
   } else {
     // Never a guessed name. If a service we couldn't find relaunches the bot anyway,
     // it finds the session running and adopts it.
-    await log('no OS service runs this bot')
+    await log('no OS service runs this agent')
   }
   await startUnsupervised(ctx, opts, log)
 }
@@ -113,7 +113,7 @@ export async function restartService(ctx: BotContext, opts: RestartOpts, log: Lo
   await assertRestartable(ctx, log)
   await withBotLock(ctx.seeyouraiHome, ctx.botName, 'restart', async () => {
     // It may have been removed or changed just before.
-    if (ctx.botEnvPath && !existsSync(ctx.botEnvPath)) throw new Error(`no such bot: ${ctx.botName}`)
+    if (ctx.botEnvPath && !existsSync(ctx.botEnvPath)) throw new Error(`no such agent: ${ctx.botName}`)
     const now = await opts.fresh?.()
     if (now) await assertRestartable(now.ctx, log)
     await bounce(now?.ctx ?? ctx, now ? { ...opts, ...now.service } : opts, log)

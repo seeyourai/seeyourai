@@ -31,7 +31,7 @@ export interface UsernameResult {
 export async function renameUsername(home: string, botName: string, to: string, o: { dryRun?: boolean; reuseRetired?: boolean; now?: Date } = {}): Promise<UsernameResult> {
   const names = readBotNames(home)
   const bot = names.find(b => b.name === botName)
-  if (!bot) throw new UsernameError(`no such bot: ${botName}`, 404)
+  if (!bot) throw new UsernameError(`no such agent: ${botName}`, 404)
   const file = botEnvPath(botsDirOf(home), botName)
   const text = await readFile(file, 'utf8')
   if (isProvisionedEnv(parseEnvFile(text))) throw new UsernameError(`${botName} was made by an app through provisioning; its username is set there`, 409)

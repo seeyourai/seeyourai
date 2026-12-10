@@ -12,14 +12,14 @@ const mediaReady = `!!document.querySelector('[data-testid="shared-media-grid"]'
   && [...document.querySelectorAll('[data-testid="shared-media-grid"] img')].every(i => i.complete && i.naturalWidth > 0)`
 
 export const scenes: Scene[] = [
-  shot('chat-shared-media-phone', "A bot's Chat Shared view: Media grid of photos and videos, newest first (phone)", 'chat-shared', {
+  shot('chat-shared-media-phone', "An agent's Chat Shared view: Media grid of photos and videos, newest first (phone)", 'chat-shared', {
     ...base,
     size: phone,
     ready,
     act: `document.querySelector('[data-testid="chat-shared-button"]').click()`,
     then: mediaReady,
   }),
-  shot('chat-shared-files-phone', "A bot's Chat Shared view: Files list with name, size and date (phone)", 'chat-shared', {
+  shot('chat-shared-files-phone', "An agent's Chat Shared view: Files list with name, size and date (phone)", 'chat-shared', {
     ...base,
     size: phone,
     ready,
@@ -29,7 +29,7 @@ export const scenes: Scene[] = [
     },
     then: `!!document.querySelector('[data-testid="shared-files-list"]')`,
   }),
-  shot('chat-shared-links-phone', "A bot's Chat Shared view: Links list with host and message snippet (phone)", 'chat-shared', {
+  shot('chat-shared-links-phone', "An agent's Chat Shared view: Links list with host and message snippet (phone)", 'chat-shared', {
     ...base,
     size: phone,
     ready,
@@ -39,7 +39,7 @@ export const scenes: Scene[] = [
     },
     then: `!!document.querySelector('[data-testid="shared-links-list"]')`,
   }),
-  shot('chat-shared-desktop', "A bot's Chat Shared view: slide-over Media grid beside the chat (desktop)", 'chat-shared', {
+  shot('chat-shared-desktop', "An agent's Chat Shared view: slide-over Media grid beside the chat (desktop)", 'chat-shared', {
     ...base,
     size: desktop,
     ready,

@@ -23,10 +23,10 @@ export function readRetired(home: string): Record<string, string> {
   try {
     data = JSON.parse(readFileSync(f, 'utf8'))
   } catch {
-    throw new RetiredListError(`${f} is damaged, so seeyourai cannot tell which bot IDs were used before. Fix or restore that file (it is JSON: {"helperbot": "2026-12-01T10:00:00.000Z"}), then try again.`)
+    throw new RetiredListError(`${f} is damaged, so seeyourai cannot tell which agent IDs were used before. Fix or restore that file (it is JSON: {"helperbot": "2026-12-01T10:00:00.000Z"}), then try again.`)
   }
   const bots = (data as { bots?: unknown } | null)?.bots
-  if (!bots || typeof bots !== 'object' || Array.isArray(bots)) throw new RetiredListError(`${f} is damaged (no "bots" list), so seeyourai cannot tell which bot IDs were used before. Fix or restore that file, then try again.`)
+  if (!bots || typeof bots !== 'object' || Array.isArray(bots)) throw new RetiredListError(`${f} is damaged (no "bots" list), so seeyourai cannot tell which agent IDs were used before. Fix or restore that file, then try again.`)
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(bots)) out[k.toLowerCase()] = typeof v === 'string' ? v : ''
   return out
@@ -47,5 +47,5 @@ export function retiredIdError(home: string, name: string): string | null {
   const at = readRetired(home)[name.toLowerCase()]
   if (at === undefined) return null
   const day = at.slice(0, 10)
-  return `${name} was used by a bot you removed${day ? ` on ${day}` : ''}; its mail, cards and history are still on disk, and a new bot of that name would inherit them. Pick another name, like ${name}2.`
+  return `${name} was used by an agent you removed${day ? ` on ${day}` : ''}; its mail, cards and history are still on disk, and a new agent of that name would inherit them. Pick another name, like ${name}2.`
 }

@@ -68,7 +68,7 @@ export function botsSharingToken(declared: readonly { name: string; env: EnvReco
 
 async function envOf(p: TelegramPaths): Promise<EnvRecord> {
   const f = botEnvPath(p.botsDir, p.bot)
-  if (!(await Bun.file(f).exists())) throw new TelegramError(`unknown bot: ${p.bot}`, 404)
+  if (!(await Bun.file(f).exists())) throw new TelegramError(`unknown agent: ${p.bot} (unknown bot)`, 404)
   return parseEnvFile(await readFile(f, 'utf8'))
 }
 

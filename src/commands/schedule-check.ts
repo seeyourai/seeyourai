@@ -291,7 +291,7 @@ export function spawnWhenWorker(harnessDir: string, bot: string, runId: string):
 
 /** What `seeyourai internal schedule-check` runs. */
 export async function runWhenWorker(home: string, harnessDir: string, bot: string, runId: string): Promise<void> {
-  if (!BOT_NAME_RE.test(bot)) throw new Error('not a bot name')
+  if (!BOT_NAME_RE.test(bot)) throw new Error('not an agent name')
   const job = readJob(home, bot, runId)
   if (!job) return
   const ctx = await resolveBotContext({ selfHarnessDir: harnessDir, botEnvPath: botEnvPath(botsDirOf(home), bot), botNameOverride: bot })

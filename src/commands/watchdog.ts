@@ -291,7 +291,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
             `mcp-logs-<server>/ dir per server, with a file named for each launch. If every other server wrote one ` +
             `for this launch and the channel wrote NOTHING, claude dropped it from its config before starting it, ` +
             `and the cause is configuration, not a race. The known cause of that is a per-project MCP allowlist ` +
-            `(enabledMcpServers) in ~/.claude.json, keyed to the GIT ROOT and therefore shared by every bot in the ` +
+            `(enabledMcpServers) in ~/.claude.json, keyed to the GIT ROOT and therefore shared by every agent in the ` +
             `repo — created by toggling any single server in /mcp. The harness now repairs that before launch, so if ` +
             `you are reading this, it is something new: check for "1 setup issue: MCP" in the claude debug log.`)
       }
@@ -314,7 +314,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
       await notify(
         ctx,
         `⚠️ ${ctx.botName}: channel ${missing.map(c => c.name).join(', ')} failed to start, also ` +
-          `after a relaunch. The bot is up but unreachable there. ` +
+          `after a relaunch. The agent is up but unreachable there. ` +
           `Still retrying automatically (next in ${Math.round(decision.delayMs / 1000)}s, backing off) — no action needed unless this repeats.`,
       ).catch(() => {})
     },
@@ -489,7 +489,7 @@ export async function refreshContext(prev: BotContext, reload: (() => Promise<Bo
     if (next.botCmd !== prev.botCmd) await log('launch command changed since the last launch; using the new one')
     return next
   } catch (e) {
-    await log(`could not re-read the bot's .env (${e instanceof Error ? e.message : String(e)}); keeping the previous settings`).catch(() => {})
+    await log(`could not re-read the agent's .env (${e instanceof Error ? e.message : String(e)}); keeping the previous settings`).catch(() => {})
     return prev
   }
 }

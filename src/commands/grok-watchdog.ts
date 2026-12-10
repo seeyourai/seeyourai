@@ -128,7 +128,7 @@ export async function runGrokOnce(ctx: BotContext, log: Logger, fastExits = 0, o
   } else {
     const extra = unexpectedExtensions(seen, await realpath(ctx.botDir).catch(() => ctx.botDir))
     if (extra.length) {
-      await log(`grok: NOT launched: it would start ${extra.join(', ')}, which are not this bot's own (an MCP server or plugin from the Claude Code setup or ~/.grok). Remove or disable them (grok mcp list, grok plugin list), then restart the bot`)
+      await log(`grok: NOT launched: it would start ${extra.join(', ')}, which are not this agent's own (an MCP server or plugin from the Claude Code setup or ~/.grok). Remove or disable them (grok mcp list, grok plugin list), then restart the agent`)
       return 78
     }
   }

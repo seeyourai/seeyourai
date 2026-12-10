@@ -14,7 +14,7 @@ export const CAPABILITIES = {
    * Default ON: the owner's call (12-08), "available by default for now". Set to false to make
    * every device ask first.
    */
-  terminal: { label: 'Terminal', default: true, about: 'Type into bot sessions and open a full terminal on this computer.' },
+  terminal: { label: 'Terminal', default: true, about: 'Type into agent sessions and open a full terminal on this computer.' },
 } as const satisfies Record<string, { label: string; default: boolean; about: string }>
 
 export type Capability = keyof typeof CAPABILITIES

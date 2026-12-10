@@ -171,7 +171,7 @@ export async function ownStill(botDir: string): Promise<OwnStill | null> {
 export async function saveStill(botDir: string, body: ReadableStream<Uint8Array> | null, declared: number | null): Promise<OwnStill> {
   const tooBig = () => new AvatarError(`a still can be at most ${MAX_STILL_BYTES / 1024} KB`, 413)
   if (declared !== null && declared > MAX_STILL_BYTES) throw tooBig()
-  if (!(await customAvatar(botDir))) throw new AvatarError('this bot has no avatar of its own to make a still of', 409)
+  if (!(await customAvatar(botDir))) throw new AvatarError('this agent has no avatar of its own to make a still of', 409)
   if (!body) throw new AvatarError('no picture was sent', 400)
   const chunks: Uint8Array[] = []
   let total = 0

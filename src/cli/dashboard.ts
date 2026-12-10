@@ -88,7 +88,7 @@ async function cmdDaemon(args: string[]): Promise<void> {
     })
     process.stdout.write(said + '\n')
     // The daemon is read-only insight; bouncing it never touches running bots.
-    if (sub !== 'stop') process.stdout.write('  (dashboard/API/MCP only — running bots are unaffected)\n')
+    if (sub !== 'stop') process.stdout.write('  (dashboard/API/MCP only — running agents are unaffected)\n')
     return
   }
   die(`daemon: unknown subcommand '${sub}' (status|start|stop|restart)`)
@@ -163,7 +163,7 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
   process.stdout.write(`seeyourai daemon → ${server.url}  ·  dashboard + /api + MCP at ${server.url}/mcp\n`)
   // Bypass by default becomes auto mode, once per bot; each running bot keeps what it has until its next restart.
   await reportDefaultSwitch(await switchAllDefaultBypass(botsDirOf(SEEYOURAI_HOME), { home: SEEYOURAI_HOME }).catch(e => ({ switched: [], warned: [], failed: [{ bot: '*', error: e instanceof Error ? e.message : String(e) }] })))
-  if (botsDir) process.stdout.write(`  showing declared bots + folder bots under ${botsDir}\n`)
+  if (botsDir) process.stdout.write(`  showing declared agents + folder agents under ${botsDir}\n`)
   await new Promise<void>(resolve => {
     // Once: what is still finishing up is left to a second one.
     process.once('SIGINT', () => { server.stop(); resolve() })

@@ -21,7 +21,7 @@ const SAMPLE_CONTEXT = {
 }
 
 export const scenes: Scene[] = [
-  shot('bot-context-phone', 'A bot Memory tab (phone): the Context section showing sessions + sub-agents (24h), startup tokens each, sorted startup parts, and latest history', 'bots', {
+  shot('bot-context-phone', 'An agent Memory tab (phone): the Context section showing sessions + sub-agents (24h), startup tokens each, sorted startup parts, and latest history', 'bots', {
     path: '/bot/helperbot/memory',
     size: [390, 2400],
     motion: 'reduce',

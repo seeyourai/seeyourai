@@ -46,7 +46,7 @@ export const BOOL_FLAGS: { flag: string; label: string }[] = [
 //   otherwise →  --dangerously-load-development-channels a b  (space-separated)
 export const KNOWN_CHANNELS: { spec: string; label: string; hint: string }[] = [
   { spec: OWN_TELEGRAM_CHANNEL, label: 'Telegram', hint: 'operator DMs' },
-  { spec: 'server:mail', label: 'mail', hint: 'bot↔bot mail' },
+  { spec: 'server:mail', label: 'mail', hint: 'agent↔agent mail' },
   { spec: 'server:web', label: 'web', hint: 'dashboard Chat' },
 ]
 

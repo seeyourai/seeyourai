@@ -61,7 +61,7 @@ export class FsMemoryStore implements MemoryStore {
   /** The folder <BOT_DIR>/memory/<segs…>, every step checked. null = it does not exist. */
   private async folder(bot: string, segs: string[], create: boolean): Promise<string | null> {
     const botDir = this.dirOf(bot)
-    if (!botDir) throw new MemoryPathError(`no folder known for bot '${bot}'`)
+    if (!botDir) throw new MemoryPathError(`no folder known for agent '${bot}'`)
     // BOT_DIR itself may be reached through a symlink (the operator's choice);
     // nothing below it may be.
     const root = await realpath(botDir)
@@ -78,7 +78,7 @@ export class FsMemoryStore implements MemoryStore {
       }
       if (st.isSymbolicLink() || !st.isDirectory()) throw new MemoryPathError(`${dir} is not a plain directory — refusing`)
     }
-    if ((await realpath(dir)) !== dir || !dir.startsWith(root + sep)) throw new MemoryPathError(`${dir} leaves the bot's folder — refusing`)
+    if ((await realpath(dir)) !== dir || !dir.startsWith(root + sep)) throw new MemoryPathError(`${dir} leaves the agent's folder — refusing`)
     return dir
   }
 

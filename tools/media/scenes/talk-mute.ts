@@ -86,7 +86,7 @@ export const scenes: Scene[] = [
     maxChanged: LIVE_NOISE, shootAt: 40_000, final: `!!document.querySelector('.call-in-chat.is-muted')`,
   }),
   // The bot answering on the chat: "Speaking" under the name, its answer in the thread.
-  shot('talk-call-speaking', 'A call on the chat while the bot speaks: its answer in the thread', 'bots', {
+  shot('talk-call-speaking', 'A call on the chat while the agent speaks: its answer in the thread', 'bots', {
     ...base, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       await startLive(page)

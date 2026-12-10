@@ -70,7 +70,7 @@ export async function accessBot(accessFile: string, sub: AccessSub, arg: string)
     }
     case 'pair': {
       const entry = d.pending[arg]
-      if (!entry) throw new Error(`no pending code '${arg}' in ${accessFile} — DM the bot for a fresh code`)
+      if (!entry) throw new Error(`no pending code '${arg}' in ${accessFile} — DM the agent for a fresh code`)
       delete d.pending[arg]
       const sid = entry.senderId
       if (!d.allowFrom.includes(sid)) d.allowFrom.push(sid)

@@ -14,10 +14,10 @@ const pinned = `${drawn} && !!document.querySelector('[data-testid="sidebar-lead
   && [...document.querySelectorAll('[data-testid="sidebar-name"]')].some(n => n.textContent === 'Garden helper')`
 
 export const scenes: Scene[] = [
-  shot('lead-bot-desktop', 'The bot list on a wide screen with a lead bot: gardenbot pinned alone at the top with a star on its picture and a divider under it, the others below (helperbot shown as "Garden helper", its letters GH)', 'lead-bot', {
+  shot('lead-bot-desktop', 'The agent list on a wide screen with a lead agent: gardenbot pinned alone at the top with a star on its picture and a divider under it, the others below (helperbot shown as "Garden helper", its letters GH)', 'lead-bot', {
     path: '/bot/tripbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: pinned,
   }),
-  shot('lead-bot-menu-phone', "The phone's Menu with a lead bot: gardenbot pinned alone with a star and a divider, then Garden helper (GH) and tripbot", 'lead-bot', {
+  shot('lead-bot-menu-phone', "The phone's Menu with a lead agent: gardenbot pinned alone with a star and a divider, then Garden helper (GH) and tripbot", 'lead-bot', {
     path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('.menu-btn')`,
     act: async page => {
@@ -28,19 +28,19 @@ export const scenes: Scene[] = [
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),
-  shot('lead-bot-home-phone', 'Home on a phone with a lead bot: gardenbot first with its star, then Garden helper wearing the letters GH, then tripbot', 'lead-bot', {
+  shot('lead-bot-home-phone', 'Home on a phone with a lead agent: gardenbot first with its star, then Garden helper wearing the letters GH, then tripbot', 'lead-bot', {
     path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && document.querySelectorAll('.botrow').length === 3 && !!document.querySelector('.botrow [data-testid="lead-star"]')`,
   }),
-  shot('lead-bot-settings-phone', "A bot's Settings on a phone: the Lead bot control on the lead bot itself, \"This is your lead bot\" and Stop", 'lead-bot', {
+  shot('lead-bot-settings-phone', "An agent's Settings on a phone: the Lead agent control on the lead agent itself, \"This is your lead agent\" and Stop", 'lead-bot', {
     path: '/bot/gardenbot/settings', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('[data-testid="bot-lead-stop"]')`, clip: '[data-testid="bot-lead-field"]',
   }),
-  shot('lead-bot-settings-other-phone', "A bot's Settings on a phone: the Lead bot control on another bot, naming the current lead and the one button", 'lead-bot', {
+  shot('lead-bot-settings-other-phone', "An agent's Settings on a phone: the Lead agent control on another agent, naming the current lead and the one button", 'lead-bot', {
     path: '/bot/tripbot/settings', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('[data-testid="bot-lead-make"]')`, clip: '[data-testid="bot-lead-field"]',
   }),
-  shot('lead-bot-scope-phone', "The lead bot's Settings on a phone with full scope on: the switch \"Let your lead bot change settings for all bots\" and what it allows", 'lead-bot-scope', {
+  shot('lead-bot-scope-phone', "The lead agent's Settings on a phone with full scope on: the switch \"Let your lead agent change settings for all agents\" and what it allows", 'lead-bot-scope', {
     path: '/bot/gardenbot/settings', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && document.querySelector('#lead-full-scope')?.getAttribute('data-state') === 'checked'`, clip: '[data-testid="bot-lead-field"]',
   }),
@@ -49,7 +49,7 @@ export const scenes: Scene[] = [
     answer: { '**/api/fleet/requests': { requests: [request], refusal: null } },
     ready: `${drawn} && !!document.querySelector('[data-testid="fleet-request-approve"]') && document.querySelector('[data-testid="fleet-request"]').textContent.includes('Garden helper')`,
   }),
-  shot('lead-bot-request-desktop', "The lead bot's page on a wide screen with its fleet change waiting for the owner: change the model of Garden helper and tripbot to sonnet, Approve and Decline", 'lead-bot-scope', {
+  shot('lead-bot-request-desktop', "The lead agent's page on a wide screen with its fleet change waiting for the owner: change the model of Garden helper and tripbot to sonnet, Approve and Decline", 'lead-bot-scope', {
     path: '/bot/gardenbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     answer: { '**/api/fleet/requests': { requests: [request], refusal: null } },
     ready: `${drawn} && !!document.querySelector('[data-testid="fleet-request-approve"]')`,

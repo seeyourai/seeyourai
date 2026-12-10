@@ -237,7 +237,7 @@ describe('what tmux says is believed', () => {
     await withTmux('[ "$1" = new-session ] && touch "$0.up"; [ "$1" != has-session ] || [ -f "$0.up" ]', {}, async log => {
       const env = join(scratch, `gone-${Date.now()}.env`)
       const ctx = makeTestCtx('gone-bot', { botEnvPath: env })
-      await expect(attachOrStart(ctx, ['watchdog'])).rejects.toThrow('no such bot')
+      await expect(attachOrStart(ctx, ['watchdog'])).rejects.toThrow('no such agent')
       expect(await log()).not.toContain('new-session')
       await writeFile(env, '')
       await attachOrStart(ctx, ['watchdog'], async () => makeTestCtx('renamed-bot', { botEnvPath: env }))

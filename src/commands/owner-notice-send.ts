@@ -29,7 +29,7 @@ export function ownerNoticeSender(o: {
     try {
       const to = resolveOperator({}, o.seeyouraiHome)
       const via = resolveOperatorTransport('daemon', undefined, o.botsDir ?? botsDirOf(o.seeyouraiHome), o.seeyouraiHome)
-      if (!to.chatId || !via) log(`owner notice: no alert channel set up (${to.problem ?? 'no bot with a Telegram token'})`)
+      if (!to.chatId || !via) log(`owner notice: no alert channel set up (${to.problem ?? 'no agent with a Telegram token'})`)
       else {
         const told = await telegram(via.token, to.chatId, n.text)
         if (told) reached = true

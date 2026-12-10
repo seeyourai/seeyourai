@@ -166,7 +166,7 @@ export function createRemoteFleet(opts: RemoteFleetOpts): { get: () => Promise<R
         throw new Error(`HTTP ${res.status}${why ? `: ${why.replace(/[^\x20-\x7e]/g, ' ').slice(0, 300)}` : ''}`)
       }
       const body = (await res.json()) as { bots?: Record<string, unknown>[] }
-      if (!Array.isArray(body?.bots)) throw new Error('no bots in its fleet')
+      if (!Array.isArray(body?.bots)) throw new Error('no agents in its fleet')
       const bots: RemoteFleetBot[] = []
       for (const b of body.bots) {
         const name = typeof b?.bot === 'string' ? b.bot : ''
@@ -177,7 +177,7 @@ export function createRemoteFleet(opts: RemoteFleetOpts): { get: () => Promise<R
       return { at: t, seenAt: t, bots, version: peer.version, source: 'fleet' }
     } catch (err) {
       // Discovery just answered, so the identity bot list is current, minus channel detail.
-      return fromIdentity(peer, t, `its /api/fleet failed (${err instanceof Error ? err.message : String(err)}); showing the bot list from discovery`)
+      return fromIdentity(peer, t, `its /api/fleet failed (${err instanceof Error ? err.message : String(err)}); showing the agent list from discovery`)
     }
   }
 
@@ -214,7 +214,7 @@ export function createRemoteFleet(opts: RemoteFleetOpts): { get: () => Promise<R
     const bots: RemoteFleetBot[] = []
     const hosts: RemoteHostStatus[] = []
     for (const [host, e] of entries) {
-      if (down.delete(host)) log(`remote bots: host '${host}' is reachable again (${e.bots.length} bot(s))`)
+      if (down.delete(host)) log(`remote agents: host '${host}' is reachable again (${e.bots.length} agent(s))`)
       bots.push(...e.bots)
       hosts.push({ host, reachable: true, bots: e.bots.length, version: e.version, seenAt: new Date(e.seenAt).toISOString(), error: e.error })
     }
@@ -223,7 +223,7 @@ export function createRemoteFleet(opts: RemoteFleetOpts): { get: () => Promise<R
       if (liveNames.has(host)) continue
       if (now() - e.seenAt > forgetAfter || opts.hidden?.(host)) { cache.delete(host); down.delete(host); continue }
       const error = peersError ?? 'host not reachable on the tailnet'
-      if (!down.has(host)) { down.add(host); log(`remote bots: host '${host}' is UNREACHABLE — listing its ${e.bots.length} bot(s) as offline (${error})`) }
+      if (!down.has(host)) { down.add(host); log(`remote agents: host '${host}' is UNREACHABLE — listing its ${e.bots.length} agent(s) as offline (${error})`) }
       const seenAt = new Date(e.seenAt).toISOString()
       for (const b of e.bots) {
         bots.push({ ...b, running: false, status: 'unreachable', remote: { ...b.remote, reachable: false, source: 'last-known', seenAt, error } })

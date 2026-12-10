@@ -192,7 +192,7 @@ export function InsightsView() {
         <div className="chips">
           {[null, ...t.bots].map(b => (
             <Button key={b ?? ALL} type="button" variant={bot === b ? 'secondary' : 'outline'} size="sm" className="rounded-full max-desk:min-h-11" aria-pressed={bot === b} onClick={() => setBot(b)}>
-              {b === null ? 'all bots' : <BotName bot={b} host={hostOf(b)} picture />}
+              {b === null ? 'all agents' : <BotName bot={b} host={hostOf(b)} picture />}
             </Button>
           ))}
         </div>

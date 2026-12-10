@@ -49,7 +49,7 @@ with the answer, then the evidence, then what you could not check.
 export const TEMPLATES: BotTemplate[] = [
   {
     name: DEFAULT_TEMPLATE,
-    summary: 'A general personal helper. What a bot has always been; the default.',
+    summary: 'A general personal helper. What an agent has always been; the default.',
     section: '',
     files: {},
   },

@@ -78,9 +78,9 @@ async function pictureRoute(req: Request, url: URL, ctx: RouteCtx, o: { botsDir?
   if (refused) return refused
   let name: string | null
   try { name = botFromPath(url.pathname, 'picture') } catch { name = null }
-  if (!name || name.startsWith('.')) return no('invalid bot name', 400)
+  if (!name || name.startsWith('.')) return no('invalid agent name', 400)
   const botsDir = o.botsDir ?? botsDirOf(homeOf(o))
-  if (!(await Bun.file(botEnvPath(botsDir, name)).exists())) return no(`unknown bot: ${name}`, 404)
+  if (!(await Bun.file(botEnvPath(botsDir, name)).exists())) return no(`unknown agent: ${name} (unknown bot)`, 404)
   const body = await req.json().catch(() => null)
   try {
     if (body && typeof body === 'object' && (body as { kind?: unknown }).kind === 'none') {
@@ -114,9 +114,9 @@ async function stillRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts, 
   }
   let name: string | null
   try { name = botFromPath(url.pathname, 'avatar-still') } catch { name = null }
-  if (!name || name.startsWith('.')) return no('invalid bot name', 400)
+  if (!name || name.startsWith('.')) return no('invalid agent name', 400)
   const bot = await resolveBotRef(name, { ...knownBots(o), seeyouraiHome: homeOf(o) }).catch(() => null)
-  if (!bot) return no(`unknown bot: ${name}`, 404)
+  if (!bot) return no(`unknown agent: ${name} (unknown bot)`, 404)
   if (req.method === 'GET' || req.method === 'HEAD') {
     // An image picture reuses this address, version and cache. Any other kind keeps the model's still.
     const image = (await chosenPicture(o, name))?.kind === 'image'
@@ -143,9 +143,9 @@ async function stillRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts, 
 async function imageRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts): Promise<Response> {
   let name: string | null
   try { name = botFromPath(url.pathname, 'picture-image') } catch { name = null }
-  if (!name || name.startsWith('.')) return no('invalid bot name', 400)
+  if (!name || name.startsWith('.')) return no('invalid agent name', 400)
   const bot = await resolveBotRef(name, { ...knownBots(o), seeyouraiHome: homeOf(o) }).catch(() => null)
-  if (!bot) return no(`unknown bot: ${name}`, 404)
+  if (!bot) return no(`unknown agent: ${name} (unknown bot)`, 404)
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (req.method === 'HEAD' && url.searchParams.get('stored') === '1') {
       const refused = requireFull(ctx.access)
@@ -197,9 +197,9 @@ export async function avatarRoutes(req: Request, url: URL, ctx: RouteCtx, o: Ava
   let name: string | null
   try { name = botFromPath(url.pathname, reset ? 'avatar/reset' : 'avatar') } catch { name = null }
   // A name is a file name, never a path: '.' and '..' are not bots.
-  if (!name || name.startsWith('.')) return no('invalid bot name', 400)
+  if (!name || name.startsWith('.')) return no('invalid agent name', 400)
   const bot = await resolveBotRef(name, { ...knownBots(o), seeyouraiHome: homeOf(o) }).catch(() => null)
-  if (!bot) return no(`unknown bot: ${name}`, 404)
+  if (!bot) return no(`unknown agent: ${name} (unknown bot)`, 404)
 
   if (!reset && (req.method === 'GET' || req.method === 'HEAD')) {
     const own = await customAvatar(bot.dir)

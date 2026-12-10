@@ -264,10 +264,10 @@ describe('provision add', () => {
     await expect(add({ externalId: 'not-a-uuid' })).rejects.toThrow(/UUID/)
     await expect(add({ app: 'ghost' })).rejects.toThrow(/no such app/)
     await expect(add({ app: '../x' })).rejects.toThrow(/--app/)
-    await expect(add({ approverBot: 'ghost' })).rejects.toThrow(/no such bot/)
+    await expect(add({ approverBot: 'ghost' })).rejects.toThrow(/no such agent/)
     await expect(add({ approverBot: '../x' })).rejects.toThrow()
     await add()
-    await expect(add({ externalId: ID2, approverBot: BOT })).rejects.toThrow(/itself a provisioned bot/)
+    await expect(add({ externalId: ID2, approverBot: BOT })).rejects.toThrow(/itself a provisioned agent/)
     expect(await exists(join(deps.botsDir, 'acme-11111111.env'))).toBe(false)
   })
 
@@ -367,7 +367,7 @@ describe('provision add --about / provision update', () => {
 
     const u1 = await u('Likes maps.\nShy at first.')
     expect(u1).toMatchObject({ bot: r.bot, changed: true, about: 'Likes maps. Shy at first.', previous: '' })
-    expect(formatProvisionUpdate(u1)).toContain("takes effect on the bot's next session")
+    expect(formatProvisionUpdate(u1)).toContain("takes effect on the agent's next session")
     const set1 = await md(r.bot)
     expect(set1).toContain('> Likes maps. Shy at first.')
     // outside the markers, byte-for-byte the same
@@ -423,9 +423,9 @@ describe('provision add --about / provision update', () => {
   test('update refuses: nothing to do, bad id, unknown user, wrong app, missing CLAUDE.md, a non-provisioned bot', async () => {
     await expect(provisionUpdate({ app: 'acme', externalId: ID }, deps)).rejects.toThrow(/--about and\/or --name/)
     await expect(provisionUpdate({ app: 'acme', externalId: 'nope', about: 'x' }, deps)).rejects.toThrow(/UUID/)
-    await expect(provisionUpdate({ app: 'acme', externalId: ID2, about: 'x' }, deps)).rejects.toThrow(/no provisioned bot/)
+    await expect(provisionUpdate({ app: 'acme', externalId: ID2, about: 'x' }, deps)).rejects.toThrow(/no provisioned agent/)
     const r = await add()
-    await expect(provisionUpdate({ app: 'other', externalId: ID, about: 'x' }, deps)).rejects.toThrow(/no provisioned bot/)
+    await expect(provisionUpdate({ app: 'other', externalId: ID, about: 'x' }, deps)).rejects.toThrow(/no provisioned agent/)
     await rm(join(r.bot_dir, 'CLAUDE.md'))
     await expect(provisionUpdate({ app: 'acme', externalId: ID, about: 'x' }, deps)).rejects.toThrow(/no CLAUDE.md/)
   })
@@ -500,7 +500,7 @@ describe('provision --speech-model', () => {
       await expect(set('alt')).rejects.toThrow(why)
       expect(await env()).toBe(text)
     }
-    await refuse(good.replace('PROVISIONED=1', 'PROVISIONED=0'), /no provisioned bot/)
+    await refuse(good.replace('PROVISIONED=1', 'PROVISIONED=0'), /no provisioned agent/)
     await refuse(good.replace(/^BOT_DIR=.*$/m, 'BOT_DIR=/somewhere/else'), /BOT_DIR is not/)
     await refuse(`${good}SPEECH_MODEL=alt\nSPEECH_MODEL=default\n`, /2 times/)
     const real = join(root, 'elsewhere.env')
@@ -801,11 +801,11 @@ describe('provision remove', () => {
     expect(killed).toEqual([])
     expect(await exists(join(deps.botsDir, `${BOT}.env`))).toBe(true)
     const env = join(deps.botsDir, `${BOT}.env`)
-    await expect(provisionRemove({ bot: BOT }, { ...deps, now: () => (rmSync(env), deps.now()) })).rejects.toThrow('no such bot')
+    await expect(provisionRemove({ bot: BOT }, { ...deps, now: () => (rmSync(env), deps.now()) })).rejects.toThrow('no such agent')
     expect(killed).toEqual([])
   })
 
-  test('THE GUARD: refuses any bot not marked provisioned — even one in the right place with the right name', async () => {
+  test('THE GUARD: refuses any agent not marked provisioned — even one in the right place with the right name', async () => {
     // a hand-built bot
     await expect(provisionRemove({ bot: 'approverbot' }, deps)).rejects.toThrow(/not a provisioned agent/)
     // a hand-built bot with a provisioned-looking name AND a dir under provisioned/: still refused, no marker
@@ -830,11 +830,11 @@ describe('provision remove', () => {
 
   test('refuses an unknown user, a bad id, a mismatched --bot, and no target', async () => {
     await setup()
-    await expect(provisionRemove({ app: 'acme', externalId: ID2 }, deps)).rejects.toThrow(/no provisioned bot/)
+    await expect(provisionRemove({ app: 'acme', externalId: ID2 }, deps)).rejects.toThrow(/no provisioned agent/)
     await expect(provisionRemove({ app: 'acme', externalId: 'x' }, deps)).rejects.toThrow(/UUID/)
     await expect(provisionRemove({ externalId: ID }, deps)).rejects.toThrow(/--app/)
     await expect(provisionRemove({ app: 'acme', externalId: ID, bot: 'approverbot' }, deps)).rejects.toThrow(/not approverbot/)
-    await expect(provisionRemove({ bot: '../x' }, deps)).rejects.toThrow(/not a bot name/)
+    await expect(provisionRemove({ bot: '../x' }, deps)).rejects.toThrow(/not an agent name/)
     await expect(provisionRemove({}, deps)).rejects.toThrow(/usage/)
     expect(calls).toEqual([])
   })

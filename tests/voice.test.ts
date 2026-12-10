@@ -99,7 +99,7 @@ describe('transcript helpers', () => {
     expect(p).toContain('alphabot')
     // Generic: the only thing that varies is the names, so nothing about one install can be in it.
     expect(vocabPrompt(CFG, 'q1', ['q2', 'q1'])).toBe(p.replaceAll('devbot', 'q1').replaceAll('alphabot', 'q2'))
-    expect(p).toBe('Someone talking out loud to their AI assistant, devbot, running on See Your AI. Bot names that may come up: devbot, alphabot.')
+    expect(p).toBe('Someone talking out loud to their AI assistant, devbot, running on See Your AI. Agent names that may come up: devbot, alphabot.')
     expect(vocabPrompt({ promptOverride: 'custom' }, 'x')).toBe('custom')
   })
   test('content type picks the extension ffmpeg sees', () => {

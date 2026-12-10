@@ -152,8 +152,8 @@ describe('macOS: launchd', () => {
     expect(calls).toContain('launchctl bootout gui/501/ai.seeyour.tick')
     expect(calls).toContain('launchctl bootout gui/501/ai.seeyour.daemon')
     // The tick goes before the bots, the bots before the dashboard.
-    expect(r.out.indexOf('the tick:')).toBeLessThan(r.out.indexOf('bot helperbot'))
-    expect(r.out.indexOf('bot helperbot')).toBeLessThan(r.out.indexOf('the dashboard service'))
+    expect(r.out.indexOf('the tick:')).toBeLessThan(r.out.indexOf('agent helperbot'))
+    expect(r.out.indexOf('agent helperbot')).toBeLessThan(r.out.indexOf('the dashboard service'))
     expect(stopped).toEqual(['helperbot'])
     for (const f of [agent, tick, join(sya, 'bin', 'seeyourai'), join(sya, 'runtime')]) expect(existsSync(f)).toBe(false)
     expect(readFileSync(join(user, '.bashrc'), 'utf8')).toBe(`alias ll='ls -l'\nexport EDITOR=vi\n`)
@@ -317,10 +317,10 @@ describe('what stays', () => {
     expect(r.code).toBe(0)
     expect(tree(sya)).toEqual({ 'checkouts/demo/memory/b.md': 'another', 'elsewhere/inside/memory/c.md': 'a third' })
     expect(existsSync(join(user, 'bots', 'helperbot', 'memory', 'a.md'))).toBe(true)
-    expect(r.out).toContain(`only for the bot folders in it: ${join(sya, 'elsewhere', 'inside')}`)
+    expect(r.out).toContain(`only for the agent folders in it: ${join(sya, 'elsewhere', 'inside')}`)
   })
 
-  test('--purge never enters checkouts/, provisioned/ or providers/: bots no longer declared keep their folders', async () => {
+  test('--purge never enters checkouts/, provisioned/ or providers/: agents no longer declared keep their folders', async () => {
     released()
     await declared()
     // `bot remove` keeps checkouts/<bot>; `provision remove` moves a bot to provisioned/.removed.
@@ -438,7 +438,7 @@ describe('when a step fails', () => {
     put(join(sya, 'bots', 'helperbot.env'), `BOT_DIR=${join(user, 'bots', 'helperbot')}\n`)
     bots = await cannotTell()
     expect(bots[0]!.unsure).toEqual(['whether it runs could not be told (tmux: no server)', 'its services could not be listed (launchctl hung)'])
-    const step = "  - bot helperbot: stop it (its session 'helperbot', if it runs), and put away any service it has, to be safe: whether it runs could not be told (tmux: no server); its services could not be listed (launchctl hung)"
+    const step = "  - agent helperbot: stop it (its session 'helperbot', if it runs), and put away any service it has, to be safe: whether it runs could not be told (tmux: no server); its services could not be listed (launchctl hung)"
     const dry = await run({ dryRun: true })
     expect(dry.out).toContain(step)
     expect(stopped).toEqual([])
@@ -457,7 +457,7 @@ describe('when a step fails', () => {
     bots = await cannotTell()
     const r = await run({ purge: true }, { bots: { declared: async () => bots, stop: async () => Promise.reject(new Error('its session would not end')) } })
     expect(r.code).toBe(1)
-    expect(r.out).toMatch(/FAILED:\n  - bot helperbot: .*to be safe.*\n      its session would not end/)
+    expect(r.out).toMatch(/FAILED:\n  - agent helperbot: .*to be safe.*\n      its session would not end/)
     for (const p of [join(sya, 'bin', 'seeyourai'), join(sya, 'runtime'), join(sya, 'config'), join(sya, 'bots', 'helperbot.env')]) expect([p, existsSync(p)]).toEqual([p, true])
     expect(readFileSync(join(user, '.bashrc'), 'utf8')).toContain(PATH_MARKER)
     expect(r.out).toMatch(/1 of \d+ steps failed \(above\), and \d+ after them were skipped; run seeyourai uninstall again/)
@@ -524,6 +524,18 @@ describe('nothing outside what install made', () => {
     expect(r.out).toContain('not as install wrote it')
     expect(r.out).not.toContain('(empty by then)')
     expect(existsSync(join(sya, 'bin'))).toBe(true) // demo is still in it
+  })
+})
+
+describe('the PATH line an older install wrote', () => {
+  test('the marker is the exact text every existing install wrote, and an rc file seeded with it is cleaned', async () => {
+    expect(PATH_MARKER).toBe('# added by seeyourai install — CLI + per-bot join aliases')
+    released()
+    put(join(user, '.zshrc'), `# mine\n${pathLines(join(sya, 'bin'))}`)
+    expect(readFileSync(join(user, '.zshrc'), 'utf8')).toContain('per-bot join aliases')
+    await run()
+    expect(readFileSync(join(user, '.zshrc'), 'utf8')).not.toContain('seeyourai install')
+    expect(readFileSync(join(user, '.zshrc'), 'utf8')).toContain('# mine')
   })
 })
 

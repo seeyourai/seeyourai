@@ -26,7 +26,7 @@ const auth: Command = {
     '  seeyourai auth terminal [on|off]       the dashboard\'s Terminal tab (a shell as you)',
     '  seeyourai auth remote-signin [pin,password|none]   allow PIN/password sign-in from other devices (off by default)',
     '  seeyourai auth https-only [on|off]   require HTTPS for other devices (on by default for new installs)',
-    '                                       Every change asks for the PIN or password, at a terminal: never from a script or a bot',
+    '                                       Every change asks for the PIN or password, at a terminal: never from a script or an agent',
     '                                       PIN / passkey / password login for the dashboard',
   ],
   run: cmdAuth,

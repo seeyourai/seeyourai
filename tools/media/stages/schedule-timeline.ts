@@ -38,7 +38,7 @@ function exampleMachine(root: string, host: string, now: number): void {
   fire(300, 'helperbot', 'morning-brief', '0 8 * * *', ['injecting schedule: morning-brief (84b body inline) → tmux(helperbot)'])
   for (const m of [40, 35, 30, 25, 20, 15, 10, 5]) fire(m, 'helperbot', 'sprinkler-check', '*/5 * * * *', ['injecting schedule: sprinkler-check (71b body inline) → tmux(helperbot)'])
   fire(70, 'gardenbot', 'compost-turn', '30 13 * * *', ["tmux session 'gardenbot' not running — skipping compost-turn"])
-  fire(45, 'gardenbot', 'compost-turn', '30 13 * * *', ['schedule compost-turn NOT delivered: the bot was busy, or not running, for an hour'])
+  fire(45, 'gardenbot', 'compost-turn', '30 13 * * *', ['schedule compost-turn NOT delivered: the agent was busy, or not running, for an hour'])
   mkdirSync(join(home, '.watchdog'), { recursive: true })
   writeFileSync(join(home, '.watchdog', 'tick.log'), log.sort().join('\n') + '\n')
 

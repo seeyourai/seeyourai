@@ -150,7 +150,7 @@ export async function deliverRecord(
   if (opts.requireKnown && opts.botsDir) {
     if (!existsSync(join(mailRoot, rec.to)) && !existsSync(join(opts.botsDir, `${rec.to}.env`))) {
       const hint = !resolved ? pastUsernameHint(seeyouraiHome, rec.to) : null
-      throw new Error(hint ?? `unknown bot '${rec.to}' (not declared, no inbox at ${mailRoot}/${rec.to})`)
+      throw new Error(hint ?? `unknown agent '${rec.to}' (not declared, no inbox at ${mailRoot}/${rec.to})`)
     }
   }
 

@@ -19,7 +19,7 @@ export interface McpOpts {
 const TOOLS = [
   {
     name: 'list_bots',
-    description: 'List every bot the harness knows about (declared + folder bots) with whether it is currently running and how many schedules it has.',
+    description: 'List every agent the harness knows about (declared + folder agents) with whether it is currently running and how many schedules it has.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -36,7 +36,7 @@ const TOOLS = [
   },
   {
     name: 'list_schedules',
-    description: 'List every bot\'s cron schedules: each schedule\'s cron expression, a plain-English description, the next fire times, and its instruction body. This is the same data the web dashboard renders.',
+    description: 'List every agent\'s cron schedules: each schedule\'s cron expression, a plain-English description, the next fire times, and its instruction body. This is the same data the web dashboard renders.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ]

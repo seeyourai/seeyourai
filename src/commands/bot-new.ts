@@ -239,7 +239,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   const badName = nameError(name)
   if (badName) errors.name = badName
   else if ((retiredNo = d.reuseRetired ? null : await retiredProblem(d.seeyouraiHome, name))) errors.name = retiredNo
-  else if (existsSync(envPath) || others.some(o => o.name.toLowerCase() === name.toLowerCase())) errors.name = `There is already a bot called ${name}.`
+  else if (existsSync(envPath) || others.some(o => o.name.toLowerCase() === name.toLowerCase())) errors.name = `There is already an agent called ${name}.`
   else if (others.some(o => o.session === name) || (await (d.hasSession ?? hasSession)(name).catch(() => false))) errors.name = `A terminal session called ${name} already exists on this machine.`
 
   const shownName = checkDisplayName(r.displayName ?? null)
@@ -255,9 +255,9 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
     if (!isAbsolute(asked)) return 'Give the full path, starting with / or ~/.'
     const real = realish(dir)
     if (sameFile(real, home)) return 'Give it a folder of its own, not your home folder.'
-    if (within(real, d.harnessDir)) return `That is inside the seeyourai program (${d.harnessDir}). A bot's folder must be somewhere else.`
+    if (within(real, d.harnessDir)) return `That is inside the seeyourai program (${d.harnessDir}). An agent's folder must be somewhere else.`
     if (within(real, d.seeyouraiHome) && !within(real, realish(brainRoot(d.seeyouraiHome)))) return `That is inside ${d.seeyouraiHome}, where seeyourai keeps its own files.`
-    if (within(realish(d.harnessDir), real) || within(realish(d.seeyouraiHome), real)) return 'That folder contains seeyourai itself. Choose a folder that is only the bot\'s.'
+    if (within(realish(d.harnessDir), real) || within(realish(d.seeyouraiHome), real)) return 'That folder contains seeyourai itself. Choose a folder that is only the agent\'s.'
     const used = others.find(o => sameFile(realish(o.dir), real))
     if (used) return `${used.name} already lives there.`
     const st = lstatSync(dir, { throwIfNoEntry: false })
@@ -313,7 +313,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
     if (r.replies !== undefined && !REPLIES.some(x => x === r.replies)) errors.replies = `One of: ${REPLIES.join(', ')}.`
   }
 
-  if (existsSync(join(d.seeyouraiHome, 'channels', name, 'web', 'threads')) && !errors.name) warnings.push(`An earlier bot was called ${name}; its chat history is still here and will show up.`)
+  if (existsSync(join(d.seeyouraiHome, 'channels', name, 'web', 'threads')) && !errors.name) warnings.push(`An earlier agent was called ${name}; its chat history is still here and will show up.`)
 
   // --- in words
   const will: string[] = []
@@ -379,7 +379,7 @@ export interface OwnerProfile { known: boolean }
 export function renderAgentsMd(name: string, purpose: string, template?: BotTemplate, owner?: OwnerProfile): string {
   return `# ${name}
 
-You are ${name}, a bot that runs on this machine and is reached from the See Your AI
+You are ${name}, an agent that runs on this machine and is reached from the See Your AI
 dashboard.
 
 ## What you are for
@@ -401,7 +401,7 @@ and collaborate on the issue.
 
 Keep track of what you are doing and what is next on your board: one Markdown file per task, in
 the Backlog.md format. Your board is your own. If you were not given one, you share the install's board
-(the \`default\` space in the brain's \`boards/\` folder) with other bots, so leave their cards alone
+(the \`default\` space in the brain's \`boards/\` folder) with other agents, so leave their cards alone
 unless you are asked. \`seeyourai board\` always finds your board; do not make a \`backlog/\` folder
 yourself. It shows on your page in the dashboard (the Board
 tab), so use it instead of a task list of your own. Prefer \`seeyourai board\` for changing cards (\`list\`,
@@ -501,7 +501,7 @@ let making = false
 /** Makes the bot, or throws with nothing left behind. Does not start it. */
 export async function createBot(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   // One at a time: two requests for one name (a double tap) or one folder must not both pass the checks.
-  if (making) throw new NewBotError('Another bot is being made right now. Wait for it to finish.', 409)
+  if (making) throw new NewBotError('Another agent is being made right now. Wait for it to finish.', 409)
   making = true
   try {
     return await make(r, d)
@@ -532,7 +532,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
 
   const bin = runsOn === 'antigravity' ? 'agy' : runsOn === 'grok' ? 'grok' : runsOn === 'codex' ? 'codex' : 'claude'
   const missing = await missingProgram(bin, undefined, d.ready, { service: r.service })
-  if (missing) throw new NewBotError(bin === 'claude' ? missingProgramSays(missing) : `'${missing}' is not installed, or not where bots look for it, so a bot could not run.`, 400)
+  if (missing) throw new NewBotError(bin === 'claude' ? missingProgramSays(missing) : `'${missing}' is not installed, or not where agents look for it, so an agent could not run.`, 400)
   for (const channel of ollama ? (['web'] as const) : (['mail', 'web'] as const)) {
     const why = missingChannelServer(channel, d.harnessDir)
     if (why) throw new NewBotError(`the ${channel} channel cannot start: ${why}`, 500)

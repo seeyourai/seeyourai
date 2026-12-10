@@ -38,7 +38,7 @@ export async function assertSessionOurs(session: string, bot: string, o: OurHome
   const said = await (o.sessionHome ?? sessionHome)(session)
   if (said !== null) {
     if (real(said) === real(o.seeyouraiHome)) return
-    throw new Error(`the session '${session}' is of the bot in ${said}, not of this one. Nothing was done.`)
+    throw new Error(`the session '${session}' is of the agent in ${said}, not of this one. Nothing was done.`)
   }
   // It does not say, so it is ours as long as nothing else could have started it.
   const mac = (o.platform ?? process.platform) === 'darwin'

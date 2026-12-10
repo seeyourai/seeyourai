@@ -64,7 +64,7 @@ async function cmdMessage(args: string[]): Promise<void> {
   const from = (values.from ?? 'dashboard').trim() || 'dashboard'
   if (!isRegisteredSender(SEEYOURAI_HOME, BOTS_DIR, from)) {
     die(
-      `refusing to send as unregistered sender "${from}" — the mail sender must be a declared bot, ` +
+      `refusing to send as unregistered sender "${from}" — the mail sender must be a declared agent, ` +
         `an existing mail participant, or "dashboard". A mail identity is not free-text.`,
     )
   }
@@ -169,7 +169,7 @@ async function cmdMail(args: string[]): Promise<void> {
     return
   }
   if (sub === 'log') return cmdMailLog(args.slice(1))
-  die(`mail: unknown subcommand '${sub ?? ''}' (doctor [bot] | setup <bot> | log)`)
+  die(`mail: unknown subcommand '${sub ?? ''}' (doctor [agent] | setup <bot> | log)`)
 }
 
 async function cmdMailLog(args: string[]): Promise<void> {

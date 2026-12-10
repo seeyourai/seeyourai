@@ -192,7 +192,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     if (!name) return Response.json({ error: 'missing ?bot=' }, { status: 400 })
     try {
       const ref = await resolveBotRef(name, bots)
-      if (!ref) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+      if (!ref) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
       const inv = await inventoryBot(ref.name, ref.dir, homedir(), homeOf(o))
       return Response.json(inv, nostore)
     } catch (err) {
@@ -207,7 +207,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     if (!name) return Response.json({ error: 'missing ?bot=' }, { status: 400 })
     try {
       const ref = await resolveBotRef(name, bots)
-      if (!ref) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+      if (!ref) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
       const data = url.pathname === '/api/bot-files'
         ? await browseBotDir(ref.name, ref.dir, path)
         : await readBotFile(ref.name, ref.dir, path)
@@ -226,7 +226,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     if (!name) return Response.json({ error: 'missing ?bot=' }, { status: 400 })
     try {
       const ref = await resolveBotRef(name, bots)
-      if (!ref) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+      if (!ref) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
       const asset = await readBotAsset(ref.name, ref.dir, path)
       return new Response(Bun.file(asset.abs), {
         headers: {
@@ -255,7 +255,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       if (name) {
         const ref = await resolveBotRef(name, bots)
-        if (!ref) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+        if (!ref) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
         const [one] = await gatherLinks([{ name: ref.name, dir: ref.dir }], { probe })
         return Response.json(one, nostore)
       }
@@ -400,7 +400,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     if (req.method !== 'GET') return no('GET only', 405)
     try {
       const ref = await resolveBotRef(helpersRoute[1]!, bots)
-      if (!ref) return no(`unknown bot: ${helpersRoute[1]}`, 404)
+      if (!ref) return no(`unknown agent: ${helpersRoute[1]} (unknown bot)`, 404)
       const home = homeOf(o)
       const bot = {
         name: ref.name,
@@ -433,7 +433,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     if (req.method !== 'GET' && req.method !== 'POST') return no('GET or POST only', 405)
     try {
       const ref = await resolveBotRef(modelRoute[1]!, bots)
-      if (!ref) return no(`unknown bot: ${modelRoute[1]}`, 404)
+      if (!ref) return no(`unknown agent: ${modelRoute[1]} (unknown bot)`, 404)
       const home = homeOf(o)
       const botsDir = o.botsDir ?? botsDirOf(home)
       const raw = await readFile(botEnvPath(botsDir, ref.name), 'utf8')
@@ -458,7 +458,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         }
         if (model === null || (model && !isModelId(model))) return no('model: an id from the list, or "" for the default', 400)
         const launchCmd = botCmd || (kind === 'grok' ? GROK.defaultCmd : kind === 'codex' ? CODEX.defaultCmd : kind === 'antigravity' ? ANTIGRAVITY.defaultCmd : '')
-        if (!launchCmd) return no('this bot has no launch command (BOT_CMD) to set a model in', 400)
+        if (!launchCmd) return no('this agent has no launch command (BOT_CMD) to set a model in', 400)
         const effort = body?.effort
         if (kind === 'codex' && effort !== undefined && effort !== '' && !isCodexEffort(effort)) return no('Choose a Codex reasoning effort or use the default', 400)
         let next = kind === 'grok' ? withGrokModel(launchCmd, model) : kind === 'codex' ? withCodexModel(launchCmd, model) : kind === 'antigravity' ? withModelFlag(launchCmd, '--model', model) : withClaudeModel(launchCmd, model)
@@ -544,9 +544,9 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       addr = parseRemoteBot(decodeURIComponent(remoteActivity[1]!))
     } catch (err) {
-      return no(err instanceof RemoteAddressError ? err.message : 'bad bot name', 400)
+      return no(err instanceof RemoteAddressError ? err.message : 'bad agent name', 400)
     }
-    if (!addr) return no('not a bot name', 400)
+    if (!addr) return no('not an agent name', 400)
     return o.remote.proxy.activity(req, url, addr)
   }
   if (activity) {
@@ -556,7 +556,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     if (req.method !== 'GET') return no('GET only', 405)
     try {
       const ref = await resolveBotRef(activity[1]!, bots)
-      if (!ref) return no(`unknown bot: ${activity[1]}`, 404)
+      if (!ref) return no(`unknown agent: ${activity[1]} (unknown bot)`, 404)
       const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || ACTIVITY_LIMIT))
       const home = homeOf(o)
       const raw = await readFile(botEnvPath(o.botsDir ?? botsDirOf(home), ref.name), 'utf8')

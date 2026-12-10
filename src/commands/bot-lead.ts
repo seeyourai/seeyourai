@@ -24,7 +24,7 @@ export async function botLeadRoutes(req: Request, url: URL, ctx: RouteCtx, o: { 
   if (refused) return refused
   let id: string | null
   try { id = botFromPath(url.pathname, 'lead') } catch { id = null }
-  if (!id) return no('invalid bot name', 400)
+  if (!id) return no('invalid agent name', 400)
   const body = (await req.json().catch(() => null)) as { lead?: unknown; fullScope?: unknown } | null
   const scope = body && typeof body === 'object' && typeof body.fullScope === 'boolean' && !('lead' in body)
   if (!body || typeof body !== 'object' || (!scope && typeof body.lead !== 'boolean')) return no('send { lead: true }, { lead: false } or { fullScope: true | false }', 400)
@@ -36,7 +36,7 @@ export async function botLeadRoutes(req: Request, url: URL, ctx: RouteCtx, o: { 
         const notOwner = requireOwnerSession(ctx)
         if (notOwner) return notOwner
       }
-      if (leadBot(home, botsDir) !== id) return no(`${id} is not the lead bot`, 409)
+      if (leadBot(home, botsDir) !== id) return no(`${id} is not the lead agent`, 409)
       await setLeadFullScope(home, botsDir, body.fullScope === true)
     } else if (body.lead) await setLeadBot(home, botsDir, id)
     else if (leadBot(home, botsDir) === id) await setLeadBot(home, botsDir, null)

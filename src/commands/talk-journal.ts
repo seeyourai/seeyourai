@@ -339,9 +339,9 @@ const IMPORTS = [
 /** `missing`: import lines the index does not have (missingImports); all of them when it was not looked at. */
 export function enableHint(bot: string, botDir: string, missing: readonly string[] = IMPORTS.map(x => x[1])): string {
   return (
-    `The bot reads what the journal keeps (recent notes, what was already said, long-term topics) only if its memory index loads them. MISSING from ${join(botDir, 'memory', 'MEMORY.md')}, to be added there:\n` +
+    `The agent reads what the journal keeps (recent notes, what was already said, long-term topics) only if its memory index loads them. MISSING from ${join(botDir, 'memory', 'MEMORY.md')}, to be added there:\n` +
     missing.map(l => `    ${l}\n`).join('') +
-    `(the harness never edits that file). Every note is also kept for good, by month, in memory/${TALK_LOG_DIR}/: not loaded, but the bot can search it. Check: seeyourai journal ${bot} --dry-run\n`
+    `(the harness never edits that file). Every note is also kept for good, by month, in memory/${TALK_LOG_DIR}/: not loaded, but the agent can search it. Check: seeyourai journal ${bot} --dry-run\n`
   )
 }
 

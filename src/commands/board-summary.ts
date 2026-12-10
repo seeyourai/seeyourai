@@ -111,7 +111,7 @@ export function summaryText(s: Summary): string {
       if (!take.length) { more += cards.length; continue }
       out.push(`  ${b.bot}: ${take.map(c => c.title).join('; ')}${cards.length > take.length ? ` (+${cards.length - take.length} more)` : ''}`)
     }
-    if (more) out.push(`  +${more} more on other bots`)
+    if (more) out.push(`  +${more} more on other agents`)
   }
   section('Waiting on you', 'waiting', s.totals.waiting)
   section('In progress', 'inProgress', s.totals.inProgress)

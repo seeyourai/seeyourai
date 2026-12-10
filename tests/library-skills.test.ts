@@ -49,7 +49,7 @@ describe('the library', () => {
       expect(await setBotSkill(join(home, 'bots'), 'helperbot', 'garden-log', false)).toEqual(['release-notes'])
       await setBotSkill(join(home, 'bots'), 'helperbot', 'release-notes', false)
       expect(await readFile(env, 'utf8')).toBe(`BOT_DIR=${join(home, 'folders', 'helperbot')}\nBOT_CMD=true\n`)
-      await expect(setBotSkill(join(home, 'bots'), 'nobot', 'x', true)).rejects.toThrow('no such bot')
+      await expect(setBotSkill(join(home, 'bots'), 'nobot', 'x', true)).rejects.toThrow('no such agent')
     })
   })
 })
@@ -99,15 +99,15 @@ describe('seeyourai skills', () => {
   test('list, on, off, and the words about when it applies', async () => {
     await rig(async ({ home }) => {
       const d = { home, env: {} }
-      expect((await runSkills(['list'], d)).text).toContain('off for every bot')
+      expect((await runSkills(['list'], d)).text).toContain('off for every agent')
       const on = await runSkills(['on', 'garden-log', 'helperbot'], d)
       expect(on.code).toBe(0)
       expect(on.text).toContain('next starts')
       expect((await runSkills(['list'], d)).text).toContain('on for helperbot')
       expect((await runSkills(['on', 'nope', 'helperbot'], d)).code).toBe(1)
-      expect((await runSkills(['on', 'garden-log', 'nobot'], d)).text).toContain('no such bot')
+      expect((await runSkills(['on', 'garden-log', 'nobot'], d)).text).toContain('no such agent')
       expect((await runSkills(['off', 'garden-log', 'helperbot'], d)).code).toBe(0)
-      expect((await runSkills(['list'], d)).text).toContain('off for every bot')
+      expect((await runSkills(['list'], d)).text).toContain('off for every agent')
       expect((await runSkills(['on'], d)).code).toBe(1)
     })
   })

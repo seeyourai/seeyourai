@@ -17,7 +17,7 @@ const stills = `${drawn} && document.querySelectorAll('[data-own="yes"] img[data
   && !!document.querySelector('[data-testid="avatar-own"]')`
 
 export const scenes: Scene[] = [
-  shot('own-avatar-still-desktop', "A bot with a model of its own: the bot list, its page's header and the Picture preview show a still of that model, not Eye-bot", 'own-avatar', {
+  shot('own-avatar-still-desktop', "An agent with a model of its own: the agent list, its page's header and the Picture preview show a still of that model, not Eye-bot", 'own-avatar', {
     path: '/bot/helperbot/settings', size: [1280, 800], motion: 'reduce', clock: 'fixed', maxChanged: STILL_NOISE,
     ready: stills,
   }),
