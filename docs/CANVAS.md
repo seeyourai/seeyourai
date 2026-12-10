@@ -44,7 +44,7 @@ tab bar) taken away. Only real pages are accepted: a view can never be a URL, a 
 **`a2ui`**: a list of [A2UI 1.0](https://a2ui.org) messages (`createSurface`,
 `updateComponents`, `updateDataModel`), drawn by the dashboard's own components. There is no
 HTML and no script. The components are `Text`, `Image`, `Row`, `Column`, `List`, `Card`,
-`Tabs`, `Divider`, `Button` and six of our own:
+`Tabs`, `Divider`, `Button` and seven of our own:
 
 | component | props | what it is |
 | --- | --- | --- |
@@ -54,6 +54,7 @@ HTML and no script. The components are `Text`, `Image`, `Row`, `Column`, `List`,
 | `Item` | `title`, `description`, `badge`, `tone` | a light row for a thing and its state |
 | `Link` | `url` (https only, written out, never a data binding), `text` | a link that opens in a new tab, with no opener and no referrer |
 | `Section` | `title`, `eyebrow`, `description`, `children` | a titled group |
+| `Markdown` | `text` (up to 16000 characters, written out, never a data binding) | a document: headings, lists, tables, code blocks and https links and https pictures, drawn by the same safe renderer as the chat. No HTML: markup in the text is shown as text. |
 
 `Text` also takes the heading variants `h1` to `h5` (A2UI 0.9's names; 1.0's basic catalog has
 only `body` and `caption`), and `usageHint` (0.8's name for the same); a bare https address in a

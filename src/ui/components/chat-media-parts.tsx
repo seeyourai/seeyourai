@@ -4,10 +4,12 @@
 // the viewer's sequence skips it. A file name is untrusted text: only ever a React text child or
 // a `download` attribute (safeDownloadName), never HTML.
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Attachment } from '../../lib/channels/chat-markers.ts'
 import { albumLayout, type ImagePart } from '../chat-media.ts'
-import { extLabel, fileIcon, safeDownloadName } from '../chat-files.ts'
+import { capText, codeLang, collapsedText, extLabel, fileIcon, looksBinary, PREVIEW_MAX_BYTES, previewKind, safeDownloadName, type PreviewKind } from '../chat-files.ts'
+import { CodeBlock } from './CodeBlock.tsx'
+import { Markdown } from './Markdown.tsx'
 import { bytes } from '../format.ts'
 
 type FilePart = Attachment<'image' | 'file' | 'audio' | 'video'>
@@ -87,6 +89,88 @@ export function VideoBlock({ part, onOpen, onLoad, onBroken }: { part: Attachmen
       {!soundOnly && onOpen && (
         <button type="button" className="chat-video-open" onClick={() => onOpen(part.url)} aria-label="Open full screen" title="Open full screen">⤢</button>
       )}
+    </div>
+  )
+}
+
+/**
+ * The inside of a text file's preview. Markdown goes through the chat's own safe renderer (no raw
+ * HTML, only http/https/mailto links); anything else is a monospaced block drawn as text. `cut`: the
+ * file was longer than what was fetched. Collapsed, only the first lines show.
+ */
+export function TextPreviewBody({ name, kind, text, cut, expanded, onToggle }: {
+  name: string; kind: PreviewKind; text: string; cut: boolean; expanded: boolean; onToggle?: () => void
+}) {
+  const short = collapsedText(text)
+  const shown = expanded ? text : short.text
+  const expandable = short.more
+  return (
+    <div className={`chat-textprev${expanded ? ' open' : ''}`}>
+      <div className="chat-textprev-body">
+        {kind === 'markdown'
+          ? <Markdown text={shown} compact remoteImages="tap" />
+          : <CodeBlock code={shown} copy={text} lang={kind === 'code' ? codeLang(name) || undefined : undefined} wrap={kind === 'text'} />}
+      </div>
+      {expanded && cut ? <div className="chat-textprev-cut tiny faint">Only the first {Math.round(PREVIEW_MAX_BYTES / 1024)} KB is shown. Download the file for the rest.</div> : null}
+      {expandable ? (
+        <button type="button" className="chat-textprev-toggle" aria-expanded={expanded}
+          onClick={e => { e.stopPropagation(); onToggle?.() }}>{expanded ? 'Show less' : 'Show more'}</button>
+      ) : null}
+    </div>
+  )
+}
+
+/** The start of a stored file as text: at most PREVIEW_MAX_BYTES of it (a Range request; a server that ignores it is cut off by the reader). */
+export async function fetchText(url: string, signal: AbortSignal, fetcher: typeof fetch = fetch): Promise<{ text: string; cut: boolean; binary: boolean }> {
+  const r = await fetcher(url, { signal, headers: { Range: `bytes=0-${PREVIEW_MAX_BYTES - 1}` } })
+  if (!r.ok || !r.body) throw new Error(`status ${r.status}`)
+  const chunks: Uint8Array[] = []
+  let got = 0
+  const reader = r.body.getReader()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    chunks.push(value)
+    got += value.byteLength
+    if (got > PREVIEW_MAX_BYTES) { void reader.cancel(); break }
+  }
+  const all = new Uint8Array(got)
+  let at = 0
+  for (const c of chunks) { all.set(c, at); at += c.byteLength }
+  // A 206 says the file's whole size after the slash: more than was asked for means it was cut.
+  const total = Number(/\/(\d+)$/.exec(r.headers.get('content-range') ?? '')?.[1] ?? NaN)
+  return { ...capText(all, PREVIEW_MAX_BYTES, Number.isFinite(total) && total > PREVIEW_MAX_BYTES), binary: looksBinary(all) }
+}
+
+/** A file in a message: a text or Markdown file gets a collapsed preview above its download bubble; any other file is only the bubble. */
+export function FileOrPreview({ part }: { part: FilePart }) {
+  // The stored name's extension decides (the label is only what the sender called it).
+  const kind = previewKind(part.name)
+  if (!kind || part.size === 0) return <FileBubble part={part} />
+  return <TextPreview part={part} kind={kind} />
+}
+
+function TextPreview({ part, kind }: { part: FilePart; kind: PreviewKind }) {
+  const [got, setGot] = useState<{ text: string; cut: boolean; binary: boolean } | 'failed' | null>(null)
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  // Fetched when it scrolls into view, not when the chat loads.
+  useEffect(() => {
+    const ctl = new AbortController()
+    const load = () => { fetchText(part.url, ctl.signal).then(setGot, () => { if (!ctl.signal.aborted) setGot('failed') }) }
+    const el = box.current
+    if (!el || typeof IntersectionObserver === 'undefined') { load(); return () => ctl.abort() }
+    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); load() } }, { rootMargin: '200px' })
+    io.observe(el)
+    return () => { io.disconnect(); ctl.abort() }
+  }, [part.url])
+  const label = labelOf(part)
+  return (
+    <div className="chat-textfile" ref={box}>
+      {got && got !== 'failed' && !got.binary && got.text.trim()
+        ? <TextPreviewBody name={label} kind={kind} text={got.text} cut={got.cut} expanded={open} onToggle={() => setOpen(o => !o)} />
+        : null}
+      <FileBubble part={part} />
     </div>
   )
 }
