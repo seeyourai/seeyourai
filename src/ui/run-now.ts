@@ -14,7 +14,7 @@ export function jobOfCard(jobs: readonly Job[]): Job | null {
   return sorted.find(isOpenJob) ?? sorted[0] ?? null
 }
 
-/** "Queued for demo-linux", "Running on this computer · 6m", "Done on demo-linux · 14m", "Blocked: needs an answer", "Failed on demo-linux (worker lost)". */
+/** "Queued for demo-linux", "Running on this computer · 6m", "Done on demo-linux · 14m", "Blocked: needs an answer", "Failed on demo-linux (the worker disconnected)". */
 export function jobWords(job: Job, now: number): string {
   const j = withRunRecord(job)
   const where = computerLabel(j.worker)

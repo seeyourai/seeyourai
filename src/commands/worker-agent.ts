@@ -436,7 +436,7 @@ function oneLine(s: string, max = 140): string {
 export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
   report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
-  finish(body: { status: string; result: string; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
+  finish(body: { status: string; result: string; reason?: string; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** One call of the job's tool server (lib/jobs/job-tools.ts), sent to the primary with the job's key. */
@@ -1013,8 +1013,18 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
           : `${harness} printed nothing; is it signed in / installed?`
       const limitWhy = limitHit === 'budget' ? `stopped at its spending cap of $${clampBudget(job.maxBudgetUsd)}` : limitHit === 'turns' ? `stopped at its cap of ${clampTurns(job.maxTurns)} turns` : ''
       const result = redactSecrets(killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' ? failMsg : ''), [secret])
+      // The reason shown on the run row: only our own words (never what the model wrote), one short line.
+      const stderrLine = oneLine(redactSecrets(tail.split('\n').filter(l => l.trim()).at(-1) ?? '', [secret]), 100)
+      const reason = status === 'done' ? undefined
+        : killedFor === 'guard' ? guardWhy
+        : killedFor === 'timeout' ? `timed out after ${job.timeoutSec}s`
+        : killedFor ? undefined
+        : limitWhy && !hasOutput ? limitWhy
+        : code !== 0 ? `${harness} exited ${code ?? 'abnormally'}${stderrLine ? `: ${stderrLine}` : ''}`
+        : hasOutput ? `${harness} reported that the job failed`
+        : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      await link.finish({ status, result, exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
+      await link.finish({ status, result, ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
         .catch(e => log(`job ${job.id}: could not report the end (${e instanceof Error ? e.message : String(e)})`))
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }

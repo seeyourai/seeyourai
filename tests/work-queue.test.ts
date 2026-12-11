@@ -125,7 +125,7 @@ describe('when to stop, and the words', () => {
     const text = summaryText(r, [
       { ref: r.jobs[0]!, job: job(1, {}), events: [] },
       { ref: r.jobs[1]!, job: job(2, { outcome: 'blocked', result: 'Which database should I use?' }), events: [] },
-      { ref: r.jobs[2]!, job: job(3, { status: 'failed', reason: 'worker lost' }), events: [] },
+      { ref: r.jobs[2]!, job: job(3, { status: 'failed', reason: 'the worker disconnected' }), events: [] },
       { ref: r.jobs[3]!, job: job(4, { result: 'ok' }), events: [] },
     ], { spentUsd: 1.234, plan: 61.4 })
     expect(text).toContain('4 cards worked: 2 done, 1 blocked, 1 failed')

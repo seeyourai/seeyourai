@@ -13,7 +13,7 @@ const done = (id: string, o: Record<string, unknown>) => ({
 const JOBS = [
   done('j-a1b2c3', { createdAt: NOW - ago('25m'), startedAt: NOW - ago('24m'), endedAt: NOW - ago('10m'), outcome: 'done', billing: 'plan', card: { bot: 'helperbot', id: 'TASK-3', written: 4, noteAt: 0, started: true, closed: true } }),
   done('j-d4e5f6', { createdAt: NOW - ago('2h'), startedAt: NOW - ago('2h'), endedAt: NOW - ago('1h50m'), outcome: 'done', billing: 'api-key', costUsd: 0.37, card: { bot: 'helperbot', id: 'TASK-3', written: 2, noteAt: 0, started: true, closed: true } }),
-  done('j-071829', { worker: 'demo-mac', createdAt: NOW - ago('5h'), startedAt: NOW - ago('5h'), endedAt: NOW - ago('4h55m'), status: 'failed', outcome: 'failed', reason: 'worker lost', runner: 'codex', card: { bot: 'helperbot', id: 'TASK-2', written: 1, noteAt: 0, started: true, closed: true } }),
+  done('j-071829', { worker: 'demo-mac', createdAt: NOW - ago('5h'), startedAt: NOW - ago('5h'), endedAt: NOW - ago('4h55m'), status: 'failed', outcome: 'failed', reason: 'the worker disconnected', runner: 'codex', card: { bot: 'helperbot', id: 'TASK-2', written: 1, noteAt: 0, started: true, closed: true } }),
   done('j-3a4b5c', { createdAt: NOW - ago('1d'), startedAt: NOW - ago('1d'), endedAt: NOW - ago('23h40m'), outcome: 'blocked', billing: 'plan' }),
   // Written before the run record: no agent, runner, billing, cost or outcome of its own.
   { id: 'j-0ld123', worker: 'demo-linux', prompt: 'x', status: 'done', createdAt: NOW - ago('3d'), startedAt: NOW - ago('3d'), endedAt: NOW - ago('2d23h'), timeoutSec: 1800, seq: 1, events: 1, eventBytes: 20, askedBy: 'helperbot' },

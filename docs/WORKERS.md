@@ -358,7 +358,7 @@ seeyourai worker agent demo-linux start helperbot
 
 - `seeyourai job cancel <id>`: the worker hears about it on its next heartbeat (within about 10
   seconds) and kills the job and everything the job started.
-- A worker that goes quiet for a minute ends its job as failed ("worker lost").
+- A worker that goes quiet for a minute ends its job as failed ("the worker disconnected").
 - A job queued for a worker that is not connected waits for it, and its run row says so ("Waiting
   for demo-linux to connect"); it runs when the worker is back.
 - **Revoke** on the primary: `seeyourai worker revoke demo-linux`. The worker's next call is

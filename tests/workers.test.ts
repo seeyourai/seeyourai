@@ -826,8 +826,8 @@ describe('the card a job came from', () => {
     await jobs.claimNext('worker-box')
     clock.t += 61_000
     await jobs.sweepAll()
-    expect(await jobs.get(made.job.id)).toMatchObject({ status: 'failed', reason: 'worker lost' })
-    expect(notesOf((await loadBoard(botDir, 'helperbot')).tasks[0]!)).toContain('failed (worker lost)')
+    expect(await jobs.get(made.job.id)).toMatchObject({ status: 'failed', reason: 'the worker disconnected' })
+    expect(notesOf((await loadBoard(botDir, 'helperbot')).tasks[0]!)).toContain('failed (the worker disconnected)')
   })
 
   test('a job for a worker that is not enrolled is refused', async () => {

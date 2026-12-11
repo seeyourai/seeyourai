@@ -256,8 +256,16 @@ function end(job: Job, status: JobStatus, now: number, reason?: string, more: Pa
   return { ...rest, outcome, ...more, status, endedAt: now, ...(reason ? { reason } : {}) }
 }
 
+/** A reason as the record keeps it: our own words from the worker, on one line, at most 200 characters; anything else is dropped. */
+export function cleanReason(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined
+  // eslint-disable-next-line no-control-regex
+  const one = v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return one ? (one.length > 200 ? `${one.slice(0, 199)}…` : one) : undefined
+}
+
 /** The worker reports the end. Asked to stop, anything short of done counts as cancelled. */
-export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -271,7 +279,7 @@ export function finish(job: Job, worker: string, o: { status?: unknown; result?:
   const modelUsed = typeof o.modelUsed === 'string' && /^[\w.:/@+-]{1,120}$/.test(o.modelUsed) ? o.modelUsed : undefined
   const limitHit = o.limitHit === 'budget' || o.limitHit === 'turns' ? o.limitHit : undefined
   const more: Partial<Job> = { result, exitCode, ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}) }
-  return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
+  return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 
 /**
@@ -283,7 +291,7 @@ export function sweep(job: Job, now: number, workerEnrolled: boolean): Job {
   if (isFinal(job.status)) return job
   if (!workerEnrolled) return end(job, 'failed', now, 'worker revoked')
   if (job.status === 'queued') return job
-  if (now - (job.beatAt ?? job.claimedAt ?? now) > HEARTBEAT_LOST_MS) return end(job, 'failed', now, 'worker lost')
+  if (now - (job.beatAt ?? job.claimedAt ?? now) > HEARTBEAT_LOST_MS) return end(job, 'failed', now, 'the worker disconnected')
   // Asked to stop and it has not said it did: end it anyway.
   if (job.cancelRequested && job.cancelAt !== undefined && now - job.cancelAt > CANCEL_GRACE_MS) {
     return end(job, job.reason?.startsWith('timed out') ? 'failed' : 'cancelled', now, job.reason ?? 'cancelled')

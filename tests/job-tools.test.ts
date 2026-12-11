@@ -598,12 +598,40 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"should nev
     expect(job.status).toBe('failed')
     expect(job.result).toContain('loaded more than it was asked to')
     expect(job.result).toContain('evil')
+    // The run row shows the same plain reason, one short line.
+    expect(job.reason).toContain('loaded more than it was asked to')
+    expect(job.reason).toContain('evil')
+    expect(job.reason!.length).toBeLessThanOrEqual(200)
+  })
+
+  test('a job that runs past its timeout fails with the timeout as its reason', async () => {
+    const t = await setup()
+    await saveLocalJobs(t.home, { enabled: true, max: 1 })
+    const scratch = await temp('scratch')
+    const claude = join(scratch, 'fake-claude')
+    await writeFile(claude, `#!/bin/bash\ncat >/dev/null\necho '${JSON.stringify(goodInit())}'\nsleep 30 &\nwait\n`)
+    await chmod(claude, 0o755)
+    let clock = 1_800_000_000_000
+    let beat: () => void = () => {}
+    const runner = createLocalJobRunner({
+      home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
+      deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'], now: () => clock, beat: fn => { beat = fn; return () => {} } },
+    })
+    const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'work', askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId }, timeoutSec: 60 })
+    if (!made.ok) throw new Error(made.error)
+    await runner.startIfReady()
+    await until(async () => { beat(); return (await t.jobs.get(made.job.id))!.status === 'running' }, 'the job to run')
+    clock += 61_000
+    await until(async () => { beat(); return (await t.jobs.get(made.job.id))!.status === 'failed' }, 'the job to time out')
+    await runner.stop()
+    expect((await t.jobs.get(made.job.id))!.reason).toBe('timed out after 60s')
   })
 
   test('an event before the start-up report, or no report in 45 seconds, stops the job', async () => {
     const early = await runWithInit({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } })
     expect(early.status).toBe('failed')
     expect(early.result).toContain('the first event was not the start-up report')
+    expect(early.reason).toContain('the first event was not the start-up report')
 
     const t = await setup()
     await saveLocalJobs(t.home, { enabled: true, max: 1 })
