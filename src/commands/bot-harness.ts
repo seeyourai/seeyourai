@@ -6,9 +6,9 @@
 // switching back brings the old launch command and model back. Nothing else is touched. The rules
 // for Ollama stay bot-provider.ts's own: a switch to it ends in saveProvider.
 
-import { readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { parseEnvFile, setLiveEnvLine, type EnvRecord } from '../lib/bot/env-file.ts'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { withFlagValue } from '../lib/bot/bot-cmd.ts'
@@ -21,6 +21,9 @@ import { PROVIDER_KEYS, providerUrl } from '../lib/bot/provider.ts'
 import { DEFAULT_PERMISSION_ARGS, SKIP_FLAG, setPermissionMode } from '../lib/bot/permission-mode.ts'
 import { channelArgs, channelsOf, setTelegramChannel } from '../lib/bot/channel-flags.ts'
 import { sdkAuthFileOf, sdkKeyConfigured } from '../lib/harness/sdk-auth.ts'
+import type { AiSetup, AiToolId } from '../lib/ai-setup/types.ts'
+import { outOfCreditReason } from '../lib/ai-setup/credit.ts'
+import type { PreflightItem } from '../lib/harness/preflight-types.ts'
 import { listModels, ProviderSaveError, readProviderState, saveProvider, type ProviderPaths } from './bot-provider.ts'
 
 export const RUNS_ON = ['claude-code', 'antigravity', 'grok', 'codex', 'ollama'] as const
@@ -323,4 +326,124 @@ export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: H
   }
   const after = parseEnvFile(readFileSync(file, 'utf8'))
   return { changed: true, current: to, model: to === 'ollama' ? after.BOT_PROVIDER_MODEL ?? null : to === 'claude-agent-sdk' ? null : modelInCmd(to, after.BOT_CMD), notes }
+}
+
+// --- pre-flight ------------------------------------------------------------------------------
+
+export type { PreflightItem, PreflightLevel } from '../lib/harness/preflight-types.ts'
+
+/** What the checks read from this computer. Each is replaceable, so a test needs no real home folder. */
+export interface PreflightDeps {
+  /** The tool to check (the one the agent would move to). */
+  to: Picked
+  now?: number
+  /** The user's home folder: where agy and Codex keep their settings. */
+  userHome: string
+  /** A file's text, or null when it is not there. */
+  read: (path: string) => string | null
+  /** The folder as the tool sees it (links followed), or the same path when it cannot be resolved. */
+  real: (path: string) => string
+  /** The top folder of the git repository around `dir`, or null. */
+  repoRoot: (dir: string) => string | null
+}
+
+export const realPreflightDeps = (to: Picked, userHome = homedir()): PreflightDeps => ({
+  to, userHome,
+  read: path => { try { return readFileSync(path, 'utf8') } catch { return null } },
+  real: path => { try { return realpathSync(path) } catch { return path } },
+  repoRoot: dir => { for (let d = dir; ; d = dirname(d)) { if (existsSync(join(d, '.git'))) return d; if (dirname(d) === d) return null } },
+})
+
+const TOOL_OF: Record<Picked, AiToolId> = { 'claude-code': 'claude-code', 'claude-agent-sdk': 'claude-code', antigravity: 'antigravity', grok: 'grok', codex: 'codex', ollama: 'ollama' }
+
+/** What switching to `to` costs that the agent has today, as the Settings panel always said it. Telegram only counts for an agent that uses it. */
+export function switchGaps(state: HarnessState, to: Picked): Lack[] {
+  const lacks = state.harnesses.find(h => h.id === to)?.lacks ?? []
+  const had = state.harnesses.find(h => h.id === state.current)?.lacks ?? []
+  return to === state.current ? [] : lacks.filter(l => !had.some(h => h.key === l.key) && (l.key !== 'telegram' || state.usesTelegram))
+}
+
+export const importsNote = (label: string, imports: readonly string[]): string =>
+  `Its CLAUDE.md pulls in ${imports.join(', ')} with @. ${label} does not follow those, so at each start seeyourai writes a copy with the files filled in. CLAUDE.md itself is not changed.`
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+function resetText(iso: string | null): string {
+  const t = iso ? new Date(iso) : null
+  if (!t || Number.isNaN(t.getTime())) return ''
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `resets ${MONTHS[t.getMonth()]} ${t.getDate()} ${p(t.getHours())}:${p(t.getMinutes())}`
+}
+
+/** `trusted` / `no` / `unknown` for a tool's folder trust. Codex keys it by the repository when there is one. */
+function trustOf(to: Picked, dir: string, d: PreflightDeps): 'yes' | 'no' | 'unknown' {
+  const real = d.real(dir)
+  if (to === 'antigravity') {
+    const text = d.read(join(d.userHome, '.gemini', 'antigravity-cli', 'settings.json'))
+    if (text === null) return 'no'
+    try {
+      const list = (JSON.parse(text) as { trustedWorkspaces?: unknown }).trustedWorkspaces
+      return Array.isArray(list) && list.includes(real) ? 'yes' : 'no'
+    } catch { return 'unknown' }
+  }
+  if (to === 'codex') {
+    const text = d.read(join(d.userHome, '.codex', 'config.toml'))
+    if (text === null) return 'no'
+    const keys = new Set([real, d.repoRoot(real)].filter((x): x is string => !!x))
+    let section: string | null = null
+    for (const line of text.split('\n')) {
+      const head = /^\s*\[projects\.(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\]\s*$/.exec(line)
+      if (head) { section = (head[1] ?? head[2] ?? '').replace(/\\(.)/g, '$1'); continue }
+      if (/^\s*\[/.test(line)) { section = null; continue }
+      if (section !== null && keys.has(section) && /^\s*trust_level\s*=\s*["']trusted["']/.test(line)) return 'yes'
+    }
+    return 'no'
+  }
+  return 'unknown'
+}
+
+/**
+ * The checklist for moving an agent to `deps.to`: installed, signed in, plan left, folder trusted, and what it
+ * stops doing. Pure: everything it reads comes in. `block` means the switch must not happen, `warn` means it can
+ * but the owner should know.
+ */
+export function preflight(state: HarnessState, setup: AiSetup, botDir: string, deps: PreflightDeps): PreflightItem[] {
+  const to = deps.to
+  const info = state.harnesses.find(h => h.id === to)
+  const label = info?.label ?? LABEL[to]
+  const items: PreflightItem[] = []
+  if (!info?.available) {
+    items.push({ key: 'installed', level: 'block', text: info?.reason ?? `${label} is not available on this computer.`, fix: to === 'ollama' ? 'Start Ollama on this computer.' : `Install ${label} on this computer.` })
+    return items
+  }
+  items.push({ key: 'installed', level: 'ok', text: `${label} is installed.` })
+
+  const tool = setup.tools.find(t => t.id === TOOL_OF[to])
+  if (to !== 'ollama' && to !== 'claude-agent-sdk') {
+    if (tool?.signedIn === null) items.push({ key: 'signed-in', level: 'block', text: `${label} is not signed in on this computer.`, fix: `Sign in to ${label} in a terminal, then check again.` })
+    else if (!tool || tool.signedIn === 'unknown') items.push({ key: 'signed-in', level: 'warn', text: `Could not confirm ${label} is signed in.` })
+    else items.push({ key: 'signed-in', level: 'ok', text: `Signed in to ${label}.` })
+
+    const now = deps.now ?? Date.now()
+    const out = outOfCreditReason(tool?.usage, now, setup.readAt)
+    if (out) items.push({ key: 'plan', level: 'block', text: `No plan left on ${label}: ${out}.`, fix: 'Pick another tool, or wait for the limit to reset.' })
+    else if (tool?.usage?.length) {
+      const overall = tool.usage.filter(w => !w.group)
+      const low = [...(overall.length ? overall : tool.usage)].sort((a, b) => a.remainingPct - b.remainingPct)[0]!
+      const left = Math.max(0, Math.round(low.remainingPct))
+      const reset = resetText(low.resetsAt)
+      if (low.remainingPct < 10) items.push({ key: 'plan', level: 'warn', text: `Only ${left}% of the ${low.windowLabel} plan is left${reset ? `, ${reset}` : ''}.`, fix: 'It may run out soon: keep another tool ready.' })
+      else items.push({ key: 'plan', level: 'ok', text: `${left}% of the ${low.windowLabel} plan is left${reset ? `, ${reset}` : ''}.` })
+    }
+  }
+
+  if (to === 'antigravity' || to === 'codex' || to === 'grok') {
+    const trust = to === 'grok' ? 'unknown' : trustOf(to, botDir, deps)
+    if (trust === 'yes') items.push({ key: 'trust', level: 'ok', text: `${label} already trusts this agent's folder.` })
+    else if (to === 'grok') items.push({ key: 'trust', level: 'warn', text: 'Grok Build will ask whether to trust this folder on its first start.', fix: "Answer it in the agent's terminal." })
+    else items.push({ key: 'trust', level: 'warn', text: `${label} has not been told to trust this agent's folder: it will ask on its first start.`, fix: "Answer yes in the agent's terminal." })
+  }
+
+  for (const l of switchGaps(state, to)) items.push({ key: `gap-${l.key}`, level: 'warn', text: l.text })
+  if (to !== state.current && to !== 'claude-code' && to !== 'ollama' && state.imports.length) items.push({ key: 'gap-imports', level: 'warn', text: importsNote(label, state.imports) })
+  return items
 }

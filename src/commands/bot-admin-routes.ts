@@ -37,9 +37,10 @@ import { ownResponsibilityRoute } from './own-responsibility-route.ts'
 import { daemonServiceInstalled, installDaemonService, type DaemonInstallOpts } from './daemon-service.ts'
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
+import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { codexModels } from '../lib/harness/codex-models.ts'
 import { sdkAuthFileOf, sdkKeyConfigured } from '../lib/harness/sdk-auth.ts'
-import { claudeImports, HarnessError, readHarnessState, realProbe, switchHarness, type HarnessChoice, type HarnessProbe } from './bot-harness.ts'
+import { claudeImports, HarnessError, PICKS, preflight, readHarnessState, realPreflightDeps, realProbe, switchHarness, type PreflightDeps, type Picked, type HarnessChoice, type HarnessProbe } from './bot-harness.ts'
 import { RestartQueue, useSharedRestartQueue } from './restart-queue.ts'
 import { fleetRequestRoutes } from './fleet-routes.ts'
 import { staleBots } from './stale-bots.ts'
@@ -80,6 +81,10 @@ export interface BotAdminDeps {
   hostName?: () => string
   /** Which agent tools this computer has (Settings → Runs on). Default: the PATH and a look at Ollama. */
   harnessProbe?: HarnessProbe
+  /** What this computer's AI tools report (sign-in, plan left): the pre-flight reads it. Default: the daemon's own reader. */
+  readAiSetup?: () => Promise<AiSetup>
+  /** What the pre-flight reads for folder trust. Default: the real files. */
+  preflightDeps?: (to: Picked) => PreflightDeps
 }
 
 const realTimer = (ms: number): Promise<unknown> => new Promise(r => setTimeout(r, ms))
@@ -553,6 +558,29 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
   // only, checked here as the lifecycle routes do. (/config has no check of its own
   // and relies on the daemon's gate.) The model list asks only the address the .env
   // names.
+  const preflightPath = /^\/api\/bot\/([A-Za-z0-9._-]+)\/harness\/preflight$/.exec(url.pathname)
+  if (preflightPath) {
+    // The checklist before a switch: installed, signed in, plan left, folder trusted, what it stops doing. Read only; full access like the switch itself.
+    if (!hasFullAccess(ctx.access)) return Response.json({ error: 'not allowed from this device' }, { status: 403 })
+    if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
+    const home = homeOf(o)
+    const bot = preflightPath[1]!
+    const envPath = botEnvPath(o.botsDir ?? botsDirOf(home), bot)
+    if (!(await Bun.file(envPath).exists())) return Response.json({ error: `unknown agent: ${bot} (unknown bot)` }, { status: 404 })
+    const to = PICKS.find(id => id === url.searchParams.get('to'))
+    if (!to) return Response.json({ error: `to: one of ${PICKS.join(', ')}` }, { status: 400 })
+    if (!o.deps?.readAiSetup) return Response.json({ error: 'this computer cannot read its AI tools here' }, { status: 501 })
+    try {
+      const text = await readFile(envPath, 'utf8')
+      const raw = parseEnvFile(text)
+      const dir = declaredBotDir(home, bot, raw)
+      const state = await readHarnessState(text, o.deps?.harnessProbe ?? realProbe, claudeImports(dir), await sdkKeyConfigured(sdkAuthFileOf(home, bot, raw)))
+      const items = preflight(state, await o.deps.readAiSetup(), dir, (o.deps.preflightDeps ?? realPreflightDeps)(to))
+      return Response.json({ bot, to, items, blocked: items.some(i => i.level === 'block') }, nostore)
+    } catch (err) {
+      return failed(err, 500)
+    }
+  }
   const harnessPath = /^\/api\/bot\/([A-Za-z0-9._-]+)\/harness$/.exec(url.pathname)
   if (harnessPath) {
     // Which tool the bot runs on: the ones this computer has, and a switch (bot-harness.ts). Full access only.

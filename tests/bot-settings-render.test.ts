@@ -166,7 +166,7 @@ describe('ModelPanel: one model dropdown for every tool', async () => {
 
   test('Claude Code: Model dropdown, the effort row kept', () => {
     const h = html({})
-    expect(h).toContain('aria-label="Model"')
+    expect(h).toContain('aria-label="Runs on"')
     expect(h).toContain('Asking Claude Code which models it has')
     expect(h).toContain('Effort')
   })
@@ -177,7 +177,7 @@ describe('ModelPanel: one model dropdown for every tool', async () => {
   })
   test('Ollama: the same dropdown, no System default (launch needs a model)', () => {
     const h = html({ provider: true, configured: 'demo-model:8b' })
-    expect(h).toContain('aria-label="Model"')
+    expect(h).toContain('aria-label="Runs on"')
     expect(h).toContain('Asking Ollama which models it has')
     expect(h).not.toContain('System default')
     expect(h).not.toContain('>Effort<')
@@ -188,7 +188,28 @@ describe('ModelPanel: one model dropdown for every tool', async () => {
     expect(sameOllamaModel('demo-tiny:8b', 'demo-tiny:latest')).toBe(false)
     expect(html({ provider: true, configured: 'demo-tiny', observed: { model: 'demo-tiny:latest', at: '2026-01-01T00:00:00Z' } })).not.toContain('(current)')
   })
+  test('one dropdown for tool and model: no radio list, no separate Model select', () => {
+    const h = html({ harness: 'grok' })
+    expect(h).toContain('data-testid="runs-on"')
+    expect(h).not.toContain('role="radiogroup"')
+    expect(h).not.toContain('aria-label="Model"')
+    expect(h.match(/role="combobox"/g)).toHaveLength(1)
+  })
+  test('checklist: ok, warn and block each have their own icon and word, and the fix is shown', async () => {
+    const { PreflightList } = (await ui('components/BotSettings.tsx')) as { PreflightList: never }
+    const h = renderToStaticMarkup(createElement(PreflightList as never, { label: 'Codex', items: [
+      { key: 'installed', level: 'ok', text: 'Codex is installed.' },
+      { key: 'trust', level: 'warn', text: 'Codex will ask to trust this folder.', fix: 'Answer yes in the terminal.' },
+      { key: 'plan', level: 'block', text: 'No plan left on Codex.' },
+    ] }))
+    expect(h).toContain('Before switching to Codex')
+    expect(h).toMatch(/data-level="ok".*✓/)
+    expect(h).toMatch(/data-level="warn".*⚠/)
+    expect(h).toMatch(/data-level="block".*✕/)
+    expect(h).toContain('Answer yes in the terminal.')
+    expect(renderToStaticMarkup(createElement(PreflightList as never, { label: 'Codex', items: null }))).toContain('Checking…')
+  })
   test('Antigravity: the same dropdown', () => {
-    expect(html({ harness: 'antigravity', configured: 'gemini-4-neon-high' })).toContain('aria-label="Model"')
+    expect(html({ harness: 'antigravity', configured: 'gemini-4-neon-high' })).toContain('aria-label="Runs on"')
   })
 })

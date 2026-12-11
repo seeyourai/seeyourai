@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { api, modelMix, modelNotes, money, relative, shortModel, type BotHarnessState, type BotModelInfo, type ConfigEntry, type RunsOnId } from '../api.ts'
 import { agyModel } from '../run-label.ts'
 import { botTerminalHref } from '../bot-tabs.ts'
+import type { PreflightItem, PreflightResult } from '../../lib/harness/preflight-types.ts'
 import { choicesFor, choicesKey, modelAfterSwitch, received, type Loaded } from '../model-choices-state.ts'
 import { sameOllamaModel } from '../../lib/harness/ollama-models.ts'
 import { usePoll } from '../hooks.ts'
@@ -16,7 +17,6 @@ import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, parseBotCmd } 
 import { isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../../lib/bot/channel-flags.ts'
 import { BillingPanel } from './BillingPanel.tsx'
 import { ProviderPanel } from './ProviderPanel.tsx'
-import { Pick } from './form-parts.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
 import { SdkPanel } from './SdkPanel.tsx'
 import { SleepPanel } from './SleepPanel.tsx'
@@ -267,10 +267,20 @@ const TOOLS = {
   ollama: { name: 'Ollama', title: 'Model', none: null, show: (id: string) => id },
 } as const
 
-/** What each choice of Runs on means, in one plain line. */
-const MEANS: Partial<Record<RunsOnId, string>> = {
-  'claude-code': 'An interactive session with channels (Telegram, mail), on your Claude plan.',
-  'claude-agent-sdk': 'Runs on an Anthropic API key. No Telegram.',
+/** The checklist before a switch: one line each, with an icon that is not only a colour. `items` null while the checks run. */
+export function PreflightList({ label, items, error }: { label: string; items: PreflightItem[] | null; error?: string }) {
+  return (
+    <div className="mt-2 text-xs" data-testid="preflight">
+      <b>Before switching to {label}:</b>
+      {!items && !error && <div className={NOTE}>Checking…</div>}
+      {error && <div className="text-warn">Could not run the checks ({error}).</div>}
+      <ul className="m-0 list-none pl-0">{(items ?? []).map(i => (
+        <li key={i.key} data-level={i.level} className={i.level === 'block' ? 'text-destructive' : i.level === 'warn' ? 'text-warn' : 'text-faint'}>
+          <span aria-hidden>{i.level === 'ok' ? '✓' : i.level === 'warn' ? '⚠' : '✕'}</span> <span className="sr-only">{i.level}: </span>{i.text}{i.fix && <span className={NOTE}> {i.fix}</span>}
+        </li>
+      ))}</ul>
+    </div>
+  )
 }
 
 export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (label: string, value: ReactNode, note?: string) => ReactNode }) {
@@ -281,10 +291,12 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const switching = target !== current
   const tool = TOOLS[target]
   type Choices = NonNullable<BotModelInfo['choices']>
-  const [loaded, setLoaded] = useState<Loaded<Choices>>(null)
+  // One list per harness, each stored with the key it was asked for (model-choices-state.ts): a late answer for a
+  // harness or "current" that is no longer true is never read.
+  const [lists, setLists] = useState<Record<string, Loaded<Choices>>>({})
   const key = choicesKey(target, current)
   // undefined while the list for the harness picked now is not in yet; never another harness's list.
-  const answer = choicesFor(loaded, key)
+  const answer = choicesFor(lists[key] ?? null, key)
   const loading = answer === undefined
   const choices = loading ? null : answer
   const [pick, setPick] = useState(m.configured ?? '')
@@ -303,13 +315,27 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
     const t = setInterval(() => { void read() }, 10_000)
     return () => { live = false; clearInterval(t) }
   }, [bot, current])
+  // The harnesses that go in the dropdown: every one this computer has (and the current one, always).
+  const offered = (hs?.harnesses ?? []).filter(h => h.available || h.id === current).map(h => h.id).filter(id => id !== 'claude-agent-sdk')
+  const askFor = [...new Set([current, target, ...offered])].filter(id => id !== 'claude-agent-sdk').join(',')
   useEffect(() => {
     let live = true
-    const mine = choicesKey(target, current)
-    const ask = target === current ? api.botModelChoices(bot, true) : api.botModelChoicesFor(bot, target)
-    ask.then(r => { if (live) setLoaded(received(mine, r.choices ?? null)) }, e => { if (live) { setLoaded(received(mine, null)); setErr(e instanceof Error ? e.message : String(e)) } })
+    for (const id of askFor.split(',') as RunsOnId[]) {
+      const mine = choicesKey(id, current)
+      const ask = id === current ? api.botModelChoices(bot, true) : api.botModelChoicesFor(bot, id)
+      const put = (c: Choices | null) => { if (live) setLists(l => ({ ...l, [mine]: received(mine, c) })) }
+      ask.then(r => put(r.choices ?? null), e => { put(null); if (live && id === target) setErr(e instanceof Error ? e.message : String(e)) })
+    }
     return () => { live = false }
-  }, [bot, target, current])
+  }, [bot, askFor, current]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [pf, setPf] = useState<{ key: string; result: PreflightResult | null; error?: string } | null>(null)
+  const pfKey = `${bot}|${target}|${pick}`
+  useEffect(() => {
+    if (target === current) return
+    let live = true
+    api.botPreflight(bot, target, pick).then(r => { if (live) setPf({ key: pfKey, result: r }) }, e => { if (live) setPf({ key: pfKey, result: null, error: e instanceof Error ? e.message : String(e) }) })
+    return () => { live = false }
+  }, [bot, target, current, pick]) // eslint-disable-line react-hooks/exhaustive-deps
   const choose = (id: RunsOnId) => {
     setTarget(id); setErr(null)
     setPick(modelAfterSwitch(id, current, saved))
@@ -319,14 +345,27 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const levels = listed.find(c => c.id === pick)?.efforts ?? []
   const effortOptions = [{ value: '', label: 'System default' }, ...levels.map(value => ({ value, label: value }))]
   if (effort && !levels.includes(effort)) effortOptions.push({ value: effort, label: `${effort} (current)` })
-  const options = loading ? [{ value: '', label: 'Loading models…' }] : [...(tool.none === null ? [] : [{ value: '', label: tool.none }]), ...listed.map(c => ({ value: c.id, label: c.label }))]
   const same = (a: string, b: string) => (target === 'ollama' ? sameOllamaModel(a, b) : a === b)
-  for (const id of loading ? [] : switching ? [pick] : [m.configured, m.observed?.model]) {
-    if (id && !options.some(o => same(o.value, id))) options.push({ value: id, label: `${tool.show(id)} (current)` })
+  const SEP = '|'
+  // The one dropdown: "harness · model", every model of every tool this computer has.
+  const entries: { value: string; label: string; disabled?: boolean }[] = []
+  for (const h of hs ? offered : [current].filter(id => id !== 'claude-agent-sdk')) {
+    const t = TOOLS[h]
+    const name = hs?.harnesses.find(x => x.id === h)?.label ?? t.name
+    const list = choicesFor(lists[choicesKey(h, current)] ?? null, choicesKey(h, current))
+    if (list === undefined) { entries.push({ value: `${h}${SEP}`, label: `${name} · Loading models…`, disabled: h !== target }); continue }
+    const models = list?.models ?? []
+    const mine: { value: string; label: string }[] = [...(t.none === null ? [] : [{ value: '', label: t.none }]), ...models.map(c => ({ value: c.id, label: c.label }))]
+    const known = h === target ? [pick] : h === current ? [m.configured, m.observed?.model] : []
+    for (const id of known) if (id && !mine.some(o => (h === 'ollama' ? sameOllamaModel(o.value, id) : o.value === id))) mine.push({ value: id, label: `${t.show(id)} (current)` })
+    for (const o of mine) entries.push({ value: `${h}${SEP}${o.value}`, label: `${name} · ${o.label}` })
   }
-  const lacks = hs?.harnesses.find(h => h.id === target)?.lacks ?? []
-  const had = hs?.harnesses.find(h => h.id === current)?.lacks ?? []
-  const loses = !switching ? [] : lacks.filter(l => !had.some(h => h.key === l.key) && (l.key !== 'telegram' || hs?.usesTelegram))
+  if (target === 'claude-agent-sdk' || current === 'claude-agent-sdk') for (const id of ['claude-agent-sdk'] as const) if (hs?.harnesses.find(h => h.id === id && (h.available || id === current))) entries.push({ value: `${id}${SEP}`, label: 'Agent SDK · its own model setting' })
+  const shown = entries.find(e => e.value.startsWith(`${target}${SEP}`) && same(e.value.slice(target.length + 1), pick))?.value ?? `${target}${SEP}${pick}`
+  const unavailable = (hs?.harnesses ?? []).filter(h => !h.available && h.id !== current && h.id !== 'claude-agent-sdk')
+  const checked = pf?.key === pfKey && pf.result !== null
+  const pfError = pf?.key === pfKey ? pf.error : undefined
+  const blocked = switching && checked && pf!.result!.blocked
   const label = (id: RunsOnId) => hs?.harnesses.find(h => h.id === id)?.label ?? TOOLS[id].name
   const save = async () => {
     setBusy(true); setErr(null)
@@ -353,43 +392,26 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   return (
     <Card className={BOX}>
       <div className={`${MONO} mb-2`} id={tool.title === 'Runs on' ? `runs-on-${bot}` : undefined}>{tool.title}</div>
-      {hs && (
-        <div className="mb-2" data-testid="runs-on">
-          {tool.title !== 'Runs on' && <div className="text-xs text-faint" id={`runs-on-${bot}`}>Runs on</div>}
-          <div role="radiogroup" aria-labelledby={`runs-on-${bot}`}>
-            {hs.harnesses.map((h, i) => (
-              <Pick key={h.id} name={`runs-on-${bot}`} value={String(i)} checked={target === h.id} disabled={busy || (!h.available && h.id !== current)}
-                hint={h.available || h.id === current ? <>{MEANS[h.id]}{hs.previous[h.id] && <> {MEANS[h.id] ? '· ' : ''}last used {hs.previous[h.id]!.model ?? 'its default model'}</>}</> : h.reason}
-                className={h.available || h.id === current ? undefined : 'opacity-60'} onChange={() => choose(h.id)}>
-                {h.label}{h.id === current && <span className="text-[11px] text-faint"> · now</span>}
-              </Pick>
-            ))}
-          </div>
-        </div>
-      )}
       {m.observed
         ? row('Running on', <><b title={m.observed.model}>{TOOLS[started].show(m.observed.model)}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>, `last seen ${relative(m.observed.at)}`)
         : <div className={`${NOTE} mb-1`}>Running on: not seen yet</div>}
       {current === 'claude-code' && !switching && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
       <div className="mt-1 flex flex-wrap items-end gap-2">
-        {target !== 'claude-agent-sdk' && <Choice label="Model" value={options.find(o => same(o.value, pick))?.value ?? pick} options={options} disabled={loading} onChange={value => {
-          setPick(value)
-          if (target === 'codex' && !listed.find(c => c.id === value)?.efforts?.includes(effort)) setEffort('')
-        }} />}
+        <div data-testid="runs-on" className="min-w-0">
+          <Choice label="Runs on" value={shown} options={entries} disabled={busy} onChange={v => {
+            const at = v.indexOf(SEP)
+            const id = v.slice(0, at) as RunsOnId
+            const model = v.slice(at + 1)
+            if (id !== target) choose(id)
+            setPick(model)
+            if (id === 'codex' && !(choicesFor(lists[choicesKey('codex', current)] ?? null, choicesKey('codex', current))?.models.find(c => c.id === model)?.efforts?.includes(effort))) setEffort('')
+          }} />
+        </div>
         {target === 'codex' && <Choice label="Reasoning effort" value={effort} options={effortOptions} onChange={setEffort} />}
-        {(switching || target !== 'claude-agent-sdk') && <Button disabled={busy || loading || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null && target !== 'claude-agent-sdk')} onClick={save}>{busy ? '…' : switching ? `Switch to ${label(target)}` : 'Save'}</Button>}
+        {(switching || target !== 'claude-agent-sdk') && <Button disabled={busy || loading || blocked || (switching && !checked) || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null && target !== 'claude-agent-sdk')} onClick={save}>{busy ? '…' : switching ? `Switch to ${label(target)}` : 'Save'}</Button>}
       </div>
-      {loses.length > 0 && (
-        <div className="mt-2 text-xs text-warn" data-testid="harness-warning">
-          <b>Moving to {label(target)} means:</b>
-          <ul className="m-0 list-disc pl-[18px]">{loses.map(l => <li key={l.key}>{l.text}</li>)}</ul>
-        </div>
-      )}
-      {switching && target !== 'claude-code' && target !== 'ollama' && hs && hs.imports.length > 0 && (
-        <div className={`${NOTE} mt-2 wrap-anywhere`} data-testid="harness-imports">
-          Its CLAUDE.md pulls in {hs.imports.join(', ')} with @. {label(target)} does not follow those, so at each start seeyourai writes a copy with the files filled in. CLAUDE.md itself is not changed.
-        </div>
-      )}
+      {unavailable.length > 0 && <div className={`${NOTE} mt-1`}>Not on this computer: {unavailable.map(h => `${h.label} (${h.reason ?? 'not available'})`).join('; ')}</div>}
+      {switching && <PreflightList label={label(target)} items={pf?.key === pfKey ? pf.result?.items ?? null : null} error={pfError} />}
       {switching && <div className={`${NOTE} mt-1.5`}>{target === 'ollama' ? 'Web chat and schedules keep working.' : target === 'claude-code' ? 'Every channel works again.' : 'Web chat, Talk, mail and schedules keep working.'} Switching back later restores the model it had here.</div>}
       {err && <ErrorBox error={err} />}
       {restartDue && (
