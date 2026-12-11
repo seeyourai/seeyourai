@@ -89,7 +89,7 @@ const defaults: Omit<Shot, 'size'> = {
   ...still,
   path: '/machines',
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
-  answer: { '**/api/install-defaults': { defaults: { model: 'opus[1m]', effort: 'medium', permissionMode: 'auto', remoteControl: true, startAtLogin: true }, isOwner: true } },
+  answer: { '**/api/install-defaults': { defaults: { model: 'opus[1m]', effort: 'medium', permissionMode: 'auto', remoteControl: true, startAtLogin: true, stopAccountSync: false }, isOwner: true } },
   ready: `!!document.querySelector('[data-testid="install-defaults"]') && document.body.innerText.includes('Defaults for every agent')`,
   clip: '[data-testid="install-defaults"]',
 }

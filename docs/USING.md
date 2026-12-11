@@ -218,6 +218,10 @@ seeyourai memory-inbox done <file> --as fold|drop|ask [--bot NAME]
 
 `fold` and `drop` remove the note and its line in the inbox `MEMORY.md`; `ask` moves it to `pending/` until you answer. Every settled note is logged in `<seeyourai home>/data/<agent>/claude-memory-inbox.log`. The review steps are in the built-in `seeyourai` skill.
 
+**Account sync.** Claude Code can also copy skills and plugins down from your claude.ai account into `~/.claude/skills/synced` and `~/.claude/plugins/synced`. By default seeyourai leaves that alone. To stop it for every agent, turn on "Stop claude.ai skills and plugins syncing into agents" under the install defaults in the dashboard (or set `DEFAULT_STOP_ACCOUNT_SYNC=on` in `<seeyourai home>/config`). seeyourai then adds `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false` to each agent's own settings file at its next start, never to your `~/.claude/settings.json` (there `false` also removes plugins already synced).
+
+`seeyourai doctor` has one "Memory inbox" row per Claude Code agent. It checks that the agent's inbox is its own absolute path, that Claude's background consolidation is off, whether account sync is on or off, and that no two agents share an inbox. It also reports how many skills and plugins sit in the two synced folders (counts only), and warns when the old shared auto-memory folder of the agent's repository (`~/.claude/projects/<repository path>/memory`) still holds notes. Those are counted, never imported: look at them with `ls` on the path it prints.
+
 ## Backup and restore
 
 `seeyourai backup` makes one archive of this install that you can take with you, check, and restore.

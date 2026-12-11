@@ -20,6 +20,7 @@ import { billingSettingsFile, billsKey } from './billing.ts'
 import type { EnvRecord } from './env-file.ts'
 import { words } from './provider.ts'
 import { isRestrictedBot } from './restricted.ts'
+import { loadGlobalConfig } from '../channels/operator.ts'
 
 /** `<home>/data/<agent>/claude-memory-inbox`: an absolute path, as Claude Code requires. */
 export const memoryInboxDir = (seeyouraiHome: string, bot: string): string => join(agentDataDir(seeyouraiHome, bot), 'claude-memory-inbox')
@@ -27,9 +28,21 @@ export const memoryInboxDir = (seeyouraiHome: string, bot: string): string => jo
 /** The settings file an agent on its plan launches with (an agent billed to a key has the billing file, which carries the same keys). */
 export const agentSettingsFile = (seeyouraiHome: string, bot: string): string => join(agentDataDir(seeyouraiHome, bot), 'claude-settings.json')
 
-/** The settings keys that point Claude Code's auto memory at the inbox. */
+/** The install setting (DEFAULT_STOP_ACCOUNT_SYNC=on, in the install config) that stops the claude.ai skills and plugins syncing into every agent. Off unless the owner turns it on. */
+export const STOP_ACCOUNT_SYNC_KEY = 'DEFAULT_STOP_ACCOUNT_SYNC'
+export const stopsAccountSync = (seeyouraiHome: string): boolean => (loadGlobalConfig(seeyouraiHome)[STOP_ACCOUNT_SYNC_KEY] ?? '').trim().toLowerCase() === 'on'
+
+/**
+ * The settings keys that point Claude Code's auto memory at the inbox. With the install setting on they also turn
+ * off the claude.ai skills and plugins sync. Only ever in the per-agent file: in the user's own settings a `false`
+ * would also remove plugins already synced.
+ */
 export function memoryInboxSettings(seeyouraiHome: string, bot: string): Record<string, unknown> {
-  return { autoMemoryDirectory: memoryInboxDir(seeyouraiHome, bot), autoDreamEnabled: false }
+  return {
+    autoMemoryDirectory: memoryInboxDir(seeyouraiHome, bot),
+    autoDreamEnabled: false,
+    ...(stopsAccountSync(seeyouraiHome) ? { syncClaudeAiSkills: false, syncClaudeAiPlugins: false } : {}),
+  }
 }
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`

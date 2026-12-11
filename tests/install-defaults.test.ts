@@ -15,12 +15,12 @@ import { mkdtemp } from './tmp.ts'
 /** The launch command without the per-agent auto-memory settings flag seeyourai adds (memory-inbox.ts). */
 const noInbox = (cmd: string): string => cmd.replace(/ --settings '[^']*claude-settings\.json'/, '')
 
-const D: InstallDefaults = { model: 'opus[1m]', effort: 'medium', permissionMode: 'auto', remoteControl: true, startAtLogin: true }
+const D: InstallDefaults = { model: 'opus[1m]', effort: 'medium', permissionMode: 'auto', remoteControl: true, startAtLogin: true, stopAccountSync: null }
 const home = () => mkdtemp(join(process.env.TMPDIR ?? '/tmp', 'sya-defaults-'))
 
 test('the install config is read; a value it does not understand is not set', () => {
   expect(readInstallDefaults({ DEFAULT_MODEL: 'opus[1m]', DEFAULT_EFFORT: 'HIGH', DEFAULT_PERMISSION_MODE: 'bypass', DEFAULT_REMOTE_CONTROL: 'on', DEFAULT_START_AT_LOGIN: 'off' }))
-    .toEqual({ model: 'opus[1m]', effort: 'high', permissionMode: 'bypass', remoteControl: true, startAtLogin: false })
+    .toEqual({ model: 'opus[1m]', effort: 'high', permissionMode: 'bypass', remoteControl: true, startAtLogin: false, stopAccountSync: null })
   expect(readInstallDefaults({ DEFAULT_MODEL: 'a b; rm', DEFAULT_EFFORT: 'turbo', DEFAULT_PERMISSION_MODE: 'yolo', DEFAULT_REMOTE_CONTROL: 'maybe' })).toEqual(NO_DEFAULTS)
 })
 
