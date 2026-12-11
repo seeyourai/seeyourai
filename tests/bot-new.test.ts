@@ -299,7 +299,7 @@ describe('create', () => {
     const dir = newDir()
     expect(r).toEqual({ name: 'scout', dir, envPath: join(bh, 'bots', 'scout.env'), shortcut: { link: join(bin, 'scout') }, warnings: [] })
     expect(envOf().BOT_DIR).toBe(dir)
-    expect(envOf().BOT_CMD).toBe('claude --permission-mode auto --no-chrome --remote-control --dangerously-load-development-channels server:mail server:web')
+    expect(envOf().BOT_CMD).toBe('claude --permission-mode auto --no-chrome --dangerously-load-development-channels server:mail server:web')
     expect(statSync(r.envPath).mode & 0o777).toBe(0o600)
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.'))
     expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(false)
@@ -312,9 +312,21 @@ describe('create', () => {
     expect(envOf().IDLE_COMPACT_TOKENS).toBeUndefined() // the default applies; the line is only a comment
   })
 
-  test('without Remote Control', async () => {
+  test('Remote Control: not said follows the computer; on or off is the agent\'s own', async () => {
+    await createBot(req(), deps())
+    expect(envOf().BOT_CMD).not.toContain('remote-control')
+    expect(envOf().BOT_REMOTE_CONTROL).toBeUndefined()
+  })
+
+  test('Remote Control chosen on for this agent', async () => {
+    await createBot(req({ remoteControl: true }), deps())
+    expect(envOf().BOT_CMD).toContain('--remote-control')
+  })
+
+  test('without Remote Control, whatever the computer says', async () => {
     await createBot(req({ remoteControl: false }), deps())
     expect(envOf().BOT_CMD).not.toContain('remote-control')
+    expect(envOf().BOT_REMOTE_CONTROL).toBe('off')
   })
 
   test('not without consent', async () => {

@@ -23,6 +23,8 @@ import { HARNESS_KEY, harnessOf, launchCmdOf, type HarnessKind } from '../harnes
 import { applyAgyEnv } from '../harness/antigravity.ts'
 import { applyCodexEnv } from '../harness/codex.ts'
 import { contextWindowLaunchCmd } from './context-window.ts'
+import { installDefaultsLaunchCmd, readInstallDefaults } from './install-defaults.ts'
+import { loadGlobalConfig } from '../channels/operator.ts'
 import { applyGrokEnv } from '../harness/grok.ts'
 import { applySdkEnv } from '../harness/sdk.ts'
 
@@ -158,6 +160,9 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   let harnessError = chosen.error
   const launch = launchCmdOf(raw, chosen.harness)
   let botCmd = launch.cmd
+
+  // The install-wide defaults (lib/bot/install-defaults.ts) fill in what this agent's own launch command leaves out.
+  if (harness === 'claude-code' && !(raw.BOT_PROVIDER ?? '').trim()) botCmd = installDefaultsLaunchCmd(botCmd, raw, readInstallDefaults(loadGlobalConfig(seeyouraiHome)))
 
   // --- Remote Control session name --------------------------------------------
   if (

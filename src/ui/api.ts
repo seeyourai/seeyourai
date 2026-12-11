@@ -590,7 +590,8 @@ export interface NewBotRequest {
   context?: string
   replies?: string
   noThinking?: boolean
-  remoteControl: boolean
+  /** Not said: follows the computer (Defaults for every agent). */
+  remoteControl?: boolean
   gitSync?: boolean
   service: boolean
   consent?: boolean
@@ -1345,6 +1346,10 @@ export const api = {
   channelsCheck: () => getJSON<import('../lib/channels/channels-check.ts').ChannelsCheckState>('/api/channels-check'),
   runChannelsCheck: () => postJSON<unknown>('/api/channels-check', { check: true }),
   setChannelsDelivery: (delivery: 'auto' | 'channels' | 'typed') => postJSON<unknown>('/api/channels-check', { delivery }),
+  installDefaults: () => getJSON<import('../lib/bot/install-defaults-types.ts').InstallDefaultsState>('/api/install-defaults'),
+  setInstallDefaults: (patch: Partial<import('../lib/bot/install-defaults-types.ts').InstallDefaults>) => requestJSON<import('../lib/bot/install-defaults-types.ts').InstallDefaultsState>('/api/install-defaults', { method: 'PUT', json: patch }),
+  botInheritance: (bot: string) => getJSON<{ bot: string; defaults: import('../lib/bot/install-defaults-types.ts').InstallDefaults; fields: import('../lib/bot/install-defaults-types.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/inheritance`),
+  useComputerDefault: (bot: string, field: import('../lib/bot/install-defaults-types.ts').InheritField) => postJSON<{ ok: boolean; restart: boolean; fields: import('../lib/bot/install-defaults-types.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/use-default`, { field }),
   ownResponsibility: () => getJSON<{ enabled: boolean; supported: boolean; isOwner: boolean }>('/api/own-responsibility'),
   setOwnResponsibility: (enabled: boolean) => postJSON<{ enabled: boolean; supported: boolean; isOwner: boolean }>('/api/own-responsibility', { enabled }),
   installDaemonService: () => postJSON<{ installed: boolean }>('/api/daemon-service', {}),

@@ -31,7 +31,7 @@ export function NewBotView({ made }: { made?: string }) {
   )
 }
 
-const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', repo: '', provider: 'claude', model: '', context: '', replies: 'fallback', remoteControl: true, service: true, board: 'own' }
+const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', repo: '', provider: 'claude', model: '', context: '', replies: 'fallback', service: true, board: 'own' }
 
 // What was typed survives a failed try; agreeing to it does not.
 let draft = EMPTY
@@ -53,6 +53,9 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   const [userEdited, setUserEdited] = useState(false)
   const [id] = useState(() => `agent_${crypto.randomUUID().replaceAll('-', '')}`) // the shape of lib/bot/bot-id.ts, which needs node:crypto
   const [info, setInfo] = useState<NewBotInfo | null>(null)
+  /** The computer's Remote Control setting, which a new agent follows unless it is changed here. */
+  const [rcDefault, setRcDefault] = useState(false)
+  useEffect(() => { void api.installDefaults().then(s => setRcDefault(s.defaults.remoteControl === true)).catch(() => {}) }, [])
   const [plan, setPlan] = useState<NewBotPlan | null>(null)
   /** What `plan` is about: a field typed in since is not called wrong for what it was. */
   const [planned, setPlanned] = useState<NewBotRequest | null>(null)
@@ -267,7 +270,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
             <summary className="small muted">Advanced</summary>
             {ollama && settled && <>{replies}{givesUp}</>}
             {runsOn === 'claude-code' && (
-              <Toggle className="mt-2" hint="Also reach it from the Claude app. Needs a Claude subscription login." checked={r.remoteControl} onCheckedChange={on => set({ remoteControl: on })}>Remote Control</Toggle>
+              <Toggle className="mt-2" hint="Also reach it from the Claude app. Needs a Claude subscription login." checked={r.remoteControl ?? rcDefault} onCheckedChange={on => set({ remoteControl: on })}>Remote Control</Toggle>
             )}
             <Toggle className="mt-2" hint="Installs a service that also starts it again when it ends." checked={r.service} onCheckedChange={on => set({ service: on })}>Start at login</Toggle>
           </details>

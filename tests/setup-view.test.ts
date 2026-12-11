@@ -70,9 +70,13 @@ test('New bot: the same fields, ids and defaults on the shared components', () =
   // Create waits for the plan and for the consent switch, which starts off.
   expect(h).toMatch(/data-testid="create"[^>]*disabled=""|disabled=""[^>]*data-testid="create"/)
   const sw = switches(h)
+  // Remote Control, Start at login, and consent: none dropped or added.
+  expect(sw).toHaveLength(3)
   expect(sw.some(s => /data-state="unchecked"/.test(s) && /role="switch"/.test(s))).toBe(true)
-  // Remote Control and Start at login start on; consent does not.
-  expect(sw.filter(s => /aria-checked="true"/.test(s))).toHaveLength(2)
+  // Start at login starts on. Remote Control follows the computer and starts off (the built-in, until that setting is read). Consent does not.
+  expect(h).toMatch(/Remote Control<span[^>]*>[\s\S]*?aria-checked="false"/)
+  expect(h).toMatch(/Start at login<span[^>]*>[\s\S]*?aria-checked="true"/)
+  expect(sw.filter(s => /aria-checked="true"/.test(s))).toHaveLength(1)
   expect(h).toMatch(/<div[^>]*data-testid="consent"[^>]*>.*?aria-checked="false"/)
 })
 

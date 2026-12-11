@@ -80,7 +80,32 @@ async function openMenu(page: Page): Promise<void> {
     && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the menu open')
 }
 
+/** An agent on the computer's defaults, except its model. */
+const inheritance = { bot: 'alphabot', defaults: { model: 'opus[1m]', effort: 'medium', permissionMode: 'auto', remoteControl: true, startAtLogin: true }, fields: [
+  { field: 'model', own: 'sonnet', computer: 'opus[1m]', effective: 'sonnet' },
+  { field: 'effort', own: null, computer: 'medium', effective: 'medium' },
+  { field: 'permissionMode', own: null, computer: 'auto', effective: 'auto' },
+  { field: 'remoteControl', own: null, computer: 'on', effective: 'on' },
+  { field: 'delivery', own: null, computer: 'Auto', effective: 'Auto' },
+] }
+
 export const scenes: Scene[] = [
+  {
+    name: 'settings-inherited-desktop', file: 'settings-inherited-desktop.webp', about: "An agent's Settings on desktop: model, effort, permission checks and Remote Control follow the computer's defaults; the model is its own, with a way back", stage: 'settings',
+    shoot: env => takeShot(env, {
+      path: '/bot/alphabot/settings', size: [1508, 900], scale: 1, clock: 'paused', motion: 'reduce',
+      answer: { ...harnessAnswer, '**/api/bot/*/inheritance': inheritance },
+      ready: `${drawn} && !!document.querySelector('[data-testid="inherited-settings"]') && document.body.innerText.includes('Change for this agent only')`, clip: '[data-testid="inherited-settings"]',
+    }),
+  },
+  {
+    name: 'settings-inherited-phone', file: 'settings-inherited-phone.webp', about: "An agent's Settings on a phone: settings that follow the computer's defaults, and the one it sets itself", stage: 'settings',
+    shoot: env => takeShot(env, {
+      path: '/bot/alphabot/settings', size: [390, 1400], scale: 2, clock: 'paused', motion: 'reduce',
+      answer: { ...harnessAnswer, '**/api/bot/*/inheritance': inheritance },
+      ready: `${drawn} && !!document.querySelector('[data-testid="inherited-settings"]') && document.body.innerText.includes('Change for this agent only')`, clip: '[data-testid="inherited-settings"]',
+    }),
+  },
   {
     name: 'bot-renamed-desktop', file: 'bot-renamed-desktop.webp', about: "A renamed agent (desktop): helperbot shown as \"Garden helper\" in the agent list, its page's title (the ID quietly after it) and the Name field on its Settings", stage: 'renamed',
     shoot: env => takeShot(env, { path: '/bot/helperbot/settings', size: [1280, 800], scale: 1, clock: 'paused', motion: 'reduce', ready: renamedReady }),

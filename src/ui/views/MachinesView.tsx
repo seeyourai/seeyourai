@@ -34,6 +34,7 @@ import { Empty, ErrorBox, Panel, Stat } from '../components/basics.tsx'
 import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { RunsList } from '../components/RunsList.tsx'
 import { ChannelsCheck } from '../components/ChannelsCheck.tsx'
+import { InstallDefaults } from '../components/InstallDefaults.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
 import { BrainFolderPanel } from '../components/BrainFolderPanel.tsx'
 import { AboutYouPanel } from '../components/AboutYouPanel.tsx'
@@ -497,6 +498,7 @@ export function MachinesView() {
       </Section>
 
       <DashboardService />
+      <Section title="Defaults for every agent"><InstallDefaults /></Section>
       <Section title="Agent messages"><ChannelsCheck /></Section>
       <OwnResponsibilityRow />
       <LocalJobsPanel />
