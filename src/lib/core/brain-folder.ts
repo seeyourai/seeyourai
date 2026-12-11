@@ -5,7 +5,7 @@
 // made from then on goes to the new folder. brainRoot() (brain-root.ts) is the rule for where; this only
 // describes and sets it.
 
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, parse, resolve } from 'node:path'
 import { globalConfigPath, loadGlobalConfig } from '../channels/operator.ts'
@@ -69,13 +69,28 @@ const dirsIn = (dir: string, keep: (name: string) => boolean = () => true): numb
   try { return readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && !e.name.startsWith('.') && keep(e.name)).length } catch { return 0 }
 }
 
-/** Agents in the brain: `agents/` plus the older `bots/`, each id once (a moved agent is in both, as a link). */
-function agentFolderCount(root: string): number {
-  const names = new Set<string>()
+/**
+ * Agents in the brain, each folder once (compared on real paths): those under `agents/` and the older
+ * `bots/` (a moved agent is in both, as a link), and the ones that sit directly in the brain folder
+ * (`<brain>/<name>`, which is where an agent moved there by `seeyourai agent move` lives).
+ */
+function agentFolderCount(root: string, declared: { dir: string }[], userHome?: string): number {
+  const folders = new Set<string>()
+  const add = (p: string) => { try { folders.add(realpathSync(p)) } catch { /* gone */ } }
   for (const dir of [agentsDirOf(root), legacyBotsDirOf(root)]) {
-    try { for (const e of readdirSync(dir, { withFileTypes: true })) if (!e.name.startsWith('.') && (e.isDirectory() || (e.isSymbolicLink() && isDirSync(join(dir, e.name))))) names.add(e.name) } catch { /* no such folder */ }
+    try { for (const e of readdirSync(dir, { withFileTypes: true })) if (!e.name.startsWith('.') && (e.isDirectory() || (e.isSymbolicLink() && isDirSync(join(dir, e.name))))) add(join(dir, e.name)) } catch { /* no such folder */ }
   }
-  return names.size
+  let realRoot: string
+  try { realRoot = realpathSync(root) } catch { return folders.size }
+  for (const { dir } of declared) {
+    const full = expandTilde(dir, userHome)
+    if (!isAbsolute(full)) continue
+    try {
+      const real = realpathSync(resolve(full))
+      if (dirname(real) === realRoot && isDirSync(real)) folders.add(real)
+    } catch { /* not there */ }
+  }
+  return folders.size
 }
 const isDirSync = (p: string): boolean => { try { return statSync(p).isDirectory() } catch { return false } }
 
@@ -146,7 +161,7 @@ export function describeBrainFolder(home: string = defaultHarnessHome(), env: En
     pendingMoves: exists ? pendingAgentMoves(home, root) : [],
     homes: agentHomes(home, userHome),
     contents: {
-      bots: agentFolderCount(root),
+      bots: agentFolderCount(root, declaredBotDirs(home), userHome),
       boards: dirsIn(join(root, 'boards')),
       skills: dirsIn(join(root, 'skills'), n => existsSync(join(root, 'skills', n, 'SKILL.md'))),
     },
