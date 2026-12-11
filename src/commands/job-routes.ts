@@ -66,6 +66,10 @@ export interface WorkerServiceStatus {
   lastError: string | null
   /** The last run ended in an error (lastError) and the loop tries again at this time (ms). */
   retryAt?: number
+  /** When the primary last answered a job poll (ms); null = not yet in this run of the dashboard. Absent from an older worker. */
+  lastPollAt?: number | null
+  /** Set while the service runs but its job loop has heard nothing from the primary for minutes, outside a job: it is not taking jobs. */
+  stuck?: string
 }
 
 export interface WorkerServiceControl {

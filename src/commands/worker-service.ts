@@ -36,6 +36,12 @@ export interface WorkerServiceOpts {
   pause?: RunDeps['pause']
   /** Told each time a failed run is about to be retried, with the wait (tests). */
   onRetry?: (ms: number) => void
+  /** When a poll counts as dead (tests fire it by hand; default a timer). */
+  pollDeadline?: RunDeps['pollDeadline']
+  /** Call `fn` every so often to look for a stuck loop (default every 30 s); returns how to stop. A test calls it by hand. */
+  watch?: (fn: () => void) => () => void
+  /** No contact with the primary for this long, outside a job, and the loop is taken as stuck (default WORKER_STALL_MS). */
+  stallMs?: number
 }
 
 export async function defaultBotDirs(home: string): Promise<string[]> {
@@ -52,6 +58,27 @@ export interface DaemonWorkerService extends WorkerServiceControl {
 /** After a failed run, the first wait before trying again; it doubles up to the cap, and resets once a run lasted the cap. */
 export const WORKER_RETRY_MIN_MS = 5_000
 export const WORKER_RETRY_MAX_MS = 5 * 60_000
+
+/**
+ * A loop that has heard nothing from the primary for this long, while not running a job and not
+ * waiting to retry, is stuck: a poll is answered within about 25 s and a refused one is asked again
+ * within 5 min. The service then restarts the loop, and the status says so.
+ */
+export const WORKER_STALL_MS = 6 * 60_000
+const WATCH_EVERY_MS = 30_000
+
+function defaultWatch(fn: () => void): () => void {
+  const t = setInterval(fn, WATCH_EVERY_MS)
+  ;(t as { unref?: () => void }).unref?.()
+  return () => clearInterval(t)
+}
+
+function ago(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 120) return `${s} s`
+  const m = Math.round(s / 60)
+  return m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`
+}
 
 function waitFor(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve()
@@ -77,6 +104,29 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
   let currentJob: string | null = null
   let lastError: string | null = null
   let retryAt: number | null = null
+  const stallMs = o.stallMs ?? WORKER_STALL_MS
+  // The run going on now (one per try), and what its job loop last did.
+  let run: AbortController | null = null
+  let lastPollAt: number | null = null
+  // The last sign of life: the run began, the primary answered a poll, or a job ended.
+  let contactAt = 0
+  let inJob = false
+  let stalled: string | null = null
+  let stopWatch: (() => void) | null = null
+
+  /** How long the running loop has gone without a sign of life, once that is long enough to call it stuck; else null. */
+  const quietFor = (): number | null => {
+    if (!run || inJob || currentJob || retryAt !== null) return null
+    const quiet = now() - contactAt
+    return quiet >= stallMs ? quiet : null
+  }
+  const watchdog = () => {
+    const quiet = quietFor()
+    if (quiet === null || !run || stalled) return
+    stalled = `no answer from the primary for ${ago(quiet)}: the worker loop was stuck and was restarted`
+    log(`STUCK: ${stalled}`)
+    run.abort()
+  }
 
   const runOnce = async (ac: AbortController): Promise<Awaited<ReturnType<typeof runWorker>>> => {
     try {
@@ -104,6 +154,12 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
           ...o.manage,
         },
         onConnected: () => { lastError = null },
+        onJobLoop: e => {
+          if (e === 'answered') { lastPollAt = now(); contactAt = lastPollAt }
+          else if (e === 'job-start') inJob = true
+          else if (e === 'job-end') { inJob = false; contactAt = now() }
+        },
+        ...(o.pollDeadline ? { pollDeadline: o.pollDeadline } : {}),
         onState: s => {
           if (s.state === 'started') currentJob = s.job
           else if (s.state === 'finished' || s.state === 'cleaned') currentJob = null
@@ -123,8 +179,23 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
       if (!(await loadPrimary(o.home))) return
       if (await isWorkerPaused(o.home)) return
       const began = now()
-      const out = await runOnce(ac)
+      // Its own controller, so the watchdog can end a stuck run without stopping the service.
+      const runAc = new AbortController()
+      const endRun = () => runAc.abort()
+      ac.signal.addEventListener('abort', endRun, { once: true })
+      run = runAc
+      contactAt = began
+      inJob = false
+      stalled = null
+      let out: Awaited<ReturnType<typeof runOnce>>
+      try { out = await runOnce(runAc) }
+      finally {
+        ac.signal.removeEventListener('abort', endRun)
+        run = null
+        inJob = false
+      }
       if (ac.signal.aborted) return
+      if (stalled) out = { error: stalled }
       if ('stopped' in out) {
         if (out.stopped === 'revoked') lastError = 'the primary revoked this worker: join again with a new link'
         return
@@ -151,11 +222,14 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
     lastError = null
     retryAt = null
     currentJob = null
+    stopWatch = (o.watch ?? defaultWatch)(watchdog)
     runningPromise = supervise(ac).catch(e => {
       lastError = e instanceof Error ? e.message : String(e)
       log(`worker loop failed: ${lastError}`)
     }).finally(() => {
       if (controller === ac) {
+        stopWatch?.()
+        stopWatch = null
         controller = null
         runningPromise = null
         currentJob = null
@@ -182,6 +256,8 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
       currentJob,
       lastError,
       ...(retryAt !== null ? { retryAt } : {}),
+      lastPollAt,
+      ...(controller !== null && quietFor() !== null ? { stuck: `no answer from the primary for ${ago(quietFor()!)}` } : {}),
     }
   }
 

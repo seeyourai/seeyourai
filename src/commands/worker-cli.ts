@@ -346,9 +346,13 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
           ? `reconnecting (${svc.lastError ?? 'the last try failed'}; next try in ${Math.max(0, Math.round((svc.retryAt - now()) / 1000))} s)`
           : (svc.running ? 'running' : paused ? 'paused' : 'stopped') + (svc.lastError ? ` (${svc.lastError})` : ''))
         : (paused ? 'paused (dashboard service is not running)' : 'not running (dashboard service is not running)')
+      const lastPoll = svc && 'lastPollAt' in svc
+        ? [`Last answer from the primary: ${svc.lastPollAt ? `${Math.max(0, Math.round((now() - svc.lastPollAt) / 1000))} s ago` : 'none yet'}`]
+        : []
       d.write([
         `Joined to: ${primary.url} as '${primary.name}'`,
-        `Service: ${state}`,
+        `Service: ${svc?.stuck ? `STUCK, NOT taking jobs (${svc.stuck}; it restarts itself)` : state}`,
+        ...lastPoll,
         `Current job: ${svc?.currentJob ?? 'none'}`,
         '',
       ].join('\n'))
