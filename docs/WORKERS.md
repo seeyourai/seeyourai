@@ -120,6 +120,14 @@ seeyourai job list [--card SYA-12]
 - `--repo URL [--ref BRANCH]` checks out a fresh `git worktree` for the job from a shared clone
   under `<home>/worker/repos/` (fetched before the job starts, outside the sandbox). Only
   `http(s)` and `ssh` URLs are allowed; `file://` and local paths are refused.
+  The setup steps show in `job logs` ("Fetching git@github.com:org/app.git (first time: a full
+  clone)", "Fetched in 48 s", "Checked out main at abc1234"), and the job keeps its heartbeat
+  through them, so a slow first clone is not reported as a disconnected worker. The fetch uses the
+  worker's own git credentials (its ssh key or credential helper), non-interactively: git never
+  prompts, and ssh runs in batch mode, so an unknown host key or a key with a passphrase fails at
+  once with git's error as the reason. Add the host to the worker's `known_hosts` first. Each
+  clone or fetch has its own 15-minute limit, apart from the job's. Every job gets a fresh
+  worktree, so dependencies are not cached between jobs.
 - `--harness claude|antigravity|grok|codex|ollama [--model M]` picks the agent tool for the job (default
   `claude`). If that harness is not installed on the worker, the job fails at the start.
 - Grok jobs use `--always-approve` with the job folder as the working directory, and their own Grok
