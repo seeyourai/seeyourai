@@ -5,7 +5,8 @@
 
 import { unlockForRemoval } from '../lib/jobs/agent-package.ts'
 import { execFile } from 'node:child_process'
-import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { localTailnet } from '../lib/access/host-credential.ts'
@@ -94,9 +95,11 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
 
   const pidDir = join(o.home, 'local-jobs', 'pids')
   const pidFile = (id: string) => join(pidDir, `${id}.pid`)
-  const writePid = async (id: string, pid: number) => {
-    await mkdir(pidDir, { recursive: true, mode: 0o700 })
-    await writeFile(pidFile(id), `${pid}\n`, { mode: 0o600 })
+  // Synchronous, called in the same tick as the spawn: the job cannot make a request before its group is recorded
+  // (the daemon refuses a caller in a recorded group, lib/jobs/job-caller.ts).
+  const writePid = (id: string, pid: number) => {
+    mkdirSync(pidDir, { recursive: true, mode: 0o700 })
+    writeFileSync(pidFile(id), `${pid}\n`, { mode: 0o600 })
   }
 
   const sweepLeftovers = async () => {
@@ -189,7 +192,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
           extraPrivate: await extraPrivateFor(index),
           onlyHarnesses: LOCAL_HARNESSES,
           onState: st => {
-            if (st.state === 'started' && st.pid) void writePid(job.id, st.pid)
+            if (st.state === 'started' && st.pid) writePid(job.id, st.pid)
             else if (st.state === 'cleaned') void rm(pidFile(job.id), { force: true }).catch(() => {})
             o.deps?.onState?.(st)
           },
