@@ -42,10 +42,13 @@ export type Placement =
   /** `invalid`: the request itself is wrong (an unknown tier), not a matter of which computers are there. */
   | { ok: false; error: string; invalid?: true }
 
-/** The tiers that satisfy an asked one, cheapest first: itself, then each more capable (Local stands alone). */
+/**
+ * The tiers that satisfy an asked one, cheapest first: itself, then each more capable (Local stands alone).
+ * Never up to Frontier unless Frontier is what was asked: it uses the most plan of any tier, so only a named ask runs on it.
+ */
 export function ladder(tier: Tier): Tier[] {
   if (tier === 'local') return ['local']
-  return TIERS.filter(t => t !== 'local').slice(0, TIERS.indexOf(tier) + 1).reverse()
+  return TIERS.slice(0, TIERS.indexOf(tier) + 1).filter(t => t !== 'local' && (t !== 'frontier' || tier === 'frontier')).reverse()
 }
 
 const has = (c: PlacementCandidate, h: JobHarness, model: string | null): boolean =>
