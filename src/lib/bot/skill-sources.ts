@@ -44,6 +44,7 @@ async function scan(dir: string, source: SkillSource, o: { skip?: string; via?: 
       path,
       description: fm.description || '',
       ...(o.via ? { via: o.via } : {}),
+      ...(source === 'brain' && fm.origin === 'agent' ? { agentWritten: { written: fm.written || null, patched: fm.patched || null } } : {}),
       wins: true,
     })
   }

@@ -14,11 +14,12 @@ import { harnessOf } from '../lib/harness/harness.ts'
 import { botEnvPath } from '../lib/bot/bot-roster.ts'
 import { readFile } from 'node:fs/promises'
 import { archiveSkill, restoreSkill, tidySkills, SkillMoveError } from '../lib/bot/skill-archive.ts'
-import { SOURCE_LABEL, usageText, type SkillSourcesReport } from '../lib/bot/skill-source-types.ts'
+import { newSkill, patchSkill, skillHistory } from '../lib/bot/skill-write.ts'
+import { agentWrittenText, SOURCE_LABEL, usageText, type SkillSourcesReport } from '../lib/bot/skill-source-types.ts'
 
-export interface SkillsCliDeps { home: string; env: Readonly<Record<string, string | undefined>>; /** The user's home for Claude Code's folders (tests pass a temp one). */ userHome?: string; /** The clock; tests pass their own. */ now?: () => number }
+export interface SkillsCliDeps { home: string; env: Readonly<Record<string, string | undefined>>; /** The user's home for Claude Code's folders (tests pass a temp one). */ userHome?: string; /** The clock; tests pass their own. */ now?: () => number; /** The skill text for new/patch when no --file is given (the CLI reads stdin). */ readStdin?: () => Promise<string> }
 
-const USAGE = 'usage: seeyourai skills list [--bot <agent>] [--json] | on <skill> <bot> | off <skill> <bot> | archive --bot <agent> <skill> | restore --bot <agent> <skill> | tidy --bot <agent> [--dry-run]'
+const USAGE = 'usage: seeyourai skills list [--bot <agent>] [--json] | on <skill> <bot> | off <skill> <bot> | archive --bot <agent> <skill> | restore --bot <agent> <skill> | tidy --bot <agent> [--dry-run] | new --bot <agent> <skill> --description <line> [--file <path>] | patch --bot <agent> <skill> [--file <path>] | history --bot <agent> <skill>'
 
 /** The sources view as text: one row per skill, then the clashes and the sync settings. */
 export function renderSkillSources(r: SkillSourcesReport, nowMs = Date.now()): string {
@@ -26,7 +27,7 @@ export function renderSkillSources(r: SkillSourcesReport, nowMs = Date.now()): s
   if (!r.skills.length) lines.push('  none found')
   for (const s of r.skills) {
     const src = (s.via ? `${s.source} (${s.via})` : s.source).padEnd(26)
-    lines.push(`  ${s.name.padEnd(22)} ${src} ${s.wins ? '' : `[shadowed by ${s.shadowedBy}] `}${s.path}${s.description ? `\n      ${s.description}` : ''}${usageText(s, !!r.usage?.tracked, nowMs) ? `\n      ${usageText(s, true, nowMs)}` : ''}`)
+    lines.push(`  ${s.name.padEnd(22)} ${src} ${s.wins ? '' : `[shadowed by ${s.shadowedBy}] `}${s.path}${s.description ? `\n      ${s.description}` : ''}${s.agentWritten ? `\n      ${agentWrittenText(s)}` : ''}${usageText(s, !!r.usage?.tracked, nowMs) ? `\n      ${usageText(s, true, nowMs)}` : ''}`)
   }
   for (const c of r.clashes) lines.push(`Clash: ${c.name} is in ${[c.winner, ...c.others].join(', ')}; the ${c.winner} copy wins.`)
   if (r.sync) lines.push(`claude.ai sync: skills ${r.sync.skills}, plugins ${r.sync.plugins} (syncClaudeAiSkills, syncClaudeAiPlugins).`)
@@ -35,20 +36,24 @@ export function renderSkillSources(r: SkillSourcesReport, nowMs = Date.now()): s
   return lines.join('\n')
 }
 
-function flagsOf(args: string[]): { rest: string[]; json: boolean; dryRun: boolean; bot?: string } | null {
+function flagsOf(args: string[]): { rest: string[]; json: boolean; dryRun: boolean; bot?: string; file?: string; description?: string } | null {
   const rest: string[] = []
   let json = false
   let dryRun = false
   let bot: string | undefined
+  let file: string | undefined
+  let description: string | undefined
   for (let n = 0; n < args.length; n++) {
     const a = args[n]!
     if (a === '--json') json = true
     else if (a === '--dry-run') dryRun = true
     else if (a === '--bot') { bot = args[++n]; if (!bot) return null }
     else if (a.startsWith('--bot=')) bot = a.slice(6)
+    else if (a === '--file') { file = args[++n]; if (!file) return null }
+    else if (a === '--description') { description = args[++n]; if (description === undefined) return null }
     else rest.push(a)
   }
-  return { rest, json, dryRun, bot }
+  return { rest, json, dryRun, bot, file, description }
 }
 export const APPLIES = 'It applies when the agent next starts (seeyourai agent restart <agent>): skills are linked into its folder at launch, and /clear does not do that.'
 
@@ -70,6 +75,7 @@ export async function runSkills(args: string[], d: SkillsCliDeps): Promise<{ tex
     if (!r) return { text: `seeyourai skills: no such agent: ${flags.bot}`, code: 1 }
     return { text: flags.json ? JSON.stringify(r, null, 2) : renderSkillSources(r, (d.now ?? Date.now)()), code: 0 }
   }
+  if (verb === 'new' || verb === 'patch' || verb === 'history') return write(verb, flags.bot, skill, args.length, flags, d)
   if (verb === 'archive' || verb === 'restore' || verb === 'tidy') return curate(verb, flags.bot, skill, args.length, flags.dryRun, d)
   if ((!verb || verb === 'list') && flags.json) {
     return { text: JSON.stringify(await listLibrarySkills(d.home, d.env), null, 2), code: 0 }
@@ -123,5 +129,26 @@ async function curate(verb: 'archive' | 'restore' | 'tidy', bot: string | undefi
     return { text: lines.join('\n'), code: r.errors.length ? 1 : 0 }
   } catch (err) {
     return { text: `seeyourai skills: ${err instanceof SkillMoveError || err instanceof Error ? err.message : String(err)}`, code: 1 }
+  }
+}
+
+/** new | patch | history: the agent writes and patches its own skills; every old version is kept. */
+async function write(verb: 'new' | 'patch' | 'history', bot: string | undefined, skill: string | undefined, argc: number, f: { file?: string; description?: string; dryRun: boolean; json: boolean }, d: SkillsCliDeps): Promise<{ text: string; code: number }> {
+  if (!bot || !skill || argc !== 2 || f.dryRun || (verb !== 'new' && f.description !== undefined) || (verb === 'history' && f.file)) return { text: USAGE, code: 1 }
+  const ref = await resolveBotRef(bot, { seeyouraiHome: d.home, includeDeclared: true })
+  if (!ref) return { text: `seeyourai skills: no such agent: ${bot}`, code: 1 }
+  try {
+    if (verb === 'history') {
+      const h = await skillHistory(ref.dir, skill)
+      if (f.json) return { text: JSON.stringify(h, null, 2), code: 0 }
+      return { text: h.length ? [`Older versions of ${skill}, newest first:`, ...h.map(v => `  ${v.version}  ${v.path}`)].join('\n') : `${skill}: no older versions saved.`, code: 0 }
+    }
+    const text = f.file ? await readFile(f.file, 'utf8') : await (d.readStdin ?? (() => Bun.stdin.text()))()
+    const now = (d.now ?? Date.now)()
+    if (verb === 'new') return { text: `Wrote ${await newSkill(ref.dir, skill, f.description ?? '', text, now)}/SKILL.md (origin: agent). It loads when the agent next starts.`, code: 0 }
+    const r = await patchSkill(ref.dir, skill, text, now)
+    return { text: `Patched ${r.path}. The old version is kept at ${r.kept}. It applies when the agent next starts.`, code: 0 }
+  } catch (err) {
+    return { text: `seeyourai skills: ${err instanceof Error ? err.message : String(err)}`, code: 1 }
   }
 }
