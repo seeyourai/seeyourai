@@ -86,4 +86,25 @@ export const scenes: Scene[] = [
     })()`,
     maxChanged: COMPOSER_NOISE,
   }),
+  shot('browser-takeover-phone', 'Live browser taken over on a phone: the page fills the whole screen with Hand back, a Keyboard button and the address bar on top, and no keyboard until a text field is tapped', 'browser-view', {
+    path: '/talk?bot=helperbot',
+    size: [390, 844],
+    phone: true,
+    scale: 2,
+    motion: 'reduce',
+    clock: 'running',
+    init: `document.cookie = ${JSON.stringify(`sya_session=${MEDIA_OWNER_TOKEN}; path=/`)}`,
+    ready: `!!document.querySelector('.app')`,
+    act: async page => {
+      await page.getByRole('button', { name: 'Take over' }).waitFor()
+      await page.getByRole('button', { name: 'Take over' }).click()
+      await page.getByRole('button', { name: 'Keyboard' }).waitFor()
+    },
+    then: `(() => {
+      const root = document.querySelector('.canvas-browser')
+      const r = root?.getBoundingClientRect()
+      return !!r && r.top <= 1 && r.height >= window.innerHeight - 2 && !!root?.querySelector('button[aria-label="Keyboard"]')
+    })()`,
+    maxChanged: COMPOSER_NOISE,
+  }),
 ]

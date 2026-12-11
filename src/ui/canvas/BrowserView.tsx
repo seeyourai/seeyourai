@@ -4,13 +4,15 @@
 // Input is sent only while this viewer has taken over. The server checks the owner on every message.
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon, GlobeIcon, RotateCwIcon } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { ArrowLeftIcon, KeyboardIcon, ArrowRightIcon, ExternalLinkIcon, GlobeIcon, RotateCwIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { browserSocketUrl, reconnectAfterSignIn } from '../api.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { browserPopoutHref, canPopOut, messagesForInput, paneHidden, pinnedLabel, POPOUT_CHANNEL, type PopoutMsg } from './browser-input.ts'
 import { browserPlayerEnv, createVideoPlayer, videoSupported } from './browser-video.ts'
+import { isPhoneLike, keyboardWanted, takeoverFullScreen } from './browser-keyboard.ts'
 import { createSizeReporter, pageRect, requestedSize, RESIZE_DEBOUNCE_MS } from './browser-size.ts'
 
 interface BrowserStateMsg {
@@ -30,6 +32,12 @@ interface BrowserVideoMsg {
   enabled?: boolean
   /** `avc1.PPCCLL`, read from the stream's SPS. */
   codec?: string
+}
+
+interface BrowserFocusMsg {
+  t: 'focus'
+  /** After a tap: the page's focused element takes text. */
+  editable?: boolean
 }
 
 interface BrowserErrorMsg {
@@ -93,6 +101,9 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   const [pinned, setPinned] = useState<{ width: number; height: number } | null>(null)
   const [box, setBox] = useState<{ width: number; height: number } | null>(null)
   const [dragScroll, setDragScroll] = useState(false)
+  // The on-screen keyboard: only for a text field in the page, or the keyboard button.
+  const [keyboard, setKeyboard] = useState(false)
+  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && isPhoneLike(window.innerWidth, window.matchMedia?.('(pointer: coarse)').matches ?? false))
   const dragScrollRef = useRef(false)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -200,14 +211,18 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
       ws.addEventListener('message', ev => {
         if (gone) return
         if (typeof ev.data === 'string') {
-          let msg: BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg
+          let msg: BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg | BrowserFocusMsg
           try {
-            msg = JSON.parse(ev.data) as BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg
+            msg = JSON.parse(ev.data) as BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg | BrowserFocusMsg
           } catch {
             return
           }
           if (msg.t === 'video') {
             if (msg.enabled && msg.codec) player?.configure(msg.codec)
+            return
+          }
+          if (msg.t === 'focus') {
+            setKeyboard(k => keyboardWanted(k, { t: 'focus', editable: Boolean(msg.editable) }))
             return
           }
           if (msg.t === 'error') {
@@ -281,8 +296,16 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
       : null
     if (ro && stageRef.current) ro.observe(stageRef.current)
 
-    const onResizeWin = () => setWide(canPopOut(window.innerWidth, window.matchMedia?.('(pointer: coarse)').matches ?? false))
+    const onResizeWin = () => {
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false
+      setWide(canPopOut(window.innerWidth, coarse))
+      setPhone(isPhoneLike(window.innerWidth, coarse))
+      // A rotation or a browser-bar change: measure again; the reporter sends it once it settles.
+      measure()
+    }
     window.addEventListener('resize', onResizeWin)
+    window.addEventListener('orientationchange', onResizeWin)
+    window.visualViewport?.addEventListener('resize', onResizeWin)
 
     const stage = stageRef.current
     const onWheel = (e: WheelEvent) => {
@@ -303,6 +326,8 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
       reporter.dispose()
       stage?.removeEventListener('wheel', onWheel)
       window.removeEventListener('resize', onResizeWin)
+      window.removeEventListener('orientationchange', onResizeWin)
+      window.visualViewport?.removeEventListener('resize', onResizeWin)
       wsRef.current?.close()
       wsRef.current = null
       player?.reset()
@@ -311,6 +336,16 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   }, [bot])
 
   const canDrive = controlling && running && !denied
+  const fullScreen = takeoverFullScreen(controlling, phone) && !popout
+
+  useEffect(() => { if (!controlling) setKeyboard(k => keyboardWanted(k, { t: 'handback' })) }, [controlling])
+  // The input takes keys only while the keyboard is wanted: blur closes it, a fresh focus after inputMode flips opens it.
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el || !phone) return
+    el.blur()
+    if (keyboard && canDrive) el.focus({ preventScroll: true })
+  }, [keyboard, phone, canDrive])
   // The page is drawn by its CSS size (so a 2x page is not drawn small); a pinned size letterboxes the same way.
   const shown = box ? pageRect(box, page, null) : null
   const label = pinnedLabel(pinned)
@@ -377,7 +412,8 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   const onPointerDown = (e: React.PointerEvent<HTMLInputElement>) => {
     if (!canDrive) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
-    e.currentTarget.focus({ preventScroll: true })
+    // A touch tap never focuses the input (that would raise the keyboard); a mouse needs it for typing.
+    if (e.pointerType === 'mouse') e.currentTarget.focus({ preventScroll: true })
     e.currentTarget.setPointerCapture(e.pointerId)
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, pointerType: e.pointerType }
     const point = imagePoint(e)
@@ -406,8 +442,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
     drag.current = null
-    // A tap on a phone opens its keyboard: focus must be set inside the tap itself.
-    e.currentTarget.focus({ preventScroll: true })
+    if (e.pointerType === 'mouse') e.currentTarget.focus({ preventScroll: true })
     const point = imagePoint(e, d.pointerType === 'mouse')
     if (!point || !canDrive) return
     if (d.pointerType === 'mouse' && !dragScrollRef.current) go({ t: 'pointer', phase: 'up', ...point })
@@ -417,8 +452,8 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     }
   }
 
-  return (
-    <div className={cn('canvas-browser flex min-h-0 flex-1 flex-col bg-background', popout && 'h-dvh')}>
+  const body = (
+    <div className={cn('canvas-browser flex min-h-0 flex-1 flex-col bg-background', popout && 'h-dvh', fullScreen && 'fixed inset-0 z-[100] h-dvh')}>
       <div className="flex flex-col gap-1.5 border-b border-border px-2 py-1.5">
         <div className="flex items-center gap-2 text-xs">
           {running ? (
@@ -444,6 +479,20 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
               onClick={() => { window.open(browserPopoutHref(bot), `sya-browser-${bot}`, 'popup,width=1200,height=860') }}
             >
               <ExternalLinkIcon />
+            </Button>
+          )}
+          {controlling && phone && (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant={keyboard ? 'default' : 'outline'}
+              className="shrink-0"
+              aria-label="Keyboard"
+              aria-pressed={keyboard}
+              title="Show or hide the keyboard"
+              onClick={() => setKeyboard(k => keyboardWanted(k, { t: 'button' }))}
+            >
+              <KeyboardIcon />
             </Button>
           )}
           {controlling && (
@@ -520,7 +569,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
             {canDrive && hasFrame && (
               <input
                 ref={inputRef}
-                inputMode="text"
+                inputMode={phone && !keyboard ? 'none' : 'text'}
                 enterKeyHint="enter"
                 aria-label="Click, scroll, or type on the page"
                 value=""
@@ -552,4 +601,5 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
       </div>
     </div>
   )
+  return fullScreen && typeof document !== 'undefined' ? createPortal(body, document.body) : body
 }

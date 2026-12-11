@@ -236,6 +236,16 @@ describe('screencast controls (fake CDP)', () => {
     session.close()
   })
 
+  test('asks the page, read-only, whether a text field is in focus', async () => {
+    const { cdp, session } = await open()
+    const before = cdp.sent.filter(m => m.method === 'Runtime.evaluate').length
+    expect(typeof await session.editableFocused()).toBe('boolean')
+    const calls = cdp.sent.filter(m => m.method === 'Runtime.evaluate')
+    expect(calls.length).toBe(before + 1)
+    expect(String(calls.at(-1)!.params?.expression)).toContain('document.activeElement')
+    session.close()
+  })
+
   test('a move while the button is down tells the page the button is still held', async () => {
     const { cdp, session } = await open()
     await session.mouse({ type: 'mouseMoved', x: 1, y: 2 })
@@ -395,6 +405,7 @@ function harness(admitted: () => boolean | Promise<boolean> = () => true, hubOpt
     mouse: async ev => { calls.push({ op: 'mouse', ...ev }); return { ok: true } },
     key: async ev => { calls.push({ op: 'key', type: ev.type, key: ev.key }); return { ok: true } },
     insertText: async text => { calls.push({ op: 'text', text }); return { ok: true } },
+    editableFocused: async () => false,
     close: () => { calls.push({ op: 'close' }) },
   }
   const hub = createBrowserHub({
