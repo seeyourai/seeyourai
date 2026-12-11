@@ -83,7 +83,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Dashboard and daemon', ['dashboard', 'daemon', 'tls', 'browser']],
   ['Sign-in and operator', ['auth', 'admin']],
   ['Apps', ['app', 'provision']],
-  ['Worker computers and jobs', ['worker', 'job', 'brain', 'queue']],
+  ['Worker computers and jobs', ['worker', 'job', 'brain', 'queue', 'instance']],
   ['Usage and plan', ['usage', 'limits']],
   ['This machine', ['spawn-session', 'spawn-worktree', 'backup', 'responsibility', 'tick', 'install-cron', 'update', 'migrate', 'uninstall', 'version']],
 ]

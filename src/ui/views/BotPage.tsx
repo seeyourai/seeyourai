@@ -31,6 +31,7 @@ import { ActivityView } from './ActivityView.tsx'
 import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
 import { ConnectedBotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
+import { BotInstances } from '../components/BotInstances.tsx'
 import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { PermissionNotice } from '../components/PermissionNotice.tsx'
@@ -104,6 +105,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
           <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
           <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
+          {tab === 'chat' && <BotInstances bot={bot} />}
           {mine?.lead && <FleetRequestCards from={bot} />}
           {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} openedView={openedView} />}
         </>

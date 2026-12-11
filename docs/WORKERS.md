@@ -184,6 +184,51 @@ A job there runs as the same user as the dashboard service, so its only walls ar
 (below). Its folder is under `<home>/local-jobs/` (one per slot), apart from the job store, and it cannot read
 the job store or another running job's folder. Turning it off stops the runner, ends the job running now, and fails jobs still waiting.
 
+## Instances you can talk to
+
+A job is a short, read-only run that reports back. An **instance** is the other kind of copy: a second running session of
+one agent, started for one task, that you (or the agent) can **talk to while it works**. Each gets an ID `i-<hex>`, a mail
+address `<agent>+i-<hex>`, a dashboard thread of the same name, a card on the agent's own board, and its own tmux session
+`<agent>--i-<hex>`, so you can attach to it like any other.
+
+```sh
+seeyourai instance start helperbot --task "sort the tomato notes"            # from anywhere
+seeyourai instance start --task "sort the tomato notes"                      # from the agent's own folder
+seeyourai instance start helperbot --task "continue the review" --fork-session <session id>
+seeyourai instance list [--agent helperbot] [--all]
+seeyourai instance end i-3f9a1c20
+```
+
+- It starts in the agent's folder with the agent's own model, permission, `--settings`, `--add-dir` and tool flags (every one of
+  each), **without** its channels (no Telegram, no mail channel, no remote control), so a copy never polls the agent's chat.
+  Its environment is an allowlist (home, path, locale, proxy and certificate settings, plus the agent's own `.env` values minus
+  its channel, mail and token ones, and provider keys unless the agent has a provider of its own), not what the daemon was started with. It is passed in a 0600 file the copy's shell reads and deletes, never on the command line. `--fork-session` takes a session id (letters, digits
+  and dashes, 8 to 64) and adds `--resume <id> --fork-session`. An agent that is restricted gets no instances, an agent has
+  at most 5 running (a copy is told not to start others), and ended records are removed after 24 hours.
+- It is told, in an appended system prompt, that it is a copy, its ID, that it **must not write the brain** (instructions,
+  memory, skills, schedules, board), and to use the job tools instead: `ask` (blocks until the agent or you answer),
+  `propose` (a note or skill for the agent to consider, never saved by the copy), `note`, `link` and `done`. They are the
+  same tools a job has (`mcp__job__*`). The dashboard service answers them, so it has to be running.
+- **Talking to it.** Type in its pane, or in the box under the agent's page ("Instances running"), or mail
+  `<agent>+i-<hex>`. A message you type reaches the pane framed as `[message from <your device>] …`, with control characters removed
+  and the length capped. Typing needs a signed-in Full or Owner device on this computer (the same level as Terminal); a call
+  relayed through another computer, or a lower-level device, is refused. Mail from the agent itself answers its oldest open
+  question, or is typed to the pane when none is open; mail from anyone else, the dashboard included, is ignored, and the mail route refuses an instance address from anything but this machine.
+  Its `note` and `done` also appear in its thread, so the thread reads as the conversation. The thread has no page of its
+  own yet: type to it from the box on the agent's page.
+- **The agent's page** lists its live instances with age, task, card and mail address, and an End button. End is a POST that
+  needs the owner's signed-in session (it stops a process); the list and the box need a Full device, as Terminal does. The
+  list is one line ("2 instances running") until you open it.
+- **End** (CLI or button) stops the pane, marks the record ended and adds a note to the card. A pane that dies, or an
+  instance that calls `done`, ends the same way.
+
+![An agent page with two instances running, as one line that opens on a tap](media/bot-instances-phone.webp)
+
+**Not a sandbox.** In this first step an instance runs as the same user in the agent's real folder. "Do not write the brain"
+is an instruction it is given, not a wall: the snapshot is simply the working tree when it started, and `base` in its record
+is the brain's commit then. Use it for work you would trust the agent itself with. The changes it proposes reach the agent
+as mail to consider; nothing a copy proposes is saved for it.
+
 ## What an agent sends with a job (the agent package)
 
 A job asked for by an agent (`--bot`, or from a card) goes with a small package of that agent: one `.tar.gz`

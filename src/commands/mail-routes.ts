@@ -234,6 +234,10 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
       if (ctx.signIn && ctx.via !== 'loopback' && from !== 'dashboard' && from !== OPERATOR_MAILBOX) {
         return Response.json({ error: `only this machine may send as "${from.slice(0, 64)}"; a signed-in browser sends as "dashboard"` }, { status: 403 })
       }
+      // An instance's address is typed into a live process: only a program on this machine may write to it, whoever is signed in.
+      if (/\+i-[a-f0-9]{8}(@.*)?$/.test(to) && ctx.via !== 'loopback') {
+        return Response.json({ error: 'an instance takes mail only from this machine' }, { status: 403 })
+      }
       // The Mail tab's own mailbox: nobody has made it yet on a fresh install.
       if (from === OPERATOR_MAILBOX) await registerMailbox(home, from)
       if (!isRegisteredSender(home, botsDirOf(home), from)) {

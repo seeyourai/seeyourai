@@ -1182,7 +1182,19 @@ import type { AccessInfo } from './access-banner.ts'
 export type { AccessInfo }
 export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean }
 
+export interface InstanceBrief { id: string; agent: string; task: string; state: 'running' | 'ended'; created: number; ended?: number; address: string; thread: string; card?: string }
+
 export const api = {
+  /** The running instances (copies you can talk to) of an agent. */
+  instances: (bot: string) => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}`),
+  /** The owner's End button. */
+  endInstance: (id: string) => postJSON<{ ok: true; id: string }>(`/api/instances/${encodeURIComponent(id)}/end`, {}),
+  /** A message typed to an instance: sent in its own thread, which the dashboard types into its pane. */
+  sayToInstance: async (bot: string, thread: string, text: string) => {
+    const r = await postJSON<{ ok: true; undelivered?: string }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text })
+    if (r.undelivered) throw new Error(r.undelivered)
+    return r
+  },
   // fleet/bots/peers feed the identity maps (hue + emoji) so bot colors stay consistent; see registerBots.
   fleet: () => getJSON<Fleet>('/api/fleet').then(f => {
     registerBots(f.bots.map(b => b.bot))

@@ -59,6 +59,7 @@ import { probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { ensureWorkerCert, probeCert } from '../lib/jobs/worker-trust.ts'
 import { RESERVED_WORKER_NAMES } from '../lib/jobs/local-jobs.ts'
 import { notePeerPort } from '../lib/jobs/job-caller.ts'
+import { createInstanceService, type InstanceService } from './instances.ts'
 import { createLocalJobRunner, type LocalJobRunner } from './local-jobs.ts'
 import type { WorkQueue } from './work-queue.ts'
 import { createWorkerService, type DaemonWorkerService, type WorkerServiceOpts } from './worker-service.ts'
@@ -93,6 +94,10 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   tailnet?: Tailnet
   /** How often open jobs are swept for lost, timed-out and revoked workers (ms; default 15 s). */
   jobSweepMs?: number
+  /** Instances you can talk to (commands/instances.ts); default one on this home. */
+  instances?: InstanceService
+  /** How often their tool calls and mail are served (ms; default 500; 0 = never, tests). */
+  instanceTickMs?: number
   /**
    * The access profile for a home never used before (lib/access/access-profile); a home used
    * before keeps 'home'. `seeyourai daemon` passes 'locked'. Unset: nothing is decided here, and
@@ -261,6 +266,15 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   let localRunnerRef: LocalJobRunner | undefined
   const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false })
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
+  // Instances you can talk to: the daemon answers their tool calls and hands them their mail, twice a second.
+  const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
+  let instanceBusy = false
+  const instanceTimer = instances && opts.instanceTickMs !== 0 ? setInterval(() => {
+    if (instanceBusy) return
+    instanceBusy = true
+    void instances.tick().catch(e => console.error('daemon: instances:', e)).finally(() => { instanceBusy = false })
+  }, opts.instanceTickMs ?? 500) : undefined
+  instanceTimer?.unref?.()
   const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
   let workQueue: WorkQueue | undefined
   const jobTimer = setInterval(() => {
@@ -325,7 +339,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
   const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
   const insights = localComputerInsights(opts)
-  const web = webRoute({ ...opts, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workQueue, workerCommands, identifyNode, terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
+  const web = webRoute({ ...opts, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, workerCommands, identifyNode, terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -825,6 +839,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       clearInterval(renewTimer)
       stopSocketSweep()
       clearInterval(jobTimer)
+      if (instanceTimer) clearInterval(instanceTimer)
       stopMinuteSweep()
       browserHub.shutdown()
       void agentBrowsers.stopAll()

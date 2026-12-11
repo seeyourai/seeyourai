@@ -27,13 +27,17 @@ import { parseSurface } from '../lib/channels/surface.ts'
 import { parseSource, SourceError, sourceThreadId, type MessageSource } from '../lib/channels/message-source.ts'
 import { senderOf } from '../lib/channels/sender-request.ts'
 import { authDir, loadAuth } from '../lib/access/auth-store.ts'
+import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
+import type { InstanceService } from './instances.ts'
 import type { RemoteServices } from './remote-services.ts'
-import { failed, homeOf, knownBots, no, nostore, type RouteCtx } from './route-kit.ts'
+import { failed, homeOf, knownBots, no, nostore, requireFullDevice, type RouteCtx } from './route-kit.ts'
 
 export interface ChatOpts {
   botsDir?: string
   seeyouraiHome?: string
   remote: RemoteServices
+  /** An instance's thread (named by its id) is typed into its pane, not read by the agent. */
+  instances?: InstanceService
 }
 
 export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatOpts): Promise<Response | null> {
@@ -88,7 +92,21 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
           throw err
         }
         if (source && perSource) thread = sourceThreadId(source)
+        // An instance's thread types into a live process: a signed-in Full or Owner device on this computer, never a relayed call, and only on its own agent's thread.
+        let instance: Awaited<ReturnType<InstanceService['get']>> = null
+        if (INSTANCE_ID_RE.test(thread) && o.instances) {
+          const refused = ctx.via === 'host' ? no('an instance takes typing only from a device signed in on this computer', 403) : requireFullDevice(ctx)
+          if (refused) return refused
+          instance = await o.instances.get(thread)
+          if (!instance || instance.agent !== botName) return no('no such instance for this agent', 404)
+        }
         const rec = await appendMessage(home, botName, thread, 'in', text, fromHost, parseSurface(body.surface), body.replyTo, await senderFor(), source)
+        // A message in an instance's own thread goes to its pane; if it is not running the page is told.
+        if (instance && o.instances) {
+          const who = (await senderFor()).device ?? 'a signed-in device'
+          const sent = await o.instances.say(thread, who, text)
+          return Response.json({ ok: true, id: rec.id, thread, ...(sent ? {} : { undelivered: 'the instance is not running' }) }, nostore)
+        }
         return Response.json({ ok: true, id: rec.id, thread }, nostore)
       }
 

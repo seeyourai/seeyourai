@@ -16,6 +16,8 @@ import type { WorkerServiceStatus } from '../commands/job-routes.ts'
 import { runJobCli } from '../commands/job-cli.ts'
 import { runBrainCli } from '../commands/brain-changes-cli.ts'
 import { runQueueCli } from '../commands/queue-cli.ts'
+import { runInstanceCli } from '../commands/instance-cli.ts'
+import { createInstanceService } from '../commands/instances.ts'
 import type { QueueRun } from '../lib/jobs/work-queue.ts'
 import { asOwner, runWorkerCli, type WorkerServiceBridge } from '../commands/worker-cli.ts'
 import { DAEMON_PORT, SEEYOURAI_HOME, SELF_RUN } from './context.ts'
@@ -177,4 +179,17 @@ const queue: Command = {
   },
 }
 
-export const workerCommands: readonly Command[] = [worker, job, brain, queue]
+const instance: Command = {
+  name: 'instance',
+  startsDaemon: false,
+  help: [
+    '  seeyourai instance start [AGENT] --task "TEXT" [--fork-session ID]   start a copy of an agent you can talk to, in its own tmux session (own folder when AGENT is left out)',
+    '  seeyourai instance list [--agent A] [--all] | end ID   the running copies / stop one',
+  ],
+  run: async args => {
+    const code = await runInstanceCli(args, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), service: createInstanceService({ home: SEEYOURAI_HOME }) })
+    if (code) process.exitCode = code
+  },
+}
+
+export const workerCommands: readonly Command[] = [worker, job, brain, queue, instance]
