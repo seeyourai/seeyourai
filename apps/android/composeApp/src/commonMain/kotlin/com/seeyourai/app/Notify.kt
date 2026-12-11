@@ -67,8 +67,12 @@ data class FeedPage(val cursor: String, val items: List<FeedItem>, val reset: Bo
 /** Longest the app asks the dashboard to hold a read (the dashboard allows 240 s). */
 const val FEED_WAIT_MS = 210_000L
 
-/** The app's own timeout for a held read: the hold and some, for a slow network. */
-const val FEED_READ_TIMEOUT_MS = (FEED_WAIT_MS + 30_000L).toInt()
+/**
+ * The app's own timeout for a held read: the hold and a wide margin. A busy dashboard can take 30 s
+ * or more to start answering; with only 30 s spare every held read then timed out, was counted as an
+ * error and asked again within seconds, so a slow dashboard cost the phone more than a fast one.
+ */
+const val FEED_READ_TIMEOUT_MS = (FEED_WAIT_MS + 120_000L).toInt()
 
 /**
  * The shortest time from one ask to the next when an answer brings nothing. A dashboard holds an
@@ -80,9 +84,15 @@ const val FEED_READ_TIMEOUT_MS = (FEED_WAIT_MS + 30_000L).toInt()
  */
 const val FEED_MIN_CYCLE_MS = 30_000L
 
-/** How long to wait before the next ask, after an answer that took [elapsedMs]. */
+/**
+ * How long to wait before the next ask, after an answer that took [elapsedMs]. An empty answer, and
+ * one that brought messages, both wait out [FEED_MIN_CYCLE_MS] from the start of the ask: an agent
+ * that writes a line every few seconds would otherwise wake the phone (and its radio) once a line.
+ * The first message after a quiet spell still comes at once (the held read was open for it); the
+ * ones behind it come together, at most [FEED_MIN_CYCLE_MS] later. Only a fresh cursor asks at once.
+ */
 fun nextAskDelayMs(elapsedMs: Long, gotItems: Boolean, reset: Boolean): Long =
-    if (gotItems || reset) 0L else (FEED_MIN_CYCLE_MS - elapsedMs).coerceIn(0L, FEED_MIN_CYCLE_MS)
+    if (reset) 0L else (FEED_MIN_CYCLE_MS - elapsedMs).coerceIn(0L, FEED_MIN_CYCLE_MS)
 
 /**
  * With no usable network (none at all, or Android blocks this app's in Doze or battery saver),

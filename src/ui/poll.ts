@@ -38,20 +38,26 @@ const realTimers: PollTimers = {
 /** Start polling; returns stop. `everyMs <= 0` runs once. With no `page` (no document), it
  *  polls as if always visible. `run` may return a promise of `false` when the read failed: the
  *  next try then comes after a short, growing wait (retryDelay) instead of the full interval,
- *  until a read works. Showing the page again always tries at once. */
+ *  until a read works. Showing the page again always tries at once. A `run` that returns a
+ *  promise is not run again until it settles: a slow dashboard is not asked again behind itself,
+ *  so its load does not pile up, and a phone does not hold a stack of open requests. */
 export function startPolling(run: () => unknown, everyMs: number, page?: PollPage, timers: PollTimers = realTimers): () => void {
   let failures = 0
   let retry: unknown = null
   let stopped = false
+  let busy = false
   const clearRetry = () => {
     if (retry !== null) timers.clearTimeout?.(retry)
     retry = null
   }
   const attempt = () => {
+    if (busy) return
     clearRetry()
     const r = run() as Promise<boolean | void> | undefined
     if (!r || typeof r.then !== 'function') return
+    busy = true
     void r.then(ok => {
+      busy = false
       if (stopped) return
       if (ok === false) {
         failures++
@@ -62,7 +68,7 @@ export function startPolling(run: () => unknown, everyMs: number, page?: PollPag
         failures = 0
         clearRetry()
       }
-    }, () => {})
+    }, () => { busy = false })
   }
   if (everyMs <= 0) {
     attempt()

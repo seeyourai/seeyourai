@@ -3,7 +3,7 @@
 
 import { test, expect, describe } from 'bun:test'
 import {
-  BACKSTOP_MS, DOWN_POLL_MS, IDLE_RELOAD_MS, canAutoReload, freshLines, gapAction, healthVersion, noVersionYet, pollDue, seeVersion, updatedLine,
+  BACKSTOP_MS, DOWN_POLL_MS, IDLE_RELOAD_MS, canAutoReload, freshLines, gapAction, healthVersion, noVersionYet, pollDue, seeVersion, socketWanted, updatedLine,
 } from '../src/ui/page-heal.ts'
 import { createDraftStore } from '../src/ui/chat-drafts.ts'
 
@@ -96,5 +96,17 @@ describe('reloading without losing a draft', () => {
     expect(d.any()).toBe(true)
     d.set('helperbot', 'main', '  ')
     expect(d.any()).toBe(false)
+  })
+})
+
+describe('socketWanted', () => {
+  test('a shown page keeps its live socket', () => {
+    expect(socketWanted({ hidden: false, inCall: false })).toBe(true)
+  })
+  test('a hidden page (app in the background, screen off) closes it, so nothing is pushed to a sleeping phone', () => {
+    expect(socketWanted({ hidden: true, inCall: false })).toBe(false)
+  })
+  test('a call keeps it, screen off or not', () => {
+    expect(socketWanted({ hidden: true, inCall: true })).toBe(true)
   })
 })

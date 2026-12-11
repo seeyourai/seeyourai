@@ -161,9 +161,26 @@ class NotifyTest {
         assertEquals(FEED_MIN_CYCLE_MS, nextAskDelayMs(-10_000, gotItems = false, reset = false))
     }
 
-    @Test fun messagesOrAFreshCursorAskAgainAtOnce() {
-        assertEquals(0L, nextAskDelayMs(100, gotItems = true, reset = false))
+    @Test fun aFreshCursorAsksAgainAtOnce() {
         assertEquals(0L, nextAskDelayMs(100, gotItems = false, reset = true)) // the first read only fetches a cursor
+    }
+
+    @Test fun messagesThatComeQuicklyAreCollectedNotAskedForOneByOne() {
+        // A message after a long quiet hold: ask again at once (the cycle has long run out).
+        assertEquals(0L, nextAskDelayMs(FEED_WAIT_MS, gotItems = true, reset = false))
+        // A message 2 s into the ask: the next ask waits out the cycle, and brings whatever came meanwhile.
+        assertEquals(FEED_MIN_CYCLE_MS - 2_000, nextAskDelayMs(2_000, gotItems = true, reset = false))
+        // An agent writing a line every 5 s for an hour: about two asks a minute, not twelve.
+        var t = 0L
+        var asks = 0
+        while (t < 3_600_000L) { asks++; val took = 5_000L - (t % 5_000L); t += took + nextAskDelayMs(took, gotItems = true, reset = false) }
+        assertTrue(asks <= 3_600_000 / FEED_MIN_CYCLE_MS, "asks=$asks")
+    }
+
+    @Test fun aSlowDashboardHasMoreThanAMinuteToStartAnswering() {
+        // Measured: a dashboard 30 s slow to answer made every held read time out (hold + 30 s) and retry.
+        assertTrue(FEED_READ_TIMEOUT_MS - FEED_WAIT_MS >= 90_000L)
+        assertTrue(FEED_READ_TIMEOUT_MS > 240_000) // past the longest hold the dashboard allows
     }
 
     @Test fun theSteadyStateIsAboutOneAskPerHold() {
