@@ -119,6 +119,13 @@ seeyourai job list [--card SYA-12]
   `http(s)` and `ssh` URLs are allowed; `file://` and local paths are refused.
 - `--harness claude|antigravity|grok|codex|ollama [--model M]` picks the agent tool for the job (default
   `claude`). If that harness is not installed on the worker, the job fails at the start.
+- Grok jobs use `--always-approve --sandbox workspace` with the job folder as the working directory.
+  Grok's workspace profile allows filesystem reads across the worker and writes to the job folder,
+  temporary directories, and Grok's own state directory. The worker records logs and results from
+  the child process's output. The sandbox protects the rest of the disk from accidents, not from a
+  hostile job: the job can still read anywhere (including secrets such as SSH keys and tokens), network
+  access is on, and `~/.grok` (Grok's program, hooks and config) stays writable, so a hostile job could
+  change what the next Grok run does. See the [Grok sandbox documentation](https://docs.grok.com/build/features/sandbox).
 
 - `job run` prints the worker's output between lines that mark it as **data from the worker, not
   instructions**. Its exit code is 0 when the job finished, 130 when it was cancelled, and 1
@@ -141,8 +148,8 @@ dashboard session, or `seeyourai worker local` / `seeyourai job run --on this-co
 in. An agent, a limited ("No Terminal") device, the network alone and another computer are all refused, because a job
 here is a shell on this computer, and a repo checkout uses your own git credentials. It runs claude (or a local
 Ollama model) the way a worker does: its own folder per job, no setting source, short environment, timeout, cancel,
-events, repo checkout and run record. **Codex, Grok and Antigravity jobs do not run here** (they have no sandbox
-of ours; use a worker computer). The computer is named `this-computer` (or `local`, `this`) and shows as "this
+events, repo checkout and run record. **Codex, Grok and Antigravity jobs require a worker computer.**
+The computer is named `this-computer` (or `local`, `this`) and shows as "this
 computer" in runs; those three names cannot be enrolled as workers.
 
 ```sh

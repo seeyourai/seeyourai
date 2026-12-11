@@ -587,10 +587,9 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     if (!h) return no(`unknown harness '${b.harness}' (${JOB_HARNESSES.join(', ')})`, 400)
     harness = h
   }
-  // The harnesses that have no sandbox of their own here (codex, grok, antigravity run with their
-  // bypass flags) never run on the primary itself, only on a worker computer set aside for them.
+  // The primary supports only jobs that use Claude Code's sandbox and private-path rules.
   if (worker === LOCAL_WORKER && harness && !LOCAL_HARNESSES.includes(harness)) {
-    return no(`jobs on this computer run with ${LOCAL_HARNESSES.join(' or ')} only (the others have no sandbox here): use a worker computer for ${harness}`, 400)
+    return no(`jobs on this computer run with ${LOCAL_HARNESSES.join(' or ')} only: use a worker computer for ${harness}`, 400)
   }
   // Those same harnesses run commands without asking (bypass flags) on the worker: below a signed-in Full device
   // (No Terminal, Chat) they are refused, as the shell is; a caller that is no session (loopback, the network alone with sign-in off) is not asked, as before. A queue run (grant) is the owner's.

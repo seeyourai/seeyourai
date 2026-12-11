@@ -34,7 +34,7 @@ async function setup() {
   return { home, post }
 }
 
-describe('SYA-332: a harness with no sandbox needs a Full session', () => {
+describe('SYA-332: worker-only harnesses need a Full session', () => {
   test('No Terminal + Codex on a worker is refused; Full and Owner are allowed; Claude stays open to No Terminal', async () => {
     const t = await setup()
     const job = { on: 'demo-linux', prompt: 'say hi', harness: 'codex' }

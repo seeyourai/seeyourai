@@ -42,6 +42,7 @@ export const ANTIGRAVITY: Harness = {
 export const GROK: Harness = {
   kind: 'grok',
   label: 'Grok Build',
+  // Jobs use the workspace sandbox. Agents run outside it so they can write to both their brain and data folders.
   defaultCmd: 'grok --always-approve --no-alt-screen',
 }
 

@@ -34,7 +34,7 @@ import { botServices } from '../src/commands/bot-lifecycle.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { runJobCli } from '../src/commands/job-cli.ts'
 import { runWorkerCli, type WorkerServiceBridge } from '../src/commands/worker-cli.ts'
-import { authorizeWorkerCommand, collectWorkerInfo, isWorkerPaused, joinPrimary, joinPrimaryWithCode, leavePrimary, workerManageLogPath, loadPrimary, primaryFetch, runWorker, setWorkerPaused, type PrimaryFile, type RunDeps } from '../src/commands/worker-agent.ts'
+import { authorizeWorkerCommand, collectWorkerInfo, isWorkerPaused, joinPrimary, joinPrimaryWithCode, leavePrimary, workerManageLogPath, loadPrimary, primaryFetch, runJob, runWorker, setWorkerPaused, type JobLink, type PrimaryFile, type RunDeps } from '../src/commands/worker-agent.ts'
 import { fetchOfficialCommit, officialUpdateArgs, runWorkerMaintenance, workerJobLockPath, type Maintenance } from '../src/commands/worker-maintenance.ts'
 import { createWorkerService } from '../src/commands/worker-service.ts'
 import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
@@ -2004,7 +2004,46 @@ describe('code for the job: repo URL validation and shared worktrees', () => {
 // ------------------------------------------------------------------ harness per job
 
 describe('harness per job', () => {
-  test('builds command and clean env for claude, antigravity, grok, and ollama', () => {
+  test('always starts Grok jobs with the workspace sandbox in the job folder', async () => {
+    const home = await realpath(await temp('grok-job'))
+    const bin = join(home, 'fake-grok')
+    await writeFile(bin, `#!/bin/sh
+test "$2" = --sandbox && test "$3" = workspace || exit 1
+EXPECT_PROMPT=$(cat "$(dirname "$0")/expect")
+n=0; sb=0; single=0
+for a in "$@"; do
+  test "$a" = --sandbox && sb=$((sb+1))
+  case "$a" in --single=*) single=$((single+1)); test "$a" = "--single=$EXPECT_PROMPT" || exit 3;; esac
+  n=$((n+1))
+done
+test "$sb" = 1 || exit 4
+test "$single" = 1 || exit 5
+# the prompt must be the last argument, bound to the flag
+for last; do :; done
+test "$last" = "--single=$EXPECT_PROMPT" || exit 6
+pwd -P
+`, { mode: 0o755 })
+    const id = 'j-grok123'
+    const finished: Parameters<JobLink['finish']>[0][] = []
+    const link: JobLink = {
+      report: async () => ({ cancel: false }),
+      finish: async result => { finished.push(result) },
+    }
+    const cases: [string | undefined, string][] = [
+      [undefined, 'do work'], ['grok-3', 'do work'],
+      [undefined, '--sandbox=disabled'], ['grok-3', '- list item'], [undefined, '--sandbox disabled'],
+    ]
+    for (const [model, prompt] of cases) {
+      await writeFile(join(home, 'expect'), prompt)
+      expect(await runJob({ id, harness: 'grok', model, prompt, timeoutSec: 60, jobKey: 'fake-key' }, link, {
+        home, tailnet: tailnet(WORKER, []), bins: { grok: bin, claude: null }, env: {}, userHome: home, botDirs: [],
+      }, () => {})).toBe('ok')
+    }
+    const expected = { status: 'done', result: join(home, 'jobs', id), exitCode: 0 }
+    expect(finished).toEqual(cases.map(() => expected))
+  })
+
+  test('builds command and clean env for claude, antigravity, grok, codex, and ollama', () => {
     expect(normalizeJobHarness('claude')).toBe('claude')
     expect(normalizeJobHarness('agy')).toBe('antigravity')
     expect(normalizeJobHarness('grok-build')).toBe('grok')
@@ -2037,16 +2076,16 @@ describe('harness per job', () => {
     expect(agy.env.GH_TOKEN).toBeUndefined()
 
     const grok = buildJobCommand({ harness: 'grok', bin: '/bin/grok', prompt: 'do work', settingsFile: '/tmp/s.json', model: 'grok-3', ambient })
-    expect(grok.args).toContain('--always-approve')
-    expect(grok.args).toContain('-m')
-    expect(grok.args).toContain('grok-3')
-    expect(grok.args.slice(-2)).toEqual(['-p', 'do work'])
+    expect(grok.args).toEqual([
+      '/bin/grok', '--always-approve', '--sandbox', 'workspace', '--no-alt-screen', '--output-format',
+      'stream-json', '--no-memory', '--disable-web-search', '-m', 'grok-3', '--single=do work',
+    ])
     expect(grok.env.GROK_CLAUDE_MCPS_ENABLED).toBe('0')
     expect(grok.env.TELEGRAM_BOT_TOKEN).toBeUndefined()
     expect(grok.env.GH_TOKEN).toBeUndefined()
 
     const codex = buildJobCommand({ harness: 'codex', bin: '/bin/codex', prompt: 'do work', settingsFile: '/tmp/s.json', model: 'gpt-5.4', ambient })
-    expect(codex.args).toEqual(['/bin/codex', 'exec', '--dangerously-bypass-approvals-and-sandbox', '--json', '-m', 'gpt-5.4', 'do work'])
+    expect(codex.args).toEqual(['/bin/codex', 'exec', '--dangerously-bypass-approvals-and-sandbox', '--json', '-m', 'gpt-5.4', '--', 'do work'])
     expect(codex.stdin).toBeUndefined()
     expect(codex.env.TELEGRAM_BOT_TOKEN).toBeUndefined()
     expect(codex.env.GH_TOKEN).toBeUndefined()
