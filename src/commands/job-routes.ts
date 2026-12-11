@@ -612,7 +612,8 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     asked = b.runner
   }
   const agentDecl = askedBy && o.botsDir ? await readFile(botEnvPath(o.botsDir, askedBy), 'utf8').then(parseEnvFile, () => undefined) : undefined
-  const agentHarness = agentDecl?.BOT_HARNESS
+  // An Ollama job uses the Claude Code binary with the worker's local model.
+  const agentHarness = harness === 'ollama' ? undefined : agentDecl?.BOT_HARNESS
   const pick = chooseRunner({ ...(asked ? { asked } : {}), ...(cardTask ? { card: cardTask } : {}), ...(agentHarness ? { agentHarness } : {}) })
   if (!pick.ok) return no(pick.error, 400)
   // An API key pays for this job. Who is asking is self-declared for an agent (`bot`), so only the owner's own signed-in

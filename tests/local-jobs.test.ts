@@ -28,6 +28,7 @@ import { authSetPassword } from '../src/commands/auth.ts'
 import { runWorkerCli } from '../src/commands/worker-cli.ts'
 import { runsOf, runWhat } from '../src/ui/run-rows.ts'
 import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
+import type { RunDeps } from '../src/commands/worker-agent.ts'
 
 const temps: string[] = []
 const temp = async (tag: string) => {
@@ -73,7 +74,7 @@ async function until(cond: () => Promise<boolean> | boolean, what: string) {
   throw new Error(`gave up waiting for ${what}`)
 }
 
-async function setup(max = 1) {
+async function setup(max = 1, ollama?: RunDeps['ollama']) {
   const home = await temp('home')
   const scratch = await temp('scratch')
   const botDir = join(home, 'brains', 'helperbot')
@@ -97,13 +98,14 @@ async function setup(max = 1) {
     deps: {
       claudeBin: claude, userHome: scratch,
       env: { PATH: process.env.PATH, HOME: scratch, TELEGRAM_BOT_TOKEN: 'fake-telegram', SEEYOURAI_HOME: '/nowhere', GH_TOKEN: 'fake-gh', ANTHROPIC_API_KEY: 'fake-key', BOT_NAME: 'helperbot' },
+      ollama,
       now: () => now,
       beat: fn => { beatFn = fn; return () => { beatFn = () => {} } },
       onState: s => { states.push(`${s.job}:${s.state}`) },
     },
   })
   await saveLocalJobs(home, { enabled: true, max })
-  return { home, scratch, botDir, cardId, jobs, runner, states, beat: () => beatFn(), advance: (ms: number) => { now += ms } }
+  return { home, scratch, botDir, cardId, jobs, runner, states, now: () => now, beat: () => beatFn(), advance: (ms: number) => { now += ms } }
 }
 
 describe('the setting', () => {
@@ -252,6 +254,65 @@ describe('the owner switch (/api/local-jobs)', () => {
     expect(await t.jobs.get(made.job.id)).toMatchObject({ status: 'failed', result: expect.stringContaining('no sandbox') })
     await t.runner.stop()
   })
+
+  test('Ollama jobs use an installed local model and the Claude sandbox, and fail before launch when unavailable', async () => {
+    const url = 'http://127.0.0.1:11435'
+    let models: { name: string; remote_host?: string }[] | null = [
+      { name: 'qwen-cloud:latest', remote_host: 'https://example.com' },
+      { name: 'qwen-small:latest' },
+      { name: 'qwen-other:latest' },
+    ]
+    const probed: string[] = []
+    const t = await setup(1, { url: url + '/', async tags(endpoint) {
+      probed.push(endpoint)
+      if (!models) throw new Error('connection refused')
+      return JSON.stringify({ models })
+    } })
+    try {
+      await writeFile(join(t.home, 'bots', 'helperbot.env'), `BOT_DIR=${t.botDir}\nBOT_HARNESS=claude-agent-sdk\n`)
+      await t.runner.startIfReady()
+      const submit = async (model?: string, overrides = {}) => {
+        const req = new Request('http://x/api/jobs', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ on: LOCAL_WORKER, bot: 'helperbot', prompt: 'Summarize this', harness: 'ollama', model, ...overrides }),
+        })
+        return (await jobRoutes(req, new URL(req.url), owner, { seeyouraiHome: t.home, botsDir: join(t.home, 'bots'), jobs: t.jobs, now: t.now, identify: async () => null }))!
+      }
+      const run = async (model?: string) => {
+        const response = await submit(model)
+        expect(response.status).toBe(201)
+        const { job } = await response.json() as { job: { id: string; harness: string } }
+        expect(job.harness).toBe('ollama')
+        await until(() => t.states.includes(`${job.id}:finished`), 'the Ollama job to finish')
+        return (await t.jobs.get(job.id))!
+      }
+
+      expect((await submit(undefined, { runner: 'agent-sdk' })).status).toBe(400)
+      expect(await run()).toMatchObject({ status: 'done' })
+      const seenFile = join(t.scratch, 'seen.txt')
+      const seen = await readFile(seenFile, 'utf8')
+      expect(seen).toContain(`ENV:ANTHROPIC_BASE_URL=${url}\n`)
+      expect(seen).toContain('ARG:--model\nARG:qwen-small:latest\n')
+      expect(seen).toContain('ENV:ANTHROPIC_MODEL=qwen-small:latest\n')
+      expect(seen).toContain('ARG:--permission-mode\nARG:dontAsk\n')
+      const settings = JSON.parse(await readFile(join(t.scratch, 'settings.json'), 'utf8'))
+      expect(settings.sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false })
+      expect(settings.sandbox.filesystem.allowWrite).toHaveLength(1)
+
+      expect(await run('qwen-other')).toMatchObject({ status: 'done' })
+      const other = await readFile(seenFile, 'utf8')
+      expect(other).toContain('ARG:--model\nARG:qwen-other:latest\n')
+      expect(await run('qwen-cloud')).toMatchObject({ status: 'failed', result: expect.stringContaining('is not installed locally') })
+      models = []
+      expect(await run()).toMatchObject({ status: 'failed', result: expect.stringContaining('has no local models installed') })
+      models = null
+      expect(await run()).toMatchObject({ status: 'failed', result: expect.stringContaining('Ollama is not running') })
+      expect(probed).toEqual([url, url, url, url, url])
+      expect(await readFile(seenFile, 'utf8')).toBe(other)
+    } finally {
+      await t.runner.stop()
+    }
+  }, 30_000)
 
   test('route scopes: reading is for No Terminal, turning it on is full scope only', async () => {
     expect(scopeAllows('no-terminal', 'GET', '/api/local-jobs')).toBe(true)

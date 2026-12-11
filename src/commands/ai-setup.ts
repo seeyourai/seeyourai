@@ -1,6 +1,6 @@
 import { createAiSetupReader } from '../lib/ai-setup/read.ts'
 import type { AiToolId, ToolSetup } from '../lib/ai-setup/types.ts'
-import { DEFAULT_OLLAMA_URL, providerUrl } from '../lib/bot/provider.ts'
+import { providerUrl } from '../lib/bot/provider.ts'
 import { checkStands } from '../lib/channels/channels-check.ts'
 import { unavailableText } from '../lib/channels/delivery.ts'
 import { planLimits, readCredentials, type PlanLimits } from '../lib/claude/plan-limits.ts'
@@ -27,11 +27,9 @@ export const AI_TOOL_BINS: Record<AiToolId, string> = {
 /** Model lists are listed by running the tool, so they are read again at most this often, not on every poll. */
 export const AI_MODELS_EVERY_MS = 10 * 60_000
 
-function modelReaders(env: Record<string, string | undefined>, binary: (id: AiToolId) => string | null, now: () => number) {
+function modelReaders(env: Record<string, string | undefined>, binary: (id: AiToolId) => string | null, now: () => number, ollama: ReturnType<typeof providerUrl>) {
   const agy = createAgyModelCache(() => runAgyModels(20_000, { env, bin: binary('antigravity') }), now)
   const grok = createGrokModelCache(() => runGrokModels(20_000, { env, bin: binary('grok') }), now)
-  const configured = providerUrl({ BOT_PROVIDER_URL: env.BOT_PROVIDER_URL ?? '' })
-  const ollamaUrl = configured.error ? DEFAULT_OLLAMA_URL : configured.url
   const lastRefresh = new Map<AiToolId, number>()
   const slow = (id: AiToolId, list: (refresh: boolean) => Promise<{ models: ToolSetup['models'] }>) => async () => {
     const at = lastRefresh.get(id)
@@ -44,7 +42,11 @@ function modelReaders(env: Record<string, string | undefined>, binary: (id: AiTo
     codex: slow('codex', r => codexModels.get(r)),
     antigravity: slow('antigravity', r => agy.get(r)),
     grok: slow('grok', r => grok.get(r)),
-    ollama: slow('ollama', r => ollamaModels(ollamaUrl).get(r)),
+    ollama: async () => {
+      if (ollama.error) return []
+      const list = await ollamaModels(ollama.url, true).get(true)
+      return list.error ? [] : list.models
+    },
   }
 }
 
@@ -78,7 +80,8 @@ export function localAiSetupReader(o: LocalAiSetupOpts) {
   const sandboxed = process.env.SEEYOURAI_TEST_SANDBOX === '1'
   const binary = o.binary ?? (id => findHarnessBin(AI_TOOL_BINS[id], env.PATH, o.userHome))
   const now = o.now ?? Date.now
-  const models = modelReaders(env, binary, now)
+  const ollama = providerUrl({ BOT_PROVIDER_URL: env.BOT_PROVIDER_URL ?? '' })
+  const models = modelReaders(env, binary, now, ollama)
   const auth = new ClaudeLogin({
     which: () => binary('claude-code'),
     path: async () => env.PATH ?? '',
@@ -92,8 +95,8 @@ export function localAiSetupReader(o: LocalAiSetupOpts) {
       // Fixtures inject their inventory. A sandboxed daemon never probes this machine.
       if (sandboxed) return null
       const bin = binary(id)
-      if (id === 'ollama') {
-        const version = await readOllamaVersion()
+      if (id === 'ollama' && !ollama.error) {
+        const version = await readOllamaVersion({ url: ollama.url })
         if (version) return { version }
       }
       if (!bin) return null

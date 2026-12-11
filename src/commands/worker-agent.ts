@@ -22,7 +22,8 @@ import { repoVersion } from '../lib/core/release-version.ts'
 import { createNodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { newWorkerKeys, parseJoinLink, peekCert, pinFingerprint, pinnedTls, probeCert, signWorkerRequest, workerUrl, DEFAULT_WORKER_PORT } from '../lib/jobs/worker-trust.ts'
 import { normalizeShortCode } from '../lib/jobs/worker-tokens.ts'
-import { DEFAULT_OLLAMA_URL, providerUrl } from '../lib/bot/provider.ts'
+import { providerUrl } from '../lib/bot/provider.ts'
+import { parseOllamaTags, runOllamaTags, sameOllamaModel } from '../lib/harness/ollama-models.ts'
 import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { checkInit } from '../lib/jobs/init-guard.ts'
@@ -46,7 +47,6 @@ import { withoutAccounts } from '../lib/ai-setup/validate.ts'
 import { AI_TOOL_BINS, localAiSetupReader } from './ai-setup.ts'
 import { startBot, stopBot } from './bot-lifecycle.ts'
 import { listBots } from './bots.ts'
-import { realProbe } from './bot-harness.ts'
 import { jobEnv, startUpdateJob } from './update-job.ts'
 import { workerJobLockPath, type Maintenance, type ManagementResult } from './worker-maintenance.ts'
 
@@ -308,8 +308,8 @@ export interface RunDeps {
   claudeBin?: string
   /** Override harness binaries (`null` = not installed, for tests). */
   bins?: Partial<Record<'claude' | 'antigravity' | 'grok' | 'codex' | 'ollama', string | null>>
-  /** Override Ollama URL / availability probe (for tests). */
-  ollama?: { url?: string; available?: (url: string) => Promise<boolean> }
+  /** Override the worker's Ollama URL or model inventory probe. */
+  ollama?: { url?: string; tags?: typeof runOllamaTags }
   /** Allow file:// / local repo paths (tests only; production refuses them). */
   allowLocalRepo?: boolean
   gitExec?: GitExec
@@ -545,7 +545,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   return outcome
 }
 
-async function resolveJobHarness(harness: JobHarness, d: RunDeps): Promise<{ ok: true; bin: string; ollamaUrl?: string } | { ok: false; error: string }> {
+async function resolveJobHarness(harness: JobHarness, d: RunDeps, model?: string): Promise<{ ok: true; bin: string; ollama?: { url: string; model: string } } | { ok: false; error: string }> {
   const claudeBin = d.bins && 'claude' in d.bins ? d.bins.claude : (d.claudeBin ?? findHarnessBin('claude', d.env.PATH, d.userHome))
   switch (harness) {
     case 'claude':
@@ -563,11 +563,16 @@ async function resolveJobHarness(harness: JobHarness, d: RunDeps): Promise<{ ok:
       return bin ? { ok: true, bin } : { ok: false, error: 'Codex (codex) is not installed on this worker' }
     }
     case 'ollama': {
-      if (!claudeBin) return { ok: false, error: 'Claude Code (claude) is not installed on this worker (needed for ollama)' }
-      const url = d.ollama?.url ?? (d.env.BOT_PROVIDER_URL ? providerUrl({ BOT_PROVIDER_URL: d.env.BOT_PROVIDER_URL }).url : DEFAULT_OLLAMA_URL)
-      const up = d.ollama?.available ? await d.ollama.available(url) : await realProbe.ollama(url)
-      if (!up) return { ok: false, error: `Ollama is not running on this worker (${url})` }
-      return { ok: true, bin: claudeBin, ollamaUrl: url }
+      const { url, error } = providerUrl({ BOT_PROVIDER_URL: d.ollama?.url ?? d.env.BOT_PROVIDER_URL ?? '' })
+      if (error) return { ok: false, error }
+      // Check the current list: a worker's last AI Setup report may predate a stop, pull or removal.
+      const models = await (d.ollama?.tags ?? runOllamaTags)(url).then(tags => parseOllamaTags(tags, true)).catch(() => null)
+      if (!models) return { ok: false, error: 'Ollama is not running or could not list models on this worker. Start Ollama and check BOT_PROVIDER_URL.' }
+      if (!claudeBin) return { ok: false, error: 'Claude Code (claude) is not installed on this worker (needed for Ollama)' }
+      if (!models.length) return { ok: false, error: 'Ollama has no local models installed on this worker. Pull a local model first.' }
+      const picked = model ? models.find(m => sameOllamaModel(m.id, model)) : models[0]
+      if (!picked) return { ok: false, error: `Ollama model ${JSON.stringify(model)} is not installed locally on this worker. Available models: ${models.map(m => m.id).join(', ')}` }
+      return { ok: true, bin: claudeBin, ollama: { url, model: picked.id } }
     }
   }
 }
@@ -675,7 +680,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     await failEarly(`the Agent SDK runner only runs Claude Code jobs, not ${harness}`)
     return 'ok'
   }
-  const resolved = await resolveJobHarness(harness, d)
+  const resolved = await resolveJobHarness(harness, d, job.model)
   if (!resolved.ok) {
     await failEarly(resolved.error)
     return 'ok'
@@ -779,11 +784,11 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
           bin: resolved.bin,
           prompt: job.prompt,
           settingsFile,
-          model: job.model,
+          model: resolved.ollama?.model ?? job.model,
           ambient: d.env,
           promptFile,
           ...(toolServer ? { toolServer } : {}),
-          ollama: harness === 'ollama' ? { url: resolved.ollamaUrl!, configDir: ollamaConfigDir } : undefined,
+          ollama: resolved.ollama ? { url: resolved.ollama.url, configDir: ollamaConfigDir } : undefined,
         })
     // The Agent SDK child starts in the run folder, which the job cannot write: a repo's own bunfig.toml or .env never meets it. Claude Code itself gets the job's folder as its working folder (--cwd).
     const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: sdk ? runDir(d.home) : dir, env: cmd.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -832,7 +837,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     let costUsd: number | undefined
     let tokens: JobTokens | undefined
     let limitHit: 'budget' | 'turns' | undefined
-    let modelUsed: string | undefined
+    let modelUsed = resolved.ollama?.model
     const plainOut: string[] = []
     let initSeen = false
     let guardWhy = ''
@@ -1000,7 +1005,8 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
   const readerKey = d.manage ?? d
   let readAiSetup = d.manage?.readAiSetup ?? workerAiSetupReaders.get(readerKey)
   if (!readAiSetup) {
-    readAiSetup = localAiSetupReader({ home: d.home, env: d.env, userHome: d.userHome, now, binary: id => workerToolBin(d, id) })
+    const env = d.ollama?.url === undefined ? d.env : { ...d.env, BOT_PROVIDER_URL: d.ollama.url }
+    readAiSetup = localAiSetupReader({ home: d.home, env, userHome: d.userHome, now, binary: id => workerToolBin(d, id) })
     workerAiSetupReaders.set(readerKey, readAiSetup)
   }
   const [aiSetup, disk] = await Promise.all([
@@ -1031,7 +1037,7 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
       antigravity: Boolean(workerToolBin(d, 'antigravity')),
       grok: Boolean(workerToolBin(d, 'grok')),
       codex: Boolean(workerToolBin(d, 'codex')),
-      ollama: Boolean(workerToolBin(d, 'ollama')),
+      ollama: Boolean(aiSetup.tools.find(t => t.id === 'ollama')?.installed || workerToolBin(d, 'ollama')),
     },
     aiSetup,
     agents: bots.map(b => ({ name: b.name, status: b.status })),

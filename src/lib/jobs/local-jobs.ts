@@ -47,7 +47,7 @@ export async function saveLocalJobs(home: string, patch: { enabled?: boolean; ma
   return next
 }
 
-/** The harnesses a job on this computer may use: the ones whose sandbox settings we write (claude) or that run only a model (ollama). */
+/** Both harnesses use the same sandboxed Claude Code runner. */
 export const LOCAL_HARNESSES: readonly string[] = ['claude', 'ollama']
 
 /** Where local jobs get their folders: apart from the job store (`<home>/jobs`), one root per runner slot. */
