@@ -1211,8 +1211,8 @@ describe('the primary instance manages its worker instances', () => {
           expect(await response.json()).toMatchObject({ command: { status: 'failed', error: WORKER_BUSY } })
           expect(await h.worker([kind, 'worker-box'])).toBe(1)
         }
-        expect(h.out.join('')).toContain(`update on 'worker-box' failed: ${WORKER_BUSY}`)
-        expect(h.out.join('')).toContain(`restart on 'worker-box' failed: ${WORKER_BUSY}`)
+        expect(h.out.join('')).toContain("update on 'worker-box' failed: worker-box is busy: a job is running")
+        expect(h.out.join('')).toContain("restart on 'worker-box' failed: worker-box is busy: a job is running")
         expect(attempts).toEqual([])
         expect((await h.jobs.get(job.job.id))?.status).toBe('running')
       } finally { ac.abort(); await worker.done }
@@ -1566,7 +1566,8 @@ describe('the primary instance manages its worker instances', () => {
       now += COMMAND_TIMEOUT_MS
       expect(await svc.claimNext('worker-box', current)).toBeNull()
       await svc.sweep()
-      expect(await svc.get(restart.command.id)).toMatchObject({ error: 'command_timed_out' })
+      // Never taken: the worker did not connect in time, which the owner is told in those words.
+      expect(await svc.get(restart.command.id)).toMatchObject({ error: 'worker_not_connected' })
       expect(await readFile(commandAuditPath(home), 'utf8')).toContain('action=restart status=failed')
     } finally { svc.close() }
   })

@@ -8,7 +8,7 @@
 import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import type { Tailnet } from '../lib/access/host-credential.ts'
-import { COMMAND_TIMEOUT_MS, isCommandFinal, type WorkerCommand, type WorkerCommandSpec, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
+import { COMMAND_TIMEOUT_MS, commandErrorWords, isCommandFinal, type WorkerCommand, type WorkerCommandSpec, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
@@ -111,7 +111,7 @@ async function runPrimaryCommand(
   const r = await asOwner<{ ok: true; command: WorkerCommand } | { ok: false; error: string }>(d, aDir, 'manage workers', async call => {
     const path = `/api/workers/${encodeURIComponent(worker)}`
     const reply = await call(`${path}/${spec.kind}`, spec, spec.kind === 'info' ? 20_000 : 10_000)
-    const queued = await reply.json().catch(() => null) as { command?: WorkerCommand; error?: string } | null
+    const queued = await reply.json().catch(() => null) as { command?: WorkerCommand; error?: string; connected?: boolean } | null
     if (!reply.ok || !queued?.command) return { ok: false, error: queued?.error ?? 'could not queue worker command' }
     const deadline = now() + COMMAND_TIMEOUT_MS
     let command = queued.command
@@ -122,13 +122,21 @@ async function runPrimaryCommand(
       d.write('Warning: worker command audit write failed.\n')
     }
     reportAudit()
+    let saidWaiting = false
+    const sayWaiting = (connected: boolean | undefined) => {
+      if (saidWaiting || command.status !== 'queued' || connected !== false) return
+      saidWaiting = true
+      d.write(`Waiting for ${worker} to connect (it runs when it does, or fails after ${COMMAND_TIMEOUT_MS / 60_000} minutes)…\n`)
+    }
+    sayWaiting(queued.connected)
     while (!isCommandFinal(command.status)) {
-      if (now() >= deadline) return { ok: false, error: `timed out waiting for worker '${worker}'` }
+      if (now() >= deadline + 60_000) return { ok: false, error: `timed out waiting for worker '${worker}'` }
       const polled = await call(`${path}/commands/${command.id}?wait=5`)
-      const result = await polled.json().catch(() => null) as { command?: WorkerCommand; error?: string } | null
+      const result = await polled.json().catch(() => null) as { command?: WorkerCommand; error?: string; connected?: boolean } | null
       if (!polled.ok || !result?.command) return { ok: false, error: result?.error ?? 'could not read worker command' }
       command = result.command
       reportAudit()
+      sayWaiting(result.connected)
     }
     return { ok: true, command }
   })
@@ -226,7 +234,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (!WORKER_NAME_RE.test(name)) { d.write(`seeyourai: bad worker name '${raw}'\n`); return 1 }
       const r = await runPrimaryCommand(d, aDir, now, name, { kind: 'info' })
       if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
-      if (r.command.status === 'failed') { d.write(`seeyourai: ${r.command.error ?? 'info failed'}\n`); return 1 }
+      if (r.command.status === 'failed') { d.write(`seeyourai: ${commandErrorWords(r.command.error, name)}\n`); return 1 }
       const i = r.command.result as WorkerInfo
       const harnesses = (Object.entries(i.harnesses) as [string, boolean][]).filter(([, ok]) => ok).map(([k]) => k === 'antigravity' ? 'agy' : k)
       const ollama = i.aiSetup?.tools.find(t => t.id === 'ollama')
@@ -252,7 +260,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const name = raw.trim().toLowerCase()
       const r = await runPrimaryCommand(d, aDir, now, name, { kind: 'update' })
       if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
-      if (r.command.status === 'failed') { d.write(`seeyourai: update on '${name}' failed: ${r.command.error ?? 'unknown error'}\n`); return 1 }
+      if (r.command.status === 'failed') { d.write(`seeyourai: update on '${name}' failed: ${commandErrorWords(r.command.error, name)}\n`); return 1 }
       const res = (r.command.result ?? {}) as { oldVersion?: string; newVersion?: string; updated?: boolean; summary?: string }
       if (res.oldVersion && res.newVersion) {
         d.write(res.updated === false
@@ -269,7 +277,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const name = raw.trim().toLowerCase()
       const r = await runPrimaryCommand(d, aDir, now, name, { kind: 'restart' })
       if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
-      if (r.command.status === 'failed') { d.write(`seeyourai: restart on '${name}' failed: ${r.command.error ?? 'unknown error'}\n`); return 1 }
+      if (r.command.status === 'failed') { d.write(`seeyourai: restart on '${name}' failed: ${commandErrorWords(r.command.error, name)}\n`); return 1 }
       d.write(`Restarted dashboard service on '${name}'.\n`)
       return 0
     }
@@ -282,7 +290,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const name = raw.trim().toLowerCase()
       const r = await runPrimaryCommand(d, aDir, now, name, { kind: 'agent', agent, action })
       if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
-      if (r.command.status === 'failed') { d.write(`seeyourai: ${action} '${agent}' on '${name}' failed: ${r.command.error ?? 'unknown error'}\n`); return 1 }
+      if (r.command.status === 'failed') { d.write(`seeyourai: ${action} '${agent}' on '${name}' failed: ${commandErrorWords(r.command.error, name)}\n`); return 1 }
       const res = (r.command.result ?? {}) as { did?: string[] }
       d.write((res.did?.length ? res.did.join('\n') : `${action} '${agent}' on '${name}': done.`) + '\n')
       return 0
@@ -334,7 +342,9 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const paused = await isWorkerPaused(d.home)
       const svc = d.service ? await d.service.status() : null
       const state = svc
-        ? (svc.running ? 'running' : paused ? 'paused' : 'stopped') + (svc.lastError ? ` (${svc.lastError})` : '')
+        ? (svc.running && svc.retryAt !== undefined
+          ? `reconnecting (${svc.lastError ?? 'the last try failed'}; next try in ${Math.max(0, Math.round((svc.retryAt - now()) / 1000))} s)`
+          : (svc.running ? 'running' : paused ? 'paused' : 'stopped') + (svc.lastError ? ` (${svc.lastError})` : ''))
         : (paused ? 'paused (dashboard service is not running)' : 'not running (dashboard service is not running)')
       d.write([
         `Joined to: ${primary.url} as '${primary.name}'`,

@@ -26,7 +26,7 @@ import { isLoopback } from './request-guard.ts'
 import { hostRoute, isHostCall, type HostVerdict, type HostVerifier } from './host-credential.ts'
 import { signInHave, type SignInHave } from './sign-in-have.ts'
 import { isLoginOnlyPeer, type LoginOnlyOpts, type RequestAccess } from './login-only.ts'
-import { judgePeer, refusalResponse, type PeerAccessOpts } from './peer-access.ts'
+import { isTailnet, judgePeer, normalizeIp, refusalResponse, type PeerAccessOpts } from './peer-access.ts'
 import { isEnrollCall, isWorkerPath, type WorkerVerifier } from '../jobs/worker-auth.ts'
 
 export type Admitted = {
@@ -232,10 +232,16 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     // Worker routes: only a worker, from its own machine, and a worker token is good for nothing else.
     if (isWorkerPath(url.pathname)) {
       if (isEnrollCall(req.method, url.pathname)) return stamp({ access: 'worker', via: 'worker', signIn: mode === 'on' })
-      const worker = (await d.verifyWorker?.(req, peer)) ?? null
+      const verdict = (await d.verifyWorker?.(req, peer)) ?? null
+      const worker = verdict && !('refused' in verdict) ? verdict : null
       if (!worker) {
         sayDaily(`worker ${clientAddress(req, peer)}`, `daemon: WORKER REFUSED ${clientAddress(req, peer) ?? '<unknown>'} -> ${req.method} ${tidy(url.pathname)}: not an enrolled worker's token from its own machine`)
-        return { response: Response.json({ error: 'not an enrolled worker (or it was revoked): seeyourai worker join on that computer' }, { status: 401, headers: { 'cache-control': 'no-store' } }) }
+        // `revoked` tells the worker whether to stop for good (an unknown token) or try again later.
+        // Only a call from a tailnet address can be a passing refusal; anyone else is simply not a worker.
+        const passing = verdict !== null && 'refused' in verdict && isTailnet(normalizeIp(judged))
+        return { response: Response.json(passing
+          ? { error: 'this call could not be verified (Tailscale could not vouch for the calling machine just now, or its signature was stale): try again', revoked: false }
+          : { error: 'not an enrolled worker (or it was revoked): seeyourai worker join on that computer', revoked: true }, { status: 401, headers: { 'cache-control': 'no-store' } }) }
       }
       return stamp({ access: 'worker', via: 'worker', worker: { name: worker.name, tokenHash: worker.tokenHash }, signIn: mode === 'on' })
     }

@@ -83,6 +83,8 @@ export interface RunRecordJob {
   proposals?: JobProposal[]
   /** Waiting on an answer right now (derived: an open question and the job still open). */
   blocked?: boolean
+  /** Queued for a worker that is not connected now (derived when listed): when it last was, if ever. */
+  workerAway?: { lastSeen: number | null }
 }
 
 /** The record's runner label for a harness setting (none = Claude Code, the default); a harness it does not know is undefined, never guessed. */

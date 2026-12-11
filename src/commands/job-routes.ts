@@ -60,6 +60,8 @@ export interface WorkerServiceStatus {
   running: boolean
   currentJob: string | null
   lastError: string | null
+  /** The last run ended in an error (lastError) and the loop tries again at this time (ms). */
+  retryAt?: number
 }
 
 export interface WorkerServiceControl {
@@ -99,6 +101,25 @@ const waitOf = (url: URL) => Math.max(0, Math.min(MAX_WAIT_S, Number(url.searchP
 export function jobView(j: Job): Omit<Job, 'jobKeyHash'> {
   const { jobKeyHash: _k, ...rest } = withRunRecord(j)
   return rest
+}
+
+/**
+ * A queued job waits for its worker to ask for work. When that worker is not connected, say so on
+ * the job (and when it was last seen), so the run row explains why nothing happens: it runs once
+ * the worker is back. This computer's own runner is never away.
+ */
+async function withWorkerAway<T extends { worker: string; status: string }>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome'>): Promise<(T & { workerAway?: { lastSeen: number | null } })[]> {
+  const queued = new Set(jobs.filter(j => j.status === 'queued' && j.worker !== LOCAL_WORKER).map(j => j.worker))
+  if (!queued.size || !o.workerCommands) return jobs
+  const enrolled = (await loadWorkers(authDir(homeOf(o)))).workers
+  const away = new Map<string, { lastSeen: number | null }>()
+  for (const name of queued) {
+    const w = enrolled.find(x => x.name === name)
+    if (!w) continue
+    const st = await o.workerCommands.cachedInfo(name, w.tokenHash)
+    if (!st.connected) away.set(name, { lastSeen: st.lastSeen })
+  }
+  return jobs.map(j => (j.status === 'queued' && away.has(j.worker) ? { ...j, workerAway: away.get(j.worker)! } : j))
 }
 
 async function body(req: Request): Promise<Record<string, unknown> | null> {
@@ -361,11 +382,13 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     }
     if (!enq.ok) return no(enq.error, enq.status)
     const waitMs = waitOf(url)
+    // `connected`: is the worker there to take it now? If not, it is delivered when it connects (or fails after the timeout).
+    const connected = async () => (await o.workerCommands!.cachedInfo(name, enq.command.enrollment)).connected
     if (waitMs > 0) {
       const done = await o.workerCommands.get(enq.command.id, waitMs)
-      return Response.json({ ok: true, command: publicWorkerCommand(done ?? enq.command) }, nostore)
+      return Response.json({ ok: true, command: publicWorkerCommand(done ?? enq.command), connected: await connected() }, nostore)
     }
-    return Response.json({ ok: true, command: publicWorkerCommand(enq.command) }, { status: 202, ...nostore })
+    return Response.json({ ok: true, command: publicWorkerCommand(enq.command), connected: await connected() }, { status: 202, ...nostore })
   }
   const wc = /^\/api\/workers\/([^/]+)\/commands\/([^/]+)$/.exec(p)
   if (wc) {
@@ -378,7 +401,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (!WORKER_NAME_RE.test(name) || !WORKER_CMD_ID_RE.test(id)) return no('no such command', 404)
     const cmd = await o.workerCommands.get(id, waitOf(url))
     if (!cmd || cmd.worker !== name) return no('no such command', 404)
-    return Response.json({ command: publicWorkerCommand(cmd) }, nostore)
+    return Response.json({ command: publicWorkerCommand(cmd), connected: (await o.workerCommands.cachedInfo(name, cmd.enrollment)).connected }, nostore)
   }
 
   if (p === '/api/local-jobs') {
@@ -429,7 +452,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   if (p === '/api/jobs') {
     if (req.method === 'GET') {
       const jobs = await o.jobs.list({ card: url.searchParams.get('card') ?? undefined, worker: url.searchParams.get('worker') ?? undefined, agent: url.searchParams.get('agent') ?? undefined })
-      return Response.json({ jobs: jobs.map(jobView) }, nostore)
+      return Response.json({ jobs: await withWorkerAway(jobs.map(jobView), o) }, nostore)
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
     return createJob(req, ctx, o)

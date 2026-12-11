@@ -93,7 +93,10 @@ seeyourai worker run                                   # foreground loop, for de
 `join` saves the primary's address, pin, certificate, token and the worker's private key in
 `<home>/worker/primary.json` (readable only by you) and hands the worker loop to this computer's
 dashboard service, so it survives daemon restarts and reboots (until `worker stop` or `worker
-leave`). The token is good **only** for the worker's own routes (`/api/worker/*`), only with the
+leave`). When a run of the loop ends in an error (Tailscale not ready yet just after a reboot, the
+primary unreachable), it tries again after 5 seconds, doubling up to 5 minutes; `worker status`
+then says `reconnecting` and why. A refusal from the primary that is not a revocation (Tailscale
+could not vouch for the worker just then, a stale signature) is waited out the same way. The token is good **only** for the worker's own routes (`/api/worker/*`), only with the
 worker's signature, and only from that computer.
 
 A worker enrolled before join links (plain http, no key) is no longer accepted: revoke it and add it again.
@@ -339,6 +342,9 @@ seeyourai worker agent demo-linux start helperbot
 - All management commands require a signed-in owner session. The CLI signs in from the owner's
   terminal using a dashboard PIN, password, or recovery code. With passkeys, use the dashboard's
   **Computers** page. Agent sessions cannot run management commands or change worker enrollment.
+- A command sent while the worker is not connected waits for it: the Update or Restart button says
+  "Waiting for <worker> to connect…", and the worker gets it when it connects again. If it does not
+  connect within 10 minutes, the command fails with "did not connect", and nothing runs.
 - If the primary dashboard restarts, issue any pending management command again. The primary keeps
   live authorizations in memory and writes the command IDs and outcomes to its audit log.
 - `update` always runs the worker's own `seeyourai update` to the newest official release with its
@@ -353,8 +359,11 @@ seeyourai worker agent demo-linux start helperbot
 - `seeyourai job cancel <id>`: the worker hears about it on its next heartbeat (within about 10
   seconds) and kills the job and everything the job started.
 - A worker that goes quiet for a minute ends its job as failed ("worker lost").
+- A job queued for a worker that is not connected waits for it, and its run row says so ("Waiting
+  for demo-linux to connect"); it runs when the worker is back.
 - **Revoke** on the primary: `seeyourai worker revoke demo-linux`. The worker's next call is
-  refused and it stops. A job it was running is killed on the worker and ends as failed ("worker
+  refused as revoked and it stops (a primary older than this tells it only by refusing for three
+  minutes running). A job it was running is killed on the worker and ends as failed ("worker
   revoked") on the primary. To enrol it again, invite it again.
 - **Leave** on the worker: `seeyourai worker leave` stops the worker service and deletes
   `primary.json`, ending job and management polling. Revoke it on the primary instance as well.

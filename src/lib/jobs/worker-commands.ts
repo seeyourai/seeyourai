@@ -94,7 +94,8 @@ export interface WorkerCachedState {
 
 export const WORKER_CMD_ID_RE = /^c-[a-f0-9]{10}$/
 export const COMMAND_NONCE_RE = /^[a-f0-9]{32}$/
-export const COMMAND_TIMEOUT_MS = 10 * 60 * 1000
+export { COMMAND_TIMEOUT_MS, commandErrorWords } from './worker-command-words.ts'
+import { COMMAND_TIMEOUT_MS } from './worker-command-words.ts'
 
 export const commandsDir = (home: string): string => join(home, 'worker-commands')
 const infoDir = (home: string): string => join(commandsDir(home), 'info')
@@ -112,7 +113,7 @@ export function isCommandFinal(s: WorkerCommandStatus): boolean {
 
 export type WorkerCommandClaim = { id: string } & WorkerCommandSpec
 export const WORKER_BUSY = 'busy, a job is running'
-const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'authorization_failed', WORKER_BUSY] as const
+const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', WORKER_BUSY] as const
 export type WorkerCommandError = typeof commandErrors[number]
 
 export function workerCommandError(value: unknown): WorkerCommandError {
@@ -348,8 +349,9 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
           if (ts - (c.finishedAt ?? ts) >= COMMAND_TIMEOUT_MS) commands.delete(c.id)
           continue
         }
+        // Queued and never taken: the worker did not connect in time (it is told on the card, not run later).
         const error = !enrolled.has(c.enrollment) ? 'worker_revoked'
-          : ts - (c.startedAt ?? c.createdAt) >= COMMAND_TIMEOUT_MS ? 'command_timed_out' : null
+          : ts - (c.startedAt ?? c.createdAt) >= COMMAND_TIMEOUT_MS ? (c.status === 'queued' ? 'worker_not_connected' : 'command_timed_out') : null
         if (error) await recordResult({ ...c, status: 'failed', finishedAt: ts, error })
       }
     }),

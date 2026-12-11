@@ -78,3 +78,11 @@ export function runWhat(j: Job, hide: RunHide): string[] {
   if (hide !== 'computer') out.push(`on ${computerLabel(j.worker)}`)
   return out
 }
+
+/** Why a queued run has not started: its worker is not connected. Null when that is not the reason (or not known). */
+export function awayLine(j: Job, now = Date.now()): string | null {
+  if (j.status !== 'queued' || !j.workerAway) return null
+  const seen = j.workerAway.lastSeen
+  const ago = seen === null ? 'not seen since this computer started' : `last seen ${durationWords(now - seen)} ago`
+  return `Waiting for ${computerLabel(j.worker)} to connect (${ago}); it runs when it does`
+}
