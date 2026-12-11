@@ -83,3 +83,19 @@ export function requireSwitch(a: { signIn: 'off' | 'watch' | 'on'; pin: boolean;
   if (a.signIn === 'on') return 'on'
   return a.pin || a.password || a.passkeys > 0 ? 'ready' : 'needs-pin'
 }
+
+/** The server's words when the computer-wide Terminal is off (commands/terminal-routes). */
+export const TERMINAL_OFF_TEXT = 'Terminal is off on this computer'
+export const isTerminalOffError = (message: string): boolean => message.includes(TERMINAL_OFF_TEXT)
+
+/** Where the owner turns the computer-wide Terminal on. */
+export const TERMINAL_SWITCH_HREF = '/access#terminal-notice'
+
+/**
+ * A device row's Terminal switch. While the computer-wide Terminal is off, every row shows it off and
+ * disabled with "Off for this whole computer"; the stored per-device value is not touched.
+ */
+export function terminalSwitchView(computerTerminal: boolean | undefined, deviceOn: boolean, busy: boolean): { checked: boolean; disabled: boolean; hint: string | null } {
+  if (computerTerminal === false) return { checked: false, disabled: true, hint: 'Off for this whole computer' }
+  return { checked: deviceOn, disabled: busy, hint: null }
+}
