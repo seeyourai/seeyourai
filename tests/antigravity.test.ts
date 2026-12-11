@@ -9,7 +9,7 @@ import { CLAUDE_CODE, harnessOf } from '../src/lib/harness/harness.ts'
 import { AGENT_INBOX, AGY_STATE, agyLinksNeeded, PLUGIN_DIR, WAKE_EVERY_MS, BUSY_BELIEVED_MS, START_AFTER_MS, START_LINE, START_RETRY_MS, START_TRIES, WAKE_LINE, agyScreenOf, agyWorking, applyAgyEnv, decideAgyHook, decideStart, decideWake, envelope, parseAgyState, renderAgyPlugin, type AgyState, type Pending } from '../src/lib/harness/antigravity.ts'
 import { agentInboxOf, dropForAgent, pushToAgent } from '../channels/agent-inbox.ts'
 import { readPending, runAgyHook } from '../src/commands/agy-hook.ts'
-import { provisionAgyFolder, runWakeLoop } from '../src/commands/agy-watchdog.ts'
+import { WAKE_FALLBACK_POLL_MS, provisionAgyFolder, runWakeLoop } from '../src/commands/agy-watchdog.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { agyModel, runLabel, runParts } from '../src/ui/run-label.ts'
 import { gatherFleet } from '../src/commands/fleet.ts'
@@ -228,6 +228,97 @@ describe('decideWake', () => {
     expect(await done).toBe(2)
     expect(stopped).toBe(true)
     expect(sleeps).toBeGreaterThan(0)
+  })
+
+  // Timeline, file arrival to the wake line typed (measured here, clock injected, no polling):
+  //   idle agent, watcher on: 0 ms (the look runs on the file event; one tmux write follows)
+  //   busy agent: never typed; the Stop/PreInvocation hook hands the message over
+  //   a second message after a wake and before any hook: held back, WAKE_EVERY_MS after the first
+  test('timeline: idle wakes at the arrival instant, busy never, a burst once, a lost wake line again after WAKE_EVERY_MS', async () => {
+    let now = 1000
+    let changed: (() => void) | null = null
+    const typed: number[] = []
+    let state = JSON.stringify(idle(1000))
+    let pending = 0
+    let alive = true
+    const done = runWakeLoop({
+      alive: () => alive,
+      now: () => now,
+      readState: async () => state,
+      pending: async () => pending,
+      wake: async () => {
+        typed.push(now)
+      },
+      sleep: () => new Promise(() => {}), // no poll at all: only the watcher can start a look
+      watch: cb => {
+        changed = cb
+        return () => {}
+      },
+      launchedAt: 1000,
+    })
+    const settle = () => new Promise(r => setTimeout(r, 0))
+    await settle()
+    // busy: a message lands mid-turn, nothing is typed
+    state = JSON.stringify({ state: 'busy', at: 1500 })
+    now = 2000
+    pending = 1
+    changed!()
+    await settle()
+    expect(typed).toEqual([])
+    // its turn ends idle and the message is handed over by the hook: nothing waits, nothing typed
+    pending = 0
+    state = JSON.stringify(idle(3000))
+    now = 3000
+    changed!()
+    await settle()
+    expect(typed).toEqual([])
+    // idle: a burst of five files fires five events inside the same ms; one wake, at the arrival instant
+    now = 4000
+    pending = 5
+    for (let i = 0; i < 5; i++) changed!()
+    await settle()
+    expect(typed).toEqual([4000])
+    // more events before any hook ran: no second wake until WAKE_EVERY_MS has passed
+    now = 4000 + WAKE_EVERY_MS - 1
+    changed!()
+    await settle()
+    expect(typed).toEqual([4000])
+    now = 4000 + WAKE_EVERY_MS
+    changed!()
+    await settle()
+    expect(typed).toEqual([4000, 4000 + WAKE_EVERY_MS])
+    alive = false
+    changed!()
+    await done
+  })
+
+  test('a silent watcher costs at most the fallback poll: a message that lands is woken for within WAKE_FALLBACK_POLL_MS', async () => {
+    let now = 1000
+    let alive = true
+    let pending = 0
+    const typed: number[] = []
+    let sleeps: Array<number> = []
+    const done = runWakeLoop({
+      alive: () => alive,
+      now: () => now,
+      readState: async () => JSON.stringify(idle(1000)),
+      pending: async () => pending,
+      wake: async () => {
+        typed.push(now)
+        alive = false
+      },
+      sleep: async ms => {
+        sleeps.push(ms)
+        now += ms
+        if (now === 1000 + ms) pending = 1 // lands during the first wait
+      },
+      watch: () => () => {}, // a watcher that never fires
+      launchedAt: 1000,
+    })
+    await done
+    expect(sleeps).toEqual([WAKE_FALLBACK_POLL_MS])
+    expect(WAKE_FALLBACK_POLL_MS).toBeLessThanOrEqual(1000)
+    expect(typed).toEqual([1000 + WAKE_FALLBACK_POLL_MS])
   })
 })
 
