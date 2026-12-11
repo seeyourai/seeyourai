@@ -6,11 +6,12 @@ import { useEffect, useState } from 'react'
 import { ExternalLinkIcon } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
+import { readOnce } from '../api.ts'
 import { healthVersion, versionLabel } from '../page-heal.ts'
 
 let asked: Promise<string | null> | null = null
 const askOnce = (): Promise<string | null> =>
-  (asked ??= fetch('/healthz', { cache: 'no-store' })
+  (asked ??= readOnce('/healthz')
     .then(r => (r.ok ? r.json() : null))
     .then(healthVersion, () => null)
     .then(v => { if (!v) asked = null; return v }))

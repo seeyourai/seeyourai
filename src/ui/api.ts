@@ -1,4 +1,5 @@
 import type { AiSetup } from '../lib/ai-setup/types.ts'
+import { deadlineFor, fetchWithin, READ_DEADLINE_MS } from './fetch-deadline.ts'
 import type { ComputerInsights } from '../lib/insights/types.ts'
 // Typed client for the dashboard's own JSON API. Add no endpoint just for the UI:
 // trusted addresses get no sign-in by default, so every endpoint is attack surface.
@@ -874,18 +875,38 @@ export async function reconnectAfterSignIn(probePath: string, action: string, si
   return asked && !signal?.aborted ? 'signed-in' : 'none'
 }
 
+/** Plain reads in flight, by path: the same read asked for twice at once (startup asks for a few) goes out once. */
+const inFlight = new Map<string, Promise<Response>>()
+
+/**
+ * One GET with the page's read deadline (fetch-deadline.ts), shared with an identical GET already in flight.
+ * Raw `fetch` callers that read startup data use this too, so they get both.
+ */
+export function readOnce(path: string, init: RequestInit = {}): Promise<Response> {
+  const go = () => fetchWithin((u, i) => fetch(u, i), path, { cache: 'no-store', ...init }, READ_DEADLINE_MS)
+  if (init.signal || (init.method ?? 'GET') !== 'GET') return go()
+  let p = inFlight.get(path)
+  if (!p) {
+    p = go().finally(() => { if (inFlight.get(path) === p) inFlight.delete(path) })
+    inFlight.set(path, p)
+  }
+  return p.then(r => r.clone())
+}
+
 function send(
   path: string,
   o: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal },
 ): Promise<Response> {
   const type = o.json !== undefined ? 'application/json' : o.type
-  return fetch(path, {
+  const init: RequestInit = {
     method: o.method ?? 'GET',
     ...(type ? { headers: { 'content-type': type } } : {}),
     ...(o.json !== undefined ? { body: JSON.stringify(o.json ?? {}) } : o.body !== undefined ? { body: o.body } : {}),
     cache: 'no-store',
     ...(o.signal ? { signal: o.signal } : {}),
-  })
+  }
+  // Plain reads wait at most READ_DEADLINE_MS; writes, long-polls and calls with their own signal keep their own limits.
+  return deadlineFor(path, init.method, !!o.signal) === null ? fetch(path, init) : readOnce(path, init)
 }
 
 /** request(), and its answer as JSON. A 200 that carries an {error} is an error too. */

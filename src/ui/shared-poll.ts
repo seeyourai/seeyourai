@@ -9,7 +9,8 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { startPolling, type PollPage, type PollTimers } from './poll.ts'
 
-export interface Polled<T> { data: T | null; error: string | null }
+/** `seq`: how many reads of this key have come back, good or bad (Home's Retry waits for the next). */
+export interface Polled<T> { data: T | null; error: string | null; seq?: number }
 
 interface Entry {
   snap: Polled<unknown>
@@ -43,8 +44,8 @@ export function createPollStore(page?: () => PollPage | undefined, timers?: Poll
     if (!e || e.busy) return
     e.busy = true
     e.fn().then(
-      data => { e.snap = { data, error: null } },
-      err => { e.snap = { data: e.snap.data, error: err instanceof Error ? err.message : String(err) } },
+      data => { e.snap = { data, error: null, seq: (e.snap.seq ?? 0) + 1 } },
+      err => { e.snap = { data: e.snap.data, error: err instanceof Error ? err.message : String(err), seq: (e.snap.seq ?? 0) + 1 } },
     ).finally(() => {
       e.busy = false
       for (const l of [...e.listeners]) l()

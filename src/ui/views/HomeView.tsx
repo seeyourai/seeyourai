@@ -22,6 +22,8 @@ import { Link } from '../components/bot-parts.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
 import { PriorityChip } from '../components/BoardTab.tsx'
+import { computersAction } from '../app-computers.ts'
+import { computerLabel, homeLoad } from '../home-load.ts'
 import { HomeAppNotice } from '../components/AppNotice.tsx'
 import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
 import { HomeNotifyRow } from '../components/NotifyRow.tsx'
@@ -205,11 +207,26 @@ export function HomeView() {
   // Which of the two Home draws: remembered on this device.
   const [view, setView] = useState<HomeViewMode>(() => readHomeView(deviceKV))
 
-  if (!list.data) {
+  // The first read of the list: loading, or (it failed, or the dashboard never answered) can't reach, with Retry.
+  const [retryAt, setRetryAt] = useState<number | null>(null)
+  const load = homeLoad(list, retryAt)
+  if (load.kind !== 'loaded' || !list.data) {
+    const switchComputer = typeof window === 'undefined' ? null : computersAction(window)
     return (
       <>
         <div className="ph"><h1>Your agents</h1><span className="sp" /><NewBot /></div>
-        {list.error ? <ErrorBox error={list.error} /> : <Loading what="Loading your agents" />}
+        {load.kind === 'cant-reach'
+          ? (
+            <div className="empty" data-testid="home-cant-reach" role="status">
+              <p className="m-0 mb-1 font-semibold text-fg">Can't reach {computerLabel(typeof location === 'undefined' ? undefined : location.host)}</p>
+              <p className="m-0 mb-3 text-dim" title={load.error}>It did not answer. Check that it is on and that this device is on the same network, then try again.</p>
+              <div className="flex gap-2 justify-center flex-wrap">
+                <button type="button" className="btn" data-testid="home-retry" onClick={() => { setRetryAt(list.seq ?? 0); list.reload() }}>Retry</button>
+                {switchComputer && <button type="button" className="btn ghost" data-testid="home-switch-computer" onClick={switchComputer}>Switch computer</button>}
+              </div>
+            </div>
+          )
+          : <Loading what="Loading your agents" />}
       </>
     )
   }

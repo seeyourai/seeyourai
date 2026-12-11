@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { startPolling } from './poll.ts'
+import { readOnce } from './api.ts'
 import { keepEmbed } from './embed.ts'
 import { ACCESS_CHANGED, ACCESS_UNKNOWN, accessFrom, type AccessState, type Scope } from './access-state.ts'
 
@@ -168,7 +169,7 @@ export function useAccess(): AccessState {
   useEffect(() => {
     let live = true
     const load = () => {
-      fetch('/api/access', { headers: { accept: 'application/json' } })
+      readOnce('/api/access', { headers: { accept: 'application/json' } })
         .then(r => (r.ok ? r.json() : null))
         .then((d: unknown) => { if (live && d) setState(accessFrom(d)) })
         .catch(() => { /* keep what we had */ })
