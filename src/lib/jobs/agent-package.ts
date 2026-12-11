@@ -80,6 +80,8 @@ export interface BuiltPackage {
   manifest: PackageManifest
   /** Each file with its part, for showing what would be sent. */
   parts: { path: string; part: PackagePart; bytes: number }[]
+  /** What was left out (a file over the single-file limit), one line each; the package is still good. */
+  warnings: string[]
 }
 
 export type PackagePart = 'manifest' | 'instructions' | 'skills' | 'memory' | 'card'
@@ -160,22 +162,22 @@ async function instructionsOf(agent: PackageAgent, root: string): Promise<string
   return `# ${agent.name}\n`
 }
 
-async function walk(dir: string, rel: string, out: TarFile[], depth: number): Promise<void> {
+async function walk(dir: string, rel: string, out: TarFile[], depth: number, warnings: string[]): Promise<void> {
   if (depth > 6) throw new PackageError(`skills/${rel} goes too deep`)
   for (const name of (await readdir(dir)).sort()) {
     const p = join(dir, name)
     const r = `${rel}/${name}`
     const st = await lstat(p)
     if (st.isSymbolicLink()) throw new PackageError(`skills/${r} is a link; links are never packaged`)
-    if (st.isDirectory()) { await walk(p, r, out, depth + 1); continue }
+    if (st.isDirectory()) { await walk(p, r, out, depth + 1, warnings); continue }
     if (!st.isFile()) throw new PackageError(`skills/${r} is not a plain file`)
-    if (st.size > PACKAGE_LIMITS.totalBytes) throw new PackageError(`skills/${r} is ${kb(st.size)}, over the ${kb(PACKAGE_LIMITS.totalBytes)} cap for the whole package`)
+    if (st.size > PACKAGE_LIMITS.importBytes) { warnings.push(`skills/${r} was left out: ${kb(st.size)}, over the ${kb(PACKAGE_LIMITS.importBytes)} a single file may be`); continue }
     out.push({ path: `skills/${r}`, data: await readFile(p) })
   }
 }
 
 /** The agent's OWN skills: real folders, not the links to the harness's or the library's. */
-async function skillsOf(root: string): Promise<TarFile[]> {
+async function skillsOf(root: string, warnings: string[]): Promise<TarFile[]> {
   const dir = await realpath(join(root, '.claude', 'skills')).catch(() => null)
   if (!dir || !inside(dir, root)) return []
   const out: TarFile[] = []
@@ -183,15 +185,27 @@ async function skillsOf(root: string): Promise<TarFile[]> {
     if (!SKILL_RE.test(name)) continue
     const st = await lstat(join(dir, name))
     if (st.isSymbolicLink() || !st.isDirectory()) continue
-    await walk(join(dir, name), name, out, 0)
+    await walk(join(dir, name), name, out, 0, warnings)
   }
   return out
 }
 
-interface Note { slug: string; text: string; fm: Record<string, string> }
+/** `big` is set (and `text` empty) for a note over the single-file limit: it is left out, its index line says so. */
+interface Note { slug: string; text: string; fm: Record<string, string>; big?: number }
 
 async function readNote(dir: string, slug: string): Promise<Note | null> {
-  const body = await readPlain(join(dir, `${slug}.md`), PACKAGE_LIMITS.memoryBytes, `memory note '${slug}'`)
+  const path = join(dir, `${slug}.md`)
+  const st = await lstat(path).catch(() => null)
+  if (st?.isFile() && st.size > PACKAGE_LIMITS.memoryBytes) {
+    // Only the head is read, for the front matter (private / package: always); the body never is.
+    const fh = await open(path, 'r')
+    try {
+      const buf = Buffer.alloc(8192)
+      const { bytesRead } = await fh.read(buf, 0, buf.length, 0)
+      return { slug, text: '', fm: frontmatter(buf.subarray(0, bytesRead).toString('utf8')), big: st.size }
+    } finally { await fh.close() }
+  }
+  const body = await readPlain(path, PACKAGE_LIMITS.memoryBytes, `memory note '${slug}'`)
   if (body === null) return null
   const text = body.toString('utf8')
   return { slug, text, fm: frontmatter(text) }
@@ -245,7 +259,8 @@ export async function buildAgentPackage(
   const add = (path: string, part: PackagePart, text: string | Buffer) => files.push({ path, part, data: Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8') })
 
   add('AGENTS.md', 'instructions', `${(await instructionsOf(agent, root)).trimEnd()}\n`)
-  for (const f of await skillsOf(root)) add(f.path, 'skills', f.data)
+  const warnings: string[] = []
+  for (const f of await skillsOf(root, warnings)) add(f.path, 'skills', f.data)
   if (card) add('card.md', 'card', cardText(card))
 
   // Memory: named notes first (they must exist and be allowed), then `package: always`, then the card's links.
@@ -275,10 +290,12 @@ export async function buildAgentPackage(
     }
   }
   const notes = [...picked.entries()].sort(([a], [b]) => a.localeCompare(b))
+  const bigNote = (n: Note) => `(not included: ${kb(n.big!)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} limit; ask the original agent)`
+  for (const [key, n] of notes) if (n.big) warnings.push(`memory note '${key}' was left out: ${kb(n.big)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} a single file may be`)
   if (notes.length > PACKAGE_LIMITS.memoryNotes) throw new PackageError(`the memory part has ${notes.length} notes, over the ${PACKAGE_LIMITS.memoryNotes} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
   if (notes.length) {
-    const index = ['# Notes for this job', '', ...notes.map(([key, n]) => `- [${n.fm.name || n.slug}](${key.replace(/^shared:/, 'shared-')}.md)${n.fm.description ? ` — ${n.fm.description}` : ''}`)].join('\n') + '\n'
-    for (const [key, n] of notes) add(`memory/${key.replace(/^shared:/, 'shared-')}.md`, 'memory', n.text)
+    const index = ['# Notes for this job', '', ...notes.map(([key, n]) => `- [${n.fm.name || n.slug}](${key.replace(/^shared:/, 'shared-')}.md)${n.big ? ` — ${bigNote(n)}` : n.fm.description ? ` — ${n.fm.description}` : ''}`)].join('\n') + '\n'
+    for (const [key, n] of notes) if (!n.big) add(`memory/${key.replace(/^shared:/, 'shared-')}.md`, 'memory', n.text)
     add('memory/MEMORY.md', 'memory', index)
   }
 
@@ -314,13 +331,15 @@ export async function buildAgentPackage(
     manifest,
     record: { sha256: sha256(gz), files: all.length, bytes: total + manifestData.length },
     parts: [{ path: 'manifest.json', part: 'manifest', bytes: manifestData.length }, ...files.map(f => ({ path: f.path, part: f.part, bytes: f.data.length }))],
+    warnings,
   }
 }
 
 /** What would be sent, one line each, for `job package`. */
 export function describePackage(b: BuiltPackage): string {
   const rows = b.parts.map(p => `  ${p.path}  ${kb(p.bytes)}`)
-  return `${rows.join('\n')}\nPackage: ${packageWords(b.record)}\n`
+  const warn = b.warnings.map(w => `Warning: ${w}`)
+  return `${rows.join('\n')}\n${warn.length ? `${warn.join('\n')}\n` : ''}Package: ${packageWords(b.record)}\n`
 }
 
 /** "7 files, 12 KB, 3fa9c1d2e4b5" */

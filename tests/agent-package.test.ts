@@ -155,6 +155,41 @@ describe('caps and the secret stop', () => {
     expect(PACKAGE_LIMITS.totalBytes).toBe(1 << 20)
   })
 
+  test('a note over 200 KB is left out and listed, its index line says so, and the package still builds', async () => {
+    const { agent } = await makeAgent()
+    await writeFile(join(agent.dir, 'memory', 'working-list.md'), note('working list', 'package: always\n', 'x'.repeat(263 * 1024)))
+    await writeFile(join(agent.dir, 'memory', 'big-private.md'), note('big private', 'private: true\npackage: always\n', 'x'.repeat(263 * 1024)))
+    await writeFile(join(agent.dir, 'memory', 'big-unwanted.md'), note('big unwanted', '', 'x'.repeat(263 * 1024)))
+    const b = await build(agent, undefined)
+    expect(paths(b)).not.toContain('memory/working-list.md')
+    expect(paths(b)).toContain('memory/rules.md')
+    expect(b.warnings).toHaveLength(1)
+    expect(b.warnings[0]).toMatch(/memory note 'working-list' was left out: 26\d KB, over the 200 KB/)
+    const un = readTarGz(b.gz, { maxCompressed: 2 << 20, maxBytes: 2 << 20, maxFiles: 100 })
+    const index = Buffer.from(un.find(f => f.path === 'memory/MEMORY.md')!.data).toString('utf8')
+    expect(index).toContain('working-list.md) — (not included: 263 KB, over the 200 KB limit; ask the original agent)')
+    expect(index).not.toContain('big-private')
+    expect(describePackage(b)).toMatch(/Warning: memory note 'working-list'/)
+    // named on purpose: also left out, not fatal
+    const named = await build(agent, undefined, ['big-unwanted'])
+    expect(named.warnings.map(w => w.slice(0, 40)).join('|')).toContain("'big-unwanted'")
+  })
+
+  test('a skill file over the single-file limit is left out with a warning', async () => {
+    const { agent } = await makeAgent()
+    await writeFile(join(agent.dir, '.claude', 'skills', 'garden-log', 'huge.bin'), Buffer.alloc(300 * 1024, 'a'))
+    const b = await build(agent, undefined)
+    expect(paths(b)).not.toContain('skills/garden-log/huge.bin')
+    expect(paths(b)).toContain('skills/garden-log/SKILL.md')
+    expect(b.warnings[0]).toMatch(/skills\/garden-log\/huge.bin was left out: 300 KB/)
+  })
+
+  test('the instructions file over its limit still fails the package', async () => {
+    const { agent } = await makeAgent()
+    await writeFile(join(agent.dir, 'CLAUDE.md'), 'x'.repeat(300 * 1024))
+    await expect(build(agent, undefined)).rejects.toThrow(/CLAUDE.md is 300 KB, over the 256 KB a single file may be/)
+  })
+
   test('a secret anywhere stops the job and names the file, never the value', async () => {
     const { agent } = await makeAgent()
     const token = `ghp_${'a1B2c3D4'.repeat(4)}`
@@ -607,6 +642,6 @@ describe('the CLI and the record', () => {
     expect(packageLine({ ...j, package: { sha256: 'ab'.repeat(32), files: 7, bytes: 12_400 } })).toBe('Package: 7 files, 12 KB, abababababab')
     expect(packageLine({ ...j, package: { sha256: 'cd'.repeat(32), files: 1, bytes: 300 } })).toBe('Package: 1 file, 300 bytes, cdcdcdcdcdcd')
     expect(packageWords({ sha256: 'ab'.repeat(32), files: 7, bytes: 12_400 })).toBe('7 files, 12 KB, abababababab')
-    expect(describePackage({ parts: [{ path: 'AGENTS.md', part: 'instructions', bytes: 10 }], record: { sha256: 'ab'.repeat(32), files: 1, bytes: 10 } } as BuiltPackage)).toContain('Package: 1 file, 10 bytes')
+    expect(describePackage({ parts: [{ path: 'AGENTS.md', part: 'instructions', bytes: 10 }], record: { sha256: 'ab'.repeat(32), files: 1, bytes: 10 }, warnings: [] } as unknown as BuiltPackage)).toContain('Package: 1 file, 10 bytes')
   })
 })
