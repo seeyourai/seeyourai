@@ -205,9 +205,8 @@ The instructions the job reads first open with a short header: it is a short-liv
 job on which worker (or "on this computer"), for which agent, on which computer the agent lives; its files are a read-only
 snapshot taken at a stated time; for anything the snapshot lacks it uses `ask` (the question goes to the agent itself,
 which answers from its full memory), `propose` for memory changes, and `done` to finish. The names come from the job
-record. The package also carries the agent's whole memory index as `memory/AGENT-MEMORY-INDEX.md` (one line per note, so the
-job can ask for a note by name; left out with a warning if it is over the 200 KB memory limit), beside the few notes chosen
-above.
+record. The package never carries the agent's whole memory index: a job gets only the few notes chosen above, and the header
+says so (anything else the agent knows, the job gets by asking; the agent decides what to share).
 
 How it loads: the job runs exactly as any other (no settings source and strict MCP: nothing in its own folder counts as
 settings, hooks, agents or instructions, so it cannot change how it is loaded), plus the agent's instructions as extra

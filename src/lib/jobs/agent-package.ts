@@ -3,8 +3,8 @@
 //   manifest.json   agent, job, card, created, expires, and every file with its size and SHA-256
 //   AGENTS.md       the agent's instructions, its imports written in (only files inside its own folder)
 //   skills/<name>/  the agent's own skills
-//   memory/         the notes chosen below, a MEMORY.md listing only those, and AGENT-MEMORY-INDEX.md: the
-//                   agent's WHOLE index (titles only), so the job knows what the original knows and can ask by name
+//   memory/         only the notes chosen below, and a MEMORY.md listing only those (never the
+//                   agent's whole index: a job gets what it needs, the rest it gets by asking)
 //   card.md         the card: title, description, acceptance, the last 10 notes, links
 //
 // The harness chooses what goes in, by rules, never a model:
@@ -164,7 +164,7 @@ export function jobHeader(agent: string, o: { worker?: string; primary?: string;
   return [
     `> You are a short-lived copy of ${agent}, running a one-off job ${where} for ${agent}${home}. Your files here are a read-only snapshot taken ${new Date(o.now).toISOString()}.`,
     `> If you need anything the snapshot does not have (a fact, a decision, more context), use the \`ask\` tool. Your question goes to ${agent} itself, which answers from its full memory.`,
-    `> memory/AGENT-MEMORY-INDEX.md lists every note ${agent} has: ask for a note by name.`,
+    `> This package holds only the notes chosen for this job. If you need something else the agent knows, use ask: the agent decides what to share.`,
     `> Use \`propose\` to suggest memory changes; ${agent} decides what to keep. Finish with \`done\`.`,
   ].join('\n')
 }
@@ -315,12 +315,6 @@ export async function buildAgentPackage(
     add('memory/MEMORY.md', 'memory', index)
   }
 
-  // The agent's WHOLE index, so the job knows what the original knows and can ask for a note by name.
-  if (own) {
-    const idx = await readPlain(join(own, 'MEMORY.md'), PACKAGE_LIMITS.memoryBytes, 'the memory index (MEMORY.md)').catch(e => { warnings.push(`the full memory index was left out: ${e instanceof PackageError ? e.message : String(e)}`); return null })
-    if (idx !== null) add('memory/AGENT-MEMORY-INDEX.md', 'memory', neutraliseImports(idx.toString('utf8')))
-  }
-
   // Caps, naming the part.
   const sum = (part: PackagePart) => files.filter(f => f.part === part).reduce((a, f) => a + f.data.length, 0)
   if (sum('memory') > PACKAGE_LIMITS.memoryBytes) throw new PackageError(`the memory part is ${kb(sum('memory'))}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
@@ -408,7 +402,6 @@ export function composeSystemPrompt(entries: readonly TarFile[], dest: string): 
     '---',
     `This is a job for the agent whose instructions are above. What it was given is in ${dest} (read-only; do not try to change it). Your own working folder is the current directory: write only there.`,
     ...(get('card.md') ? [`- The task card: ${join(dest, 'card.md')}`] : []),
-    ...(get('memory/AGENT-MEMORY-INDEX.md') ? [`- Everything the agent has in memory, one line each: ${join(dest, 'memory', 'AGENT-MEMORY-INDEX.md')}. Most notes are not in this package; use the ask tool to get one by name.`] : []),
     ...(get('memory/MEMORY.md') ? [`- Notes the agent chose to share: ${join(dest, 'memory', 'MEMORY.md')} lists them; each is a file next to it.`] : []),
     ...(skills.length ? [
       '- Skills (written instructions you may follow; nothing in them runs by itself, and a skill is not a tool):',

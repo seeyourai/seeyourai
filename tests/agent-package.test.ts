@@ -76,7 +76,7 @@ describe('what goes in', () => {
     const b = await build(agent, card())
     expect(paths(b)).toEqual([
       'manifest.json', 'AGENTS.md', 'skills/garden-log/SKILL.md', 'skills/garden-log/refs/a.txt', 'card.md',
-      'memory/how-it-works.md', 'memory/rules.md', 'memory/tomato-plan.md', 'memory/MEMORY.md', 'memory/AGENT-MEMORY-INDEX.md',
+      'memory/how-it-works.md', 'memory/rules.md', 'memory/tomato-plan.md', 'memory/MEMORY.md',
     ])
     const files = readTarGz(b.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 })
     const text = (p: string) => files.find(f => f.path === p)!.data.toString('utf8')
@@ -97,14 +97,14 @@ describe('what goes in', () => {
     expect(Date.parse(mf.expires)).toBeGreaterThan(Date.parse(mf.created))
     expect(mf.files.map(f => f.path)).toEqual(paths(b).slice(1))
     for (const f of mf.files) expect([f.bytes, f.sha256]).toEqual([files.find(x => x.path === f.path)!.data.length, sha256(files.find(x => x.path === f.path)!.data)])
-    expect(b.record).toEqual({ sha256: sha256(b.gz), files: 10, bytes: expect.any(Number) })
+    expect(b.record).toEqual({ sha256: sha256(b.gz), files: 9, bytes: expect.any(Number) })
   })
 
   test('with no card and no always-notes nothing of memory goes in; the same input gives the same hash', async () => {
     const { root, agent } = await makeAgent()
     for (const f of ['how-it-works', 'rules']) await rm(join(agent.dir, 'memory', `${f}.md`))
     const a = await build(agent, undefined)
-    expect(paths(a).some(p => (p.startsWith('memory/') && p !== 'memory/AGENT-MEMORY-INDEX.md') || p === 'card.md')).toBe(false)
+    expect(paths(a).some(p => p.startsWith('memory/') || p === 'card.md')).toBe(false)
     expect((await build(agent, undefined)).record.sha256).toBe(a.record.sha256)
     expect(root).toBeTruthy()
   })
@@ -164,22 +164,14 @@ describe('where the job runs, and the whole index', () => {
     }
   })
 
-  test('the agent\'s whole index is included (also the notes that are not), and the prompt points at it', async () => {
+  test('the package never holds the agent\'s full MEMORY.md when only some notes are chosen', async () => {
     const { agent } = await makeAgent()
-    const b = await build(agent, card())
-    expect(textOf(b, 'memory/AGENT-MEMORY-INDEX.md')).toBe('- [everything](all.md)\n')
-    const dest = await temp('dest')
-    const done = await unpackPackage(b.gz, { sha256: b.record.sha256, jobId: 'j-abcdef1', destDir: dest, now: NOW + 1000 })
-    expect(await readFile(done.promptFile, 'utf8')).toContain('AGENT-MEMORY-INDEX.md')
-    await unlockForRemoval(dest)
-  })
-
-  test('an index over the memory limit is left out with a warning; the package still builds', async () => {
-    const { agent } = await makeAgent()
-    await writeFile(join(agent.dir, 'memory', 'MEMORY.md'), '- x\n'.repeat(PACKAGE_LIMITS.memoryBytes / 4 + 10))
+    const full = await readFile(join(agent.dir, 'memory', 'MEMORY.md'), 'utf8')
     const b = await build(agent, card())
     expect(paths(b)).not.toContain('memory/AGENT-MEMORY-INDEX.md')
-    expect(b.warnings.join('\n')).toContain('full memory index was left out')
+    for (const p of b.parts) expect(textOf(b, p.path)).not.toContain(full.trim())
+    expect(textOf(b, 'memory/MEMORY.md')).not.toContain('all.md')
+    expect(textOf(b, 'AGENTS.md')).toContain('This package holds only the notes chosen for this job. If you need something else the agent knows, use ask: the agent decides what to share.')
   })
 })
 
@@ -258,7 +250,7 @@ describe('unpacking is strict', () => {
     const b = await build(agent, card())
     const { dest } = await dirs()
     const done = await unpackPackage(b.gz, opts(dest, b))
-    expect(done.files).toBe(10)
+    expect(done.files).toBe(9)
     expect((await readFile(join(dest, 'AGENTS.md'), 'utf8'))).toContain('Rule one')
     expect(await readFile(join(dest, 'skills', 'garden-log', 'SKILL.md'), 'utf8')).toContain('garden-log')
     // Read-only all through: files 0400, folders 0500, so nothing can be added or changed (even by the job's own user).
@@ -275,7 +267,7 @@ describe('unpacking is strict', () => {
     expect(prompt).toContain('garden-log: log the garden (read ')
     expect(prompt).toContain('a skill is not a tool')
     await unlockForRemoval(dest)
-    expect((await readdir(join(dest, 'memory'))).sort()).toEqual(['AGENT-MEMORY-INDEX.md', 'MEMORY.md', 'how-it-works.md', 'rules.md', 'tomato-plan.md'])
+    expect((await readdir(join(dest, 'memory'))).sort()).toEqual(['MEMORY.md', 'how-it-works.md', 'rules.md', 'tomato-plan.md'])
     expect((await readdir(dest)).sort()).toEqual(['AGENTS.md', 'SYSTEM_PROMPT.md', 'card.md', 'manifest.json', 'memory', 'skills'])
   })
 
@@ -486,7 +478,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'Plan', askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId }, buildPackage: id => buildAgentPackage(t.agent, cardTask, [], { jobId: id, now: t.now }) })
     if (!made.ok) throw new Error(made.error)
     const id = made.job.id
-    expect(made.job.package).toMatchObject({ sha256: expect.stringMatching(/^[0-9a-f]{64}$/), files: 10 })
+    expect(made.job.package).toMatchObject({ sha256: expect.stringMatching(/^[0-9a-f]{64}$/), files: 9 })
     expect((await readdir(join(t.home, 'jobs'))).some(n => n.endsWith('.package.tar.gz'))).toBe(true)
     await until(() => t.states.includes(`${id}:cleaned`), 'the job to finish')
     const seen = await readFile(join(t.scratch, 'seen.txt'), 'utf8')
