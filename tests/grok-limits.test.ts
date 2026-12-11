@@ -8,15 +8,20 @@ import { formatGrokLimits, grokLimits, grokUsageEnv, parseGrokUsage, type GrokPl
 import { execCapture } from '../src/lib/system/proc.ts'
 import { mkdtempSync } from './tmp'
 
+// The shape Grok's `_x.ai/billing` lookup answers with. `creditUsagePercent` is what is LEFT.
 const SAMPLE_BILLING_JSON = JSON.stringify({
   subscription_tier: 'SuperGrok',
-  on_demand_enabled: false,
   config: {
-    creditUsagePercent: 28,
+    creditUsagePercent: 72,
     currentPeriod: {
-      start: '2026-12-01T00:00:00Z',
+      type: 'USAGE_PERIOD_TYPE_WEEKLY',
+      start: '2026-12-25T00:00:00Z',
       end: '2027-01-01T00:00:00Z',
     },
+    onDemandCap: { val: 0 },
+    onDemandUsed: { val: 0 },
+    prepaidBalance: { val: 0 },
+    isUnifiedBillingUser: true,
   },
 })
 
@@ -58,20 +63,33 @@ function writeFakeGrok(dir: string, scriptBody: string): string {
 }
 
 describe('parseGrokUsage', () => {
-  test('parses BillingConfigResponse shape observed in grok binary', () => {
+  test('reads the billing lookup: creditUsagePercent is the share left, the period names the window', () => {
     const r = parseGrokUsage(SAMPLE_BILLING_JSON)
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.limits).toEqual([
       {
         group: 'SuperGrok',
-        window: 'Monthly',
-        windowLabel: 'Monthly',
+        window: 'Weekly',
+        windowLabel: '7-day',
         pct: 28,
         remainingPct: 72,
         resetsAt: '2027-01-01T00:00:00.000Z',
       },
     ])
+  })
+
+  test('an account that has used 3% of its week reads 3% used, not 97%', () => {
+    const billing = (config: object) => parseGrokUsage(JSON.stringify({ subscription_tier: 'SuperGrok', config }))
+    const week = { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: '2027-01-01T00:00:00Z' }
+    expect(billing({ creditUsagePercent: 97, currentPeriod: week })).toMatchObject({ ok: true, limits: [{ pct: 3, remainingPct: 97, windowLabel: '7-day' }] })
+    expect(billing({ creditUsagePercent: 0, currentPeriod: week })).toMatchObject({ ok: true, limits: [{ pct: 100, remainingPct: 0 }] })
+    expect(billing({ creditUsagePercent: 40, currentPeriod: { type: 'USAGE_PERIOD_TYPE_MONTHLY' } }))
+      .toMatchObject({ ok: true, limits: [{ pct: 60, windowLabel: 'Monthly' }] })
+    // A period Grok has not used before: no number rather than a guess about which window it is.
+    expect(billing({ creditUsagePercent: 40, currentPeriod: { type: 'USAGE_PERIOD_TYPE_FORTNIGHT' } }))
+      .toEqual({ ok: false, error: 'grok usage returned no limit windows' })
+    expect(billing({ creditUsagePercent: 40 })).toMatchObject({ ok: true, limits: [{ pct: 60, window: 'Plan period' }] })
   })
 
   test('parses generic window arrays with used% or remaining%', () => {
@@ -252,7 +270,7 @@ printf '%s\\n' '${SAMPLE_BILLING_JSON}'`,
     })
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    expect(r.limits[0]).toMatchObject({ group: 'SuperGrok', windowLabel: 'Monthly', pct: 28, remainingPct: 72 })
+    expect(r.limits[0]).toMatchObject({ group: 'SuperGrok', windowLabel: '7-day', pct: 28, remainingPct: 72 })
     const dumped = readFileSync(envDump, 'utf8')
     expect(dumped).toContain('TMUX=\n')
     expect(dumped).toContain('TG=\n')
@@ -345,7 +363,7 @@ describe('seeyourai limits CLI with fake grok', () => {
     expect(okRes.stdout).toContain('Claude plan usage (max)')
     expect(okRes.stdout).toContain('Grok plan usage')
     expect(okRes.stdout).toContain('Codex plan usage')
-    expect(okRes.stdout).toContain('SuperGrok · Monthly')
+    expect(okRes.stdout).toContain('SuperGrok · 7-day')
     expect(okRes.stdout).toContain('28%')
 
     const jsonRes = await execCapture([process.execPath, 'run', 'src/cli.ts', 'limits', '--json'], {
@@ -431,6 +449,7 @@ describe('Usage page /api/capacity and /api/capacity/plan with fake grok', () =>
         seeyouraiHome: home,
         hasSession: async () => true,
         remote: {} as never,
+        providerLimits: { timeoutMs: 3000 },
       })
       return { status: r!.status, body: (await r!.json()) as Record<string, any> }
     }

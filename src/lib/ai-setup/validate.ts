@@ -1,10 +1,19 @@
+import { maskAccount } from './accounts.ts'
 import { AI_TOOLS, type AiSetup } from './types.ts'
 
-/** The same setup with every account email taken out; the plan stays. Only an Owner session may see an email. */
+/**
+ * The same setup as anyone below an Owner session sees it, and as it leaves this computer for a
+ * peer or a worker's primary: each account masked (s•••@example.com), the organisation left out,
+ * the plan kept. Only an Owner session on this computer sees an account in full.
+ */
 export function withoutAccounts(setup: AiSetup): AiSetup {
   return {
     ...setup,
-    tools: setup.tools.map(t => (t.signedIn && t.signedIn !== 'unknown' ? { ...t, signedIn: { ...t.signedIn, account: null } } : t)),
+    tools: setup.tools.map(t => {
+      if (!t.signedIn || t.signedIn === 'unknown') return t
+      const { account, plan } = t.signedIn
+      return { ...t, signedIn: { account: account && maskAccount(account), plan, ...(t.signedIn.org !== undefined ? { org: null } : {}) } }
+    }),
   }
 }
 
@@ -47,7 +56,8 @@ function parseTool(v: unknown) {
   else if (t.signedIn !== null) {
     const s = obj(t.signedIn)
     if (!s || !textOrNull(s.account) || !textOrNull(s.plan)) return null
-    signedIn = { account: s.account, plan: s.plan }
+    if (s.org !== undefined && !textOrNull(s.org)) return null
+    signedIn = { account: s.account, plan: s.plan, ...(s.org !== undefined ? { org: s.org } : {}) }
   }
   let usage: unknown[] | null = null
   if (t.usage !== null) {

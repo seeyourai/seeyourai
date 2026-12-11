@@ -72,6 +72,8 @@ export interface AuthStatus {
   loggedIn: boolean | null
   installed: boolean
   account?: string
+  /** The organisation the account signed in under, when Claude says. Only with the account. */
+  org?: string
 }
 
 /** Where Claude's own sign-in pages are. Nothing else is ever shown as a link. */
@@ -207,10 +209,11 @@ export class ClaudeLogin {
     const env = await (this.d.botsEnv ?? (async () => this.d.env ?? (await serverEnv().catch(() => null)) ?? process.env))()
     const r = await (this.d.exec ?? ((cmd, e) => execCapture(cmd, { timeoutMs: 10_000, env: e })))([at, 'auth', 'status'], { ...env, PATH: path })
     try {
-      const { loggedIn, email } = JSON.parse(r.stdout) as { loggedIn?: unknown; email?: unknown }
+      const { loggedIn, email, orgName } = JSON.parse(r.stdout) as { loggedIn?: unknown; email?: unknown; orgName?: unknown }
       const account = includeAccount && loggedIn === true && typeof email === 'string' &&
         email.length <= 256 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : undefined
-      return { installed: true, loggedIn: typeof loggedIn === 'boolean' ? loggedIn : null, ...(account ? { account } : {}) }
+      const org = account && typeof orgName === 'string' && orgName.trim() && orgName.length <= 128 ? orgName.trim() : undefined
+      return { installed: true, loggedIn: typeof loggedIn === 'boolean' ? loggedIn : null, ...(account ? { account } : {}), ...(org ? { org } : {}) }
     } catch {
       return { installed: true, loggedIn: null }
     }

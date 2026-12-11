@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { shot, text, type Scene, type Shot } from '../scene-kit.ts'
 import { WORKER_BUSY } from '../../../src/lib/jobs/worker-commands.ts'
 import { formatJoinLink } from '../../../src/lib/jobs/worker-trust.ts'
+import { exampleAiSetup } from '../lib/ai-setup-example.ts'
 import { NOW } from '../lib/clock.ts'
 
 // innerText follows CSS text-transform, so tags read in capitals.
@@ -111,7 +112,21 @@ export const scenes: Scene[] = [
   shot('machines-ai-setup-phone', 'Computers: installed AI tools, sign-in, plan usage and model counts on a phone', 'ai-setup', {
     ...still, path: '/machines', size: [390, 844],
     ready: text('Max plan'),
-    clip: '[data-testid="local-computer-card"]',
+    clip: '[data-testid="ai-setup"]',
+  }),
+  shot('machines-ai-accounts-phone', 'Computers: which account each AI tool is signed in with, as the Owner sees it, on a phone', 'ai-setup', {
+    ...still, path: '/machines', size: [390, 844],
+    // The Owner's view: a picture's own browser is on localhost, where Owner needs a fresh sign-in.
+    answer: { '**/api/ai-setup': exampleAiSetup('demo-host', NOW) },
+    ready: text('person@example.com'),
+    clip: '[data-testid="ai-setup"]',
+  }),
+  shot('machines-ai-accounts-desktop', 'Computers: which account each AI tool is signed in with, as the Owner sees it, on desktop', 'ai-setup', {
+    ...still, path: '/machines', size: [1280, 880],
+    // The Owner's view: a picture's own browser is on localhost, where Owner needs a fresh sign-in.
+    answer: { '**/api/ai-setup': exampleAiSetup('demo-host', NOW) },
+    ready: text('person@example.com'),
+    clip: '[data-testid="ai-setup"]',
   }),
   shot('machines-channels-check-phone', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on a phone', 'local-jobs', { ...channels, size: [390, 844] }),
   shot('machines-channels-check-desktop', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on desktop', 'local-jobs', { ...channels, size: [1280, 880] }),

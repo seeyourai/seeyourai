@@ -105,8 +105,10 @@ describe('computer AI setup', () => {
     const local = await route(request(), { access: 'full', scope: 'chat' })
     expect(local?.status).toBe(200)
     expect(local?.headers.get('cache-control')).toBe('no-store')
+    // Below an Owner session the account is masked, never shown in full.
     const noAccount = (v: AiSetup): AiSetup => ({
-      ...v, tools: v.tools.map(t => (t.signedIn && t.signedIn !== 'unknown' ? { ...t, signedIn: { ...t.signedIn, account: null } } : t)),
+      ...v, tools: v.tools.map(t => (t.signedIn && t.signedIn !== 'unknown' && t.signedIn.account
+        ? { ...t, signedIn: { ...t.signedIn, account: 's•••@example.com' } } : t)),
     })
     expect(await local?.json()).toEqual(noAccount(setup))
     const owner = await route(request(), { access: 'full', scope: 'owner', via: 'session' })
@@ -144,7 +146,7 @@ describe('computer AI setup', () => {
     const setup = await fixture().read()
     const rows = aiSetupRows(setup)
     expect(rows[0]).toMatchObject({
-      label: 'Claude Code', status: 'signed in', tone: 'ok', detail: 'someone@example.com · Max plan · v2.1.10',
+      label: 'Claude Code', status: 'signed in', tone: 'ok', detail: 'Max plan · v2.1.10', account: 'Signed in as someone@example.com',
       problem, modelCount: '1 model', usage: [{ label: '5 hours', percent: '34%', pct: 34 }],
     })
     expect(rows.find(r => r.id === 'codex')).toMatchObject({ status: 'sign-in unknown', modelCount: '0 models' })

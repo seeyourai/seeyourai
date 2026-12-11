@@ -1,5 +1,6 @@
+import { mergeSignIn, readCodexAccount, readGrokAccount } from '../lib/ai-setup/accounts.ts'
 import { createAiSetupReader } from '../lib/ai-setup/read.ts'
-import type { AiToolId, ToolSetup } from '../lib/ai-setup/types.ts'
+import type { AiToolId, ToolSetup, ToolSignIn } from '../lib/ai-setup/types.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
 import { checkStands } from '../lib/channels/channels-check.ts'
 import { unavailableText } from '../lib/channels/delivery.ts'
@@ -51,6 +52,9 @@ function modelReaders(env: Record<string, string | undefined>, binary: (id: AiTo
 }
 
 const providers = { antigravity: agyLimits, codex: codexLimits, grok: grokLimits }
+
+/** Antigravity keeps its sign-in out of reach of a plain file read, so it names no account. */
+const accounts: Partial<Record<AiToolId, typeof readCodexAccount>> = { codex: readCodexAccount, grok: readGrokAccount }
 
 function resetTimestamp(value: string | null): string | null {
   const time = value ? Date.parse(value) : NaN
@@ -113,14 +117,19 @@ export function localAiSetupReader(o: LocalAiSetupOpts) {
         ])
         const current = limits.ok && !limits.stale
         const signedIn = status?.loggedIn === false || (!limits.ok && limits.signedOut && status?.loggedIn !== true) ? null
-          : status?.loggedIn === true || current ? { account: status?.account ?? null, plan: current ? limits.plan : null }
+          : status?.loggedIn === true || current ? { account: status?.account ?? null, plan: current ? limits.plan : null, org: status?.org ?? null }
           : 'unknown'
         return { signedIn, usage: current && signedIn !== null ? claudeWindows(limits) : null }
       }
-      const limits = await providers[id]({ home: o.home, bin: binary(id), pathEnv: env.PATH, userHome: o.userHome, env })
-      return limits.ok && !limits.stale
-        ? { signedIn: { account: null, plan: null }, usage: limits.limits.map(l => ({ ...l, resetsAt: resetTimestamp(l.resetsAt) })) }
-        : { signedIn: 'unknown', usage: null }
+      const [limits, file] = await Promise.all([
+        providers[id]({ home: o.home, bin: binary(id), pathEnv: env.PATH, userHome: o.userHome, env }),
+        accounts[id]?.({ env, userHome: o.userHome }).catch((): ToolSignIn => 'unknown') ?? ('unknown' as ToolSignIn),
+      ])
+      const current = limits.ok && !limits.stale
+      return {
+        signedIn: mergeSignIn(file, current),
+        usage: current ? limits.limits.map(l => ({ ...l, resetsAt: resetTimestamp(l.resetsAt) })) : null,
+      }
     },
     models: id => models[id](),
     problem(id, version) {
