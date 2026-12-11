@@ -7,7 +7,9 @@
 //   FLOWS_RUN_TODO=1 bun run flows     also the todo ones (they should fail, for the reason in their name)
 
 import { expect } from 'bun:test'
+import { join } from 'node:path'
 import type { Page } from 'playwright-core'
+import { updateAuth } from '../../src/lib/access/auth-store.ts'
 import { ageSessions, PIN, setPin, until } from './kit.ts'
 import { flow, todo, type Journey } from './flow.ts'
 import { FRESH_PROOF_MS } from '../../src/lib/access/scope-policy.ts'
@@ -173,7 +175,15 @@ flow('c. a phone asks to pair, the owner approves it and makes it Owner, and it 
   await owner.getByRole('button', { name: 'Make Owner' }).first().click()
   await owner.getByText(/is now Owner for 30 days/).first().waitFor({ state: 'visible', timeout: 15_000 })
 
-  // Now it can.
+  // Owner is not enough to switch Terminal on: it asks the phone to confirm it is the owner (a sign-in under 5 minutes old).
+  const confirm = await ownerAction()
+  expect(confirm.status, confirm.body).toBe(403)
+  expect(JSON.parse(confirm.body).reason, 'asks to confirm it is you').toBe('confirm-it-is-you')
+
+  // The owner allows the PIN from other devices (Access > remote sign-in); the phone signs in again with it, the call the confirm sheet makes, and the same action then works.
+  await updateAuth(join(j.inst.home, 'auth'), st => ({ ...st, remoteSignIn: { ...st.remoteSignIn, pin: true } }))
+  const signedIn = await phone.evaluate(async pin => (await fetch('/auth/pin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin }) })).status, PIN)
+  expect(signedIn, 'the PIN confirms it').toBe(200)
   const answer = await ownerAction()
   expect(answer.status, answer.body).toBe(200)
 }, { https: true, timeout: 90_000 })

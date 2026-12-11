@@ -147,3 +147,14 @@ describe('end to end, on a real daemon', () => {
     })
   }, 30_000)
 })
+
+describe('Terminal turn-on from the Terminal page', () => {
+  test('the route still refuses without an owner sign-in, with the sign-in methods for the sheet', async () => {
+    await withDaemon({ mode: 'on', peerAccess: { allowAny: true, trustLoopback: true } }, async h => {
+      const r = await post(`${h.http}/api/access/terminal`, { on: true })
+      expect(r.status).toBe(403)
+      expect(((await r.json()) as { reason: string }).reason).toBe('owner-only')
+      expect(actionFor('/api/access/terminal')).toBe('switch Terminal on or off')
+    })
+  }, 30_000)
+})

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, type TermSessions } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { useAccess } from '../components/AccessBanner.tsx'
-import { isTerminalOffError, TERMINAL_SWITCH_HREF } from '../access-state.ts'
+import { isTerminalOffError, terminalOffPanel, TERMINAL_SWITCH_HREF } from '../access-state.ts'
 import { TerminalRenderer } from '../components/TerminalRenderer.tsx'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { AttachHint } from '../components/AttachHint.tsx'
@@ -123,12 +123,33 @@ function useTerminalPoll<T>(
   }, everyMs, deps)
 }
 
+// Terminal is off for the computer: the owner turns it on right here. api.setTerminal is the Access page's
+// call, and a refusal opens the same sign-in sheet (owner-signin), so the step-up is identical.
+function TerminalOffPanel({ owner, onOn }: { owner: boolean; onOn: () => void }) {
+  const view = terminalOffPanel(owner)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const turnOn = async () => {
+    setBusy(true); setErr(null)
+    try { await api.setTerminal(true); onOn() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  return (
+    <div className="card flex flex-col items-start gap-2" data-testid="terminal-off-panel">
+      <div className="font-semibold">{view.title}</div>
+      <div className="small faint">{view.body}</div>
+      {view.canTurnOn && <Button disabled={busy} onClick={() => void turnOn()} data-testid="terminal-turn-on">{busy ? 'Turning on…' : 'Turn on'}</Button>}
+      {err && <ErrorBox error={err} />}
+      {view.canTurnOn && <a className="tiny underline" href={TERMINAL_SWITCH_HREF} data-testid="terminal-off-link">Access settings</a>}
+    </div>
+  )
+}
+
 function TerminalReadError({ error, retry }: { error: string; retry: () => void }) {
   const { access } = useAccess()
+  if (isTerminalOffError(error)) return <TerminalOffPanel owner={access?.owner === true} onOn={retry} />
   return (
     <div className="flex flex-col items-start gap-2">
       <ErrorBox error={error} />
-      {isTerminalOffError(error) && access?.owner && <a className="small underline" href={TERMINAL_SWITCH_HREF} data-testid="terminal-off-link">Turn it on on the Access page</a>}
       <Button variant="outline" size="sm" onClick={retry}>Retry</Button>
     </div>
   )
