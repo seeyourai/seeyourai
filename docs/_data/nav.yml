@@ -13,6 +13,7 @@
     - { title: Using seeyourai, url: /USING.html }
     - { title: Schedules, url: /SCHEDULES.html }
     - { title: Sync, url: /SYNC.html }
+    - { title: How work flows, url: /HOW-WORK-FLOWS.html }
     - { title: Workers, url: /WORKERS.html }
     - { title: Ollama, url: /OLLAMA.html }
 - title: Channels

@@ -327,3 +327,7 @@ main { position: relative; min-width: 0; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Diagrams (docs/assets/js/diagrams.js): drawn from ```mermaid blocks; wide ones scroll sideways on a phone. */
+.doc .diagram { margin: 1.5rem 0 .5rem; padding: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow-x: auto; text-align: center; }
+.doc .diagram svg { max-width: 100%; height: auto; }

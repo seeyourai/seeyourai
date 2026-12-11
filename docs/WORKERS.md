@@ -1,6 +1,6 @@
 # Workers: another of your computers runs jobs for this one
 
-*Experimental.*
+*Experimental.* New to workers? Read [How work flows](HOW-WORK-FLOWS.md) first: the idea and the pictures. This page is the reference.
 
 A **worker instance** is another computer of yours, on the same tailnet, that runs one-off jobs for this
 one. The computer your agents live on is the **primary instance**. An agent on the primary instance hands a job to a

@@ -100,5 +100,8 @@
   window.matchMedia("(min-width: 1100px)").addEventListener("change", function (e) { if (e.matches) set(false); });
 })();
 </script>
+{%- if content contains "language-mermaid" %}
+<script type="module" src="{{ '/assets/js/diagrams.js' | relative_url }}"></script>
+{%- endif %}
 </body>
 </html>
