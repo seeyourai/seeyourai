@@ -7,13 +7,13 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAgentBrowserManager } from '../src/lib/browser/agent-browser.ts'
-import { clampViewerSize, fitViewer, startScreencastSession, type CdpTransport } from '../src/lib/browser/cdp-screencast.ts'
+import { clampViewerSize, deviceFrameSize, fitViewer, startScreencastSession, type CdpTransport } from '../src/lib/browser/cdp-screencast.ts'
 import type { ScreencastSession } from '../src/lib/browser/cdp-screencast.ts'
 import { createBrowserHub, type BrowserViewer } from '../src/commands/browser-ws.ts'
 import { parseViewportArgs, statusText } from '../src/commands/browser-cli.ts'
 import { pageRect, requestedSize, createSizeReporter, RESIZE_DEBOUNCE_MS } from '../src/ui/canvas/browser-size.ts'
 import { pinnedLabel } from '../src/ui/canvas/browser-input.ts'
-import { mapPointerToViewport, type ViewportFrame } from '../src/lib/browser/controls.ts'
+import { mapPointerToViewport, mapWheelDelta, type ViewportFrame } from '../src/lib/browser/controls.ts'
 
 const temps: string[] = []
 afterEach(() => { while (temps.length) rmSync(temps.pop()!, { recursive: true, force: true }) })
@@ -58,7 +58,26 @@ describe('a size from a viewer', () => {
   test('makes the device metrics: ratio at most 2, mobile below 600 wide, frames at device pixels', () => {
     expect(fitViewer({ width: 500, height: 900, scale: 3 })).toMatchObject({ deviceScaleFactor: 2, mobile: true, maxWidth: 1000, maxHeight: 1800 })
     expect(fitViewer({ width: 1100, height: 1200, scale: 2 })).toMatchObject({ deviceScaleFactor: 2, mobile: false, maxWidth: 2200, maxHeight: 2400 })
-    expect(fitViewer({ width: 2000, height: 2000, scale: 2 })).toMatchObject({ maxWidth: 2560, maxHeight: 2560 })
+    expect(fitViewer({ width: 2000, height: 2000, scale: 2 })).toMatchObject({ maxWidth: 2880, maxHeight: 2880 })
+    // A 1440 x 900 pane at ratio 2 is shown at exactly device pixels (no resampling of small text).
+    expect(fitViewer({ width: 1440, height: 900, scale: 2 })).toMatchObject({ maxWidth: 2880, maxHeight: 1800 })
+  })
+  test('frames are device pixels, shrunk with the same aspect when over the cap', () => {
+    expect(deviceFrameSize(1400, 900, 2)).toEqual({ width: 2800, height: 1800 })
+    expect(deviceFrameSize(1400, 900, 1)).toEqual({ width: 1400, height: 900 })
+    const big = deviceFrameSize(2000, 1000, 2)
+    expect(big.width).toBe(2880)
+    expect(big.width / big.height).toBeCloseTo(2, 2)
+  })
+  test('a click on a 2x picture lands on the same CSS point as on a 1x one, and a wheel delta scales the same', () => {
+    const css = { deviceWidth: 1400, deviceHeight: 900, pageScaleFactor: 1, offsetTop: 0 }
+    const at2x: ViewportFrame = { ...css, deviceScaleFactor: 2, frameWidth: 2800, frameHeight: 1800 }
+    const at1x: ViewportFrame = { ...css, deviceScaleFactor: 1, frameWidth: 1400, frameHeight: 900 }
+    const capped: ViewportFrame = { ...css, deviceScaleFactor: 2, frameWidth: 2560, frameHeight: 1646 }
+    const pt = { x: 350, y: 225, displayWidth: 700, displayHeight: 450 }
+    for (const f of [at2x, at1x, capped]) expect(mapPointerToViewport(pt, f)).toEqual({ x: 700, y: 450 })
+    const wheel = { deltaX: 0, deltaY: 100, displayWidth: 700, displayHeight: 450 }
+    for (const f of [at2x, at1x, capped]) expect(mapWheelDelta(wheel, f)!.deltaY).toBeCloseTo(200, 6)
   })
   test('the pane reports CSS pixels and its ratio, and a resize waits 300 ms', () => {
     expect(requestedSize(800.4, 600.6, 2)).toEqual({ width: 800, height: 601, scale: 2 })

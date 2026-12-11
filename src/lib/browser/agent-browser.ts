@@ -10,6 +10,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { openCdpGate, type CdpGate } from './cdp-gate.ts'
 import { launchOnPipe } from './cdp-pipe.ts'
+import { findFfmpeg } from './video-encoder.ts'
 import { OWNER_USING_BROWSER } from './controls.ts'
 import { hasAttachedCdpClient, type CdpConnector } from './cdp-screencast.ts'
 
@@ -67,6 +68,9 @@ export function browserProfileDir(seeyouraiHome: string, bot: string): string {
   return join(seeyouraiHome, 'data', bot, 'browser')
 }
 
+/** The browser's own pixel ratio: the most a viewer gets (the screencast fit caps a viewer's ratio at 2). */
+export const COMPOSITOR_SCALE = 2
+
 export interface SpawnedBrowser {
   wsEndpoint: string
   pid?: number
@@ -74,8 +78,29 @@ export interface SpawnedBrowser {
   kill: (signal?: NodeJS.Signals) => void
 }
 
+/** The browser's command line. The 2x compositor is only for a host that can play the owner's video. */
+export function headlessShellArgs(o: { profileDir: string; highDpi?: boolean }): string[] {
+  return [
+    '--headless',
+    '--mute-audio',
+    '--remote-debugging-pipe',
+    `--user-data-dir=${o.profileDir}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-networking',
+    '--hide-scrollbars',
+    // The compositor runs at 2x, so a screencast frame comes out at device pixels (the owner's view is
+    // sharp while moving). Without this, Chrome sends CSS-pixel frames whatever the emulated ratio.
+    // The agent's screenshots are brought back to CSS size by the gate (see cdp-gate.ts), and the
+    // screencast pins the attached page back to ratio 1 when it lets go (see PAGE_DEFAULT_METRICS).
+    ...(o.highDpi ? [`--force-device-scale-factor=${COMPOSITOR_SCALE}`] : []),
+  ]
+}
+
 /** Spawn `chrome-headless-shell` with a debugging pipe (no TCP port) and a loopback CDP socket. */
 export async function launchHeadlessShell(opts: {
+  /** Run the compositor at 2x so the owner's live video is sharp. Only wanted when video is in use (ffmpeg exists). */
+  highDpi?: boolean
   binary?: string
   profileDir: string
   timeoutMs?: number
@@ -89,16 +114,7 @@ export async function launchHeadlessShell(opts: {
   return launchOnPipe({
     binary,
     timeoutMs,
-    args: [
-      '--headless',
-      '--mute-audio',
-      '--remote-debugging-pipe',
-      `--user-data-dir=${opts.profileDir}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-background-networking',
-      '--hide-scrollbars',
-    ],
+    args: headlessShellArgs({ profileDir: opts.profileDir, highDpi: opts.highDpi }),
   })
 }
 
@@ -162,15 +178,22 @@ export interface AgentBrowserManagerOpts {
   log?: (line: string) => void
 }
 
+/** The manager's own way to start a browser: the 2x compositor only where ffmpeg can turn it into video. */
+export function defaultSpawn(
+  deps: { hasFfmpeg?: () => boolean; launch?: typeof launchHeadlessShell } = {},
+): (o: { bot: string; profileDir: string }) => Promise<SpawnedBrowser> {
+  const hasFfmpeg = deps.hasFfmpeg ?? (() => findFfmpeg() !== null)
+  const launch = deps.launch ?? launchHeadlessShell
+  return ({ profileDir }) => launch({ profileDir, highDpi: hasFfmpeg() })
+}
+
 export type AgentBrowserManager = ReturnType<typeof createAgentBrowserManager>
 
 export function createAgentBrowserManager(opts: AgentBrowserManagerOpts) {
   const now = opts.now ?? Date.now
   const idleMs = opts.idleMs ?? DEFAULT_IDLE_MS
   const log = opts.log ?? ((l: string) => process.stderr.write(l + '\n'))
-  const spawn =
-    opts.spawn ??
-    (({ profileDir }: { bot: string; profileDir: string }) => launchHeadlessShell({ profileDir }))
+  const spawn = opts.spawn ?? defaultSpawn()
   const running = new Map<string, Entry>()
   const inflight = new Map<string, Promise<{ wsEndpoint: string; running: true }>>()
   const stopping = new Map<string, Promise<boolean>>()

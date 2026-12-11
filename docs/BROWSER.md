@@ -8,7 +8,7 @@ The dashboard shows the current page title, a **Live** indicator, and a live pic
 
 The live view sizes the page to the window that is watching it. The window (the in-chat pane or the pop-out) reports its size in CSS pixels and its pixel ratio when it connects and, after a 300 ms pause, when it is resized. The daemon sets the page's viewport to that size (width 320 to 2000, height 400 to 2000 CSS pixels; pixel ratio at most 2; a viewport under 600 wide gets the phone layout) so the page is laid out, and sharp, at the size you see. With several windows open, the last one to send input or a size wins. The picture is drawn from the page's CSS size, so a page rendered at 2x is not drawn small, and clicks map to the page's CSS pixels.
 
-Chrome's screencast frames are JPEG at quality 92, up to 2560 × 2560. After 400 ms without a new frame the daemon takes one lossless PNG of the page and shows that instead; a new frame cancels it.
+Chrome's screencast frames are JPEG at quality 92, up to 2880 × 2880. When the host has ffmpeg (video is in use) the browser is started with `--force-device-scale-factor=2`, so a frame comes out at device pixels (a 1400 × 900 pane at ratio 2 gets 2800 × 1800); without that flag Chrome sends CSS-pixel frames whatever ratio is emulated. When the viewer lets go, the page is put back to ratio 1, and the gate clips each screenshot the agent takes to CSS size (scale 1 / ratio, the ratio read from Chrome's layout metrics, never from the page), so the agent never gets 2x images. That rewrite runs on every host, with or without ffmpeg; the 2x flag itself is only passed when ffmpeg exists. An agent that sets its own device metrics is left alone, and its commands wait behind a screenshot being rewritten so their order is kept. After 400 ms without a new frame the daemon takes one lossless PNG of the page and shows that instead; a new frame cancels it.
 
 ### Live video
 
@@ -16,7 +16,7 @@ When the computer running the dashboard has `ffmpeg` (on `PATH`, or in `/opt/hom
 
 Each binary message on the socket is one kind byte then the picture: `1` JPEG, `2` PNG still, `3` H.264 delta, `4` H.264 key. The still PNG replaces the video picture when the page settles, as it replaces a JPEG. A viewer that joins gets a key picture first and is shown JPEG until then.
 
-The encoder is one ffmpeg per watched agent (libx264, `veryfast`, High profile, CRF 16, no B-frames, one slice, a key picture every 120). It runs **only while it is wanted**:
+The encoder is one ffmpeg per watched agent (libx264, `veryfast`, High profile, CRF 16; a picture over 2.5 million pixels uses `ultrafast`, CRF 22, to keep the CPU down; no B-frames, one slice, a key picture every 120). It runs **only while it is wanted**:
 
 - it starts when a viewer that can play video is watching an agent whose browser is running;
 - it is killed (and the screencast stopped) when the last viewer leaves, when the agent's browser closes, stops or restarts, when the browser's connection drops, and when the daemon shuts down; ffmpeg also exits by itself if the daemon dies, and an exit hook kills any left over;
