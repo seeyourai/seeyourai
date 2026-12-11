@@ -105,17 +105,27 @@ function formsOf(js: Uint8Array): { etag: string; gz: Uint8Array } {
  */
 export function bundleResponse(req: Request, js: Uint8Array): Response {
   const { etag, gz } = formsOf(js)
-  const base = { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-cache', etag, vary: 'Accept-Encoding' }
+  // Asked for by the address the page names (`?v=` its tag), the bytes can never change: kept for
+  // a year, no round trip on a launch. Any other address stays revalidated.
+  const pinned = new URL(req.url).searchParams.get('v') === bundleTag(js)
+  const base = { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': pinned ? 'public, max-age=31536000, immutable' : 'no-cache', etag, vary: 'Accept-Encoding' }
   const asked = req.headers.get('if-none-match')
   if (asked && asked.split(',').some(t => t.trim().replace(/^W\//, '') === etag)) return new Response(null, { status: 304, headers: base })
   if (acceptsGzip(req)) return new Response(gz, { headers: { ...base, 'content-encoding': 'gzip' } })
   return new Response(js, { headers: base })
 }
 
+/** The tag the page puts on its bundle's address (`/next.js?v=<tag>`): changes exactly when the bytes do. */
+export function bundleTag(js: Uint8Array): string {
+  return formsOf(js).etag.replace(/[^\w-]/g, '')
+}
+
 const escapeAttr = (s: string): string => s.replace(/[&"<>]/g, c => `&#${c.charCodeAt(0)};`)
 
 async function nextShell(): Promise<string> {
   const css = await getNextCss()
+  const js = await built(UI_BUNDLE)
+  const src = js ? `/next.js?v=${bundleTag(js)}` : '/next.js'
   const host = shortHost() // iOS names the installed app from this, not the manifest
   return `<!doctype html>
 <html lang="en">
@@ -137,7 +147,7 @@ async function nextShell(): Promise<string> {
 </head>
 <body>
 <div id="root"></div>
-<script src="/next.js"></script>
+<script src="${src}"></script>
 </body>
 </html>`
 }

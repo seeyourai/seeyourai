@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -198,14 +199,22 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                 SystemBars.apply(context, argb)
                 setBackgroundColor(argb)
             })
+            // The first load's deadline: a dashboard that takes the connection and never answers raises no
+            // error, so after FIRST_PAGE_DEADLINE_MS with nothing shown the "can't reach" screen (Retry) is shown.
+            var firstShown = false
+            var firstFailed = false
+            var firstStartedAt = 0L
             webViewClient = object : WebViewClient() {
+                override fun onPageCommitVisible(view: WebView, url: String?) { firstShown = true }
                 override fun onPageFinished(view: WebView, url: String?) {
+                    if (url != null && url != "about:blank") firstShown = true
                     canGoBack = view.canGoBack()
                     CookieManager.getInstance().flush()
                     updater.pageLoaded() // until the dashboard answers once (not a sign-in page's 403)
                     NotifyHub.pageLoaded(context.applicationContext, url ?: return) // the session, for the message service
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame) firstFailed = true
                     if (request.isForMainFrame) currentOnLoadError(error.description?.toString() ?: "error ${error.errorCode}")
                 }
                 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
@@ -334,7 +343,16 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                     // Started by a message notification's tap: that bot's chat.
                     val chat = NotifyHub.takePendingChat()?.let { bot -> originOf(url)?.let { it + chatPath(bot) } }
                     // Started by a seeyourai://open link: that page (OpenLinkHub already checked it).
-                    v.post { loadUrl(chat ?: OpenLinkHub.takePending() ?: url) }
+                    v.post {
+                        firstStartedAt = SystemClock.elapsedRealtime()
+                        loadUrl(chat ?: OpenLinkHub.takePending() ?: url)
+                        v.postDelayed({
+                            if (firstPageTimedOut(firstStartedAt, SystemClock.elapsedRealtime(), firstShown, firstFailed)) {
+                                firstFailed = true
+                                currentOnLoadError(FIRST_PAGE_TIMEOUT_MESSAGE)
+                            }
+                        }, FIRST_PAGE_DEADLINE_MS)
+                    }
                 }
             }
         }

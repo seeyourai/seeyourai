@@ -35,7 +35,7 @@ import { canvasStore } from './canvas/store.ts'
 import { requestCanvasView } from './canvas/navigation.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
 import { onResume } from './resume.ts'
-import { freshLines, gapAction, pollDue, socketWanted } from './page-heal.ts'
+import { freshLines, gapAction, pollDue, readGate, socketWanted } from './page-heal.ts'
 
 /** A line we will draw: a message with an id and text. */
 const isLine = (m: unknown): m is ChatLine =>
@@ -214,7 +214,9 @@ export function useChatThread(
         .finally(connect)
     } else connect()
 
+    const gate = readGate()
     const fetchAll = () => {
+      if (!gate.begin(Date.now())) return // the last read is still waiting: not asked again behind itself
       lastReadAt = Date.now()
       api.chatThread(bot, thread, { limit: FIRST_LOOK })
         .then(d => {
@@ -239,6 +241,7 @@ export function useChatThread(
           if (!looked && !closed) { looked = true; if (!paging) { const st = moreAfterLook(d.hasMore, (d.messages ?? []).length, FIRST_LOOK); start = start || st === 'start'; setMore(m => (m === 'unknown' ? st : m)) } }
         })
         .catch(() => { /* the next poll tries again */ })
+        .finally(() => gate.end())
     }
     refreshRef.current = () => { if (!closed) fetchAll() }
     fetchAll() // the first look: it also says whether there is more before it
