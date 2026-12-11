@@ -32,7 +32,7 @@ const isLoopback = (ip: string): boolean => sharedIsLoopback(ip) || ip === '0:0:
 
 // 100.64.0.0/10 and fd7a:115c:a1e0::/48 are not routed on the public internet, so such an
 // address cannot be spoofed from outside.
-function isTailnet(ip: string): boolean {
+export function isTailnet(ip: string): boolean {
   if (ip.startsWith('fd7a:115c:a1e0')) return true
   const o = parseV4(ip)
   if (!o) return false

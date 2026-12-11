@@ -1528,12 +1528,12 @@ export const api = {
   queueWork: (body: Record<string, string>) => postJSON<{ ok: true; run: QueueRun }>('/api/queue/work', body),
   queueStop: () => postJSON<{ ok: true }>('/api/queue/stop', {}),
   workerInfo: (name: string) => postJSON<{ worker: string; info: WorkerInstanceInfo; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/info?wait=25`, {}),
-  workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
-  workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),
+  workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
+  workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),
   workerAgent: (name: string, agent: string, action: 'start' | 'stop') =>
-    postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/agent`, { agent, action }),
+    postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/agent`, { agent, action }),
   workerCommand: (name: string, id: string, wait = 15) =>
-    getJSON<{ command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/commands/${encodeURIComponent(id)}?wait=${wait}`),
+    getJSON<{ command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/commands/${encodeURIComponent(id)}?wait=${wait}`),
   /** Add worker: a one-time join link (and the same as a terminal command) for the worker the owner names. */
   workerInvite: (name: string) => postJSON<WorkerInviteResult>('/api/workers/invite', { name }),
   /** Withdraw a join link that has not been used. */
@@ -1579,6 +1579,8 @@ export interface WorkerServiceState {
   running: boolean
   currentJob: string | null
   lastError: string | null
+  /** The last run ended in an error and the worker tries again at this time (ms). */
+  retryAt?: number
   /** The visitor is the owner's signed-in session (joining needs it). */
   isOwner?: boolean
   /** This computer's old primary.json is no longer accepted. */

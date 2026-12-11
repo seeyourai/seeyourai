@@ -16,7 +16,14 @@ export const isWorkerPath = (pathname: string): boolean => pathname.startsWith(W
 /** The one worker route without a token: it is how a worker gets one (the join token is the credential). */
 export const isEnrollCall = (method: string, pathname: string): boolean => method === 'POST' && pathname === `${WORKER_API}enroll`
 
-export type WorkerVerifier = (req: Request, peer: string | null | undefined) => Promise<Worker | null>
+/**
+ * A worker, or why not: null when the token is no worker's (never was, or revoked); `unverified`
+ * when the token is a worker's, from the machine it enrolled from, but this call could not be vouched
+ * for (Tailscale could not say which machine is calling just then, or the signature is stale or bad).
+ * A token from any other machine is null too: nothing there is worth retrying. Both are refused; only
+ * null tells the worker it was revoked, so a passing refusal never stops it for good.
+ */
+export type WorkerVerifier = (req: Request, peer: string | null | undefined) => Promise<Worker | { refused: 'unverified' } | null>
 
 export function createWorkerVerifier(authDirPath: string, identify: NodeIdentifier, o: { now?: () => number; log?: (line: string) => void } = {}): WorkerVerifier {
   const now = o.now ?? Date.now
@@ -27,13 +34,15 @@ export function createWorkerVerifier(authDirPath: string, identify: NodeIdentifi
     const worker = await verifyWorkerToken(await loadWorkers(authDirPath), token)
     if (!worker) return null
     const who = await identify(peer)
-    if (!who || who.node.nodeId !== worker.nodeId || who.node.nodeId === who.me.nodeId) return null
+    if (!who) return { refused: 'unverified' }
+    // Tailscale named a machine, and it is not this worker's (another node, or the primary itself): not a worker's call at all.
+    if (who.node.nodeId !== worker.nodeId || who.node.nodeId === who.me.nodeId) return null
     const url = new URL(req.url)
     const body = new Uint8Array(await req.clone().arrayBuffer())
     const sig = verifyWorkerSignature(worker.publicKey, { method: req.method, target: url.pathname + url.search, headers: req.headers, body }, now(), seen)
     if (sig !== 'ok') {
       o.log?.(`daemon: WORKER REFUSED '${worker.name}' -> ${req.method} ${url.pathname}: signature ${sig}`)
-      return null
+      return { refused: 'unverified' }
     }
     return worker
   }

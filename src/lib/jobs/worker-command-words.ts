@@ -1,0 +1,25 @@
+// A worker command's state in words for the owner: the card on the Computers page and the CLI.
+// No imports, so the dashboard page can use it too.
+
+/** How long a command may wait for its worker, or run there, before it fails. */
+export const COMMAND_TIMEOUT_MS = 10 * 60 * 1000
+
+/** A failed command's error, in words for the owner (the card and the CLI). */
+export function commandErrorWords(error: string | undefined, worker: string): string {
+  switch (error) {
+    case 'worker_not_connected': return `${worker} did not connect within ${COMMAND_TIMEOUT_MS / 60_000} minutes, so this was not run. Check it on that computer: seeyourai worker status`
+    case 'command_timed_out': return `${worker} took the command but did not report back within ${COMMAND_TIMEOUT_MS / 60_000} minutes`
+    case 'worker_revoked': return `${worker} is no longer an enrolled worker`
+    case 'authorization_failed': return `${worker} could not confirm this command with this computer`
+    case 'invalid_info': return `${worker} sent back information this computer could not read`
+    case 'busy, a job is running': return `${worker} is busy: a job is running. Try again when it finishes`
+    case 'command_failed': return `the command failed on ${worker}`
+    default: return error ?? `the command failed on ${worker}`
+  }
+}
+
+/** What the Update / Restart button says while the owner waits: the worker is not there yet, or it is working on it. */
+export function commandWaitWords(kind: string, status: string, connected: boolean | undefined, worker: string): string {
+  if (status === 'queued' && connected === false) return `Waiting for ${worker} to connect…`
+  return kind === 'update' ? 'Updating…' : kind === 'restart' ? 'Restarting…' : 'Working…'
+}

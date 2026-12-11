@@ -33,6 +33,7 @@ import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, ErrorBox, Panel, Stat } from '../components/basics.tsx'
 import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { RunsList } from '../components/RunsList.tsx'
+import { COMMAND_TIMEOUT_MS, commandErrorWords, commandWaitWords } from '../../lib/jobs/worker-command-words.ts'
 import { ChannelsCheck } from '../components/ChannelsCheck.tsx'
 import { InstallDefaults } from '../components/InstallDefaults.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
@@ -170,6 +171,8 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { work
   const [busy, setBusy] = useState<string | null>(null)
   const [auditWarning, setAuditWarning] = useState(false)
   const [note, setNote] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+  // While a command waits: "Waiting for <worker> to connect…" until it is taken, then "Updating…" and so on.
+  const [waitWords, setWaitWords] = useState<string | null>(null)
   const info = worker.info
 
   const refresh = async () => {
@@ -198,13 +201,17 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { work
         : kind === 'update' ? await api.workerUpdate(worker.name) : await api.workerRestart(worker.name)
       let cmd = start.command
       setAuditWarning(cmd.auditWriteFailed === true)
-      for (let i = 0; i < 41 && cmd.status !== 'done' && cmd.status !== 'failed'; i++) {
+      setWaitWords(commandWaitWords(kind, cmd.status, start.connected, worker.name))
+      // The computer fails a command its worker never took after COMMAND_TIMEOUT_MS; a minute more before this gives up.
+      const giveUpAt = Date.now() + COMMAND_TIMEOUT_MS + 60_000
+      while (cmd.status !== 'done' && cmd.status !== 'failed' && Date.now() < giveUpAt) {
         const res = await api.workerCommand(worker.name, cmd.id, 15)
         cmd = res.command
+        setWaitWords(commandWaitWords(kind, cmd.status, res.connected, worker.name))
         if (cmd.auditWriteFailed) setAuditWarning(true)
       }
       if (cmd.status === 'failed') {
-        setNote({ tone: 'err', text: cmd.error ?? `${kind} failed` })
+        setNote({ tone: 'err', text: commandErrorWords(cmd.error, worker.name) })
       } else if (cmd.status === 'done') {
         if (kind === 'update') {
           setNote(workerUpdateResult(cmd))
@@ -221,6 +228,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { work
       setNote({ tone: 'err', text: e instanceof Error ? e.message : String(e) })
     } finally {
       setBusy(null)
+      setWaitWords(null)
     }
   }
 
@@ -295,11 +303,16 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { work
               {busy === 'info' ? 'Refreshing…' : 'Refresh'}
             </Button>
             <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => setConfirmKind('update')}>
-              {busy === 'update' ? 'Updating…' : 'Update'}
+              {busy === 'update' ? (waitWords ?? 'Updating…') : 'Update'}
             </Button>
             <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => setConfirmKind('restart')}>
-              {busy === 'restart' ? 'Restarting…' : 'Restart'}
+              {busy === 'restart' ? (waitWords ?? 'Restarting…') : 'Restart'}
             </Button>
+          </div>
+        )}
+        {waitWords?.startsWith('Waiting') && (
+          <div role="status" className="tiny mt-2 text-warn" data-testid="worker-command-waiting">
+            {waitWords} The command runs when it does, or fails after {COMMAND_TIMEOUT_MS / 60_000} minutes.
           </div>
         )}
         {auditWarning && <div role="status" className="tiny mt-2 text-warn">Worker command audit write failed.</div>}

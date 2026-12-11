@@ -4,7 +4,7 @@
 
 import { api, relative } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { packageLine, runLine, runsOf, runState, runWhat, type RunHide } from '../run-rows.ts'
+import { awayLine, packageLine, runLine, runsOf, runState, runWhat, type RunHide } from '../run-rows.ts'
 import { Badge } from '@/components/ui/badge'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item'
 import { Section } from './Section.tsx'
@@ -36,6 +36,7 @@ export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { fi
                     <span className="min-w-0 [overflow-wrap:anywhere]">{runWhat(j, hide).join(' · ')}</span>
                   </ItemTitle>
                   <ItemDescription className="text-xs" data-testid="run-line">{runLine(j)}</ItemDescription>
+                  {awayLine(j) && <ItemDescription className="text-xs text-warn" data-testid="run-away">{awayLine(j)}</ItemDescription>}
                   {packageLine(j) && <ItemDescription className="text-xs" data-testid="run-package">{packageLine(j)}</ItemDescription>}
                   <ItemDescription className="text-xs text-faint">
                     {relative(new Date(j.endedAt ?? j.startedAt ?? j.createdAt).toISOString())}{j.reason && j.outcome !== 'done' ? ` · ${j.reason}` : ''}

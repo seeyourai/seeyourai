@@ -131,10 +131,54 @@ export function primaryFetch(primary: PrimaryFile, base: Fetch = fetch, now: () 
 }
 
 async function checkPrimaryIdentity(primary: PrimaryFile, d: Pick<JoinDeps, 'tailnet' | 'resolve'>): Promise<void> {
+  if (await primaryIdentity(primary, d) !== 'ok') throw new Error('the primary no longer matches the enrolled Tailscale node')
+}
+
+/**
+ * Is the primary still the machine this worker enrolled with? 'unknown' when Tailscale (or the
+ * name lookup) cannot say right now, as at startup or under load: nothing is sent to the primary
+ * then, but nothing is given up either. 'mismatch' when Tailscale names another machine (or one that fails the owner checks); 'unknown' only for a lookup that failed.
+ */
+async function primaryIdentity(primary: PrimaryFile, d: Pick<JoinDeps, 'tailnet' | 'resolve'>): Promise<'ok' | 'unknown' | 'mismatch'> {
   const url = new URL(primary.url)
-  const pin = await pinPrimary(url, d)
-  if ('error' in pin || pin.nodeId !== primary.primaryNodeId || pin.ip !== bareHost(url)) {
-    throw new Error('the primary no longer matches the enrolled Tailscale node')
+  const pin = await pinPrimary(url, d).catch(() => ({ error: 'lookup failed' }))
+  if ('error' in pin) return 'answered' in pin ? 'mismatch' : 'unknown'
+  return pin.nodeId === primary.primaryNodeId && pin.ip === bareHost(url) ? 'ok' : 'mismatch'
+}
+
+/** How long an older primary's bare 401s (no `revoked` in the answer) must go on before the worker takes them as a revocation. */
+export const LEGACY_REFUSAL_MS = 3 * 60_000
+
+/**
+ * What a 401 from the primary means. A current primary says `revoked: true` only when it no longer
+ * knows this worker's token; any other refusal (Tailscale could not vouch for this machine just
+ * then, a signature from a clock that is off) is passing, so the worker waits and tries again.
+ */
+export async function refusalOf(res: Response): Promise<'revoked' | 'refused' | 'legacy'> {
+  const b = await res.clone().json().catch(() => null) as { revoked?: unknown } | null
+  return b?.revoked === true ? 'revoked' : b?.revoked === false ? 'refused' : 'legacy'
+}
+
+export const REFUSAL_BACKOFF_MIN_MS = 15_000
+export const REFUSAL_BACKOFF_MAX_MS = 5 * 60_000
+
+/** Counts a run of refusals: revoked at once, an older primary's bare 401s only once they last LEGACY_REFUSAL_MS. */
+function refusals(now: () => number) {
+  let since: number | null = null
+  let wait = REFUSAL_BACKOFF_MIN_MS
+  let legacy = false
+  return {
+    ok: () => { since = null; wait = REFUSAL_BACKOFF_MIN_MS },
+    /** How long to wait after a passing refusal (an older primary's bare 401s stay at 15 s so its revocation lands on time): 15 s, doubling to 5 min, back to 15 s on a good answer. */
+    nextWait(): number { if (legacy) return REFUSAL_BACKOFF_MIN_MS; const w = wait; wait = Math.min(wait * 2, REFUSAL_BACKOFF_MAX_MS); return w },
+    async revoked(res: Response): Promise<boolean> {
+      const kind = await refusalOf(res)
+      legacy = kind === 'legacy'
+      if (kind === 'revoked') return true
+      if (kind === 'refused') { since = null; return false }
+      since ??= now()
+      return now() - since >= LEGACY_REFUSAL_MS
+    },
   }
 }
 
@@ -184,13 +228,17 @@ export interface JoinDeps {
 const bareHost = (u: URL) => u.hostname.replace(/^\[|\]$/g, '')
 
 /** Which tailnet machine the address is: it must be the owner's own (same as this one), untagged, and not this one. */
-async function pinPrimary(u: URL, d: Pick<JoinDeps, 'tailnet' | 'resolve'>): Promise<{ ip: string; nodeId: string } | { error: string }> {
+async function pinPrimary(u: URL, d: Pick<JoinDeps, 'tailnet' | 'resolve'>): Promise<{ ip: string; nodeId: string } | { error: string; answered?: true }> {
   const host = bareHost(u)
   const ip = isIP(host) ? host : await (d.resolve ?? (async (h: string) => (await lookup(h)).address))(host).catch(() => '')
   if (!ip) return { error: `cannot find the address of ${host}` }
   const who = await createNodeIdentifier(d.tailnet)(ip)
-  if (!who) return { error: `${host} (${ip}) is not one of your own untagged computers on this tailnet (or Tailscale is not running here)` }
-  if (who.node.nodeId === who.me.nodeId) return { error: `${host} is this computer: a worker joins another one` }
+  if (!who) {
+    // `answered`: Tailscale did name a machine at this address, but not one that passes the owner checks (another machine now holds it), as against a lookup that failed.
+    const named = await d.tailnet.whois(ip).catch(() => null)
+    return { error: `${host} (${ip}) is not one of your own untagged computers on this tailnet (or Tailscale is not running here)`, ...(named?.ips.includes(ip) ? { answered: true as const } : {}) }
+  }
+  if (who.node.nodeId === who.me.nodeId) return { error: `${host} is this computer: a worker joins another one`, answered: true }
   return { ip, nodeId: who.node.nodeId }
 }
 
@@ -333,6 +381,8 @@ export interface RunDeps {
   log?: (line: string) => void
   /** Told as a job moves along (tests wait on it instead of a clock). */
   onState?: (s: { job: string; state: 'started' | 'reported' | 'killed' | 'finished' | 'cleaned'; pid?: number; detail?: string }) => void
+  /** Told each time the primary answers a poll (it is reachable and accepts this worker). */
+  onConnected?: () => void
   /** Stop after this many jobs (tests). */
   maxJobs?: number
   signal?: AbortSignal
@@ -418,8 +468,9 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const primary = await loadPrimary(d.home)
   if (!primary) return { error: "this computer has not joined a primary: seeyourai worker join '<link>'" }
   const log = d.log ?? ((l: string) => process.stderr.write(`worker: ${l}\n`))
-  try { await checkPrimaryIdentity(primary, d) }
-  catch { return { error: 'the primary no longer matches the enrolled Tailscale node' } }
+  const first = await primaryIdentity(primary, d)
+  if (first === 'mismatch') return { error: 'the primary no longer matches the enrolled Tailscale node' }
+  if (first === 'unknown') return { error: 'Tailscale cannot confirm the primary yet (is Tailscale running and signed in?)' }
   const f = primaryFetch(primary, d.fetch)
   const jobLock = workerJobLockPath(d.home)
   if (!machineLockHeld(jobLock)) await sweepLeftovers(d, log)
@@ -432,16 +483,26 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
 
   let outcome: RunOutcome = { stopped: 'signal' }
   const setOutcome = (o: RunOutcome) => { if (!loopAc.signal.aborted) { outcome = o; loopAc.abort() } }
+  // Before each call: the primary is still the enrolled machine. When Tailscale cannot say right
+  // now, wait and ask again (a running job is left alone); only another machine ends the run.
   const stillPrimary = async () => {
-    if (loopAc.signal.aborted) return false
-    try {
-      await checkPrimaryIdentity(primary, d)
-      return !loopAc.signal.aborted
-    } catch {
-      setOutcome({ error: 'the primary no longer matches the enrolled Tailscale node' })
-      return false
+    let said = false
+    for (;;) {
+      if (loopAc.signal.aborted) return false
+      const id = await primaryIdentity(primary, d)
+      if (loopAc.signal.aborted) return false
+      if (id === 'ok') return true
+      if (id === 'mismatch') {
+        setOutcome({ error: 'the primary no longer matches the enrolled Tailscale node' })
+        return false
+      }
+      if (!said) { log('Tailscale cannot confirm the primary right now; trying again in 15 s'); said = true }
+      await retry(15_000, loopAc.signal, d.pause)
     }
   }
+  const now = d.now ?? Date.now
+  const jobRefusals = refusals(now)
+  const commandRefusals = refusals(now)
 
   const jobLoop = async () => {
     let done = 0
@@ -463,7 +524,15 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         continue
       }
       if (!await stillPrimary()) return
-      if (res.status === 401) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
+      if (res.status === 401) {
+        if (await jobRefusals.revoked(res)) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
+        const w = jobRefusals.nextWait()
+        log(`the primary refused this call for now (it could not verify this computer); trying again in ${w / 1000} s`)
+        await retry(w, loopAc.signal, d.pause)
+        continue
+      }
+      jobRefusals.ok()
+      d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
         job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown }
@@ -517,7 +586,13 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         continue
       }
       if (!await stillPrimary()) return
-      if (res.status === 401) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
+      if (res.status === 401) {
+        if (await commandRefusals.revoked(res)) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
+        await retry(commandRefusals.nextWait(), loopAc.signal, d.pause)
+        continue
+      }
+      commandRefusals.ok()
+      d.onConnected?.()
       if (res.status === 204) {
         if ((d.waitS ?? 25) === 0) await retry(50, loopAc.signal, d.pause)
         continue
@@ -592,7 +667,7 @@ function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDep
   return {
     report: async batch => {
       const res = await f(`${base}/events`, { method: 'POST', headers, body: JSON.stringify(batch), signal: AbortSignal.timeout(20_000) })
-      if (res.status === 401) return 'revoked'
+      if (res.status === 401) return await refusalOf(res) === 'refused' ? { cancel: false } : 'revoked'
       if (res.status === 404 || res.status === 403) return 'gone'
       const b = (await res.json().catch(() => null)) as { cancel?: unknown } | null
       return { cancel: b?.cancel === true }
@@ -1071,8 +1146,8 @@ export async function finishManagement(
       signal: AbortSignal.timeout(20_000),
     }).catch(() => null)
     if (res?.ok) return
-    if (res?.status === 401) return 'revoked'
-    if (res && res.status >= 400 && res.status < 500 && ![408, 429].includes(res.status)) {
+    if (res?.status === 401 && await refusalOf(res) !== 'refused') return 'revoked'
+    if (res && res.status !== 401 && res.status >= 400 && res.status < 500 && ![408, 429].includes(res.status)) {
       log(`id=${claim.id} error=finish_refused status=${res.status}`)
       return
     }
