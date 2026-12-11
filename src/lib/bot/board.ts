@@ -16,7 +16,7 @@
 
 import { readFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, join, sep } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { boardDir, inDefaultSpace, prefixClash, spacesActive } from './board-spaces.ts'
 import { MAX_LINKS, cleanLabel, linksFrom, normalizeLinkUrl } from './board-links.ts'
@@ -421,16 +421,57 @@ const cap = (s: string, n: number) => s.slice(0, n)
 
 interface Loaded { file: string; raw: string; task: BoardTask; mtimeMs: number }
 
+/**
+ * Each card file as last read and parsed, kept while it is the same file (inode, size, mtime and
+ * ctime unchanged). Every board read used to read and parse every card of every board again (Home
+ * and a bot's page ask for all of them, the board watcher compares after each change): ~2,000
+ * cards held the dashboard's one thread for seconds per page (tools/perf/chat-open.ts). Now a
+ * read costs a stat per card, and a parse only for a card that changed. A folder's entries for
+ * files it no longer has go at its next read, and no more than CARD_CACHE_BYTES of card text is
+ * kept. The parsed task is shared between reads: callers do not change it.
+ */
+const cardCache = new Map<string, { sig: string; raw: string; task: BoardTask }>()
+const CARD_CACHE_BYTES = 16 * 1024 * 1024
+let cardCacheBytes = 0
+
+function forgetCard(path: string): void {
+  const c = cardCache.get(path)
+  if (!c) return
+  cardCacheBytes -= c.raw.length
+  cardCache.delete(path)
+}
+
+/** For tests: how many card files are kept parsed. */
+export const cardCacheSize = (): number => cardCache.size
+
 async function readTasks(botDir: string, dir = tasksDir(botDir)): Promise<Loaded[]> {
   const names = (await readdir(dir).catch(() => [] as string[])).filter(n => n.endsWith('.md') && !n.startsWith('.')).sort().slice(0, MAX_TASKS)
+  const listed = new Set(names)
+  const inDir = dir.endsWith(sep) ? dir : dir + sep
+  for (const path of [...cardCache.keys()]) {
+    const rest = path.startsWith(inDir) ? path.slice(inDir.length) : null
+    if (rest !== null && !rest.includes(sep) && !listed.has(rest)) forgetCard(path)
+  }
   const out: Loaded[] = []
   for (const file of names) {
     const path = join(dir, file)
     const st = await stat(path).catch(() => null)
-    if (!st?.isFile() || st.size > MAX_FILE_BYTES) continue
+    if (!st?.isFile() || st.size > MAX_FILE_BYTES) { forgetCard(path); continue }
+    const sig = `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`
+    const hit = cardCache.get(path)
+    if (hit?.sig === sig) {
+      out.push({ file, raw: hit.raw, task: hit.task, mtimeMs: st.mtimeMs })
+      continue
+    }
+    forgetCard(path)
     const raw = await readFile(path, 'utf8').catch(() => '')
     const task = parseTask(raw)
-    if (task) out.push({ file, raw, task, mtimeMs: st.mtimeMs })
+    if (!task) continue
+    if (cardCacheBytes + raw.length <= CARD_CACHE_BYTES) {
+      cardCache.set(path, { sig, raw, task })
+      cardCacheBytes += raw.length
+    }
+    out.push({ file, raw, task, mtimeMs: st.mtimeMs })
   }
   return out
 }
