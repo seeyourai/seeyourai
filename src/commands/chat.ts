@@ -428,6 +428,10 @@ function lastIn(text: string, truncated: boolean): LastChat | null {
 const threadInfos = new Map<string, { sig: string; info: ThreadInfo }>()
 const THREAD_INFOS_MAX = 500
 
+/** Threads the harness uses for its own checks: never in the thread list or the phone feed. */
+export const SWITCH_CHECK_THREAD = 'switch-check'
+export const HIDDEN_THREADS: ReadonlySet<string> = new Set([SWITCH_CHECK_THREAD])
+
 export async function listThreads(home: string, bot: string): Promise<ThreadInfo[]> {
   await migrateLegacy(home, bot)
   let files: string[] = []
@@ -439,6 +443,7 @@ export async function listThreads(home: string, bot: string): Promise<ThreadInfo
   const infos: ThreadInfo[] = []
   for (const f of files) {
     const id = f.replace(/\.jsonl$/, '')
+    if (HIDDEN_THREADS.has(id)) continue
     // Each chat open lists the threads, and a thread is megabytes: a file is read again only
     // when its size or mtime changed (every message, edit and reaction is an append).
     const file = threadPath(home, bot, id)

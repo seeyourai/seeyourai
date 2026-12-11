@@ -8,6 +8,8 @@ import { HOUR, MIN, hostStandIns, psStandIn, standIns, startExample, type StageC
 
 const BOTS = [
   { name: 'helperbot', pane: 1000, tool: 'claude', env: ["BOT_CMD='claude --model opus --channels plugin:telegram@claude-plugins-official server:mail server:web'", 'TELEGRAM_BOT_TOKEN=000000:example'] },
+  // Switched to Grok Build a moment ago, did not come up, and was switched back (the page says why).
+  { name: 'scoutbot', pane: 1010, tool: 'claude', env: ["BOT_CMD='claude --model opus --channels server:mail server:web'"] },
 ]
 
 function exampleMachine(root: string, host: string, now: number): void {
@@ -21,6 +23,9 @@ function exampleMachine(root: string, host: string, now: number): void {
     writeFileSync(join(dir, 'AGENTS.md'), `# ${b.name}\n`)
     writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, ...b.env].join('\n') + '\n')
   }
+  const providers = join(home, 'providers', 'scoutbot')
+  mkdirSync(providers, { recursive: true })
+  writeFileSync(join(providers, 'harness-switch-last.json'), JSON.stringify({ outcome: 'switched-back', from: 'claude-code', to: 'grok', reason: 'Grok Build plan used up (weekly limit reached)', at: now - 4 * MIN }) + '\n')
   writeFileSync(join(root, 'bots', 'helperbot', 'CLAUDE.md'), '# helperbot\n@PURPOSE.md\n@memory/MEMORY.md\n')
   const thread = (bot: string, rows: [string, 'in' | 'out', string, number][]) => {
     const dir = join(home, 'channels', bot, 'web', 'threads')

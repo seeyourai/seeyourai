@@ -17,7 +17,8 @@ import { mergeRemoteFleet } from '../lib/channels/remote-fleet.ts'
 import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.ts'
 import { gatherTelemetry } from '../lib/claude/telemetry.ts'
 import { ACTIVITY_LIMIT, readChannelActivity } from '../lib/claude/channel-activity.ts'
-import { declaredProjectsRoot, providerUrl } from '../lib/bot/provider.ts'
+import { clearSwitchRecord } from './harness-switch-watch.ts'
+import { declaredProjectsRoot, providerStateDir, providerUrl } from '../lib/bot/provider.ts'
 import { ollamaModels, isOllamaModel } from '../lib/harness/ollama-models.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { readTelegramLog } from '../lib/channels/telegram-log.ts'
@@ -467,6 +468,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
           // No System default here: launch refuses a provider bot without a model.
           if (!model || !isOllamaModel(model)) return no('model: the name of a model installed in Ollama', 400)
           await configSet(botsDir, ref.name, 'BOT_PROVIDER_MODEL', model)
+          clearSwitchRecord(providerStateDir(homeOf(o), ref.name))
           return Response.json({ ok: true, configured: model, restart: true }, nostore)
         }
         if (model === null || (model && !isModelId(model))) return no('model: an id from the list, or "" for the default', 400)
@@ -477,6 +479,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         let next = kind === 'grok' ? withGrokModel(launchCmd, model) : kind === 'codex' ? withCodexModel(launchCmd, model) : kind === 'antigravity' ? withModelFlag(launchCmd, '--model', model) : withClaudeModel(launchCmd, model)
         if (kind === 'codex' && typeof effort === 'string') next = withCodexEffort(next, effort)
         await configSet(botsDir, ref.name, 'BOT_CMD', next)
+        clearSwitchRecord(providerStateDir(homeOf(o), ref.name)) // a model change with no restart is not a switch to check
         return Response.json({ ok: true, configured: kind === 'grok' ? grokModelOf(next) : kind === 'codex' ? codexModelOf(next) : modelOf(next), restart: true }, nostore)
       }
       // ?harness=<tool>: the models a tool would offer this bot, to choose from before switching to it.

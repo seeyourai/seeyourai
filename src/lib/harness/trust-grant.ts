@@ -5,7 +5,7 @@
 // fresh, and the grant is used up by the answer. Anything else is left to a person.
 
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, isAbsolute } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 
 export const TRUST_GRANT_NAME = 'trust-grant.json'
@@ -16,10 +16,17 @@ export interface TrustGrant { harness: string; dir: string; at: number }
 
 const real = (dir: string): string => { try { return realpathSync(dir) } catch { return dir } }
 
+/** Is the state folder inside the agent's own folder? The agent can write there, so a grant kept in it could be forged. */
+export function stateInsideBotDir(stateDir: string, botDir: string): boolean {
+  const rel = relative(real(botDir), real(stateDir))
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
 /** Save the grant for `harness`, for the folder `botDir` the tool is started in. `stateDir` is the agent's state under the seeyourai home. */
 export function writeTrustGrant(stateDir: string, botDir: string, harness: string, at: number = Date.now()): TrustGrant {
   const grant: TrustGrant = { harness, dir: real(botDir), at }
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  if (stateInsideBotDir(stateDir, botDir)) throw new Error('The agent state folder is inside the agent folder, so a trust grant is not kept there.')
   if (lstatSync(stateDir).isSymbolicLink()) throw new Error('The agent state folder is a link.')
   writeFileAtomicSync(join(stateDir, TRUST_GRANT_NAME), `${JSON.stringify(grant)}\n`, { mode: 0o600 })
   return grant
@@ -35,6 +42,7 @@ const lstatExists = (p: string): boolean => { try { lstatSync(p); return true } 
 /** Is there a fresh grant for exactly this tool and this folder? Anything unreadable, old or different is no. */
 export function hasTrustGrant(stateDir: string, botDir: string, harness: string, now: number = Date.now()): boolean {
   try {
+    if (stateInsideBotDir(stateDir, botDir)) return false
     const path = join(stateDir, TRUST_GRANT_NAME)
     if (!lstatSync(path).isFile()) return false
     const g = JSON.parse(readFileSync(path, 'utf8')) as Partial<TrustGrant> | null

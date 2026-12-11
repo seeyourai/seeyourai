@@ -1,5 +1,6 @@
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import type { PreflightResult } from '../lib/harness/preflight-types.ts'
+import type { HarnessSwitchStatus } from '../lib/harness/switch-status.ts'
 import { deadlineFor, fetchWithin, READ_DEADLINE_MS } from './fetch-deadline.ts'
 import type { ComputerInsights } from '../lib/insights/types.ts'
 // Typed client for the dashboard's own JSON API. Add no endpoint just for the UI:
@@ -1242,6 +1243,8 @@ export const api = {
   setBotModel: (bot: string, model: string, effort?: string) => postJSON<{ ok: true; configured: string | null; restart: true }>(`/api/bot/${encodeURIComponent(bot)}/model`, { model, effort }),
   botModelChoicesFor: (bot: string, harness: RunsOnId) => getJSON<Pick<BotModelInfo, 'choices'>>(`/api/bot/${encodeURIComponent(bot)}/model?choices=1&harness=${harness}`),
   botHarness: (bot: string) => getJSON<BotHarnessState>(`/api/bot/${encodeURIComponent(bot)}/harness`),
+  /** How the last Switch & restart is going. */
+  botHarnessSwitch: (bot: string) => getJSON<HarnessSwitchStatus>(`/api/bot/${encodeURIComponent(bot)}/harness/switch`),
   botPreflight: (bot: string, to: RunsOnId, model: string) => getJSON<PreflightResult>(`/api/bot/${encodeURIComponent(bot)}/harness/preflight?to=${to}&model=${encodeURIComponent(model)}`),
   setBotHarness: (bot: string, harness: RunsOnId, model: string, effort?: string, then: { trust?: boolean; restart?: boolean } = {}) => postJSON<{ ok: true; changed: boolean; current: RunsOnId; model: string | null; notes: string[]; restart: boolean; restarted?: boolean; restartError?: string }>(`/api/bot/${encodeURIComponent(bot)}/harness`, { harness, model, effort, ...then }),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
