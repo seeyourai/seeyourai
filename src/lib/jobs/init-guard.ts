@@ -16,6 +16,7 @@ export const BUNDLED_COMMANDS = new Set([
   'agents', 'auto-mode-setup', 'autocompact', 'clear', 'color', 'compact', 'config', 'output-style', 'context', 'effort', 'fast', 'focus',
   'heapdump', 'mcp', 'model', '__remote-workflow', 'workflow-launch-exec', 'reload-plugins', 'reload-skills', 'rename', 'usage', 'insights',
   'recap', 'goal', 'list-agents', 'team-onboarding', 'help', 'cost', 'status', 'resume', 'review', 'login', 'logout', 'memory', 'permissions', 'plugin',
+  'usage-credits', 'extra-usage',
   'add-dir', 'bug', 'export', 'hooks', 'ide', 'pr-comments', 'release-notes', 'terminal-setup', 'vim', 'tasks', 'rewind', 'btw', 'copy', 'diff',
 ])
 export const BUNDLED_AGENTS = new Set(['claude', 'Explore', 'general-purpose', 'Plan', 'statusline-setup', 'claude-code-guide', 'web-fetch'])
