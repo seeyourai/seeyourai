@@ -13,7 +13,7 @@ import { isIP } from 'node:net'
 import { commandExists, execCapture } from '../system/proc.ts'
 import { UNVERIFIED } from '../channels/mail-address.ts'
 import { normalizeIp } from './peer-access.ts'
-import type { ListedHost } from './auth-store.ts'
+import { updateAuth, type ListedHost } from './auth-store.ts'
 
 export { UNVERIFIED }
 
@@ -203,3 +203,37 @@ export const HOST_CALL = { 'x-seeyourai-call': 'host' } as const
  */
 export const isHostCall = (req: Request): boolean =>
   isIP((req.headers.get('host') ?? '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '')) !== 0 && req.headers.get('x-seeyourai-call') === 'host' && !req.headers.has('origin') && ![...req.headers.keys()].some(h => h.startsWith('sec-fetch-'))
+
+/**
+ * List a machine (`seeyourai auth hosts add`, and the dashboard's Add computer): found on the owner's tailnet by
+ * name, kept as its node id. One place, so the terminal and the page cannot drift. Whether the caller may do this
+ * is the caller's to check.
+ */
+export async function addListedHost(dir: string, name: string, o: { chat?: boolean; tailnet?: Tailnet; now?: number } = {}): Promise<{ host: ListedHost } | { error: string }> {
+  const r = await findHost(name, o.tailnet ?? localTailnet)
+  if ('error' in r) return r
+  const n = r.node
+  const host: ListedHost = { name: n.name, nodeId: n.nodeId, addedAt: o.now ?? Date.now(), ...(o.chat ? { chat: true } : {}) }
+  await updateAuth(dir, s => ({ ...s, hosts: [...s.hosts.filter(h => h.nodeId !== n.nodeId && h.name !== n.name), host] }))
+  return { host }
+}
+
+/** Take a machine off the list: whether it was there. */
+export async function removeListedHost(dir: string, name: string): Promise<boolean> {
+  const gone = name.trim().toLowerCase()
+  let there = false
+  await updateAuth(dir, s => {
+    const hosts = s.hosts.filter(h => h.name !== gone)
+    there = hosts.length !== s.hosts.length
+    return there ? { ...s, hosts } : null
+  })
+  return there
+}
+
+/** The owner's own tailnet machines that are not listed yet: what the Add computer box suggests. [] when Tailscale cannot say. */
+export async function unlistedHosts(listed: readonly ListedHost[], net: Tailnet = localTailnet): Promise<string[]> {
+  const st = await net.status()
+  if (!st || st.self.tagged) return []
+  const have = new Set(listed.map(h => h.nodeId))
+  return st.peers.filter(p => !p.tagged && sameOwner(p, st.self) && !have.has(p.nodeId) && label(p.name) && label(p.name) !== UNVERIFIED).map(p => p.name).sort()
+}
