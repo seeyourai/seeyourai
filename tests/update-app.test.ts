@@ -1,5 +1,5 @@
 // The release's Android app, fetched for the dashboard to offer (src/commands/update-app.ts):
-// against a local stand-in for GitHub (Bun.serve on port 0) that serves a release's API JSON and
+// with injected responses for a release's API JSON and
 // a folder of its files, as SEEYOURAI_RELEASE_URL names one. A temp folder is the seeyourai home
 // and another the binary's; the "binaries" are shell scripts that print their version. Nothing
 // here reaches the network, launchd or a real dashboard.
@@ -23,8 +23,8 @@ const BIN = 'seeyourai-linux-x64'
 /** A stand-in APK: bytes, big enough to come in several chunks. */
 const apkOf = (version: string) => `PK-apk-${version}-`.repeat(40_000)
 
-let root: string, home: string, binary: string, base: string
-let server: ReturnType<typeof Bun.serve>
+let root: string, home: string, binary: string
+const base = 'https://releases.example.invalid'
 /** The folder's files, by name; what is missing answers 404. */
 let files: Record<string, string>
 /** The API's release: its tag and which of the folder's files it lists. */
@@ -49,35 +49,29 @@ beforeEach(() => {
   writeFileSync(binary, script('2026.12.1'), { mode: 0o755 })
   seen = []
   release('2026.12.2')
-  server = Bun.serve({
-    port: 0,
-    hostname: '127.0.0.1',
-    fetch(req) {
-      const u = new URL(req.url)
-      seen.push(u.pathname)
-      const p = u.pathname.split('/').filter(Boolean)
-      if (p.slice(0, 5).join('/') === 'repos/o/r/releases/tags' || p.join('/') === 'repos/o/r/releases/latest') {
-        if (p[5] && decodeURIComponent(p[5]) !== ghTag) return new Response('{"message":"Not Found"}', { status: 404 })
-        return Response.json({ tag_name: ghTag, assets: ghAssets.map(n => ({ name: n, url: `${base}/api/${n}`, browser_download_url: `${base}/folder/${n}` })) })
-      }
-      if (p[0] === 'folder') {
-        const f = files[p[1]!]
-        if (f === undefined) return new Response('', { status: 404 })
-        return new Response(f)
-      }
-      return new Response('', { status: 404 })
-    },
-  })
-  base = `http://127.0.0.1:${server.port}`
 })
+const http = Object.assign(async (url: string | URL | Request, _init?: RequestInit) => {
+  const u = new URL(url instanceof Request ? url.url : url)
+  seen.push(u.pathname)
+  const p = u.pathname.split('/').filter(Boolean)
+  if (p.slice(0, 5).join('/') === 'repos/o/r/releases/tags' || p.join('/') === 'repos/o/r/releases/latest') {
+    if (p[5] && decodeURIComponent(p[5]) !== ghTag) return new Response('{"message":"Not Found"}', { status: 404 })
+    return Response.json({ tag_name: ghTag, assets: ghAssets.map(n => ({ name: n, url: `${base}/api/${n}`, browser_download_url: `${base}/folder/${n}` })) })
+  }
+  if (p[0] === 'folder') {
+    const f = files[p[1]!]
+    if (f === undefined) return new Response('', { status: 404 })
+    return new Response(f)
+  }
+  return new Response('', { status: 404 })
+}, { preconnect: fetch.preconnect })
 afterEach(() => {
-  server.stop(true)
   rmSync(root, { recursive: true, force: true })
 })
 
 const api = () => `${base}/repos/o/r/releases`
 const folderRel = (): FoundRelease => ({ version: null, where: 'folder', file: n => ({ api: null, browser: `${base}/folder/${n}` }), token: null })
-const githubRel = (tag = ghTag) => findRelease(releaseSource({}, api()), tag, { token: async () => null })
+const githubRel = (tag = ghTag) => findRelease(releaseSource({}, api()), tag, { token: async () => null, fetch: http })
 const androidDir = () => join(home, 'android')
 const apkDownloads = () => seen.filter(s => s.endsWith(`/${ANDROID_APK_ASSET}`))
 /** An offer already there, as publish-local.sh writes one. */
@@ -92,7 +86,7 @@ const offerExisting = (versionCode: number, versionName: string) => {
 
 describe('offerReleaseApp', () => {
   test('the release has it: checked, put in place with a latest.json the dashboard serves', async () => {
-    const r = await offerReleaseApp(folderRel(), '2026.12.2', home)
+    const r = await offerReleaseApp(folderRel(), '2026.12.2', home, { fetch: http })
     const apk = apkOf('2026.12.2')
     expect(r).toEqual({ kind: 'offered', build: { versionCode: 26120299, versionName: '2026.12.2', sha256: sha(apk), size: apk.length, file: 'seeyourai-2026.12.2.apk' } })
     expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', 'seeyourai-2026.12.2.apk'])
@@ -105,19 +99,19 @@ describe('offerReleaseApp', () => {
 
   test('through GitHub’s API too; a beta keeps its suffix', async () => {
     release('2026.12.3-beta.1')
-    const r = await offerReleaseApp(await githubRel(), '2026.12.3-beta.1', home)
+    const r = await offerReleaseApp(await githubRel(), '2026.12.3-beta.1', home, { fetch: http })
     expect(r).toMatchObject({ kind: 'offered', build: { versionCode: 26120301, versionName: '2026.12.3-beta.1', file: 'seeyourai-2026.12.3-beta.1.apk' } })
   })
 
   test('a release without the app: one quiet line, nothing downloaded, the offer left as it is', async () => {
     const mine = offerExisting(7, '0.4.1')
     release('2026.12.2', { apk: false })
-    const r = await offerReleaseApp(await githubRel(), '2026.12.2', home)
+    const r = await offerReleaseApp(await githubRel(), '2026.12.2', home, { fetch: http })
     expect(r).toEqual({ kind: 'absent' })
     expect(describeAppOffer(r, '2026.12.2')).toBe('app: release 2026.12.2 carries no Android app; what is on offer stays as it is.')
     expect(seen.filter(s => s.startsWith('/folder/'))).toEqual([]) // GitHub lists no such asset: nothing asked for
     // A folder cannot list: its SHA256SUMS has no line for it, and the APK is never asked for.
-    expect(await offerReleaseApp(folderRel(), '2026.12.2', home)).toEqual({ kind: 'absent' })
+    expect(await offerReleaseApp(folderRel(), '2026.12.2', home, { fetch: http })).toEqual({ kind: 'absent' })
     expect(apkDownloads()).toEqual([])
     expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', mine])
     expect(await androidBuild(home)).toMatchObject({ build: { versionCode: 7 } })
@@ -127,7 +121,7 @@ describe('offerReleaseApp', () => {
     const mine = offerExisting(7, '0.4.1')
     const before = readFileSync(join(androidDir(), 'latest.json'), 'utf8')
     release('2026.12.2', { sums: `${sha('something else')}  ${ANDROID_APK_ASSET}\n` })
-    const r = await offerReleaseApp(folderRel(), '2026.12.2', home)
+    const r = await offerReleaseApp(folderRel(), '2026.12.2', home, { fetch: http })
     expect(r.kind).toBe('failed')
     expect(describeAppOffer(r, '2026.12.2')).toContain(`${ANDROID_APK_ASSET} does not match SHA256SUMS`)
     expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', mine])
@@ -138,7 +132,7 @@ describe('offerReleaseApp', () => {
     const mine = offerExisting(7, '0.4.1')
     // The APK's body breaks off part way (the server's own stream is fine; the client's is cut).
     const cut: typeof fetch = Object.assign(async (url: string | URL | Request, init?: RequestInit) => {
-      const r = await fetch(url, init)
+      const r = await http(url, init)
       if (!String(url).endsWith(ANDROID_APK_ASSET)) return r
       const half = new Uint8Array(await r.arrayBuffer()).slice(0, 100_000)
       let sent = false
@@ -153,31 +147,31 @@ describe('offerReleaseApp', () => {
 
   test('an older offer is replaced, and its APK removed; the same one again downloads nothing', async () => {
     offerExisting(7, '0.4.1')
-    expect((await offerReleaseApp(folderRel(), '2026.12.2', home)).kind).toBe('offered')
+    expect((await offerReleaseApp(folderRel(), '2026.12.2', home, { fetch: http })).kind).toBe('offered')
     expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', 'seeyourai-2026.12.2.apk'])
     seen = []
-    const again = await offerReleaseApp(folderRel(), '2026.12.2', home)
+    const again = await offerReleaseApp(folderRel(), '2026.12.2', home, { fetch: http })
     expect(again.kind).toBe('current')
     expect(apkDownloads()).toEqual([])
     // The next release replaces it.
     release('2026.12.3')
-    expect((await offerReleaseApp(folderRel(), '2026.12.3', home)).kind).toBe('offered')
+    expect((await offerReleaseApp(folderRel(), '2026.12.3', home, { fetch: http })).kind).toBe('offered')
     expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', 'seeyourai-2026.12.3.apk'])
   })
 
   test('a newer offer is kept without a download, unless asked to replace it', async () => {
     const mine = offerExisting(99_000_000, '9.9.9')
-    const r = await offerReleaseApp(folderRel(), '2026.12.2', home)
+    const r = await offerReleaseApp(folderRel(), '2026.12.2', home, { fetch: http })
     expect(r).toMatchObject({ kind: 'kept', build: { versionCode: 99_000_000 } })
     expect(describeAppOffer(r, '2026.12.2')).toContain('newer than 2026.12.2')
     expect(seen).toEqual([])
     expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', mine])
-    expect(await offerReleaseApp(folderRel(), '2026.12.2', home, { replaceNewer: true })).toMatchObject({ kind: 'offered' })
+    expect(await offerReleaseApp(folderRel(), '2026.12.2', home, { replaceNewer: true, fetch: http })).toMatchObject({ kind: 'offered' })
     expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', 'seeyourai-2026.12.2.apk'])
   })
 
   test('not a release (a dev build): nothing to name, nothing asked of the network', async () => {
-    const r = await offerReleaseApp(folderRel(), '2026.12.2-dev+abc1234', home)
+    const r = await offerReleaseApp(folderRel(), '2026.12.2-dev+abc1234', home, { fetch: http })
     expect(r.kind).toBe('skipped')
     expect(seen).toEqual([])
     expect(existsSync(androidDir())).toBe(false)
@@ -193,6 +187,7 @@ const deps = (over: Partial<BinaryUpdateDeps> = {}): BinaryUpdateDeps & { lines:
     out: l => lines.push(l),
     env: { SEEYOURAI_RELEASE_URL: `${base}/folder` },
     api: api(),
+    fetch: http,
     token: async () => null,
     exec: (cmd, x) => execCapture(cmd, x),
     platform: 'linux',
@@ -200,12 +195,12 @@ const deps = (over: Partial<BinaryUpdateDeps> = {}): BinaryUpdateDeps & { lines:
     daemon: async () => ({ service: false, why: 'not a service here' }),
     runningBots: async () => [],
     onSignal: () => () => {},
-    app: async (rel, v, x) => describeAppOffer(await offerReleaseApp(rel, v, home, x), v),
+    app: async (rel, v, x) => describeAppOffer(await offerReleaseApp(rel, v, home, { ...x, fetch: http }), v),
     ...over,
   }
 }
 const update = (d: BinaryUpdateDeps, o: { current?: string; tag?: string } = {}) =>
-  runBinaryUpdate({ home, dir: binary, binary, current: o.current ?? '2026.12.1', tag: o.tag, yes: true, confirm: null }, d)
+  runBinaryUpdate({ home, dir: binary, binary, current: o.current ?? '2026.12.1', tag: o.tag }, d)
 
 describe('seeyourai update, binary install, and the app', () => {
   test('an update offers the same release’s app', async () => {
@@ -283,7 +278,7 @@ describe('seeyourai update, binary install, and the app', () => {
 
   test('--check fetches nothing for the app', async () => {
     const d = deps()
-    expect(await runBinaryUpdate({ home, dir: binary, binary, current: '2026.12.1', check: true, confirm: null }, d)).toBe(EXIT.available)
+    expect(await runBinaryUpdate({ home, dir: binary, binary, current: '2026.12.1', check: true }, d)).toBe(EXIT.ok)
     expect(apkDownloads()).toEqual([])
     expect(existsSync(androidDir())).toBe(false)
   })
@@ -292,7 +287,7 @@ describe('seeyourai update, binary install, and the app', () => {
 describe('seeyourai update --app', () => {
   const fetchDeps = (env: Record<string, string>) => {
     const lines: string[] = []
-    return { lines, d: { out: (l: string) => lines.push(l), env, api: api(), token: async () => null, exec: (cmd: string[], x?: { timeoutMs?: number }) => execCapture(cmd, x), platform: 'linux', arch: 'x64' } }
+    return { lines, d: { out: (l: string) => lines.push(l), env, api: api(), fetch: http, token: async () => null, exec: (cmd: string[], x?: { timeoutMs?: number }) => execCapture(cmd, x), platform: 'linux', arch: 'x64' } }
   }
 
   test('from GitHub: the release installed now', async () => {

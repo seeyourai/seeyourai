@@ -5,8 +5,8 @@
 //   when    after `seeyourai update` puts a release's binary in place, and when it finds the
 //           binary already current (so a release whose app came late is picked up on the next
 //           run); `seeyourai update --app` on its own; install.sh --binary after a first install
-//   from    the same place the binary came from: GitHub's release (with the same token for a
-//           private repository), or the folder SEEYOURAI_RELEASE_URL names
+//   from    the same place the binary came from: GitHub's release or the folder
+//           SEEYOURAI_RELEASE_URL names
 //   check   the APK's line in that release's SHA256SUMS; the download is streamed to a temporary
 //           file in <home>/android/ and hashed as it goes, never held in memory
 //   offer   rename the APK in under its own name, then write latest.json (temporary file +
@@ -177,7 +177,7 @@ export async function runAppFetch(o: AppFetchOpts, d: AppFetchDeps): Promise<num
   const source = releaseSource(d.env ?? process.env, d.api)
   let rel: FoundRelease
   try {
-    rel = await findRelease(source, `v${o.current}`, d)
+    rel = await findRelease(source, `v${o.current}`, d, say)
     if (source.kind === 'folder') {
       const asset = releaseAsset(d.platform ?? process.platform, d.arch ?? process.arch)
       if (!asset) throw new Error(noAssetFor(d.platform ?? process.platform, d.arch ?? process.arch))

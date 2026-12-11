@@ -1,6 +1,6 @@
 // `seeyourai update` in a binary install: the rules (lib/core/binary-install.ts), then the
-// whole update against a local stand-in for GitHub (Bun.serve on port 0) that serves the API,
-// a private asset download with its signed redirect, and a folder of release files. The
+// whole update with an injected GitHub and release folder, serving the API,
+// an authenticated asset download with its signed redirect, and a folder of release files. The
 // "binary" is a small shell script that prints `seeyourai <version>`; a temp folder stands in
 // for the binary's. Nothing here reaches the network, launchd or a real dashboard.
 
@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import {
   compressedAsset, describeBinaryPlan, parseGithubRelease, pickBinaryDownload, planBinaryUpdate, printedVersion, releaseAsset, releaseSource, releaseTag, sha256Of,
 } from '../src/lib/core/binary-install.ts'
-import { githubToken, runBinaryUpdate, type BinaryUpdateDeps, type BinaryUpdateOpts, type Exec } from '../src/commands/update-binary.ts'
+import { findRelease, githubToken, runBinaryUpdate, type BinaryUpdateDeps, type BinaryUpdateOpts, type Exec } from '../src/commands/update-binary.ts'
 import { lockHolderMe, takeUpdateLocks, updateLockHolder } from '../src/commands/update-lock.ts'
 import { readUpdateState, updateFiles } from '../src/commands/update-state.ts'
 import { EXIT } from '../src/commands/update-run.ts'
@@ -119,13 +119,13 @@ interface FakeRelease { tag: string; body: string; sums?: string; prerelease?: b
 let root: string
 let home: string
 let binary: string
-let server: ReturnType<typeof Bun.serve>
-let base: string
+const base = 'https://releases.example.invalid'
+let http: typeof fetch
 let releases: FakeRelease[]
 /** Requests the stand-in got: path, and whether it carried a token. */
 let seen: { path: string; auth: string | null }[]
-/** A private repository: browser downloads 404 and the API wants the token. */
-let isPrivate: boolean
+/** When anonymous release lookup is refused, serve assets through the API. */
+let requiresToken: boolean
 let out: string[]
 
 const OLD = script('2026.12.1')
@@ -143,7 +143,7 @@ beforeEach(() => {
     { tag: 'v2026.12.3-beta.1', body: script('2026.12.3-beta.1'), prerelease: true },
   ]
   seen = []
-  isPrivate = false
+  requiresToken = false
   out = []
   const json = (r: FakeRelease) => ({
     tag_name: r.tag,
@@ -163,56 +163,51 @@ beforeEach(() => {
     }
     return null
   }
-  server = Bun.serve({
-    port: 0,
-    hostname: '127.0.0.1',
-    fetch(req) {
-      const u = new URL(req.url)
-      const auth = req.headers.get('authorization')
-      seen.push({ path: u.pathname, auth })
-      const p = u.pathname.split('/').filter(Boolean)
-      const authed = auth === `Bearer ${TOKEN}`
-      if (isPrivate && p[0] !== 'signed' && p[0] !== 'dl' && p[0] !== 'folder' && !authed) return new Response('{"message":"Not Found"}', { status: 404 })
-      // GET /repos/o/r/releases/latest: the newest that is not a pre-release.
-      if (p.join('/') === 'repos/o/r/releases/latest') {
-        const r = releases.filter(x => !x.prerelease).at(-1)
-        return r ? Response.json(json(r)) : new Response('{"message":"Not Found"}', { status: 404 })
-      }
-      if (p.slice(0, 5).join('/') === 'repos/o/r/releases/tags') {
-        const r = releases.find(x => x.tag === decodeURIComponent(p[5]!))
-        return r ? Response.json(json(r)) : new Response('{"message":"Not Found"}', { status: 404 })
-      }
-      // An asset through the API: a redirect to a signed URL, as GitHub answers.
-      if (p[0] === 'api' && p[1] === 'assets') {
-        if (req.headers.get('accept') !== 'application/octet-stream') return new Response('{"message":"json"}', { status: 415 })
-        return new Response(null, { status: 302, headers: { location: `${base}/signed/${p[2]}/${p[3]}?X-Amz-Signature=abc` } })
-      }
-      // The signed URL refuses a second credential, as S3 does.
-      if (p[0] === 'signed') {
-        if (auth) return new Response('Only one auth mechanism allowed', { status: 400 })
-        const r = releases.find(x => x.tag === p[1])
-        const f = r && file(r, p[2]!)
-        return f === null || f === undefined ? new Response('', { status: 404 }) : new Response(f)
-      }
-      if (p[0] === 'dl') {
-        if (isPrivate) return new Response('Not Found', { status: 404 })
-        const r = releases.find(x => x.tag === p[1])
-        const f = r && file(r, p[2]!)
-        return f === null || f === undefined ? new Response('', { status: 404 }) : new Response(f)
-      }
-      // A folder of one release's files, as install.sh reads SEEYOURAI_RELEASE_URL.
-      if (p[0] === 'folder') {
-        const r = releases.find(x => x.tag === 'v2026.12.2')!
-        const f = file(r, p[1]!)
-        return f === null ? new Response('', { status: 404 }) : new Response(f)
-      }
-      return new Response('', { status: 404 })
-    },
-  })
-  base = `http://127.0.0.1:${server.port}`
+  http = Object.assign(async (url: string | URL | Request, init?: RequestInit) => {
+    const u = new URL(url instanceof Request ? url.url : url)
+    const headers = new Headers(init?.headers ?? (url instanceof Request ? url.headers : undefined))
+    const auth = headers.get('authorization')
+    seen.push({ path: u.pathname, auth })
+    const p = u.pathname.split('/').filter(Boolean)
+    const authed = auth === `Bearer ${TOKEN}`
+    if (requiresToken && p[0] !== 'signed' && p[0] !== 'dl' && p[0] !== 'folder' && !authed) return new Response('{"message":"Not Found"}', { status: 404 })
+    // GET /repos/o/r/releases/latest: the newest that is not a pre-release.
+    if (p.join('/') === 'repos/o/r/releases/latest') {
+      const r = releases.filter(x => !x.prerelease).at(-1)
+      return r ? Response.json(json(r)) : new Response('{"message":"Not Found"}', { status: 404 })
+    }
+    if (p.slice(0, 5).join('/') === 'repos/o/r/releases/tags') {
+      const r = releases.find(x => x.tag === decodeURIComponent(p[5]!))
+      return r ? Response.json(json(r)) : new Response('{"message":"Not Found"}', { status: 404 })
+    }
+    // An asset through the API: a redirect to a signed URL, as GitHub answers.
+    if (p[0] === 'api' && p[1] === 'assets') {
+      if (headers.get('accept') !== 'application/octet-stream') return new Response('{"message":"json"}', { status: 415 })
+      return new Response(null, { status: 302, headers: { location: `${base}/signed/${p[2]}/${p[3]}?X-Amz-Signature=abc` } })
+    }
+    // The signed URL refuses a second credential, as S3 does.
+    if (p[0] === 'signed') {
+      if (auth) return new Response('Only one auth mechanism allowed', { status: 400 })
+      const r = releases.find(x => x.tag === p[1])
+      const f = r && file(r, p[2]!)
+      return f === null || f === undefined ? new Response('', { status: 404 }) : new Response(f)
+    }
+    if (p[0] === 'dl') {
+      if (requiresToken) return new Response('Not Found', { status: 404 })
+      const r = releases.find(x => x.tag === p[1])
+      const f = r && file(r, p[2]!)
+      return f === null || f === undefined ? new Response('', { status: 404 }) : new Response(f)
+    }
+    // A folder of one release's files, as install.sh reads SEEYOURAI_RELEASE_URL.
+    if (p[0] === 'folder') {
+      const r = releases.find(x => x.tag === 'v2026.12.2')!
+      const f = file(r, p[1]!)
+      return f === null ? new Response('', { status: 404 }) : new Response(f)
+    }
+    return new Response('', { status: 404 })
+  }, { preconnect: fetch.preconnect })
 })
 afterEach(() => {
-  server.stop(true)
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -235,6 +230,7 @@ const service = (health: boolean[] = [true]): DaemonControl => ({
 const deps = (over: Partial<BinaryUpdateDeps> = {}): BinaryUpdateDeps => ({
   out: l => out.push(l),
   env: {},
+  fetch: http,
   api: `${base}/repos/o/r/releases`,
   token: async () => null,
   exec: exec(),
@@ -246,7 +242,7 @@ const deps = (over: Partial<BinaryUpdateDeps> = {}): BinaryUpdateDeps => ({
   ...over,
 })
 const run = (o: Partial<BinaryUpdateOpts> = {}, d: Partial<BinaryUpdateDeps> = {}) =>
-  runBinaryUpdate({ home, dir: binary, binary, current: '2026.12.1', yes: true, confirm: null, ...o }, deps(d))
+  runBinaryUpdate({ home, dir: binary, binary, current: '2026.12.1', ...o }, deps(d))
 
 /** The binary's folder holds the binary and nothing else: no temporary file, no kept copy, no lock left. */
 const onlyTheBinary = () => expect(readdirSync(join(root, 'bin'))).toEqual(['seeyourai'])
@@ -283,9 +279,7 @@ describe('seeyourai update, binary install', () => {
 
   test('--version, with or without its v; an older one is a downgrade and says so', async () => {
     writeFileSync(binary, script('2026.12.2'))
-    let asked = ''
-    expect(await run({ current: '2026.12.2', tag: releaseTag('2026.12.1')!, yes: false, confirm: async q => { asked = q; return true } })).toBe(EXIT.ok)
-    expect(asked).toContain('Downgrade from 2026.12.2 to 2026.12.1?')
+    expect(await run({ current: '2026.12.2', tag: releaseTag('2026.12.1')! })).toBe(EXIT.ok)
     expect(text()).toContain('downgrade from 2026.12.2 to 2026.12.1')
     expect(text()).toContain('Downgraded: 2026.12.2 → 2026.12.1.')
     expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.1'))
@@ -314,7 +308,7 @@ describe('seeyourai update, binary install', () => {
   })
 
   test('--check: says current and latest, changes nothing, downloads nothing, records nothing', async () => {
-    expect(await run({ check: true })).toBe(EXIT.available)
+    expect(await run({ check: true })).toBe(EXIT.ok)
     expect(text()).toContain('update available: 2026.12.1 → 2026.12.2')
     expect(readFileSync(binary, 'utf8')).toBe(OLD)
     expect(assetDownloads()).toEqual([])
@@ -322,8 +316,9 @@ describe('seeyourai update, binary install', () => {
     expect(existsSync(updateFiles(home).lock)).toBe(false)
     onlyTheBinary()
     out = []
-    expect(await run({ check: true, tag: 'v2026.12.1', current: '2026.12.2' })).toBe(EXIT.available)
+    expect(await run({ check: true, tag: 'v2026.12.1', current: '2026.12.2' })).toBe(EXIT.ok)
     expect(text()).toContain('downgrade from 2026.12.2 to 2026.12.1')
+    expect(text()).toContain('No newer update available.')
   })
 
   test('already on it: says so and downloads nothing; --force reinstalls', async () => {
@@ -403,17 +398,17 @@ describe('seeyourai update, binary install', () => {
     onlyTheBinary()
     // --check downloads to tell, and still changes nothing.
     out = []
-    expect(await run({ check: true }, { env: { SEEYOURAI_RELEASE_URL: `${base}/folder` } })).toBe(EXIT.available)
+    expect(await run({ check: true }, { env: { SEEYOURAI_RELEASE_URL: `${base}/folder` } })).toBe(EXIT.ok)
     expect(text()).toContain('update available: 2026.12.1 → 2026.12.2')
     expect(readFileSync(binary, 'utf8')).toBe(OLD)
     onlyTheBinary()
   })
 
-  test('a private repository: the token goes to the API only, the signed download gets none, and it is never printed', async () => {
-    isPrivate = true
-    // Without a token: GitHub's 404, and what to do about it.
+  test('after an anonymous refusal: the token goes to the API only, the signed download gets none, and it is never printed', async () => {
+    requiresToken = true
+    // Without a token, report the failed lookup.
     expect(await run()).toBe(EXIT.error)
-    expect(text()).toContain('set GH_TOKEN, or sign in with gh')
+    expect(text()).toContain('has no published release')
     out = []
     expect(await run({}, { token: async () => ({ token: TOKEN, from: 'GH_TOKEN' }) })).toBe(EXIT.ok)
     expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
@@ -426,11 +421,11 @@ describe('seeyourai update, binary install', () => {
     const everything = [text(), ...[files.output, files.state, files.history].map(f => (existsSync(f) ? readFileSync(f, 'utf8') : ''))].join('\n')
     expect(everything).not.toContain(TOKEN)
     expect(everything).not.toContain('SECRET')
-    expect(text()).toContain('using a GitHub token')
+    expect(out).toContain('using a GitHub token (rate limit)')
   })
 
   test('a refused token: says which source it came from, never the token', async () => {
-    isPrivate = true
+    requiresToken = true
     const bad = 'ghp_WRONGtoken'
     expect(await run({}, { token: async () => ({ token: bad, from: 'GITHUB_TOKEN' }) })).toBe(EXIT.error)
     expect(text()).not.toContain(bad)
@@ -450,14 +445,6 @@ describe('seeyourai update, binary install', () => {
     // The binary's own lock is beside it, and is let go after a run.
     expect(await run()).toBe(EXIT.ok)
     onlyTheBinary()
-  })
-
-  test('without a terminal, --yes is needed; at one, no means no', async () => {
-    expect(await run({ yes: false, confirm: null })).toBe(EXIT.error)
-    expect(text()).toContain('--yes')
-    expect(await run({ yes: false, confirm: async () => false })).toBe(EXIT.error)
-    expect(readFileSync(binary, 'utf8')).toBe(OLD)
-    expect(assetDownloads()).toEqual([])
   })
 
   test('the dashboard service is restarted on the new binary, and the running bots are named, not restarted', async () => {
@@ -560,8 +547,8 @@ describe('the gzip copy', () => {
     onlyTheBinary()
   })
 
-  test('a private repository: the copy through the API too, its signed download without the token', async () => {
-    isPrivate = true
+  test('after an anonymous refusal: the copy through the API too, its signed download without the token', async () => {
+    requiresToken = true
     gzRelease()
     expect(await run({}, { token: async () => ({ token: TOKEN, from: 'GH_TOKEN' }) })).toBe(EXIT.ok)
     expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
@@ -594,6 +581,31 @@ describe('the release workflow', () => {
 })
 
 describe('the GitHub token', () => {
+  test.each([200, 401, 403, 404, 429, 500])('HTTP %i on the anonymous request controls whether a token is tried', async status => {
+    const events: string[] = []
+    const request = Object.assign(async (_url: string | URL | Request, init?: RequestInit) => {
+      const authorization = new Headers(init?.headers).get('authorization')
+      events.push(authorization ?? 'anonymous request')
+      if (status === 200 || authorization === `Bearer ${TOKEN}`) return Response.json({ tag_name: 'v2026.12.2' })
+      return Response.json({ message: 'request failed' }, { status })
+    }, { preconnect: fetch.preconnect })
+    const result = findRelease(releaseSource({}, `${base}/repos/o/r/releases`), undefined, {
+      fetch: request,
+      token: async () => {
+        events.push('token lookup')
+        return { token: TOKEN, from: 'GH_TOKEN' }
+      },
+    })
+    if ([403, 404, 429].includes(status)) {
+      expect(await result).toMatchObject({ version: '2026.12.2', token: TOKEN })
+      expect(events).toEqual(['anonymous request', 'token lookup', `Bearer ${TOKEN}`])
+    } else {
+      if (status === 200) expect(await result).toMatchObject({ version: '2026.12.2', token: null })
+      else await expect(result).rejects.toThrow(`GitHub answered ${status}`)
+      expect(events).toEqual(['anonymous request'])
+    }
+  })
+
   const none = () => null
   test('GH_TOKEN, then GITHUB_TOKEN, then gh; none at all is fine', async () => {
     const neverRun: Exec = async () => { throw new Error('gh must not be asked') }

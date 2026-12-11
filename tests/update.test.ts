@@ -3,7 +3,7 @@
 // code check, the dashboard restart and its health check are injected, so no service
 // manager, daemon or real home is touched.
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from 'bun:test'
 import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -155,7 +155,7 @@ function fakes(o: {
   return { calls, out, deps }
 }
 
-const run = (deps: RunDeps, o: Partial<RunOpts> = {}) => runUpdate({ dir, home, yes: true, confirm: null, ...o }, deps)
+const run = (deps: RunDeps, o: Partial<RunOpts> = {}) => runUpdate({ dir, home, ...o }, deps)
 const branchOf = async () => (await execCapture(['git', '-C', dir, 'symbolic-ref', '-q', '--short', 'HEAD'])).stdout || null
 /** A pid that is not running any more. */
 async function deadPid(): Promise<number> {
@@ -178,7 +178,9 @@ describe('already up to date', () => {
   })
 
   test('--check exits 0 too', async () => {
-    expect(await run(fakes().deps, { check: true })).toBe(EXIT.ok)
+    const f = fakes()
+    expect(await run(f.deps, { check: true })).toBe(EXIT.ok)
+    expect(f.out.join('\n')).toContain('No update available.')
   })
 })
 
@@ -187,7 +189,7 @@ describe('pre-checks refuse and change nothing', () => {
     const plain = join(base, 'plain')
     await mkdir(plain)
     const f = fakes()
-    expect(await runUpdate({ dir: plain, home, yes: true, confirm: null }, f.deps)).toBe(EXIT.error)
+    expect(await runUpdate({ dir: plain, home }, f.deps)).toBe(EXIT.error)
     expect(f.out.join('\n')).toContain('no git history')
     // A plain message: the page shows it as is, so no path.
     expect(f.out.find(l => l.includes('Not updating'))).not.toContain(plain)
@@ -315,20 +317,21 @@ describe('pre-checks refuse and change nothing', () => {
     expect(await head()).toBe(before)
   })
 
-  test('no terminal and no --yes', async () => {
-    await release('src.ts', 'export const v = 2\n')
-    const before = await head()
-    const f = fakes()
-    expect(await run(f.deps, { yes: false, confirm: null })).toBe(EXIT.error)
-    expect(f.out.join('\n')).toContain('--yes')
-    expect(await head()).toBe(before)
-  })
-
-  test('the operator says no', async () => {
-    await release('src.ts', 'export const v = 2\n')
-    const before = await head()
-    expect(await run(fakes().deps, { yes: false, confirm: async () => false })).toBe(EXIT.error)
-    expect(await head()).toBe(before)
+  test('plain update never reads stdin', async () => {
+    const tip = await release('src.ts', 'export const v = 2\n')
+    const stdin = Object.getOwnPropertyDescriptor(process, 'stdin')!
+    Object.defineProperty(process, 'stdin', {
+      configurable: true,
+      get() { throw new Error('update accessed stdin') },
+    })
+    try {
+      const f = fakes()
+      expect(await run(f.deps)).toBe(EXIT.ok)
+      expect(f.out.join('\n')).not.toContain('[y/N]')
+      expect(await head()).toBe(tip)
+    } finally {
+      Object.defineProperty(process, 'stdin', stdin)
+    }
   })
 
   test('the commit the dashboard showed is no longer what would be installed', async () => {
@@ -414,23 +417,16 @@ describe('one at a time', () => {
     expect(msg).not.toContain('kill -9')
   })
 
-  test('two confirmed together: exactly one runs, the other is told where the lock is', async () => {
+  test('two concurrent runs: exactly one applies the update', async () => {
     const tip = await release('src.ts', 'export const v = 2\n')
-    const a = fakes(), b = fakes()
-    // Both get as far as the [y/N] (one after the other: two fetches at once collide in git).
-    let ask!: () => void
-    const asked = new Promise<void>(r => { ask = r })
-    let go!: (v: boolean) => void
-    const answer = new Promise<boolean>(r => { go = r })
-    let waiting = 0
-    const confirm = async () => { if (++waiting === 2) ask(); return answer }
-    const ra = run(a.deps, { yes: false, confirm })
-    while (waiting < 1) await Bun.sleep(10)
-    const rb = run(b.deps, { yes: false, confirm })
-    await asked
-    // Waiting at the prompt holds nothing.
-    expect(updateLockHolder(home)).toBeNull()
-    go(true)
+    const started = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const a = fakes({ onCheck: async () => { started.resolve(); await finish.promise } })
+    const b = fakes()
+    const ra = run(a.deps)
+    await Promise.race([started.promise, ra])
+    const rb = run(b.deps)
+    await rb.finally(finish.resolve)
     const codes = await Promise.all([ra, rb])
     expect([...codes].sort()).toEqual([EXIT.ok, EXIT.error])
     const said = [...a.out, ...b.out].join('\n')
@@ -441,18 +437,18 @@ describe('one at a time', () => {
     expect(readUpdateState(home)?.outcome).toBe('updated') // the loser did not overwrite the winner's record
   })
 
-  test('the checkout moved while the prompt waited: refused', async () => {
-    const before = await head()
+  test('the checkout moved during planning: refused before applying', async () => {
     const first = await release('src.ts', 'export const v = 2\n')
     const f = fakes()
-    const code = await run(f.deps, {
-      yes: false,
-      confirm: async () => { await git(dir, 'pull', '-q', '--ff-only'); await release('src.ts', 'export const v = 3\n'); return true },
-    })
-    expect(code).toBe(EXIT.error)
+    const exec: Exec = async (cmd, opts) => {
+      const result = await execCapture(cmd, opts)
+      if (cmd.includes('package.json')) await git(dir, 'merge', '-q', '--ff-only', first)
+      return result
+    }
+    expect(await run({ ...f.deps, exec })).toBe(EXIT.error)
     expect(f.out.join('\n')).toContain(`moved to ${first.slice(0, 7)} since it was checked`)
     expect(f.calls.restart).toBe(0)
-    expect(before).not.toBe(first)
+    expect(await head()).toBe(first)
   })
 
   test("a dashboard hand-off is let go at once when its run stops before updating", async () => {
@@ -519,8 +515,12 @@ describe('one at a time', () => {
     const files = [updateFiles(home).lock, checkoutLockFile(dir)!]
     const at = () => files.map(f => Date.parse((JSON.parse(readFileSync(f, 'utf8')) as UpdateLock).at))
     const seen: number[][] = []
-    const f = fakes({ onCheck: async () => { seen.push(at()); await Bun.sleep(20) }, onRestart: async () => { seen.push(at()) } })
-    expect(await run(f.deps)).toBe(EXIT.ok)
+    const f = fakes({ onCheck: async () => { seen.push(at()); setSystemTime(Date.now() + 1000) }, onRestart: async () => { seen.push(at()) } })
+    try {
+      expect(await run(f.deps)).toBe(EXIT.ok)
+    } finally {
+      setSystemTime()
+    }
     expect(seen).toHaveLength(2)
     expect(seen[1]![0]!).toBeGreaterThan(seen[0]![0]!)
     expect(seen[1]![1]!).toBeGreaterThan(seen[0]![1]!)
@@ -553,11 +553,12 @@ describe('one at a time', () => {
     expect(acquireUpdateLock(home, { id: 'gone', pid: await deadPid(), at: new Date().toISOString() }).ok).toBe(true)
     const brk = `${updateFiles(home).lock}.break`
     await writeFile(brk, '1\n')
-    const other = Bun.spawn(['sh', '-c', `sleep 0.3; rm -f '${brk}'`]) // the other run finishes
+    const sleep = lockBackoff.sleep
+    lockBackoff.sleep = () => rmSync(brk, { force: true }) // the other run finishes
     try {
       expect(acquireUpdateLock(home, lockHolderMe('me')).ok).toBe(true)
     } finally {
-      await other.exited
+      lockBackoff.sleep = sleep
     }
     expect(updateLockHolder(home)?.id).toBe('me')
   })
@@ -751,34 +752,38 @@ describe('stopped part way (Ctrl-C, launchctl bootout, systemctl stop)', () => {
     const before = await head()
     await release('src.ts', 'export const v = 2\n')
     const SRC = join(import.meta.dir, '..', 'src', 'commands', 'update.ts')
-    const ready = join(base, 'waiting-for-health')
     const script = join(base, 'run.ts')
     await writeFile(script, [
       `import { runUpdate } from ${JSON.stringify(SRC)}`,
-      "import { writeFileSync } from 'node:fs'",
-      'const [dir, home, ready, tmpRoot] = process.argv.slice(2)',
+      'const [dir, home, tmpRoot] = process.argv.slice(2)',
+      'process.stdin.resume()',
       'let n = 0',
-      'const code = await runUpdate({ dir, home, yes: true, confirm: null }, {',
+      'const code = await runUpdate({ dir, home }, {',
       "  install: async () => ({ ok: true, detail: '' }),",
       '  check: async () => null,',
       "  daemon: async () => ({ service: true, describe: 'fake', status: async () => ({ pid: 1, sha: null }), restart: async () => {},",
-      "    healthy: async () => { if (++n === 1) { writeFileSync(ready, 'x'); await Bun.sleep(30_000); return { ok: false, why: 'late' } } return { ok: true, pid: 2 } } }),",
+      "    healthy: async () => { if (++n === 1) { console.log('waiting-for-health'); return new Promise(() => {}) } return { ok: true, pid: 2 } } }),",
       '  runningBots: async () => [], vendored: async () => [], out: l => console.log(l), log: l => console.log(l), tmpRoot,',
       '})',
       'process.exit(code)',
     ].join('\n'))
-    const p = Bun.spawn([process.execPath, script, dir, home, ready, tmpRoot], { stdout: 'pipe', stderr: 'pipe' })
-    const out = new Response(p.stdout).text()
+    const p = Bun.spawn([process.execPath, script, dir, home, tmpRoot], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', timeout: 15_000, killSignal: 'SIGKILL' })
+    const reader = p.stdout.pipeThrough(new TextDecoderStream()).getReader()
+    let out = ''
     try {
-      for (let i = 0; i < 200 && !existsSync(ready); i++) await Bun.sleep(50)
-      expect(existsSync(ready)).toBe(true)
+      while (!out.includes('waiting-for-health')) {
+        const chunk = await reader.read()
+        if (chunk.done) throw new Error('update exited before its health check')
+        out += chunk.value
+      }
       p.kill('SIGTERM')
-      const code = await Promise.race([p.exited, Bun.sleep(15_000).then(() => 'timeout' as const)])
-      expect(code).toBe(EXIT.rolledBack)
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) out += chunk.value
+      expect(await p.exited).toBe(EXIT.rolledBack)
     } finally {
       p.kill('SIGKILL')
+      await p.exited
     }
-    expect(await out).toContain('SIGTERM: stopping')
+    expect(out).toContain('SIGTERM: stopping')
     expect(await head()).toBe(before)
     expect(readUpdateState(home)).toMatchObject({ outcome: 'rolled-back', restored: true, reason: 'stopped (SIGTERM)' })
     expect(existsSync(updateFiles(home).lock)).toBe(false)
@@ -803,20 +808,34 @@ describe('stopped part way (Ctrl-C, launchctl bootout, systemctl stop)', () => {
 })
 
 describe('--check', () => {
-  test('lists what would change, exits 10, changes nothing', async () => {
+  test('reports a new remote commit without updating refs, source files or state', async () => {
     const before = await head()
-    await release('a.ts', '1\n', 'first new thing')
-    const tip = await release('b.ts', '2\n', 'second new thing')
+    const refs = await git(dir, 'show-ref')
+    const fetchHead = join(dir, '.git', 'FETCH_HEAD')
+    const tip = await release('src.ts', 'export const v = 2\n')
     const f = fakes()
-    expect(await run(f.deps, { check: true })).toBe(EXIT.available)
-    const said = f.out.join('\n')
-    expect(said).toContain(`${before.slice(0, 7)} → ${tip.slice(0, 7)}`)
-    expect(said).toContain('2 new commits')
-    expect(said).toContain('first new thing')
-    expect(said).toContain('second new thing')
+    expect(await run(f.deps, { check: true })).toBe(EXIT.ok)
+    expect(f.out).toEqual([`Current: ${before.slice(0, 7)}. Latest: ${tip.slice(0, 7)} (main). Update available.`])
     expect(await head()).toBe(before)
+    expect(await git(dir, 'show-ref')).toBe(refs)
+    expect(existsSync(fetchHead)).toBe(false)
+    expect(await readFile(join(dir, 'src.ts'), 'utf8')).toBe('export const v = 1\n')
+    expect(f.calls.check).toEqual([])
     expect(f.calls.restart).toBe(0)
-    expect(existsSync(updateFiles(home).lock)).toBe(false) // --check takes no lock
+    expect(existsSync(home)).toBe(false)
+  })
+
+  test('--latest checks the latest stable tag, including an annotated tag', async () => {
+    const before = await head()
+    const stable = await release('src.ts', 'export const v = 2\n')
+    await git(upstream, 'tag', '-am', 'stable', 'v2026.12.1')
+    await release('src.ts', 'export const v = 3\n')
+    await git(upstream, 'tag', 'v2026.12.2-beta.1')
+    await git(upstream, 'push', '-q', '--tags')
+    const f = fakes()
+    expect(await run(f.deps, { check: true, ref: 'latest' })).toBe(EXIT.ok)
+    expect(f.out).toEqual([`Current: ${before.slice(0, 7)}. Latest: ${stable.slice(0, 7)} (v2026.12.1). Update available.`])
+    expect(await git(dir, 'tag', '--list')).toBe('')
   })
 })
 
@@ -1128,13 +1147,13 @@ describe('planUpdate', () => {
     const r = await planUpdate(join(sup, 'harness'), { fetch: false })
     expect(r.kind).toBe('vendored')
     const f = fakes()
-    expect(await runUpdate({ dir: join(sup, 'harness'), home, yes: true, confirm: null }, f.deps)).toBe(EXIT.ok)
+    expect(await runUpdate({ dir: join(sup, 'harness'), home }, f.deps)).toBe(EXIT.ok)
     expect(f.calls.vendored).toBe(1)
     const harness = join(sup, 'harness')
     const before = await git(harness, 'rev-parse', 'HEAD')
     const target = await release('src.ts', 'export const v = 2\n')
     const pinned = fakes()
-    const pin = { dir: harness, home, ref: 'v2026.12.2', yes: true, confirm: null }
+    const pin = { dir: harness, home, ref: 'v2026.12.2' }
     await git(upstream, 'tag', '-f', pin.ref, target)
     await git(upstream, 'push', '-q', 'origin', `refs/tags/${pin.ref}`)
     expect(await runUpdate({ ...pin, expect: before }, pinned.deps)).not.toBe(EXIT.ok)

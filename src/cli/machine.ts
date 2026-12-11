@@ -59,18 +59,19 @@ const update: Command = {
     '  seeyourai update --app [--force]',
     '                                       [whole computer] update this install. The latest release is the default;',
     '                                       --version names one (v2026.12.1 or 2026.12.1; a beta such',
-    '                                       as v2026.12.2-beta.1 only when named). Without a terminal,',
-    '                                       --yes is needed. Agents are never restarted: each picks the',
+    '                                       as v2026.12.2-beta.1 only when named). Updates run immediately.',
+    '                                       --yes is accepted for compatibility. Agents pick the',
     '                                       update up on its next restart (seeyourai agent restart <agent>).',
+    '                                       --check reports the current and latest versions and whether',
+    '                                       an update is available, changes nothing, and exits 0 on success.',
     '                                       A BINARY install (install.sh --binary): downloads that',
     '                                       release from GitHub, checks it against its SHA256SUMS and',
     '                                       that it runs, replaces this file in one step, and restarts',
     '                                       the dashboard service if it runs this file (put back if it',
     '                                       does not answer). An older --version is a downgrade, and',
-    '                                       says so; --force reinstalls the same one. --check: say what',
-    '                                       it would do, change nothing (exit 10 = newer, 0 = current).',
-    '                                       A private repository needs GH_TOKEN, GITHUB_TOKEN or a',
-    '                                       signed-in gh. SEEYOURAI_RELEASE_URL: a folder of one',
+    '                                       says so; --force reinstalls the same one. Release lookups start',
+    '                                       anonymously and retry a refusal with GH_TOKEN, GITHUB_TOKEN',
+    '                                       or a signed-in gh. SEEYOURAI_RELEASE_URL: a folder of one',
     "                                       release's files instead, as install.sh reads it.",
     '                                       It also fetches that release\'s Android app (checked against',
     '                                       the same SHA256SUMS) for the dashboard to offer the phone;',
@@ -82,8 +83,8 @@ const update: Command = {
     '                                       unpushed work, checks the new code in a temporary checkout',
     '                                       first, then fast-forwards, restarts the dashboard service',
     '                                       (only if it runs this checkout) and rolls back if it does',
-    '                                       not answer on the new commit. --check: exit 10 = an update',
-    '                                       exists, 0 = up to date. A <ref> or --latest older than what',
+    '                                       not answer on the new commit. --check compares commits with',
+    '                                       the remote without fetching. A <ref> or --latest older than what',
     '                                       is checked out is refused unless --force.',
     '                                       Exit 1 = not updated (nothing was changed), 2 = rolled back,',
     '                                       3 = rolled back but not fully (the output says whether the',
@@ -114,7 +115,6 @@ async function cmdUpdate(args: string[]): Promise<void> {
   const tag = values.version === undefined ? undefined : releaseTag(values.version) ?? die(`update: --version takes a release, like v2026.12.1 or 2026.12.1 (not '${values.version}'); nothing was changed`)
   if (positionals.length > 1 || [bools.latest, positionals.length > 0, tag !== undefined].filter(Boolean).length > 1) die(usage)
   if (values['run-id'] !== undefined && !RUN_ID_RE.test(values['run-id'])) die('update: bad --run-id')
-  const confirm = atTerminal() ? async (q: string) => /^y(es)?$/i.test((await askOnce(q)).trim()) : null
   const runningBots = () => botsOnThisHarness(BOTS_DIR, SELF_HARNESS, hasSession)
   const runId = values['run-id']
   const managed = runId && WORKER_CMD_ID_RE.test(runId)
@@ -124,7 +124,7 @@ async function cmdUpdate(args: string[]): Promise<void> {
   if (managed && (!task || task.claim.id !== runId || task.claim.kind !== 'update' || !tag)) die('update: missing worker command delivery or release')
   const authorize = maintenance && runId ? () => maintenance.authorizeMaintenanceUpdate(SEEYOURAI_HOME, runId, task) : undefined
   const dashboardRun = values['run-id'] !== undefined
-  const frame = { home: SEEYOURAI_HOME, check: bools.check, yes: bools.yes, runId: values['run-id'], from: dashboardRun ? 'dashboard' as const : 'cli' as const, how: dashboardRun ? launchedHow(process.env) : undefined, confirm }
+  const frame = { home: SEEYOURAI_HOME, check: bools.check, runId: values['run-id'], from: dashboardRun ? 'dashboard' as const : 'cli' as const, how: dashboardRun ? launchedHow(process.env) : undefined }
   // A binary install: no checkout to fetch or fast-forward; the file is replaced by a release's.
   const binary = compiledBinary()
   if (binary) {

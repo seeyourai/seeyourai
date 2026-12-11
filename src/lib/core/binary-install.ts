@@ -155,9 +155,3 @@ export function describeBinaryPlan(p: BinaryPlan): string {
   if (p.direction === 'downgrade') return `downgrade from ${p.current} to ${p.target} (an older release).`
   return `update available: ${p.current} → ${p.target}.`
 }
-
-/** The question asked before a change, at a terminal. */
-export function confirmQuestion(p: Extract<BinaryPlan, { kind: 'change' }>): string {
-  const what = p.direction === 'downgrade' ? `Downgrade from ${p.current} to ${p.target}?` : p.direction === 'reinstall' ? `Reinstall ${p.target}?` : `Update from ${p.current} to ${p.target}?`
-  return `${what} Agents keep running; the dashboard restarts. [y/N] `
-}
