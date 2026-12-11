@@ -133,9 +133,14 @@ export interface WakeDeps {
   log?: Logger
 }
 
-/** How often the loop looks without a watcher, and as the fallback with one. */
-export const WAKE_POLL_MS = 2000
-export const WAKE_FALLBACK_POLL_MS = 10_000
+/**
+ * How often the loop looks without a watcher, and as the fallback with one. One second either way:
+ * a look is a directory listing and a small file read, and fs.watch can go silent (on one busy
+ * host it delivered no event at all, for writes and renames alike, with no error), so the fallback
+ * is what keeps a waiting message from sitting for more than a second.
+ */
+export const WAKE_POLL_MS = 1000
+export const WAKE_FALLBACK_POLL_MS = 1000
 
 /** While the agent runs: start its first turn, then wake it when messages wait and its hooks say it is idle. Returns how many times it typed a line. */
 export async function runWakeLoop(d: WakeDeps): Promise<number> {
