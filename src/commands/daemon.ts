@@ -54,6 +54,7 @@ import { loadWorkers } from '../lib/jobs/worker-tokens.ts'
 import { probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { ensureWorkerCert, probeCert } from '../lib/jobs/worker-trust.ts'
 import { RESERVED_WORKER_NAMES } from '../lib/jobs/local-jobs.ts'
+import { notePeerPort } from '../lib/jobs/job-caller.ts'
 import { createLocalJobRunner, type LocalJobRunner } from './local-jobs.ts'
 import type { WorkQueue } from './work-queue.ts'
 import { createWorkerService, type DaemonWorkerService, type WorkerServiceOpts } from './worker-service.ts'
@@ -548,6 +549,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       const url = URL.parse(req.url)
       if (!url) return badRequest()
       const peer = server.requestIP(req)?.address
+      notePeerPort(req, (server.requestIP(req) as { port?: number } | null)?.port)
       // /healthz answers everyone, login-only peers included. The CLI reads a refusal
       // as "daemon down" and kickstarts it, so a login-only CIDR covering this machine
       // must not make the daemon look dead.

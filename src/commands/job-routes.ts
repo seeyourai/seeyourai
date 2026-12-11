@@ -45,12 +45,13 @@ import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
+import { callerIsJob, isOwnAddress } from '../lib/jobs/job-caller.ts'
 import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
 import { cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { TERMINAL_REFUSAL_TEXT, terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
-import { homeOf, isOwnerSession, knownBots, ownerSessionRefusal, no, nostore, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { homeOf, isOwnerSession, knownBots, ownerSessionRefusal, no, nostore, requireFull, requireFullScope, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface WorkerServiceStatus {
   joined: { name: string; url: string } | null
@@ -84,6 +85,8 @@ export interface JobRouteOpts {
   workerEndpoint?: WorkerEndpoint
   log?: (line: string) => void
   now?: () => number
+  /** Is this request made from inside a job (lib/jobs/job-caller.ts)? Tests pass a fake. */
+  fromJob?: (req: Request) => Promise<boolean>
 }
 
 /** The longest a long poll is held, in seconds. */
@@ -107,7 +110,16 @@ export async function jobRoutes(req: Request, url: URL, ctx: RouteCtx, o: JobRou
   if (isWorkerPath(p)) return (await workerSide(req, url, ctx, o)) ?? no('not found', 404)
   // A worker token is good for its own routes only.
   if (ctx.via === 'worker' || ctx.access === 'worker') return no('a worker may only call /api/worker/*', 403)
-  if (p === '/api/jobs' || p.startsWith('/api/jobs/') || p === '/api/local-jobs' || p === '/api/workers' || p.startsWith('/api/workers/') || p === '/api/worker-service' || p.startsWith('/api/worker-service/')) return primarySide(req, url, ctx, o)
+  if (p === '/api/jobs' || p.startsWith('/api/jobs/') || p === '/api/local-jobs' || p === '/api/workers' || p.startsWith('/api/workers/') || p === '/api/worker-service' || p.startsWith('/api/worker-service/')) {
+    // A job never starts a job, nor manages workers: refused by the calling PROCESS, which a job cannot leave out like a header.
+    // Whatever `via` says (loopback, or the network alone when sign-in is off), a caller on one of this machine's own
+    // addresses is traced while a local job runs, and one that cannot be traced is refused too. Writes only: reads and long polls are not traced.
+    if (req.method !== 'GET' && req.method !== 'HEAD' && (ctx.via === 'loopback' || isOwnAddress(ctx.peerIp)) && await (o.fromJob ?? (r => callerIsJob(r, o.seeyouraiHome)))(req)) {
+      ;(o.log ?? ((l: string) => console.error(l)))(`daemon: jobs: refused ${req.method} ${p} from inside a job (or a caller that could not be traced while one runs)`)
+      return no('a job cannot start jobs or manage workers', 403, { reason: 'from-job' })
+    }
+    return primarySide(req, url, ctx, o)
+  }
   return null
 }
 
@@ -543,7 +555,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
   if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}', 400)
   // A job on this computer is a shell here, with the owner's own git credentials: the owner's hand
-  // only. A bot on loopback, a no-terminal or limited device and the network alone are refused;
+  // only. A bot on loopback, a no-terminal or limited device are refused (the network alone, sign-in off, is not a session and is refused here too);
   // jobs for other workers keep the full-access rule above.
   if (worker === LOCAL_WORKER && !grant) {
     const owner = await requireOwnerTerminal(req, ctx, o)
@@ -577,6 +589,12 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   // bypass flags) never run on the primary itself, only on a worker computer set aside for them.
   if (worker === LOCAL_WORKER && harness && !LOCAL_HARNESSES.includes(harness)) {
     return no(`jobs on this computer run with ${LOCAL_HARNESSES.join(' or ')} only (the others have no sandbox here): use a worker computer for ${harness}`, 400)
+  }
+  // Those same harnesses run commands without asking (bypass flags) on the worker: below a signed-in Full device
+  // (No Terminal, Chat) they are refused, as the shell is; a caller that is no session (loopback, the network alone with sign-in off) is not asked, as before. A queue run (grant) is the owner's.
+  if (!grant && harness && !LOCAL_HARNESSES.includes(harness)) {
+    const full = requireFullScope(ctx)
+    if (full) return full
   }
   let model: string | undefined
   if (b.model !== undefined) {
