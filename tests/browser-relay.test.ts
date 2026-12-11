@@ -444,9 +444,12 @@ describe('viewer-sized page', () => {
     session.close()
     await flush()
     const m = methods(cdp)
-    expect(m).toContain('Emulation.clearDeviceMetricsOverride')
-    expect(m.indexOf('Emulation.clearDeviceMetricsOverride')).toBeLessThan(m.indexOf('Target.detachFromTarget'))
-    expect(cdp.sent.find(x => x.method === 'Emulation.clearDeviceMetricsOverride')!.sessionId).toBe('sess-page-1')
+    // The browser runs at a 2x compositor, so the page is put back to its own size at ratio 1 (not just cleared).
+    const sets = cdp.sent.filter(x => x.method === 'Emulation.setDeviceMetricsOverride')
+    const last = sets.at(-1)!
+    expect(last.params).toMatchObject({ width: 0, height: 0, deviceScaleFactor: 1, mobile: false })
+    expect(last.sessionId).toBe('sess-page-1')
+    expect(m.lastIndexOf('Emulation.setDeviceMetricsOverride')).toBeLessThan(m.indexOf('Target.detachFromTarget'))
   })
 
   test('without a viewer size the page is never resized', async () => {

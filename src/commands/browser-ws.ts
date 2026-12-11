@@ -279,7 +279,8 @@ export function createBrowserHub(opts: BrowserHubOpts) {
   const encodeSize = (bot: string) => {
     const size = effective(bot)
     const fit = size ? fitViewer(size) : null
-    return fit ? { width: fit.cssWidth, height: fit.cssHeight } : null
+    // The stream is the frame's own size: device pixels (2x on a retina pane), not the page's CSS size.
+    return fit ? { width: fit.maxWidth, height: fit.maxHeight } : null
   }
 
   const clearIdle = (r: BotRelay) => {

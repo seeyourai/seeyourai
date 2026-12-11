@@ -117,9 +117,15 @@ export interface ViewerFit {
   maxHeight: number
 }
 
-/** Largest picture asked of Chrome (device pixels). */
-export const MAX_DEVICE_W = 2560
-export const MAX_DEVICE_H = 2560
+/**
+ * What the page gets back when the owner lets go: its own window size (0 = no size override) at ratio 1,
+ * as before the browser ran at a 2x compositor. A plain clear would leave the agent's page at ratio 2.
+ */
+export const PAGE_DEFAULT_METRICS = { width: 0, height: 0, deviceScaleFactor: 1, mobile: false } as const
+
+/** Largest picture asked of Chrome (device pixels). Holds a 1440 x 900 pane at 2x exactly. */
+export const MAX_DEVICE_W = 2880
+export const MAX_DEVICE_H = 2880
 /** The page viewport is kept inside these bounds (CSS pixels), whatever size is asked for. */
 export const MIN_CSS_W = 320
 export const MAX_CSS_W = 2000
@@ -141,19 +147,31 @@ export function clampViewerSize(v: { width: unknown; height: unknown; scale?: un
   }
 }
 
+/**
+ * The picture's size in device pixels: the CSS size times the ratio, shrunk (same aspect) to fit the picture cap.
+ * Chrome sends frames this size, and the video stream is encoded at it.
+ */
+export function deviceFrameSize(cssWidth: number, cssHeight: number, deviceScaleFactor: number): { width: number; height: number } {
+  const w = cssWidth * deviceScaleFactor
+  const h = cssHeight * deviceScaleFactor
+  const k = Math.min(1, MAX_DEVICE_W / w, MAX_DEVICE_H / h)
+  return { width: Math.round(w * k), height: Math.round(h * k) }
+}
+
 /** Turn a viewer's pane into a bounded viewport that keeps the pane's aspect ratio. Null for nonsense. */
 export function fitViewer(v: ViewerSize): ViewerFit | null {
   const c = clampViewerSize(v)
   if (!c) return null
   const deviceScaleFactor = Math.min(c.scale, 2)
+  const frame = deviceFrameSize(c.width, c.height, deviceScaleFactor)
   return {
     cssWidth: c.width,
     cssHeight: c.height,
     deviceScaleFactor,
     mobile: c.width < MOBILE_BELOW_CSS_W,
-    // Frames at device pixels, up to the picture cap (Chrome keeps the aspect when it shrinks one).
-    maxWidth: Math.min(MAX_DEVICE_W, Math.round(c.width * deviceScaleFactor)),
-    maxHeight: Math.min(MAX_DEVICE_H, Math.round(c.height * deviceScaleFactor)),
+    // Frames at device pixels, up to the picture cap, same aspect as the viewport so the picture has no bars.
+    maxWidth: frame.width,
+    maxHeight: frame.height,
   }
 }
 
@@ -340,7 +358,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   const clearViewport = async (sid: string | null) => {
     if (!sid || emulatedSessionId !== sid) return
     emulatedSessionId = null
-    await call('Emulation.clearDeviceMetricsOverride', {}, sid).catch(() => {})
+    await call('Emulation.setDeviceMetricsOverride', PAGE_DEFAULT_METRICS, sid).catch(() => {})
   }
 
   const emitMeta = (url: string, title: string) => {

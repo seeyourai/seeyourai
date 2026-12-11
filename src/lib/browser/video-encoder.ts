@@ -43,6 +43,23 @@ export function findFfmpeg(which: (name: string) => string | null = n => Bun.whi
 export const DEFAULT_CRF = 16
 export const DEFAULT_PROFILE = 'high'
 export const DEFAULT_PRESET = 'veryfast'
+/**
+ * A picture over this many pixels (a 2x view of a big pane, 4 times the pixels of 1x) is encoded with a cheaper
+ * preset: veryfast costs about 4 times the CPU of the same preset on a 1x picture, ultrafast about 1.5 times, for
+ * about 1.5 times the bytes. Measured with 1400 x 900 CSS panes at ratio 2 (see the PR).
+ */
+export const BIG_PICTURE_PIXELS = 2_500_000
+export const BIG_PICTURE_PRESET = 'ultrafast'
+export const BIG_PICTURE_CRF = 22
+
+/** The encoder's own choice for a picture size, unless the caller fixed a value. */
+export function settingsFor(size: EncodeSize, fixed: { crf?: number; preset?: string }): { crf: number; preset: string } {
+  const big = size.width * size.height > BIG_PICTURE_PIXELS
+  return {
+    crf: fixed.crf ?? (big ? BIG_PICTURE_CRF : DEFAULT_CRF),
+    preset: fixed.preset ?? (big ? BIG_PICTURE_PRESET : DEFAULT_PRESET),
+  }
+}
 /** Frames written to ffmpeg and not yet answered. Beyond this the newest frame is dropped, so latency stays bounded. */
 export const MAX_INFLIGHT = 8
 /**
@@ -156,9 +173,7 @@ export function createVideoEncoder(opts: VideoEncoderOpts) {
   const now = opts.now ?? Date.now
   const schedule = opts.schedule ?? ((fn: () => void, ms: number) => setTimeout(fn, ms))
   const cancelSchedule = opts.cancelSchedule ?? ((t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>))
-  const crf = opts.crf ?? DEFAULT_CRF
   const profile = opts.profile ?? DEFAULT_PROFILE
-  const preset = opts.preset ?? DEFAULT_PRESET
   const echoMs = opts.echoMs ?? ECHO_MS
   const maxInflight = opts.maxInflight ?? MAX_INFLIGHT
 
@@ -204,7 +219,8 @@ export function createVideoEncoder(opts: VideoEncoderOpts) {
     })
     const usedEncoder = encoder
     let produced = false
-    const p = spawn(ffmpegArgs(opts.ffmpeg, { crf, profile, preset, size: s, encoder: usedEncoder }))
+    const chosen = settingsFor(s, { crf: opts.crf, preset: opts.preset })
+    const p = spawn(ffmpegArgs(opts.ffmpeg, { crf: chosen.crf, profile, preset: chosen.preset, size: s, encoder: usedEncoder }))
     proc = p
     live.add(handle)
     hookExit()
@@ -261,8 +277,8 @@ export function createVideoEncoder(opts: VideoEncoderOpts) {
 
   return {
     /**
-     * A new screencast picture (JPEG). Dropped if ffmpeg is behind. `hint` is the page's size in CSS pixels, which
-     * is the size of the stream; without it the first picture's size is used, and a picture with a different
+     * A new screencast picture (JPEG). Dropped if ffmpeg is behind. `hint` is the picture's size in device pixels (the
+     * size Chrome sends frames at), which is the size of the stream; without it the first picture's size is used, and a picture with a different
      * shape (the window was resized) starts a new stream.
      */
     push(jpeg: Uint8Array, hint?: EncodeSize | null) {

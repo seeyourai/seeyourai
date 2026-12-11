@@ -10,7 +10,7 @@ import { createAgentBrowserManager } from '../src/lib/browser/agent-browser.ts'
 import type { ScreencastOpts, ScreencastSession } from '../src/lib/browser/cdp-screencast.ts'
 import { createBrowserHub, VIDEO_IDLE_MS, type BrowserViewer } from '../src/commands/browser-ws.ts'
 import { codecFromSps, createAuSplitter, KIND_H264_DELTA, KIND_H264_KEY, KIND_JPEG, KIND_PNG, withKind } from '../src/lib/browser/h264.ts'
-import { createVideoEncoder, ffmpegArgs, findFfmpeg, liveEncoderCount, MAX_INFLIGHT, START_COPIES, STUCK_MS, type EncoderProc } from '../src/lib/browser/video-encoder.ts'
+import { createVideoEncoder, ffmpegArgs, findFfmpeg, liveEncoderCount, MAX_INFLIGHT, settingsFor, START_COPIES, STUCK_MS, type EncoderProc } from '../src/lib/browser/video-encoder.ts'
 import { createVideoPlayer, type DecoderLike, type PictureLike } from '../src/ui/canvas/browser-video.ts'
 
 // ---- a tiny H.264 stream -------------------------------------------------------------------------
@@ -26,6 +26,16 @@ const bytes = (...parts: number[][]) => Uint8Array.from(parts.flat())
 function jpeg(w: number, h: number): Uint8Array {
   return Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9])
 }
+
+describe('encoder settings follow the picture size', () => {
+  test('a 1x picture keeps veryfast crf 16; a 2x picture of a big pane goes to ultrafast crf 22', () => {
+    expect(settingsFor({ width: 1400, height: 900 }, {})).toEqual({ crf: 16, preset: 'veryfast' })
+    expect(settingsFor({ width: 2800, height: 1800 }, {})).toEqual({ crf: 22, preset: 'ultrafast' })
+  })
+  test('a value the caller fixed wins', () => {
+    expect(settingsFor({ width: 2800, height: 1800 }, { crf: 18, preset: 'superfast' })).toEqual({ crf: 18, preset: 'superfast' })
+  })
+})
 
 describe('the H.264 splitter', () => {
   test('one picture per access unit: SPS and PPS travel with the IDR slice, a key is marked', () => {

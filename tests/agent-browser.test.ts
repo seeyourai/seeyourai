@@ -77,6 +77,7 @@ while (true) {
       expect(args).toContain('--mute-audio')
       expect(args).toContain('--headless')
       expect(args).toContain('--remote-debugging-pipe')
+      expect(args.some(a => a.startsWith('--force-device-scale-factor'))).toBe(false)
       expect(args.some(a => a.startsWith('--remote-debugging-port'))).toBe(false)
       expect(browser.wsEndpoint).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-f-]{36}$/)
 
