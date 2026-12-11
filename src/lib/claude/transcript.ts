@@ -22,11 +22,12 @@ export function escapeCwd(absDir: string): string {
 // Locate the transcript dir for a cwd, tolerant of escaping drift: exact escape
 // first, else the project dir whose name best matches (longest endsWith either
 // way). Returns null if nothing plausible exists.
-export function transcriptDir(absDir: string, root = projectsRoot()): string | null {
+export function transcriptDir(absDir: string, root = projectsRoot(), exact = false): string | null {
   // Claude Code names the folder after the REAL path, so a folder reached through a link (a moved agent's old
   // path) is looked up by that first, and by the text only after.
   const names = cwdKeys(absDir)
   for (const n of names) if (existsSync(join(root, n))) return join(root, n)
+  if (exact) return null // a suffix match can land on another agent's folder: counting wants only its own
   for (const esc of names) {
     try {
       const cands = readdirSync(root).filter(d => d.endsWith(esc) || esc.endsWith(d))

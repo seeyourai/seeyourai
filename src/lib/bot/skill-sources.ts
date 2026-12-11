@@ -16,6 +16,7 @@ import { frontmatter } from './inspect.ts'
 import { botEnvPath, botsDirOf, resolveBotRef } from './bot-roster.ts'
 import { parseEnvFile } from './env-file.ts'
 import { brainRoot } from '../core/brain-root.ts'
+import { readUsage } from './skill-usage.ts'
 import { harnessOf, type HarnessKind } from '../harness/harness.ts'
 import { SKILL_SOURCES, type SkillSource, type SkillSourcesReport, type SourcedSkill, type SyncState } from './skill-source-types.ts'
 
@@ -73,6 +74,7 @@ export interface SkillSourceInput {
   seeyouraiHome: string
   harness: HarnessKind
   env?: Readonly<Record<string, string | undefined>>
+  now?: () => number
 }
 
 export async function skillSourcesOf(i: SkillSourceInput): Promise<SkillSourcesReport> {
@@ -131,7 +133,9 @@ export async function skillSourcesOf(i: SkillSourceInput): Promise<SkillSourcesR
     clashMap.set(key, [...(clashMap.get(key) ?? [w]), s])
   }
   const clashes = [...clashMap].map(([name, list]) => ({ name, winner: list[0]!.source, others: list.slice(1).map(s => s.source) }))
-  return { bot: i.bot, harness: i.harness, skills, read, clashes, sync, errors }
+  const usage = await readUsage(i.seeyouraiHome, i.bot, (i.now ?? Date.now)(), claude)
+  if (usage.tracked) for (const s of skills) { if (!s.wins) continue; const u = usage.bySkill.get(s.source === 'plugin' && s.via ? `${s.via.split('@')[0]}:${s.name}` : s.name) ?? usage.bySkill.get(s.name); s.lastUsed = u?.lastUsed ?? null; s.uses30d = u?.uses30d ?? 0 }
+  return { bot: i.bot, harness: i.harness, skills, read, clashes, sync, errors, usage: { tracked: usage.tracked, coveredFrom: usage.coveredFrom } }
 }
 
 /** The installed plugins' skills, from the plugin list Claude Code keeps. Absent is normal. */

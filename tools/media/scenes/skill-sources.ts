@@ -13,14 +13,15 @@ const REPORT = {
   sync: { skills: 'on', plugins: 'off' },
   clashes: [{ name: 'weekly-plan', winner: 'brain', others: ['synced'] }],
   errors: [],
+  usage: { tracked: true, coveredFrom: '2026-11-02' },
   skills: [
-    skill('seeyourai', 'built-in', '/home/demo/helperbot/.claude/skills/seeyourai/SKILL.md', 'How this agent runs, its board and its canvas'),
-    skill('weekly-plan', 'brain', '/home/demo/helperbot/.claude/skills/weekly-plan/SKILL.md', 'Draft the plan for the week from the board'),
-    skill('garden-log', 'brain', '/home/demo/helperbot/.claude/skills/garden-log/SKILL.md', 'Keep a garden log'),
-    skill('house-style', 'user', '/home/demo/.claude/skills/house-style/SKILL.md', 'Write the way the team writes'),
+    skill('seeyourai', 'built-in', '/home/demo/helperbot/.claude/skills/seeyourai/SKILL.md', 'How this agent runs, its board and its canvas', { lastUsed: '2026-12-02', uses30d: 41 }),
+    skill('weekly-plan', 'brain', '/home/demo/helperbot/.claude/skills/weekly-plan/SKILL.md', 'Draft the plan for the week from the board', { lastUsed: '2026-12-01', uses30d: 9 }),
+    skill('garden-log', 'brain', '/home/demo/helperbot/.claude/skills/garden-log/SKILL.md', 'Keep a garden log', { lastUsed: '2026-11-24', uses30d: 2 }),
+    skill('house-style', 'user', '/home/demo/.claude/skills/house-style/SKILL.md', 'Write the way the team writes', { lastUsed: '2026-11-30', uses30d: 5 }),
     skill('weekly-plan', 'synced', '/home/demo/.claude/skills/synced/weekly-plan/SKILL.md', 'A plan template from the account', { wins: false, shadowedBy: 'brain' }),
-    skill('trip-notes', 'synced', '/home/demo/.claude/skills/synced/trip-notes/SKILL.md', 'Turn a trip into notes'),
-    skill('review', 'plugin', '/home/demo/.claude/plugins/review-tools/skills/review/SKILL.md', 'Review a change before it ships', { via: 'review-tools@example-market' }),
+    skill('trip-notes', 'synced', '/home/demo/.claude/skills/synced/trip-notes/SKILL.md', 'Turn a trip into notes', { lastUsed: null, uses30d: 0 }),
+    skill('review', 'plugin', '/home/demo/.claude/plugins/review-tools/skills/review/SKILL.md', 'Review a change before it ships', { via: 'review-tools@example-market', lastUsed: '2026-12-01', uses30d: 3 }),
   ],
 }
 

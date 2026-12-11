@@ -23,7 +23,7 @@ import { IdleClearPanel } from './IdleClearPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
 import { HelpersSheet } from './HelpersSheet.tsx'
-import { SOURCE_LABEL } from '../../lib/bot/skill-source-types.ts'
+import { SOURCE_LABEL, usageText } from '../../lib/bot/skill-source-types.ts'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Card } from './ui/card.tsx'
@@ -481,6 +481,7 @@ export function SkillSourcesPanel({ bot }: { bot: string }) {
                 {s.via && <Badge variant="outline">{s.via}</Badge>}
                 {!s.wins && <Badge variant="secondary">the {s.shadowedBy} copy wins</Badge>}
                 {s.description && <span className={`${NOTE} basis-full`}>{s.description}</span>}
+                {usageText(s, !!r.usage?.tracked, Date.now()) && <span className={`${NOTE} basis-full`} data-testid="skill-usage">{usageText(s, true, Date.now())}</span>}
               </div>
             ))}
           </div>
