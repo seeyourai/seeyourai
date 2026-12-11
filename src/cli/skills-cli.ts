@@ -8,6 +8,7 @@ const skills: Command = {
   name: 'skills',
   startsDaemon: false,
   help: [
+    '  seeyourai skills list --bot <agent> [--json] [whole computer] every skill that agent will load and where each comes from (built in, its brain, shared, your user folder, synced from claude.ai, plugins)',
     '  seeyourai skills list               [whole computer] the skills in your brain (<brain>/skills/<name>/SKILL.md) and which agents have each on',
     '  seeyourai skills on <skill> <agent> [this agent\'s config] rewrites BOT_SKILLS in <agent>.env outside its folder; applies when the agent next starts',
     '  seeyourai skills off <skill> <agent> [this agent\'s config] rewrites BOT_SKILLS in <agent>.env outside its folder; switch it off again (applies on next start)',

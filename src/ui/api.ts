@@ -22,6 +22,7 @@ import { registerBots, registerNames, registerPictures } from './bot-identity.ts
 import type { ChannelItem } from './chat-activity.ts'
 export type { ChannelItem }
 import type { ActivityEvent } from './activity-rows.ts'
+import type { SkillSourcesReport } from '../lib/bot/skill-source-types.ts'
 import type { Board, BoardAction, Priority } from '../lib/bot/board-model.ts'
 import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
 import { feedUrl } from './board-timeline.ts'
@@ -1251,6 +1252,7 @@ export const api = {
     if (when.until) q.set('until', when.until)
     return getJSON<SchedulePreview>(`/api/schedules/preview?${q.toString()}`)
   },
+  skillSources: (bot: string) => getJSON<SkillSourcesReport>(`/api/bot-skill-sources?bot=${encodeURIComponent(bot)}`),
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
   context: (bot: string) => getJSON<BotContextBreakdown>(`/api/bot/${encodeURIComponent(bot)}/context`),
   files: (bot: string, path: string) =>

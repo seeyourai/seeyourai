@@ -1083,6 +1083,34 @@ Harness-provided skills (e.g. `restart`) are symlinked into each agent's
 `.claude/skills/` at launch (and gitignored), so an agent gets them **plus** its own
 skills. An agent's own real skill of the same name always wins.
 
+### Where an agent's skills come from
+
+An agent can load skills from more than one place, and some arrive from your claude.ai
+account without you adding them. To see every skill an agent will load and where each one
+comes from, run:
+
+```bash
+seeyourai skills list --bot <agent>          # add --json for a script
+```
+
+Each row is a skill's name, its source, the path of its `SKILL.md` and the one-line
+description from that file. The sources, in the order a name clash is settled (the first
+copy wins, and the others are marked as shadowed):
+
+1. **built-in**: skills seeyourai links into the agent at launch;
+2. **brain**: the agent's own `.claude/skills` and `.agents/skills`, and library skills switched on for it;
+3. **shared**: `shared/skills` in a brain that has a shared tier;
+4. **user**: `~/.claude/skills`, not counting its `synced/` folder;
+5. **synced**: `~/.claude/skills/synced` and `~/.claude/plugins/synced`, the skills and plugins your claude.ai account brings;
+6. **plugin**: the installed plugins' skills.
+
+The last line says whether Claude Code's `syncClaudeAiSkills` and `syncClaudeAiPlugins`
+are on, off or not set in that agent's effective settings (your `~/.claude/settings.json`,
+then the agent's `.claude/settings.json` and `.claude/settings.local.json`). An agent on
+Antigravity, Grok or Codex reads only `.agents/skills` (Grok also `.grok/skills`), so it
+shows only those. The same list, read-only, is on the agent's **Settings** page under
+**Where this agent's skills come from**. Only those folders are read, never the rest of your home folder.
+
 ## Updating the harness
 
 ```bash
