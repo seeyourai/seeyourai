@@ -46,10 +46,23 @@ function ProfilePanel() {
   const [error, setError] = useState<string | null>(null)
   const [pinOpen, setPinOpen] = useState(false)
   const [pinDone, setPinDone] = useState<string | null>(null)
+  // New recovery codes: held in this state only, shown once, gone when the page is left or they are dismissed.
+  const [codes, setCodes] = useState<string[] | null>(null)
+  const [note, setNote] = useState<string | null>(null)
   if (!access) return null
   const run = async (p: Promise<AccessInfo>) => {
     setBusy(true); setError(null)
     try { setAccess(await p) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  const signOutEveryone = async () => {
+    if (!confirm('Sign out every other signed-in browser and device. Computers you let in and your passkeys stay.')) return
+    setBusy(true); setError(null); setNote(null)
+    try { const r = await api.logoutAll(); setNote(`Signed out ${r.revoked} other session${r.revoked === 1 ? '' : 's'}. This browser is still signed in.`) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  const makeCodes = async () => {
+    if (!confirm('Make a new recovery code? The old one stops working at once.')) return
+    setBusy(true); setError(null); setNote(null)
+    try { setCodes((await api.newRecoveryCode()).codes) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
   const locked = access.profile === 'locked'
   const offer = pinOffer(access)
@@ -114,9 +127,22 @@ function ProfilePanel() {
               >
                 {access.httpsOnly ? 'Allow plain HTTP for other devices' : 'Require HTTPS for other devices'}
               </Button>
+              <Button variant="outline" disabled={busy} onClick={() => void signOutEveryone()} data-testid="logout-all">Sign out everyone</Button>
+              <Button variant="outline" disabled={busy} onClick={() => void makeCodes()} data-testid="recovery-codes">Recovery codes</Button>
               {locked && <Button variant="outline" disabled={busy} onClick={() => { if (confirm('Go back to Home? Browsers on this computer and devices on trusted networks get in as sign-in is set.')) void run(api.setProfile('home')) }}>Back to Home</Button>}
             </div>
           : <p className="tiny faint">Only you can change these: sign in on this browser first.</p>}
+        {note && <p className="small" role="status" data-testid="logout-all-note">{note}</p>}
+        {codes && (
+          <div className="small" data-testid="recovery-codes-shown" role="status">
+            <p><strong>Write this down now. It is shown once.</strong> The old recovery code no longer works.</p>
+            <pre className="select-all" data-testid="recovery-codes-list">{codes.join('\n')}</pre>
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" onClick={() => void navigator.clipboard?.writeText(codes.join('\n'))}>Copy</Button>
+              <Button size="sm" variant="outline" onClick={() => setCodes(null)}>I wrote it down</Button>
+            </div>
+          </div>
+        )}
         {error && !pinOpen && <p className="small access-err" role="alert">{error}</p>}
       </Card>
     </Section>
