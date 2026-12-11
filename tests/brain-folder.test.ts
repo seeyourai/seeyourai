@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { brainFolderRoutes } from '../src/commands/brain-folder-routes.ts'
 import { stripCredentials } from '../src/lib/core/brain-folder.ts'
+import { classifyRoute, scopeAllows } from '../src/lib/access/scope-policy.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { mkdtempSync } from './tmp'
 
@@ -36,7 +37,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }))
 describe('GET', () => {
   test('default: not set, folder missing', async () => {
     const { json } = await call('GET', FULL)
-    expect(json).toMatchObject({ source: 'default', exists: false, isGitRepo: false, remote: null, contents: { bots: 0, boards: 0, skills: 0 }, canChange: true })
+    expect(json).toMatchObject({ source: 'default', exists: false, isGitRepo: false, remote: null, contents: { bots: 0, boards: 0, skills: 0 }, homes: [], canChange: true })
     expect(json.path).toBe(join(root, 'brain'))
   })
   test('from config, with a ~ path', async () => {
@@ -67,6 +68,42 @@ describe('GET', () => {
   test('stripCredentials', () => {
     expect(stripCredentials('https://tok@github.com/e/r.git')).toBe('https://github.com/e/r.git')
     expect(stripCredentials('git@github.com:example/demo-brain.git')).toBe('git@github.com:example/demo-brain.git')
+  })
+
+  const declare = (name: string, dir: string) => {
+    mkdirSync(join(root, 'bots'), { recursive: true })
+    writeFileSync(join(root, 'bots', `${name}.env`), `BOT_DIR=${dir}\nEXAMPLE_TOKEN=example-token\n`)
+  }
+  const gitAt = (dir: string) => mkdirSync(join(dir, '.git'), { recursive: true })
+
+  test('agents inside one git repo group at the repo root, not the parent of BOT_DIR', async () => {
+    const brain = join(user, 'Development', 'example-brain')
+    gitAt(brain)
+    declare('notesbot', '~/Development/example-brain/agents/notesbot')
+    declare('helperbot', join(brain, 'agents', 'helperbot'))
+    const { json } = await call('GET', FULL)
+    expect(json.homes).toEqual([{ path: '~/Development/example-brain', count: 2, isGitRepo: true, agents: ['helperbot', 'notesbot'] }])
+    expect(JSON.stringify(json)).not.toContain('example-token')
+  })
+
+  test('a plain folder groups at the parent, and is not a git repo', async () => {
+    declare('helperbot', join(user, 'notes', 'helperbot'))
+    declare('notesbot', join(user, 'notes', 'notesbot'))
+    const { json } = await call('GET', FULL)
+    expect(json.homes).toEqual([{ path: '~/notes', count: 2, isGitRepo: false, agents: ['helperbot', 'notesbot'] }])
+  })
+
+  test('a mix stays apart: the git repo at its top, the plain folder at its parent', async () => {
+    const brain = join(user, 'Development', 'example-brain')
+    gitAt(brain)
+    declare('helperbot', join(brain, 'agents', 'helperbot'))
+    declare('notesbot', join(brain, 'agents', 'notesbot'))
+    declare('filebot', join(user, 'plain', 'filebot'))
+    const { json } = await call('GET', FULL)
+    expect(json.homes).toEqual([
+      { path: '~/Development/example-brain', count: 2, isGitRepo: true, agents: ['helperbot', 'notesbot'] },
+      { path: '~/plain', count: 1, isGitRepo: false, agents: ['filebot'] },
+    ])
   })
 })
 
@@ -100,6 +137,28 @@ describe('POST', () => {
     expect((await call('POST', LOGIN, { path: join(user, 'x') })).status).toBe(403)
     expect((await call('POST', FULL, {})).status).toBe(400)
     expect(config()).toBe('')
+  })
+  test('scope is unchanged: chat may not read or change it, no-terminal may, and a login device is still refused', async () => {
+    expect(classifyRoute('GET', '/api/brain-folder')).toBe('no-terminal')
+    expect(classifyRoute('POST', '/api/brain-folder')).toBe('no-terminal')
+    expect(scopeAllows('chat', 'GET', '/api/brain-folder')).toBe(false)
+    expect(scopeAllows('chat', 'POST', '/api/brain-folder')).toBe(false)
+    expect(scopeAllows('no-terminal', 'GET', '/api/brain-folder')).toBe(true)
+    expect(scopeAllows('no-terminal', 'POST', '/api/brain-folder')).toBe(true)
+    expect((await call('POST', LOGIN, { path: '~/Development/example-brain' })).status).toBe(403)
+    expect(config()).toBe('')
+  })
+  test('the folder agents share is saved by the same POST, and still moves nothing', async () => {
+    const brain = join(user, 'Development', 'example-brain')
+    mkdirSync(join(brain, '.git'), { recursive: true })
+    mkdirSync(join(root, 'bots'), { recursive: true })
+    writeFileSync(join(root, 'bots', 'helperbot.env'), `BOT_DIR=${join(brain, 'agents', 'helperbot')}\n`)
+    const { json } = await call('GET', FULL)
+    expect(json.homes[0].path).toBe('~/Development/example-brain')
+    const saved = await call('POST', FULL, { path: json.homes[0].path })
+    expect(saved.status).toBe(200)
+    expect(saved.json).toMatchObject({ source: 'config', path: '~/Development/example-brain', isGitRepo: true })
+    expect(config()).toBe(`BRAIN_ROOT=${brain}\n`)
   })
   test('repo: clones an existing brain git repo and writes BRAIN_ROOT', async () => {
     const src = join(root, 'src-brain')
@@ -145,8 +204,29 @@ describe('the card', () => {
     expect(h).toContain('Missing')
     expect(h).toContain('New agents would go into a folder that does not exist yet.')
   })
-  test('exists but not a git repo', () => {
-    expect(card({ ...base, isGitRepo: false, remote: null })).toContain('Not a git repo: nothing here is backed up or synced.')
+  test('exists but not a git repo: the warning is about this folder', () => {
+    const h = card({ ...base, isGitRepo: false, remote: null })
+    expect(h).toContain('New agents go here, and this folder is not a git repo, so they won&#x27;t be backed up or synced.')
+    expect(h).not.toContain('nothing here is backed up')
+  })
+  const shared = { path: '~/Development/example-brain', count: 2, isGitRepo: true, agents: ['helperbot', 'notesbot'] }
+  const unset = { ...base, path: '~/.seeyourai/brain', source: 'default', exists: true, isGitRepo: false, remote: null, contents: { bots: 0, boards: 0, skills: 0 }, homes: [shared] }
+  test('where agents live, and the button only when the setting is unset and most share one git folder', () => {
+    const h = card(unset)
+    expect(h).toContain('Your agents live in')
+    expect(h).toContain('~/Development/example-brain · 2 agents · git repo')
+    expect(h).toContain('Use ~/Development/example-brain for new agents')
+    expect(h.indexOf('brain-path')).toBeLessThan(h.indexOf('brain-warn-git'))
+    expect(h.indexOf('brain-warn-git')).toBeLessThan(h.indexOf('brain-homes'))
+    expect(h.indexOf('brain-homes')).toBeLessThan(h.indexOf('brain-use'))
+    expect(card({ ...unset, source: 'config' })).not.toContain('brain-use')
+    expect(card({ ...unset, source: 'env' })).not.toContain('brain-use')
+    expect(card({ ...unset, canChange: false })).not.toContain('brain-use')
+    expect(card({ ...unset, homes: [shared, { path: '~/plain', count: 2, isGitRepo: false, agents: ['filebot', 'otherbot'] }] })).not.toContain('brain-use')
+    expect(card({ ...unset, homes: [{ path: '~/plain', count: 4, isGitRepo: false, agents: ['a', 'b', 'c', 'd'] }] })).not.toContain('brain-use')
+    expect(card({ ...unset, homes: [] })).not.toContain('Your agents live in')
+    expect(card({ ...base, homes: [shared] })).toContain('~/Development/example-brain · 2 agents · git repo')
+    expect(card({ ...base, homes: [shared] })).not.toContain('brain-use')
   })
   test('from the environment: no Change button; read-only device: none either', () => {
     expect(card({ ...base, source: 'env' })).not.toContain('>Change<')

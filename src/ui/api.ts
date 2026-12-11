@@ -599,6 +599,14 @@ export interface NewBotRequest {
 }
 export interface AboutYouInfo { text: string; path: string }
 
+export interface BrainFolderHome {
+  /** The folder, with ~ for the home directory. */
+  path: string
+  count: number
+  isGitRepo: boolean
+  /** Declaration names, in order. */
+  agents: string[]
+}
 export interface BrainFolderInfo {
   path: string
   source: 'env' | 'config' | 'default'
@@ -608,6 +616,8 @@ export interface BrainFolderInfo {
   contents: { bots: number; boards: number; skills: number }
   /** Agents still at bots/: they move to agents/ at their next start. */
   pendingMoves?: string[]
+  /** Where agents' BOT_DIR folders actually are. Absent on an older daemon. */
+  homes?: BrainFolderHome[]
   /** This device has full access, so may change it. */
   canChange: boolean
 }

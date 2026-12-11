@@ -1,9 +1,10 @@
 // "Brain folder" on the Computers page: where this computer's brain lives (new bots, boards and skills go
-// in it), how that was decided, whether it is there and backed up, and what is in it. A full-access device
-// can change it; that moves nothing (commands/brain-folder-routes.ts).
+// in it), how that was decided, whether it is there and backed up, and what is in it. Under that, where
+// agents already live. A full-access device can change it; that moves nothing (commands/brain-folder-routes.ts).
+// "Use … for new agents" is the same save as Change, with the same access rules.
 
 import { useCallback, useEffect, useState } from 'react'
-import { api, ApiError, type BrainFolderInfo } from '../api.ts'
+import { api, ApiError, type BrainFolderHome, type BrainFolderInfo } from '../api.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -13,6 +14,18 @@ import { Section } from './Section.tsx'
 
 const SOURCE: Record<BrainFolderInfo['source'], string> = { default: 'default: not set', config: 'from config', env: 'from environment' }
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** The git folder most agents share, when the setting is unset and this device may change it. */
+function suggestedFolder(info: BrainFolderInfo): string | null {
+  if (info.source !== 'default' || !info.canChange) return null
+  const homes = info.homes ?? []
+  const total = homes.reduce((n, h) => n + h.count, 0)
+  return homes.find(h => h.isGitRepo && h.count * 2 > total)?.path ?? null
+}
+
+function homeLine(h: BrainFolderHome): string {
+  return `${h.path} · ${plural(h.count, 'agent', 'agents')} · ${h.isGitRepo ? 'git repo' : 'not a git repo'}`
+}
 
 export function BrainFolderPanel() {
   const [info, setInfo] = useState<BrainFolderInfo | null>(null)
@@ -49,6 +62,8 @@ export interface BrainFolderCardProps {
 export function BrainFolderCard({ info, error, editing, busy, onEdit, onSave }: BrainFolderCardProps) {
   const [path, setPath] = useState('')
   const [create, setCreate] = useState(false)
+  const homes = info?.homes ?? []
+  const usePath = info ? suggestedFolder(info) : null
   return (
     <div id="brain-folder" data-testid="brain-folder">
       <Section title="Brain folder" note="where new agents, boards and skills go">
@@ -72,8 +87,17 @@ export function BrainFolderCard({ info, error, editing, busy, onEdit, onSave }: 
               </div>
               {!!info.pendingMoves?.length && <p className="tiny faint m-0" data-testid="brain-pending-moves">{plural(info.pendingMoves.length, 'agent', 'agents')} still in the old bots/ folder: {info.pendingMoves.length === 1 ? 'it moves' : 'they move'} to agents/ at the next start.</p>}
               {!info.exists && <p className="small m-0 text-warn" data-testid="brain-warn-missing">New agents would go into a folder that does not exist yet.</p>}
-              {info.exists && !info.isGitRepo && <p className="small m-0 text-warn" data-testid="brain-warn-git">Not a git repo: nothing here is backed up or synced.</p>}
+              {info.exists && !info.isGitRepo && <p className="small m-0 text-warn" data-testid="brain-warn-git">New agents go here, and this folder is not a git repo, so they won't be backed up or synced.</p>}
               {info.source === 'env' && <p className="tiny faint m-0">Set by the SEEYOURAI_BRAIN_ROOT environment variable, which wins over any setting here.</p>}
+              {homes.length > 0 && (
+                <div data-testid="brain-homes">
+                  <div className="tiny faint">Your agents live in</div>
+                  {homes.map(h => <div key={h.path} className="small break-all" data-testid="brain-home"><code>{homeLine(h)}</code></div>)}
+                </div>
+              )}
+              {usePath && !editing && (
+                <div><Button type="button" variant="outline" size="sm" className="h-auto max-w-full justify-start whitespace-normal break-all text-left" disabled={busy} onClick={() => onSave(usePath, false)} data-testid="brain-use">Use {usePath} for new agents</Button></div>
+              )}
               {info.canChange && info.source !== 'env' && !editing && (
                 <div><Button variant="outline" size="sm" onClick={() => { setPath(info.path); setCreate(!info.exists); onEdit(true) }} data-testid="brain-change">Change</Button></div>
               )}
