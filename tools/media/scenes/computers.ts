@@ -128,6 +128,12 @@ export const scenes: Scene[] = [
     ready: text('person@example.com'),
     clip: '[data-testid="ai-setup"]',
   }),
+  shot('machines-ai-out-of-credit-phone', 'Computers: AI tools with nothing left on their meter shown muted with the reason (Grok out of credit, Antigravity back at a set time), the meter still visible, on a phone', 'ai-setup', {
+    ...still, path: '/machines', size: [390, 844],
+    answer: { '**/api/ai-setup': exampleAiSetup('demo-host', NOW, true) },
+    ready: `${text('Out of credit')} && ${text('Limit reached, back')}`,
+    clip: '[data-testid="ai-setup"]',
+  }),
   shot('machines-channels-check-phone', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on a phone', 'local-jobs', { ...channels, size: [390, 844] }),
   shot('machines-channels-check-desktop', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on desktop', 'local-jobs', { ...channels, size: [1280, 880] }),
   shot('machines-local-jobs-phone', 'Jobs on this computer itself, on a phone: the switch, how many at once, and its runs', 'local-jobs', { ...localJobs, size: [390, 844] }),

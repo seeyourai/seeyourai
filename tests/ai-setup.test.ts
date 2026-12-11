@@ -156,4 +156,41 @@ describe('computer AI setup', () => {
     expect(aiSetupRows(null, legacy)[0]).toMatchObject({ status: 'installed', detail: 'Installed, details need an update' })
     expect(aiSetupRows(null, legacy).find(r => r.id === 'codex')).toMatchObject({ status: 'not installed', detail: '' })
   })
+
+  test('a tool with nothing left shows the reason; an unknown or stale reading stays normal', async () => {
+    const setup = await fixture().read()
+    const at = Date.parse(setup.readAt)
+    const spent = (resetsAt: string | null) => ({ group: '', window: 'Monthly', windowLabel: 'Monthly', pct: 100, remainingPct: 0, resetsAt })
+    const withCodex = (usage: ReturnType<typeof spent>[] | null): AiSetup => ({ ...setup, tools: setup.tools.map(t => t.id === 'codex' ? { ...t, usage } : t) })
+    const codex = (s: AiSetup, now = at) => aiSetupRows(s, undefined, now).find(r => r.id === 'codex')!
+    expect(codex(withCodex([spent(null)]))).toMatchObject({ outOfCredit: 'Out of credit' })
+    expect(codex(withCodex([spent(new Date(at + 86_400_000).toISOString())])).outOfCredit).toMatch(/^Limit reached, back /)
+    expect(codex(withCodex([spent(null)])).usage).toHaveLength(1)
+    expect(codex(withCodex(null)).outOfCredit).toBeNull()
+    expect(codex(withCodex([spent(null)]), at + 3_600_000).outOfCredit).toBeNull()
+    expect(codex(setup).outOfCredit).toBeNull()
+  })
+
+  test('the AI setup list renders a spent tool muted with its reason and its meter, and others normal', async () => {
+    const { createElement } = await import('react')
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const mod = (await import(`../src/ui/${'components/AiSetupSection.tsx'}`)) as {
+      AiSetupSection: (p: { setup: AiSetup }) => import('react').ReactElement
+    }
+    const setup = await fixture().read()
+    const spentGrok: AiSetup = {
+      ...setup, readAt: new Date().toISOString(),
+      tools: setup.tools.map(t => t.id === 'grok'
+        ? { ...t, installed: { version: '1.0.0' }, usage: [{ group: '', window: 'Weekly', windowLabel: 'Weekly', pct: 100, remainingPct: 0, resetsAt: null }] } : t),
+    }
+    const html = renderToStaticMarkup(createElement(mod.AiSetupSection, { setup: spentGrok }))
+    const grok = html.slice(html.indexOf('data-testid="ai-tool-grok"') - 200)
+    expect(grok).toContain('data-out-of-credit="true"')
+    expect(grok).toContain('opacity-60')
+    expect(grok).toContain('>Out of credit<')
+    expect(grok).toContain('Grok Build Weekly used')
+    const claude = html.slice(html.indexOf('data-testid="ai-tool-claude-code"') - 200, html.indexOf('data-testid="ai-tool-codex"') - 200)
+    expect(claude).not.toContain('data-out-of-credit')
+    expect(claude).not.toContain('opacity-60')
+  })
 })

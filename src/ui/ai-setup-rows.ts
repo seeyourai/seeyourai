@@ -1,3 +1,4 @@
+import { outOfCreditReason } from '../lib/ai-setup/credit.ts'
 import { AI_TOOLS, type AiSetup, type AiToolId, type ToolSetup, type WorkerHarnessInfo } from '../lib/ai-setup/types.ts'
 
 const labels: Record<AiToolId, string> = {
@@ -14,22 +15,26 @@ interface AiSetupRow {
   account: string | null
   modelCount: string | null
   usage: { label: string; pct: number; percent: string }[]
+  /** Why the tool cannot take work now ("Out of credit", "Limit reached, back Dec 15 22:34"), from its meter; null when it can or is not known. */
+  outOfCredit: string | null
   problem?: string
 }
 
-function formatTool(tool: ToolSetup): AiSetupRow {
+function formatTool(tool: ToolSetup, readAt: string, now: number): AiSetupRow {
   const { id, installed, signedIn, models, problem, usage } = tool
   const status = !installed ? 'not installed'
     : id === 'ollama' ? 'local · no plan'
     : signedIn === null ? 'not signed in'
     : signedIn === 'unknown' ? 'sign-in unknown'
     : 'signed in'
+  const reason = installed ? outOfCreditReason(usage, now, readAt) : null
   const tone = status === 'signed in' ? 'ok' : status === 'not signed in' ? 'warn' : installed ? 'outline' : 'dashed'
   const plan = signedIn && signedIn !== 'unknown' && signedIn.plan ? `${signedIn.plan} plan` : null
   const who = signedIn && signedIn !== 'unknown' ? [signedIn.account, signedIn.org].filter(Boolean).join(' · ') : ''
   const version = installed && (installed.version ? `v${installed.version}` : 'version unknown')
   return {
     id, label: labels[id], status, tone, problem,
+    outOfCredit: reason ? reason[0]!.toUpperCase() + reason.slice(1) : null,
     account: who ? `Signed in as ${who}` : null,
     detail: [plan, version].filter(Boolean).join(' · '),
     modelCount: installed ? `${models.length} ${models.length === 1 ? 'model' : 'models'}` : null,
@@ -41,18 +46,18 @@ function formatTool(tool: ToolSetup): AiSetupRow {
   }
 }
 
-export function aiSetupRows(setup: AiSetup | null | undefined, legacy?: WorkerHarnessInfo) {
+export function aiSetupRows(setup: AiSetup | null | undefined, legacy?: WorkerHarnessInfo, now = Date.now()) {
   if (!setup && !legacy) return []
   return AI_TOOLS.flatMap<AiSetupRow>(id => {
     const tool = setup?.tools.find(t => t.id === id)
-    if (tool) return [formatTool(tool)]
+    if (tool) return [formatTool(tool, setup!.readAt, now)]
     if (!legacy) return []
     const installed = legacy[id === 'claude-code' ? 'claude' : id]
     return [{
       id, label: labels[id], status: installed ? 'installed' : 'not installed',
       tone: installed ? 'outline' : 'dashed',
       detail: installed ? 'Installed, details need an update' : '',
-      account: null, modelCount: null, usage: [], problem: undefined,
+      account: null, modelCount: null, usage: [], outOfCredit: null, problem: undefined,
     }]
   })
 }

@@ -32,11 +32,14 @@ export function AiSetupSection({ setup, legacy, pending, note, tiers }: {
           {rows.map((row, index) => (
             <Fragment key={row.id}>
               {index > 0 && <ItemSeparator className="my-0" />}
-              <Item role="listitem" size="sm" className="rounded-none px-0">
+              <Item role="listitem" size="sm" className={`rounded-none px-0${row.outOfCredit ? ' opacity-60' : ''}`}
+                data-testid={`ai-tool-${row.id}`} data-out-of-credit={row.outOfCredit ? 'true' : undefined}>
                 <ItemContent className="min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <ItemTitle>{row.label}</ItemTitle>
-                    <Badge variant={row.tone}>{row.status}</Badge>
+                    {row.outOfCredit
+                      ? <Badge variant="outline" data-testid="ai-out-of-credit">{row.outOfCredit}</Badge>
+                      : <Badge variant={row.tone}>{row.status}</Badge>}
                   </div>
                   {row.account && <div className="text-xs wrap-anywhere" data-testid="ai-account">{row.account}</div>}
                   {(row.detail || row.modelCount) && (
