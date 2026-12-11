@@ -13,6 +13,10 @@
 //     startup and prompt submission record `busy`, `Stop` hands over waiting inbox
 //     messages (or records `idle`), and `Interrupt` can return it to idle.
 
+import { lstat, mkdir, readFile, realpath } from 'node:fs/promises'
+import { dirname, join, sep as pathSep } from 'node:path'
+import { writeFileAtomic } from '../core/atomic-write.ts'
+import { withMachineLock } from '../system/machine-lock.ts'
 import type { AgyState, HookAnswer, Pending } from './antigravity.ts'
 import { AGENT_INBOX, envelope } from './antigravity.ts'
 import { grokModelOf, renderMcpServersToml, tomlStr, type McpServerEntry } from './grok.ts'
@@ -172,3 +176,54 @@ export function applyCodexEnv(env: Record<string, string>, stateDir: string): vo
 
 /** The model a launch command names, `-m <id>` or `--model <id>`; null = codex chooses. */
 export const codexModelOf = grokModelOf
+
+// ---------------------------------------------------------------------------------------------
+// Trusting a folder: `[projects."<dir>"] trust_level = "trusted"` in the user's own `~/.codex/config.toml`
+
+const tomlKey = (dir: string) => {
+  // Control characters in a folder name could end the key early or start a new line of the file.
+  if (/[\x00-\x1f\x7f]/.test(dir)) throw new Error('That folder name has a control character in it.')
+  return `"${dir.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
+/** `config.toml` with `dir` trusted, the rest of it untouched; the same text back when it already is. Pure. */
+export function withCodexTrust(text: string, dir: string): string {
+  const lines = text.split('\n')
+  const head = (l: string): string | null => {
+    const m = /^\s*\[projects\.(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\]\s*$/.exec(l)
+    return m ? (m[1] ?? m[2] ?? '').replace(/\\(.)/g, '$1') : null
+  }
+  const start = lines.findIndex(l => head(l) === dir)
+  if (start < 0) {
+    const sep = text === '' || text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n'
+    return `${text}${sep}[projects.${tomlKey(dir)}]\ntrust_level = "trusted"\n`
+  }
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) if (/^\s*\[/.test(lines[i]!)) { end = i; break }
+  for (let i = start + 1; i < end; i++) {
+    if (!/^\s*trust_level\s*=/.test(lines[i]!)) continue
+    if (/^\s*trust_level\s*=\s*["']trusted["']\s*(#.*)?$/.test(lines[i]!)) return text
+    lines[i] = 'trust_level = "trusted"'
+    return lines.join('\n')
+  }
+  lines.splice(start + 1, 0, 'trust_level = "trusted"')
+  return lines.join('\n')
+}
+
+/** Tell Codex to trust `dir` before it starts there. `home` is the user's home folder. */
+export async function trustCodexWorkspace(home: string, dir: string): Promise<void> {
+  const workspace = await realpath(dir)
+  const userHome = await realpath(home)
+  if (workspace === pathSep || workspace === userHome || userHome.startsWith(workspace + pathSep)) {
+    throw new Error('Choose an agent folder that does not contain your home folder.')
+  }
+  const path = join(home, '.codex', 'config.toml')
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  await withMachineLock(join(dirname(path), '.seeyourai-trust.lock'), async () => {
+    const info = await lstat(path).catch((err: NodeJS.ErrnoException) => { if (err.code !== 'ENOENT') throw err; return null })
+    if (info && !info.isFile()) throw new Error('Codex config.toml is not a regular file.')
+    const before = info ? await readFile(path, 'utf8') : ''
+    const after = withCodexTrust(before, workspace)
+    if (after !== before) await writeFileAtomic(path, after, { mode: 0o600 })
+  })
+}

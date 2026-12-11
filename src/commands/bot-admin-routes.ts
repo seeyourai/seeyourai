@@ -9,7 +9,7 @@ import { asleepRefusal } from './terminal-routes.ts'
 import { SLEEP_KEY, SleepRefusedError, sleepMinutes } from '../lib/bot/sleep-rules.ts'
 import { wakeBot } from './bot-lifecycle.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
 import { agentsDirOf, brainRoot, legacyBotsDirOf } from '../lib/core/brain-root.ts'
 import { tildeify } from '../lib/core/paths.ts'
@@ -18,6 +18,8 @@ import { BotBusyError, botBusy } from '../lib/bot/bot-lock.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { declaredBotDir } from '../lib/bot/config.ts'
 import { changesBilling, dropHandSettings, isBillingKey } from '../lib/bot/billing.ts'
+import { providerStateDir } from '../lib/bot/provider.ts'
+import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { execCapture } from '../lib/system/proc.ts'
@@ -38,9 +40,12 @@ import { daemonServiceInstalled, installDaemonService, type DaemonInstallOpts } 
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
+import { trustCodexWorkspace } from '../lib/harness/codex.ts'
+import { trustAgyWorkspace } from '../lib/harness/agy-trust.ts'
+import { clearTrustGrant, writeTrustGrant } from '../lib/harness/trust-grant.ts'
 import { codexModels } from '../lib/harness/codex-models.ts'
 import { sdkAuthFileOf, sdkKeyConfigured } from '../lib/harness/sdk-auth.ts'
-import { claudeImports, HarnessError, PICKS, preflight, readHarnessState, realPreflightDeps, realProbe, switchHarness, type PreflightDeps, type Picked, type HarnessChoice, type HarnessProbe } from './bot-harness.ts'
+import { claudeImports, HarnessError, PICKS, pickedOf, preflight, readHarnessState, realPreflightDeps, realProbe, switchHarness, type PreflightDeps, type Picked, type HarnessChoice, type HarnessProbe } from './bot-harness.ts'
 import { RestartQueue, useSharedRestartQueue } from './restart-queue.ts'
 import { fleetRequestRoutes } from './fleet-routes.ts'
 import { staleBots } from './stale-bots.ts'
@@ -85,6 +90,10 @@ export interface BotAdminDeps {
   readAiSetup?: () => Promise<AiSetup>
   /** What the pre-flight reads for folder trust. Default: the real files. */
   preflightDeps?: (to: Picked) => PreflightDeps
+  /** The user's home folder, where Codex and Antigravity keep their trust lists. Default the real one; a test passes a temp folder. */
+  userHome?: string
+  /** Restart an agent after a switch ("Switch & restart"). Default the same path as the restart route. */
+  restartAgent?: (bot: string) => Promise<{ ok: boolean; error?: string }>
 }
 
 const realTimer = (ms: number): Promise<unknown> => new Promise(r => setTimeout(r, ms))
@@ -606,8 +615,49 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
         const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'change the tool this agent runs on while the computer skips permission checks')
         if (notOwner) return notOwner
       }
+      const want = body as (HarnessChoice & { trust?: unknown; restart?: unknown }) | null
+      const stateDir = providerStateDir(home, bot)
+      let wantTrust: 'antigravity' | 'codex' | 'grok' | null = null
+      // Trusting a folder is the owner's own hand: a signed-in Owner session, like a tool that skips approvals.
+      if (want?.trust === true) {
+        const notOwner = requireOwnerSession(ctx)
+        if (notOwner) return notOwner
+        const to = PICKS.find(id => id === want.harness)
+        if (to !== 'antigravity' && to !== 'codex' && to !== 'grok') return Response.json({ error: 'trust: only for Antigravity, Codex or Grok Build' }, { status: 400 })
+        wantTrust = to
+      }
+      const before = await readFile(envPath, 'utf8')
+      const raw = parseEnvFile(before)
+      const was = pickedOf(raw)
       const r = await switchHarness({ envPath, bot, seeyouraiHome: home, harnessDir: o.harnessDir }, body ?? {}, probe)
-      return Response.json({ ok: true, ...r, restart: r.changed }, nostore)
+      if (r.changed) clearTrustGrant(stateDir) // a grant is for the switch that made it, nothing earlier
+      // Only for a real move to that tool, and after the switch is saved; if trusting fails the switch is undone.
+      if (wantTrust && r.changed && wantTrust !== was) {
+        const dir = declaredBotDir(home, bot, raw)
+        try {
+          if (wantTrust === 'antigravity') await trustAgyWorkspace(o.deps?.userHome ?? homedir(), dir)
+          else if (wantTrust === 'codex') await trustCodexWorkspace(o.deps?.userHome ?? homedir(), dir)
+          else writeTrustGrant(stateDir, dir, 'grok', (o.clock ?? Date.now)())
+        } catch (e) {
+          await writeFileAtomic(await realpath(envPath), before, { mode: 0o600 }).catch(() => {})
+          throw e
+        }
+      }
+      // "Switch & restart": the same path as the restart route, only when something changed and the agent is not busy being restarted.
+      let restarted = false
+      let restartError: string | undefined
+      if (want?.restart === true && r.changed) {
+        const did = await (o.deps?.restartAgent ?? (async b => {
+          if (!o.givenHarnessDir) return { ok: false, error: 'this dashboard cannot restart it' }
+          const busy = await botBusy(home, b)
+          if (busy) return { ok: false, error: busy }
+          const res = await restartNow(o, b)
+          return { ok: res.code === 0, ...(res.code === 0 ? {} : { error: `restart failed (code ${res.code})` }) }
+        }))(bot).catch(e => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+        restarted = did.ok
+        restartError = did.error
+      }
+      return Response.json({ ok: true, ...r, restart: r.changed && !restarted, restarted, ...(restartError ? { restartError } : {}) }, nostore)
     } catch (err) {
       return failed(err, err instanceof HarnessError ? err.status : 500)
     }

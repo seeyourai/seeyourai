@@ -1243,7 +1243,7 @@ export const api = {
   botModelChoicesFor: (bot: string, harness: RunsOnId) => getJSON<Pick<BotModelInfo, 'choices'>>(`/api/bot/${encodeURIComponent(bot)}/model?choices=1&harness=${harness}`),
   botHarness: (bot: string) => getJSON<BotHarnessState>(`/api/bot/${encodeURIComponent(bot)}/harness`),
   botPreflight: (bot: string, to: RunsOnId, model: string) => getJSON<PreflightResult>(`/api/bot/${encodeURIComponent(bot)}/harness/preflight?to=${to}&model=${encodeURIComponent(model)}`),
-  setBotHarness: (bot: string, harness: RunsOnId, model: string, effort?: string) => postJSON<{ ok: true; changed: boolean; current: RunsOnId; model: string | null; notes: string[]; restart: boolean }>(`/api/bot/${encodeURIComponent(bot)}/harness`, { harness, model, effort }),
+  setBotHarness: (bot: string, harness: RunsOnId, model: string, effort?: string, then: { trust?: boolean; restart?: boolean } = {}) => postJSON<{ ok: true; changed: boolean; current: RunsOnId; model: string | null; notes: string[]; restart: boolean; restarted?: boolean; restartError?: string }>(`/api/bot/${encodeURIComponent(bot)}/harness`, { harness, model, effort, ...then }),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
     return p

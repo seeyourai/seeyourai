@@ -634,6 +634,69 @@ describe('launch control needs Full scope, in Home too', () => {
     expect((await send(h, owner, { harness: 'antigravity' }))!.status).not.toBe(403)
   })
 
+  test('harness switch with trust: owner only; Codex config written once, restart through the injected path', async () => {
+    const dir = declare('helperbot', 'BOT_CMD=claude\n')
+    const codexCfg = join(home, '.codex', 'config.toml')
+    const restarted: string[] = []
+    const withDeps = (restartAgent?: (b: string) => Promise<{ ok: boolean; error?: string }>) => ({ ...opts(), deps: admin({ userHome: home, harnessProbe: { which: () => '/usr/local/bin/x', ollama: async () => false }, restartAgent: restartAgent ?? (async b => { restarted.push(b); return { ok: true } }) }) })
+    const post = (ctx: RouteCtx, body: unknown, o = withDeps()) => {
+      const url = new URL('http://localhost/api/bot/helperbot/harness')
+      return botAdminRoutes(new Request(url.href, { method: 'POST', body: JSON.stringify(body) }), url, ctx, o)
+    }
+    // Not an owner session: refused, and nothing written, switched or restarted.
+    for (const ctx of [noTerm, full, { access: 'full', via: 'loopback' } as RouteCtx]) {
+      expect((await post(ctx, { harness: 'codex', trust: true, restart: true }))?.status).toBe(403)
+    }
+    expect(existsSync(codexCfg)).toBe(false)
+    expect(envText()).not.toContain('BOT_HARNESS')
+    expect(restarted).toEqual([])
+    // An owner: trusted before the switch, restarted after it.
+    mkdirSync(join(home, '.codex'), { recursive: true })
+    writeFileSync(codexCfg, 'model = "demo-model"\n')
+    const r = await post(owner, { harness: 'codex', trust: true, restart: true })
+    expect(r?.status).toBe(200)
+    expect(await r!.json()).toMatchObject({ ok: true, changed: true, restarted: true, restart: false })
+    expect(restarted).toEqual(['helperbot'])
+    const once = readFileSync(codexCfg, 'utf8')
+    expect(once).toContain('model = "demo-model"')
+    expect(once).toContain(`[projects."${realpathSync(dir)}"]\ntrust_level = "trusted"`)
+    expect(envText()).toContain('BOT_HARNESS=codex')
+    // Again: the file is the same, and a restart that fails is said, not hidden.
+    const again = await post(owner, { harness: 'codex', model: '', trust: true, restart: true }, withDeps(async () => ({ ok: false, error: 'busy' })))
+    expect(await again!.json()).toMatchObject({ ok: true, restarted: false, restartError: 'busy' })
+    expect(readFileSync(codexCfg, 'utf8')).toBe(once)
+  })
+
+  test('harness switch with trust: Grok saves a grant in the agent folder; Claude has nothing to trust', async () => {
+    const dir = declare('helperbot', 'BOT_CMD=claude\n')
+    const o = { ...opts(), deps: admin({ userHome: home, harnessProbe: { which: () => '/usr/local/bin/x', ollama: async () => false }, restartAgent: async () => ({ ok: true }) }) }
+    const url = new URL('http://localhost/api/bot/helperbot/harness')
+    const post = (body: unknown) => botAdminRoutes(new Request(url.href, { method: 'POST', body: JSON.stringify(body) }), url, owner, o)
+    expect((await post({ harness: 'claude-code', trust: true }))?.status).toBe(400)
+    expect((await post({ harness: 'grok', trust: true }))?.status).toBe(200)
+    // The grant lives in the agent's state under the seeyourai home, not in its own folder.
+    expect(JSON.parse(readFileSync(join(bh, 'providers', 'helperbot', 'trust-grant.json'), 'utf8'))).toMatchObject({ harness: 'grok', dir: realpathSync(dir) })
+    expect(existsSync(join(dir, '.watchdog', 'trust-grant.json'))).toBe(false)
+    // Any later switch takes it away; the same tool again writes none.
+    expect((await post({ harness: 'claude-code' }))?.status).toBe(200)
+    expect(existsSync(join(bh, 'providers', 'helperbot', 'trust-grant.json'))).toBe(false)
+  })
+
+  test('harness switch with trust: a failed switch trusts nothing, and the same tool again does not', async () => {
+    declare('helperbot', 'BOT_CMD=claude\n')
+    const url = new URL('http://localhost/api/bot/helperbot/harness')
+    const run = (which: () => string | null, body: unknown) => botAdminRoutes(new Request(url.href, { method: 'POST', body: JSON.stringify(body) }), url, owner, { ...opts(), deps: admin({ userHome: home, harnessProbe: { which, ollama: async () => false }, restartAgent: async () => ({ ok: true }) }) })
+    const cfg = join(home, '.codex', 'config.toml')
+    // Codex is not on this computer: the switch is refused, nothing is written.
+    expect((await run(() => null, { harness: 'codex', trust: true }))?.status).toBe(409)
+    expect(existsSync(cfg)).toBe(false)
+    expect(envText()).not.toContain('BOT_HARNESS')
+    // Already on it: trust:true writes nothing more.
+    expect((await run(() => '/usr/local/bin/x', { harness: 'codex' }))?.status).toBe(200)
+    expect((await run(() => '/usr/local/bin/x', { harness: 'codex', model: '', trust: true }))?.status).toBe(200)
+    expect(existsSync(cfg)).toBe(false)
+  })
+
   test('new agent: another tool, a folder or a repo needs Full; a plain Claude one does not', async () => {
     const mk = (ctx: RouteCtx, extra: object) => send('/api/new-bot', ctx, { ...NEW, ...extra })
     for (const extra of [{ harness: 'codex' }, { provider: 'ollama' }, { dir: '/tmp/demo-dir' }, { repo: 'https://example.com/demo.git' }]) {

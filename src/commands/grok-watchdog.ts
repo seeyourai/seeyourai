@@ -9,6 +9,7 @@
 // is read with the launch's own environment, and a launch that would start anything but the bot's
 // own servers is refused: the bot does not start, and the log says what grok would have started.
 
+import { answerGrantedTrust } from './bot-screen.ts'
 import { lstat, mkdir, readFile, realpath, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
@@ -170,6 +171,7 @@ export async function runGrokOnce(ctx: BotContext, log: Logger, fastExits = 0, o
         watch: changed => watchWake(ctx.stateDir, inbox, changed, GROK_STATE),
         screen: o.paneNow ?? (async () => (tmuxAvailable() ? capturePane(ctx.tmuxSession) : null)),
         tool: { name: 'grok', screenOf: grokScreenOf, says: k => GROK_SCREEN_SAYS[k as GrokScreen] },
+        answerTrust: () => answerGrantedTrust(ctx.seeyouraiHome, ctx.botName),
         launchedAt,
         pollMs: o.pollMs,
         log: fileLog,

@@ -121,7 +121,7 @@ export async function setupRoutes(req: Request, url: URL, ctx: RouteCtx, o: Setu
       default: {
         const bot = await declaredBot(o.seeyouraiHome, m[2]!)
         if (!bot) return no(`unknown agent: ${m[2]} (unknown bot)`, 404)
-        const deps: ScreenDeps = { ...d.screen, ready: { hasSession: o.hasSession, ...d.screen?.ready } }
+        const deps: ScreenDeps = { ...d.screen, grantDir: providerStateDir(o.seeyouraiHome, bot.name), ready: { hasSession: o.hasSession, ...d.screen?.ready } }
         if (req.method === 'POST') {
           // Stopped or restarted under the keys, or the session of another home's bot: not ours to press in.
           const busy = await botBusy(o.seeyouraiHome, bot.name)

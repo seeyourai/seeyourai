@@ -337,7 +337,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
     return () => { live = false }
   }, [bot, target, current, pick]) // eslint-disable-line react-hooks/exhaustive-deps
   const choose = (id: RunsOnId) => {
-    setTarget(id); setErr(null)
+    setTarget(id); setErr(null); setTrustBox(false)
     setPick(modelAfterSwitch(id, current, saved))
     setEffort(id === 'codex' && id === current ? savedEffort : '')
   }
@@ -366,13 +366,19 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const checked = pf?.key === pfKey && pf.result !== null
   const pfError = pf?.key === pfKey ? pf.error : undefined
   const blocked = switching && checked && pf!.result!.blocked
+  // The folder is not trusted yet by a tool that can be told here: the owner's one tick writes it before the restart.
+  const trustMissing = switching && checked && (target === 'antigravity' || target === 'codex' || target === 'grok') && pf!.result!.items.some(i => i.key === 'trust' && i.level !== 'ok')
+  const [trustBox, setTrustBox] = useState(false)
   const label = (id: RunsOnId) => hs?.harnesses.find(h => h.id === id)?.label ?? TOOLS[id].name
   const save = async () => {
     setBusy(true); setErr(null)
     try {
       if (switching) {
-        const r = await api.setBotHarness(bot, target, pick, target === 'codex' && (!effort || levels.includes(effort)) ? effort : undefined)
+        if (!window.confirm(`Switch "${bot}" to ${label(target)}${trustMissing && trustBox ? ` and trust its folder in ${label(target)}` : ''}, and restart it now? This interrupts its work.`)) return
+        const r = await api.setBotHarness(bot, target, pick, target === 'codex' && (!effort || levels.includes(effort)) ? effort : undefined, { trust: trustMissing && trustBox, restart: true })
         setCurrent(target); setSaved(r.model ?? ''); setPick(r.model ?? '')
+        if (r.restartError) setErr(`Switched, but it did not restart: ${r.restartError}`)
+        if (r.restarted) { setRestartDue(false); setSavedEffort(target === 'codex' ? effort : ''); return }
       } else {
         const r = await api.setBotModel(bot, pick, target === 'codex' && effort !== savedEffort ? effort : undefined); setSaved(r.configured ?? '')
       }
@@ -408,9 +414,10 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
           }} />
         </div>
         {target === 'codex' && <Choice label="Reasoning effort" value={effort} options={effortOptions} onChange={setEffort} />}
-        {(switching || target !== 'claude-agent-sdk') && <Button disabled={busy || loading || blocked || (switching && !checked) || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null && target !== 'claude-agent-sdk')} onClick={save}>{busy ? '…' : switching ? `Switch to ${label(target)}` : 'Save'}</Button>}
+        {(switching || target !== 'claude-agent-sdk') && <Button disabled={busy || loading || blocked || (switching && !checked) || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null && target !== 'claude-agent-sdk')} onClick={save}>{busy ? '…' : switching ? 'Switch & restart' : 'Save'}</Button>}
       </div>
       {unavailable.length > 0 && <div className={`${NOTE} mt-1`}>Not on this computer: {unavailable.map(h => `${h.label} (${h.reason ?? 'not available'})`).join('; ')}</div>}
+      {trustMissing && <label className={`${NOTE} mt-1.5 flex items-center gap-2`}><input type="checkbox" data-testid="trust-folder" checked={trustBox} disabled={busy} onChange={e => setTrustBox(e.target.checked)} />Trust this folder in {label(target)}</label>}
       {switching && <PreflightList label={label(target)} items={pf?.key === pfKey ? pf.result?.items ?? null : null} error={pfError} />}
       {switching && <div className={`${NOTE} mt-1.5`}>{target === 'ollama' ? 'Web chat and schedules keep working.' : target === 'claude-code' ? 'Every channel works again.' : 'Web chat, Talk, mail and schedules keep working.'} Switching back later restores the model it had here.</div>}
       {err && <ErrorBox error={err} />}
