@@ -61,6 +61,7 @@ export interface JobService {
     ref?: string
     harness?: JobHarness
     model?: string
+    tier?: string
     timeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }

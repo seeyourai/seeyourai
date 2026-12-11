@@ -29,6 +29,7 @@ import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
 import { renameUsername, UsernameError } from './bot-username.ts'
 import { botService, bringUp, declaredBot, managedElsewhere, setBotService, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
 import { channelsCheckRoute } from './channels-check-routes.ts'
+import { modelTierRoute } from './model-tier-routes.ts'
 import { guardInheritedBypass, installDefaultsRoute, readDefaults, withKey } from './install-defaults.ts'
 import type { ProbeDeps } from './channels-check.ts'
 import { OWN_RESPONSIBILITY_KEY } from '../lib/bot/own-responsibility.ts'
@@ -144,6 +145,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await dashboardServiceRoute(req, url, ctx, o)) ??
     (await channelsCheckRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, probe: o.deps?.channelsProbe })) ??
     (await installDefaultsRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, botsDir: o.botsDir, clock: o.clock })) ??
+    (await modelTierRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await ownResponsibilityRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, platform: o.deps?.ownResponsibilityPlatform })) ??
     (await providerRoutes(req, url, ctx, o)) ??
     (await telegramRoutes(req, url, ctx, o)) ??

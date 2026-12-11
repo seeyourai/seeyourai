@@ -39,6 +39,7 @@ import { cardWorker, inProgressLane } from '../lib/jobs/card-where.ts'
 import { buildAgentPackage, describePackage, PackageError, parseMemoryList, type BuiltPackage } from '../lib/jobs/agent-package.ts'
 import type { BoardTask } from '../lib/bot/board-model.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
+import { resolveTier } from '../lib/jobs/model-tiers.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
@@ -443,6 +444,9 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     // The caps the page showed before the press ride along, so a job is never started on terms the owner did not see.
     return createJob(req, ctx, o, {
       bot: b.bot, card: b.card, ...(typeof b.on === 'string' && b.on ? { on: b.on } : {}),
+      // Run with: a tier or a model, checked by the same code as the CLI's --tier and --model.
+      ...(typeof b.tier === 'string' && b.tier ? { tier: b.tier } : {}),
+      ...(typeof b.model === 'string' && b.model ? { model: b.model } : {}),
       ...(typeof b.maxBudgetUsd === 'number' ? { shownBudgetUsd: b.maxBudgetUsd } : {}),
       ...(typeof b.maxTurns === 'number' ? { shownTurns: b.maxTurns } : {}),
     })
@@ -604,6 +608,22 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     if (!vm.ok) return no(vm.error, 400)
     model = vm.model
   }
+  // A tier stands for a model of the tool that runs the job. Asking for both is allowed only for Local, which names no model of its own.
+  let tier: string | undefined
+  if (b.tier !== undefined) {
+    if (typeof b.tier !== 'string') return no('tier must be a string', 400)
+    const rt = resolveTier(b.tier, harness)
+    if (!rt.ok) return no(rt.error, 400)
+    if (model && rt.model) return no('ask for a tier or a model, not both', 400)
+    tier = rt.tier
+    harness ??= rt.harness === 'claude' ? undefined : rt.harness
+    if (rt.model) model = rt.model
+    // A harness the tier implied (Local = Ollama) meets the same checks as one asked for by name.
+    if (harness && !LOCAL_HARNESSES.includes(harness)) {
+      if (worker === LOCAL_WORKER) return no(`jobs on this computer run with ${LOCAL_HARNESSES.join(' or ')} only: use a worker computer for ${harness}`, 400)
+      if (!grant) { const full = requireFullScope(ctx); if (full) return full }
+    }
+  }
   // The runner: what was asked, else the card's label, else the asking agent's own "Runs on", else Claude Code.
   let asked: RunnerChoice | undefined
   if (b.runner !== undefined) {
@@ -652,6 +672,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(ref ? { ref } : {}),
     ...(harness ? { harness } : {}),
     ...(model ? { model } : {}),
+    ...(tier ? { tier } : {}),
     ...(askedBy ? { askedBy } : {}),
     ...(card ? { card } : {}),
     ...(grant ? { queue: grant.queue } : {}),
