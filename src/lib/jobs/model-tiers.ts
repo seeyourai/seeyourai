@@ -34,7 +34,8 @@ export function harnessForTier(tier: Tier): JobHarness {
 
 /** Model ids per tier and tool. Claude Code takes its aliases: the newest of each family. */
 const TIER_MODELS: Partial<Record<JobHarness, Partial<Record<Tier, string>>>> = {
-  claude: { frontier: 'fable', flagship: 'opus', workhorse: 'sonnet', small: 'haiku' },
+  // Frontier is the top Opus too: Fable is never picked by a tier, only when a model is named (--model fable).
+  claude: { frontier: 'opus', flagship: 'opus', workhorse: 'sonnet', small: 'haiku' },
 }
 
 /** The tier a word names (any case, surrounding space ignored), or null. */
@@ -55,7 +56,8 @@ export function modelForTier(tier: Tier, harness: JobHarness = 'claude'): string
 export function tierOfModel(model: string, harness: JobHarness = 'claude'): Tier | null {
   const m = TIER_MODELS[harness]
   if (!m) return null
-  return TIERS.find(t => m[t] === model) ?? null
+  // Two tiers can share an id (Frontier and Flagship are both Opus): the plainer one is the answer.
+  return [...TIERS].reverse().find(t => m[t] === model) ?? null
 }
 
 /** Tier + tool resolved for a job: what runs, and why not when it cannot. */

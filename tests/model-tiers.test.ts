@@ -22,7 +22,9 @@ const tmp = () => mkdtemp(join(process.env.TMPDIR ?? '/tmp', 'sya-tiers-'))
 
 describe('tier resolution', () => {
   test('each Claude tier names its model; Local names none; other tools have no guessed ids', () => {
-    expect(TIERS.map(t => modelForTier(t, 'claude'))).toEqual(['fable', 'opus', 'sonnet', 'haiku', null])
+    expect(TIERS.map(t => modelForTier(t, 'claude'))).toEqual(['opus', 'opus', 'sonnet', 'haiku', null])
+    expect(modelForTier('frontier')).not.toBe('fable')
+    expect(tierOfModel('fable')).toBeNull()
     expect(modelForTier('workhorse')).toBe('sonnet')
     expect(modelForTier('workhorse', 'codex')).toBeNull()
     expect(modelForTier('local', 'ollama')).toBeNull()
