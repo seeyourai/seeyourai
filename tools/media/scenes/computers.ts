@@ -83,7 +83,19 @@ const channels: Omit<Shot, 'size'> = {
   clip: '[data-testid="channels-check"]',
 }
 
+// "Defaults for every agent" on this computer: model and effort set once, auto permission checks, Remote Control on.
+const defaults: Omit<Shot, 'size'> = {
+  ...still,
+  path: '/machines',
+  init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+  answer: { '**/api/install-defaults': { defaults: { model: 'opus[1m]', effort: 'medium', permissionMode: 'auto', remoteControl: true, startAtLogin: true }, isOwner: true } },
+  ready: `!!document.querySelector('[data-testid="install-defaults"]') && document.body.innerText.includes('Defaults for every agent')`,
+  clip: '[data-testid="install-defaults"]',
+}
+
 export const scenes: Scene[] = [
+  shot('machines-defaults-phone', 'Computers: Defaults for every agent (model, effort, permission checks, Remote Control, start at login), on a phone', 'local-jobs', { ...defaults, size: [390, 844] }),
+  shot('machines-defaults-desktop', 'Computers: Defaults for every agent, on desktop', 'local-jobs', { ...defaults, size: [1280, 880] }),
   shot('machines-insights-phone', 'Computers: this computer\'s specs, disk, and the space See Your AI uses per agent, on a phone', 'insights', {
     ...still, path: '/machines', size: [390, 844],
     init: "document.cookie = 'sya_session=example-media-owner; Path=/'",

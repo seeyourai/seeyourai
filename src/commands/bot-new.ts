@@ -14,7 +14,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
 import { declaredBotDir } from '../lib/bot/config.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { agentsDirOf, brainRoot } from '../lib/core/brain-root.ts'
@@ -545,7 +545,9 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
       throw e instanceof NewBotError ? e : new NewBotError(e instanceof Error ? e.message : String(e), 400)
     })
   } else {
-    let env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: gitSyncFor(r), remoteControl: r.remoteControl, channels: ['mail', 'web'] })
+    let env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: gitSyncFor(r), remoteControl: r.remoteControl === true, channels: ['mail', 'web'] })
+    // Off for this agent alone, whatever the computer's setting is.
+    if (r.remoteControl === false) env = setLiveEnvLine(env, 'BOT_REMOTE_CONTROL', 'off')
     if (runsOn === 'antigravity' || runsOn === 'grok' || runsOn === 'codex') env = applyHarnessToEnv(env, runsOn, { model: r.model, effort: r.effort, remember: false }).text
     const raw = parseEnvFile(env)
     assertWritable(raw, { BOT_DIR: dir, BOT_REPO: repo })

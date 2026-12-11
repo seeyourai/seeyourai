@@ -1,0 +1,31 @@
+// The shapes of the install-wide defaults, for the dashboard too (no imports that reach node).
+
+export type PermissionChoice = 'auto' | 'bypass'
+
+/** The install-wide values; null = not set here (the built-in default: Claude Code's own, no Remote Control, start at login on for a new agent). */
+export interface InstallDefaults {
+  model: string | null
+  effort: string | null
+  permissionMode: PermissionChoice | null
+  remoteControl: boolean | null
+  startAtLogin: boolean | null
+}
+
+/** What GET /api/install-defaults answers. */
+export interface InstallDefaultsState {
+  defaults: InstallDefaults
+  /** The owner's own session may turn permission checks off here. */
+  isOwner: boolean
+}
+
+export type InheritField = 'model' | 'effort' | 'permissionMode' | 'remoteControl' | 'delivery'
+
+export interface Inherited {
+  field: InheritField
+  /** The agent's own value, as a person reads it; null = it sets none and follows the computer. */
+  own: string | null
+  /** What the computer's default says, as a person reads it. */
+  computer: string
+  /** What the agent runs with. */
+  effective: string
+}

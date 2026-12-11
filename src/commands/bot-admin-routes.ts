@@ -17,7 +17,7 @@ import { isCompiledPath } from '../lib/core/harness-root.ts'
 import { BotBusyError, botBusy } from '../lib/bot/bot-lock.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { declaredBotDir } from '../lib/bot/config.ts'
-import { changesBilling, isBillingKey } from '../lib/bot/billing.ts'
+import { changesBilling, dropHandSettings, isBillingKey } from '../lib/bot/billing.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { execCapture } from '../lib/system/proc.ts'
@@ -29,6 +29,7 @@ import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
 import { renameUsername, UsernameError } from './bot-username.ts'
 import { botService, bringUp, declaredBot, managedElsewhere, setBotService, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
 import { channelsCheckRoute } from './channels-check-routes.ts'
+import { guardInheritedBypass, installDefaultsRoute, readDefaults, withKey } from './install-defaults.ts'
 import type { ProbeDeps } from './channels-check.ts'
 import { OWN_RESPONSIBILITY_KEY } from '../lib/bot/own-responsibility.ts'
 import { ownResponsibilityRoute } from './own-responsibility-route.ts'
@@ -142,6 +143,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await lifecycleRoutes(req, url, ctx, o)) ??
     (await dashboardServiceRoute(req, url, ctx, o)) ??
     (await channelsCheckRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, probe: o.deps?.channelsProbe })) ??
+    (await installDefaultsRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, botsDir: o.botsDir, clock: o.clock })) ??
     (await ownResponsibilityRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, platform: o.deps?.ownResponsibilityPlatform })) ??
     (await providerRoutes(req, url, ctx, o)) ??
     (await telegramRoutes(req, url, ctx, o)) ??
@@ -378,6 +380,9 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
           const refused = requireOwnerSession(ctx)
           if (refused) return refused
         }
+        // With the computer default on bypass, dropping the permission flag (or unsetting BOT_CMD) leaves this agent skipping every check: the owner's call too.
+        const inherits = guardInheritedBypass(ctx, (o.clock ?? Date.now)(), home, before, withKey(before, key, body?.unset ? null : body?.value ?? ''))
+        if (inherits) return inherits
         if (body?.unset) {
           await configUnset(botsDir, name, key)
           return Response.json({ ok: true, path: f, unset: key }, nostore)
@@ -449,7 +454,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
         consent: CONSENT, replies: REPLIES, minContext: MIN_CONTEXT, harnesses: hs.harnesses }, nostore)
     }
     if (newPath) {
-      const body = request(await req.json().catch(() => null))
+      const body = request(await req.json().catch(() => null), { service: readDefaults(o.seeyouraiHome).startAtLogin ?? false })
       if (!body) return no('that is not a request for an agent', 400)
       if (newPath === 'new-bot/plan') return Response.json(await planBot(body, create), nostore)
       // Another tool, a provider other than Claude, or a folder or repo of its own is launch control: Full's.
@@ -546,6 +551,11 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
         const notOwner = requireOwnerSession(ctx)
         if (notOwner) return notOwner
       }
+      // Going back to Claude Code with the computer default on bypass can leave the agent skipping every check: the owner's call.
+      if (readDefaults(home).permissionMode === 'bypass') {
+        const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'change the tool this agent runs on while the computer skips permission checks')
+        if (notOwner) return notOwner
+      }
       const r = await switchHarness({ envPath, bot, seeyouraiHome: home, harnessDir: o.harnessDir }, body ?? {}, probe)
       return Response.json({ ok: true, ...r, restart: r.changed }, nostore)
     } catch (err) {
@@ -570,6 +580,10 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       const lowScope = requireFullScope(ctx)
       if (lowScope) return lowScope
       const body = (await req.json().catch(() => null)) as ProviderChoice | null
+      if (readDefaults(home).permissionMode === 'bypass') {
+        const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'change the model provider while the computer skips permission checks')
+        if (notOwner) return notOwner
+      }
       return Response.json({ ok: true, ...saveProvider(paths, body ?? {}) }, nostore)
     } catch (err) {
       return failed(err, err instanceof ProviderSaveError ? err.status : 500)
@@ -600,6 +614,15 @@ async function billingRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
       workspace: str('workspace'),
       removeKey: b.removeKey === true,
       dropHandSettings: b.dropHandSettings === true,
+    }
+    // Taking a hand-written --settings out can leave the agent following a computer default of bypass: a fresh sign-in too.
+    if (change.dropHandSettings) {
+      const envPath = botEnvPath(paths.botsDir, paths.bot)
+      const before = parseEnvFile(await readFile(envPath, 'utf8'))
+      if (before.BOT_CMD) {
+        const stale = guardInheritedBypass(ctx, (o.clock ?? Date.now)(), home, before, withKey(before, 'BOT_CMD', dropHandSettings(before.BOT_CMD)))
+        if (stale) return stale
+      }
     }
     return Response.json({ ok: true, ...(await setBilling(paths, change)), ...(await readBilling(paths)) }, nostore)
   } catch (e) {
@@ -710,7 +733,7 @@ async function permissionModeRoutes(req: Request, url: URL, ctx: RouteCtx, o: Bo
 }
 
 /** Only the fields a request has, and only of the type they have. */
-function request(v: unknown): NewBotRequest | null {
+function request(v: unknown, fallback: { service: boolean }): NewBotRequest | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   const b = v as Record<string, unknown>
   const str = (k: string) => (typeof b[k] === 'string' ? (b[k] as string) : undefined)
@@ -726,9 +749,11 @@ function request(v: unknown): NewBotRequest | null {
     ...(harness === 'antigravity' || harness === 'grok' || harness === 'codex' || harness === 'claude-code' ? { harness } : {}),
     model: str('model'), effort: str('effort'), context: str('context'), replies: str('replies'),
     noThinking: b.noThinking === true,
-    remoteControl: b.remoteControl !== false,
+    // Not said: follows the computer's setting (Computers → Defaults for every agent); only a choice made here is the agent's own.
+    ...(typeof b.remoteControl === 'boolean' ? { remoteControl: b.remoteControl } : {}),
     ...(typeof b.gitSync === 'boolean' ? { gitSync: b.gitSync } : {}),
-    service: b.service === true,
+    // Not said: the computer's own default (Computers → Defaults for every agent).
+    service: typeof b.service === 'boolean' ? b.service : fallback.service,
     consent: b.consent === true,
     ...(str('board') === 'shared' ? { board: 'shared' as const } : {}),
   }

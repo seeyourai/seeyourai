@@ -312,6 +312,24 @@ With `auto`, a check that found channels off (same Claude Code, under a week old
 starts agents typed from the first launch, with no error and no relaunch.
 `seeyourai doctor` prints the check.
 
+### Defaults for every agent
+
+Model, effort, permission checks, Remote Control and Start at login are the same idea:
+set them once under **Computers → Defaults for every agent** (`GET`/`PUT /api/install-defaults`,
+Full access to read and change; turning permission checks off for everyone needs the
+Owner). They are kept in `~/.seeyourai/config` as `DEFAULT_MODEL`, `DEFAULT_EFFORT`,
+`DEFAULT_PERMISSION_MODE` (`auto` or `bypass`), `DEFAULT_REMOTE_CONTROL` and
+`DEFAULT_START_AT_LOGIN` (`on` or `off`).
+
+An agent uses its own value if it has one (`--model`, `--effort`, a permission flag or
+`--remote-control` in its `BOT_CMD`, `BOT_DELIVERY`), else the computer's default, else
+Claude Code's own. Nothing in an agent's `.env` is rewritten: a default is added to the
+launch command only where the agent says nothing, so a change reaches agents at their
+next start. An agent's Settings show "Using the computer's default (X)" with
+"Change for this agent only", and "Use the computer's default" takes its own value away
+again. `BOT_REMOTE_CONTROL=off` keeps one agent off while the computer's default is on.
+Start at login is used when a new agent doesn't say.
+
 What typed delivery gives up:
 
 - **A busy agent waits.** A message is typed only when the input box is empty and
