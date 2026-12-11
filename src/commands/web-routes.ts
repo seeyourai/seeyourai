@@ -74,6 +74,8 @@ import { createJobMail } from './job-mail.ts'
 import { createWorkerCommandService, type WorkerCommandService } from '../lib/jobs/worker-commands.ts'
 import { loadLocalJobs } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
+import { instanceRoutes } from './instance-routes.ts'
+import { createInstanceService, type InstanceService } from './instances.ts'
 import { jobRoutes, startQueuedJob, type JobRouteOpts, type WorkerServiceControl } from './job-routes.ts'
 import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
 import { accessSnapshot, queueAccessRefusal } from './queue-access.ts'
@@ -147,6 +149,8 @@ export interface DashboardOpts {
   chatFeed?: ChatFeed
   /** Web Push (commands/push.ts), one per server; the daemon passes its own so it can start and stop it. */
   push?: PushService
+  /** Instances you can talk to (commands/instances.ts); the daemon passes its own so it can tick it. */
+  instances?: InstanceService
   /** Jobs on worker computers (lib/jobs/job-files.ts), one per server; the daemon passes its own so it can sweep them. */
   jobs?: JobService
   /** Work the queue (commands/work-queue.ts), one per server; the daemon passes its own so it can tick it. Absent = the routes say it is not available. */
@@ -213,6 +217,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   // One per server: it keeps the answer rate.
   const permissionRoutes = createPermissionRoutes({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome })
   const jobs = opts.jobs ?? localJobs(opts)
+  const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const identify = opts.identifyNode ?? createNodeIdentifier()
   return async (req, ctx = {}) => {
@@ -265,6 +270,10 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       if (r) return r
     }
     {
+      const r = await instanceRoutes(req, url, ctx, { instances })
+      if (r) return r
+    }
+    {
       const r = await queueRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, ...(opts.workQueue ? { queue: opts.workQueue } : {}) })
       if (r) return r
     }
@@ -313,7 +322,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await browserRoutes(req, url, ctx, opts)) ??
       (await terminalRoutes(req, url, ctx, opts)) ??
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster, ...(opts.version ? { version: opts.version } : {}) })) ??
-      (await chatRoutes(req, url, ctx, { ...opts, remote })) ??
+      (await chatRoutes(req, url, ctx, { ...opts, remote, instances })) ??
       (await notifyRoutes(req, url, ctx, { feed, settings: { home: homeOf(opts), bots: async () => (await botRefs(knownBots(opts))).map(r => r.name) } })) ??
       (await pushRoutes(req, url, ctx, { push, handleOf: r => sessionHandleOf(aDir, r) })) ??
       (await botAdminRoutes(req, url, ctx, {

@@ -97,6 +97,10 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'full', methods: '*', match: /^\/ws\/terminal\/.+$/, label: 'terminal websocket' },
   { minScope: 'full', methods: '*', match: new RegExp(`^/api/bot/${BOT}/send-command$`), label: 'agent send-command (tmux)' },
 
+  // Instances (copies of an agent that run a process): looking at them is Full, ending one is the owner's.
+  { minScope: 'full', methods: ['GET'], match: /^\/api\/instances$/, label: 'instances list' },
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/instances\/i-[a-f0-9]{8}\/end$/, label: 'end an instance' },
+
   // ---- Owner-only trust / device routes: 'owner' only. MCP and the agent browser stay at 'full'. ----
   { minScope: 'owner', methods: ['GET', 'POST', 'DELETE'], match: /^\/api\/access\/hosts(?:\/[^/]+)?$/, label: 'computers let in' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/access\/(?:profile|terminal|remote-signin|https-only|require-signin|pin|logout-all|recovery-code)$/, label: 'access trust settings' },

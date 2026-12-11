@@ -473,7 +473,8 @@ function newInbound(f: string, seen: number): { total: number; items: Inbound[];
 
 function threadFiles(): string[] {
   try {
-    return readdirSync(THREADS_DIR).filter(f => f.endsWith('.jsonl'))
+    // An instance's thread (i-<8 hex>) is typed into that instance's pane by the dashboard, never read by the agent itself.
+    return readdirSync(THREADS_DIR).filter(f => f.endsWith('.jsonl') && !/^i-[a-f0-9]{8}\.jsonl$/.test(f))
   } catch {
     return []
   }
