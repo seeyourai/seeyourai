@@ -64,7 +64,7 @@ describe('pickPlacement', () => {
   })
 
   test('the cheapest tier that satisfies: the asked one first, a more capable one only when the asked is not there', () => {
-    // Frontier (Fable) only when asked by name: no ladder climbs into it.
+    // Frontier only when asked by name: no ladder climbs into it.
     expect(ladder('workhorse')).toEqual(['workhorse', 'flagship'])
     expect(ladder('flagship')).toEqual(['flagship'])
     expect(ladder('frontier')).toEqual(['frontier'])
@@ -73,8 +73,9 @@ describe('pickPlacement', () => {
     expect(pickPlacement({ tier: 'workhorse' }, [off, noSonnet])).toMatchObject({ computer: 'demo-linux', tier: 'flagship', model: 'opus' })
     const both = worker('demo-mac', { models: { claude: ['opus', 'sonnet'] } })
     expect(pickPlacement({ tier: 'workhorse' }, [off, noSonnet, both])).toMatchObject({ computer: 'demo-mac', tier: 'workhorse', model: 'sonnet' })
-    // Small is below Workhorse: a computer with only Workhorse does not satisfy "Frontier".
-    expect(pickPlacement({ tier: 'frontier' }, [off, both]).ok).toBe(false)
+    // Frontier is Opus, never Fable: a computer with Opus satisfies it, one with only Fable or Sonnet does not.
+    expect(pickPlacement({ tier: 'frontier' }, [off, both])).toMatchObject({ computer: 'demo-mac', model: 'opus' })
+    expect(pickPlacement({ tier: 'frontier' }, [off, worker('demo-host', { models: { claude: ['fable', 'sonnet'] } })]).ok).toBe(false)
     // …and a Flagship job never climbs to Fable when Opus is not there.
     expect(pickPlacement({ tier: 'flagship' }, [off, worker('demo-host', { models: { claude: ['fable'] } })]).ok).toBe(false)
   })
