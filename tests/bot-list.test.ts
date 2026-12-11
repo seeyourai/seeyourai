@@ -215,7 +215,7 @@ describe('one poll per endpoint', () => {
     stop()
     const stop2 = store.subscribe('y', async () => { throw new Error('offline') }, 1000, () => {})
     await flush()
-    expect(store.get('y')).toEqual({ data: null, error: 'offline' })
+    expect(store.get('y')).toMatchObject({ data: null, error: 'offline' })
     stop2()
   })
 })

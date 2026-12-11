@@ -2,6 +2,7 @@
 // (page-heal.ts decides). Non-blocking, one button. The page reloads itself only when it has been left
 // alone for a minute with nothing typed (a reload clears unsent drafts, which live in memory).
 
+import { readOnce } from '../api.ts'
 import { useEffect, useRef, useState } from 'react'
 import { chatDrafts } from '../chat-drafts.ts'
 import { onResume } from '../resume.ts'
@@ -24,7 +25,7 @@ export function UpdateBanner() {
     let live = true
     const check = (force = false) => {
       if (document.hidden && !force) return
-      fetch('/healthz', { cache: 'no-store' })
+      readOnce('/healthz')
         .then(r => (r.ok ? r.json() : null))
         .then(j => { if (live) { stateRef.current = seeVersion(stateRef.current, healthVersion(j)); setState(stateRef.current) } }, () => { /* the next check tries again */ })
     }
