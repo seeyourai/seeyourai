@@ -326,7 +326,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await notifyRoutes(req, url, ctx, { feed, settings: { home: homeOf(opts), bots: async () => (await botRefs(knownBots(opts))).map(r => r.name) } })) ??
       (await pushRoutes(req, url, ctx, { push, handleOf: r => sessionHandleOf(aDir, r) })) ??
       (await botAdminRoutes(req, url, ctx, {
-        seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: opts.botAdmin,
+        seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: { readAiSetup, ...opts.botAdmin },
       })) ??
       (await avatarRoutes(req, url, ctx, { ...opts, remote })) ??
       (await aboutRoutes(req, url, ctx, opts)) ??

@@ -9,10 +9,11 @@ async function runsOn(env: SceneEnv, pickLabel?: string): Promise<Uint8Array> {
   const page = await env.page({ url: `${env.url}/bot/helperbot/settings`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
   await until(page, `${drawn} && !!document.querySelector('[data-testid=runs-on]') && document.body.innerText.includes('Takes effect at the next restart')`, false, 'Runs on')
   if (pickLabel) {
-    await page.getByRole('radio', { name: pickLabel }).check()
-    await until(page, `!!document.querySelector('[data-testid=harness-warning]')`, false, 'the warning')
+    await page.getByRole('combobox', { name: 'Runs on' }).click()
+    await page.getByRole('option', { name: new RegExp(`^${pickLabel} · `) }).first().click()
+    await until(page, `!!document.querySelector('[data-testid=preflight] li')`, false, 'the checklist')
   }
-  const card = page.locator('[data-testid=runs-on]').locator('..')
+  const card = page.locator('[data-testid=runs-on]').locator('xpath=ancestor::div[@data-slot="card"][1]')
   await card.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 70))
   await env.settle(page, { network: false })
   // Just the Model panel: the cards under it name the throwaway folder of the example machine.
@@ -21,6 +22,6 @@ async function runsOn(env: SceneEnv, pickLabel?: string): Promise<Uint8Array> {
 }
 
 export const scenes: Scene[] = [
-  { name: 'settings-runs-on-phone', file: 'settings-runs-on-phone.webp', about: "Settings: helperbot's Model panel starts with Runs on: Claude Code now, Antigravity and Grok Build available, Ollama greyed with why (phone)", stage: 'harness-switch', shoot: env => runsOn(env) },
-  { name: 'settings-runs-on-warning-phone', file: 'settings-runs-on-warning-phone.webp', about: 'Settings: Antigravity picked for helperbot; the warning says what it loses and which @imports it will not load (phone)', stage: 'harness-switch', shoot: env => runsOn(env, 'Antigravity') },
+  { name: 'settings-runs-on-phone', file: 'settings-runs-on-phone.webp', about: "Settings: helperbot's Model panel starts with one Runs on dropdown of tool and model; tools this computer lacks are named under it (phone)", stage: 'harness-switch', shoot: env => runsOn(env) },
+  { name: 'settings-runs-on-warning-phone', file: 'settings-runs-on-warning-phone.webp', about: 'Settings: Antigravity picked for helperbot from the one dropdown; the pre-flight checklist shows what is ready, what to watch and what it loses (phone)', stage: 'harness-switch', shoot: env => runsOn(env, 'Antigravity') },
 ]

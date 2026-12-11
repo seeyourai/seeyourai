@@ -48,6 +48,12 @@ esac`)
   sh('grok', `case "$1" in models) printf '%s\\n' 'Default model: grok-9.1' '' 'Available models:' '  * grok-9.1 (default)' '  - grok-9.0' '  - grok-9.0-mini' ;; *) exit 1 ;; esac`)
 }
 
+const window = (remainingPct: number, now: number) => ({ group: '', window: '5h', windowLabel: '5-hour', pct: 100 - remainingPct, remainingPct, resetsAt: new Date(now + 2 * HOUR).toISOString() })
+function exampleSetup(computer: string, now: number) {
+  const tool = (id: string, remaining: number) => ({ id, installed: { version: '1.0.0' }, signedIn: { account: null, plan: null }, usage: [window(remaining, now)], models: [] })
+  return { computer, readAt: new Date(now).toISOString(), tools: [tool('claude-code', 60), tool('antigravity', 6), tool('grok', 80)] }
+}
+
 export async function serve(ctx: StageCtx): Promise<void> {
   exampleMachine(ctx.root, ctx.host, ctx.now)
   const running = new Set(BOTS.map(b => b.name))
@@ -55,7 +61,12 @@ export async function serve(ctx: StageCtx): Promise<void> {
     ctx,
     hasSession: s => running.has(s),
     // What this computer has, whatever the machine making the pictures does: no Ollama.
-    botAdmin: { harnessProbe: { which: (bin: string) => (['claude', 'agy', 'grok'].includes(bin) ? `/usr/local/bin/${bin}` : null), ollama: async () => false } },
+    botAdmin: {
+      // What the pre-flight reads: example sign-in and plan, and no files of a real home folder.
+      readAiSetup: async () => exampleSetup(ctx.host, ctx.now),
+      preflightDeps: (to: string) => ({ to, now: ctx.now, userHome: '/demo-home', read: () => null, real: (p: string) => p, repoRoot: () => null }),
+      harnessProbe: { which: (bin: string) => (['claude', 'agy', 'grok'].includes(bin) ? `/usr/local/bin/${bin}` : null), ollama: async () => false },
+    },
     capture: () => ['> What is on the list for this afternoon?', '', '⏺ Water the tomatoes and pick up the parcel before five.', '', '────────────────────────────────────────────', '❯ ', '────────────────────────────────────────────'].join('\n'),
   })
 }
