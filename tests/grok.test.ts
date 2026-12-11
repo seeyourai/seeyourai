@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { harnessOf } from '../src/lib/harness/harness.ts'
 import {
   applyGrokEnv, COMPAT_ENV, decideGrokHook, GROK_HOOKS_FILE, GROK_CONFIG_FILE, grokLaunchCmd, grokModelOf, grokScreenOf, pluginsToDisable,
-  renderGrokConfig, renderGrokFiles, renderGrokHooks, unexpectedExtensions,
+  mcpJsonToBlock, renderGrokConfig, renderGrokFiles, renderGrokHooks, unexpectedExtensions,
 } from '../src/lib/harness/grok.ts'
 import { readPending, runHook } from '../src/commands/agy-hook.ts'
 import { runGrokHook } from '../src/commands/grok-hook.ts'
@@ -125,6 +125,19 @@ describe('isolation: what each launch is given', () => {
     expect(unexpectedExtensions({ mcpServers: [{ name: 'x', source: { type: 'claudeJson', path: '/h/.claude.json' } }, { name: 'off', disabled: true, source: { type: 'claudeJson' } }] }, dir)).toEqual(['MCP server x'])
     expect(unexpectedExtensions({ plugins: [{ name: 'tg', enabled: true, provides: { mcpServers: 1 } }, { name: 'h', enabled: true, provides: { hooks: true } }, { name: 'o', enabled: false, provides: { hooks: true } }] }, dir)).toEqual(['plugin tg', 'plugin h'])
   })
+  test('a Claude-days .mcp.json: only mail and web count; the rest is provisioned off, never edited', () => {
+    const mj = (name: string) => ({ name, source: { type: 'mcpJson', path: `${dir}/.mcp.json` } })
+    expect(unexpectedExtensions({ mcpServers: [mj('mail'), mj('web')] }, dir)).toEqual([])
+    expect(unexpectedExtensions({ mcpServers: [mj('telegram'), mj('notes'), { ...mj('x'), enabled: false }] }, dir)).toEqual(['MCP server telegram', 'MCP server notes'])
+    expect(mcpJsonToBlock(null)).toEqual(['telegram'])
+    expect(mcpJsonToBlock('not json')).toEqual(['telegram'])
+    expect(mcpJsonToBlock(JSON.stringify({ mcpServers: { mail: {}, telegram: {}, web: {}, notes: {} } }))).toEqual(['notes', 'telegram'])
+    const servers = { mail: { command: 'l', args: [] } }
+    const toml = Bun.TOML.parse(renderGrokConfig(servers, [], ['mail', 'telegram'])) as any
+    expect(toml.mcp_servers.telegram.enabled).toBe(false)
+    expect(toml.mcp_servers.telegram.command).toBeTruthy()
+    expect(toml.mcp_servers.mail.enabled).toBeUndefined()
+  })
 })
 
 describe('bot context', () => {
@@ -163,7 +176,8 @@ describe('the launch', () => {
     const first = await provisionGrokFolder(ctx, async () => {}, { launcher: '/l/seeyourai', home })
     expect(first).toContain(GROK_CONFIG_FILE)
     const toml = Bun.TOML.parse(readFileSync(join(dir, GROK_CONFIG_FILE), 'utf8')) as any
-    expect(Object.keys(toml.mcp_servers)).toEqual(['mail', 'web'])
+    expect(Object.keys(toml.mcp_servers)).toEqual(['mail', 'web', 'telegram'])
+    expect(toml.mcp_servers.telegram.enabled).toBe(false)
     expect(toml.plugins.disabled).toEqual(['bot-mesh', 'telegram'])
     expect(await provisionGrokFolder(ctx, async () => {}, { launcher: '/l/seeyourai', home })).toEqual([])
   })
@@ -215,7 +229,7 @@ describe.skipIf(!grokBin)('grok inspect --json with the adapter environment', ()
       childEnv: { PATH: process.env.PATH ?? '', HOME: home, TELEGRAM_BOT_TOKEN: 'not-a-token', ...(adapter ? {} : {}) },
     })
     if (adapter) applyGrokEnv(ctx.childEnv, ctx.stateDir)
-    await provisionGrokFolder(ctx, async () => {}, { home })
+    if (adapter) await provisionGrokFolder(ctx, async () => {}, { home })
     return { ctx, botReal }
   }
   test('with the adapter: only our mail and web servers, no telegram', async () => {
@@ -225,6 +239,16 @@ describe.skipIf(!grokBin)('grok inspect --json with the adapter environment', ()
     const live = (seen.mcpServers ?? []).filter(s => !s.disabled).map(s => s.name).sort()
     expect(live).toEqual(['mail', 'web'])
     expect(unexpectedExtensions(seen, botReal)).toEqual([])
+  }, 60_000)
+  test('a Claude-days .mcp.json with telegram and mail: only mail and web live, the file is untouched', async () => {
+    const { ctx, botReal } = await setup(true)
+    const mcpJson = JSON.stringify({ mcpServers: { mail: { command: 'sh', args: [] }, telegram: { command: 'sh', args: [] }, web: { command: 'sh', args: [] }, notes: { command: 'sh', args: [] } } })
+    writeFileSync(join(botReal, '.mcp.json'), mcpJson)
+    await provisionGrokFolder(ctx, async () => {}, { home: join(dir, 'fakehome') })
+    const seen = (await inspectGrok(ctx)) as { mcpServers?: { name: string; disabled?: boolean }[] }
+    expect((seen.mcpServers ?? []).filter(s => !s.disabled).map(s => s.name).sort()).toEqual(['mail', 'web'])
+    expect(unexpectedExtensions(seen, botReal)).toEqual([])
+    expect(readFileSync(join(botReal, '.mcp.json'), 'utf8')).toBe(mcpJson)
   }, 60_000)
   test('control: without it, grok does import the Claude Code Telegram server (so the test above can fail)', async () => {
     const { ctx, botReal } = await setup(false)

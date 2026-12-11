@@ -24,7 +24,7 @@ import { readPending } from './agy-hook.ts'
 import { filesUnder, harnessSkillFiles, runWakeLoop, watchWake, type AgyOnceOpts } from './agy-watchdog.ts'
 import { AGENT_INBOX, agyLinksNeeded } from '../lib/harness/antigravity.ts'
 import {
-  GROK_CHANNELS, GROK_SCREEN_SAYS, GROK_SKILLS_DIR, GROK_STATE, grokLaunchCmd, grokScreenOf, pluginsToDisable, renderGrokFiles, unexpectedExtensions,
+  GROK_CHANNELS, GROK_SCREEN_SAYS, GROK_SKILLS_DIR, GROK_STATE, grokLaunchCmd, grokScreenOf, pluginsToDisable, mcpJsonToBlock, renderGrokFiles, unexpectedExtensions,
   type GrokScreen,
 } from '../lib/harness/grok.ts'
 
@@ -70,7 +70,7 @@ export async function provisionGrokFolder(ctx: BotContext, log: Logger, o: { lau
   const servers = Object.fromEntries(GROK_CHANNELS.map(name => [name, channelServerSpec(name, ctx.harnessDir)]))
   const disabledPlugins = pluginsToDisable(await pluginIdsIn(o.home ?? ctx.childEnv.HOME ?? process.env.HOME ?? ''))
   const files: Record<string, string> = {
-    ...renderGrokFiles({ launcher, botDir: ctx.botDir, servers, disabledPlugins }),
+    ...renderGrokFiles({ launcher, botDir: ctx.botDir, servers, disabledPlugins, blocked: mcpJsonToBlock(await readFile(join(ctx.botDir, '.mcp.json'), 'utf8').catch(() => null)) }),
     ...(await harnessSkillFiles(ctx.harnessDir, GROK_SKILLS_DIR)),
   }
   const changed: string[] = []

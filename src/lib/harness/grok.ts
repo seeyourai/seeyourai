@@ -116,9 +116,16 @@ export function renderMcpServersToml(servers: Record<string, McpServerEntry>): s
 }
 
 /** `.grok/config.toml`: the bot's MCP servers, and the plugins that must not load. */
-export function renderGrokConfig(servers: Record<string, McpServerEntry>, disabledPlugins: string[]): string {
+export function renderGrokConfig(servers: Record<string, McpServerEntry>, disabledPlugins: string[], blocked: string[] = []): string {
   const lines = ['# Written by seeyourai at every start. Edits are overwritten.', '']
   lines.push(...renderMcpServersToml(servers))
+  // A project server replaces a same-named one from .mcp.json (the agent's Claude Code days) entirely, so a
+  // stub with enabled = false switches that one off without editing .mcp.json, which Claude Code still needs.
+  // Grok ignores a stub that has no command.
+  for (const name of [...new Set(blocked)].sort()) {
+    if (name in servers) continue
+    lines.push(`[mcp_servers.${tomlKey(name)}]`, 'command = "true"', 'enabled = false', '')
+  }
   lines.push('[plugins]', `disabled = [${[...new Set(disabledPlugins)].sort().map(tomlStr).join(', ')}]`, '')
   return lines.join('\n')
 }
@@ -134,12 +141,21 @@ export function renderGrokHooks(o: { launcher: string; botDir: string }): string
 }
 
 /** The files of the bot's seeyourai setup for grok, relative to its folder. */
-export function renderGrokFiles(o: { launcher: string; botDir: string; servers: Record<string, McpServerEntry>; disabledPlugins: string[] }): Record<string, string> {
+export function renderGrokFiles(o: { launcher: string; botDir: string; servers: Record<string, McpServerEntry>; disabledPlugins: string[]; blocked?: string[] }): Record<string, string> {
   return {
-    [GROK_CONFIG_FILE]: renderGrokConfig(o.servers, o.disabledPlugins),
+    [GROK_CONFIG_FILE]: renderGrokConfig(o.servers, o.disabledPlugins, o.blocked),
     [GROK_HOOKS_FILE]: renderGrokHooks(o),
     [`${GROK_DIR}/.gitignore`]: '*\n',
   }
+}
+
+/** The MCP servers of the agent's .mcp.json that grok must not start: all but its own channels, and telegram always. */
+export function mcpJsonToBlock(mcpJsonText: string | null): string[] {
+  const names = new Set(['telegram'])
+  try {
+    for (const name of Object.keys(JSON.parse(mcpJsonText ?? '{}')?.mcpServers ?? {})) if (!(GROK_CHANNELS as readonly string[]).includes(name)) names.add(name)
+  } catch { /* unreadable: telegram alone */ }
+  return [...names].sort()
 }
 
 /**
@@ -206,7 +222,7 @@ export function grokLaunchCmd(botCmd: string, stateDir: string): string {
 // The check before a launch
 
 interface InspectJson {
-  mcpServers?: Array<{ name?: string; disabled?: boolean; source?: { type?: string; path?: string } }>
+  mcpServers?: Array<{ name?: string; disabled?: boolean; enabled?: boolean; source?: { type?: string; path?: string } }>
   plugins?: Array<{ name?: string; enabled?: boolean; provides?: { mcpServers?: number; hooks?: boolean } }>
 }
 
@@ -221,8 +237,10 @@ export function unexpectedExtensions(inspect: unknown, botDir: string): string[]
   const out: string[] = []
   const here = botDir.replace(/\/+$/, '') + '/'
   for (const s of v.mcpServers ?? []) {
-    if (s.disabled) continue
-    const ours = (s.source?.type === 'configToml' || s.source?.type === 'mcpJson') && typeof s.source.path === 'string' && s.source.path.startsWith(here)
+    if (s.disabled || s.enabled === false) continue
+    const fromHere = typeof s.source?.path === 'string' && s.source.path.startsWith(here)
+    // From the project .mcp.json only the agent's own channels count; the rest are provisioned off (mcpJsonToBlock).
+    const ours = (s.source?.type === 'configToml' && fromHere) || (s.source?.type === 'mcpJson' && fromHere && (GROK_CHANNELS as readonly string[]).includes(String(s.name)))
     if (!ours || /telegram/i.test(String(s.name))) out.push(`MCP server ${s.name}`)
   }
   for (const p of v.plugins ?? []) {
