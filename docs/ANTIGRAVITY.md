@@ -124,7 +124,7 @@ Settings → Model starts with **Runs on**: Claude Code, Antigravity, Grok Build
 | Its instructions | yes: `AGENTS.md` (or `GEMINI.md`); a `CLAUDE.md` gets an `AGENTS.md` link, above |
 | The built-in seeyourai skill | yes, from its plugin; it says where an Antigravity agent differs |
 | Its own skills | yes, from `.agents/skills/` (a skill linked in from outside its folder is skipped) |
-| Telegram | no |
+| Telegram | yes, when the agent has a `TELEGRAM_BOT_TOKEN` of its own: [Telegram](TELEGRAM.md#an-agent-on-antigravity-grok-build-or-codex) |
 | Cost, token use | no (agy's terminal transcript has no usage) |
 | Plan limits | yes: shown beside Claude's in `seeyourai limits` and on Usage → Agents and limits (via `agy -p /usage`) |
 | Signed-out alert | no |

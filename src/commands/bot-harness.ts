@@ -40,9 +40,9 @@ const PROMPTS: Lack = { key: 'prompts', text: 'Permission prompts do not reach t
 const LACKS: Record<Picked, Lack[]> = {
   'claude-code': [],
   'claude-agent-sdk': [TELEGRAM],
-  antigravity: [TELEGRAM, USAGE, PROMPTS],
-  grok: [TELEGRAM, USAGE, PROMPTS],
-  codex: [TELEGRAM, { ...USAGE, text: 'Per-agent cost, token use and the signed-out alert are not shown.' }, PROMPTS],
+  antigravity: [USAGE, PROMPTS],
+  grok: [USAGE, PROMPTS],
+  codex: [{ ...USAGE, text: 'Per-agent cost, token use and the signed-out alert are not shown.' }, PROMPTS],
   ollama: [
     TELEGRAM,
     { key: 'remote-control', text: 'Remote Control stops working.' },

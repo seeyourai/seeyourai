@@ -63,7 +63,7 @@ Nothing is written to `~/.grok` or `~/.claude`; each of these applies to this ag
 | Environment: `TELEGRAM_*` removed, `TELEGRAM_STATE_DIR` pointed at an empty folder | even a server that starts has no token and no state to poll |
 | Environment: telemetry, error reporting, trace upload and the auto-updater off; a `GROK_CONFIG` overlay turns telemetry off too | nothing is sent, and grok does not update under a running agent |
 | `--leader-socket` in the agent's own state folder | the agent has its own grok background process; a shared one would hold another process's configuration |
-| A check before each launch | `grok inspect --json` is read with the launch's own environment (it starts no server). If it lists an MCP server that is not from the agent's own folder, one named telegram anywhere, or a plugin that brings servers or hooks, the agent is **not started** and the log says what grok would have started |
+| A check before each launch | `grok inspect --json` is read with the launch's own environment (it starts no server). If it lists an MCP server that is not from the agent's own folder, one named telegram anywhere (except the agent's own telegram server in its project file, when it has a token), or a plugin that brings servers or hooks, the agent is **not started** and the log says what grok would have started |
 
 What the environment cannot reach: grok has no environment variable for its Codex cells
 (`compat.codex.skills` and `.hooks`, user config only). They only read `~/.codex` skills and
@@ -105,7 +105,7 @@ Settings → Model starts with **Runs on**: Claude Code, Antigravity, Grok Build
 | Start, stop, restart, crash alerts | yes |
 | "Working" on Home, model on Home | yes, from its hooks |
 | Its instructions and skills | `AGENTS.md` / `CLAUDE.md`; skills from `.agents/skills/` and `.grok/skills/` |
-| Telegram | no |
+| Telegram | yes, when the agent has a `TELEGRAM_BOT_TOKEN` of its own: [Telegram](TELEGRAM.md#an-agent-on-antigravity-grok-build-or-codex) |
 | Plan limits | shown in `seeyourai limits` and on Usage → Agents and limits. Uses `grok usage --json` or Grok's billing lookup on the shell route. Both read account usage without sending a model prompt. |
 | Cost, token use, signed-out alert, sub-agent count | no |
 | Permission prompts in chat | no |

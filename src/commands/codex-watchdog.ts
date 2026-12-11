@@ -10,6 +10,8 @@ import type { BotContext } from '../lib/bot/config.ts'
 import { makeLogger, type Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { channelServerSpec } from '../lib/channels/channel-setup.ts'
+import { provisionTelegramEnv } from './bot-folder.ts'
+import { hookChannels, hookServerEnv } from '../lib/harness/hook-telegram.ts'
 import { hookInboxOf } from '../lib/channels/mail-ownership.ts'
 import { stopStaleChannelServers, type StaleDeps } from '../lib/channels/stale-channel-servers.ts'
 import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
@@ -66,10 +68,10 @@ export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { la
     }
   }
   applyCodexEnv(env, ctx.stateDir)
-  const servers = Object.fromEntries(CODEX_CHANNELS.map(name => {
+  const servers = Object.fromEntries(hookChannels(CODEX_CHANNELS, ctx).map(name => {
     const spec = channelServerSpec(name, ctx.harnessDir)
     const command = spec.command === 'bun' ? Bun.which('bun', { PATH: ctx.childEnv.PATH }) ?? 'bun' : spec.command
-    return [name, { ...spec, command, env }]
+    return [name, { ...spec, command, env: { ...env, ...hookServerEnv(name, ctx) } }]
   }))
   const files: Record<string, string> = {
     ...renderCodexFiles({ launcher, botDir: ctx.botDir, servers }),
@@ -91,6 +93,7 @@ export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { la
     changed.push(full)
   }
   if (changed.length) await log(`codex: wrote ${changed.join(', ')}`)
+  await provisionTelegramEnv(ctx)
   await provisionCodexLinks(ctx.botDir, log)
   return changed
 }

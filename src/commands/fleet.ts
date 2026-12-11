@@ -43,6 +43,7 @@ import { createLastActivityCache, newestActivity, readNewestChannelItem, type La
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
 import { AGY_CHANNELS } from './agy-watchdog.ts'
+import { hookChannels } from '../lib/harness/hook-telegram.ts'
 import { CODEX_CHANNELS, CODEX_STATE, codexModelOf } from '../lib/harness/codex.ts'
 import { parseSdkStatus, SDK_CHANNELS, SDK_GENERATION, SDK_MODEL_KEY, SDK_STATUS, sdkWorking } from '../lib/harness/sdk.ts'
 import { GROK_CHANNELS, GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
@@ -268,7 +269,8 @@ async function readBrief(
   const status = await botChannelStatus(s.bot, session, botCmd, procRows, { mcpWeb: typedWeb }).catch(() => null)
   // An Antigravity bot's BOT_CMD names no channel: its mail and web servers are its plugin's (agy-watchdog.ts).
   const tool = harnessOf(raw).harness.kind
-  const channels = tool === 'antigravity' ? [...AGY_CHANNELS] : tool === 'grok' ? [...GROK_CHANNELS] : tool === 'codex' ? [...CODEX_CHANNELS] : tool === 'claude-agent-sdk' ? [...SDK_CHANNELS] : channelsFromCmd(botCmd)
+  const hookTg = (base: readonly string[]) => hookChannels(base, { harness: tool, raw })
+  const channels = tool === 'antigravity' ? hookTg(AGY_CHANNELS) : tool === 'grok' ? hookTg(GROK_CHANNELS) : tool === 'codex' ? hookTg(CODEX_CHANNELS) : tool === 'claude-agent-sdk' ? [...SDK_CHANNELS] : channelsFromCmd(botCmd)
   const updateReady = s.running && (await isStale(home, session))
   const queued = sharedRestartQueue()?.stateOf(s.bot)
   const wkey = `${s.bot}\0${s.dir}`
