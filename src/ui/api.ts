@@ -1599,6 +1599,10 @@ export interface WorkerServiceState {
   lastError: string | null
   /** The last run ended in an error and the worker tries again at this time (ms). */
   retryAt?: number
+  /** When the primary last answered a job poll (ms). */
+  lastPollAt?: number | null
+  /** The service runs but has heard nothing from its primary for minutes: it is not taking jobs. */
+  stuck?: string
   /** The visitor is the owner's signed-in session (joining needs it). */
   isOwner?: boolean
   /** This computer's old primary.json is no longer accepted. */

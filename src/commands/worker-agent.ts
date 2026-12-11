@@ -388,6 +388,17 @@ export interface RunDeps {
   onState?: (s: { job: string; state: 'started' | 'reported' | 'killed' | 'finished' | 'cleaned'; pid?: number; detail?: string }) => void
   /** Told each time the primary answers a poll (it is reachable and accepts this worker). */
   onConnected?: () => void
+  /**
+   * Told how the job loop is doing: a poll sent, answered (any reply at all) or failed (no reply), and
+   * a claimed job begun and ended. The worker service watches it to tell a live loop from a stuck one.
+   */
+  onJobLoop?: (e: 'sent' | 'answered' | 'failed' | 'job-start' | 'job-end') => void
+  /**
+   * A signal that fires once a poll has gone unanswered for `ms` (default AbortSignal.timeout). A
+   * connection can die without a word (this computer slept, the network moved, the primary
+   * restarted for an update): the long poll would then wait forever. Tests fire it by hand.
+   */
+  pollDeadline?: (ms: number) => AbortSignal
   /** Stop after this many jobs (tests). */
   maxJobs?: number
   signal?: AbortSignal
@@ -427,6 +438,10 @@ export type RunOutcome = { stopped: 'revoked' | 'signal' | 'done' } | { error: s
 
 const HEARTBEAT_MS = 10_000
 const WORKER_RETRY_MS = 1000
+
+/** How long past the long poll's own wait a poll may go unanswered before its connection is taken as dead. */
+export const POLL_GRACE_MS = 30_000
+export const pollDeadlineMs = (waitS: number): number => waitS * 1000 + POLL_GRACE_MS
 
 function oneLine(s: string, max = 140): string {
   const line = s.replace(/\r/g, '').split('\n').map(l => l.trim()).find(Boolean) ?? ''
@@ -506,6 +521,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     }
   }
   const now = d.now ?? Date.now
+  const waitS = d.waitS ?? 25
+  const pollDeadline = () => (d.pollDeadline ?? AbortSignal.timeout)(pollDeadlineMs(waitS))
   const jobRefusals = refusals(now)
   const commandRefusals = refusals(now)
 
@@ -520,14 +537,23 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       }
       if (!await stillPrimary()) return
       let res: Response
+      const deadline = pollDeadline()
+      d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { signal: loopAc.signal, headers: { 'x-worker-features': 'package,job-tools,sdk-runner' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,job-tools,sdk-runner' } })
       } catch (e) {
+        d.onJobLoop?.('failed')
         if (loopAc.signal.aborted) return
+        if (deadline.aborted) {
+          log(`no answer from the primary in ${pollDeadlineMs(waitS) / 1000} s: the connection died (this computer slept, or the primary restarted); asking again`)
+          await retry(WORKER_RETRY_MS, loopAc.signal, d.pause)
+          continue
+        }
         log(`cannot reach the primary (${e instanceof Error ? e.message : String(e)}); trying again in 15 s`)
         await retry(15_000, loopAc.signal, d.pause)
         continue
       }
+      d.onJobLoop?.('answered')
       if (!await stillPrimary()) return
       if (res.status === 401) {
         if (await jobRefusals.revoked(res)) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
@@ -571,8 +597,9 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           ...(typeof j.agent === 'string' ? { agent: j.agent } : {}),
           ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
         }
+        d.onJobLoop?.('job-start')
         out = await runJob(payload, primaryLink(primary, payload, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal }, log)
-      } finally { release() }
+      } finally { release(); d.onJobLoop?.('job-end') }
       done++
       if (out === 'revoked') { setOutcome({ stopped: 'revoked' }); return }
     }
@@ -583,11 +610,12 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (loopAc.signal.aborted) return
       if (!await stillPrimary()) return
       let res: Response
+      const deadline = pollDeadline()
       try {
-        res = await f(`${primary.url}/api/worker/commands/next?wait=${d.waitS ?? 25}`, { signal: loopAc.signal })
+        res = await f(`${primary.url}/api/worker/commands/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]) })
       } catch {
         if (loopAc.signal.aborted) return
-        await retry(15_000, loopAc.signal, d.pause)
+        await retry(deadline.aborted ? WORKER_RETRY_MS : 15_000, loopAc.signal, d.pause)
         continue
       }
       if (!await stillPrimary()) return
@@ -599,7 +627,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       commandRefusals.ok()
       d.onConnected?.()
       if (res.status === 204) {
-        if ((d.waitS ?? 25) === 0) await retry(50, loopAc.signal, d.pause)
+        if (waitS === 0) await retry(50, loopAc.signal, d.pause)
         continue
       }
       const b = await res.json().catch(() => null) as { command?: unknown; deliveryNonce?: unknown } | null

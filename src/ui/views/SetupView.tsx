@@ -185,7 +185,8 @@ function JoinAsWorker() {
       {joined ? (
         <div className="small mt-1.5">
           This computer is the worker <b>{joined.name}</b> of <span className="mono-sm break-all">{joined.url}</span>
-          {svc.data?.paused ? ' (paused)' : svc.data?.running ? ', taking jobs.' : '.'}
+          {svc.data?.paused ? ' (paused)' : svc.data?.stuck ? '.' : svc.data?.running ? ', taking jobs.' : '.'}
+          {svc.data?.stuck && <div className="small text-warn" data-testid="worker-stuck">Not taking jobs: {svc.data.stuck}.</div>}
         </div>
       ) : (
         <form className="mt-1.5 flex flex-col gap-2" onSubmit={e => { e.preventDefault(); void submit() }}>
