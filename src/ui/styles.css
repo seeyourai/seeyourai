@@ -288,8 +288,8 @@ html.chat-shell-on, html.chat-shell-on body { overflow: hidden; overscroll-behav
 .chat-shell div:has(> .chat-thread) > :not(.chat-thread) { flex: none; }
 .chat-shell .chat-thread { flex: 1 1 0; min-height: 0; }
 .chat-shell .chat-scroll-wrap { flex: 1 1 0; min-height: 0; }
-.chat-shell .chat-scroll { flex: 1 1 0; min-height: 0; max-height: none; padding-inline: max(10px, calc((100% - 860px) / 2)); }
-.chat-shell .chat-dock { display: block; flex: none; }
+.chat-shell .chat-scroll { flex: 1 1 0; min-height: 0; max-height: none; padding-inline: max(10px, calc((100% - 1040px) / 2)); }
+.chat-shell .chat-dock { display: block; flex: none; width: 100%; max-width: 1040px; margin-inline: auto; box-sizing: border-box; }
 .chat-shell .chat-composer { padding-bottom: 2px; }
 
 /* ---------- cards / layout ---------- */
@@ -744,8 +744,8 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .chat-row.in .chat-bubble { border-bottom-right-radius: 4px; border-color: var(--brand); }
 .chat-row.out .chat-bubble { border-bottom-left-radius: 4px; }
 /* A row's column: picker (when open), bubble (+ the ☺ button), reaction chips. */
-.chat-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; max-width: min(82%, 520px); }
-.chat-row.reactable .chat-col { max-width: min(88%, 552px); } /* room for the ☺ button */
+.chat-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; max-width: min(82%, 640px); }
+.chat-row.reactable .chat-col { max-width: min(88%, 672px); } /* room for the ☺ button */
 .chat-decision .chat-col { width: min(88%, 440px); max-width: none; } /* a decision card: as wide as a message may be, so its choices read on one line */
 .chat-row.in .chat-col { align-items: flex-end; }
 .chat-row.out .chat-col { align-items: flex-start; }

@@ -214,6 +214,14 @@ export const scenes: Scene[] = [
   shot('canvas-a2ui-desktop', "An agent's Chat with its canvas beside it: two numbers and three things to tap (desktop)", 'canvas-a2ui', {
     ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
   }),
+  shot('canvas-a2ui-wide-desktop', "On a very wide window the conversation and the canvas fill the whole page, the canvas taking the larger share (desktop, 2560 px)", 'canvas-a2ui', {
+    ...base, path: `/bot/${BOT}`, size: [2560, 1400], ready: a2uiDrawn,
+  }),
+  shot('chat-wide-desktop', 'The same window with the canvas closed: the thread keeps a comfortable reading width and message bubbles stay readable (desktop, 2560 px)', 'canvas-a2ui', {
+    ...base, path: `/bot/${BOT}`, size: [2560, 1400], ready: a2uiDrawn,
+    act: async page => { await page.getByRole('button', { name: 'Close the canvas' }).click() },
+    then: `!document.querySelector('.canvas-pane') && !!document.querySelector('.chat-scroll')`, final: `!document.querySelector('.canvas-pane')`,
+  }),
   shot('resizable-panels-desktop', 'The desktop has a drag handle on each side of the conversation: the agent list on the left (here dragged a little wider) and the canvas on the right (dragged a little wider too); each width is remembered on this device (desktop)', 'canvas-resize-desktop', {
     ...live, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
     act: async page => {
