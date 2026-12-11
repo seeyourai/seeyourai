@@ -9,6 +9,7 @@ import { COMPUTERS_LABEL } from '../app-computers.ts'
 import { badgeText, OTHER_LABEL, type MenuItem } from '../nav.ts'
 import { Link } from './bot-parts.tsx'
 import { Badge } from './ui/badge.tsx'
+import { AccountItem } from './AccountItem.tsx'
 import { Button } from './ui/button.tsx'
 import { useSidebar } from './ui/sidebar.tsx'
 
@@ -48,8 +49,10 @@ export function MenuPanel({ items, id, onPick, actions, scope = 'owner' }: { ite
               {i.badge > 0 && <Badge variant="count" className="menu-badge" aria-label={`${i.badge} waiting`}>{badgeText(i.badge)}</Badge>}
             </Link>
           </Button>
+          {i.id === 'access' && <AccountItem variant="menu" onPick={onPick} />}
         </Fragment>
       ))}
+      {!visible.some(i => i.id === 'access') && <AccountItem variant="menu" onPick={onPick} />}
       {controls.map((c, n) => (
         <Fragment key={c.key}>
           {n === 0 && <div className="mt-1.5 border-t border-border/50" role="presentation" />}

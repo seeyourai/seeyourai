@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import { KeyRoundIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { SetPinForm } from './SetPinForm.tsx'
-import { finishOwnerSignIn, offeredMethods, pageIsLocal, setPinThenSignIn, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
+import { confirmedNote, finishOwnerSignIn, offeredMethods, pageIsLocal, passkeyNeedsSecureAddress, secureAddresses, setPinThenSignIn, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
 import { browserHasPasskeys, signInWithPasskey } from '../passkey-signin.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -27,12 +27,14 @@ export interface OwnerSignInViewProps {
   onSubmit?: (m: SignInMethod, secret: string) => void
   /** The first PIN, chosen here (only offered when nothing is set up and this is the computer itself). */
   onSetPin?: (pin: string) => void
+  /** This page's address, to offer the https one or this computer when a passkey cannot run here. */
+  where?: { protocol: string; hostname: string; port: string }
 }
 
 const LABEL: Record<SignInMethod, string> = { passkey: 'Passkey', pin: 'PIN', password: 'Password' }
 
 /** The sheet's content. */
-export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, busy = false, error, onPick, onSubmit, onSetPin }: OwnerSignInViewProps) {
+export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, busy = false, error, onPick, onSubmit, onSetPin, where }: OwnerSignInViewProps) {
   const offered = offeredMethods(refusal, { passkeys })
   const chosen = method && offered.includes(method) ? method : offered[0] ?? null
   const [secret, setSecret] = useState('')
@@ -40,6 +42,15 @@ export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, bu
   return (
     <div className="flex flex-col gap-3 px-4 pb-4" data-testid="owner-signin">
       <p className="m-0 text-sm text-dim" data-testid="owner-signin-note">{note}</p>
+      {passkeyNeedsSecureAddress(refusal, offered) && where && (() => {
+        const a = secureAddresses(where)
+        return (
+          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm" data-testid="owner-signin-secure-links">
+            {a.https && <li><a className="text-primary underline" href={a.https}>Open as {a.https}</a></li>}
+            <li><a className="text-primary underline" href={a.computer}>Or on this computer: {a.computer}</a></li>
+          </ul>
+        )
+      })()}
       {offered.length > 1 && (
         <div className="flex gap-2" role="group" aria-label="Sign in with">
           {offered.map(m => (
@@ -72,13 +83,16 @@ export function OwnerSignInSheet() {
   const [method, setMethod] = useState<SignInMethod | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [confirmed, setConfirmed] = useState(false)
   useEffect(() => watchOwnerSignIn(r => { setRefusal(r); setMethod(null); setError(null); setBusy(false) }), [])
+  const confirm = () => { setConfirmed(true); setTimeout(() => setConfirmed(false), 6000) }
   const submit = async (m: SignInMethod, secret: string) => {
     setBusy(true); setError(null)
     try {
       if (m === 'passkey') await signInWithPasskey()
       else await signInWith(m, secret)
       finishOwnerSignIn(true)
+      confirm()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setBusy(false)
@@ -89,20 +103,24 @@ export function OwnerSignInSheet() {
     try {
       await setPinThenSignIn(pin, p => api.setPin(p))
       finishOwnerSignIn(true)
+      confirm()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setBusy(false)
     }
   }
   return (
+    <>
+    {confirmed && <p role="status" data-testid="owner-confirmed" className="fixed inset-x-4 bottom-4 z-50 m-0 rounded-md border border-border bg-card px-3 py-2 text-center text-sm">{confirmedNote()}</p>}
     <Sheet open={refusal !== null} onOpenChange={o => { if (!o) finishOwnerSignIn(false) }}>
       <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-xl" data-testid="owner-signin-sheet">
         <SheetHeader>
           <SheetTitle>{refusal?.reason === 'confirm-it-is-you' ? `Confirm it's you to ${refusal.action}` : `Sign in to ${refusal?.action ?? 'do this'}`}</SheetTitle>
           <SheetDescription>{refusal?.reason === 'confirm-it-is-you' ? 'You are signed in, but this is too important to rest on a browser left open. Sign in again now, and it carries on.' : 'Only the owner can do this. Sign in, and it carries on.'}</SheetDescription>
         </SheetHeader>
-        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} thisMac={pageIsLocal(window.location.hostname)} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} onSetPin={setPin} />}
+        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} thisMac={pageIsLocal(window.location.hostname)} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} onSetPin={setPin} where={window.location} />}
       </SheetContent>
     </Sheet>
+    </>
   )
 }

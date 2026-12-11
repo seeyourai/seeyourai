@@ -313,7 +313,7 @@ describe('the phone menu', () => {
     expect(html.endsWith('Reload</span></button></nav>')).toBe(true)
     // The count is a shared Badge.
     expect(html).toMatch(/data-slot="badge" data-variant="count" class="[^"]*menu-badge[^"]*" aria-label="4 waiting"/)
-    expect(html.split('<button').length - 1).toBe(3)
+    expect(html.split('<button').length - 1).toBe(4) // Back, Forward, Reload + the Account row
     expect(renderToStaticMarkup(createElement(MenuPanel, { items: at('/'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))).not.toContain('menu-badge')
   })
 })
@@ -343,12 +343,12 @@ describe('Back, Forward and Reload', () => {
 
   test('are the last three rows, in that order, each a button', () => {
     const html = renderToStaticMarkup(createElement(MenuPanel, { items: menuItems({ kind: 'tab', tab: 'home' }), id: 'm', actions: none }))
-    expect(html.split('<button').length - 1).toBe(3)
+    expect(html.split('<button').length - 1).toBe(4) // Back, Forward, Reload + the Account row
     expect(html).toMatch(/>Back<\/span><\/button><button[^>]*><span[^>]*>→<\/span><span class="l[^"]*">Forward<\/span><\/button><button[^>]*><span[^>]*>↻<\/span><span class="l[^"]*">Reload<\/span><\/button><\/nav>$/)
     // Shared Buttons, 44px rows, still carrying the marker class.
     expect(html.split('data-slot="button"').length - 1).toBe(html.split('menu-i ').length - 1)
-    // The places and pages above them are links.
-    expect(html.lastIndexOf('</a>')).toBeLessThan(html.indexOf('<button'))
+    // The places and pages above them are links (the Account row, a button, sits among them under Other).
+    expect(html.lastIndexOf('</a>')).toBeLessThan(html.indexOf('>Back<'))
   })
 
   test('each calls its own action, once, and closes the menu', () => {

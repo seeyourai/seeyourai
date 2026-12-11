@@ -58,6 +58,8 @@ export function accessSummary(state: AuthState, ctx: RouteCtx, env: PeerAccessOp
     owner: isOwnerSession(ctx),
     /** This browser holds a session (so the page offers Sign out). */
     session: ctx.via === 'session' || ctx.sessionKey !== undefined,
+    /** How it signed in (passkey, password, PIN, recovery code, approved device), for the Account line. */
+    ...(ctx.sessionMethod ? { signedInWith: ctx.sessionMethod } : {}),
     /** Settings in the environment that widen who gets in: honoured in Home, ignored in Locked. */
     widened: profile === 'home' ? widened : [],
     ignored: profile === 'locked' ? widened : [],

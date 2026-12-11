@@ -230,3 +230,15 @@ describe('the menu: unlock full access and Sign out', () => {
     } finally { g.dispatchEvent = before }
   })
 })
+
+describe('the Account row line', () => {
+  test('says how this browser is signed in', async () => {
+    const { accountLine } = await import('../src/ui/access-state.ts')
+    const base = { pin: true, password: false, passkeys: 0 }
+    expect(accountLine(accessFrom({ ...base, scope: 'owner', owner: true, session: true }))).toBe('Owner')
+    expect(accountLine(accessFrom({ ...base, scope: 'full', owner: false, session: true, signedInWith: 'PIN' }))).toBe('Signed in · PIN')
+    expect(accountLine(accessFrom({ ...base, scope: 'full', owner: false, session: true, signedInWith: 'passkey' }))).toBe('Signed in · passkey')
+    expect(accountLine(accessFrom({ ...base, scope: 'full', owner: false, session: false }))).toBe('Not signed in')
+    expect(accountLine({ ...accessFrom({ ...base, scope: 'full', owner: false, session: false }), local: true })).toBe('This computer')
+  })
+})
