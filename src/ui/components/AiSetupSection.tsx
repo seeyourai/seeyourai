@@ -3,6 +3,7 @@ import { aiSetupRows } from '../ai-setup-rows.ts'
 import { Fragment } from 'react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
+import { ModelTiers } from './ModelTiers.tsx'
 import { Section } from './Section.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Item, ItemContent, ItemGroup, ItemSeparator, ItemTitle } from './ui/item.tsx'
@@ -13,11 +14,13 @@ export function PeerAiSetup({ computer }: { computer: string }) {
   return <AiSetupSection setup={setup.data} pending={setup.loading} />
 }
 
-export function AiSetupSection({ setup, legacy, pending, note }: {
+export function AiSetupSection({ setup, legacy, pending, note, tiers }: {
   setup?: AiSetup | null
   legacy?: WorkerHarnessInfo
   pending?: boolean
   note?: string
+  /** Show the model tiers under the tools: install-wide, so only where this computer's own setup is. */
+  tiers?: boolean
 }) {
   const rows = aiSetupRows(setup, legacy)
   return (
@@ -57,6 +60,7 @@ export function AiSetupSection({ setup, legacy, pending, note }: {
           ))}
         </ItemGroup>
       )}
+      {tiers && <ModelTiers />}
     </Section>
   )
 }

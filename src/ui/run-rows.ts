@@ -2,6 +2,7 @@
 // billed to, what it cost, how long it took. A fact the record does not have is said to be unknown,
 // never filled in. Pure, so the tests compile it. (The record: lib/jobs/job-store.ts.)
 
+import { TIER_NAMES, type Tier } from '../lib/jobs/model-tiers.ts'
 import { tokenWords } from '../lib/jobs/job-runner.ts'
 import { computerLabel, withRunRecord, type JobOutcome, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
 
@@ -37,11 +38,20 @@ export function packageLine(j: Job): string | null {
   return `Package: ${p.files} file${p.files === 1 ? '' : 's'}, ${kb}, ${p.sha256.slice(0, 12)}`
 }
 
+/** "Workhorse (sonnet)", "opus" or null: the tier and model the job was asked to run with. */
+export function modelWords(j: Pick<Job, 'tier' | 'model'>): string | null {
+  const tier = j.tier && j.tier in TIER_NAMES ? TIER_NAMES[j.tier as Tier] : null
+  if (tier) return j.model ? `${tier} (${j.model})` : tier
+  return j.model ?? null
+}
+
 /** "Claude Code · plan · cost unknown · 14m", "Agent SDK · API key · $0.04 · 1.2k tokens · claude-example-1 · 3m". A plan's cost is the list price of what it used, not a charge. */
 export function runLine(j: Job, now = Date.now()): string {
   const parts = [(j.runner && RUNNER_NAMES[j.runner]) || 'unknown runner', j.billing ? BILLING_NAMES[j.billing]! : 'billing unknown', costWords(j.costUsd) + (j.billing === 'plan' && typeof j.costUsd === 'number' ? ' list price' : '')]
   const tk = tokenWords(j.tokens)
   if (tk) parts.push(tk)
+  const asked = modelWords(j)
+  if (asked) parts.push(asked)
   if (j.modelUsed) parts.push(j.modelUsed)
   if (j.limitHit) parts.push(j.limitHit === 'budget' ? 'stopped at its spending cap' : 'stopped at its turn cap')
   const d = runDuration(j, now)

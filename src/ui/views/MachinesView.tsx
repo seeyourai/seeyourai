@@ -116,7 +116,7 @@ function ComputerCard({ peer, localSetup, onChanged }: { peer: Peer; localSetup:
           </div>
         )}
         {peer.self ? <InsightsSection /> : peer.reachable ? <InsightsSection computer={peer.name} title="Specs and space" /> : null}
-        {peer.self ? <AiSetupSection setup={localSetup.data} pending={localSetup.loading} />
+        {peer.self ? <AiSetupSection setup={localSetup.data} pending={localSetup.loading} tiers />
           : peer.reachable ? <PeerAiSetup computer={peer.name} />
           : <AiSetupSection />}
         {!peer.self && (
@@ -466,7 +466,7 @@ export function MachinesView() {
               <b>{localSetup.data?.computer ?? 'This computer'}</b>
               {localSetup.data && <span className="ml-2 text-xs text-dim">this computer</span>}
               <InsightsSection />
-              <AiSetupSection setup={localSetup.data} pending={localSetup.loading} />
+              <AiSetupSection setup={localSetup.data} pending={localSetup.loading} tiers />
             </CardContent>
           </Card>
         )}

@@ -12,6 +12,7 @@
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
+import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
 import { boardBot } from './board-cli.ts'
 import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
@@ -84,10 +85,11 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   const api = await client(d)
   switch (verb) {
     case 'run': {
-      const f = flags(rest, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'runner'], ['detach'])
+      const f = flags(rest, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner'], ['detach'])
       if (!f.v.on && !f.v.card) throw new Stop('which worker? --on <name> (seeyourai worker list)')
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
+      if (f.v.tier && !parseTier(f.v.tier)) throw new Stop(unknownTierText(f.v.tier))
       if (f.v.ref && !f.v.repo) throw new Stop('--ref requires --repo <url>')
       if (f.v.memory && !(f.v.bot ?? d.env.BOT_NAME)) throw new Stop('--memory needs the asking agent: --bot <name>')
       let bot = f.v.bot ?? d.env.BOT_NAME
@@ -113,6 +115,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.ref ? { ref: f.v.ref } : {}),
         ...(f.v.harness ? { harness: f.v.harness } : {}),
         ...(f.v.model ? { model: f.v.model } : {}),
+        ...(f.v.tier ? { tier: f.v.tier } : {}),
         ...(f.v.runner ? { runner: f.v.runner } : {}),
       }
       let job: Job

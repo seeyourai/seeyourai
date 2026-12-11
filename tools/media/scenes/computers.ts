@@ -109,9 +109,9 @@ export const scenes: Scene[] = [
     ready: `!!document.querySelector('[data-testid="space-helperbot"]')`,
     clip: '[data-testid="computer-insights"]',
   }),
-  shot('machines-ai-setup-phone', 'Computers: installed AI tools, sign-in, plan usage and model counts on a phone', 'ai-setup', {
+  shot('machines-ai-setup-phone', 'Computers: installed AI tools, sign-in, plan usage and model counts, then the model tiers with their one-line notes, on a phone', 'ai-setup', {
     ...still, path: '/machines', size: [390, 844],
-    ready: text('Max plan'),
+    ready: `${text('Max plan')} && !!document.querySelector('[data-testid="tier-workhorse"] input')`,
     clip: '[data-testid="ai-setup"]',
   }),
   shot('machines-ai-accounts-phone', 'Computers: which account each AI tool is signed in with, as the Owner sees it, on a phone', 'ai-setup', {

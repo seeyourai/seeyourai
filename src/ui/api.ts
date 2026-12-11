@@ -1357,6 +1357,9 @@ export const api = {
   runChannelsCheck: () => postJSON<unknown>('/api/channels-check', { check: true }),
   setChannelsDelivery: (delivery: 'auto' | 'channels' | 'typed') => postJSON<unknown>('/api/channels-check', { delivery }),
   installDefaults: () => getJSON<import('../lib/bot/install-defaults-types.ts').InstallDefaultsState>('/api/install-defaults'),
+  /** The five model tiers, each with its one-line note (GET), and the notes changed (PUT; null puts a default back). */
+  modelTiers: () => getJSON<{ tiers: import('../lib/jobs/model-tiers.ts').TierInfo[] }>('/api/model-tiers'),
+  setModelTiers: (patch: Partial<Record<import('../lib/jobs/model-tiers.ts').Tier, string | null>>) => requestJSON<{ tiers: import('../lib/jobs/model-tiers.ts').TierInfo[] }>('/api/model-tiers', { method: 'PUT', json: patch }),
   setInstallDefaults: (patch: Partial<import('../lib/bot/install-defaults-types.ts').InstallDefaults>) => requestJSON<import('../lib/bot/install-defaults-types.ts').InstallDefaultsState>('/api/install-defaults', { method: 'PUT', json: patch }),
   botInheritance: (bot: string) => getJSON<{ bot: string; defaults: import('../lib/bot/install-defaults-types.ts').InstallDefaults; fields: import('../lib/bot/install-defaults-types.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/inheritance`),
   useComputerDefault: (bot: string, field: import('../lib/bot/install-defaults-types.ts').InheritField) => postJSON<{ ok: boolean; restart: boolean; fields: import('../lib/bot/install-defaults-types.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/use-default`, { field }),
@@ -1520,7 +1523,7 @@ export const api = {
   jobs: (f: { agent?: string; card?: string; worker?: string }) =>
     getJSON<{ jobs: Job[] }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
-  runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
+  runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
   cancelJob: (id: string) => postJSON<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
   /** Work the queue (commands/queue-routes.ts): what it is doing now, for this agent's board. */
   queueStatus: (bot: string) => getJSON<QueueStatus>(`/api/queue?bot=${encodeURIComponent(bot)}`),

@@ -69,6 +69,9 @@ export interface RunRecordJob {
   tokens?: JobTokens
   /** The model the runner said it ran (its start-up report), as opposed to the one asked for. */
   modelUsed?: string
+  /** The model asked for, and the tier it came from (lib/jobs/model-tiers.ts). */
+  model?: string
+  tier?: string
   /** The Agent SDK stopped it at its spending or length cap. */
   limitHit?: 'budget' | 'turns'
   /** How it ended; absent while it is open. */

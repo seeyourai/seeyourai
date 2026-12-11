@@ -2,7 +2,7 @@
 // its job queued or running on a computer, and after it ended (the button reads Run again). The job list is
 // answered with example records: the stages have no worker to run one.
 
-import { pair, text, type Scene } from '../scene-kit.ts'
+import { pair, text, until, type Scene, type SceneEnv } from '../scene-kit.ts'
 import { ago, NOW } from '../lib/clock.ts'
 
 const job = (o: Record<string, unknown>, id = 'TASK-7') => ({
@@ -24,14 +24,29 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-button"]')`,
     final: `${text("Billed to an API key (Agent SDK), not your plan: up to $5, 100 turns, from the agent's key.")} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run now'`,
   }),
+  // Run with: the tier or model this press asks for, open on a phone. Each tier is one line on what it is good at.
+  // Its own steps: the picture's resize after a step would close the list.
+  { name: 'run-now-run-with-phone', file: 'run-now-run-with-phone.webp', stage: 'board',
+    about: "A card's page with Run with open: the usual model, then each model tier with its one line on what it is good at, then models by name (phone)",
+    async shoot(env: SceneEnv) {
+      const page = await env.page({ url: `${env.url}/bot/helperbot/task/task-7`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce', answer: jobsOf([]) })
+      await until(page, `${drawn} && !!document.querySelector('[data-testid="run-now-button"]') && !!document.querySelector('[aria-label="Run with"]')`, false, 'Run with')
+      const pick = page.getByRole('combobox', { name: 'Run with' })
+      await pick.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 200))
+      await pick.focus()
+      await page.keyboard.press('ArrowDown')
+      await until(page, `document.querySelectorAll('[role=option]').length >= 6 && ${text('Workhorse: building to a clear spec')}`, false, 'the Run with list')
+      await env.settle(page, { network: false })
+      return await page.screenshot({ type: 'png' })
+    } },
   ...pair('run-now-running', "A card's page (In Progress) while its job runs on demo-linux: its state and the way to the run, and no second button", 'board', {
     ...base, path: '/bot/helperbot/task/task-2', answer: jobsOf([job({}, 'TASK-2')]),
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-job"]')`,
     final: `${text('Running on demo-linux · 6m')} && !document.querySelector('[data-testid="run-now-button"]') && !!document.querySelector('#run-j-5c2e91')`,
   }),
   ...pair('run-now-ended', "A card's page after its job ended: Done on demo-linux, the way to the run, and Run again", 'board', {
-    ...base, path: '/bot/helperbot/task/task-7', answer: jobsOf([job({ status: 'done', outcome: 'done', endedAt: NOW - ago('2m'), runner: 'agent-sdk', billing: 'api-key', costUsd: 0.0421, tokens: { input: 38200, output: 3100 }, modelUsed: 'claude-example-1', card: { bot: 'helperbot', id: 'TASK-7', written: 4, noteAt: 0, started: true, closed: true } })]),
+    ...base, path: '/bot/helperbot/task/task-7', answer: jobsOf([job({ status: 'done', outcome: 'done', endedAt: NOW - ago('2m'), runner: 'agent-sdk', billing: 'api-key', costUsd: 0.0421, tokens: { input: 38200, output: 3100 }, modelUsed: 'claude-example-1', tier: 'workhorse', model: 'sonnet', card: { bot: 'helperbot', id: 'TASK-7', written: 4, noteAt: 0, started: true, closed: true } })]),
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-job"]')`,
-    final: `${text('Done on demo-linux · 4m')} && ${text('Agent SDK · API key · $0.04 · 41.3k tokens')} && ${text('Run again goes to this computer')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run again'`,
+    final: `${text('Done on demo-linux · 4m')} && ${text('Agent SDK · API key · $0.04 · 41.3k tokens · Workhorse (sonnet) · claude-example-1')} && ${text('Run again goes to this computer')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run again'`,
   }),
 ]

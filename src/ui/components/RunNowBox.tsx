@@ -13,10 +13,15 @@ import { isHuman, type BoardTask } from '../../lib/bot/board-model.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ErrorBox } from './basics.tsx'
+import { Choice } from './BotSettings.tsx'
+import { MODEL_CHOICES } from '../botcmd.ts'
 
 export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
   const poll = usePoll(() => api.jobs({ agent: bot, card: task.id }), 8_000, [bot, task.id])
   const terms = usePoll(() => api.jobTerms(bot, task.id).catch(() => null), 60_000, [bot, task.id, task.labels.join('|')])
+  const tiers = usePoll(() => api.modelTiers().catch(() => null), 120_000, [])
+  // Run with: '' = the usual, `tier:<id>`, or `model:<id>`.
+  const [runWith, setRunWith] = useState('')
   const [busy, setBusy] = useState<'start' | 'cancel' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const same = (a?: string, b?: string) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
@@ -32,7 +37,9 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
     setBusy('start')
     setError(null)
     try {
-      await api.runNow(bot, task.id, terms.data?.billed ? { ...(terms.data.maxBudgetUsd !== undefined ? { maxBudgetUsd: terms.data.maxBudgetUsd } : {}), ...(terms.data.maxTurns !== undefined ? { maxTurns: terms.data.maxTurns } : {}) } : undefined)
+      const [kind, value] = runWith.split(':') as [string, string]
+      const asked = kind === 'tier' ? { tier: value } : kind === 'model' ? { model: value } : {}
+      await api.runNow(bot, task.id, { ...(terms.data?.billed ? { ...(terms.data.maxBudgetUsd !== undefined ? { maxBudgetUsd: terms.data.maxBudgetUsd } : {}), ...(terms.data.maxTurns !== undefined ? { maxTurns: terms.data.maxTurns } : {}) } : {}), ...asked })
       poll.reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -56,8 +63,15 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
   }
 
   const st = job ? runState(job) : null
+  // Local needs a named installed model, so the picker offers the tiers that mean one model: the rest are chosen by name below them.
+  const runWithOptions = [
+    { value: '', label: 'Usual model' },
+    ...(tiers.data?.tiers ?? []).filter(t => t.models.claude).map(t => ({ value: `tier:${t.id}`, label: `${t.name}: ${t.note}` })),
+    ...MODEL_CHOICES.filter(m => !m.value.includes('[') && m.value !== 'opusplan').map(m => ({ value: `model:${m.value}`, label: m.label })),
+  ]
   return (
     <div className="flex flex-col gap-2" data-testid="run-now">
+      {!open && canRun && <Choice label="Run with" value={runWith} options={runWithOptions} onChange={setRunWith} />}
       <div className="flex flex-wrap items-center gap-3">
         {!open && canRun && (
           <Button size="lg" className="min-h-11" disabled={busy !== null} onClick={press} data-testid="run-now-button">{busy === 'start' ? 'Starting…' : job ? 'Run again' : 'Run now'}</Button>
