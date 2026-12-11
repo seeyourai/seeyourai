@@ -120,6 +120,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'chat', methods: ['GET'], match: /^\/ws\/chat\/.+$/, label: 'chat websocket' },
   { minScope: 'chat', methods: ['GET', 'POST'], match: /^\/api\/voice(?:\/.*)?$/, label: 'voice API' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/speech$/, label: 'speech setup status' },
+  { minScope: 'chat', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/canvas$`), label: 'agent canvas state' },
+  { minScope: 'chat', methods: ['POST'], match: new RegExp(`^/api/bot/${BOT}/canvas/action$`), label: 'agent canvas tap' },
 
   // ---- Read-only dashboard & agent views: 'chat' ----
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/access$/, label: 'access summary' },
@@ -135,7 +137,6 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'chat', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT_OR_REMOTE}/(?:activity|board|board/feed)$`), label: 'read-only agent activity and board' },
   { minScope: 'chat', methods: ['GET', 'HEAD'], match: new RegExp(`^/api/bot/${BOT}/picture-image$`), label: 'agent image picture' },
   { minScope: 'chat', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/(?:state|status|about|avatar|avatar-still|picture|skills|provider|provider/models|model|harness|telegram|permission-mode|permissions|idle-fit|schedules.*)$`), label: 'read-only agent details' },
-  { minScope: 'chat', methods: ['GET'], match: /^\/api\/canvas(?:\/.*)?$/, label: 'read-only canvas' },
 
   // ---- Config / restarts / mutations / admin: 'no-terminal' ----
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/devices(?:\/names|\/requests\/.+)?$/, label: 'devices list' },
@@ -151,7 +152,6 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/(?:bots\/restart-stale-when-idle|new-bot|new-bot\/plan)$/, label: 'agent lifecycle' },
   { minScope: 'no-terminal', methods: ['POST', 'PUT', 'PATCH', 'DELETE'], match: new RegExp(`^/api/bot/${BOT_OR_REMOTE}/board(?:\/.*)?$`), label: 'board mutations' },
   { minScope: 'no-terminal', methods: ['POST', 'PUT', 'PATCH', 'DELETE'], match: /^\/api\/(?:boards(?:\/.*)?|schedules(?:\/.*)?|bot\/[^/]+\/schedules(?:\/.*)?)$/, label: 'boards and schedules mutations' },
-  { minScope: 'no-terminal', methods: ['POST', 'DELETE'], match: /^\/api\/canvas(?:\/.*)?$/, label: 'canvas mutations' },
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/(?:mail|mailgraph\/send|peers\/(?:forget|hide|unhide)|brain-folder|setup\/.+|harness\/update|speech(?:\/(?:cancel|setup))?|notify\/settings|push\/(?:subscribe|unsubscribe)|fleet\/requests(?:\/.*)?)$/, label: 'dashboard mutations' },
   { minScope: 'no-terminal', methods: ['GET', 'POST', 'DELETE'], match: /^\/api\/(?:jobs|workers|worker|worker-service)(?:\/.*)?$/, label: 'worker and job routes' },
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/queue$/, label: 'work the queue, status' },
