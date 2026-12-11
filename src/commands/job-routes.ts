@@ -114,7 +114,9 @@ export async function jobRoutes(req: Request, url: URL, ctx: RouteCtx, o: JobRou
     // A job never starts a job, nor manages workers: refused by the calling PROCESS, which a job cannot leave out like a header.
     // Whatever `via` says (loopback, or the network alone when sign-in is off), a caller on one of this machine's own
     // addresses is traced while a local job runs, and one that cannot be traced is refused too. Writes only: reads and long polls are not traced.
-    if (req.method !== 'GET' && req.method !== 'HEAD' && (ctx.via === 'loopback' || isOwnAddress(ctx.peerIp)) && await (o.fromJob ?? (r => callerIsJob(r, o.seeyouraiHome)))(req)) {
+    // A signed-in browser session is not a job (a job holds no session cookie), so the owner's dashboard over HTTPS or
+    // Tailscale Serve, which arrive from 127.0.0.1 with an untraceable peer, is never refused while a job runs.
+    if (req.method !== 'GET' && req.method !== 'HEAD' && ctx.via !== 'session' && (ctx.via === 'loopback' || isOwnAddress(ctx.peerIp)) && await (o.fromJob ?? (r => callerIsJob(r, o.seeyouraiHome)))(req)) {
       ;(o.log ?? ((l: string) => console.error(l)))(`daemon: jobs: refused ${req.method} ${p} from inside a job (or a caller that could not be traced while one runs)`)
       return no('a job cannot start jobs or manage workers', 403, { reason: 'from-job' })
     }

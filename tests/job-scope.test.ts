@@ -100,6 +100,10 @@ describe('SYA-373: a job never starts a job', () => {
     expect((await run('POST', { access: 'full', via: 'perimeter', signIn: false, peerIp: '::ffff:127.0.0.1' })).status).toBe(403)
     expect(await run('GET', { access: 'full', via: 'perimeter', signIn: false, peerIp: '127.0.0.1' })).toBeDefined()
     expect(calls).toEqual(['POST', 'POST'])
+    // A signed-in session (the owner's dashboard over HTTPS or Tailscale Serve, from 127.0.0.1) is never traced.
+    const viaSession = await run('POST', { access: 'full', via: 'session', signIn: true, scope: 'owner', peerIp: '127.0.0.1' })
+    expect(((await viaSession.json()) as { reason?: string }).reason).not.toBe('from-job')
+    expect(calls).toEqual(['POST', 'POST'])
     expect(isOwnAddress('127.0.0.1')).toBe(true)
     expect(isOwnAddress('203.0.113.9')).toBe(false)
     const far = await run('POST', { access: 'full', via: 'perimeter', signIn: false, peerIp: '203.0.113.9' })
