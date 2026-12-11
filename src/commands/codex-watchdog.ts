@@ -10,6 +10,8 @@ import type { BotContext } from '../lib/bot/config.ts'
 import { makeLogger, type Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { channelServerSpec } from '../lib/channels/channel-setup.ts'
+import { hookInboxOf } from '../lib/channels/mail-ownership.ts'
+import { stopStaleChannelServers, type StaleDeps } from '../lib/channels/stale-channel-servers.ts'
 import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
 import { shellQuote } from '../lib/system/tmux-attach.ts'
 import { exitLine, lastWords } from '../lib/bot/last-exit.ts'
@@ -99,10 +101,20 @@ export interface CodexOnceOpts extends Omit<AgyOnceOpts, 'staggerMs'> {
   now?: () => number
   /** Spawn the launch (default the real thing); the command is what would run. */
   spawn?: (cmd: string) => { exited: Promise<number> }
+  /** Stopping stale channel servers before the launch: its process table and kill (default the
+   *  real ones, but none when `spawn` is given and this is not); null = skip. */
+  stale?: StaleDeps | null
 }
 
 export async function runCodexOnce(ctx: BotContext, log: Logger, fastExits = 0, o: CodexOnceOpts = {}): Promise<number> {
   await provisionCodexFolder(ctx, log)
+  // Codex's app-server daemon starts the channel servers and outlives a session: one it kept
+  // from an earlier launch with other settings would claim this agent's mail for no one.
+  const hookInbox = hookInboxOf(ctx.childEnv)
+  const stale = o.stale !== undefined ? o.stale : o.spawn ? null : {}
+  if (hookInbox && stale) {
+    await stopStaleChannelServers({ bot: ctx.botName, seeyouraiHome: ctx.seeyouraiHome, botMailDir: ctx.botMailDir, hookInbox }, log, stale)
+  }
   await writeFile(launchFastExitsPath(ctx.stateDir), `${fastExits}\n`).catch(() => {})
   // Codex starts project MCP servers directly and does not use Claude's shared plugin cache.
   if (process.stdout.isTTY) process.stdout.write(`${'\n'.repeat(process.stdout.rows || 50)}\x1b[H\x1b[J`)

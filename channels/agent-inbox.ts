@@ -28,6 +28,17 @@ export function agentInboxOf(env: Record<string, string | undefined>): string | 
   return env.BOT_CHANNEL_DELIVERY === 'hook' && env.BOT_AGENT_INBOX ? env.BOT_AGENT_INBOX : null
 }
 
+/**
+ * A client known to drop `notifications/claude/channel`: Codex (its MCP client calls itself
+ * `codex-mcp-client`). A server it started without hook delivery (an older launch's settings,
+ * kept alive by Codex's app-server daemon) must not claim messages to push them to it: they would
+ * be marked delivered and never shown. Only a positive match counts; an unknown client is pushed
+ * to as before, since a server that never delivers is a deaf agent. Pure.
+ */
+export function clientDropsChannels(clientName: string | undefined): boolean {
+  return !!clientName && /codex/i.test(clientName)
+}
+
 /** Write one message into the agent inbox; returns its file name. Names sort in arrival order. */
 export function dropForAgent(dir: string, source: string, msg: ChannelMessage, now: number = Date.now(), key?: string): string {
   mkdirSync(dir, { recursive: true })

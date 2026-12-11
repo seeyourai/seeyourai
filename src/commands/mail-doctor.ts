@@ -25,6 +25,8 @@ import { declaredProjectsRoot } from '../lib/bot/provider.ts'
 import { hasSession, capturePane, panePids } from '../lib/system/tmux.ts'
 import { activeTranscript, fileSize, scanInjection } from '../lib/claude/transcript.ts'
 import { checkOwnership, type OwnershipVerdict } from '../lib/channels/mail-ownership.ts'
+import { harnessOf } from '../lib/harness/harness.ts'
+import { AGENT_INBOX } from '../lib/harness/antigravity.ts'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { sleep } from '../lib/system/proc.ts'
 import { showsTurn } from '../lib/claude/turn.ts'
@@ -123,6 +125,8 @@ interface BotTarget {
   botDir: string | null
   /** Set when the bot keeps its transcripts outside the default config dir. */
   projects?: string
+  /** Its tool has no channel notifications: its channel servers hand messages to this folder. */
+  hookInbox?: string
 }
 
 // Does this bot's launch command load mail AS A CHANNEL? That flag is the
@@ -139,16 +143,19 @@ async function localBots(botsDir: string): Promise<BotTarget[]> {
     let channel = false
     let botDir: string | null = null
     let projects: string | undefined
+    let hookInbox: string | undefined
     try {
       const env = parseEnvFile(await readFile(envPath, 'utf8'))
       session = sessionOf(name, env)
       channel = cmdLoadsMailChannel(env.BOT_CMD)
       botDir = expandTilde(env.BOT_DIR || join(dirname(botsDir), 'checkouts', name))
       projects = declaredProjectsRoot(env, dirname(botsDir), name)
+      // Every tool but Claude Code takes messages by hook delivery (lib/bot/config.ts, apply*Env).
+      if (harnessOf(env).harness.kind !== 'claude-code') hookInbox = join(botDir, '.watchdog', AGENT_INBOX)
     } catch {
       /* default to the name, no channel, no transcript */
     }
-    out.push({ name, session, channel, botDir, projects })
+    out.push({ name, session, channel, botDir, projects, ...(hookInbox ? { hookInbox } : {}) })
   }
   return out
 }
@@ -212,7 +219,7 @@ async function probeBot(
   }
 
   // Read before the probe, so the answer does not race with our own write.
-  const ownership = await checkOwnership(mailDir, target.name, await panePids(target.session))
+  const ownership = await checkOwnership(mailDir, target.name, await panePids(target.session), { hookInbox: target.hookInbox })
 
   // The size BEFORE the probe: only bytes appended after it are scanned.
   const transcript = target.botDir ? activeTranscript(target.botDir, target.projects) : null

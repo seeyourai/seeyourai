@@ -32,7 +32,7 @@ import {
 import { loadGuardConfig, makeGuards, classifyInbound, VerbatimForwardGuard, bounceableReason, type Decision } from './loop-guard.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { exitWhenOrphaned, followDir } from '../follow.ts'
-import { agentInboxOf, dropForAgent, pushToAgent } from '../agent-inbox.ts'
+import { agentInboxOf, clientDropsChannels, dropForAgent, pushToAgent } from '../agent-inbox.ts'
 import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
 import { pastUsernameHint, resolveBot } from '../../src/lib/bot/bot-username.ts'
 import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
@@ -352,11 +352,15 @@ function err(msg: string) {
 // sleep (../delivery-gate.ts): a record claimed then is marked delivered and lost. A pull
 // (incoming_mail, deliver:false) is the session asking, so it is never held back.
 let clientReady = false
+// Set when the client is known to drop channel notifications and this server has no agent inbox
+// (agent-inbox.ts clientDropsChannels): nothing is claimed to push, mail stays in inbox/ for a
+// pull (incoming_mail) or a server that can deliver it.
+let cannotPush = false
 // Retry the same accepted record without counting the failed spool write as another delivery.
 let retryHandoff: { file: string; raw: string; decision: ReturnType<typeof classifyInbound> } | undefined
 function drainInbox(opts: { deliver?: boolean } = {}): MailRecord[] {
   const deliver = opts.deliver !== false
-  if (deliver && (!clientReady || goingToSleep())) return []
+  if (deliver && (!clientReady || cannotPush || goingToSleep())) return []
   if (!AGENT_INBOX) return drainQueuedMail(deliver, null)
   // Multiple Codex sessions can share this mailbox. Only one classifies and
   // hands off its records at a time, including an explicit incoming_mail pull.
@@ -495,6 +499,10 @@ const PULL_ONLY = process.env.BOT_CHANNEL_DELIVERY === 'inject'
 // before anything can drain, so that nothing lands between the first drain and the watch.
 if (!PULL_ONLY) followDir(SELF_INBOX, () => void drainInbox(), s => process.stderr.write(`mail: ${s}\n`))
 whenClientReady(mcp, how => {
+  if (!AGENT_INBOX && clientDropsChannels(mcp.clientName)) {
+    cannotPush = true
+    process.stderr.write(`mail[${SELF}]: client ${mcp.clientName} drops channel notifications and this server has no agent inbox (BOT_CHANNEL_DELIVERY=hook); not claiming mail it cannot deliver — restart the agent so its channel servers are started with its current settings\n`)
+  }
   clientReady = true
   process.stderr.write(`mail: client ready (${how}); delivering what queued while it was down\n`)
   if (!PULL_ONLY) drainInbox()

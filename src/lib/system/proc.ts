@@ -205,3 +205,31 @@ export function isDescendantOf(pid: number, ancestors: Set<number>, parents: Map
   }
   return false
 }
+
+// ---------------------------------------------------------------- another process's environment
+
+/**
+ * The environment `pid` was started with, as text, or null when it cannot be read (gone, another
+ * user's, no ps). Linux: /proc/<pid>/environ, one NUL-separated entry each. Elsewhere `ps eww`,
+ * which prints the command and then every entry on ONE line, space-separated: a value with a
+ * space in it cannot be cut out of that line, so match it with envHas, never by splitting.
+ */
+export async function readProcessEnv(pid: number): Promise<string | null> {
+  if (!Number.isInteger(pid) || pid <= 0) return null
+  if (process.platform === 'linux') {
+    try {
+      return await Bun.file(`/proc/${pid}/environ`).text()
+    } catch {
+      return null
+    }
+  }
+  const { code, stdout } = await execCapture(['ps', 'eww', '-o', 'command=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C' }, timeoutMs: 5_000 })
+  return code === 0 && stdout ? stdout : null
+}
+
+/** Does an environment text (readProcessEnv) hold exactly `key=value`? The whole entry, from a
+ *  separator to a separator: `BOT_NAME=pip` does not match `BOT_NAME=pipbot`. Pure. */
+export function envHas(text: string, key: string, value: string): boolean {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?:^|[\\s\\0])${esc(key)}=${esc(value)}(?=[\\s\\0]|$)`).test(text)
+}

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { panePids } from '../lib/system/tmux.ts'
-import { checkOwnership, type OwnershipResult } from '../lib/channels/mail-ownership.ts'
+import { checkOwnership, hookInboxOf, type OwnershipResult } from '../lib/channels/mail-ownership.ts'
 import { hasMailChannel } from '../lib/channels/channel-status.ts'
 import { notify } from './notify.ts'
 
@@ -70,7 +70,10 @@ export async function mailOwnershipCheck(ctx: BotContext, log: Logger, now = Dat
   if (pids.length === 0) return 'no-session'
 
   // The bot's own mail dir (its .env may set BOT_MAIL_DIR): the one its mail server writes presence to.
-  const r = await checkOwnership(ctx.botMailDir, ctx.botName, pids)
+  // A tool without channel notifications (Codex) runs its mail server wherever the tool starts
+  // it (Codex: its shared app-server daemon, not the pane); it is the agent's when it hands
+  // mail to this agent's inbox.
+  const r = await checkOwnership(ctx.botMailDir, ctx.botName, pids, { hookInbox: hookInboxOf(ctx.childEnv) })
   if (r.verdict === 'owned') {
     await rm(loggedPath(ctx), { force: true }).catch(() => {}) // the next fault is logged at once
     return r.verdict
