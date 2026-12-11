@@ -113,8 +113,8 @@ export interface ViewerFit {
 }
 
 /** Largest picture asked of Chrome (device pixels) and smallest page viewport (CSS pixels). */
-const MAX_DEVICE_W = 1440
-const MAX_DEVICE_H = 1080
+export const MAX_DEVICE_W = 2000
+export const MAX_DEVICE_H = 1600
 const MIN_CSS_W = 200
 const MIN_CSS_H = 150
 
@@ -192,9 +192,9 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   const schedule = opts.schedule ?? ((fn: () => void, ms: number) => setTimeout(fn, ms))
   const cancelSchedule = opts.cancelSchedule ?? ((t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>))
   const minInterval = opts.minFrameIntervalMs ?? DEFAULT_MIN_FRAME_INTERVAL_MS
-  const quality = opts.quality ?? 65
-  let maxWidth = clampDim(opts.maxWidth ?? 960, 240, 1440, 960)
-  let maxHeight = clampDim(opts.maxHeight ?? 720, 180, 1080, 720)
+  const quality = opts.quality ?? 85
+  let maxWidth = clampDim(opts.maxWidth ?? 960, 240, MAX_DEVICE_W, 960)
+  let maxHeight = clampDim(opts.maxHeight ?? 720, 180, MAX_DEVICE_H, 720)
 
   /** The viewport this viewer asked for, applied to the page while it watches. Null leaves the page alone. */
   let fit: ViewerFit | null = opts.viewer ? fitViewer(opts.viewer) : null
@@ -521,8 +521,8 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
       if (!next) return
       if (fit && fit.cssWidth === next.cssWidth && fit.cssHeight === next.cssHeight && fit.deviceScaleFactor === next.deviceScaleFactor) return
       fit = next
-      maxWidth = clampDim(next.maxWidth, 240, 1440, maxWidth)
-      maxHeight = clampDim(next.maxHeight, 180, 1080, maxHeight)
+      maxWidth = clampDim(next.maxWidth, 240, MAX_DEVICE_W, maxWidth)
+      maxHeight = clampDim(next.maxHeight, 180, MAX_DEVICE_H, maxHeight)
       const sid = activeSessionId
       if (!closed && sid) {
         await applyViewport(sid)

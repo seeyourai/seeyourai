@@ -25,6 +25,7 @@ import { TaskPage } from './components/TaskPage.tsx'
 import { AccessView } from './views/AccessView.tsx'
 import { ApproveView } from './views/ApproveView.tsx'
 import { CallSessionProvider } from './CallSession.tsx'
+import { BrowserBody } from './canvas/BrowserView.tsx'
 import { AppLayout } from './components/AppLayout.tsx'
 import { botTabOf, TASK_PARAM, taskHref, type BotTab } from './bot-tabs.ts'
 import { movedTo } from './links.ts'
@@ -36,7 +37,7 @@ import { canvasViewHref } from './canvas/navigation.ts'
 
 export interface Route {
   /** `moved`: an old address, sent on to `to`. */
-  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule' | 'approve'
+  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule' | 'approve' | 'browser'
   /** The page (nav.ts PAGES). A bot's page and New bot are under Home. */
   tab: PageId
   to?: string
@@ -63,6 +64,8 @@ export function parseRoute(pathname: string): Route {
   const p = rawPath || '/'
   const query = new URLSearchParams(rawQuery ?? '')
 
+  // /browser?bot=<name>: the live browser in a window of its own (canvas/BrowserView.tsx). Owner-only, because its socket is.
+  if (/^\/browser\/?$/.test(p) && query.get('bot')) return { kind: 'browser', tab: 'home', bot: query.get('bot')! }
   // /bot/<name>/task/<id>: one card (bot-tabs.ts taskHref).
   const card = /^\/bot\/([^/]+)\/task\/([^/]+)\/?$/.exec(p)
   if (card) return { kind: 'task', tab: 'home', bot: decodeURIComponent(card[1]!), task: decodeURIComponent(card[2]!) }
@@ -102,7 +105,7 @@ export function App() {
   const pathname = usePathname()
   const route = useMemo(() => parseRoute(pathname), [pathname])
   // The canvas's frame (embed.ts): the page, with none of the dashboard's own chrome around it.
-  const embed = isEmbed(pathname.split('?')[1] ?? '')
+  const embed = isEmbed(pathname.split('?')[1] ?? '') || route.kind === 'browser'
   const canvasView: unknown = globalThis.history?.state?.canvasView
   const openedView = route.bot && isCanvasView(canvasView) && pathname === canvasViewHref(route.bot, canvasView) ? canvasView : undefined
 
@@ -130,6 +133,7 @@ export function App() {
       <AppLayout route={route} signOut={signOut} embed={embed}>
         {route.kind === 'bot' && route.bot
           ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} openedView={openedView} />
+          : route.kind === 'browser' && route.bot ? <BrowserBody key={route.bot} bot={route.bot} popout />
           : route.kind === 'task' && route.bot && route.task ? <TaskPage key={`${route.bot}/${route.task}`} bot={route.bot} id={route.task} />
           : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
           : route.kind === 'new' ? <NewBotView made={route.bot} />

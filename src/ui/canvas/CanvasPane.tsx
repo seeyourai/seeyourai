@@ -21,7 +21,7 @@ import { useBotLabel } from '../useBotLabel.ts'
 import { botLabel } from '../bot-identity.ts'
 import type { ImperativePanelHandle } from 'react-resizable-panels'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDownIcon, ChevronUpIcon, Loader2Icon, RefreshCwIcon, XIcon } from 'lucide-react'
+import { ChevronDownIcon, ChevronUpIcon, Loader2Icon, Maximize2Icon, Minimize2Icon, RefreshCwIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { visibleViewportBox } from '../visible-viewport.ts'
 import { checkViewPath, embedSrc } from '../../lib/channels/canvas-view.ts'
@@ -36,7 +36,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/componen
 import type { A2uiAction, A2uiHost } from './a2ui-entry.tsx'
 import { ageLabel, staleMark } from './fresh.ts'
 import { buttonLabel, chipLabel } from './phone.ts'
-import { dockFrom, handleLabel, PEEK_PX, pointOf, snapOf, snapPoints, stepDown, tapChevron, tapHandle, type Snap } from './sheet.ts'
+import { dockFrom, handleLabel, PEEK_PX, pointOf, snapOf, snapPoints, stepDown, tapChevron, tapExpand, tapHandle, topClearFor, type Snap } from './sheet.ts'
 import { addPending, canTap, nextExpiry, pendingLine, settle, startPending, viewOf, type Pending } from './pending.ts'
 import { useCanvas } from './useCanvas.ts'
 import { useDesk } from './useDesk.ts'
@@ -346,6 +346,11 @@ function SheetBar({ bot, thread, canvas, snap, isNew, setSnap, close, wasTap }: 
         {peek && isNew && <Badge variant="warn" className="canvas-new shrink-0">New</Badge>}
       </button>
       {!peek && <RefreshButton refresh={fresh.refresh} />}
+      {canvas.kind === 'browser' && !peek && (
+        <Button type="button" variant="ghost" size="icon" onClick={() => setSnap(tapExpand(snap))} aria-label={snap === 'full' ? 'Make the browser smaller' : 'Fill the screen with the browser'} title={snap === 'full' ? 'Smaller' : 'Full screen'}>
+          {snap === 'full' ? <Minimize2Icon /> : <Maximize2Icon />}
+        </Button>
+      )}
       <Button type="button" variant="ghost" size="icon" onClick={() => setSnap(tapChevron(snap))} aria-label={peek ? 'Open the canvas' : 'Collapse the canvas to a strip'} title={peek ? 'Open' : 'Collapse (the strip stays above the message box)'}>
         {peek ? <ChevronUpIcon /> : <ChevronDownIcon />}
       </Button>
@@ -389,7 +394,8 @@ export function CanvasSheet({ bot, thread }: { bot: string | null; thread: strin
     return () => { removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
   }, [dragging])
   if (!on || !bot || !canvas) return null
-  const points = snapPoints(dock, height, safeTop)
+  const topClear = topClearFor(canvas.kind)
+  const points = snapPoints(dock, height, safeTop, topClear)
   const peek = snap === 'peek'
   return (
     <>
@@ -400,8 +406,8 @@ export function CanvasSheet({ bot, thread }: { bot: string | null; thread: strin
         modal={false}
         dismissible={false}
         snapPoints={points}
-        activeSnapPoint={pointOf(snap, dock, height, safeTop)}
-        setActiveSnapPoint={p => { const next = snapOf(p, dock, height, safeTop); if (next !== snap) setSnap(next) }}
+        activeSnapPoint={pointOf(snap, dock, height, safeTop, topClear)}
+        setActiveSnapPoint={p => { const next = snapOf(p, dock, height, safeTop, topClear); if (next !== snap) setSnap(next) }}
         snapToSequentialPoint
       >
         <DrawerContent
