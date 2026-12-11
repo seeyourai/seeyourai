@@ -209,6 +209,23 @@ Each agent has a data folder, `<seeyourai home>/data/<agent>/` (mode 700), made 
 
 Claude Code can save notes of its own (its "auto memory"). For a Claude Code agent, seeyourai sends them to a folder of that agent alone, `<seeyourai home>/data/<agent>/claude-memory-inbox/`, outside the brain and outside git. Two agents never share one, even when they share a brain repository. The path is set as `autoMemoryDirectory` in the settings file seeyourai passes to that agent with `--settings` (`data/<agent>/claude-settings.json`, or the Bill to settings file for an agent billed to an API key), never in your own `~/.claude/settings.json`. The same file turns off Claude Code's background memory consolidation (`autoDreamEnabled: false`), so nothing rewrites or deletes those notes. At start Claude Code loads the first 200 lines or 25 KB of that folder's `MEMORY.md`; other notes are read on demand. The folder is made at every launch, so an agent that already exists picks this up at its next restart. An agent whose `BOT_CMD` has its own `--settings`, a locked-down agent and an agent on a local model are left as they are.
 
+## Backup and restore
+
+`seeyourai backup` makes one archive of this install that you can take with you, check, and restore.
+
+```bash
+seeyourai backup create --verify            # ./seeyourai-backup-<time>.tar.gz; --out DIR puts it elsewhere
+seeyourai backup verify seeyourai-backup-2026-01-02T030405Z.tar.gz
+seeyourai backup restore seeyourai-backup-2026-01-02T030405Z.tar.gz --target ~/restored-home
+```
+
+**The archive contains secrets**: agent tokens, sign-in and device files. It is written readable by you only (mode 600); keep it somewhere private and never share or publish it.
+
+In it: `config`, `bots/*.env`, sign-in and device files, each agent's data folder, schedules, mail and channel state, with a `manifest.json` (version, time, every file's size and SHA-256). Databases are copied with SQLite's own online backup (`VACUUM INTO`), so a running install gives a consistent copy.
+
+Not in it, and listed in the manifest with the reason: agent brains (they have their own git remote; the manifest lists each one's path, remote and HEAD, so clone them again), browser profiles, caches, `node_modules`, pid, socket and lock files, symlinks, logs over 1 MB, any file over 50 MB, the installed command and `checkouts/`. A brain with no remote is flagged: copy that folder yourself.
+
+`verify` unpacks the archive to a scratch folder and checks every hash, that no file is missing or unlisted, and that each database opens read-only. `restore` runs the same checks first, then makes the target folder itself (mode 700) and refuses one that already exists, the live home, and a folder inside or holding it, and any archive entry that is an absolute path, climbs out with `..`, or is a link. It never starts or stops anything and does not switch this computer to the copy: look through the restored folder, and make any switch yourself, by hand, with the agents and the dashboard stopped.
 
 ## Multiple agents on one machine
 
