@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { api, modelMix, modelNotes, money, relative, shortModel, type BotHarnessState, type BotModelInfo, type ConfigEntry, type RunsOnId } from '../api.ts'
 import { agyModel } from '../run-label.ts'
 import { botTerminalHref } from '../bot-tabs.ts'
+import { choicesFor, choicesKey, modelAfterSwitch, received, type Loaded } from '../model-choices-state.ts'
 import { sameOllamaModel } from '../../lib/harness/ollama-models.ts'
 import { usePoll } from '../hooks.ts'
 import { bytes as sizeText } from '../format.ts'
@@ -73,11 +74,11 @@ const EFFORT_OPTIONS: { value: string; label: string }[] = [{ value: '', label: 
 // Radix Select has no empty value, so "unset" is this word on the way in and out.
 const UNSET = '__unset__'
 
-export function Choice({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string; disabled?: boolean }[]; onChange: (v: string) => void }) {
+export function Choice({ label, value, options, onChange, disabled }: { label: string; value: string; options: { value: string; label: string; disabled?: boolean }[]; onChange: (v: string) => void; disabled?: boolean }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <Label>{label}</Label>
-      <Select value={value || UNSET} onValueChange={v => onChange(v === UNSET ? '' : v)}>
+      <Select value={value || UNSET} disabled={disabled} onValueChange={v => onChange(v === UNSET ? '' : v)}>
         <SelectTrigger aria-label={label} className="w-full max-w-full min-w-0 sm:w-auto sm:min-w-56 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
           <SelectValue />
         </SelectTrigger>
@@ -279,7 +280,13 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const [hs, setHs] = useState<BotHarnessState | null>(null)
   const switching = target !== current
   const tool = TOOLS[target]
-  const [choices, setChoices] = useState<NonNullable<BotModelInfo['choices']> | null>(null)
+  type Choices = NonNullable<BotModelInfo['choices']>
+  const [loaded, setLoaded] = useState<Loaded<Choices>>(null)
+  const key = choicesKey(target, current)
+  // undefined while the list for the harness picked now is not in yet; never another harness's list.
+  const answer = choicesFor(loaded, key)
+  const loading = answer === undefined
+  const choices = loading ? null : answer
   const [pick, setPick] = useState(m.configured ?? '')
   const [saved, setSaved] = useState(m.configured ?? '')
   const [savedEffort, setSavedEffort] = useState(started === 'codex' ? m.effort.level : '')
@@ -298,23 +305,23 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   }, [bot, current])
   useEffect(() => {
     let live = true
-    setChoices(null)
+    const mine = choicesKey(target, current)
     const ask = target === current ? api.botModelChoices(bot, true) : api.botModelChoicesFor(bot, target)
-    ask.then(r => { if (live) setChoices(r.choices ?? null) }, e => { if (live) setErr(e instanceof Error ? e.message : String(e)) })
+    ask.then(r => { if (live) setLoaded(received(mine, r.choices ?? null)) }, e => { if (live) { setLoaded(received(mine, null)); setErr(e instanceof Error ? e.message : String(e)) } })
     return () => { live = false }
   }, [bot, target, current])
   const choose = (id: RunsOnId) => {
     setTarget(id); setErr(null)
-    setPick(id === current ? saved : hs?.previous[id]?.model ?? '')
-    setEffort(id === 'codex' ? (id === current ? savedEffort : hs?.previous[id]?.effort ?? '') : '')
+    setPick(modelAfterSwitch(id, current, saved))
+    setEffort(id === 'codex' && id === current ? savedEffort : '')
   }
   const listed = choices?.models ?? []
   const levels = listed.find(c => c.id === pick)?.efforts ?? []
   const effortOptions = [{ value: '', label: 'System default' }, ...levels.map(value => ({ value, label: value }))]
   if (effort && !levels.includes(effort)) effortOptions.push({ value: effort, label: `${effort} (current)` })
-  const options = [...(tool.none === null ? [] : [{ value: '', label: tool.none }]), ...listed.map(c => ({ value: c.id, label: c.label }))]
+  const options = loading ? [{ value: '', label: 'Loading models…' }] : [...(tool.none === null ? [] : [{ value: '', label: tool.none }]), ...listed.map(c => ({ value: c.id, label: c.label }))]
   const same = (a: string, b: string) => (target === 'ollama' ? sameOllamaModel(a, b) : a === b)
-  for (const id of switching ? [pick] : [m.configured, m.observed?.model]) {
+  for (const id of loading ? [] : switching ? [pick] : [m.configured, m.observed?.model]) {
     if (id && !options.some(o => same(o.value, id))) options.push({ value: id, label: `${tool.show(id)} (current)` })
   }
   const lacks = hs?.harnesses.find(h => h.id === target)?.lacks ?? []
@@ -365,12 +372,12 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
         : <div className={`${NOTE} mb-1`}>Running on: not seen yet</div>}
       {current === 'claude-code' && !switching && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
       <div className="mt-1 flex flex-wrap items-end gap-2">
-        {target !== 'claude-agent-sdk' && <Choice label="Model" value={options.find(o => same(o.value, pick))?.value ?? pick} options={options} onChange={value => {
+        {target !== 'claude-agent-sdk' && <Choice label="Model" value={options.find(o => same(o.value, pick))?.value ?? pick} options={options} disabled={loading} onChange={value => {
           setPick(value)
           if (target === 'codex' && !listed.find(c => c.id === value)?.efforts?.includes(effort)) setEffort('')
         }} />}
         {target === 'codex' && <Choice label="Reasoning effort" value={effort} options={effortOptions} onChange={setEffort} />}
-        {(switching || target !== 'claude-agent-sdk') && <Button disabled={busy || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null && target !== 'claude-agent-sdk')} onClick={save}>{busy ? '…' : switching ? `Switch to ${label(target)}` : 'Save'}</Button>}
+        {(switching || target !== 'claude-agent-sdk') && <Button disabled={busy || loading || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null && target !== 'claude-agent-sdk')} onClick={save}>{busy ? '…' : switching ? `Switch to ${label(target)}` : 'Save'}</Button>}
       </div>
       {loses.length > 0 && (
         <div className="mt-2 text-xs text-warn" data-testid="harness-warning">
@@ -392,7 +399,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
         </div>
       )}
       <div className={`${NOTE} mt-1.5`}>
-        {choices === null ? `Asking ${tool.name} which models it has…` : choices.error && !listed.length ? `${tool.name} could not list its models here (${choices.error}).` : 'Takes effect at the next restart.'}
+        {loading ? `Asking ${tool.name} which models it has…` : choices?.error && !listed.length ? `${tool.name} could not list its models here (${choices.error}).` : 'Takes effect at the next restart.'}
         {target === 'grok' && ' Third-party models inside Grok Build are billed separately.'}
         {target === 'antigravity' && ' The effort is part of each model.'}
         {target === 'claude-code' && ' Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.'}
