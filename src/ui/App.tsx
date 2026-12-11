@@ -4,6 +4,7 @@
 
 import { ComputersSheet } from './components/ComputersSheet.tsx'
 import { OwnerSignInSheet } from './components/OwnerSignInSheet.tsx'
+import { pageReport, selfVersion } from './app-version-report.ts'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { navigate, usePathname } from './hooks.ts'
 import { HomeView } from './views/HomeView.tsx'
@@ -121,6 +122,13 @@ export function App() {
       .then(s => { if (live) setSharedDevice(!!(s && s.shortSignIn && s.authenticated)) })
       .catch(() => { /* no button; nothing else depends on it */ })
     return () => { live = false }
+  }, [])
+  // Tell the server which version this page runs, once per load (an approved device only; any other session is refused, quietly).
+  useEffect(() => {
+    api.peers()
+      .then(r => pageReport(window, selfVersion(r.peers)))
+      .then(rep => (rep ? api.reportAppVersion(rep.version, rep.kind) : undefined))
+      .catch(() => { /* a label for the owner: nothing depends on it */ })
   }, [])
   const signOut = sharedDevice
     ? () => {

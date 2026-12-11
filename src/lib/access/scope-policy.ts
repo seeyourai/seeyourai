@@ -114,6 +114,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   // Credential checks that mint a FRESH session: a Full device signs in here to become Owner.
   { minScope: 'chat', methods: ['POST'], match: /^\/auth\/(?:pin|password|login\/begin|login\/finish)$/, label: 'sign-in credential checks' },
   { minScope: 'chat', methods: ['POST'], match: /^\/api\/devices\/(?:request|status)$/, label: 'device pairing request/status' },
+  { minScope: 'chat', methods: ['POST'], match: /^\/api\/devices\/app-version$/, label: 'device app version report' },
   { minScope: 'chat', methods: ['POST'], match: /^\/api\/applog$/, label: 'client error log' },
 
   // ---- Chat & Voice & Talk: 'chat' ----

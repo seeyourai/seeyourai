@@ -9,10 +9,10 @@ import { shot, type Scene } from '../scene-kit.ts'
 const NOW = Date.UTC(2026, 11, 2, 14, 53)
 const DAY = 24 * 60 * 60 * 1000
 
-const device = (id: string, name: string, kind: string, approvedDaysAgo: number, seenMinutesAgo: number, handle: string) => ({
+const device = (id: string, name: string, kind: string, approvedDaysAgo: number, seenMinutesAgo: number, handle: string, app?: { appVersion: string; appKind: string }) => ({
   id: handle, kind: 'device', label: `"${name}" — ${kind} (approved, code ABCD2345)`, createdAt: NOW - approvedDaysAgo * DAY, expiresAt: NOW + (90 - approvedDaysAgo) * DAY,
   ip: null, hostname: null, device: kind, lastSeenAt: NOW - seenMinutesAgo * 60_000,
-  deviceId: id, name, approvedAt: NOW - approvedDaysAgo * DAY,
+  deviceId: id, name, approvedAt: NOW - approvedDaysAgo * DAY, ...app,
 })
 
 const devices = {
@@ -20,8 +20,8 @@ const devices = {
   pending: [],
   recent: [],
   sessions: [
-    device('dev_k3j7q2m4xw5zr6tb2nvy7hcpda', 'Demo phone', 'Chrome on Android', 12, 1, '1'.repeat(32)),
-    device('dev_p6fw2ts4bk7mq3yzr5hn2xcjea', 'Demo laptop', 'Safari on macOS', 30, 180, '2'.repeat(32)),
+    device('dev_k3j7q2m4xw5zr6tb2nvy7hcpda', 'Pixel phone', 'Chrome on Android', 12, 1, '1'.repeat(32), { appVersion: '2026.12.58', appKind: 'android-app' }),
+    device('dev_p6fw2ts4bk7mq3yzr5hn2xcjea', 'demo-mac', 'Safari on macOS', 30, 180, '2'.repeat(32), { appVersion: '2026.12.58', appKind: 'web' }),
     device('dev_a2zn5rq7wd3hk6tmy4bx2vcpsa', 'Chrome on Android', 'Chrome on Android', 2, 2880, '3'.repeat(32)),
   ],
   mine: '1'.repeat(32),

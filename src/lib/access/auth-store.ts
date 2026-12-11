@@ -87,6 +87,11 @@ export type DeviceRecord = {
   /** "Chrome on Android", from the fixed vocabulary of summarizeUserAgent. */
   device: string
   createdAt: number
+  /** What the device's page last said it runs (lib/access/device-app-version). A label for the owner, never read for access. */
+  appVersion?: string
+  appKind?: 'android-app' | 'web'
+  /** When it last said so. */
+  seenAt?: number
 }
 
 export type AuthState = {

@@ -472,6 +472,10 @@ export type SessionView = {
   name: string | null
   /** When the device was approved (its record was made). */
   approvedAt: number | null
+  /** What the device's page reported about its app (lib/access/device-app-version); null = never said. */
+  appVersion: string | null
+  appKind: 'android-app' | 'web' | null
+  appSeenAt: number | null
   /** What this session is allowed to do (lib/access/scope-policy). */
   scope: SessionScope
   /** An approved device raised to Owner: when that ends (then it is Full until it signs in again). */
@@ -498,6 +502,9 @@ export function listSessions(state: AuthState, seen?: { get(key: string): number
       deviceId: deviceOf(state, s)?.id ?? null,
       name: deviceOf(state, s)?.name ?? null,
       approvedAt: deviceOf(state, s)?.createdAt ?? null,
+      appVersion: deviceOf(state, s)?.appVersion ?? null,
+      appKind: deviceOf(state, s)?.appKind ?? null,
+      appSeenAt: deviceOf(state, s)?.seenAt ?? null,
       scope: sessionScope(s, now),
       secure: s.secure === true,
       ...(s.scope === 'owner' && typeof s.ownerUntil === 'number' ? { ownerUntil: s.ownerUntil } : {}),

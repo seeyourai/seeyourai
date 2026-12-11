@@ -27,6 +27,7 @@ import { Section } from '../components/Section.tsx'
 import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
 import { AddPasskey } from '../components/AddPasskey.tsx'
 import { SetPinForm } from '../components/SetPinForm.tsx'
+import { appLine } from '../app-version-report.ts'
 import { pinOffer, requireSwitch } from '../access-state.ts'
 import type { AccessInfo } from '../api.ts'
 
@@ -327,6 +328,7 @@ export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, on
         <span className="muted">
           <span className="font-[ui-monospace,monospace] faint" title={id}>{shortDeviceId(id)}</span>
           {s.device ? ` · ${String(s.device)}` : ''}
+          <span data-testid="device-app-version">{` · ${appLine(s)}`}</span>
           {s.approvedAt ? ` · approved ${safeDay(s.approvedAt)}` : ''}
           {s.lastSeenAt ? ` · seen ${ago(s.lastSeenAt)}` : ''}
           {scope === 'owner' && s.ownerUntil ? ` · Owner until ${safeDay(s.ownerUntil)}` : ''}
