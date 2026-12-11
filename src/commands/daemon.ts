@@ -9,7 +9,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
-import { localChatFeed, localJobs, localPush, localWorkerCommands, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
+import { localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
 import { FEED_IDLE_S, NOTIFY_FEED_PATH } from './notify-routes.ts'
 import { createRemoteServices } from './remote-services.ts'
 import { dashboardSpeech } from './voice-routes.ts'
@@ -31,10 +31,13 @@ import { createTerminalHub, matchTerminalWs, termSize, type TerminalSocketData }
 import { createBrowserHub, matchBrowserWs, type BrowserSocketData } from './browser-ws.ts'
 import { createAgentBrowserManager, type AgentBrowserManagerOpts } from '../lib/browser/agent-browser.ts'
 import type { CdpConnector } from '../lib/browser/cdp-screencast.ts'
-import { knownBots, requireFullDevice } from './route-kit.ts'
+import { homeOf, knownBots, requireFullDevice } from './route-kit.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { sessionHandleOf } from './session-handle.ts'
 import { ownerNoticeSender } from './owner-notice-send.ts'
+import { checkLowDisk } from './low-disk-notice.ts'
+import { resolveAlertContext } from './ops-alert.ts'
+import { notify } from './notify.ts'
 import { drainOwnerNotices, type OwnerNoticeSend } from '../lib/access/owner-notice.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { terminalTarget } from './terminal-routes.ts'
@@ -274,10 +277,6 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     ...(opts.browserAdmitCacheMs !== undefined ? { admitCacheMs: opts.browserAdmitCacheMs } : {}),
     ...(opts.connectCdp ? { connectCdp: opts.connectCdp } : {}),
   })
-  const stopBrowserSweep = startPeriodic(async () => {
-    browserHub.sweepControl()
-    await agentBrowsers.sweepIdle()
-  }, 60_000)
   const workerService: DaemonWorkerService | undefined = opts.workerService === false
     ? undefined
     : opts.workerService && 'startIfReady' in opts.workerService
@@ -316,7 +315,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // Owner grants waiting to be told (lib/access/owner-notice): at once after a grant, and on the sweep below.
   const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
   const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
-  const web = webRoute({ ...opts, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workQueue, workerCommands, identifyNode, terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
+  const insights = localComputerInsights(opts)
+  const web = webRoute({ ...opts, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workQueue, workerCommands, identifyNode, terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -763,6 +763,21 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   }, opts.socketSweepMs ?? 3000, undefined, opts.socketSweepClock)
   const renewTimer = setInterval(() => void refreshCert('daily').then(refreshOwnUrl), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()
+  const home = homeOf(opts)
+  const stopMinuteSweep = startPeriodic(async () => {
+    // A slow alert channel must not delay the browser sweep.
+    if (!beside) {
+      void checkLowDisk({
+        home, insights,
+        send: async message => {
+          const ctx = await resolveAlertContext(home, opts.harnessDir ?? assets().root())
+          return ctx ? notify(ctx, message) : false
+        },
+      }).catch(err => console.error('daemon: low disk check failed:', err))
+    }
+    browserHub.sweepControl()
+    await agentBrowsers.sweepIdle()
+  }, 60_000)
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
   const stopRegistry = opts.registryCheck ? startPeriodic(opts.registryCheck, opts.registryEveryMs ?? 60_000, undefined, opts.registryClock) : null
 
@@ -798,7 +813,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       clearInterval(renewTimer)
       stopSocketSweep()
       clearInterval(jobTimer)
-      stopBrowserSweep()
+      stopMinuteSweep()
       void agentBrowsers.stopAll()
       stopJournal?.()
       boardWatch?.stop()

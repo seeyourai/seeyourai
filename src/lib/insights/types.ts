@@ -62,3 +62,16 @@ export function parseInsights(v: unknown): ComputerInsights | null {
 
 export const LOW_DISK_PCT = 10
 export const LOW_DISK_BYTES = 10 * 1024 ** 3
+
+export function diskSpace(disk: DiskInfo | null): { freePct: number; low: boolean } | null {
+  if (!disk || disk.totalBytes <= 0) return null
+  const fraction = disk.freeBytes / disk.totalBytes
+  return { freePct: fraction * 100, low: disk.freeBytes < LOW_DISK_BYTES || fraction < LOW_DISK_PCT / 100 }
+}
+
+export function biggestDiskUser(usage: ComputerInsights['usage']): string | null {
+  const top = usage.agents[0]
+  if (!usage.measuredAt || !top || top.bytes <= 0) return null
+  const category = USAGE_CATEGORIES.reduce((biggest, key) => top.categories[key].bytes > top.categories[biggest].bytes ? key : biggest)
+  return `${top.name} ${category}`
+}

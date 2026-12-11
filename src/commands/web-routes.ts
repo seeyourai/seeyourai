@@ -180,6 +180,12 @@ function isLoginAsset(pathname: string): boolean {
     pathname === '/api/devices/request' || pathname === '/api/devices/status'
 }
 
+export function localComputerInsights(opts: Pick<DashboardOpts, 'insights' | 'seeyouraiHome' | 'botsDir'>): InsightsCache {
+  return opts.insights ?? createInsightsCache({
+    measure: async () => measureUsage({ home: homeOf(opts), agents: (await botRefs(knownBots(opts))).map(r => ({ name: r.name, dir: r.dir })) }),
+  })
+}
+
 export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) => Promise<Response | null> {
   // One throttle and one PIN guard per server, shared by every request — their
   // whole job is to remember across requests.
@@ -199,9 +205,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const speech = opts.speechSetup ?? dashboardSpeech(voice, opts.speech)
   const remote = opts.remote ?? createRemoteServices(opts)
   const readAiSetup = opts.readAiSetup ?? localAiSetupReader({ home: homeOf(opts) })
-  const insights = opts.insights ?? createInsightsCache({
-    measure: async () => measureUsage({ home: homeOf(opts), agents: (await botRefs(knownBots(opts))).map(r => ({ name: r.name, dir: r.dir })) }),
-  })
+  const insights = localComputerInsights(opts)
   const roster = botNames(opts)
   const feed = opts.chatFeed ?? localChatFeed(opts)
   const push = opts.push ?? localPush(opts, feed)
