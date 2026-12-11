@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -91,10 +92,21 @@ describe('AI tool accounts', () => {
     expect(jwtClaims(42)).toBeNull()
   })
 
-  test('masks an account to its first letter and domain', () => {
-    expect(maskAccount('person@example.com')).toBe('p•••@example.com')
-    expect(maskAccount('p•••@example.com')).toBe('p•••@example.com')
-    expect(maskAccount('Example Person')).toBe('E•••')
+  test('masks an account by local-part length, plus a fingerprint', () => {
+    const fp = (v: string) => createHash('sha256').update(v.toLowerCase().trim()).digest('hex').slice(0, 4)
+    expect(maskAccount('sammy@example.com')).toBe(`s•••y@example.com · ${fp('sammy@example.com')}`)
+    expect(maskAccount('person@example.com')).toBe(`pe•••on@example.com · ${fp('person@example.com')}`)
+    expect(maskAccount('sam@example.com')).toBe(`s•••m@example.com · ${fp('sam@example.com')}`)
+    expect(maskAccount('ab@example.com')).toBe(`a•••@example.com · ${fp('ab@example.com')}`)
+    expect(maskAccount('a@example.com')).toBe(`a•••@example.com · ${fp('a@example.com')}`)
+    expect(maskAccount('Example Person')).toBe(`E••• · ${fp('Example Person')}`)
+    expect(maskAccount('p•••@example.com · 1234')).toBe('p•••@example.com · 1234')
+  })
+
+  test('the fingerprint ignores case and spaces, and tells look-alikes apart', () => {
+    expect(maskAccount(' Person@Example.com ').split(' · ')[1]).toBe(maskAccount('person@example.com').split(' · ')[1])
+    expect(maskAccount('sa1my@example.com')).not.toBe(maskAccount('sa2my@example.com'))
+    expect(maskAccount('sammy@example.com')).not.toBe(maskAccount('sam@example.com'))
   })
 
   test('the file and the usage lookup together decide the sign-in', () => {
@@ -119,8 +131,8 @@ describe('AI tool accounts', () => {
     }
     const masked = withoutAccounts(setup)
     expect(masked.tools.map(t => t.signedIn)).toEqual([
-      { account: 'p•••@example.com', plan: 'Max', org: null },
-      { account: 'p•••@example.com', plan: 'Plus' },
+      { account: maskAccount('person@example.com'), plan: 'Max', org: null },
+      { account: maskAccount('person@example.com'), plan: 'Plus' },
       'unknown', null,
       { account: null, plan: null, org: null },
     ])

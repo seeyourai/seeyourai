@@ -3,7 +3,7 @@ import { AI_TOOLS, type AiSetup } from './types.ts'
 
 /**
  * The same setup as anyone below an Owner session sees it, and as it leaves this computer for a
- * peer or a worker's primary: each account masked (s•••@example.com), the organisation left out,
+ * peer or a worker's primary: each account masked (sa•••my@example.com · 3f2a), the organisation left out,
  * the plan kept. Only an Owner session on this computer sees an account in full.
  */
 export function withoutAccounts(setup: AiSetup): AiSetup {
