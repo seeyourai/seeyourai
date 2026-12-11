@@ -552,6 +552,8 @@ describe('provisionHooks — plan-usage context (PLAN_LIMIT_CONTEXT)', () => {
     try {
       expect(cmds(settings.hooks.SessionStart).some(c => c.includes('limits-context') && c.includes('--always'))).toBe(true)
       expect(settings.hooks.UserPromptSubmit).toBeUndefined()
+      // every kind of start tells the agent to read its recent messages first
+      expect(cmds(settings.hooks.SessionStart).filter(c => c.includes('read your recent messages'))).toHaveLength(1)
       // the pre-existing back-online hook is untouched
       expect(cmds(settings.hooks.SessionStart).some(c => c.includes('notify-restart'))).toBe(true)
     } finally {
@@ -745,7 +747,7 @@ describe('provisionHooks (real temp dir JSON merge)', () => {
       const settingsPath = join(root, '.claude', 'settings.local.json')
       const settings = JSON.parse(await readFile(settingsPath, 'utf8'))
       // One block per harness-managed hook, however many launches happen.
-      expect(settings.hooks.SessionStart).toHaveLength(2)
+      expect(settings.hooks.SessionStart).toHaveLength(3)
       const commands = settings.hooks.SessionStart.flatMap((b: any) => b.hooks.map((h: any) => h.command as string))
       expect(commands.filter((c: string) => c.includes('notify-restart'))).toHaveLength(1)
       expect(commands.filter((c: string) => c.includes('limits-context'))).toHaveLength(1)

@@ -134,6 +134,23 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
 - If the `backlog` CLI is installed you may use it too. Whatever you use, keep the layout and keys as above so
   all of them can read the cards.
 
+## When you start fresh
+
+After a restart, a `/clear` or a context summary you remember nothing of the chat. Before you act,
+read the last few messages on each channel you have, then pick up where you left off:
+
+- **Web chat**: each thread is a file, one JSON message per line (`direction` in/out, `text`, `ts`).
+  Read the tail of the newest threads in `$SEEYOURAI_HOME/channels/<you>/web/threads/` (default
+  `~/.seeyourai`). With `HISTORY_TO_REPO=on` they are in your brain at `history/web/` instead.
+- **Mail**: `incoming_mail` for what is waiting; mail already delivered is in
+  `$SEEYOURAI_HOME/mail/<you>/seen/` (or `history/mail/` with history on).
+- **Telegram**: the Bot API has no history. Only with `HISTORY_TO_REPO=on` is it kept, in
+  `history/telegram/<chat_id>.jsonl`. Without that, say so and ask your owner for a short recap
+  instead of guessing.
+
+Read only the tail (`tail -n 20`); do not walk whole folders. Then act, and reply on the channel
+the person last used.
+
 ## Delegate work
 
 Plan, judge and talk to your owner yourself. Hand building, checks, searches and summaries to short-lived workers (`seeyourai job run` or your harness's sub-agents) on the cheapest model that fits. Use a bigger model only for judgement, design, security or final review. Say which model tier a hand-off uses in your notes on the card (or in your summary), not as a separate message.

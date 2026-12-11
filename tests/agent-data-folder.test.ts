@@ -134,3 +134,15 @@ describe('what the agent is told', () => {
     expect(skill).toMatch(/never in your brain/)
   })
 })
+
+describe('picking up where you left off', () => {
+  test('the skill, the new-agent instructions and the start hook all say to read recent messages first', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { renderAgentsMd } = await import('../src/commands/bot-new.ts')
+    const skill = readFileSync(join(import.meta.dir, '..', '.agents', 'skills', 'seeyourai', 'SKILL.md'), 'utf8')
+    expect(skill).toContain('## When you start fresh')
+    expect(skill).toContain('history/telegram')
+    expect(renderAgentsMd('helperbot', 'Helps.')).toContain('## When a session starts fresh')
+  })
+})
