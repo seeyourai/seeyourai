@@ -7,6 +7,7 @@ import { hostRoute, HOST_CALL } from '../src/lib/access/host-credential.ts'
 import { holdSeconds } from '../src/lib/core/hold-timeout.ts'
 import { createAiSetupReader } from '../src/lib/ai-setup/read.ts'
 import type { AiSetup } from '../src/lib/ai-setup/types.ts'
+import { maskAccount } from '../src/lib/ai-setup/accounts.ts'
 import { parseWorkerInfo } from '../src/lib/jobs/worker-commands.ts'
 import { aiSetupRows } from '../src/ui/ai-setup-rows.ts'
 import { mkdtempSync } from './tmp'
@@ -108,7 +109,7 @@ describe('computer AI setup', () => {
     // Below an Owner session the account is masked, never shown in full.
     const noAccount = (v: AiSetup): AiSetup => ({
       ...v, tools: v.tools.map(t => (t.signedIn && t.signedIn !== 'unknown' && t.signedIn.account
-        ? { ...t, signedIn: { ...t.signedIn, account: 's•••@example.com' } } : t)),
+        ? { ...t, signedIn: { ...t.signedIn, account: maskAccount(t.signedIn.account) } } : t)),
     })
     expect(await local?.json()).toEqual(noAccount(setup))
     const owner = await route(request(), { access: 'full', scope: 'owner', via: 'session' })

@@ -2,6 +2,7 @@
 // is run and no model is asked. These files also hold tokens: only the named, non-secret fields
 // below are copied out, and a JWT is only ever decoded for its claims, never returned.
 
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -42,13 +43,25 @@ export function jwtClaims(token: unknown): Obj | null {
 }
 
 /**
- * `s•••@example.com`: enough to tell two accounts apart, not enough to read the address. A name
- * that is not an email keeps only its first character.
+ * Masks an account so two similar ones can still be told apart, without printing the address.
+ * The local part keeps its first 2 and last 2 characters (6+ long), its first and last (3-5), or
+ * its first (1-2); the domain stays. A short fingerprint, the first 4 hex characters of the
+ * sha256 of the lowercased, trimmed address, is appended:
+ * `sa•••my@example.com · 3f2a`. A name that is not an email keeps its first character
+ * (`E••• · 3f2a`). An already-masked value is returned unchanged.
  */
 export function maskAccount(account: string): string {
-  const at = account.lastIndexOf('@')
-  if (at <= 0) return `${account.charAt(0)}•••`
-  return `${account.charAt(0)}•••${account.slice(at)}`
+  if (account.includes('•••')) return account
+  const full = account.trim()
+  const fp = createHash('sha256').update(full.toLowerCase()).digest('hex').slice(0, 4)
+  const at = full.lastIndexOf('@')
+  if (at <= 0) return `${full.charAt(0)}••• · ${fp}`
+  const local = full.slice(0, at)
+  const n = local.length
+  const shown = n >= 6 ? local.slice(0, 2) + '•••' + local.slice(-2)
+    : n >= 3 ? local.charAt(0) + '•••' + local.slice(-1)
+    : local.charAt(0) + '•••'
+  return `${shown}${full.slice(at)} · ${fp}`
 }
 
 /**
