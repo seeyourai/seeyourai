@@ -15,6 +15,7 @@
 //                                                  (lib/access/capabilities); a signed-in session only, never
 //                                                  this machine's loopback, so a bot cannot change it.
 //                                                  Terminal off ends that browser's open terminals.
+//     POST /api/devices/app-version { version, kind } → an approved device's own app version (lib/access/device-app-version)
 //     GET  /api/devices/names                    → { names: { <device id>: <display name> } }, for the chat
 //
 //   OWNER GRANTS (the owner's session AND a fresh proof: a sign-in under 5 minutes old, route-kit requireFreshProof):
@@ -66,6 +67,7 @@ import { normalizeIp } from '../lib/access/peer-access.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SHORT_SESSION_TTL_MS, shortSignInFor } from '../lib/access/short-signin.ts'
 import { inspectTlsSummary, type TlsSummary } from '../lib/access/tls-cert.ts'
 import type { Throttle } from '../lib/access/throttle.ts'
+import { parseAppReport, reportAppVersion } from '../lib/access/device-app-version.ts'
 import { parseCookies, SESSION_COOKIE, sessionCookie } from './auth-routes.ts'
 import { hasFullAccess, NO_STORE, requireFreshProof, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
@@ -226,6 +228,19 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   if (p === '/api/devices/names') {
     if (req.method !== 'GET') return json({ error: 'GET only' }, 405)
     return json({ names: deviceNames(await loadAuth(deps.authDirPath)) })
+  }
+
+  // An approved device's page says which app version it runs. Its own record only (found from its session), once per page load.
+  if (p === '/api/devices/app-version') {
+    if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
+    if (!isJson(req)) return json({ error: 'send JSON' }, 415)
+    if (!ctx.sessionKey) return json({ error: 'only an approved device can say this' }, 403)
+    if (Number(req.headers.get('content-length') ?? 0) > 1024) return json({ error: 'too large' }, 413)
+    const report = parseAppReport(await req.json().catch(() => null))
+    if (!report) return json({ error: 'version and kind are not valid' }, 400)
+    const out = await reportAppVersion(deps.authDirPath, ctx.sessionKey, report, now())
+    if (out.kind === 'refused') return json({ error: 'only an approved device can say this' }, 403)
+    return json({ ok: true, changed: out.kind === 'saved' })
   }
 
   if (p.startsWith('/api/devices/requests/')) {

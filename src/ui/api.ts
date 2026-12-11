@@ -1152,6 +1152,8 @@ export interface SessionInfo {
   secure?: boolean
   /** An approved device's id and current display name; absent or null for a login. */
   deviceId?: string | null; name?: string | null; approvedAt?: number | null
+  /** What the device's page said it runs (POST /api/devices/app-version); null or absent = never said. */
+  appVersion?: string | null; appKind?: 'android-app' | 'web' | null; appSeenAt?: number | null
 }
 export interface TlsInfo {
   kind: 'none' | 'tailscale' | 'self-signed' | 'broken'
@@ -1520,6 +1522,7 @@ export const api = {
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),
   deviceCapability: (id: string, name: string, on: boolean) => postJSON<{ ok: true }>('/api/devices/capability', { id, name, on }),
   deviceRename: (id: string, name: string) => postJSON<{ ok: true; id: string; name: string }>('/api/devices/rename', { id, name }),
+  reportAppVersion: (version: string, kind: 'android-app' | 'web') => postJSON<{ ok: true; changed: boolean }>('/api/devices/app-version', { version, kind }),
   deviceNames: () => getJSON<{ names: Record<string, string> }>('/api/devices/names'),
   shortSignInAdd: (ip: string, label: string) => postJSON<{ ok: true }>('/api/devices/short-signin/add', { ip, label }),
   shortSignInRemove: (ip: string) => postJSON<{ ok: true }>('/api/devices/short-signin/remove', { ip }),
