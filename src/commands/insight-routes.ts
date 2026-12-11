@@ -10,6 +10,7 @@ import { gatherCapacity, isCapacityWindow } from '../lib/claude/capacity.ts'
 import { helperSteps, listHelpers } from '../lib/claude/helpers.ts'
 import { planLimits } from '../lib/claude/plan-limits.ts'
 import { browseBotDir, fileBrowserPolicy, readBotAsset, readBotFile } from '../lib/bot/botfiles.ts'
+import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
 import { gatherLinks, LINKS_FILE } from '../lib/bot/bot-links.ts'
 import { inventoryBot } from '../lib/bot/inspect.ts'
 import { mergeRemoteFleet } from '../lib/channels/remote-fleet.ts'
@@ -261,17 +262,18 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   // one bot; `?probe=1` also checks reachability (opt-in: real network calls).
   if (url.pathname === '/api/links') {
     const probe = url.searchParams.get('probe') === '1'
+    const ownPort = Number(process.env.SEEYOURAI_PORT) || DEFAULT_PORT
     const name = url.searchParams.get('bot')
     const wantFleet = url.searchParams.get('fleet') === '1' && url.searchParams.get('local') !== '1'
     try {
       if (name) {
         const ref = await resolveBotRef(name, bots)
         if (!ref) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
-        const [one] = await gatherLinks([{ name: ref.name, dir: ref.dir }], { probe })
+        const [one] = await gatherLinks([{ name: ref.name, dir: ref.dir }], { probe, ownPort })
         return Response.json(one, nostore)
       }
       const [all, peer] = await Promise.all([
-        gatherLinks((await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir })), { probe }),
+        gatherLinks((await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir })), { probe, ownPort }),
         // The other computers' links too: only when asked (`fleet=1`, one call per computer), and
         // never when a peer is the one asking (`local=1`), so hosts do not list each other's back.
         wantFleet ? o.remote.links.get({ probe }) : null,
