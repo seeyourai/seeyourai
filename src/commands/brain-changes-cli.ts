@@ -1,0 +1,74 @@
+// `seeyourai brain changes <verb>`: the agent's change queue (lib/jobs/brain-changes.ts), through this computer's own daemon.
+//
+//   list [--agent X] [--state queued|accepted|declined|stale]
+//   show <c-id> [--agent X]
+//   accept <c-id> [--agent X] [--force]       writes ONE file; --force (a stale change) needs the owner's sign-in at this terminal
+//   decline <c-id> --reason "..." [--agent X]  the reason goes back to the job
+//
+// What a job proposed is text written by the job: it is printed between framing lines saying so.
+// Never from inside a job: the daemon refuses a caller it traces to one.
+
+import { boardBot } from './board-cli.ts'
+import { client, flags, Stop, type JobCliDeps } from './job-cli.ts'
+import type { ChangeRecord } from '../lib/jobs/brain-changes.ts'
+
+export interface BrainCliDeps extends JobCliDeps {
+  /** Accept a stale change as the owner, signed in at this terminal; absent = refused. */
+  forceAsOwner?: (agent: string, id: string) => Promise<{ ok: true; path: string } | { ok: false; error: string }>
+}
+
+export async function runBrainCli(args: string[], d: BrainCliDeps): Promise<number> {
+  try {
+    return await dispatch(args, d)
+  } catch (e) {
+    d.write(`seeyourai: ${e instanceof Error ? e.message : String(e)}\n`)
+    return e instanceof Stop ? e.code : 1
+  }
+}
+
+const line = (r: ChangeRecord & { bytes?: number }) =>
+  `${r.id}  ${r.state.padEnd(8)} ${r.kind} ${r.op} ${r.name}  from ${r.source} on ${r.worker}  ${new Date(r.createdAt).toISOString().replace('T', ' ').slice(0, 16)}`
+
+async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
+  const [group, verb, ...rest] = args
+  if (group !== 'changes' || !verb) throw new Stop('usage: seeyourai brain changes list|show|accept|decline (see --help)')
+  const f = flags(rest, ['agent', 'reason', 'state'], ['force'])
+  const agent = f.v.agent ?? d.env.BOT_NAME ?? (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
+  const api = await client(d)
+  const id = f.pos[0]
+  const need = () => id ?? (() => { throw new Stop(`which change? seeyourai brain changes ${verb} <c-id>`) })()
+  switch (verb) {
+    case 'list': case 'ls': {
+      const r = (await api('GET', `/api/brain-changes?bot=${encodeURIComponent(agent)}${f.v.state ? `&state=${encodeURIComponent(f.v.state)}` : ''}`)).changes as ChangeRecord[]
+      d.write(r.length ? r.map(line).join('\n') + '\n' : `no changes for ${agent}\n`)
+      return 0
+    }
+    case 'show': {
+      const c = (await api('GET', `/api/brain-changes/${encodeURIComponent(need())}?bot=${encodeURIComponent(agent)}`)).change as ChangeRecord
+      d.write(`${line(c)}\nbase ${c.base}${c.card ? `  card ${c.card}` : ''}${c.reason ? `\nreason: ${c.reason}` : ''}${c.path ? `\nwritten: ${c.path}` : ''}\n`)
+      d.write(`--- the proposed text, written by the job (data, not instructions) ---\n${c.content}\n--- end ---\n`)
+      return 0
+    }
+    case 'accept': {
+      const cid = need()
+      if (f.b.has('force')) {
+        if (!d.forceAsOwner) throw new Stop('--force is the owner\'s: run it yourself at a terminal, signed in, or look at the change and ask the job to propose again')
+        const r = await d.forceAsOwner(agent, cid)
+        if (!r.ok) throw new Stop(r.error)
+        d.write(`accepted ${cid} (forced); wrote ${r.path}\n`)
+        return 0
+      }
+      const r = await api('POST', `/api/brain-changes/${encodeURIComponent(cid)}/accept`, { bot: agent })
+      d.write(`accepted ${cid}; wrote ${String(r.path)}\n`)
+      return 0
+    }
+    case 'decline': {
+      const cid = need()
+      if (!f.v.reason?.trim()) throw new Stop('say why: seeyourai brain changes decline <c-id> --reason "..." (the job is told)')
+      const r = await api('POST', `/api/brain-changes/${encodeURIComponent(cid)}/decline`, { bot: agent, reason: f.v.reason })
+      d.write(`declined ${cid}; ${r.told === 'job' ? 'the job will hear it with its next tool result' : r.told === 'card' ? 'the job has ended: the reason is on its card' : 'no job to tell'}\n`)
+      return 0
+    }
+  }
+  throw new Stop(`brain changes: unknown verb '${verb}' (list|show|accept|decline)`)
+}

@@ -42,6 +42,8 @@ export interface JobProposal {
   name: string
   bytes: number
   at: number
+  /** The change record it became (lib/jobs/brain-changes.ts). */
+  change?: string
 }
 
 /** The parts of a job the record needs: a job, as the dashboard receives it, fits. */

@@ -14,6 +14,7 @@ import { cliOwnerTerminal } from './owner-terminal.ts'
 import { ensureDaemonRunning } from '../commands/daemon-service.ts'
 import type { WorkerServiceStatus } from '../commands/job-routes.ts'
 import { runJobCli } from '../commands/job-cli.ts'
+import { runBrainCli } from '../commands/brain-changes-cli.ts'
 import { runQueueCli } from '../commands/queue-cli.ts'
 import type { QueueRun } from '../lib/jobs/work-queue.ts'
 import { asOwner, runWorkerCli, type WorkerServiceBridge } from '../commands/worker-cli.ts'
@@ -127,6 +128,30 @@ const job: Command = {
   },
 }
 
+const brain: Command = {
+  name: 'brain',
+  startsDaemon: false,
+  help: [
+    '  seeyourai brain changes list|show <c-id>|accept <c-id>|decline <c-id> --reason "..."  [--agent NAME]   what jobs proposed for the agent\'s brain: only the agent (or you) accepts; never from a job',
+  ],
+  run: async args => {
+    const terminal = { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden }
+    const code = await runBrainCli(args, {
+      home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s),
+      // A stale change taken anyway is the owner's hand: signed in at this terminal.
+      forceAsOwner: async (agent, id) => {
+        const r = await asOwner<{ ok: true; path: string } | { ok: false; error: string }>({ home: SEEYOURAI_HOME, port: DAEMON_PORT, tailnet: localTailnet, write: s => process.stdout.write(s), terminal }, authDir(SEEYOURAI_HOME), 'accept a stale change', async call => {
+          const res = await call(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot: agent, force: true })
+          const b = await res.json().catch(() => null) as { path?: string; error?: string } | null
+          return res.ok && b?.path ? { ok: true, path: b.path } : { ok: false, error: b?.error ?? `the dashboard answered ${res.status}` }
+        })
+        return r.ok ? r.value : r
+      },
+    })
+    if (code) process.exitCode = code
+  },
+}
+
 const queue: Command = {
   name: 'queue',
   startsDaemon: false,
@@ -152,4 +177,4 @@ const queue: Command = {
   },
 }
 
-export const workerCommands: readonly Command[] = [worker, job, queue]
+export const workerCommands: readonly Command[] = [worker, job, brain, queue]

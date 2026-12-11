@@ -56,6 +56,7 @@ import type { LocalJobRunner } from './local-jobs.ts'
 import { cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { TERMINAL_REFUSAL_TEXT, terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
+import { brainChangeRoutes, isBrainChangePath, type BrainChangeOpts } from './brain-changes-routes.ts'
 import { homeOf, isOwnerSession, knownBots, ownerSessionRefusal, no, nostore, requireFull, requireFullScope, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface WorkerServiceStatus {
@@ -100,6 +101,8 @@ export interface JobRouteOpts {
   now?: () => number
   /** Is this request made from inside a job (lib/jobs/job-caller.ts)? Tests pass a fake. */
   fromJob?: (req: Request) => Promise<boolean>
+  /** git for the change queue's stale check; tests pass a fake. */
+  brainGit?: BrainChangeOpts['brainGit']
 }
 
 /** The longest a long poll is held, in seconds. */
@@ -142,7 +145,7 @@ export async function jobRoutes(req: Request, url: URL, ctx: RouteCtx, o: JobRou
   if (isWorkerPath(p)) return (await workerSide(req, url, ctx, o)) ?? no('not found', 404)
   // A worker token is good for its own routes only.
   if (ctx.via === 'worker' || ctx.access === 'worker') return no('a worker may only call /api/worker/*', 403)
-  if (p === '/api/jobs' || p.startsWith('/api/jobs/') || p === '/api/local-jobs' || p === '/api/workers' || p.startsWith('/api/workers/') || p === '/api/worker-service' || p.startsWith('/api/worker-service/')) {
+  if (p === '/api/jobs' || p.startsWith('/api/jobs/') || isBrainChangePath(p) || p === '/api/local-jobs' || p === '/api/workers' || p.startsWith('/api/workers/') || p === '/api/worker-service' || p.startsWith('/api/worker-service/')) {
     // A job never starts a job, nor manages workers: refused by the calling PROCESS, which a job cannot leave out like a header.
     // Whatever `via` says (loopback, or the network alone when sign-in is off), a caller on one of this machine's own
     // addresses is traced while a local job runs, and one that cannot be traced is refused too. Writes only: reads and long polls are not traced.
@@ -291,6 +294,8 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   if (ctx.via === 'host') return no('not for another computer', 403)
   const p = url.pathname
   const aDir = authDir(o.seeyouraiHome)
+
+  if (isBrainChangePath(p)) return brainChangeRoutes(req, url, ctx, { ...(o.botsDir ? { botsDir: o.botsDir } : {}), ...(o.seeyouraiHome ? { seeyouraiHome: o.seeyouraiHome } : {}), jobs: o.jobs, ...(o.now ? { now: o.now } : {}), ...(o.brainGit ? { brainGit: o.brainGit } : {}), ...(o.log ? { log: o.log } : {}) })
 
   if (p === '/api/workers') {
     if (req.method !== 'GET') return no('GET only', 405)
