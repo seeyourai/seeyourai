@@ -19,7 +19,7 @@ import { authDir, digest, createSession, loadAuth, saveAuth } from '../src/lib/a
 import { createGate } from '../src/lib/access/gate.ts'
 import { createNodeIdentifier, type Tailnet, type TailnetNode } from '../src/lib/access/host-credential.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { buildJobCommand, jobArgs, jobEnv, jobSettings, JOB_TOOLS, normalizeJobHarness, privatePlaces, validateJobModel } from '../src/lib/jobs/job-command.ts'
+import { buildJobCommand, jobArgs, jobEnv, jobSettings, JOB_TOOLS, normalizeJobHarness, privatePlaces, tmuxSocketDirs, validateJobModel } from '../src/lib/jobs/job-command.ts'
 import { createJobService, type JobService } from '../src/lib/jobs/job-files.ts'
 import { NOTE_EVERY_MS } from '../src/lib/jobs/job-card.ts'
 import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, validateRepoRef, validateRepoUrl } from '../src/lib/jobs/repo.ts'
@@ -676,6 +676,10 @@ describe('how a job runs', () => {
     })
     expect(priv).toEqual(expect.arrayContaining(['/w/home/auth', '/w/home/bots', '/w/home/channels', '/w/home/worker', '/w/.ssh', '/w/.claude', '/w/.config', '/w/bots/helperbot']))
     // Never the jobs folder, nor anything that holds the job (deny wins over allow).
+    expect(priv).toEqual(expect.arrayContaining(['/w/.grok', '/w/.codex']))
+    expect(privatePlaces({ jobDir, userHome: '/w', seeyouraiHome: '/w/home', homeEntries: [], botDirs: [], tmuxDirs: ['/private/tmp/tmux-501'] })).toContain('/private/tmp/tmux-501')
+    expect(tmuxSocketDirs({ uid: 501, platform: 'darwin' })).toEqual(['/private/tmp/tmux-501'])
+    expect(tmuxSocketDirs({ uid: 7, platform: 'linux', tmuxTmpdir: '/x/t/' })).toEqual(['/tmp/tmux-7', '/x/t/tmux-7'])
     expect(priv).not.toContain('/w/home/jobs')
     expect(priv).not.toContain('/w/home')
     expect(priv).not.toContain('/w')
@@ -2009,7 +2013,7 @@ describe('harness per job', () => {
     const home = await realpath(await temp('grok-job'))
     const bin = join(home, 'fake-grok')
     await writeFile(bin, `#!/bin/sh
-test "$2" = --sandbox && test "$3" = workspace || exit 1
+test "$2" = --sandbox && test "$3" = seeyourai-job || exit 1
 EXPECT_PROMPT=$(cat "$(dirname "$0")/expect")
 n=0; sb=0; single=0
 for a in "$@"; do
@@ -2022,8 +2026,16 @@ test "$single" = 1 || exit 5
 # the prompt must be the last argument, bound to the flag
 for last; do :; done
 test "$last" = "--single=$EXPECT_PROMPT" || exit 6
+# its own Grok home: only the sign-in copy and the profile, and the profile denies the real Grok folder
+test -n "$GROK_HOME" || exit 7
+test "$(ls "$GROK_HOME" | tr '\\n' ' ')" = "auth.json sandbox.toml " || exit 8
+grep -q 'extends = "workspace"' "$GROK_HOME/sandbox.toml" || exit 9
+grep -q '/.grok/auth.json"' "$GROK_HOME/sandbox.toml" || exit 10
+echo "$GROK_HOME" > "$(dirname "$0")/seen-home"
 pwd -P
 `, { mode: 0o755 })
+    await mkdir(join(home, '.grok'), { recursive: true })
+    await writeFile(join(home, '.grok', 'auth.json'), '{"fake":{"email":"a@example.com"}}')
     const id = 'j-grok123'
     const finished: Parameters<JobLink['finish']>[0][] = []
     const link: JobLink = {
@@ -2042,6 +2054,27 @@ pwd -P
     }
     const expected = { status: 'done', result: join(home, 'jobs', id), exitCode: 0 }
     expect(finished).toEqual(cases.map(() => expected))
+    // Its Grok home was inside the jobs folder and is gone; the worker's own Grok folder is untouched.
+    const seen = (await readFile(join(home, 'seen-home'), 'utf8')).trim()
+    expect(seen).toBe(join(home, 'jobs', `${id}.grok`))
+    expect(await readdir(join(home, 'jobs'))).toEqual([])
+    expect(await readdir(join(home, '.grok'))).toEqual(['auth.json'])
+  })
+
+  test('a Grok job\'s own home is removed when the job fails or times out', async () => {
+    for (const mode of ['fail', 'timeout'] as const) {
+      const home = await realpath(await temp('grok-job-end'))
+      const bin = join(home, 'fake-grok')
+      await writeFile(bin, mode === 'fail' ? '#!/bin/sh\ntest -f "$GROK_HOME/sandbox.toml" && exit 3\n' : '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+      const finished: Parameters<JobLink['finish']>[0][] = []
+      const link: JobLink = { report: async () => ({ cancel: false }), finish: async r => { finished.push(r) } }
+      await runJob({ id: 'j-grokend', harness: 'grok', prompt: 'x', timeoutSec: mode === 'timeout' ? 0.05 : 60, jobKey: 'fake-key' }, link, {
+        home, tailnet: tailnet(WORKER, []), bins: { grok: bin, claude: null }, env: {}, userHome: home, botDirs: [],
+        beat: fn => { const t = setInterval(fn, 20); return () => clearInterval(t) },
+      }, () => {})
+      expect(finished[0]!.status).not.toBe('done')
+      expect(await readdir(join(home, 'jobs'))).toEqual([])
+    }
   })
 
   test('builds command and clean env for claude, antigravity, grok, codex, and ollama', () => {
@@ -2076,9 +2109,11 @@ pwd -P
     expect(agy.env.TELEGRAM_BOT_TOKEN).toBeUndefined()
     expect(agy.env.GH_TOKEN).toBeUndefined()
 
-    const grok = buildJobCommand({ harness: 'grok', bin: '/bin/grok', prompt: 'do work', settingsFile: '/tmp/s.json', model: 'grok-3', ambient })
+    expect(() => buildJobCommand({ harness: 'grok', bin: '/bin/grok', prompt: 'do work', settingsFile: '/tmp/s.json', ambient })).toThrow(/own Grok home/)
+    const grok = buildJobCommand({ harness: 'grok', bin: '/bin/grok', prompt: 'do work', settingsFile: '/tmp/s.json', model: 'grok-3', ambient: { ...ambient, GROK_HOME: '/real/.grok' }, grok: { home: '/jobs/j-1.grok', profile: 'seeyourai-job' } })
+    expect(grok.env.GROK_HOME).toBe('/jobs/j-1.grok')
     expect(grok.args).toEqual([
-      '/bin/grok', '--always-approve', '--sandbox', 'workspace', '--no-alt-screen', '--output-format',
+      '/bin/grok', '--always-approve', '--sandbox', 'seeyourai-job', '--no-alt-screen', '--output-format',
       'stream-json', '--no-memory', '--disable-web-search', '-m', 'grok-3', '--single=do work',
     ])
     expect(grok.env.GROK_CLAUDE_MCPS_ENABLED).toBe('0')

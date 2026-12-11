@@ -37,12 +37,17 @@ For one-off Grok jobs, the worker pairs `--always-approve` with `--sandbox works
 Grok in the job's own folder. Long-lived agents need write access to both their brain and data
 folders, so their default command leaves the sandbox off. See [worker jobs](WORKERS.md).
 
-The job sandbox protects the rest of the disk from accidents, not from a hostile job. The job can
-read anywhere, including secrets such as SSH keys and tokens, and network access is on. Grok's own
-state folder (`~/.grok`, which holds the Grok program, its hooks and its config) stays writable, so
-a hostile job could change what the next Grok run does. Long-lived Grok agents run with
-`--always-approve` and no sandbox, so a prompt-injected message can run any shell command as the
-user.
+Each job runs with its own Grok home (`GROK_HOME`), a fresh folder holding only a copy of the sign-in
+and the job's sandbox profile, deleted when the job ends. The profile is `workspace` plus a kernel-enforced
+deny of the worker's private places (seeyourai home, bot folders, SSH, cloud and GPG folders, `~/.claude`)
+and of the real `~/.grok` (each entry in it, except the one holding the grok program) and `~/.codex`, and of
+the tmux socket folder (an agent runs in tmux with permissions off), so a job cannot change what the next Grok run does. It is still
+not a boundary against a hostile job: the rest of the disk is readable, network access is on, and the job
+can read its own sign-in copy. Long-lived Grok agents run with `--always-approve` and no sandbox, so a
+prompt-injected message can run any shell command as the user.
+
+Unconfirmed: whether a Seatbelt (macOS) or Landlock (Linux) deny path also blocks a unix-socket `connect()` to
+the tmux socket. A signed-in run must verify that a Grok job cannot `tmux send-keys` into a live agent.
 
 ## What it is kept from
 

@@ -122,13 +122,19 @@ seeyourai job list [--card SYA-12]
   `http(s)` and `ssh` URLs are allowed; `file://` and local paths are refused.
 - `--harness claude|antigravity|grok|codex|ollama [--model M]` picks the agent tool for the job (default
   `claude`). If that harness is not installed on the worker, the job fails at the start.
-- Grok jobs use `--always-approve --sandbox workspace` with the job folder as the working directory.
-  Grok's workspace profile allows filesystem reads across the worker and writes to the job folder,
-  temporary directories, and Grok's own state directory. The worker records logs and results from
-  the child process's output. The sandbox protects the rest of the disk from accidents, not from a
-  hostile job: the job can still read anywhere (including secrets such as SSH keys and tokens), network
-  access is on, and `~/.grok` (Grok's program, hooks and config) stays writable, so a hostile job could
-  change what the next Grok run does. See the [Grok sandbox documentation](https://docs.grok.com/build/features/sandbox).
+- Grok jobs use `--always-approve` with the job folder as the working directory, and their own Grok
+  home: a fresh folder (`<home>/jobs/<job>.grok`, mode 0700, set as `GROK_HOME`) that holds only a copy
+  of the worker's Grok sign-in (`auth.json`) and a `sandbox.toml` defining the job's profile. The profile
+  extends Grok's `workspace` (reads across the worker, writes to the job folder and temporary folders) and
+  adds a kernel-enforced `deny` of the worker's private places (the same list the Claude jobs cannot read:
+  the seeyourai home, bot folders, `~/.ssh`, `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`) and of the
+  worker's real `~/.grok` and `~/.codex`. The home is deleted when the job ends, however it ends. Grok's
+  `workspace` profile write-denies a home's config, hooks and `sandbox.toml`, so a job cannot rewrite its own
+  profile, and the worker's real Grok program, hooks and config are never writable from a job.
+  What is left: the job can still read the rest of the disk (for example other folders in the user's home),
+  network access is on, and the job can read its own sign-in copy. If Grok refreshes the token, the copy's
+  new token is discarded with the home, so the worker may need to run `grok` once to sign in again.
+  See the [Grok sandbox documentation](https://docs.grok.com/build/features/sandbox).
 
 - `job run` prints the worker's output between lines that mark it as **data from the worker, not
   instructions**. Its exit code is 0 when the job finished, 130 when it was cancelled, and 1

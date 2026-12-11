@@ -533,12 +533,15 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     await chmod(join(pk, 'memory', 'a.md'), 0o400); await chmod(join(pk, 'memory'), 0o500); await chmod(pk, 0o500)
     await mkdir(join(home, 'worker', 'run'), { recursive: true })
     await writeFile(join(home, 'worker', 'run', 'j-old000001.settings.json'), '{}')
+    await mkdir(join(home, 'jobs', 'j-old000001.grok'), { recursive: true })
+    await writeFile(join(home, 'jobs', 'j-old000001.grok', 'auth.json'), '{}')
     const lines: string[] = []
     await sweepLeftovers({ home, botDirs: [] } as never, l => lines.push(l))
     expect((await readdir(join(home, 'jobs'))).filter(n => n !== '.package').sort()).toEqual(['keep.txt'])
     expect(await readdir(join(home, 'jobs', '.package'))).toEqual([])
     expect(await readdir(join(home, 'worker', 'run'))).toEqual([])
-    expect(lines.length).toBe(2)
+    expect(lines.length).toBe(3)
+    expect(lines.some(l => l.includes('.grok'))).toBe(true)
   })
 
   test('only the worker the job is on, with its key, can fetch the package; a build that fails makes no job', async () => {

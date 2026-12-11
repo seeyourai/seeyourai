@@ -24,7 +24,7 @@ import { newWorkerKeys, parseJoinLink, peekCert, pinFingerprint, pinnedTls, prob
 import { normalizeShortCode } from '../lib/jobs/worker-tokens.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
 import { parseOllamaTags, runOllamaTags, sameOllamaModel } from '../lib/harness/ollama-models.ts'
-import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
+import { buildJobCommand, findHarnessBin, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { checkInit, noticeNewCommands } from '../lib/jobs/init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS } from '../lib/jobs/job-runner.ts'
@@ -38,6 +38,7 @@ import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '.
 import { commandProof, COMMAND_NONCE_RE, describeCommand, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
+import { GROK_JOB_PROFILE, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
 import { makeJobDir, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { machineLockHeld, tryMachineLock, withMachineLock } from '../lib/system/machine-lock.ts'
@@ -712,6 +713,13 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
   const root = d.jobsRoot ?? workerJobsRoot(d.home)
   for (const [base, isPkg] of [[root, false], [join(root, '.package'), true]] as const) {
     for (const name of await readdir(base).catch(() => [] as string[])) {
+      const g = !isPkg && /^(j-[a-z0-9]+)\.grok$/.exec(name)
+      if (g) {
+        const r = await removeGrokHome(base, g[1]!)
+        if (r.removed) log(`removed a Grok home left by an earlier run: ${join(base, name)}`)
+        else log(`could not remove ${join(base, name)}: ${r.why}`)
+        continue
+      }
       if (!JOB_ID_RE.test(name)) continue
       if (isPkg) await unlockForRemoval(join(base, name)).catch(() => {})
       const r = await removeJobDir(d.home, name, d.botDirs, base)
@@ -733,6 +741,8 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
   const now = d.now ?? Date.now
   const settingsFile = join(runDir(d.home), `${job.id}.settings.json`)
   const ollamaConfigDir = join(runDir(d.home), `${job.id}.claude`)
+  const grokRoot = d.jobsRoot ?? workerJobsRoot(d.home)
+  let grokMade = false
   const harness: JobHarness = job.harness ?? 'claude'
   const sdk = job.runner === 'agent-sdk'
   const keyFile = join(runDir(d.home), `${job.id}.key`)
@@ -840,13 +850,31 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     // The run folder exists before the places a job may not read are listed from the home, so it is always among them.
     await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
     const real = async (p: string) => realpath(p).catch(() => p)
-    const privateDirs = privatePlaces({ jobDir: dir, userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')] })
+    const privateDirs = privatePlaces({ jobDir: dir, userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')], tmuxDirs: await Promise.all(tmuxSocketDirs({ uid: process.getuid?.() ?? 0, platform: process.platform, tmuxTmpdir: d.env.TMUX_TMPDIR }).map(real)) })
     await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
     const settings = jobSettings({ jobDir: dir, privateDirs, ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer })
     // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
     if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
     await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile) : settings, null, 2), { mode: 0o600 })
     if (harness === 'ollama') await mkdir(ollamaConfigDir, { recursive: true, mode: 0o700 })
+
+    // A Grok job gets its own Grok home (sign-in copy + its sandbox profile with the private places denied), gone with the job.
+    let grok: { home: string; profile: string } | undefined
+    if (harness === 'grok') {
+      const userReal = await real(d.userHome)
+      const grokDirs = realGrokDirs({ userHome: userReal, grokHome: d.env.GROK_HOME ? await real(d.env.GROK_HOME) : undefined })
+      // The private places for Claude include the whole ~/.grok; a Grok job gets each entry of it but the one holding the grok program.
+      const wholeGrok = new Set(grokDirs)
+      const grokEntries = await grokDenyEntries({ dirs: grokDirs, binary: resolved.bin })
+      const gh = await makeGrokHome({
+        root: grokRoot, id: job.id,
+        authSource: join(d.env.GROK_HOME || join(d.userHome, '.grok'), 'auth.json'),
+        deny: [...new Set([...privateDirs.filter(p => !wholeGrok.has(p)), ...grokEntries])].filter(p => !inside(dir, p) && !inside(grokRoot, p) && !inside(p, grokRoot)),
+      })
+      grokMade = true
+      if (!gh.signedIn) log(`job ${job.id}: no Grok sign-in found to copy; Grok will report being signed out`)
+      grok = { home: gh.dir, profile: GROK_JOB_PROFILE }
+    }
 
     const cmd = sdk
       ? {
@@ -863,6 +891,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
           ambient: d.env,
           promptFile,
           ...(toolServer ? { toolServer } : {}),
+          ...(grok ? { grok } : {}),
           ollama: resolved.ollama ? { url: resolved.ollama.url, configDir: ollamaConfigDir } : undefined,
         })
     // The Agent SDK child starts in the run folder, which the job cannot write: a repo's own bunfig.toml or .env never meets it. Claude Code itself gets the job's folder as its working folder (--cwd).
@@ -1047,6 +1076,10 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     if (sdk) await rm(keyFile, { force: true }).catch(() => {})
     await rm(join(runDir(d.home), `${job.id}.bridge`), { recursive: true, force: true }).catch(() => {})
     if (harness === 'ollama') await rm(ollamaConfigDir, { recursive: true, force: true }).catch(() => {})
+    if (harness === 'grok' || grokMade) {
+      const g = await removeGrokHome(grokRoot, job.id).catch(e => ({ removed: false, why: e instanceof Error ? e.message : String(e) }))
+      if (!g.removed) log(`job ${job.id}: left its Grok home in place: ${g.why}`)
+    }
     if (pkgDir) await removePackageDir(d, job.id, log)
     const r = await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
     if (!r.removed) log(`job ${job.id}: left its folder in place: ${r.why}`)

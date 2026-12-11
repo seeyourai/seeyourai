@@ -119,7 +119,13 @@ export function jobEnv(ambient: Record<string, string | undefined>): Record<stri
 /** A rule's path as Claude Code reads it: an absolute path needs a leading `//`. */
 const abs = (p: string) => `/${p.replace(/\/+$/, '')}/**`
 
-const inside = (child: string, parent: string) => child === parent || child.startsWith(parent.replace(/\/+$/, '') + '/')
+export const inside = (child: string, parent: string) => child === parent || child.startsWith(parent.replace(/\/+$/, '') + '/')
+
+/** Where this machine's tmux sockets live (agents run in tmux with permissions off: a job must not `send-keys` into one). */
+export function tmuxSocketDirs(o: { uid: number; platform: string; tmuxTmpdir?: string }): string[] {
+  const base = o.platform === 'darwin' ? '/private/tmp' : '/tmp'
+  return [...new Set([`${base}/tmux-${o.uid}`, ...(o.tmuxTmpdir ? [`${o.tmuxTmpdir.replace(/\/+$/, '')}/tmux-${o.uid}`] : [])])]
+}
 
 /**
  * The worker's private places a job must not touch: everything in the seeyourai home but the
@@ -127,7 +133,7 @@ const inside = (child: string, parent: string) => child === parent || child.star
  * worker's bots' folders, and the usual secrets in the user's home. Never a folder that holds
  * the job's own (deny wins over allow, so that would lock the job out of its own work).
  */
-export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHome: string; homeEntries: string[]; botDirs: string[] }): string[] {
+export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHome: string; homeEntries: string[]; botDirs: string[]; tmuxDirs?: string[] }): string[] {
   const out = [
     ...o.homeEntries.filter(e => e !== 'jobs' && e !== '.' && e !== '..').map(e => join(o.seeyouraiHome, e)),
     join(o.userHome, '.seeyourai'),
@@ -136,6 +142,9 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
     join(o.userHome, '.config'),
     join(o.userHome, '.aws'),
     join(o.userHome, '.gnupg'),
+    join(o.userHome, '.grok'),
+    join(o.userHome, '.codex'),
+    ...(o.tmuxDirs ?? []),
     ...o.botDirs,
   ]
   return [...new Set(out)].filter(d => !inside(o.jobDir, d))
@@ -170,8 +179,10 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageD
   }
 }
 
-export function grokJobEnv(ambient: Record<string, string | undefined>): Record<string, string> {
+export function grokJobEnv(ambient: Record<string, string | undefined>, grokHome: string): Record<string, string> {
   const env = jobEnv(ambient)
+  // The job's own Grok home (lib/jobs/grok-home.ts), never the worker's: it holds Grok's hooks and config.
+  env.GROK_HOME = grokHome
   for (const name of COMPAT_ENV) env[name] = '0'
   env.GROK_TELEMETRY_ENABLED = 'false'
   env.DISABLE_TELEMETRY = '1'
@@ -210,6 +221,8 @@ export function buildJobCommand(o: {
   promptFile?: string
   /** This job's tool server (claude and ollama only): the one MCP server it may use. */
   toolServer?: JobToolServer
+  /** The job's own Grok home folder and sandbox profile (grok only; a Grok job is refused without them). */
+  grok?: { home: string; profile: string }
 }): { args: string[]; env: Record<string, string>; stdin?: string } {
   switch (o.harness) {
     case 'claude':
@@ -227,9 +240,10 @@ export function buildJobCommand(o: {
         env: { ...jobEnv(o.ambient), AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
       }
     case 'grok':
+      if (!o.grok) throw new Error('A Grok job needs its own Grok home and sandbox profile')
       return {
-        args: [o.bin, '--always-approve', '--sandbox', 'workspace', '--no-alt-screen', '--output-format', 'stream-json', '--no-memory', '--disable-web-search', ...(o.model ? ['-m', o.model] : []), `--single=${o.prompt}`],
-        env: grokJobEnv(o.ambient),
+        args: [o.bin, '--always-approve', '--sandbox', o.grok.profile, '--no-alt-screen', '--output-format', 'stream-json', '--no-memory', '--disable-web-search', ...(o.model ? ['-m', o.model] : []), `--single=${o.prompt}`],
+        env: grokJobEnv(o.ambient, o.grok.home),
       }
     case 'codex':
       return {
