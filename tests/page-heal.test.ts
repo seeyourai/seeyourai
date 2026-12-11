@@ -3,7 +3,7 @@
 
 import { test, expect, describe } from 'bun:test'
 import {
-  BACKSTOP_MS, DOWN_POLL_MS, IDLE_RELOAD_MS, canAutoReload, freshLines, gapAction, healthVersion, noVersionYet, pollDue, seeVersion, socketWanted, updatedLine,
+  BACKSTOP_MS, DOWN_POLL_MS, IDLE_RELOAD_MS, canAutoReload, freshLines, gapAction, healthVersion, noVersionYet, pollDue, readGate, seeVersion, socketWanted, updatedLine,
 } from '../src/ui/page-heal.ts'
 import { createDraftStore } from '../src/ui/chat-drafts.ts'
 
@@ -108,5 +108,22 @@ describe('socketWanted', () => {
   })
   test('a call keeps it, screen off or not', () => {
     expect(socketWanted({ hidden: true, inCall: true })).toBe(true)
+  })
+})
+
+describe('readGate', () => {
+  test('a read is not started while the last one waits, and may be once it is done', () => {
+    const g = readGate()
+    expect(g.begin(0)).toBe(true)
+    expect(g.begin(4_000)).toBe(false)
+    expect(g.begin(8_000)).toBe(false)
+    g.end()
+    expect(g.begin(8_001)).toBe(true)
+  })
+  test('a read lost for too long no longer blocks', () => {
+    const g = readGate(20_000)
+    expect(g.begin(0)).toBe(true)
+    expect(g.begin(19_999)).toBe(false)
+    expect(g.begin(20_000)).toBe(true)
   })
 })

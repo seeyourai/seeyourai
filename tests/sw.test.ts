@@ -21,7 +21,7 @@ afterAll(() => rm(home, { recursive: true, force: true }))
 type FetchEvent = { request: Request; respondWith(p: Promise<Response>): void; waitUntil(p: Promise<unknown>): void }
 
 /** The worker, with `network` answering its fetches. `go` is one request through it. */
-async function worker(network: (req: Request) => Promise<Response>) {
+async function worker(network: (req: Request) => Promise<Response>, timers?: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout }) {
   const store = new Map<string, Response>()
   const keyOf = (k: string | Request) => (typeof k === 'string' ? k : new URL(k.url).pathname)
   const cache = { put: async (k: string | Request, r: Response) => void store.set(keyOf(k), r), addAll: async () => {} }
@@ -32,7 +32,7 @@ async function worker(network: (req: Request) => Promise<Response>) {
   const on: Record<string, (e: FetchEvent) => void> = {}
   const self = { addEventListener: (t: string, f: (e: FetchEvent) => void) => { on[t] = f }, skipWaiting() {}, clients: { claim() {} } }
   const src = await readFile(join(import.meta.dir, '..', 'src', 'ui', 'sw.js'), 'utf8')
-  new Function('self', 'caches', 'fetch', src)(self, caches, network)
+  new Function('self', 'caches', 'fetch', 'setTimeout', 'clearTimeout', src)(self, caches, network, timers?.setTimeout ?? setTimeout, timers?.clearTimeout ?? clearTimeout)
   const go = async (path: string, mode: 'navigate' | 'no-cors' = 'navigate') => {
     const request = new Proxy(new Request(ORIGIN + path), {
       get: (t, k) => (k === 'mode' ? mode : Reflect.get(t, k, t)),
@@ -44,7 +44,15 @@ async function worker(network: (req: Request) => Promise<Response>) {
     await Promise.all(late)
     return res
   }
-  return { store, go, shell: async () => (await store.get('/')?.clone().text()) ?? null }
+  /** A request left open: its answer, and the background work after it, are read separately. */
+  const start = (path: string) => {
+    const request = new Proxy(new Request(ORIGIN + path), { get: (t, k) => (k === 'mode' ? 'navigate' : Reflect.get(t, k, t)) })
+    const late: Promise<unknown>[] = []
+    let answer!: Promise<Response>
+    on.fetch!({ request, respondWith: p => { answer = p }, waitUntil: p => { late.push(p) } })
+    return { answer, settled: () => Promise.all(late) }
+  }
+  return { store, go, start, on, shell: async () => (await store.get('/')?.clone().text()) ?? null }
 }
 
 const daemon = async (req: Request) => (await route(new Request(req.url, { headers: { accept: 'text/html' } })))!
@@ -105,11 +113,11 @@ describe('the other shell files', () => {
   test('a good one is kept; an error, or the sign-in page in its place, is not', async () => {
     const js = (status: number) => new Response('x', { status, headers: { 'content-type': 'application/javascript' } })
     const ok = await worker(async () => js(200))
-    await ok.go('/next.js', 'no-cors')
-    expect([...ok.store.keys()]).toEqual(['/next.js'])
+    await ok.go('/icon.svg', 'no-cors')
+    expect([...ok.store.keys()]).toEqual(['/icon.svg'])
     for (const answer of [js(500), js(403), Object.defineProperty(html('sign in'), 'redirected', { value: true })]) {
       const w = await worker(async () => answer)
-      await w.go('/next.js', 'no-cors')
+      await w.go('/icon.svg', 'no-cors')
       expect([...w.store.keys()]).toEqual([])
     }
   })
@@ -119,5 +127,94 @@ describe('the other shell files', () => {
     expect(await w.go('/api/fleet', 'no-cors')).toBeUndefined()
     expect(await w.go('/api/fleet')).toBeUndefined()
     expect([...w.store.keys()]).toEqual([])
+  })
+})
+
+/** A clock the tests turn by hand: timers fire when `tick` passes them. */
+function fakeClock() {
+  let now = 0
+  const timers = new Map<number, { at: number; fn: () => void }>()
+  let next = 1
+  return {
+    timers: {
+      setTimeout: ((fn: () => void, ms: number) => { timers.set(next, { at: now + ms, fn }); return next++ }) as unknown as typeof setTimeout,
+      clearTimeout: ((h: number) => { timers.delete(h) }) as unknown as typeof clearTimeout,
+    },
+    tick(ms: number) {
+      now += ms
+      for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn() }
+    },
+  }
+}
+const flush = () => new Promise<void>(r => setTimeout(r, 0))
+
+describe('a slow dashboard', () => {
+  test('a page open past the wait shows the kept shell, and the late answer is kept for next time', async () => {
+    const clock = fakeClock()
+    let slow = false
+    let release: (r: Response) => void = () => {}
+    const w = await worker(r => (slow ? new Promise<Response>(res => { release = res }) : daemon(r)), clock.timers)
+    await w.go('/') // a good open: the shell is kept
+    slow = true
+    const open = w.start('/')
+    let got: Response | undefined
+    void open.answer.then(r => { got = r })
+    await flush()
+    expect(got).toBeUndefined() // not yet: the network may still answer in time
+    clock.tick(3999)
+    await flush()
+    expect(got).toBeUndefined()
+    clock.tick(1)
+    await flush()
+    expect(got).toBeDefined()
+    expect(await got!.text()).toContain('<div id="root">')
+    release(html('<div id="root"></div><script src="/next.js?v=new"></script>'))
+    await open.settled()
+    expect(await w.shell()).toContain('?v=new') // kept, so the next open has it
+  })
+
+  test('a quick dashboard is shown as it is (the timer never wins)', async () => {
+    const clock = fakeClock()
+    const w = await worker(daemon, clock.timers)
+    const res = await w.go('/')
+    expect(res!.status).toBe(200)
+    clock.tick(60_000)
+    await flush()
+  })
+
+  test('with no kept shell yet, the page waits on the network however long it takes', async () => {
+    const clock = fakeClock()
+    let release: (r: Response) => void = () => {}
+    const w = await worker(() => new Promise<Response>(res => { release = res }), clock.timers)
+    const open = w.start('/')
+    let got: Response | undefined
+    void open.answer.then(r => { got = r })
+    clock.tick(60_000)
+    await flush()
+    expect(got).toBeUndefined()
+    release(html('<div id="root"></div><script src="/next.js?v=a"></script>'))
+    await flush()
+    expect(got!.status).toBe(200)
+  })
+})
+
+describe('the versioned bundle', () => {
+  const bundle = (v: string) => new Request(`${ORIGIN}/next.js?v=${v}`)
+  const asset = async (w: Awaited<ReturnType<typeof worker>>, v: string) => {
+    const request = new Proxy(bundle(v), { get: (t, k) => (k === 'mode' ? 'no-cors' : Reflect.get(t, k, t)) })
+    const late: Promise<unknown>[] = []
+    let answer!: Promise<Response>
+    ;(w as unknown as { on: Record<string, (e: FetchEvent) => void> }).on.fetch!({ request, respondWith: p => { answer = p }, waitUntil: p => { late.push(p) } })
+    const res = await answer
+    await Promise.all(late)
+    return res
+  }
+  test('once kept, it is served without asking the network', async () => {
+    let asked = 0
+    const w = await worker(async () => { asked++; return new Response('js', { headers: { 'content-type': 'application/javascript' } }) })
+    expect(await (await asset(w, 'a')).text()).toBe('js')
+    expect(asked).toBe(1)
+    expect(await (await asset(w, 'a')).text()).toBe('js')
+    expect(asked).toBe(1)
   })
 })

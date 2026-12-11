@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { acceptsGzip, maybeGzip, MIN_GZIP_BYTES } from '../src/commands/compress.ts'
-import { bundleResponse } from '../src/commands/static-routes.ts'
+import { bundleResponse, bundleTag } from '../src/commands/static-routes.ts'
 
 const req = (ae: string | null, method = 'GET', extra: Record<string, string> = {}) =>
   new Request('http://x/api/thing', { method, headers: { ...(ae === null ? {} : { 'accept-encoding': ae }), ...extra } })
@@ -69,6 +69,15 @@ describe('bundleResponse', () => {
     expect(again.body).toBeNull()
     expect(get({ 'if-none-match': `W/${etag}` }).status).toBe(304)
     expect(get({ 'if-none-match': '"old-build"' }).status).toBe(200)
+  })
+
+  test('asked for by its own tagged address, it is kept for a year; any other tag is asked again', () => {
+    const tag = bundleTag(js)
+    const pinned = bundleResponse(new Request(`http://x/next.js?v=${tag}`), js)
+    expect(pinned.headers.get('cache-control')).toContain('immutable')
+    expect(bundleResponse(new Request('http://x/next.js?v=old'), js).headers.get('cache-control')).toBe('no-cache')
+    expect(tag).toMatch(/^[\w-]+$/)
+    expect(bundleTag(new TextEncoder().encode('other'))).not.toBe(tag)
   })
 
   test('a different build has a different tag at once', () => {

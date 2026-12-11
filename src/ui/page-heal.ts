@@ -24,6 +24,26 @@ export function pollDue(o: { open: boolean; lastReadAt: number; now: number }): 
   return o.now - o.lastReadAt >= (o.open ? BACKSTOP_MS : DOWN_POLL_MS)
 }
 
+/** A read that has waited this long is taken as lost (its socket died), so the next one may start. */
+export const READ_STALE_MS = 20_000
+
+/**
+ * One thread read at a time: a slow dashboard is not asked again behind itself (each repeat would
+ * only take another of the browser's few sockets to the host). `begin` says whether a read may
+ * start now, and if so marks it started; `end` marks it done. Time is passed in.
+ */
+export function readGate(staleMs = READ_STALE_MS): { begin(now: number): boolean; end(): void } {
+  let since: number | null = null
+  return {
+    begin(now) {
+      if (since !== null && now - since < staleMs) return false
+      since = now
+      return true
+    },
+    end() { since = null },
+  }
+}
+
 /** Lines of `incoming` not yet held (by id), in the order given, each once even if it repeats; `seen` is every id held. */
 export function freshLines<T extends { id: string }>(incoming: readonly T[], seen: ReadonlySet<string>): T[] {
   const out: T[] = []

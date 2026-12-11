@@ -425,7 +425,7 @@ describe('the server', () => {
     for (const href of all) {
       const res = (await route(new Request(`http://127.0.0.1${href}`, { headers: { accept: 'text/html' } })))!
       expect(res.status).toBe(200)
-      expect(await res.text()).toContain('src="/next.js"')
+      expect(await res.text()).toContain('src="/next.js?v=')
     }
   })
 

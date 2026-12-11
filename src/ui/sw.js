@@ -6,9 +6,12 @@
 //
 // Plain service-worker JS (not bundled): it runs in the SW global scope.
 
-const SHELL_CACHE = 'sya-shell-v2'
+const SHELL_CACHE = 'sya-shell-v3'
+// How long a page open waits for the network before the kept shell is shown instead: the app paints at
+// once and its data fills in when the dashboard answers. The network answer is still kept for next time.
+const NAV_WAIT_MS = 4000
 // Only the static shell is precached. API paths are intentionally excluded.
-const SHELL = ['/', '/next.js', '/icon.svg', '/manifest.webmanifest']
+const SHELL = ['/', '/icon.svg', '/manifest.webmanifest']
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(SHELL_CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()))
@@ -30,7 +33,7 @@ async function keep(res, isNavigation, req) {
   if (isNavigation) {
     if (!/^text\/html\b/.test(res.headers.get('content-type') || '')) return
     const html = await res.clone().text()
-    if (!html.includes('src="/next.js"')) return
+    if (!html.includes('src="/next.js')) return
   }
   const cache = await caches.open(SHELL_CACHE)
   await cache.put(isNavigation ? '/' : req, res)
@@ -44,21 +47,51 @@ self.addEventListener('fetch', event => {
   // Live data (/api/*) is never cached.
   if (url.pathname.startsWith('/api/')) return
 
-  const isAsset = SHELL.includes(url.pathname)
+  // The bundle is asked for as /next.js?v=<tag>, a tag that changes with its bytes: a kept copy is
+  // never stale, so it is used without asking the network (one round trip fewer on every launch).
+  const isBundle = url.pathname === '/next.js' && url.searchParams.has('v')
+  const isAsset = SHELL.includes(url.pathname) || isBundle
   const isNavigation = req.mode === 'navigate' // a client route (/, /bot/x, /talk, …)
   if (!isAsset && !isNavigation) return
 
-  // Network-first, cache only as an offline fallback — live state is never served
-  // stale. Any client-route navigation shares the '/' shell HTML in the cache.
-  event.respondWith(
-    fetch(req)
-      .then(res => {
-        if (res.ok && !res.redirected) event.waitUntil(keep(res.clone(), isNavigation, req).catch(() => {}))
-        return res
-      })
-      .catch(() => caches.match(isNavigation ? '/' : req).then(hit => hit || Response.error())),
-  )
+  const lookup = () => caches.match(isNavigation ? '/' : req)
+  // What the worker still does after the answer is given (keeping the network's copy) is held open with
+  // waitUntil, called here, in the event's own turn.
+  let finish
+  event.waitUntil(new Promise(r => { finish = r }))
+
+  event.respondWith((async () => {
+    if (isBundle) {
+      const hit = await lookup()
+      if (hit) { finish(); return hit }
+    }
+    const kept = []
+    const network = fetch(req).then(res => {
+      if (res.ok && !res.redirected) kept.push(keep(res.clone(), isNavigation, req).catch(() => {}))
+      return res
+    })
+    finish(network.then(() => Promise.all(kept), () => {}))
+    // Network-first, cache as the fallback — live state is never served stale. The fallback is used when
+    // the network fails, and for a page open also when it has not answered within NAV_WAIT_MS.
+    if (!isNavigation) return network.catch(async () => (await lookup()) || Response.error())
+    return raceShell(network, lookup, NAV_WAIT_MS)
+  })())
 })
+
+// A page open: the network's answer if it comes within `ms`, else the kept shell (when there is one;
+// with none, keep waiting on the network). A network failure falls back to the shell at once.
+function raceShell(network, lookup, ms) {
+  return new Promise(resolve => {
+    let done = false
+    const settle = v => { if (!done) { done = true; resolve(v) } }
+    const fallback = async () => settle((await lookup()) || Response.error())
+    const timer = setTimeout(async () => {
+      const hit = await lookup()
+      if (hit) settle(hit)
+    }, ms)
+    network.then(res => { clearTimeout(timer); settle(res) }, () => { clearTimeout(timer); fallback() })
+  })
+}
 
 // ---- Web Push: a bot's reply, when the page is closed or in the background.
 //
