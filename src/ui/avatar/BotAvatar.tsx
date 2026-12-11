@@ -43,7 +43,11 @@ export function avatarStyle(bot: string): CSSProperties {
   return { '--psdk-from': c.from, '--psdk-to': c.to } as CSSProperties
 }
 
-export function BotAvatar({ bot, fallback, talk, touch = false, onShown, className = '' }: {
+/** The picture taken of each bot's model by a snapshot avatar, kept for this page's life (one render per bot, not one per view). */
+const snapshots = new Map<string, string>()
+const nextFrame = () => new Promise<void>(r => requestAnimationFrame(() => r()))
+
+export function BotAvatar({ bot, fallback, talk, touch = false, snapshot = false, onShown, className = '' }: {
   bot: string
   /** Shown while the avatar loads, and in its place if it cannot be shown. */
   fallback: ReactNode
@@ -51,6 +55,8 @@ export function BotAvatar({ bot, fallback, talk, touch = false, onShown, classNa
   talk?: TalkEvents
   /** A tap makes it hop and a sideways drag turns it. */
   touch?: boolean
+  /** Draw the model once, keep that picture and stop the renderer: the big card outside a call is a picture, not a canvas drawing every frame. */
+  snapshot?: boolean
   /** Told what it ends up showing. */
   onShown?: (shown: AvatarShown) => void
   className?: string
@@ -58,6 +64,7 @@ export function BotAvatar({ bot, fallback, talk, touch = false, onShown, classNa
   const canvas = useRef<HTMLCanvasElement | null>(null)
   const buddy = useRef<VrmBuddy | null>(null)
   const [shown, setShown] = useState<AvatarShown | null>(null)
+  const [snap, setSnap] = useState<string | null>(() => (snapshot ? snapshots.get(bot) ?? null : null))
   const told = useRef(onShown)
   told.current = onShown
 
@@ -68,6 +75,9 @@ export function BotAvatar({ bot, fallback, talk, touch = false, onShown, classNa
     const offs: (() => void)[] = []
     const show = (s: AvatarShown) => { if (!gone) { setShown(s); told.current?.(s) } }
     setShown(null)
+    const cached = snapshot ? snapshots.get(bot) : undefined
+    setSnap(cached ?? null)
+    if (cached) { show('default'); return }
     void (async () => {
       const three = await loadRenderer()
       const make = async (url: string, o: Parameters<Renderer['createVrmBuddy']>[2]) => {
@@ -86,6 +96,22 @@ export function BotAvatar({ bot, fallback, talk, touch = false, onShown, classNa
       if (!b && !gone) b = await make(EYEBOT_URL, { name: bot, hueShift: avatarColors(bot).hueShift })
       if (!b || gone) return
       buddy.current = b
+      if (snapshot) {
+        // A few frames so the model has settled, then one read in the frame the renderer drew (WebGL clears it after).
+        b.onPose = () => true
+        for (let i = 0; i < 8; i++) await nextFrame()
+        await nextFrame()
+        if (gone) return
+        const url = el.toDataURL('image/webp', 0.9)
+        if (url.startsWith('data:image')) {
+          snapshots.set(bot, url)
+          setSnap(url)
+          b.dispose()
+          buddy.current = null
+          show(s)
+          return
+        }
+      }
       // A bot whose own model has no still yet (put in its folder by hand, or before stills): make it, so the other pages draw it.
       if (s === 'own') void ensureOwnStill(bot)
       if (talk) {
@@ -109,7 +135,7 @@ export function BotAvatar({ bot, fallback, talk, touch = false, onShown, classNa
       buddy.current?.dispose()
       buddy.current = null
     }
-  }, [bot, talk])
+  }, [bot, talk, snapshot])
 
   // Touch: a tap is a press that hardly moved; a sideways drag turns it, and it turns back on release.
   const drag = useRef<{ x: number; w: number; moved: boolean } | null>(null)
@@ -139,7 +165,8 @@ export function BotAvatar({ bot, fallback, talk, touch = false, onShown, classNa
   return (
     <div className={`bot-avatar ${className}${touch ? ' touch-pan-y cursor-grab' : ''}`} data-avatar={shown ?? 'loading'} {...touchProps}>
       {!drawn && <div className="bot-avatar-fallback">{fallback}</div>}
-      <canvas ref={canvas} aria-hidden="true" className={drawn ? 'opacity-100' : 'opacity-0'} />
+      {snap && <img src={snap} alt="" data-avatar-snapshot="" />}
+      <canvas ref={canvas} aria-hidden="true" className={drawn && !snap ? 'opacity-100' : 'opacity-0'} />
     </div>
   )
 }

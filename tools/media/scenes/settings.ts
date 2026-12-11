@@ -27,7 +27,7 @@ const pictureOnPhone = `${drawn}
     const view = vv ? vv.height * (vv.scale || 1) : innerHeight
     return add.width > 0 && add.top >= 0 && add.bottom <= view + 1 && box.top >= 0 && box.bottom <= view + 1
   })()`
-const talkReady = (bot: string) => `${drawn} && document.querySelector('.talk-picker-name')?.textContent === ${JSON.stringify(bot)} && !!document.querySelector('canvas')`
+const talkReady = (bot: string) => `${drawn} && document.querySelector('.talk-picker-name')?.textContent === ${JSON.stringify(bot)} && !!document.querySelector('canvas, [data-avatar="still"]')`
 const talk = (bot: string, mode: 'talk' | 'chat') => ({ 'sya:talk-bot': bot, 'sya:talk-mode': mode, 'sya:talk-full': '0' })
 
 /** The Telegram section of a bot's Settings: the element after the "Telegram" heading (its text is "Telegram"; the page draws it in capitals). */
@@ -146,7 +146,7 @@ export const scenes: Scene[] = [
   },
   {
     name: 'avatar-chat', file: 'avatar-chat.webp', about: 'Chat with a stopped agent, its avatar small', stage: 'settings', maxChanged: COMPOSER_NOISE,
-    shoot: env => takeShot(env, { path: '/talk?bot=gammabot', size: [390, 844], scale: 1, storage: talk('gammabot', 'chat'), clock: 'paused', motion: 'reduce', ready: talkReady('gammabot') }),
+    shoot: env => takeShot(env, { path: '/talk?bot=gammabot', size: [390, 844], scale: 1, storage: talk('gammabot', 'chat'), clock: 'paused', motion: 'reduce', ready: `${talkReady('gammabot')} && /isn't running/.test(document.body.innerText) && document.body.innerText.includes('gammabot is offline')` }),
   },
   {
     name: 'avatar-phone', file: 'avatar-phone.webp', about: "Talk on a phone, with an agent whose web channel isn't connected", stage: 'settings', maxChanged: COMPOSER_NOISE,

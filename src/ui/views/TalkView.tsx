@@ -45,7 +45,8 @@ import { Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, VoicePanel } fr
 import { TalkHeader, useModelSub } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
 import { CallInChat } from '../components/call-in-chat.tsx'
-import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
+import { avatarStyle } from '../avatar/BotAvatar.tsx'
+import { ChatAvatar } from '../avatar/StillAvatar.tsx'
 import { BotName } from '../components/bot-badges.tsx'
 import { stripMarkers } from '../../lib/channels/chat-markers.ts'
 
@@ -441,7 +442,7 @@ export function TalkView() {
   // split draws it as it does on any chat: a sheet on a phone, a card beside the thread on a wide screen.
   const canvasInStage = inChat && callLayout === 'tile' && !!(callCanvas.panel || callCanvas.chip)
   const caption = callCaption(lines, t => stripMarkers(stripSuffix(t)))
-  const avatarEl = bot ? <BotAvatar key={bot} bot={bot} talk={sdk} fallback={<div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>} /> : null
+  const avatarEl = bot ? <ChatAvatar key={bot} live={liveOn} bot={bot} talk={sdk} fallback={<div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>} /> : null
   const callEl = fullScreen && bot ? (
     <CallScreen sdk={sdk} state={state} bot={bot} name={<BotName bot={bot} />} colors={avatarStyle(bot)}
       avatar={avatarEl}

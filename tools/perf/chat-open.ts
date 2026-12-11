@@ -225,6 +225,10 @@ try {
     // When the newest message is first in the page's text (in-page clock, rAF), apart from Playwright's visible check.
     const lastText = `(${Math.floor((messages - 1) / 2) + 1})`
     await page.addInitScript(`window.__seen = 0; const tick = () => { if (document.body && document.body.innerText.includes(${JSON.stringify(lastText)})) { window.__seen = Math.round(performance.now()); return } requestAnimationFrame(tick) }; requestAnimationFrame(tick)`)
+    // --frames[=SECONDS] [--path=/talk?bot=helperbot]: count the page's animation frames, timers and
+    // permission reads over a quiet stretch with the chat open (what keeps a phone's CPU busy).
+    const framesArg = process.argv.find(a => a === '--frames' || a.startsWith('--frames='))
+    if (framesArg) await page.addInitScript(`window.__n = { raf: 0, interval: 0, timeout: 0 }; const R = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = f => { window.__n.raf++; return R(f) }; const I = window.setInterval.bind(window); window.setInterval = (f, ...a) => I(typeof f === 'function' ? (...x) => { window.__n.interval++; return f(...x) } : f, ...a); const T = window.setTimeout.bind(window); window.setTimeout = (f, ...a) => { window.__n.timeout++; return T(f, ...a) }`)
     page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log(`  console ${m.type()}: ${m.text().slice(0, 200)}`) })
     const rows: { url: string; start: number; ms: number; bytes: number }[] = []
     const t = Date.now()
@@ -240,13 +244,26 @@ try {
     const jsprof = process.argv.find(a => a.startsWith('--jsprof='))?.slice(9)
     const cdp = jsprof ? await page.context().newCDPSession(page) : null
     if (cdp) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }
-    await page.goto(`${base}/bot/${OPEN}`, { waitUntil: 'commit', timeout: 120_000 })
+    const openPath = process.argv.find(a => a.startsWith('--path='))?.slice(7) ?? `/bot/${OPEN}`
+    let perms = 0
+    const permUrls: string[] = []
+    page.on('request', r => { if (/\/permissions/.test(r.url())) { perms++; permUrls.push(`${r.method()} ${r.url().replace(base, '')}`) } })
+    await page.goto(`${base}${openPath}`, { waitUntil: 'commit', timeout: 120_000 })
     const last = `(${Math.floor((messages - 1) / 2) + 1})`
     await page.getByText(last, { exact: false }).first().waitFor({ timeout: 120_000 })
     const shown = Date.now() - t
     if (trace) await browser.stopTracing()
     if (cdp) writeFileSync(`${jsprof}-${round}.cpuprofile`, JSON.stringify((await cdp.send('Profiler.stop')).profile))
     await page.waitForTimeout(1500)
+    if (framesArg) {
+      const secs = Number(framesArg.split('=')[1] ?? 30)
+      const read = () => page.evaluate('({ ...window.__n, canvases: document.querySelectorAll("canvas").length })') as Promise<{ raf: number; interval: number; timeout: number; canvases: number }>
+      const [from, p0] = [await read(), perms]
+      await page.waitForTimeout(secs * 1000)
+      const to = await read()
+      console.log(`  QUIET ${secs} s with ${openPath} open: rAF calls ${to.raf - from.raf}, setInterval firings ${to.interval - from.interval}, setTimeout calls ${to.timeout - from.timeout}, permission reads ${perms - p0}, canvases ${to.canvases} (page ${page.url().replace(base, '')}; totals so far: rAF ${to.raf}, interval ${to.interval}, timeout ${to.timeout})`)
+    }
+    if (framesArg) console.log(`  permission requests: ${[...new Set(permUrls)].join(', ')} (${permUrls.length} in all)`)
     console.log(`\nround ${round}: newest message on screen after ${shown} ms`)
     for (const r of rows.sort((a, b) => b.ms - a.ms).slice(0, 25)) console.log(`  ${String(r.ms).padStart(6)} ms  start +${String(r.start).padStart(5)}  ${String(r.bytes).padStart(9)} B  ${r.url}`)
     console.log(`  requests: ${rows.length}; websockets: ${sockets.map(s => `${s.url} @${s.at}ms`).join(', ')}`)

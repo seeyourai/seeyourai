@@ -5,7 +5,7 @@
 import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
 
 const talk = { motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE } as const
-const orb = `!!document.querySelector('.talk-head-face canvas, .talk-head-face .psdk-orb')`
+const orb = `!!document.querySelector('.talk-head-face canvas, .talk-head-face [data-avatar="still"] img, .talk-head-face [data-avatar="still"], .talk-head-face .psdk-orb')`
 
 export const scenes: Scene[] = [
   // The page's bot list answered empty, as on a machine where no bot is made yet.

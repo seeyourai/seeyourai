@@ -21,8 +21,13 @@ import { Link } from './bot-parts.tsx'
 import { Section } from './Section.tsx'
 import { outcomeStore } from '../permission-outcomes.ts'
 
-/** How often the chat asks while it is open (a stat on the daemon when nothing changed). */
-export const POLL_MS = 3000
+/** How often the chat asks while it is open and visible (a stat on the daemon when nothing changed). startPolling
+ *  stops it in a hidden tab, asks at once when the page is shown again, and backs off after a failed read. A
+ *  3 s poll kept a phone awake; a prompt now waits at most this long, and answering one reads again at once. */
+export const POLL_MS = 15_000
+/** During a live call (the big card) a prompt must show quickly: the voice is waiting on it. */
+export const CALL_POLL_MS = 3000
+export const permissionPollMs = (big: boolean): number => (big ? CALL_POLL_MS : POLL_MS)
 /** How many one-line outcomes the first read seeds. */
 const KEEP_OUTCOMES = 3
 /** A prompt that ended this recently is shown as a line when the page opens. */
@@ -120,7 +125,7 @@ export function PermissionOutcome({ text }: { text: string }) {
 
 /** Pending prompts for a bot, above its chat's composer. Nothing at all when there are none. */
 export function PermissionPrompts({ bot, big = false }: { bot: string; big?: boolean }) {
-  const state = usePoll<BotPermissions>(() => api.permissions(bot), POLL_MS, [bot])
+  const state = usePoll<BotPermissions>(() => api.permissions(bot), permissionPollMs(big), [bot, big])
   return <PermissionStack bot={bot} big={big} data={state.data} reload={state.reload} answer={(pid, b) => api.answerPermission(bot, pid, b)} />
 }
 

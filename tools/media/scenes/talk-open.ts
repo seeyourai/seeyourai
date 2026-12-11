@@ -16,7 +16,7 @@ export const scenes: Scene[] = [
   // once; the picker's picture has no status mark until the list comes.
   shot('talk-open', 'Talk opened on an agent while the agent list is still coming', 'talk-open', {
     ...base, size: [390, 760], hold: HOLD,
-    ready: `document.body.innerText.includes('pick up the parcel') && !document.querySelector('.talk-head-dot') && !!document.querySelector('.talk-head-face canvas, .talk-head-face .psdk-orb')`,
+    ready: `document.body.innerText.includes('pick up the parcel') && !document.querySelector('.talk-head-dot') && !!document.querySelector('.talk-head-face canvas, .talk-head-face [data-avatar="still"] img, .talk-head-face [data-avatar="still"], .talk-head-face .psdk-orb')`,
   }),
   // The same, with the picker opened: it says the list is loading.
   shot('talk-open-loading', 'The same, the picker opened: the list is loading', 'talk-open', {
