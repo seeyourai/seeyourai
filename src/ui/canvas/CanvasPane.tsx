@@ -44,7 +44,12 @@ import { useNow, useRefresh } from './useRefresh.ts'
 import { BrowserBody } from './BrowserView.tsx'
 
 /** The pane beside the conversation starts at 46% of the pair (the conversation 54%); this device remembers a drag under this key. */
-const CHAT_DEFAULT = 54
+/** The chat's share of the width beside the canvas: about 720px on a wide window (the canvas gets the rest), 54% on a narrow one. */
+function chatDefault(): number {
+  const w = typeof window === 'undefined' ? 0 : window.innerWidth - 300 // the sidebar and the page's padding
+  return w > 0 ? Math.round(Math.min(54, Math.max(30, (720 / w) * 100))) : 54
+}
+const CHAT_DEFAULT = chatDefault()
 const SPLIT_KEY = 'sya:panel-canvas'
 
 type Entry = typeof import('./a2ui-entry.tsx')
@@ -478,7 +483,7 @@ export function CanvasSplit({ bot, thread, full = false, call = false, children 
   const up = !!bot && !!canvas && visible && !call
   const beside = up && desk
   // One group either way, so the conversation's elements are the same with or without the pane. Beside: a drag handle
-  // between them (shadcn's Resizable; the split is remembered per device, double-click puts it back to 54/46).
+  // between them (shadcn's Resizable; the split is remembered per device, double-click puts it back to the default).
   const chat = useRef<ImperativePanelHandle | null>(null)
   const pane = useRef<ImperativePanelHandle | null>(null)
   const reset = () => { chat.current?.resize(CHAT_DEFAULT); pane.current?.resize(100 - CHAT_DEFAULT) }
@@ -488,10 +493,10 @@ export function CanvasSplit({ bot, thread, full = false, call = false, children 
       direction="horizontal"
       autoSaveId={beside ? SPLIT_KEY : undefined}
       style={beside ? undefined : { display: 'contents' }}
-      className={beside ? `h-auto! min-w-0 ${full ? 'mx-auto min-h-0 w-full max-w-350 flex-1 items-stretch' : 'items-start'} overflow-visible!` : 'contents'}
+      className={beside ? `h-auto! min-w-0 ${full ? 'min-h-0 w-full flex-1 items-stretch' : 'items-start'} overflow-visible!` : 'contents'}
     >
       <ResizablePanel
-        ref={chat} id="chat" order={1} defaultSize={CHAT_DEFAULT} minSize={beside ? 35 : undefined}
+        ref={chat} id="chat" order={1} defaultSize={CHAT_DEFAULT} minSize={beside ? 28 : undefined}
         className={beside ? `flex min-w-0 flex-col overflow-visible! ${full ? 'min-h-0' : ''}` : 'contents'}
       >
         {children}
@@ -502,7 +507,7 @@ export function CanvasSplit({ bot, thread, full = false, call = false, children 
             withHandle aria-label="Resize the canvas" title="Drag to resize; double-click for the default width"
             className="mx-1.5 self-stretch" onDoubleClick={reset}
           />
-          <ResizablePanel ref={pane} id="canvas" order={2} defaultSize={100 - CHAT_DEFAULT} minSize={25} maxSize={60} className={`min-w-0 overflow-visible! ${full ? 'flex' : ''}`}>
+          <ResizablePanel ref={pane} id="canvas" order={2} defaultSize={100 - CHAT_DEFAULT} minSize={25} maxSize={72} className={`min-w-0 overflow-visible! ${full ? 'flex' : ''}`}>
             <CanvasCard bot={bot} thread={thread} className={`min-w-0 ${full ? 'h-auto w-full' : 'sticky top-3 h-[min(74dvh,760px)]'}`} />
           </ResizablePanel>
         </>
