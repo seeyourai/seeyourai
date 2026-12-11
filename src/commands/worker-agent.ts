@@ -26,7 +26,7 @@ import { providerUrl } from '../lib/bot/provider.ts'
 import { parseOllamaTags, runOllamaTags, sameOllamaModel } from '../lib/harness/ollama-models.ts'
 import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
-import { checkInit } from '../lib/jobs/init-guard.ts'
+import { checkInit, noticeNewCommands } from '../lib/jobs/init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS } from '../lib/jobs/job-runner.ts'
 import { findJobApiKey, KeyFileError, KeyRuleError, noKeyMessage } from '../lib/jobs/job-key.ts'
 import { sdkJobArgs, sdkJobEnv, withKeyHelper } from '../lib/jobs/job-sdk.ts'
@@ -916,6 +916,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     const plainOut: string[] = []
     let initSeen = false
     let guardWhy = ''
+    let initNotice: Promise<void> = Promise.resolve()
     const guardStop = (why: string) => {
       guardWhy = `stopped: Claude Code loaded more than it was asked to (${why})`
       log(`job ${job.id}: ${guardWhy}`)
@@ -934,6 +935,18 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
             if (typeof o.model === 'string') modelUsed = o.model.slice(0, 120)
             if (typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
             if (!c.ok) { guardStop(c.why); return false }
+            // A new bare command with nothing else unexpected is taken as Claude Code's own; say so once per name.
+            // The owner sees it in the job's transcript (the same path as the Claude Code version line); the names told
+            // so far are kept under the worker's own folder so a restart does not tell them again.
+            const cmds = c.newCommands ?? []
+            if (cmds.length) {
+              initNotice = noticeNewCommands(cmds, join(d.home, 'worker', 'seen-commands.json')).then(fresh => {
+                if (!fresh.length) return
+                const msg = `Claude Code ${oneLine(String(o.claude_code_version ?? '?'), 40)} has slash commands not on the built-in list, let through as its own (no plugin, skill or MCP server came with them): ${fresh.slice(0, 6).map(n => `/${n}`).join(', ')}; add them to init-guard.ts`
+                log(`job ${job.id}: ${msg}`)
+                queue.push({ type: 'text', text: msg })
+              }).catch(() => {})
+            }
           } else if (o.type !== 'system') {
             guardStop('the first event was not the start-up report')
             return false
@@ -998,6 +1011,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
       handleLine(partial)
       partial = ''
     }
+    await initNotice
     if (inFlight) await inFlight
     if (!revoked && (queue.length || batch)) await flush()
     if (!revoked) {

@@ -1,8 +1,22 @@
 // A job's first `system/init` stream line says what Claude Code actually loaded. The job's folder is
 // not trusted, so the runner checks that line against what we asked for and stops the job at once
 // (fail closed) if anything else came in: another MCP server, a plugin that is not built in, a tool we
-// did not allow, a skill or command we do not know, no sandbox, or a key helper program.
-
+// did not allow, a skill or agent we do not know, no sandbox, or a key helper program.
+//
+// Slash commands are the one list that is not strict, because Claude Code adds built-in commands in
+// almost every release and each one used to stop every job until this file was edited (#447). The
+// report gives a command's name only, never where it came from. With setting sources on, user and project
+// command files (`~/.claude/commands/x.md`, `.claude/commands/y.md`) appear as bare names, exactly like the
+// built-in `clear`. Jobs run with `--setting-sources ''`, which keeps them out (re-probed on Claude Code
+// 2.1.345), so this leniency only matters if that isolation ever breaks.
+// What CAN be told apart is everything that carries a risk on its own: a plugin's command is
+// `plugin:name` and its plugin is in `plugins`, an MCP prompt is `mcp__server__name` and its server is
+// in `mcp_servers`, and any skill (user, project or plugin) is also in `skills`. So a new command is
+// let through only when it is a bare name, it is not a skill, and nothing else unexpected loaded (no
+// outside plugin, MCP server, skill or agent); each one is reported back so the runner can tell the owner.
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { writeFileAtomic } from '../core/atomic-write.ts'
 import { JOB_TOOLS, JOB_TOOLS_SERVER_NAME } from './job-command.ts'
 
 /** What Claude Code 2.1.x ships with. A name outside these lists means something came from outside. */
@@ -21,7 +35,13 @@ export const BUNDLED_COMMANDS = new Set([
 ])
 export const BUNDLED_AGENTS = new Set(['claude', 'Explore', 'general-purpose', 'Plan', 'statusline-setup', 'claude-code-guide', 'web-fetch'])
 
-export type InitCheck = { ok: true } | { ok: false; why: string }
+/** Catches a whole command folder loading by accident; it does not stop a single planted command. */
+export const MAX_NEW_COMMANDS = 6
+/** What a new built-in command looks like: a bare lower-case name, no `plugin:` namespace and no `mcp__` prefix. */
+const BARE_COMMAND = /^(?!mcp__)[a-z0-9_][a-z0-9_-]{0,63}$/
+
+/** `newCommands`: slash commands not on the list that were let through; the caller records them (see `firstSeen`). */
+export type InitCheck = { ok: true; newCommands?: string[] } | { ok: false; why: string }
 
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => (typeof x === 'string' ? x : String((x as { name?: unknown })?.name ?? '?'))) : [])
 
@@ -47,15 +67,40 @@ export function checkInit(init: Record<string, unknown>, o: { withTools: boolean
   if (extra.length) return bad(`unexpected tools: ${extra.slice(0, 5).join(', ')}`)
   const skills = names(init.skills).filter(s => !BUNDLED_SKILLS.has(s))
   if (skills.length) return added('the skill', skills)
-  const cmds = names(init.slash_commands).filter(s => !BUNDLED_COMMANDS.has(s))
-  if (cmds.length) return added('the slash command', cmds)
   const agents = names(init.agents).filter(s => !BUNDLED_AGENTS.has(s))
   if (agents.length) return added('the agent', agents)
+  // Every check above has passed: no outside plugin, no MCP server but ours, no unknown skill or agent. Only now
+  // may a new slash command be taken as one of Claude Code's own (see the top of this file).
+  const cmds = names(init.slash_commands).filter(s => !BUNDLED_COMMANDS.has(s))
+  const shady = cmds.filter(s => !BARE_COMMAND.test(s))
+  if (shady.length) return bad(`a slash command from a plugin or an MCP server was loaded: ${shady.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}`)
+  if (cmds.length > MAX_NEW_COMMANDS) return added(`${cmds.length} slash commands at once, more than a release adds, such as`, cmds)
   if (init.sandbox_enabled !== true) return bad('the sandbox was not on')
   if (init.permissionMode !== 'dontAsk') return bad(`the permission mode was ${String(init.permissionMode)}, not dontAsk`)
   if (o.keyHelper) {
     // The job is billed to an API key; any other source (a plan login, an environment key) means the bill would go somewhere else.
     if (init.apiKeySource !== 'apiKeyHelper') return bad(`the API key did not come from the job's key file (source: ${String(init.apiKeySource).slice(0, 40)})`)
   } else if (init.apiKeySource === 'apiKeyHelper') return bad('the key came from a helper program')
-  return { ok: true }
+  return cmds.length ? { ok: true, newCommands: cmds } : { ok: true }
+}
+
+/** The most names kept in the seen-names file. */
+export const MAX_SEEN_NAMES = 200
+
+/**
+ * The names never reported before, so the owner hears about each new command once. The names already told are kept
+ * in a small file (`file`, bounded to the newest MAX_SEEN_NAMES) so a restart does not repeat them.
+ */
+export async function noticeNewCommands(list: readonly string[], file: string): Promise<string[]> {
+  let known: string[] = []
+  try {
+    const v = JSON.parse(await readFile(file, 'utf8'))
+    if (Array.isArray(v)) known = v.filter((x): x is string => typeof x === 'string')
+  } catch { /* none yet, or unreadable: start again */ }
+  const have = new Set(known)
+  const fresh = [...new Set(list)].filter(n => !have.has(n))
+  if (!fresh.length) return []
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 }).catch(() => {})
+  await writeFileAtomic(file, `${JSON.stringify([...known, ...fresh].slice(-MAX_SEEN_NAMES))}\n`, { mode: 0o600 }).catch(() => {})
+  return fresh
 }

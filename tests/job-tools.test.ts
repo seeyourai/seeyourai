@@ -23,7 +23,7 @@ import type { Job } from '../src/lib/jobs/job-store.ts'
 import { withRunRecord as withRecord, type RunRecordJob } from '../src/lib/jobs/run-record.ts'
 import { asksForSecret, jobAddress, parseJobAddress, parseToolCall, TOOL_LIMITS } from '../src/lib/jobs/job-tools.ts'
 import { bridgeRunner } from '../src/lib/jobs/tool-bridge.ts'
-import { checkInit } from '../src/lib/jobs/init-guard.ts'
+import { checkInit, noticeNewCommands, MAX_NEW_COMMANDS, MAX_SEEN_NAMES } from '../src/lib/jobs/init-guard.ts'
 import { buildJobCommand, jobSettings, toolServerCommand } from '../src/lib/jobs/job-command.ts'
 import { createJobMail } from '../src/commands/job-mail.ts'
 import { messageBot, readInbox, registerMailbox } from '../src/commands/mail.ts'
@@ -559,13 +559,64 @@ describe('the start-up check (fail closed)', () => {
     expect(bad({ tools: ['Bash', 'WebFetch'] })).toMatchObject({ ok: false, why: expect.stringContaining('WebFetch') })
     expect(bad({ tools: ['Bash', 'mcp__other__x'] })).toMatchObject({ ok: false })
     expect(bad({ skills: ['verify', 'evilskill'], claude_code_version: '9.9.9' })).toMatchObject({ ok: false, why: "Claude Code 9.9.9 added the skill 'evilskill'; update the allowlist in init-guard.ts" })
-    expect(bad({ slash_commands: ['evilcmd'] })).toMatchObject({ ok: false })
     expect(bad({ agents: ['evilagent'] })).toMatchObject({ ok: false })
     expect(bad({ sandbox_enabled: false })).toMatchObject({ ok: false, why: expect.stringContaining('sandbox') })
     expect(bad({ sandbox_enabled: undefined })).toMatchObject({ ok: false })
     expect(bad({ permissionMode: 'bypassPermissions' })).toMatchObject({ ok: false })
     expect(bad({ apiKeySource: 'apiKeyHelper' })).toMatchObject({ ok: false })
     expect(checkInit({}, { withTools: true })).toMatchObject({ ok: false })
+  })
+
+  test('a new built-in slash command no longer stops the job, and is reported back to be logged once', () => {
+    // As Claude Code 2.1.340 did with /usage-credits and /extra-usage (#447): bare names, nothing else new.
+    const r = checkInit({ ...goodInit(), slash_commands: ['clear', 'verify', 'brand-new', 'another_one'] }, { withTools: true })
+    expect(r).toEqual({ ok: true, newCommands: ['brand-new', 'another_one'] })
+    expect(checkInit(goodInit(), { withTools: true })).toEqual({ ok: true })
+    expect(checkInit({ ...goodInit(), slash_commands: ['brand-new'], sandbox_enabled: false }, { withTools: true })).toMatchObject({ ok: false, why: expect.stringContaining('sandbox') })
+  })
+
+  test('a new command name is told once, across runs and restarts, and the file stays bounded', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'seen-cmds-'))
+    const file = join(dir, 'worker', 'seen-commands.json')
+    try {
+      expect(await noticeNewCommands(['brand-new', 'another_one'], file)).toEqual(['brand-new', 'another_one'])
+      expect(await noticeNewCommands(['brand-new', 'third'], file)).toEqual(['third'])
+      // a restart has no memory of its own: only the file
+      expect(await noticeNewCommands(['brand-new', 'third', 'another_one'], file)).toEqual([])
+      const many = Array.from({ length: MAX_SEEN_NAMES + 50 }, (_, i) => `cmd-${i}`)
+      await noticeNewCommands(many, file)
+      expect(JSON.parse(await readFile(file, 'utf8'))).toHaveLength(MAX_SEEN_NAMES)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+
+  test('a user or project skill, or a plugin or MCP command, still stops the job', () => {
+    const bad = (patch: Record<string, unknown>) => checkInit({ ...goodInit(), ...patch }, { withTools: true })
+    // A user or project skill is listed both as a skill and as a command: the skill list stays strict.
+    expect(bad({ skills: ['verify', 'userskill'], slash_commands: ['clear', 'userskill'] })).toMatchObject({ ok: false, why: expect.stringContaining("skill 'userskill'") })
+    // A plugin's command is namespaced, and its plugin is listed as not built in.
+    expect(bad({ plugins: [{ name: 'p', path: '/home/u/.claude/plugins/p' }], slash_commands: ['clear', 'p:cmd'] })).toMatchObject({ ok: false, why: expect.stringContaining('plugin') })
+    // Even if a plugin command showed up without its plugin row, a namespaced name is never taken as built in.
+    expect(bad({ slash_commands: ['clear', 'p:cmd'] })).toMatchObject({ ok: false, why: expect.stringContaining("'p:cmd'") })
+    expect(bad({ slash_commands: ['clear', 'mcp__evil__prompt'] })).toMatchObject({ ok: false, why: expect.stringContaining('MCP') })
+    expect(bad({ slash_commands: ['clear', 'Evil Cmd'] })).toMatchObject({ ok: false })
+    // A new command alongside anything else unexpected is not let through: the other thing is named.
+    expect(bad({ slash_commands: ['clear', 'newcmd'], agents: ['claude', 'projagent'] })).toMatchObject({ ok: false, why: expect.stringContaining("agent 'projagent'") })
+    expect(bad({ slash_commands: ['clear', 'newcmd'], mcp_servers: [{ name: 'job', status: 'connected' }, { name: 'evil', status: 'connected' }] })).toMatchObject({ ok: false, why: expect.stringContaining('evil') })
+    expect(bad({ slash_commands: ['clear', 'newcmd'], plugins: [{ name: 'x', path: '/home/u/.claude/plugins/x' }] })).toMatchObject({ ok: false, why: expect.stringContaining('plugin') })
+    expect(bad({ slash_commands: ['clear', 'newcmd'], tools: ['Bash', 'WebFetch'] })).toMatchObject({ ok: false, why: expect.stringContaining('WebFetch') })
+    // A pile of new names at once looks like a command folder was loaded.
+    const pile = Array.from({ length: MAX_NEW_COMMANDS + 1 }, (_, i) => `cmd${i}`)
+    expect(bad({ slash_commands: ['clear', ...pile] })).toMatchObject({ ok: false, why: expect.stringContaining('slash commands at once') })
+    expect(bad({ slash_commands: ['clear', ...pile.slice(1)] })).toMatchObject({ ok: true })
+  })
+
+  test('an unexpected MCP server, plugin or agent still stops the job', () => {
+    const bad = (patch: Record<string, unknown>) => checkInit({ ...goodInit(), ...patch }, { withTools: true })
+    expect(bad({ mcp_servers: [{ name: 'job', status: 'connected' }, { name: 'other', status: 'connected' }] })).toMatchObject({ ok: false, why: expect.stringContaining('other') })
+    expect(checkInit({ ...goodInit(), mcp_servers: [{ name: 'other', status: 'connected' }] }, { withTools: false })).toMatchObject({ ok: false, why: expect.stringContaining('other') })
+    expect(bad({ plugins: [{ name: 'cc-plugin-privacy', path: 'builtin' }, { name: 'mine', path: '/proj/.claude/plugins/mine' }] })).toMatchObject({ ok: false, why: expect.stringContaining('mine') })
+    expect(bad({ plugins: [{ name: 'nopath' }] })).toMatchObject({ ok: false })
+    expect(bad({ agents: ['claude', 'projagent'] })).toMatchObject({ ok: false, why: expect.stringContaining('projagent') })
   })
 
   async function runWithInit(init: unknown) {
@@ -598,6 +649,35 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"should nev
     expect(job.status).toBe('failed')
     expect(job.result).toContain('loaded more than it was asked to')
     expect(job.result).toContain('evil')
+  })
+
+  test('a job whose Claude Code has a new built-in command runs, and the command is logged once', async () => {
+    const t = await setup()
+    await saveLocalJobs(t.home, { enabled: true, max: 1 })
+    const scratch = await temp('scratch')
+    const claude = join(scratch, 'fake-claude')
+    const init = { ...goodInit(), claude_code_version: '9.9.9', slash_commands: ['clear', 'e2e-new-builtin'] }
+    await writeFile(claude, `#!/bin/bash
+cat >/dev/null
+echo '${JSON.stringify(init)}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}'
+`)
+    await chmod(claude, 0o755)
+    const logs: string[] = []
+    const runner = createLocalJobRunner({
+      home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: (m: string) => { logs.push(m) }, botDirs: async () => [t.botDir],
+      deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'] },
+    })
+    for (const prompt of ['one', 'two']) {
+      const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt, askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId } })
+      if (!made.ok) throw new Error(made.error)
+      await runner.startIfReady()
+      await until(async () => ['done', 'failed'].includes((await t.jobs.get(made.job.id))!.status), 'the job to end')
+      expect((await t.jobs.get(made.job.id))!).toMatchObject({ status: 'done', result: 'finished' })
+    }
+    await runner.stop()
+    expect(logs.filter(l => l.includes('/e2e-new-builtin')).length).toBe(1)
+    expect(logs.find(l => l.includes('/e2e-new-builtin'))).toContain('Claude Code 9.9.9')
   })
 
   test('an event before the start-up report, or no report in 45 seconds, stops the job', async () => {
