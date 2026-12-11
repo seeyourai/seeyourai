@@ -3,13 +3,14 @@
 
 import type { AiSetup } from '../../../src/lib/ai-setup/types.ts'
 
-export function exampleAiSetup(computer: string, now: number): AiSetup {
+/** `spent`: tools whose meter shows nothing left (Grok with no reset time, Antigravity back at a set time). */
+export function exampleAiSetup(computer: string, now: number, spent = false): AiSetup {
   const models = (...ids: string[]) => ids.map(id => ({ id, label: id }))
   const usage = (windowLabel: string, pct: number) => ({
     group: '', window: windowLabel, windowLabel, pct, remainingPct: 100 - pct, resetsAt: null,
   })
   const account = 'person@example.com'
-  return {
+  const setup: AiSetup = {
     computer, readAt: new Date(now).toISOString(),
     tools: [
       { id: 'claude-code', installed: { version: '2.1.10' }, signedIn: { account, plan: 'Max', org: 'Example Org' },
@@ -24,4 +25,13 @@ export function exampleAiSetup(computer: string, now: number): AiSetup {
         usage: [{ ...usage('Weekly', 3), group: 'SuperGrok', windowLabel: '7-day' }], models: models('grok-build') },
     ],
   }
+  if (spent) {
+    const out = (id: string, resetsAt: string | null) => {
+      const tool = setup.tools.find(t => t.id === id)!
+      tool.usage = tool.usage!.map(w => ({ ...w, pct: 100, remainingPct: 0, resetsAt }))
+    }
+    out('grok', null)
+    out('antigravity', '2026-12-04T09:30:00Z')
+  }
+  return setup
 }
