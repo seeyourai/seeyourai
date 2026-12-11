@@ -84,6 +84,18 @@ const channels: Omit<Shot, 'size'> = {
 }
 
 export const scenes: Scene[] = [
+  shot('machines-insights-phone', 'Computers: this computer\'s specs, disk, and the space See Your AI uses per agent, on a phone', 'insights', {
+    ...still, path: '/machines', size: [390, 844],
+    init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+    ready: `!!document.querySelector('[data-testid="space-helperbot"]')`,
+    clip: '[data-testid="computer-insights"]',
+  }),
+  shot('machines-insights-desktop', 'Computers: this computer\'s specs, disk, and the space See Your AI uses per agent, on desktop', 'insights', {
+    ...still, path: '/machines', size: [1280, 880],
+    init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+    ready: `!!document.querySelector('[data-testid="space-helperbot"]')`,
+    clip: '[data-testid="computer-insights"]',
+  }),
   shot('machines-ai-setup-phone', 'Computers: installed AI tools, sign-in, plan usage and model counts on a phone', 'ai-setup', {
     ...still, path: '/machines', size: [390, 844],
     ready: text('Max plan'),

@@ -18,6 +18,7 @@ import { newestKnown, workerUpdateLine, workerUpdateResult } from '../update-hom
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
 import { WhatsNew } from '../components/WhatsNew.tsx'
+import { InsightsSection } from '../components/InsightsSection.tsx'
 import { AiSetupSection, PeerAiSetup } from '../components/AiSetupSection.tsx'
 import type { AiSetup } from '../../lib/ai-setup/types.ts'
 import { usePoll, type Async } from '../hooks.ts'
@@ -113,6 +114,7 @@ function ComputerCard({ peer, localSetup, onChanged }: { peer: Peer; localSetup:
             ))}
           </div>
         )}
+        {peer.self ? <InsightsSection /> : peer.reachable ? <InsightsSection computer={peer.name} title="Specs and space" /> : null}
         {peer.self ? <AiSetupSection setup={localSetup.data} pending={localSetup.loading} />
           : peer.reachable ? <PeerAiSetup computer={peer.name} />
           : <AiSetupSection />}
@@ -462,6 +464,7 @@ export function MachinesView() {
             <CardContent>
               <b>{localSetup.data?.computer ?? 'This computer'}</b>
               {localSetup.data && <span className="ml-2 text-xs text-dim">this computer</span>}
+              <InsightsSection />
               <AiSetupSection setup={localSetup.data} pending={localSetup.loading} />
             </CardContent>
           </Card>
