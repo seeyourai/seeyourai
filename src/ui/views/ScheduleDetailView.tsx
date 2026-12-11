@@ -233,7 +233,7 @@ export function ScheduleDetailView({ bot, name }: { bot: string; name: string })
   }
   return (
     <>
-      {state.error && <div className="mb-2.5"><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
+      {state.error && <div className="mb-2.5"><ErrorBox error="Can't reach the computer right now, retrying… (showing what was loaded before)" title={state.error} /></div>}
       <Detail d={state.data} onChanged={state.reload} actions={<ScheduleActions d={state.data} onChanged={state.reload} onRemoved={setRemoved} />} />
     </>
   )
