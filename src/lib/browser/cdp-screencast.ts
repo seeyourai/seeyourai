@@ -489,6 +489,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
             frameWidth: size.width,
             frameHeight: size.height,
             deviceScaleFactor,
+            cssWidth: fit?.cssWidth,
           })
           if (info) opts.onFrameInfo?.(info)
         }

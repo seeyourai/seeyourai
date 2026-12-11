@@ -83,6 +83,7 @@ describe('fit, pin and fit again', () => {
     await h.manager.ensure('helperbot')
     const { v } = h.viewer()
     await h.hub.open(v)
+    await h.hub.message(v, JSON.stringify({ t: 'takeover' }))
     await h.hub.message(v, h.size(1200, 800, 2))
     expect(h.resizes.at(-1)).toEqual([1200, 800, 2])
 
@@ -118,21 +119,31 @@ describe('fit, pin and fit again', () => {
     expect(pinnedLabel(null)).toBeNull()
   })
 
-  test('with two viewers the one that sized last wins, and leaving falls back to the other', async () => {
+  test('one page size: only the device that took over sets it; watchers never resize; leaving keeps it', async () => {
     const h = harness()
     await h.manager.ensure('helperbot')
     const a = h.viewer()
     const b = h.viewer()
     await h.hub.open(a.v)
     await h.hub.open(b.v)
+    // Nobody has control: a size from a viewer does not resize the page.
     await h.hub.message(a.v, h.size(1000, 700))
     await h.hub.message(b.v, h.size(500, 900, 2))
+    expect(h.resizes).toEqual([])
+    // Taking over applies that device's size, and later sizes from it follow its rotation.
+    await h.hub.message(b.v, JSON.stringify({ t: 'takeover' }))
     expect(h.resizes.at(-1)).toEqual([500, 900, 2])
+    await h.hub.message(b.v, h.size(900, 500, 2))
+    expect(h.resizes.at(-1)).toEqual([900, 500, 2])
+    // The watcher keeps sending sizes and the page ignores them, and it is told who has control.
+    const n = h.resizes.length
     await h.hub.message(a.v, h.size(1000, 701))
-    expect(h.resizes.at(-1)).toEqual([1000, 701, 1])
-    h.hub.close(a.v)
+    expect(h.resizes).toHaveLength(n)
+    expect(JSON.parse(a.sent.at(-1)!)).toMatchObject({ controlling: false, controlledBy: 'Alex' })
+    // The controller leaves: the page keeps its size.
+    h.hub.close(b.v)
     await Promise.resolve()
-    expect(h.resizes.at(-1)).toEqual([500, 900, 2])
+    expect(h.resizes).toHaveLength(n)
   })
 
   test('the agent can read the last viewer size and any pin', async () => {
@@ -140,6 +151,7 @@ describe('fit, pin and fit again', () => {
     await h.manager.ensure('helperbot')
     const { v } = h.viewer()
     await h.hub.open(v)
+    await h.hub.message(v, JSON.stringify({ t: 'takeover' }))
     await h.hub.message(v, h.size(1200, 800, 2))
     expect(h.hub.status('helperbot')).toMatchObject({ running: true, viewers: 1, viewer: { width: 1200, height: 800, scale: 2 }, pinned: null, viewport: 'viewer' })
     await h.hub.setViewport('helperbot', { width: 390, height: 844 })

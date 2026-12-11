@@ -3,7 +3,7 @@
 // address bar, back, forward, reload, and clicks, scrolling, and typing on the picture.
 // Input is sent only while this viewer has taken over. The server checks the owner on every message.
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeftIcon, KeyboardIcon, ArrowRightIcon, ExternalLinkIcon, GlobeIcon, RotateCwIcon } from 'lucide-react'
 import { cn } from 'cn'
@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { browserPopoutHref, canPopOut, messagesForInput, paneHidden, pinnedLabel, POPOUT_CHANNEL, type PopoutMsg } from './browser-input.ts'
 import { browserPlayerEnv, createVideoPlayer, videoSupported } from './browser-video.ts'
-import { isPhoneLike, keyboardWanted, takeoverFullScreen } from './browser-keyboard.ts'
+import { isPhoneLike, keyboardWanted, takeoverFullScreen, takeoverPageSize, typeBarWanted } from './browser-keyboard.ts'
 import { createSizeReporter, pageRect, requestedSize, RESIZE_DEBOUNCE_MS } from './browser-size.ts'
 
 interface BrowserStateMsg {
@@ -21,6 +21,8 @@ interface BrowserStateMsg {
   url?: string
   title?: string
   controlling?: boolean
+  /** Set for a watcher while another device has taken over. */
+  controlledBy?: string
   /** The page's own size in CSS pixels. The picture is laid out from this, not from its pixel size. */
   page?: { width: number; height: number }
   /** Set while the agent holds the page at a size. */
@@ -95,6 +97,9 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   const [denied, setDenied] = useState<string | null>(null)
   const [hasFrame, setHasFrame] = useState(false)
   const [controlling, setControlling] = useState(false)
+  const [editable, setEditable] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [controlledBy, setControlledBy] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
   const [page, setPage] = useState<{ width: number; height: number } | null>(null)
@@ -107,6 +112,8 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   const dragScrollRef = useRef(false)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const reportRef = useRef<((size: { width: number; height: number; scale: number }) => void) | null>(null)
+  const measureRef = useRef<(() => void) | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const editingUrl = useRef(false)
   const urlRef = useRef('')
@@ -115,6 +122,22 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [wide, setWide] = useState(() => typeof window !== 'undefined' && canPopOut(window.innerWidth, window.matchMedia?.('(pointer: coarse)').matches ?? false))
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean; pointerType: string } | null>(null)
+
+  // Taking over (or handing back) moves the picture between a full-screen layer and the pane, which makes a new
+  // canvas element. Copy the last picture onto it so the pane is never blank until the page changes.
+  // The picture moves to a new canvas element when taking over changes the layout. React may attach the new
+  // element before or after it detaches the old one, so a detach never forgets the live canvas: draws go to
+  // the newest element, and its pixels are copied from the one it replaces.
+  const setCanvas = useCallback((el: HTMLCanvasElement | null) => {
+    if (!el) return
+    const prev = canvasRef.current
+    canvasRef.current = el
+    if (prev && prev !== el && prev.width > 0 && prev.height > 0) {
+      el.width = prev.width
+      el.height = prev.height
+      el.getContext('2d')?.drawImage(prev, 0, 0)
+    }
+  }, [])
 
   controllingRef.current = controlling
   dragScrollRef.current = dragScroll
@@ -222,6 +245,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
             return
           }
           if (msg.t === 'focus') {
+            setEditable(Boolean(msg.editable))
             setKeyboard(k => keyboardWanted(k, { t: 'focus', editable: Boolean(msg.editable) }))
             return
           }
@@ -236,6 +260,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
             setUrl(nextUrl)
             setTitle(msg.title ?? '')
             setControlling(Boolean(msg.controlling))
+            setControlledBy(msg.controlling ? null : msg.controlledBy ?? null)
             setPage(msg.page && msg.page.width > 0 && msg.page.height > 0 ? msg.page : null)
             setPinned(msg.pinned ?? null)
             if (!editingUrl.current) setDraft(nextUrl)
@@ -286,15 +311,8 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
 
     connect()
 
-    const ro = typeof ResizeObserver !== 'undefined' && stageRef.current
-      ? new ResizeObserver(entries => {
-          const r = entries[0]?.contentRect
-          if (r) setBox({ width: r.width, height: r.height })
-          const size = r ? requestedSize(r.width, r.height, window.devicePixelRatio) : null
-          if (size) reporter.report(size)
-        })
-      : null
-    if (ro && stageRef.current) ro.observe(stageRef.current)
+    reportRef.current = size => reporter.report(size)
+    measureRef.current = measure
 
     const onResizeWin = () => {
       const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false
@@ -307,24 +325,10 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     window.addEventListener('orientationchange', onResizeWin)
     window.visualViewport?.addEventListener('resize', onResizeWin)
 
-    const stage = stageRef.current
-    const onWheel = (e: WheelEvent) => {
-      if (!controllingRef.current) return
-      e.preventDefault()
-      const point = imagePoint(e)
-      // A wheel over the letterbox (outside the drawn picture) does nothing, like a click there.
-      if (!point || point.x < 0 || point.y < 0 || point.x > point.displayWidth || point.y > point.displayHeight) return
-      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? stage?.clientHeight || 600 : 1
-      send({ t: 'wheel', ...point, deltaX: e.deltaX * unit, deltaY: e.deltaY * unit })
-    }
-    stage?.addEventListener('wheel', onWheel, { passive: false })
-
     return () => {
       gone = true
       if (reconnectTimer) clearTimeout(reconnectTimer)
-      ro?.disconnect()
       reporter.dispose()
-      stage?.removeEventListener('wheel', onWheel)
       window.removeEventListener('resize', onResizeWin)
       window.removeEventListener('orientationchange', onResizeWin)
       window.visualViewport?.removeEventListener('resize', onResizeWin)
@@ -338,13 +342,44 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   const canDrive = controlling && running && !denied
   const fullScreen = takeoverFullScreen(controlling, phone) && !popout
 
-  useEffect(() => { if (!controlling) setKeyboard(k => keyboardWanted(k, { t: 'handback' })) }, [controlling])
-  // The input takes keys only while the keyboard is wanted: blur closes it, a fresh focus after inputMode flips opens it.
+  // The stage is a NEW element when taking over moves the picture to the full-screen layer (and back), so what
+  // watches its size, and the wheel, are attached to whichever stage is on screen now.
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(entries => {
+          const r = entries[0]?.contentRect
+          if (r) setBox({ width: r.width, height: r.height })
+          const size = r ? requestedSize(r.width, r.height, window.devicePixelRatio) : null
+          if (size) reportRef.current?.(size)
+        })
+      : null
+    ro?.observe(stage)
+    measureRef.current?.()
+    const onWheel = (e: WheelEvent) => {
+      if (!controllingRef.current) return
+      e.preventDefault()
+      const point = imagePoint(e)
+      // A wheel over the letterbox (outside the drawn picture) does nothing, like a click there.
+      if (!point || point.x < 0 || point.y < 0 || point.x > point.displayWidth || point.y > point.displayHeight) return
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? stage.clientHeight || 600 : 1
+      send({ t: 'wheel', ...point, deltaX: e.deltaX * unit, deltaY: e.deltaY * unit })
+    }
+    stage.addEventListener('wheel', onWheel, { passive: false })
+    return () => { ro?.disconnect(); stage.removeEventListener('wheel', onWheel) }
+  }, [fullScreen, running, denied])
+
+  useEffect(() => { if (!controlling) { setKeyboard(k => keyboardWanted(k, { t: 'handback' })); setEditable(false) } }, [controlling])
+  // Android opens the keyboard only for a focus made inside the user's tap, so the input is focused there (see
+  // focusInput) and this effect only flips inputMode on the already-focused input: 'text' asks for the keyboard,
+  // 'none' keeps it closed.
   useEffect(() => {
     const el = inputRef.current
     if (!el || !phone) return
-    el.blur()
-    if (keyboard && canDrive) el.focus({ preventScroll: true })
+    el.inputMode = keyboard ? 'text' : 'none'
+    if (!keyboard && document.activeElement === el) el.blur()
+    if (!keyboard && canDrive) el.focus({ preventScroll: true })
   }, [keyboard, phone, canDrive])
   // The page is drawn by its CSS size (so a 2x page is not drawn small); a pinned size letterboxes the same way.
   const shown = box ? pageRect(box, page, null) : null
@@ -369,9 +404,40 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     return () => el.removeEventListener('beforeinput', onNative)
   }, [canDrive, !hasFrame])
 
+  /** Called synchronously from a tap: focus the page input now, with or without the keyboard. */
+  const focusInput = (keyboardOn: boolean) => {
+    const el = inputRef.current
+    if (!el) return
+    el.inputMode = keyboardOn ? 'text' : 'none'
+    el.focus({ preventScroll: true })
+  }
+
+  const sendTyped = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!canDrive || !typed) return
+    send({ t: 'text', text: typed })
+    setTyped('')
+  }
+
   const go = (body: unknown) => {
     setNotice(null)
     send(body)
+  }
+
+  /**
+   * On a phone, taking over fills the screen, so the takeover carries that size: the page is resized once, to
+   * fit the full screen, instead of first to the small pane it is leaving.
+   */
+  const takeOverBody = () => {
+    const stage = stageRef.current
+    const root = stage?.parentElement
+    if (phone && !popout && stage && root) {
+      const vv = window.visualViewport
+      const viewport = { width: vv?.width ?? window.innerWidth, height: vv?.height ?? window.innerHeight }
+      const size = takeoverPageSize(viewport, root.offsetHeight - stage.offsetHeight, window.devicePixelRatio)
+      if (size) return { t: 'takeover', ...size }
+    }
+    return { t: 'takeover' }
   }
 
   const onAddress = (e: React.FormEvent) => {
@@ -443,6 +509,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     if (!d || d.id !== e.pointerId) return
     drag.current = null
     if (e.pointerType === 'mouse') e.currentTarget.focus({ preventScroll: true })
+    else if (!d.moved) focusInput(false)
     const point = imagePoint(e, d.pointerType === 'mouse')
     if (!point || !canDrive) return
     if (d.pointerType === 'mouse' && !dragScrollRef.current) go({ t: 'pointer', phase: 'up', ...point })
@@ -490,7 +557,12 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
               aria-label="Keyboard"
               aria-pressed={keyboard}
               title="Show or hide the keyboard"
-              onClick={() => setKeyboard(k => keyboardWanted(k, { t: 'button' }))}
+              onPointerDown={e => e.preventDefault()}
+              onClick={() => {
+                const next = keyboardWanted(keyboard, { t: 'button' })
+                focusInput(next)
+                setKeyboard(next)
+              }}
             >
               <KeyboardIcon />
             </Button>
@@ -515,7 +587,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
             className={cn('shrink-0', !(wide && !popout) && 'ml-auto')}
             aria-pressed={controlling}
             disabled={!running || Boolean(denied)}
-            onClick={() => go(controlling ? { t: 'handback' } : { t: 'takeover' })}
+            onClick={() => go(controlling ? { t: 'handback' } : takeOverBody())}
           >
             {controlling ? 'Hand back' : 'Take over'}
           </Button>
@@ -544,7 +616,8 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
         {notice && <p className="px-1 text-xs text-destructive" role="status">{notice}</p>}
       </div>
 
-      <div ref={stageRef} data-vaul-no-drag className="relative flex min-h-60 flex-1 items-center justify-center overflow-hidden bg-muted/30">
+      {/* In full screen the open keyboard leaves little room: the picture gives way so the Type bar stays above it. */}
+      <div ref={stageRef} data-vaul-no-drag className={cn('relative flex flex-1 items-center justify-center overflow-hidden bg-muted/30', fullScreen ? 'min-h-0' : 'min-h-60')}>
         {denied ? (
           <p className="px-4 text-center text-sm text-muted-foreground" role="status">{denied}</p>
         ) : !running ? (
@@ -556,13 +629,16 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
         ) : (
           <>
             <canvas
-              ref={canvasRef}
+              ref={setCanvas}
               role="img"
               aria-label={title || url || `${bot} browser`}
               className={cn('pointer-events-none', !shown && 'size-full object-contain', !hasFrame && 'hidden')}
               style={shown ? { position: 'absolute', left: shown.x, top: shown.y, width: shown.width, height: shown.height } : undefined}
             />
             {!hasFrame && <p className="text-xs text-muted-foreground" role="status">Waiting for frame…</p>}
+            {controlledBy && !controlling && (
+              <span className="pointer-events-none absolute left-2 top-2 rounded bg-background/85 px-2 py-0.5 text-xs text-foreground shadow-sm" role="status">{controlledBy} has control</span>
+            )}
             {label && (
               <span className="pointer-events-none absolute right-2 top-2 rounded bg-background/85 px-2 py-0.5 text-xs text-muted-foreground shadow-sm" role="status">{label}</span>
             )}
@@ -597,6 +673,24 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
               />
             )}
           </>
+        )}
+        {/* Over the picture, not below it: showing it must not shrink the pane, or the remote page would be resized. */}
+        {canDrive && typeBarWanted(controlling, phone, editable) && (
+          <form className="absolute inset-x-0 bottom-0 z-10 flex items-center gap-1 border-t border-border bg-background/95 px-2 py-1.5" onSubmit={sendTyped}>
+            <Input
+              aria-label="Type into the page"
+              value={typed}
+              enterKeyHint="send"
+              autoCapitalize="off"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Type here, then Send"
+              className="min-w-0 flex-1 text-base"
+              onChange={e => setTyped(e.target.value)}
+            />
+            <Button type="submit" size="sm" disabled={!typed}>Send</Button>
+          </form>
         )}
       </div>
     </div>

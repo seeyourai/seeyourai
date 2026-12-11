@@ -218,6 +218,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       url: meta.url,
       title: meta.title,
       controlling: holding(bot, viewer),
+      ...(control.get(bot) && !holding(bot, viewer) ? { controlledBy: control.get(bot)!.viewer.data.who } : {}),
       // The page's own size in CSS pixels: the picture is drawn from this, not from its pixel size.
       ...(f ? { page: { width: Math.round(f.deviceWidth), height: Math.round(f.deviceHeight) } } : {}),
       ...(pinned ? { pinned: { width: pinned.width, height: pinned.height, scale: pinned.scale } } : {}),
@@ -409,6 +410,15 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     control.set(bot, held)
     opts.manager.setOwnerControlled(bot, true)
     armIdle(bot)
+    // The device that takes over sets the page size (fits its screen).
+    const own = viewerSizes.get(viewer)
+    if (own) {
+      const r = getRelay(bot)
+      r.active = viewer
+      r.size = own
+      r.lastViewer = own
+      void applySize(bot).catch(() => {})
+    }
     log(`daemon: BROWSER CONTROL ${bot} taken by ${viewer.data.who}`)
     broadcastState(bot, true, getRelay(bot).meta)
   }
@@ -569,8 +579,9 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       const size = clampViewerSize({ width: m.width, height: m.height, scale: m.scale })
       if (!size) return
       const r = getRelay(bot)
-      // The newest size wins: whoever resized last is the one being watched.
+      // One browser, one page size: only the device that has taken over sets it. Others keep theirs for later.
       viewerSizes.set(viewer, size)
+      if (!holding(bot, viewer)) return
       r.active = viewer
       r.size = size
       r.lastViewer = size
@@ -579,6 +590,9 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     }
 
     if (m.t === 'takeover') {
+      // A phone sends the size it will have once full screen, so the page is resized once, to that size.
+      const size = m.width === undefined ? null : clampViewerSize({ width: m.width, height: m.height, scale: m.scale })
+      if (size) viewerSizes.set(viewer, size)
       takeOver(viewer)
       return
     }
@@ -843,17 +857,8 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       const rel = relays.get(bot)
       if (rel && rel.active === viewer) {
         // Fall back to the newest remaining window that has told us its size.
+        // The page keeps its size; only a device that takes over changes it.
         rel.active = null
-        for (const other of [...set].reverse()) {
-          const own = viewerSizes.get(other)
-          if (own) {
-            rel.active = other
-            rel.size = own
-            rel.lastViewer = own
-            void applySize(bot).catch(() => {})
-            break
-          }
-        }
       }
       opts.manager.setViewerCount(bot, set.size)
       if (set.size === 0) {

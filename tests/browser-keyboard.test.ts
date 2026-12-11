@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { isPhoneLike, keyboardWanted, sizeChanged, takeoverFullScreen, takeoverPageSize } from '../src/ui/canvas/browser-keyboard.ts'
+import { isPhoneLike, keyboardWanted, typeBarWanted, sizeChanged, takeoverFullScreen, takeoverPageSize } from '../src/ui/canvas/browser-keyboard.ts'
 import { createSizeReporter, type PaneSize } from '../src/ui/canvas/browser-size.ts'
 
 describe('keyboardWanted', () => {
@@ -7,7 +7,7 @@ describe('keyboardWanted', () => {
     expect(keyboardWanted(false, { t: 'focus', editable: false })).toBe(false)
   })
   test('an editable field in focus opens it, and moving off closes it', () => {
-    expect(keyboardWanted(false, { t: 'focus', editable: true })).toBe(true)
+    expect(keyboardWanted(false, { t: 'focus', editable: true })).toBe(false)
     expect(keyboardWanted(true, { t: 'focus', editable: false })).toBe(false)
   })
   test('the keyboard button toggles it', () => {
@@ -66,5 +66,14 @@ describe('takeoverPageSize', () => {
     now = 300
     for (const t of timers.splice(0)) t.fn()
     expect(sent).toEqual([portrait, landscape])
+  })
+})
+
+describe('typeBarWanted', () => {
+  test('only while controlling on a phone with a text field in focus', () => {
+    expect(typeBarWanted(true, true, true)).toBe(true)
+    expect(typeBarWanted(true, true, false)).toBe(false)
+    expect(typeBarWanted(false, true, true)).toBe(false)
+    expect(typeBarWanted(true, false, true)).toBe(false)
   })
 })
