@@ -1209,6 +1209,13 @@ export const api = {
     registerNames(l.bots)
     return l
   }),
+  /** This computer's agents only: answers at once, never waits on peer discovery (a first paint before `bots` arrives). */
+  botsHere: () => getJSON<BotList>('/api/bots?local=1').then(l => {
+    registerBots(l.bots.map(b => b.bot))
+    registerPictures(l.bots)
+    registerNames(l.bots)
+    return l
+  }),
   permissions: (bot: string) => getJSON<BotPermissions>(`/api/bot/${encodeURIComponent(bot)}/permissions`),
   /** Allow or Deny one prompt, by its pid. A 409 = answered (or closed) already. */
   answerPermission: (bot: string, pid: string, behavior: 'allow' | 'deny') =>

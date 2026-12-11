@@ -99,6 +99,9 @@ export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatS
   const navTabs = tabs.filter(t => t.id !== 'chat')
   const showChatTools = tab === 'chat' && (!!chatSearch || !!chatShared || !!channels?.can || !!sidePanel?.available || !!canvas)
 
+  // Radix closes the menu as the pick returns; the canvas work (it mounts a heavy view) runs a tick later,
+  // so the menu is not left painted for about a second on a phone while that work blocks.
+  const pickCanvas = () => { setTimeout(canvas?.reopen ?? (() => {}), 0) }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -117,7 +120,7 @@ export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatS
         {showChatTools && (
           <>
             {canvas && (
-              <DropdownMenuItem className="min-h-10 gap-2.5 px-2.5 text-sm" data-testid="menu-canvas" onSelect={canvas.reopen}>
+              <DropdownMenuItem className="min-h-10 gap-2.5 px-2.5 text-sm" data-testid="menu-canvas" onSelect={pickCanvas}>
                 <LayoutPanelLeftIcon className="size-4 text-muted-foreground" aria-hidden="true" />
                 <span className="truncate">Canvas{canvas.title ? `: ${canvas.title}` : ''}</span>
               </DropdownMenuItem>

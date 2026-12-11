@@ -17,6 +17,7 @@ import { mkdtempSync } from './tmp'
 interface Route { kind: string; tab: string; to?: string; bot?: string; botTab?: string; unknown?: true }
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
+const { pollStore } = await ui('shared-poll.ts') as { pollStore: { prime(key: string, data: unknown): void } }
 const { parseRoute, destOf } = (await ui('App.tsx')) as { parseRoute(p: string): Route; destOf(r: Route): string }
 const { NotificationsView } = (await ui('views/NotificationsView.tsx')) as { NotificationsView: () => null }
 const { App } = (await ui('App.tsx')) as { App: () => null }
@@ -200,7 +201,29 @@ describe('no bottom tab bar', () => {
     expect(home).toContain('aria-label="Menu"')
   })
 
+  test('until the agent data arrives the header shows a blank picture and the short name, no initials and no @host', () => {
+    pollStore.prime('bots', undefined)
+    pollStore.prime('peers', undefined)
+    for (const href of ['/bot/helperbot', '/bot/helperbot%40demo-mac']) {
+      const header = layout(href).split('</header>')[0]!
+      expect(header).toContain('data-testid="topbar-skeleton"')
+      expect(header).not.toContain('data-testid="bot-picture"')
+      expect(header).toContain('>helperbot</h1>')
+      expect(header).not.toContain('@demo')
+    }
+  })
+
   test("a bot's page has the bot in the header (picture, name@host, Call and Menu); no other page does", () => {
+    // The agent data as the page reads it once it has arrived.
+    pollStore.prime('bots', { bots: [{ bot: 'helperbot', running: true, channels: [] }] })
+    pollStore.prime('peers', { peers: [{ name: 'demo-mac', self: true, reachable: true, bots: [{ name: 'helperbot' }] }] })
+    try { loadedHeaderChecks() } finally {
+      pollStore.prime('bots', undefined)
+      pollStore.prime('peers', undefined)
+    }
+  })
+
+  const loadedHeaderChecks = () => {
     for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/bot/helperbot%40demo-mac']) {
       const html = layout(href)
       const header = html.slice(html.indexOf('<header class="topbar">'), html.indexOf('</header>'))
@@ -216,8 +239,7 @@ describe('no bottom tab bar', () => {
       expect(html).not.toContain('topbar-bot')
       expect(html).toContain('nav-current')
     }
-  })
-
+  }
   test('no page carries an "all bots" link: the Menu and the wordmark lead back to Bots', () => {
     for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/bot/helperbot/task/TASK-1', '/talk', '/talk?bot=helperbot', '/new', '/', '/more']) {
       const html = layout(href)
