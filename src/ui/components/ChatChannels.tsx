@@ -48,7 +48,21 @@ export function useChatChannels(bot: string | null): ChatChannels {
     if (isRemoteBot(b) && e instanceof ApiError) return { bot: b, failed: e.status, error: e.message }
     throw e
   })
-  const activity = usePoll(() => (bot ? read(bot) : Promise.resolve(null)), every, [bot])
+  // The other channels come from the agent's transcripts, a read of megabytes on its computer: not
+  // while the chat is opening. The first read waits until the page is idle (its messages drawn).
+  const [settled, setSettled] = useState<string | null>(null)
+  useEffect(() => {
+    if (!bot) return
+    const w = window as Window & { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void }
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(() => setSettled(bot), { timeout: 2000 })
+      return () => w.cancelIdleCallback?.(id)
+    }
+    const t = setTimeout(() => setSettled(bot), 600)
+    return () => clearTimeout(t)
+  }, [bot])
+  const on = bot && settled === bot ? bot : null
+  const activity = usePoll(() => (on ? read(on) : Promise.resolve(null)), on ? every : 0, [on])
   const { can, others, error, note } = channelsView(bot, activity.data, activity.error)
   return { filter, setFilter, showSchedules, setShowSchedules, can, others, error, note }
 }

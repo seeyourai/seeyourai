@@ -12,8 +12,7 @@
 // (GET /api/terminal-access, and again on the socket); a refusal is shown with what to do.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Terminal } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
+import type { Terminal } from '@xterm/xterm'
 import { api, ApiError, reconnectAfterSignIn, terminalSocketUrl, type TermAccess } from '../api.ts'
 import { keyBytes, withCtrl, type RowKey } from '../terminal-key-row.ts'
 import { Button } from '@/components/ui/button'
@@ -100,6 +99,16 @@ type Status = { state: 'connecting' | 'open' } | { state: 'closed'; why: string 
  */
 export const TYPING_IDLE_MS = 5 * 60_000
 
+type Xterm = typeof import('../xterm-entry.ts')
+/** Where the daemon serves xterm.js (commands/static-routes.ts): a bundle of its own, so a chat never loads it. Through a variable, so the page's own build leaves it alone. */
+const XTERM_URL = '/xterm.js'
+let xterm: Promise<Xterm> | null = null
+function loadXterm(): Promise<Xterm> {
+  const url: string = XTERM_URL
+  xterm ??= (import(/* @vite-ignore */ url) as Promise<Xterm>).catch(e => { xterm = null; throw e })
+  return xterm
+}
+
 function FullTerminal({ name }: { name: string }) {
   const host = useRef<HTMLDivElement | null>(null)
   const sock = useRef<WebSocket | null>(null)
@@ -138,62 +147,70 @@ function FullTerminal({ name }: { name: string }) {
   const sticky = (on: boolean) => { ctrl.current = on; setCtrlOn(on) }
 
   useEffect(() => {
-    if (!host.current) return
-    const t = new Terminal({
-      cursorBlink: true,
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'ui-monospace, monospace',
-      fontSize: 13,
-      scrollback: 2000,
-      theme: { background: '#0d1017', foreground: '#e6e8ee', cursor: '#f5a524' },
-    })
-    const fit = new FitAddon()
-    t.loadAddon(fit)
-    t.open(host.current)
-    fit.fit()
-    term.current = t
+    const el = host.current
+    if (!el) return
+    let gone = false
+    let stop: (() => void) | null = null
     setStatus({ state: 'connecting' })
-    typingRef.current = false
-    setTyping(false)
-    const ws = new WebSocket(terminalSocketUrl(name, t.cols, t.rows))
-    const controller = new AbortController()
-    const { signal } = controller
-    let opened = false
-    ws.binaryType = 'arraybuffer'
-    sock.current = ws
-    ws.onopen = () => { opened = true; setStatus({ state: 'open' }) }
-    ws.onmessage = e => t.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data as ArrayBuffer))
-    ws.onclose = e => {
-      setStatus({
-        state: 'closed',
-        why: e.code === 4403 ? (e.reason || 'Terminal was turned off for this device.')
-          : e.code === 4401 ? 'Signed out.'
-          : e.reason || (e.code === 1006 ? 'Could not connect: the agent may have stopped, or this device is not allowed.' : 'Closed.'),
+    loadXterm().then(({ Terminal, FitAddon }) => {
+      if (gone) return
+      const t = new Terminal({
+        cursorBlink: true,
+        fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'ui-monospace, monospace',
+        fontSize: 13,
+        scrollback: 2000,
+        theme: { background: '#0d1017', foreground: '#e6e8ee', cursor: '#f5a524' },
       })
-      if (opened || e.code !== 1006) return
-      // A failed upgrade hides its HTTP response from WebSocket. The access check can still
-      // read the refusal if the proof expired since the first check.
-      void reconnectAfterSignIn('/api/terminal-access', 'open Terminal', signal).then(ok => { if (ok === 'signed-in' && !signal.aborted) setAttempt(a => a + 1) })
-    }
-    const typed = t.onData(d => {
-      if (ctrl.current) { sticky(false); send(withCtrl(d)) } else send(d)
-    })
-    const resized = t.onResize(({ cols, rows }) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'size', cols, rows }))
-    })
-    const ro = new ResizeObserver(() => { try { fit.fit() } catch { /* not laid out */ } })
-    ro.observe(host.current)
-    return () => {
-      controller.abort()
-      ro.disconnect()
-      if (idle.current) clearTimeout(idle.current)
-      typed.dispose()
-      resized.dispose()
-      ws.onclose = null
-      ws.close()
-      t.dispose()
-      sock.current = null
-      term.current = null
-    }
+      const fit = new FitAddon()
+      t.loadAddon(fit)
+      t.open(el)
+      fit.fit()
+      term.current = t
+      setStatus({ state: 'connecting' })
+      typingRef.current = false
+      setTyping(false)
+      const ws = new WebSocket(terminalSocketUrl(name, t.cols, t.rows))
+      const controller = new AbortController()
+      const { signal } = controller
+      let opened = false
+      ws.binaryType = 'arraybuffer'
+      sock.current = ws
+      ws.onopen = () => { opened = true; setStatus({ state: 'open' }) }
+      ws.onmessage = e => t.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data as ArrayBuffer))
+      ws.onclose = e => {
+        setStatus({
+          state: 'closed',
+          why: e.code === 4403 ? (e.reason || 'Terminal was turned off for this device.')
+            : e.code === 4401 ? 'Signed out.'
+            : e.reason || (e.code === 1006 ? 'Could not connect: the agent may have stopped, or this device is not allowed.' : 'Closed.'),
+        })
+        if (opened || e.code !== 1006) return
+        // A failed upgrade hides its HTTP response from WebSocket. The access check can still
+        // read the refusal if the proof expired since the first check.
+        void reconnectAfterSignIn('/api/terminal-access', 'open Terminal', signal).then(ok => { if (ok === 'signed-in' && !signal.aborted) setAttempt(a => a + 1) })
+      }
+      const typed = t.onData(d => {
+        if (ctrl.current) { sticky(false); send(withCtrl(d)) } else send(d)
+      })
+      const resized = t.onResize(({ cols, rows }) => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'size', cols, rows }))
+      })
+      const ro = new ResizeObserver(() => { try { fit.fit() } catch { /* not laid out */ } })
+      ro.observe(el)
+      stop = () => {
+        controller.abort()
+        ro.disconnect()
+        if (idle.current) clearTimeout(idle.current)
+        typed.dispose()
+        resized.dispose()
+        ws.onclose = null
+        ws.close()
+        t.dispose()
+        sock.current = null
+        term.current = null
+      }
+    }, () => { if (!gone) setStatus({ state: 'closed', why: 'Could not load the terminal. Reload the page to try again.' }) })
+    return () => { gone = true; stop?.() }
   }, [name, attempt])
 
   // Full screen: the browser's own where it is allowed (an app's WebView may not), and in any case

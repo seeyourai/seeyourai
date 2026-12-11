@@ -13,9 +13,10 @@
 // socket sends { type: 'canvas', canvas } with the whole (small) state and an optional openView
 // for a live navigation request. The page also reads GET /api/bot/<name>/canvas when it opens.
 
-import { dirname } from 'node:path'
+import { statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { ServerWebSocket } from 'bun'
-import { defaultHome, readThread, threadPath, type ChatMessage } from './chat.ts'
+import { chatDir, defaultHome, readThreadTail, threadPath, type ChatMessage } from './chat.ts'
 import { FIRST_LOOK } from '../lib/channels/chat-page.ts'
 import { reactionsSig } from '../lib/channels/chat-reactions.ts'
 import { editSig } from '../lib/channels/chat-edits.ts'
@@ -43,6 +44,8 @@ export interface ChatSocketData {
   watcher?: OffThreadHandle
   canvasWatcher?: OffThreadHandle
   timer?: ReturnType<typeof setInterval>
+  /** Size and mtime of the thread and receipts files at the last push: unchanged = nothing new to send. */
+  filesSig?: string
   canvasTimer?: ReturnType<typeof setInterval>
 }
 
@@ -103,6 +106,16 @@ export function framesFor(msgs: readonly ChatMessage[], sent: number, reacted: M
   return { frames, sent: msgs.length }
 }
 
+/** A file's size and mtime, or '-' when it is not there. */
+function fileSig(file: string): string {
+  try {
+    const st = statSync(file)
+    return `${st.size}:${st.mtimeMs}`
+  } catch {
+    return '-'
+  }
+}
+
 export function chatWebSocketHandler() {
   const live = new Set<ServerWebSocket<ChatSocketData>>()
   async function pushCanvas(ws: ServerWebSocket<ChatSocketData>): Promise<void> {
@@ -129,11 +142,35 @@ export function chatWebSocketHandler() {
 
   async function push(ws: ServerWebSocket<ChatSocketData>): Promise<void> {
     const d = ws.data
-    const msgs = await readThread(d.home, d.bot, d.thread, 0)
+    // The poll below runs every few seconds on every open chat, and a long thread is megabytes:
+    // read it again only when the thread or the receipts file changed (every message, edit,
+    // reaction and receipt is an append to one of them).
+    const sig = `${fileSig(threadPath(d.home, d.bot, d.thread))}|${fileSig(join(chatDir(d.home, d.bot), RECEIPTS_FILE))}`
+    if (d.sent > 0 && sig === d.filesSig) return
+    d.filesSig = sig
     d.reacted ??= new Map()
-    // On open: the newest FIRST_LOOK, or, for a page that holds lines already, everything after its newest.
-    const resumeAt = d.resumeAfter ? msgs.findIndex(m => m.id === d.resumeAfter) : -1
-    const r = framesFor(msgs, d.sent, d.reacted, d.sent === 0 ? (resumeAt >= 0 ? resumeAt + 1 : msgs.length - FIRST_LOOK) : 0)
+    // Only the end of the thread is read: on open the newest FIRST_LOOK (and the page's newest, to
+    // resume after it); later, from the oldest message this client was sent. That one is the first
+    // key of `reacted` (a Map keeps the order ids were added, and they are added oldest first).
+    const opening = d.sent === 0 && d.reacted.size === 0
+    const oldest: string | undefined = opening ? undefined : d.reacted.keys().next().value
+    const anchors = opening ? (d.resumeAfter ? [d.resumeAfter] : []) : (oldest ? [oldest] : [])
+    let msgs = await readThreadTail(d.home, d.bot, d.thread, { newest: FIRST_LOOK, anchors })
+    let replayFrom = 0
+    if (opening) {
+      // The newest FIRST_LOOK, or, for a page that holds lines already, everything after its newest.
+      const resumeAt = d.resumeAfter ? msgs.findIndex(m => m.id === d.resumeAfter) : -1
+      replayFrom = resumeAt >= 0 ? resumeAt + 1 : msgs.length - FIRST_LOOK
+    } else if (oldest) {
+      // What lies before the oldest one sent is the page's own history (it reads it in pages).
+      // (Deleted since, it is not there: then from the oldest one sent that still is.)
+      const reacted = d.reacted
+      const at = msgs.findIndex(m => reacted.has(m.id))
+      // None left (the thread was replaced): start over, as on open, after saying they are gone.
+      if (at >= 0) msgs = msgs.slice(at)
+      else replayFrom = msgs.length - FIRST_LOOK
+    }
+    const r = framesFor(msgs, d.sent, d.reacted, replayFrom)
     d.sent = r.sent
     for (const f of r.frames) {
       try {

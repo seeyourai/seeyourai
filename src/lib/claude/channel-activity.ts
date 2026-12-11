@@ -356,6 +356,11 @@ export function readChannelActivity(botDir: string, o: ReadActivityOpts = {}): C
     return res
   }
   files = files.sort((a, b) => b.mtime - a.mtime).slice(0, o.maxFiles ?? ACTIVITY_MAX_FILES)
+  // The chat polls this every few seconds while it is open: while no transcript it would read has
+  // changed (same files, sizes and mtimes), the answer is the same, and nothing is read again.
+  const sig = JSON.stringify([limit, left, o.operatorChatId ?? null, files.map(f => [f.path, f.size, f.mtime])])
+  const hit = activityMemo.get(dir)
+  if (hit?.sig === sig) return { scannedBytes: 0, files: 0, items: o.keepPaths ? hit.res.items : hit.res.items.map(({ paths: _p, ...rest }) => rest) }
   // Newest first: once these hold `limit` items, older files can only add older ones. A message
   // is known by its envelope's opening tag, a typed run's first line or its tool call's id, so a
   // session resumed into a new file (which repeats its history) shows it once.
@@ -371,6 +376,13 @@ export function readChannelActivity(botDir: string, o: ReadActivityOpts = {}): C
     for (const it of parseChannelActivity(tail.bytes, tail.truncated)) if (!found.has(it.key)) found.set(it.key, it)
   }
   res.items = resolveTelegramPeople([...found.values()].sort(byTime), o.operatorChatId).slice(-limit)
+  activityMemo.delete(dir)
+  activityMemo.set(dir, { sig, res: { ...res, items: res.items } })
+  if (activityMemo.size > ACTIVITY_MEMO_MAX) activityMemo.delete(activityMemo.keys().next().value!)
   if (!o.keepPaths) res.items = res.items.map(({ paths: _p, ...rest }) => rest)
   return res
 }
+
+/** The last answer per transcript folder, with what it was read from (readChannelActivity). */
+const activityMemo = new Map<string, { sig: string; res: ChannelActivity }>()
+const ACTIVITY_MEMO_MAX = 64

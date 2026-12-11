@@ -137,6 +137,9 @@ let machineCache: { key: string; at: number; checks: Promise<MachineCheck[]> } |
 
 const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove|rename-id|wake|service)$/
 const NEW_RE = /^\/api\/(new-bot|new-bot\/plan|new-bot\/models|machine)$/
+/** GET ?bots=a,b,c: those agents' states at once, as /api/bot/<name>/state answers each. */
+export const STATES_PATH = '/api/bot-states'
+const MAX_STATES = 200
 
 export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
   return (
@@ -409,7 +412,8 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
 async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
   const botPath = BOT_RE.exec(url.pathname)
   const newPath = NEW_RE.exec(url.pathname)?.[1]
-  if (!botPath && !newPath) return null
+  const statesPath = url.pathname === STATES_PATH
+  if (!botPath && !newPath && !statesPath) return null
   const refused = requireFull(ctx.access) ?? (botPath?.[2] === 'service' ? requireOwner(ctx) : null)
   if (refused) return refused
 
@@ -435,6 +439,37 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
   const ready: ReadyDeps = { hasSession: o.hasSession, ...d.ready }
   const jobKey = (name: string) => `${o.seeyouraiHome}\0${name}`
   const within = () => (d.timeUp ?? realTimer)(d.answerWithinMs ?? 7000)
+  // What /api/bot/<name>/state answers: null for no such agent (and no job about one).
+  const stateOf = async (name: string): Promise<Record<string, unknown> | null> => {
+    const bot = await declaredBot(o.seeyouraiHome, name)
+    if (!bot) {
+      const job = jobState(jobKey(name))
+      return 'job' in job ? { bot: name, state: 'none', detail: 'There is no such agent.', channels: [], ...job } : null
+    }
+    const elsewhere = managedElsewhere(bot)
+    const service = await botService(name, life)
+    const now = await botNow(bot, { service: service !== null, ...ready })
+    // When it is not fine: what is wrong, for the help banner on its page (bot-trouble.ts).
+    const trouble = botTrouble(bot, now, { seeyouraiHome: o.seeyouraiHome, nowMs: ready.now?.() })
+    return {
+      bot: name, ...now, dir: bot.dir, session: bot.session, envPath: bot.envPath,
+      ...(trouble ? { trouble } : {}),
+      // Sleep when idle is on and it is awake: why it has not gone to sleep (idle-sleep.ts).
+      ...(now.state === 'ready' && sleepMinutes(bot.raw[SLEEP_KEY]) > 0 && readSleepWhy(bot.dir) ? { sleepWhy: readSleepWhy(bot.dir) } : {}),
+      ...jobState(jobKey(name)),
+      canSetService: isOwnerSession(ctx) && !elsewhere,
+      ...(elsewhere ? { managed: elsewhere } : {}),
+      ...(service ? { service: { manager: service.manager, id: service.id, file: service.file, loaded: service.loaded } } : {}),
+    }
+  }
+  // Many agents' states in one request (?bots=a,b,c): the bot list asks for every agent's every 15 s,
+  // and one request each held a phone's few connections while its chat was opening.
+  if (statesPath) {
+    if (req.method !== 'GET') return no('GET only', 405)
+    const names = [...new Set((url.searchParams.get('bots') ?? '').split(',').map(n => n.trim()).filter(Boolean))].slice(0, MAX_STATES)
+    const states = await Promise.all(names.map(n => stateOf(n).catch(() => null)))
+    return Response.json({ states: states.filter((st): st is Record<string, unknown> => st !== null) }, nostore)
+  }
   const method = botPath ? (botPath[2] === 'state' ? 'GET' : 'POST') : newPath === 'new-bot/plan' ? 'POST' : newPath === 'new-bot' ? null : 'GET'
   if (method ? req.method !== method : !['GET', 'POST'].includes(req.method)) return no(`${method ?? 'GET or POST'} only`, 405)
 
@@ -476,28 +511,13 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     }
 
     const [, name, what] = botPath as unknown as [string, string, string]
-    const bot = await declaredBot(o.seeyouraiHome, name)
-    if (!bot) {
-      const job = jobState(jobKey(name))
-      return what === 'state' && 'job' in job ? Response.json({ bot: name, state: 'none', detail: 'There is no such agent.', channels: [], ...job }, nostore) : no(`unknown agent: ${name} (unknown bot)`, 404)
-    }
-    const elsewhere = managedElsewhere(bot)
     if (what === 'state') {
-      const service = await botService(name, life)
-      const now = await botNow(bot, { service: service !== null, ...ready })
-      // When it is not fine: what is wrong, for the help banner on its page (bot-trouble.ts).
-      const trouble = botTrouble(bot, now, { seeyouraiHome: o.seeyouraiHome, nowMs: ready.now?.() })
-      return Response.json({
-        bot: name, ...now, dir: bot.dir, session: bot.session, envPath: bot.envPath,
-        ...(trouble ? { trouble } : {}),
-        // Sleep when idle is on and it is awake: why it has not gone to sleep (idle-sleep.ts).
-        ...(now.state === 'ready' && sleepMinutes(bot.raw[SLEEP_KEY]) > 0 && readSleepWhy(bot.dir) ? { sleepWhy: readSleepWhy(bot.dir) } : {}),
-        ...jobState(jobKey(name)),
-        canSetService: isOwnerSession(ctx) && !elsewhere,
-        ...(elsewhere ? { managed: elsewhere } : {}),
-        ...(service ? { service: { manager: service.manager, id: service.id, file: service.file, loaded: service.loaded } } : {}),
-      }, nostore)
+      const st = await stateOf(name)
+      return st ? Response.json(st, nostore) : no(`unknown agent: ${name} (unknown bot)`, 404)
     }
+    const bot = await declaredBot(o.seeyouraiHome, name)
+    if (!bot) return no(`unknown agent: ${name} (unknown bot)`, 404)
+    const elsewhere = managedElsewhere(bot)
     if (elsewhere && what !== 'start') return no(elsewhere, 409)
     const body = (await req.json().catch(() => null)) as { confirm?: unknown; to?: unknown; dryRun?: unknown; enabled?: unknown } | null
     if (what === 'service') {

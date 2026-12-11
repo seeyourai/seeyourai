@@ -6,7 +6,7 @@
 // listed as withheld, with the server's reason.
 
 import { useState } from 'react'
-import { api } from '../api.ts'
+import { api, type Inventory } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { isEmbed } from '../embed.ts'
 import { Panel } from '../components/basics.tsx'
@@ -91,65 +91,65 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   useProvideBotMenu(embed ? null : menuConfig)
   const [removed, setRemoved] = useState<{ bot: string; did: string[] } | null>(null)
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
-  return (
+  // Only Memory and Settings show what the inventory says: the other tabs (Chat above all) are drawn
+  // at once, so the chat's own reads start with the page's first ones instead of after this one.
+  const needsInv = tab === 'memory' || tab === 'settings'
+  const page = (inv: Inventory | null) => (
     <>
-      <Panel state={state} what={`Inspecting ${bot}`}>
-        {inv => (
-          <>
-            {/* In the agent canvas's frame (embed.ts) the tab is the content: the pane's own header says whose it is. */}
-            {!embed && (
-              <>
-                <BotPageTitle bot={bot} name={inv.bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined}
-                  description={mine?.description} runs={<BotRuns bot={mine} />} menu={<BotPageMenu {...menuConfig} />} />
-                {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
-                <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
-                <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
-                {mine?.lead && <FleetRequestCards from={bot} />}
-                {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} openedView={openedView} />}
-              </>
-            )}
-            {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}
-            {tab === 'board' && <BoardTab bot={bot} />}
-            {tab === 'activity' && <ActivityView bot={bot} />}
-            {tab === 'schedules' && <SchedulesPage bot={bot} />}
-            {tab === 'memory' && (
-              <>
-                <InventoryBlocks inv={inv} />
-                <BotContextSection bot={bot} />
-                <FileBrowser bot={bot} initialPath={initialPath} />
-              </>
-            )}
-            {tab === 'about' && <BotAbout key={`about-${bot}`} bot={bot} live={live} />}
-            {tab === 'settings' && (
-              <>
-                <Card className="mb-4 flex-row flex-wrap items-center justify-between gap-3 p-4" data-testid="settings-about-link">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium">About</div>
-                    <div className="text-xs text-muted-foreground">Description, purpose, personality, and instructions</div>
-                  </div>
-                  <Button asChild variant="outline"><Link to={botTabHref(bot, 'about')}>Edit About</Link></Button>
-                </Card>
-                <BotNameField key={`name-${bot}`} bot={bot} />
-                <BotUsername key={`username-${bot}`} bot={bot} username={mine?.username} />
-                <BotLeadField key={`lead-${bot}`} bot={bot} />
-                <PicturePicker key={`picture-${bot}`} bot={bot} />
-                <BotAdmin key={`admin-${bot}`} bot={bot} live={live} />
-                <TerminalLink bot={bot} />
-                <BotLinksPanel bot={bot} />
-                <InheritedSettings key={`inherited-${bot}`} bot={bot} />
-                <div id="agent-model-effort"><ModelEffortPanel bot={bot} /></div>
-                <ChannelStatusPanel key={life} bot={bot} />
-                <BotSkillsPanel key={`skills-${bot}`} bot={bot} />
-                <div id="agent-config"><BotConfigPanel bot={bot} sdk={!mine?.harness || mine.harness === 'claude-agent-sdk'} /></div>
-                <div className="mt-4.5 text-xs text-faint">
-                  Folder <span className="font-mono text-xs break-all">{inv.dir}</span>
-                </div>
-                <BotRemove key={`remove-${bot}`} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
-              </>
-            )}
-          </>
-        )}
-      </Panel>
+      {/* In the agent canvas's frame (embed.ts) the tab is the content: the pane's own header says whose it is. */}
+      {!embed && (
+        <>
+          <BotPageTitle bot={bot} name={inv?.bot ?? bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined}
+            description={mine?.description} runs={<BotRuns bot={mine} />} menu={<BotPageMenu {...menuConfig} />} />
+          {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
+          <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
+          <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
+          {mine?.lead && <FleetRequestCards from={bot} />}
+          {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} openedView={openedView} />}
+        </>
+      )}
+      {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}
+      {tab === 'board' && <BoardTab bot={bot} />}
+      {tab === 'activity' && <ActivityView bot={bot} />}
+      {tab === 'schedules' && <SchedulesPage bot={bot} />}
+      {tab === 'memory' && inv && (
+        <>
+          <InventoryBlocks inv={inv} />
+          <BotContextSection bot={bot} />
+          <FileBrowser bot={bot} initialPath={initialPath} />
+        </>
+      )}
+      {tab === 'about' && <BotAbout key={`about-${bot}`} bot={bot} live={live} />}
+      {tab === 'settings' && inv && (
+        <>
+          <Card className="mb-4 flex-row flex-wrap items-center justify-between gap-3 p-4" data-testid="settings-about-link">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">About</div>
+              <div className="text-xs text-muted-foreground">Description, purpose, personality, and instructions</div>
+            </div>
+            <Button asChild variant="outline"><Link to={botTabHref(bot, 'about')}>Edit About</Link></Button>
+          </Card>
+          <BotNameField key={`name-${bot}`} bot={bot} />
+          <BotUsername key={`username-${bot}`} bot={bot} username={mine?.username} />
+          <BotLeadField key={`lead-${bot}`} bot={bot} />
+          <PicturePicker key={`picture-${bot}`} bot={bot} />
+          <BotAdmin key={`admin-${bot}`} bot={bot} live={live} />
+          <TerminalLink bot={bot} />
+          <BotLinksPanel bot={bot} />
+          <InheritedSettings key={`inherited-${bot}`} bot={bot} />
+          <div id="agent-model-effort"><ModelEffortPanel bot={bot} /></div>
+          <ChannelStatusPanel key={life} bot={bot} />
+          <BotSkillsPanel key={`skills-${bot}`} bot={bot} />
+          <div id="agent-config"><BotConfigPanel bot={bot} sdk={!mine?.harness || mine.harness === 'claude-agent-sdk'} /></div>
+          <div className="mt-4.5 text-xs text-faint">
+            Folder <span className="font-mono text-xs break-all">{inv.dir}</span>
+          </div>
+          <BotRemove key={`remove-${bot}`} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
+        </>
+      )}
     </>
   )
+  return needsInv || (state.error && !state.data)
+    ? <Panel state={state} what={`Inspecting ${bot}`}>{inv => page(inv)}</Panel>
+    : page(state.data)
 }

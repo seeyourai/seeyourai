@@ -234,6 +234,41 @@ export async function readThreadPage(
   }
 }
 
+/**
+ * The end of a thread, oldest first: at least the `newest` most recent messages and every message
+ * named in `anchors`, and whatever lies between them and the end. Read from the END of the file
+ * in growing pieces (like readThreadPage), so the live chat socket costs what it shows, not the
+ * whole thread. An anchor that is not in the thread makes it read the whole file.
+ */
+export async function readThreadTail(
+  home: string, bot: string, threadId: string, opts: { newest: number; anchors?: readonly string[] },
+): Promise<ChatMessage[]> {
+  const file = threadPath(home, bot, threadId)
+  for (let bytes = PAGE_START_BYTES; ; bytes *= 2) {
+    const t = readTail(file, bytes)
+    if (!t) return []
+    const lines = t.text.split('\n')
+    if (t.truncated) lines.shift() // starts mid-line
+    const records: unknown[] = []
+    for (const l of lines) {
+      if (!l.trim()) continue
+      try {
+        records.push(JSON.parse(l))
+      } catch {
+        // skip a partial/corrupt line
+      }
+    }
+    const all = foldThread<ChatMessage>(records)
+    if (t.truncated) {
+      // One more than asked for: the oldest whole message may have lost lines that came before the cut.
+      if (all.length <= opts.newest) continue
+      const ids = new Set(all.map(m => m.id))
+      if (opts.anchors?.some(a => !ids.has(a))) continue
+    }
+    return applyReceipts(all, readReceiptStore(home, bot))
+  }
+}
+
 /** Bytes of a thread file one search step holds in memory. */
 export const SEARCH_CHUNK_BYTES = 256 * 1024
 /** A single line much longer than this (by more than one piece) is skipped by a search, so one line never holds more than about this in memory. */
@@ -389,6 +424,10 @@ function lastIn(text: string, truncated: boolean): LastChat | null {
   return last
 }
 
+/** listThreads' answer per thread file, with the size and mtime it was read at. */
+const threadInfos = new Map<string, { sig: string; info: ThreadInfo }>()
+const THREAD_INFOS_MAX = 500
+
 export async function listThreads(home: string, bot: string): Promise<ThreadInfo[]> {
   await migrateLegacy(home, bot)
   let files: string[] = []
@@ -400,8 +439,21 @@ export async function listThreads(home: string, bot: string): Promise<ThreadInfo
   const infos: ThreadInfo[] = []
   for (const f of files) {
     const id = f.replace(/\.jsonl$/, '')
+    // Each chat open lists the threads, and a thread is megabytes: a file is read again only
+    // when its size or mtime changed (every message, edit and reaction is an append).
+    const file = threadPath(home, bot, id)
+    let sig: string | null = null
+    try { const st = statSync(file); sig = `${st.size}:${st.mtimeMs}` } catch { /* gone meanwhile */ }
+    const hit = sig ? threadInfos.get(file) : undefined
+    if (hit && hit.sig === sig) { infos.push({ ...hit.info }); continue }
     const msgs = await readThread(home, bot, id, 0)
-    infos.push({ id, title: titleFrom(msgs), lastTs: msgs.at(-1)?.ts ?? null, count: msgs.length })
+    const info = { id, title: titleFrom(msgs), lastTs: msgs.at(-1)?.ts ?? null, count: msgs.length }
+    if (sig) {
+      threadInfos.delete(file)
+      threadInfos.set(file, { sig, info })
+      if (threadInfos.size > THREAD_INFOS_MAX) threadInfos.delete(threadInfos.keys().next().value!)
+    }
+    infos.push(info)
   }
   // Most-recently-active first; empty threads (no lastTs) sort to the bottom.
   infos.sort((a, b) => (b.lastTs ?? '').localeCompare(a.lastTs ?? ''))
