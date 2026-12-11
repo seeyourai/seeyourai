@@ -112,6 +112,10 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   journalClock?: IntervalClock
   /** The board watcher (commands/board-watch.ts): false = none; an object replaces parts of it, for a test. */
   boardWatch?: false | Partial<BoardWatchDeps>
+  /** Claude Code memory inboxes (commands/memory-inbox-check): unset = none. */
+  memoryInboxCheck?: () => Promise<unknown>
+  memoryInboxEveryMs?: number
+  memoryInboxClock?: IntervalClock
   /** The registry check-in's once-a-minute pass (commands/registry-checkin). Unset = none. */
   registryCheck?: () => Promise<unknown>
   registryEveryMs?: number
@@ -782,6 +786,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   }, 60_000)
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
   const stopRegistry = opts.registryCheck ? startPeriodic(opts.registryCheck, opts.registryEveryMs ?? 60_000, undefined, opts.registryClock) : null
+  const stopMemoryInbox = opts.memoryInboxCheck ? startPeriodic(opts.memoryInboxCheck, opts.memoryInboxEveryMs ?? 60_000, undefined, opts.memoryInboxClock) : null
 
   // Log every bot's card changes in its feed, whoever made them; one look at every bot first.
   const boardWatch = opts.boardWatch === false ? null : startBoardWatch(boardWatchFor({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome }, opts.boardWatch ?? {}))
@@ -823,6 +828,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       push.stop()
       chatFeed.stop()
       stopRegistry?.()
+      stopMemoryInbox?.()
       void workerService?.stop()
       void localRunner?.stop()
       stopWorkerRetry?.()
