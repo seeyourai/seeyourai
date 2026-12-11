@@ -8,20 +8,23 @@ import { formatGrokLimits, grokLimits, grokUsageEnv, parseGrokUsage, type GrokPl
 import { execCapture } from '../src/lib/system/proc.ts'
 import { mkdtempSync } from './tmp'
 
-// The shape Grok's `_x.ai/billing` lookup answers with. `creditUsagePercent` is what is LEFT.
+// The shape Grok's `_x.ai/billing` lookup answers with. `creditUsagePercent` is what is USED
+// (a spent week reads 100, while Grok's own screen says "left 0%"). Sanitized from a real response.
 const SAMPLE_BILLING_JSON = JSON.stringify({
   subscription_tier: 'SuperGrok',
   config: {
-    creditUsagePercent: 72,
+    creditUsagePercent: 100,
     currentPeriod: {
       type: 'USAGE_PERIOD_TYPE_WEEKLY',
-      start: '2026-12-25T00:00:00Z',
-      end: '2027-01-01T00:00:00Z',
+      start: '2026-12-08T16:22:25.747575+00:00',
+      end: '2026-12-15T16:22:25.747575+00:00',
     },
     onDemandCap: { val: 0 },
     onDemandUsed: { val: 0 },
     prepaidBalance: { val: 0 },
     isUnifiedBillingUser: true,
+    billingPeriodStart: '2026-12-08T16:22:25.747575+00:00',
+    billingPeriodEnd: '2026-12-15T16:22:25.747575+00:00',
   },
 })
 
@@ -63,7 +66,7 @@ function writeFakeGrok(dir: string, scriptBody: string): string {
 }
 
 describe('parseGrokUsage', () => {
-  test('reads the billing lookup: creditUsagePercent is the share left, the period names the window', () => {
+  test('reads the billing lookup: creditUsagePercent is the share USED, the period names the window', () => {
     const r = parseGrokUsage(SAMPLE_BILLING_JSON)
     expect(r.ok).toBe(true)
     if (!r.ok) return
@@ -72,24 +75,24 @@ describe('parseGrokUsage', () => {
         group: 'SuperGrok',
         window: 'Weekly',
         windowLabel: '7-day',
-        pct: 28,
-        remainingPct: 72,
-        resetsAt: '2027-01-01T00:00:00.000Z',
+        pct: 100,
+        remainingPct: 0,
+        resetsAt: '2026-12-15T16:22:25.747Z',
       },
     ])
   })
 
-  test('an account that has used 3% of its week reads 3% used, not 97%', () => {
+  test('creditUsagePercent is used, so 97 reads 97% used and 100 reads nothing left', () => {
     const billing = (config: object) => parseGrokUsage(JSON.stringify({ subscription_tier: 'SuperGrok', config }))
     const week = { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: '2027-01-01T00:00:00Z' }
-    expect(billing({ creditUsagePercent: 97, currentPeriod: week })).toMatchObject({ ok: true, limits: [{ pct: 3, remainingPct: 97, windowLabel: '7-day' }] })
-    expect(billing({ creditUsagePercent: 0, currentPeriod: week })).toMatchObject({ ok: true, limits: [{ pct: 100, remainingPct: 0 }] })
+    expect(billing({ creditUsagePercent: 97, currentPeriod: week })).toMatchObject({ ok: true, limits: [{ pct: 97, remainingPct: 3, windowLabel: '7-day' }] })
+    expect(billing({ creditUsagePercent: 0, currentPeriod: week })).toMatchObject({ ok: true, limits: [{ pct: 0, remainingPct: 100 }] })
     expect(billing({ creditUsagePercent: 40, currentPeriod: { type: 'USAGE_PERIOD_TYPE_MONTHLY' } }))
-      .toMatchObject({ ok: true, limits: [{ pct: 60, windowLabel: 'Monthly' }] })
+      .toMatchObject({ ok: true, limits: [{ pct: 40, windowLabel: 'Monthly' }] })
     // A period Grok has not used before: no number rather than a guess about which window it is.
     expect(billing({ creditUsagePercent: 40, currentPeriod: { type: 'USAGE_PERIOD_TYPE_FORTNIGHT' } }))
       .toEqual({ ok: false, error: 'grok usage returned no limit windows' })
-    expect(billing({ creditUsagePercent: 40 })).toMatchObject({ ok: true, limits: [{ pct: 60, window: 'Plan period' }] })
+    expect(billing({ creditUsagePercent: 40 })).toMatchObject({ ok: true, limits: [{ pct: 40, window: 'Plan period' }] })
   })
 
   test('parses generic window arrays with used% or remaining%', () => {
@@ -270,7 +273,7 @@ printf '%s\\n' '${SAMPLE_BILLING_JSON}'`,
     })
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    expect(r.limits[0]).toMatchObject({ group: 'SuperGrok', windowLabel: '7-day', pct: 28, remainingPct: 72 })
+    expect(r.limits[0]).toMatchObject({ group: 'SuperGrok', windowLabel: '7-day', pct: 100, remainingPct: 0 })
     const dumped = readFileSync(envDump, 'utf8')
     expect(dumped).toContain('TMUX=\n')
     expect(dumped).toContain('TG=\n')
@@ -364,7 +367,7 @@ describe('seeyourai limits CLI with fake grok', () => {
     expect(okRes.stdout).toContain('Grok plan usage')
     expect(okRes.stdout).toContain('Codex plan usage')
     expect(okRes.stdout).toContain('SuperGrok · 7-day')
-    expect(okRes.stdout).toContain('28%')
+    expect(okRes.stdout).toContain('100%')
 
     const jsonRes = await execCapture([process.execPath, 'run', 'src/cli.ts', 'limits', '--json'], {
       cwd: join(import.meta.dir, '..'),
@@ -375,7 +378,7 @@ describe('seeyourai limits CLI with fake grok', () => {
     expect(parsed.ok).toBe(true)
     expect(parsed.grok.ok).toBe(true)
     expect(parsed.codex.limits.map((w: { windowLabel: string }) => w.windowLabel)).toEqual(['5-hour', '7-day'])
-    expect(parsed.grok.limits[0].pct).toBe(28)
+    expect(parsed.grok.limits[0].pct).toBe(100)
 
     // Both sources unavailable: keep the old reading and label it stale.
     writeFakeGrok(binDir, `cat <<'EOF' >&2\n${CANT_SHOW_YET_MSG}\nEOF\nexit 1`)
@@ -463,10 +466,10 @@ describe('Usage page /api/capacity and /api/capacity/plan with fake grok', () =>
     expect(refreshed.status).toBe(200)
     expect(refreshed.body.ok).toBe(true)
     expect(refreshed.body.grokPlan.ok).toBe(true)
-    expect(refreshed.body.grokPlan.limits[0]).toMatchObject({ pct: 28, resetsAt: '2027-01-01T00:00:00.000Z' })
+    expect(refreshed.body.grokPlan.limits[0]).toMatchObject({ pct: 100, resetsAt: '2026-12-15T16:22:25.747Z' })
 
     const after = await call('/api/capacity?window=today')
-    expect(after.body.grokPlan.limits[0].pct).toBe(28)
+    expect(after.body.grokPlan.limits[0].pct).toBe(100)
     expect(after.body.grokPlan.source).toBe('cache')
     expect(readFileSync(marker, 'utf8')).toBe('billing\n')
     expect(refreshed.body.codexPlan.limits[0].pct).toBe(17)
