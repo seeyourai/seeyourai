@@ -17,6 +17,10 @@ describe('typing into a session', () => {
     await start()
     writeFileSync(f('on-paste'), ' wait')
     expect((await injectText('pip', 'one\ntwo', dir())).ok).toBe(false)
+    // `empty` is taken once, at the stand-in's next redraw. On a slow machine the injection can
+    // give up before the paste has shown, and an `empty` taken before it lands would leave their
+    // words in the box for good: wait until they are on the screen.
+    await until(async () => (await screen()).includes('wait'), 'their words')
     writeFileSync(f('empty'), '1')
     await until(async () => !(await screen()).includes('wait'), 'the empty box')
     expect(await injectText('pip', 'one\ntwo', dir())).toEqual({ ok: true })
