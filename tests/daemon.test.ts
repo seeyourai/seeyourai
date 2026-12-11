@@ -45,6 +45,21 @@ describe('all-in-one daemon', () => {
     expect(j).toMatchObject({ ok: true, service: 'seeyourai', version: 'test-1.2.3' })
   })
 
+  test('HTML pages refuse to be framed by another origin; JSON is untouched', async () => {
+    for (const path of ['/', '/login']) {
+      const r = await fetch(`http://127.0.0.1:${server.port}${path}`, { redirect: 'manual' })
+      if (!(r.headers.get('content-type') ?? '').startsWith('text/html')) continue
+      expect(r.headers.get('x-frame-options')).toMatch(/^(DENY|SAMEORIGIN)$/)
+      expect(r.headers.get('content-security-policy')).toMatch(/frame-ancestors '(self|none)'/)
+    }
+    const home = await fetch(`http://127.0.0.1:${server.port}/`)
+    expect(home.headers.get('content-type')).toContain('text/html')
+    expect(home.headers.get('x-frame-options')).toBe('SAMEORIGIN')
+    expect(home.headers.get('content-security-policy')).toContain("frame-ancestors 'self'")
+    const api = await fetch(`http://127.0.0.1:${server.port}/api/schedules`)
+    expect(api.headers.get('x-frame-options')).toBeNull()
+  })
+
   test('serves the React dashboard (See Your AI) at /', async () => {
     const html = await fetch(`http://127.0.0.1:${server.port}/`).then(r => r.text())
     expect(html).toContain('<title>See Your AI')

@@ -2,6 +2,7 @@
 // (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
 
 import { maybeGzip } from './compress.ts'
+import { withFrameGuard } from './frame-guard.ts'
 import { sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { assets } from '../lib/core/assets.ts'
@@ -511,7 +512,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   // Both listeners, after their own /healthz: the guard, the gate, the chat socket, then
   // `own` (what only that listener serves; null = not its path), then the web routes.
-  const pastHealthz = async (
+  const pastHealthzInner = async (
     req: Request,
     url: URL,
     peer: string | undefined,
@@ -562,6 +563,15 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // peer is the source IP; mail ingest derives the origin host from it, never from the payload.
     // Text answers go gzipped to a browser that takes it (compress.ts): a phone pays for every byte.
     return maybeGzip(req, (await web(req, { peerIp: peer, ...g })) ?? new Response('not found', { status: 404 }))
+  }
+
+  // Every HTML answer, gate pages and login redirects included, refuses to be framed by another
+  // origin. The dashboard frames its own pages (canvas views, the live browser, link embeds that
+  // point at it), so 'self' / SAMEORIGIN, not none. A page already carrying its own policy keeps it
+  // (/login sends 'none').
+  const pastHealthz: typeof pastHealthzInner = async (...args) => {
+    const res = await pastHealthzInner(...args)
+    return res ? withFrameGuard(res) : res
   }
 
   const server = Bun.serve<WsData>({
