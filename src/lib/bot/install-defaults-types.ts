@@ -9,6 +9,8 @@ export interface InstallDefaults {
   permissionMode: PermissionChoice | null
   remoteControl: boolean | null
   startAtLogin: boolean | null
+  /** On: no agent syncs the claude.ai skills and plugins down from the account. Not set = Claude Code's own (syncs). */
+  stopAccountSync: boolean | null
 }
 
 /** What GET /api/install-defaults answers. */

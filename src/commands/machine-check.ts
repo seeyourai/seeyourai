@@ -30,6 +30,7 @@ import { deliveryStatus } from '../lib/channels/delivery.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
+import { memoryInboxChecks } from './memory-doctor.ts'
 import { assets } from '../lib/core/assets.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { checkText } from '../lib/channels/channels-check.ts'
@@ -38,7 +39,7 @@ import { describeRegistry, readRecord, readRegistryConfig, readShare } from '../
 import { parseTelegramBase, telegramUpstreamNote, type TelegramBase } from './telegram-upstream-check.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'cli'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'cli' | 'memory-inbox'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -345,6 +346,11 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   }
   add('channels', 'Channel messages', false, () => channelDelivery(d.seeyouraiHome))
   add('channels-check', 'Claude Code channels', false, () => channelsCheckRow(d.seeyouraiHome, now))
+  // One row per Claude Code agent: where its auto memory goes (commands/memory-doctor.ts). Only when asked for.
+  if (wanted('memory-inbox') && !d.only) {
+    const claudeDir = env.CLAUDE_CONFIG_DIR || join(home, '.claude')
+    for (const r of await memoryInboxChecks({ seeyouraiHome: d.seeyouraiHome, claudeDir }).catch(() => [])) checks.push(Promise.resolve(r))
+  }
   // Only when Claude Code has a newer official plugin than ours is based on: a note, not a fault.
   const upstream = wanted('telegram') ? await telegramNote(home, d.telegramBase).catch(() => null) : null
   if (upstream) add('telegram', 'Telegram', false, () => ({ state: 'warn', detail: upstream }))
