@@ -278,7 +278,8 @@ export function finish(job: Job, worker: string, o: { status?: unknown; result?:
   const result = typeof o.result === 'string' ? o.result.slice(0, MAX_RESULT_BYTES) : ''
   const exitCode = typeof o.exitCode === 'number' && Number.isInteger(o.exitCode) ? o.exitCode : null
   // Cost only when the runner gave a real number; a blocked run is a done one that stopped on a question.
-  const costUsd = typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) && o.costUsd >= 0 && o.costUsd < 1e6 ? o.costUsd : undefined
+  // A local model costs nothing: Claude Code reports a list price even when it talks to Ollama, so none is kept.
+  const costUsd = job.harness !== 'ollama' && typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) && o.costUsd >= 0 && o.costUsd < 1e6 ? o.costUsd : undefined
   const tokens = cleanTokens(o.tokens)
   const modelUsed = typeof o.modelUsed === 'string' && /^[\w.:/@+-]{1,120}$/.test(o.modelUsed) ? o.modelUsed : undefined
   const limitHit = o.limitHit === 'budget' || o.limitHit === 'turns' ? o.limitHit : undefined

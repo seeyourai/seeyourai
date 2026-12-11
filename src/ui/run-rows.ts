@@ -47,7 +47,7 @@ export function modelWords(j: Pick<Job, 'tier' | 'model'>): string | null {
 
 /** "Claude Code · plan · cost unknown · 14m", "Agent SDK · API key · $0.04 · 1.2k tokens · claude-example-1 · 3m". A plan's cost is the list price of what it used, not a charge. */
 export function runLine(j: Job, now = Date.now()): string {
-  const parts = [(j.runner && RUNNER_NAMES[j.runner]) || 'unknown runner', j.billing ? BILLING_NAMES[j.billing]! : 'billing unknown', costWords(j.costUsd) + (j.billing === 'plan' && typeof j.costUsd === 'number' ? ' list price' : '')]
+  const parts = [(j.runner && RUNNER_NAMES[j.runner]) || 'unknown runner', j.billing ? BILLING_NAMES[j.billing]! : 'billing unknown', (j.harness === 'ollama' ? 'free (local)' : costWords(j.costUsd)) + (j.billing === 'plan' && typeof j.costUsd === 'number' ? ' list price' : '')]
   const tk = tokenWords(j.tokens)
   if (tk) parts.push(tk)
   const asked = modelWords(j)

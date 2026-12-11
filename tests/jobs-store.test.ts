@@ -8,6 +8,7 @@ import {
   requestCancel, sweep, takeEvents, type Job, type JobEvent,
 } from '../src/lib/jobs/job-store.ts'
 import { cardBrief, NOTE_EVERY_MS, planCard } from '../src/lib/jobs/job-card.ts'
+import { runLine } from '../src/ui/run-rows.ts'
 import { linksIn, parseStreamLine } from '../src/lib/jobs/stream-events.ts'
 
 const T0 = 1_700_000_000_000
@@ -19,6 +20,16 @@ const ok = <T>(s: { ok: true; job: T } | { ok: false; error: string }): T => {
 }
 const claimed = (o?: Partial<Parameters<typeof newJob>[0]>) => ok(claim(queued(o), W, 'hash', T0 + 1000))
 const running = (o?: Partial<Parameters<typeof newJob>[0]>) => ok(takeEvents(claimed(o), W, 1, [{ type: 'progress', text: 'hi' }], T0 + 2000)).job
+
+describe('a local model costs nothing', () => {
+  test('an ollama job that reports a cost is stored without one, tokens kept', () => {
+    const d = ok(finish(running({ harness: 'ollama' }), W, { status: 'done', costUsd: 0.05, tokens: { input: 10, output: 5 } }, T0 + 9))
+    expect(d.costUsd).toBeUndefined()
+    expect(d.tokens).toMatchObject({ input: 10, output: 5 })
+    expect(runLine(d)).toContain('free (local)')
+    expect(ok(finish(running(), W, { status: 'done', costUsd: 0.05 }, T0 + 9)).costUsd).toBe(0.05)
+  })
+})
 
 describe('the states of a job', () => {
   test('queued → claimed → running → done, and only by its own worker', () => {
