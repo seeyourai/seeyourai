@@ -19,17 +19,16 @@
 // Anything that fails before the swap leaves the old binary as it was and removes the
 // temporary file.
 //
-// A private repository: a token from GH_TOKEN, GITHUB_TOKEN or `gh auth token` is sent to
-// GitHub's API only (never to a folder's host), and a file is then downloaded through its API
-// URL (Accept: application/octet-stream), since a browser_download_url takes no token. The
-// API answers that with a redirect to a signed URL, which is followed WITHOUT the token. No
-// token is ever printed.
+// GitHub release lookups start anonymously. If GitHub refuses, retry with a token when
+// available. Authenticated asset downloads use the API URL and follow its redirect
+// without the token.
 
 import { randomBytes } from 'node:crypto'
-import { chmodSync, linkSync, renameSync, rmSync } from 'node:fs'
+import { chmodSync, linkSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import {
-  confirmQuestion, describeBinaryPlan, folderFile, noAssetFor, parseGithubRelease, pickBinaryDownload, planBinaryUpdate, printedVersion, REPO,
+  describeBinaryPlan, folderFile, noAssetFor, parseGithubRelease, pickBinaryDownload, planBinaryUpdate, printedVersion, REPO,
   releaseAsset, releaseSource, sha256Of, SUMS_ASSET, type ReleaseFile, type ReleaseSource,
 } from '../lib/core/binary-install.ts'
 import { execCapture, type ExecResult } from '../lib/system/proc.ts'
@@ -110,21 +109,28 @@ export const apiHeaders = (token: string | null, accept: string): Record<string,
 })
 
 /** Find the release: `tag`, or the latest. Throws, saying why, when there is none. */
-export async function findRelease(source: ReleaseSource, tag: string | undefined, d: ReleaseDeps = {}): Promise<FoundRelease> {
+export async function findRelease(source: ReleaseSource, tag: string | undefined, d: ReleaseDeps = {}, say?: (line: string) => void): Promise<FoundRelease> {
   if (source.kind === 'folder') return { version: null, where: source.base, file: name => folderFile(source.base, name), token: null }
   const http = d.fetch ?? fetch
-  const found = await (d.token ?? (() => githubToken(d.env ?? process.env, d.exec)))().catch(() => null)
-  const token = found?.token ?? null
   const url = tag ? `${source.api}/tags/${encodeURIComponent(tag)}` : `${source.api}/latest`
+  const request = (token: string | null) => http(url, { headers: apiHeaders(token, 'application/vnd.github+json'), signal: AbortSignal.timeout(30_000) })
+  let found: { token: string; from: string } | null = null
   let r: Response
   try {
-    r = await http(url, { headers: apiHeaders(token, 'application/vnd.github+json'), signal: AbortSignal.timeout(30_000) })
+    r = await request(null)
+    if ([403, 404, 429].includes(r.status)) {
+      found = await (d.token ?? (() => githubToken(d.env ?? process.env, d.exec)))().catch(() => null)
+      if (found) {
+        await r.body?.cancel().catch(() => {})
+        say?.('using a GitHub token (rate limit)')
+        r = await request(found.token)
+      }
+    }
   } catch (e) {
     throw new Error(`could not reach ${url}: ${e instanceof Error ? e.message : String(e)}`)
   }
   if (r.status === 404) {
-    const hidden = token ? '' : ` (a private repository answers 404 without a token: set GH_TOKEN, or sign in with gh)`
-    throw new Error(tag ? `there is no release ${tag} in ${REPO}${hidden}` : `${REPO} has no published release${hidden}`)
+    throw new Error(tag ? `there is no release ${tag} in ${REPO}` : `${REPO} has no published release`)
   }
   if (!r.ok) {
     const why = await r.json().then(j => (j as { message?: unknown }).message, () => null)
@@ -132,7 +138,7 @@ export async function findRelease(source: ReleaseSource, tag: string | undefined
   }
   const rel = parseGithubRelease(await r.json())
   if (tag && rel.tag !== tag) throw new Error(`asked GitHub for ${tag}, it answered with ${rel.tag}`)
-  return { version: rel.version, where: `${REPO} ${rel.tag}`, file: name => rel.files[name] ?? null, token }
+  return { version: rel.version, where: `${REPO} ${rel.tag}`, file: name => rel.files[name] ?? null, token: found?.token ?? null }
 }
 
 /** One release file's bytes. Through the API with a token; the redirect it answers is followed without it. */
@@ -225,7 +231,7 @@ export async function stageBinary(rel: FoundRelease, asset: string, binary: stri
 
 /** `seeyourai update` of a binary install. Returns the exit code. */
 export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps): Promise<number> {
-  return withRunFrame({ ...o, dir: o.binary }, d, async ({ say, record, hold, running, confirm, onStop }) => {
+  return withRunFrame({ ...o, dir: o.binary }, d, async ({ say, record, hold, running, onStop }) => {
     const platform = d.platform ?? process.platform
     const arch = d.arch ?? process.arch
     const failed = async (reason: string, s: Partial<UpdateState> = {}) => {
@@ -239,24 +245,32 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
     say(`seeyourai ${o.current} (${o.binary}): looking for ${o.tag ?? 'the latest release'}${source.kind === 'folder' ? ` in ${source.base}` : ''}…`)
     let rel: FoundRelease
     try {
-      rel = await findRelease(source, o.tag, d)
+      rel = await findRelease(source, o.tag, d, say)
     } catch (e) {
       return failed(e instanceof Error ? e.message : String(e), { target: o.tag })
     }
-    if (rel.token) say('using a GitHub token for the private repository')
 
     const ac = new AbortController()
     let staged: Staged | null = null
-    const stage = async (expect: string | null) => {
-      staged = await stageBinary(rel, asset, o.binary, expect, { fetch: d.fetch, exec: d.exec, platform, signal: ac.signal, say })
-      return staged
-    }
+    const stage = (expect: string | null, destination = o.binary) =>
+      stageBinary(rel, asset, destination, expect, { fetch: d.fetch, exec: d.exec, platform, signal: ac.signal, say })
     try {
       // A folder says its version only through the binary in it: that is downloaded and checked first.
       let target = rel.version
       if (target === null) {
         try {
-          target = (await stage(o.tag ? o.tag.slice(1) : null)).version
+          const expect = o.tag ? o.tag.slice(1) : null
+          if (o.check) {
+            const temp = mkdtempSync(join(tmpdir(), 'sya-update-check-'))
+            try {
+              target = (await stage(expect, join(temp, 'seeyourai'))).version
+            } finally {
+              rmSync(temp, { recursive: true, force: true })
+            }
+          } else {
+            staged = await stage(expect)
+            target = staged.version
+          }
         } catch (e) {
           return failed(e instanceof Error ? e.message : String(e), { target: o.tag })
         }
@@ -264,7 +278,10 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
       const plan = planBinaryUpdate(o.current, target, { force: o.force })
       const s: Partial<UpdateState> = { oldVersion: o.current, newVersion: target, target: `v${target}` }
       say(describeBinaryPlan(plan))
-      if (o.check) return plan.kind === 'current' ? EXIT.ok : EXIT.available // as a checkout's --check
+      if (o.check) {
+        if (plan.kind === 'change' && plan.direction !== 'update') say('No newer update available.')
+        return EXIT.ok
+      }
       // The app, quietly: whatever happens there, the update's own result stands.
       const offerApp = async (replaceNewer: boolean) => {
         if (!d.app) return
@@ -276,8 +293,6 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
         await record({ outcome: 'up-to-date', ...s })
         return EXIT.ok
       }
-      const asked = await confirm(confirmQuestion(plan), s)
-      if (asked !== null) return asked
       const held = await hold(s)
       if (held !== null) return held
       await running(s)
@@ -287,7 +302,7 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
       })
       let ready: Staged
       try {
-        ready = staged ?? (await stage(target))
+        ready = staged ??= await stage(target)
       } catch (e) {
         return failed(ac.signal.aborted ? `stopped (${ac.signal.reason})` : e instanceof Error ? e.message : String(e), s)
       }
@@ -333,7 +348,7 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
           } catch (e) {
             restored = false
             outcome = 'rollback-unhealthy'
-            todo = `The dashboard did not come back on ${target}, and ${e instanceof Error ? e.message : String(e)}. Go back with: seeyourai update --version ${o.current} --yes`
+            todo = `The dashboard did not come back on ${target}, and ${e instanceof Error ? e.message : String(e)}. Go back with: seeyourai update --version ${o.current}`
           }
           if (restored) {
             say(`the dashboard did not come back on ${target}: ${h.why}. Putting ${o.current} back…`)
@@ -361,7 +376,7 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
       await record({ outcome, ...s, ...(reason ? { reason } : {}), ...(todo ? { todo } : {}), ...(restored !== undefined ? { restored } : {}) })
       return outcome === 'updated' ? EXIT.ok : outcome === 'rolled-back' ? EXIT.rolledBack : EXIT.rollbackUnhealthy
     } finally {
-      if (staged) rmSync((staged as Staged).path, { force: true })
+      if (staged) rmSync(staged.path, { force: true })
     }
   })
 }

@@ -6,14 +6,13 @@
 //   its record   update-last.json (the page reads it) and one update.log line per run
 //   its lock     one run at a time per home and per install, shared with the dashboard's
 //                button (update-lock.ts); a dashboard run takes over the lock its POST took
-//   its confirm  asked at a terminal; --yes otherwise
 //   its stop     SIGINT, SIGTERM, SIGHUP become a callback, not an exit, while it changes things
 
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { HANDOFF_MS, lockHolderMe, releaseUpdateLocks, takeUpdateLocks, updateHolder, type Locks, type UpdateLock } from './update-lock.ts'
 import { appendUpdateHistory, markCodeUpdated, readUpdateState, updateFiles, writeUpdateState, type UpdateState } from './update-state.ts'
 
-export const EXIT = { ok: 0, error: 1, rolledBack: 2, rollbackUnhealthy: 3, available: 10 } as const
+export const EXIT = { ok: 0, error: 1, rolledBack: 2, rollbackUnhealthy: 3 } as const
 
 export interface FrameOpts {
   home: string
@@ -21,14 +20,11 @@ export interface FrameOpts {
   dir: string
   /** Only looking: no lock, no record. */
   check?: boolean
-  yes?: boolean
   /** Set by the dashboard, so its page can find this run and this run can take its lock over. */
   runId?: string
   /** How the dashboard's job was started (launchd, systemd, detached), as the job finds itself. */
   how?: string
   from?: 'cli' | 'dashboard'
-  /** Ask the operator; null = there is no terminal to ask on. */
-  confirm: ((question: string) => Promise<boolean>) | null
 }
 
 export interface FrameDeps {
@@ -50,8 +46,6 @@ export interface RunFrame {
   hold: (s?: Partial<UpdateState>) => Promise<number | null>
   /** The record that says it is running, carrying on the one the dashboard wrote for it. */
   running: (s: Partial<UpdateState>) => Promise<void>
-  /** --yes, or ask. null = go on, else the exit code (recorded). */
-  confirm: (question: string, s?: Partial<UpdateState>) => Promise<number | null>
   /** From now on a signal calls `stop` instead of ending the process (until the run ends). */
   onStop: (stop: (signal: string) => void) => void
 }
@@ -151,18 +145,6 @@ export async function withRunFrame(o: FrameOpts, d: FrameDeps, body: (f: RunFram
         id, pid: process.pid, state: 'running', startedAt: handed?.id === id ? handed.startedAt : startedAt, from, dir: o.dir,
         ...(o.how ? { how: o.how } : {}), ...s,
       }).catch(() => {})
-    },
-    confirm: async (question, s = {}) => {
-      if (o.yes) return null
-      if (!o.confirm) {
-        say('Not updating: there is no terminal to confirm on. Run it again with --yes (or --check to only look).')
-        await record({ outcome: 'blocked', reason: 'no terminal to confirm on (pass --yes)', ...s })
-        return EXIT.error
-      }
-      if (await o.confirm(question)) return null
-      say('Not updated.')
-      await record({ outcome: 'blocked', reason: 'not confirmed', ...s })
-      return EXIT.error
     },
     onStop: stop => { unhook = (d.onSignal ?? onProcessSignal)(stop) },
   }

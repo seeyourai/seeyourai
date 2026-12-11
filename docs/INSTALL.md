@@ -354,10 +354,13 @@ own transcripts stay on the old machine.
 ## Update
 
 ```bash
-seeyourai update --check         # what would change (exit 10 = there is an update, 0 = up to date)
-seeyourai update                 # do it (asks first; --yes when there is no terminal)
+seeyourai update --check          # show the current and latest versions and whether an update is available
+seeyourai update                  # update immediately
 seeyourai agent restart mybot      # each agent, when it suits you
 ```
+
+`--check` changes nothing and exits 0 when the check succeeds, whether or not an
+update is available. Scripts can still pass `--yes`.
 
 ### A binary install
 
@@ -374,9 +377,9 @@ seeyourai update --check --version v2026.12.1   # does that release exist, and w
 
 The latest is the newest release that is not a beta; a beta such as `v2026.12.2-beta.1` is
 installed only when named. An older release than the one you run is allowed (a rollback),
-and the question and the output call it a downgrade. The version you already run does
+and the output calls it a downgrade. The version you already run does
 nothing, unless `--force`. A release that does not exist is an error, and nothing is
-changed. `--check` changes nothing and exits as for a checkout: 10 when there is an update, 0 when up to date (1 when there is no such release).
+changed. This also applies when checking a named release.
 
 It downloads the release's file for this machine and its `SHA256SUMS` beside the binary
 (the file's gzip copy when the release has one, unpacked in-process; an older release's binary
@@ -391,12 +394,13 @@ One update runs at a time: its locks are the home's and one beside the binary
 (`.seeyourai.update.lock`). Folders an older release wrote under `~/.seeyourai/runtime/`
 can be deleted once no agent runs it.
 
-The releases are read from GitHub (`api.github.com`); no token is needed. If there is
-one (`GH_TOKEN` or `GITHUB_TOKEN`, or else that of a signed-in `gh`), it is sent to
-GitHub's API only, and never printed. A dashboard started as a service does not have
+Release lookups start anonymously on GitHub (`api.github.com`). On HTTP 403, 404 or
+429, the lookup is retried if a token is available from `GH_TOKEN`, `GITHUB_TOKEN` or
+a signed-in `gh`. The token is sent only to GitHub's API. A dashboard started as a service does not have
 your shell's `GH_TOKEN`, so there only a signed-in `gh` counts. `SEEYOURAI_RELEASE_URL`
 points `update` at a folder of one release's files instead, as it does the installer;
-such a folder says its version only through its binary, so `--check` downloads it to tell.
+such a folder says its version only through its binary, so `--check` downloads it to a
+temporary directory to tell.
 
 Each run also fetches the Android app of the release it installed (or found already
 installed), `seeyourai-android.apk`, from the same place, checks it against the same
@@ -418,11 +422,12 @@ Or press **Update** under This harness on the dashboard's Machines page: in a ch
 runs the same command for the commit the page showed (if the remote moved meanwhile, it refuses and
 asks you to look again), and waits for the dashboard to come back.
 
-`update` follows the branch the checkout is on (normally `main`). It refuses, and
+`update` follows the branch the checkout is on (normally `main`). With `--check` it
+compares the current and remote commits without fetching into the checkout. An update refuses, and
 changes nothing, when there are uncommitted changes to tracked files, commits the remote
 does not have, or a file (untracked, ignored, or marked skip-worktree) where the update
-would write one. One update runs at a time, from the command line or the dashboard: from
-the confirm to the end it holds a lock for the harness home
+would write one. One update runs at a time, from the command line or the dashboard. While
+applying the update it holds a lock for the harness home
 (`~/.seeyourai/.watchdog/update.lock`) and one for the checkout (`.git/seeyourai-update.lock`,
 for two homes on one checkout). A refusal names the lock file. A lock whose process has
 ended, or whose pid now belongs to another process (after a reboot: its start time is

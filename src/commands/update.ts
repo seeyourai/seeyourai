@@ -8,7 +8,7 @@
 //                    install, restart, health check; roll back on failure.
 //   update-lock.ts   one run at a time, shared with the dashboard's Update button.
 //   update-state.ts  the run record the dashboard's page reads.
-//   update-run.ts    what every run does around its steps: output, record, lock, confirm, signals.
+//   update-run.ts    what every run does around its steps: output, record, lock, signals.
 //   update.ts        the command: runUpdate puts those together.
 //
 // A binary install (install.sh --binary) has no checkout: update-binary.ts replaces the file
@@ -29,7 +29,7 @@
 import { real } from '../lib/system/service-file.ts'
 import { applyUpdate, botsLines, restoreHint, type ApplyDeps } from './update-apply.ts'
 import { updateHolder } from './update-lock.ts'
-import { defaultExec, describePlan, gitIn, planUpdate, short } from './update-plan.ts'
+import { checkCheckout, defaultExec, describePlan, gitIn, planUpdate, short } from './update-plan.ts'
 import { fetchOfficialCommit } from './worker-maintenance.ts'
 import { readUpdateState } from './update-state.ts'
 import { EXIT, withRunFrame, type FrameDeps, type FrameOpts } from './update-run.ts'
@@ -55,7 +55,16 @@ export interface RunDeps extends ApplyDeps, FrameDeps {
 
 /** `seeyourai update` of a checkout. Returns the exit code. */
 export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
-  return withRunFrame(o, d, async ({ say, record, refuse, hold, running, confirm, onStop }) => {
+  if (o.check) {
+    try {
+      d.out(await checkCheckout(o.dir, o.ref, d.exec))
+      return EXIT.ok
+    } catch (e) {
+      d.out(`Could not check for updates: ${e instanceof Error ? e.message : String(e)}`)
+      return EXIT.error
+    }
+  }
+  return withRunFrame(o, d, async ({ say, record, refuse, hold, running, onStop }) => {
     const last = readUpdateState(o.home)
     if (last && last.id !== o.runId && last.state === 'running' && last.restore && last.dir && real(last.dir) === real(o.dir) && !updateHolder(o.home, o.dir)) {
       say(`The last update (started ${last.startedAt}) was ended part way, perhaps after it had moved this checkout to ${last.newSha ? short(last.newSha) : 'the new commit'} and before the dashboard was checked on it. If the dashboard misbehaves, put the old code back with: ${last.restore} && seeyourai daemon restart`)
@@ -77,7 +86,6 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
       officialCommit,
     })
     if (planned.kind === 'vendored') {
-      if (o.check) { say(`${o.dir} is vendored in ${planned.superproject}: the agent repo pins it. \`seeyourai update [ref]\` checks a ref out and says how to commit the bump.`); return EXIT.ok }
       try {
         for (const l of await d.vendored(o.dir, o.ref, planned.superproject)) say(l)
         await record({ outcome: 'updated', reason: 'vendored: pin the submodule bump in the agent repo' })
@@ -91,7 +99,7 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
     }
     if (planned.kind === 'blocked') {
       say(`Not updating: ${planned.reason}`)
-      if (!o.check) await record({ outcome: 'blocked', reason: planned.reason, oldSha: planned.sha })
+      await record({ outcome: 'blocked', reason: planned.reason, oldSha: planned.sha })
       return EXIT.error
     }
     const p = planned.plan
@@ -100,19 +108,15 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
       return refuse(`the update offered was ${short(o.expect)}, but it would now ${p.upToDate ? 'change nothing' : `install ${short(p.newSha)}`}. Look again before updating.`, { oldSha: p.oldSha, target: p.target })
     }
     if (p.upToDate) {
-      if (officialCommit && !o.check) {
+      if (officialCommit) {
         try { await d.authorize?.() } catch { return refuse('worker update authorization failed') }
       }
-      if (!o.check) await record({ outcome: 'up-to-date', oldSha: p.oldSha, newSha: p.newSha, target: p.target })
+      await record({ outcome: 'up-to-date', oldSha: p.oldSha, newSha: p.newSha, target: p.target })
       return EXIT.ok
     }
-    if (o.check) return EXIT.available
-
-    const asked = await confirm('Update now? Agents keep running; the dashboard restarts. [y/N] ', { oldSha: p.oldSha, target: p.target })
-    if (asked !== null) return asked
     const held = await hold({ oldSha: p.oldSha, target: p.target })
     if (held !== null) return held
-    // The confirm may have waited, and another run may have moved this checkout meanwhile.
+    // Another run may have moved this checkout before we acquired the lock.
     const now = (await gitIn(o.dir, d.exec ?? defaultExec).read('rev-parse', 'HEAD')).stdout
     if (now !== p.oldSha) return refuse(`${o.dir} moved to ${short(now)} since it was checked. Run it again.`, { oldSha: now, target: p.target })
     await running({ oldSha: p.oldSha, newSha: p.newSha, target: p.target, restore: restoreHint(p) })

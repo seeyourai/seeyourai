@@ -55,6 +55,45 @@ export function gitIn(dir: string, exec: Exec) {
   }
 }
 
+/** Compare with the selected remote ref without fetching into the checkout. */
+export async function checkCheckout(dir: string, ref?: string, exec: Exec = defaultExec): Promise<string> {
+  const { read: git } = gitIn(dir, exec)
+  if (ref?.startsWith('-')) throw new Error(`'${ref}' is not a ref`)
+  const head = await git('rev-parse', 'HEAD')
+  if (head.code !== 0) throw new Error('this checkout has no commit checked out')
+  const branch = (await git('symbolic-ref', '--quiet', '--short', 'HEAD')).stdout
+  const remoteOf = branch ? (await git('config', '--get', `branch.${branch}.remote`)).stdout : ''
+  const remote = remoteOf && remoteOf !== '.' ? remoteOf : 'origin'
+  const advertised = await git('ls-remote', '--symref', '--', remote)
+  if (advertised.code !== 0) throw new Error(`git ls-remote ${remote} failed: ${firstLine(advertised)}`)
+  const refs = new Map(advertised.stdout.split('\n').map(line => {
+    const [value = '', name = ''] = line.split('\t')
+    return [name, value] as const
+  }))
+
+  let target: string | undefined
+  if (ref === 'latest') {
+    const tags = releaseTags([...refs.keys()].filter(name => name.startsWith('refs/tags/')).map(name => name.slice('refs/tags/'.length)))
+    if (!tags[0]) throw new Error('there are no release tags (vYYYY.M.N) to check')
+    target = `refs/tags/${tags[0]}`
+  } else if (ref) {
+    const branchName = ref.replace(/^refs\/remotes\//, '')
+    const remoteBranch = `refs/heads/${branchName.startsWith(`${remote}/`) ? branchName.slice(remote.length + 1) : branchName}`
+    target = [remoteBranch, `refs/tags/${ref}`, ref].find(name => name.startsWith('refs/') && refs.has(name))
+  } else {
+    target = branch
+      ? (await git('config', '--get', `branch.${branch}.merge`)).stdout || `refs/heads/${branch}`
+      : 'HEAD'
+  }
+  const remoteSha = target ? refs.get(`${target}^{}`) ?? refs.get(target) : undefined
+  const latest = remoteSha ?? (ref ? (await git('rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`)).stdout : '')
+  const label = (target ?? ref ?? 'HEAD').replace(/^refs\/(heads|tags)\//, '')
+  if (!latest) throw new Error(`'${label}' is not a commit on ${remote}`)
+  const older = latest !== head.stdout && (await git('merge-base', '--is-ancestor', latest, head.stdout)).code === 0
+  const available = latest !== head.stdout && !older
+  return `Current: ${short(head.stdout)}. ${ref && ref !== 'latest' ? 'Requested' : 'Latest'}: ${short(latest)} (${label}). ${available ? 'Update available.' : 'No update available.'}`
+}
+
 /** Verify both the index and the working tree. Refuse paths Git has been told to skip. */
 export async function trackedFilesMatch(dir: string, exec: Exec = defaultExec): Promise<boolean> {
   const { read } = gitIn(dir, exec)

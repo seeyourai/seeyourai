@@ -161,7 +161,7 @@ start and stop. **This machine** shows full-access
 callers program versions and paths, and whether Claude Code is logged in, not the login.
 
 Full access can also **update the harness** (Machines page, This harness, Update). In a
-checkout it runs `seeyourai update --yes --expect <commit>`, which only fast-forwards
+checkout it runs `seeyourai update` pinned to the shown commit with `--expect`, which only fast-forwards
 to what the checkout's own git remote already has, refuses uncommitted or unpushed work,
 and restarts the dashboard; the caller chooses no ref, only confirms the commit the page
 showed, and the run refuses any other. So whoever can push to that remote decides what
@@ -175,7 +175,7 @@ SEEYOURAI_*), not the dashboard's, and its plist is
 readable by this account only; the dashboard removes it once the run is over.
 
 In a binary install (the one-line install) the same button runs
-`seeyourai update --yes --version <tag>` for the release the page showed: the binary is
+`seeyourai update --version <tag>` for the release the page showed. The binary is
 downloaded from the GitHub releases and installed only if it matches the release's
 checksums. So whoever can publish releases there decides what runs here, as they do for
 anyone who installs or updates.
