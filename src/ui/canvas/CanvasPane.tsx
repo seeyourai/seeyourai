@@ -21,7 +21,7 @@ import { useBotLabel } from '../useBotLabel.ts'
 import { botLabel } from '../bot-identity.ts'
 import type { ImperativePanelHandle } from 'react-resizable-panels'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDownIcon, ChevronUpIcon, Loader2Icon, Maximize2Icon, Minimize2Icon, RefreshCwIcon, XIcon } from 'lucide-react'
+import { ChevronDownIcon, ChevronUpIcon, LayoutPanelLeftIcon, Loader2Icon, Maximize2Icon, Minimize2Icon, RefreshCwIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { visibleViewportBox } from '../visible-viewport.ts'
 import { checkViewPath, embedSrc } from '../../lib/channels/canvas-view.ts'
@@ -35,7 +35,7 @@ import { cn } from 'cn'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import type { A2uiAction, A2uiHost } from './a2ui-entry.tsx'
 import { ageLabel, staleMark } from './fresh.ts'
-import { buttonLabel, chipLabel } from './phone.ts'
+import { buttonLabel, chipLabel, reopenOffer } from './phone.ts'
 import { dockFrom, handleLabel, PEEK_PX, pointOf, snapOf, snapPoints, stepDown, tapChevron, tapExpand, tapHandle, topClearFor, type Snap } from './sheet.ts'
 import { addPending, canTap, nextExpiry, pendingLine, settle, startPending, viewOf, type Pending } from './pending.ts'
 import { useCanvas } from './useCanvas.ts'
@@ -469,6 +469,26 @@ export function useCallCanvas(bot: string | null, thread: string): { panel: Reac
   }
 }
 
+/** What a closed canvas leaves: on a phone a chip above the message box, on a wide screen a small button over the chat. */
+function ReopenOffer({ bot, desk }: { bot: string; desk: boolean }) {
+  const { canvas, closed, reopen } = useCanvas(bot)
+  const offer = reopenOffer(!!canvas, closed, canvas?.title)
+  const { dock } = useWindowDock(!!offer && !desk)
+  if (!offer) return null
+  if (desk) {
+    return (
+      <div className="canvas-reopen flex justify-end pb-2">
+        <Button type="button" variant="outline" size="sm" onClick={reopen} title={offer.label}><LayoutPanelLeftIcon aria-hidden="true" />{offer.short}</Button>
+      </div>
+    )
+  }
+  return (
+    <div className="canvas-reopen fixed inset-x-3 z-40 [html.talk-full-on_&]:z-101" style={{ bottom: dock + 8 }}>
+      <Chip canvas={canvas!} onOpen={reopen} />
+    </div>
+  )
+}
+
 /**
  * Wraps the conversation. With a canvas up it is a row on a desktop (the conversation, the canvas as a Card
  * beside it) and, on a phone, the conversation with the sheet over it (a strip above the message box when it is put away). With none it
@@ -489,6 +509,7 @@ export function CanvasSplit({ bot, thread, full = false, call = false, children 
   const reset = () => { chat.current?.resize(CHAT_DEFAULT); pane.current?.resize(100 - CHAT_DEFAULT) }
   return (
     <>
+    {!call && !up && bot && <ReopenOffer bot={bot} desk={desk} />}
     <ResizablePanelGroup
       direction="horizontal"
       autoSaveId={beside ? SPLIT_KEY : undefined}
