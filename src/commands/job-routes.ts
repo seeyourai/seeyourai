@@ -40,7 +40,9 @@ import { buildAgentPackage, describePackage, PackageError, parseMemoryList, type
 import type { BoardTask } from '../lib/bot/board-model.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
 import { resolveTier } from '../lib/jobs/model-tiers.ts'
-import { pickPlacement, placedNote, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
+import type { AiSetup } from '../lib/ai-setup/types.ts'
+import { outOfCreditReason } from '../lib/ai-setup/credit.ts'
+import { HARNESS_NAMES, pickPlacement, placedNote, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
@@ -82,6 +84,8 @@ export interface JobRouteOpts {
   /** Is that computer hidden here (remote-services.ts)? Then its calls are refused. */
   hidden?: (ref: { name?: string; ip?: string }) => { name: string } | undefined
   workerService?: WorkerServiceControl
+  /** This computer's own AI tools and their meters (commands/ai-setup.ts); absent = no meter known, nothing greyed out. */
+  readAiSetup?: () => Promise<AiSetup>
   /** This computer's own job runner (commands/local-jobs.ts); absent = not available here. */
   localJobs?: LocalJobRunner
   workerCommands?: WorkerCommandService
@@ -480,6 +484,12 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'POST') return no('POST only', 405)
     return previewPlacement(req, o)
   }
+  if (p === '/api/jobs/credit') {
+    // Which tool is out of credit on which computer (from the meters already read): the pickers grey those out.
+    if (req.method !== 'GET') return no('GET only', 405)
+    const tools = (await placementCandidates(o)).flatMap(c => Object.entries(c.outOfCredit ?? {}).map(([harness, reason]) => ({ computer: c.computer, local: !!c.local, harness, reason })))
+    return Response.json({ tools }, nostore)
+  }
   if (p === '/api/jobs/terms') {
     if (req.method !== 'GET') return no('GET only', 405)
     return sdkTerms(url, o)
@@ -665,6 +675,12 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
       if (!grant) { const full = requireFullScope(ctx); if (full) return full }
     }
   }
+  // A tool named (or implied) with no credit left on the computer it would run on: fail now with the meter's reason, not after a start.
+  if (harness && !placed) {
+    const c = (await placementCandidates(o)).find(x => x.computer === worker)
+    const why = c?.outOfCredit?.[harness]
+    if (why) return no(`${HARNESS_NAMES[harness]} on ${worker === LOCAL_WORKER ? 'this computer' : worker} has no credit left (${why}): pick another tool or computer, or wait for it`, 409, { reason: 'out-of-credit' })
+  }
   // The runner: what was asked, else the card's label, else the asking agent's own "Runs on", else Claude Code.
   let asked: RunnerChoice | undefined
   if (b.runner !== undefined) {
@@ -736,21 +752,36 @@ function placementRequest(b: Record<string, unknown>): PlacementRequest {
 }
 
 /** The computers a job could run on now: this one (when jobs here are on and a slot is free) and each enrolled worker (when connected). */
+/** The tools of a computer's AI setup whose meter shows no credit, by job harness. Unknown or old readings name nothing. */
+export function creditOf(setup: AiSetup | null | undefined, now: number): Partial<Record<JobHarness, string>> {
+  const out: Partial<Record<JobHarness, string>> = {}
+  for (const t of setup?.tools ?? []) {
+    const key = t.id === 'claude-code' ? 'claude' : t.id
+    if (!(JOB_HARNESSES as readonly string[]).includes(key)) continue
+    const why = t.installed ? outOfCreditReason(t.usage, now, setup!.readAt) : null
+    if (why) out[key as JobHarness] = why
+  }
+  return out
+}
+
 export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCandidate[]> {
   const out: PlacementCandidate[] = []
+  const nowMs = (o.now ?? Date.now)()
+  const localCredit = creditOf(await o.readAiSetup?.().catch(() => null), nowMs)
+  const withCredit = <T extends PlacementCandidate>(c: T, credit: Partial<Record<JobHarness, string>>): T => Object.keys(credit).length ? { ...c, outOfCredit: credit } : c
   const open = await o.jobs.list()
   const busyOn = (w: string) => open.filter(j => j.worker === w && (j.status === 'claimed' || j.status === 'running')).length
   if (!o.localJobs) {
     // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
-    out.push({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true })
+    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true }, localCredit))
   } else {
     const st = await o.localJobs.status()
     const free = st.running.length < st.max
-    out.push({
+    out.push(withCredit({
       computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length,
       available: st.enabled && free,
       ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: 'has no free slot' } : {}),
-    })
+    }, localCredit))
   }
   const aDir = authDir(o.seeyouraiHome)
   for (const w of (await loadWorkers(aDir)).workers) {
@@ -761,10 +792,11 @@ export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCan
       const key = t.id === 'claude-code' ? 'claude' : t.id
       if (t.models.length && (JOB_HARNESSES as readonly string[]).includes(key)) models[key as JobHarness] = t.models.map(m => m.id)
     }
-    out.push({
+    // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
+    out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy: busyOn(w.name),
       available: cached.connected, ...(cached.connected ? {} : { unavailable: 'is not connected' }),
-    })
+    }, cached.connected ? creditOf(cached.info?.aiSetup, nowMs) : {}))
   }
   return out
 }

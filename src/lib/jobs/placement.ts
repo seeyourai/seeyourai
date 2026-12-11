@@ -31,6 +31,8 @@ export interface PlacementCandidate {
   models?: Partial<Record<JobHarness, readonly string[]>>
   /** Jobs open on it now. */
   busy: number
+  /** Tools installed there whose usage meter shows no credit left, each with its short reason ("out of credit", "limit reached, back Dec 15 22:34"). A tool not listed is available or its meter is unknown. */
+  outOfCredit?: Partial<Record<JobHarness, string>>
 }
 
 export interface PlacementRequest { tier?: string; model?: string; harness?: string }
@@ -48,6 +50,7 @@ export function ladder(tier: Tier): Tier[] {
 
 const has = (c: PlacementCandidate, h: JobHarness, model: string | null): boolean =>
   c.harnesses.includes(h) && (!model || !c.models?.[h] || c.models[h]!.includes(model))
+const credit = (c: PlacementCandidate, h: JobHarness): boolean => !c.outOfCredit?.[h]
 
 const named = (h: JobHarness) => HARNESS_NAMES[h]
 
@@ -80,13 +83,18 @@ export function pickPlacement(req: PlacementRequest, candidates: readonly Placem
     tries = [{ h: harness ?? 'claude', model: null, tier: null }]
   }
 
-  const fits = (c: PlacementCandidate, t: Try): JobHarness | null => {
-    if (t.h) return has(c, t.h, t.model) ? t.h : null
-    // A model with no tool named: the tool whose list holds it on this computer, else Claude Code (its aliases).
-    const listed = c.harnesses.find(h => c.models?.[h]?.includes(t.model!))
-    if (listed) return listed
-    return has(c, 'claude', t.model) && (tierOfModel(t.model!, 'claude') || !c.models?.claude) ? 'claude' : null
+  // `spent`: also count a tool whose meter shows no credit; false answers the plain "is it there" for the error words.
+  const fitsWith = (c: PlacementCandidate, t: Try, spent: boolean): JobHarness | null => {
+    const found = ((): JobHarness | null => {
+      if (t.h) return has(c, t.h, t.model) ? t.h : null
+      // A model with no tool named: the tool whose list holds it on this computer, else Claude Code (its aliases).
+      const listed = c.harnesses.find(h => c.models?.[h]?.includes(t.model!))
+      if (listed) return listed
+      return has(c, 'claude', t.model) && (tierOfModel(t.model!, 'claude') || !c.models?.claude) ? 'claude' : null
+    })()
+    return found && (!spent || credit(c, found)) ? found : null
   }
+  const fits = (c: PlacementCandidate, t: Try) => fitsWith(c, t, true)
 
   for (const t of tries) {
     const ok = candidates.filter(c => c.available && fits(c, t))
@@ -108,12 +116,19 @@ export function pickPlacement(req: PlacementRequest, candidates: readonly Placem
   // Nothing fits. Say why, plainly.
   const t0 = tries[0]!
   const wanted = t0.h ?? 'claude'
-  const holders = candidates.filter(c => fits(c, t0) !== null)
+  const holders = candidates.filter(c => fitsWith(c, t0, false) !== null)
+  // Every computer that has the tool has no credit left for it: say so with the meter's own reason, not "not available".
+  const dry = holders.filter(c => !credit(c, fitsWith(c, t0, false)!))
+  if (holders.length && dry.length === holders.length && holders.every(c => c.available)) {
+    return { ok: false, error: `${named(wanted)} has no credit left: ${dry.map(c => `${c.local ? 'this computer' : c.computer} (${c.outOfCredit![fitsWith(c, t0, false)!]})`).join('; ')}. It is available again when its meter shows credit` }
+  }
   if (!holders.length) {
     const what = req.model && !t0.h ? `the model ${req.model}` : named(wanted)
     return { ok: false, error: `No connected computer has ${what}: add a worker that does` }
   }
-  const why = holders.map(c => `${c.local ? 'this computer' : c.computer} ${c.unavailable ?? 'is not available'}`).join('; ')
+  const why = holders.map(c => c.available && !credit(c, fitsWith(c, t0, false)!)
+    ? `${c.local ? 'this computer' : c.computer} is out of credit for ${named(fitsWith(c, t0, false)!)} (${c.outOfCredit![fitsWith(c, t0, false)!]})`
+    : `${c.local ? 'this computer' : c.computer} ${c.unavailable ?? 'is not available'}`).join('; ')
   return { ok: false, error: `No computer is available to run ${askedWords(req, wanted)}: ${why}` }
 }
 

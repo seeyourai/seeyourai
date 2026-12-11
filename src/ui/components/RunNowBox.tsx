@@ -25,6 +25,8 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
   // Where: '' = Best available (the card's label, else the computer that fits), or one computer by name.
   const [where, setWhere] = useState('')
   const [wk, kindValue] = [runWith.split(':')[0], runWith.split(':')[1]]
+  // Tools with no credit left (from their meters): greyed out below, with the reason. Unknown is not listed.
+  const credit = usePoll(() => api.jobCredit().catch(() => null), 60_000, [])
   const workers = usePoll(() => api.workers().catch(() => null), 30_000, [])
   const placement = usePoll(
     () => api.jobPlacement(bot, task.id, wk === 'tier' ? { tier: kindValue } : wk === 'model' ? { model: kindValue } : {}).catch(() => null),
@@ -72,17 +74,27 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
 
   const st = job ? runState(job) : null
   // Local needs a named installed model, so the picker offers the tiers that mean one model: the rest are chosen by name below them.
+  const dry = credit.data?.tools ?? []
+  // These choices are Claude Code's: greyed out when it is out of credit on every computer that could run it (the Where picker greys one computer).
+  const claudeDry = dry.filter(d => d.harness === 'claude')
+  const eligible = ['this', ...(workers.data?.workers ?? []).filter(w => w.connected).map(w => w.name)]
+  const allDry = claudeDry.length > 0 && eligible.every(c => claudeDry.some(d => (c === 'this' ? d.local : d.computer === c)))
+  const grey = <T extends { label: string }>(o: T): T & { disabled?: boolean } => allDry ? { ...o, disabled: true, label: `${o.label} (${claudeDry[0]!.reason})` } : o
   const runWithOptions = [
     { value: '', label: 'Usual model' },
     ...(tiers.data?.tiers ?? []).filter(t => t.models.claude).map(t => ({ value: `tier:${t.id}`, label: `${t.name}: ${t.note}` })),
     ...MODEL_CHOICES.filter(m => !m.value.includes('[') && m.value !== 'opusplan').map(m => ({ value: `model:${m.value}`, label: m.label })),
-  ]
+  ].map(grey)
+  const dryOn = (c: string) => claudeDry.find(d => (c === 'this' ? d.local : d.computer === c))
   // Nothing fits and no computer was chosen by hand: the press would be refused, so it is not offered.
   const noFit = !where && placement.data?.ok === false
   const whereOptions = [
     { value: '', label: 'Best available' },
-    { value: 'this', label: 'This computer' },
-    ...(workers.data?.workers ?? []).filter(w => w.connected).map(w => ({ value: w.name, label: w.name })),
+    ...['this', ...(workers.data?.workers ?? []).filter(w => w.connected).map(w => w.name)].map(c => {
+      const d = dryOn(c)
+      const label = c === 'this' ? 'This computer' : c
+      return d ? { value: c, label: `${label} (${d.reason})`, disabled: true } : { value: c, label }
+    }),
   ]
   return (
     <div className="flex flex-col gap-2" data-testid="run-now">
