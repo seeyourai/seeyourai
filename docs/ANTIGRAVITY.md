@@ -73,7 +73,9 @@ never `.claude/skills/`. So for an agent made before those were the default:
 
 - instructions only in `CLAUDE.md`: an `AGENTS.md` link to it is made. Claude Code still reads
   `CLAUDE.md` alone, so the agent runs the same if you switch it back. agy does not follow the
-  `@file` imports in it: put what it must read in the file itself.
+  `@file` imports in `CLAUDE.md`, so at each start the `AGENTS.md` link is replaced by a generated
+  `AGENTS.md` with those files filled in (it starts with a "generated, edit CLAUDE.md" line and is
+  git-ignored). `CLAUDE.md` is never changed, and a hand-written `AGENTS.md` is left alone.
 - skills in a real `.claude/skills/` folder and no `.agents/skills`: `.agents/skills` is made a
   link to it.
 

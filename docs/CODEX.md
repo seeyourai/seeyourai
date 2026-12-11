@@ -56,6 +56,10 @@ In the agent's folder, at each start (`.codex/` is gitignored):
 Codex reads `AGENTS.md` and `.agents/skills/` natively. If an older agent only has `CLAUDE.md` or
 `.claude/skills/`, seeyourai links `AGENTS.md` and `.agents/skills` to them.
 
+Codex does not follow the `@file` imports in `CLAUDE.md`. At each start seeyourai writes
+`AGENTS.override.md` (which Codex reads in place of `AGENTS.md`) with those files filled in. It is
+generated and git-ignored; `CLAUDE.md` and `AGENTS.md` are never changed.
+
 ## How a message reaches it
 
 The agent's mail and web MCP servers write messages to `.watchdog/agent-inbox/`. The Codex

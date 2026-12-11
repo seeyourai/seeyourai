@@ -85,6 +85,10 @@ In the agent's folder, at each start (a folder git ignores):
 grok reads `CLAUDE.md` and `AGENTS.md`, but skills only from `.agents/skills/`. An agent with a real
 `.claude/skills/` folder and no `.agents/skills` gets `.agents/skills` as a link to it.
 
+grok does not follow the `@file` imports in `CLAUDE.md`. At each start seeyourai writes a generated,
+git-ignored `AGENTS.md` with those files filled in (unless the agent has its own hand-written one,
+which is left alone). `CLAUDE.md` is never changed.
+
 ## How a message reaches it
 
 Same as [Antigravity](ANTIGRAVITY.md#how-a-message-reaches-it): the mail and web servers write
