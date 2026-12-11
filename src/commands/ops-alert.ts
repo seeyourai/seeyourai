@@ -5,27 +5,26 @@
 // nobody reads, and not a single schedule fires. A failure that reports itself
 // to an audience-less place is indistinguishable from silence.
 //
-// So: any tick failure, and any stretch of cron silence, now surfaces through
+// So: tick failures and unexplained stretches of cron silence surface through
 // the same notify() channel as PUSH_FAILED and the back-online ping (Telegram),
 // deduped so a per-minute failure can't spam. The alert is machine-level (not
 // tied to one bot), so it targets the first declared bot with a live channel.
 
-import { stat, writeFile, mkdir } from 'node:fs/promises'
+import { writeFile, mkdir } from 'node:fs/promises'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
 import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { timestamp } from '../lib/core/log.ts'
+import { detectSleepMs } from '../lib/system/sleep-history.ts'
 import { notify, throttled } from './notify.ts'
 
 // Default: alert at most once per 30 min for a sustained failure (a persistent
 // per-minute tick failure must not become a per-minute Telegram flood).
 const FAILURE_COOLDOWN_MS = 30 * 60_000
-// Default: alert if this tick ran more than 10 min after the previous one — on
-// an always-on harness host (these machines are kept awake) a gap that large
-// means cron was
-// down, not asleep. Override with SEEYOURAI_TICK_GAP_ALERT_MIN.
+// Check for a cron outage after a gap of more than 10 minutes.
+// Override with SEEYOURAI_TICK_GAP_ALERT_MIN.
 const DEFAULT_GAP_ALERT_MIN = 10
 
 export function machineWatchdogDir(seeyouraiHome: string): string {
@@ -96,6 +95,10 @@ export interface OpsAlertDeps {
   send?: (message: string) => Promise<boolean>
 }
 
+interface TickLivenessDeps extends OpsAlertDeps {
+  detectSleepMs?: typeof detectSleepMs
+}
+
 // Send a deduped machine-level alert. Returns true if an alert was actually
 // dispatched (not throttled and a channel existed). Never throws — an alert
 // path that itself explodes must not take the tick down with it.
@@ -141,27 +144,35 @@ export async function stampTick(seeyouraiHome: string): Promise<void> {
   await writeFile(join(dir, 'last_tick'), `${timestamp()}\n`)
 }
 
-// At the start of a tick, compare against the previous tick's marker. If the
-// gap is too large, cron was silent — fire one alert (deduped so the same
-// recovery can't re-alert). No marker yet (first tick ever) is a no-op.
+// Check a long gap against sleep history before reporting a cron outage.
 export async function checkTickLiveness(
   seeyouraiHome: string,
   selfHarnessDir: string,
-  deps: OpsAlertDeps = {},
+  deps: TickLivenessDeps = {},
 ): Promise<void> {
-  const marker = join(machineWatchdogDir(seeyouraiHome), 'last_tick')
-  let gapMs: number
-  try {
-    const st = await stat(marker)
-    gapMs = Date.now() - st.mtimeMs
-  } catch {
-    return // first tick since install — nothing to compare against.
-  }
+  const last = lastTickAt(seeyouraiHome)
+  if (last === null) return
+  const now = Date.now()
+  const gapMs = now - last
   const message = tickGapAlert(gapMs, gapThresholdMin())
   if (!message) return
+
+  let asleepMs: number | null = null
+  try {
+    asleepMs = await (deps.detectSleepMs ?? detectSleepMs)(last, now)
+  } catch {
+    // An unavailable detector leaves the original alert in place.
+  }
+  if (asleepMs !== null && asleepMs > gapMs / 2 && asleepMs <= gapMs) {
+    const asleepMin = Math.round(asleepMs / 60_000)
+    const gapMin = Math.round(gapMs / 60_000)
+    await deps.log?.(`tick resumed after computer sleep (${asleepMin} of ${gapMin} min asleep)`).catch(() => {})
+    return
+  }
   await opsAlert(seeyouraiHome, selfHarnessDir, message, {
     dedupKey: 'tick_gap',
     cooldownMs: 5 * 60_000,
-    ...deps,
+    send: deps.send,
+    log: deps.log,
   })
 }
