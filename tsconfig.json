@@ -32,14 +32,14 @@
   // configs. Note exclude does not stop an import from pulling a file
   // back in — tests may import DOM-free modules under src/ui (botcmd.ts), and
   // those are then checked here too.
-  // The files of `bun run media` that run code in a browser have a config of their own with the DOM
+  // The files of `bun run media` (and `bun run diagrams`) that run code in a browser have a config of their own with the DOM
   // lib (tools/media/tsconfig.json), and so does its test.
   // The talk SDK's browser code (its core.ts and ui.ts entries, browser/ and react/) is browser
   // code too; its built output is no source at all.
   "exclude": [
     "src/ui/**/*",
     "packages/talk-sdk/src/core.ts", "packages/talk-sdk/src/ui.ts", "packages/talk-sdk/src/browser/**/*", "packages/talk-sdk/src/react/**/*", "packages/buddy-sdk/src/three.ts", "packages/buddy-sdk/demo/web/**/*",
-    "tools/media/media.ts", "tools/media/bot-stills.ts", "tools/media/scenes.ts", "tools/media/scene-kit.ts", "tools/media/scenes/**/*", "tools/media/lib/browser.ts", "tests/media-scenes.test.ts",
+    "tools/media/media.ts", "tools/media/bot-stills.ts", "tools/media/scenes.ts", "tools/media/scene-kit.ts", "tools/media/scenes/**/*", "tools/media/lib/browser.ts", "tools/diagrams/render.ts", "tests/media-scenes.test.ts",
     "packages/*/dist", "packages/*/out", "dist"
   ]
 }

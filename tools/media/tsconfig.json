@@ -9,5 +9,5 @@
     "types": ["bun-types"]
   },
   "exclude": [],
-  "include": ["media.ts", "bot-stills.ts", "scenes.ts", "scene-kit.ts", "scenes/**/*.ts", "lib/browser.ts", "../../tests/media-scenes.test.ts"]
+  "include": ["media.ts", "bot-stills.ts", "scenes.ts", "scene-kit.ts", "scenes/**/*.ts", "lib/browser.ts", "../diagrams/render.ts", "../../tests/media-scenes.test.ts"]
 }
