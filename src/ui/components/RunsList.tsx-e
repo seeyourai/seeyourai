@@ -1,0 +1,56 @@
+// Runs: what ran, where and what it cost, one row per job record (lib/jobs/job-store.ts), for an
+// agent, a card or a computer. Shows only what the record has: an unknown cost says so. The list
+// is the same everywhere; `hide` leaves out the one fact the page already names.
+
+import { api, relative } from '../api.ts'
+import { usePoll } from '../hooks.ts'
+import { awayLine, packageLine, runLine, runsOf, runState, runWhat, type RunHide } from '../run-rows.ts'
+import { Badge } from '@/components/ui/badge'
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item'
+import { Section } from './Section.tsx'
+
+const SHOWN = 20
+export type RunsFilter = { agent: string; card?: string } | { worker: string }
+
+export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { filter: RunsFilter; hide: RunHide; title?: string; testid?: string }) {
+  const poll = usePoll(() => api.jobs(filter), 15_000, [JSON.stringify(filter)])
+  // Not allowed (a limited device) or not answered: no list, and no error shouted at the page.
+  if (!poll.data) return null
+  // The server filters; this keeps a list to what the page asked for even if an older computer ignores a filter.
+  const same = (a?: string, b?: string) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
+  const runs = runsOf(poll.data.jobs).filter(j =>
+    ('worker' in filter ? j.worker === filter.worker : same(j.agent, filter.agent) && (!filter.card || same(j.card?.id, filter.card))))
+  return (
+    <Section title={title} note={runs.length ? (runs.length > SHOWN ? `${SHOWN} of ${runs.length}` : `${runs.length}`) : undefined} testid={testid}>
+      {runs.length === 0 ? (
+        <div className="text-sm text-muted-foreground" data-testid="runs-empty">Nothing has run yet.</div>
+      ) : (
+        <ItemGroup className="gap-1.5">
+          {runs.slice(0, SHOWN).map(j => {
+            const st = runState(j)
+            return (
+              <Item key={j.id} id={`run-${j.id}`} role="listitem" variant="muted" size="sm" data-testid={`run-${j.id}`}>
+                <ItemContent>
+                  <ItemTitle className="flex-wrap">
+                    <Badge variant={st.tone}>{st.text}</Badge>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{runWhat(j, hide).join(' · ')}</span>
+                  </ItemTitle>
+                  <ItemDescription className="text-xs" data-testid="run-line">{runLine(j)}</ItemDescription>
+<<<<<<< HEAD
+                  {awayLine(j) && <ItemDescription className="text-xs text-warn" data-testid="run-away">{awayLine(j)}</ItemDescription>}
+=======
+                  {j.placed && <ItemDescription className="text-xs" data-testid="run-placed">{j.placed}</ItemDescription>}
+>>>>>>> 000710ef (Pick the worker automatically: job run without --on, Run now Where: Best available)
+                  {packageLine(j) && <ItemDescription className="text-xs" data-testid="run-package">{packageLine(j)}</ItemDescription>}
+                  <ItemDescription className="text-xs text-faint">
+                    {relative(new Date(j.endedAt ?? j.startedAt ?? j.createdAt).toISOString())}{j.reason && j.outcome !== 'done' ? ` · ${j.reason}` : ''}
+                  </ItemDescription>
+                </ItemContent>
+              </Item>
+            )
+          })}
+        </ItemGroup>
+      )}
+    </Section>
+  )
+}

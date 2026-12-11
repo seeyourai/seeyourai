@@ -1529,7 +1529,10 @@ export const api = {
   jobs: (f: { agent?: string; card?: string; worker?: string }) =>
     getJSON<{ jobs: Job[] }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
-  runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
+  /** Where a job would run, and why (lib/jobs/placement.ts): nothing is made. */
+  jobPlacement: (bot: string, card: string, asked: { tier?: string; model?: string }) =>
+    postJSON<{ ok: true; computer: string; local?: boolean; label?: boolean; harness?: string; model?: string | null; tier?: string | null; reason: string } | { ok: false; why: string }>('/api/jobs/placement', { bot, card, ...asked }),
+  runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string; on?: string }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
   cancelJob: (id: string) => postJSON<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
   /** Work the queue (commands/queue-routes.ts): what it is doing now, for this agent's board. */
   queueStatus: (bot: string) => getJSON<QueueStatus>(`/api/queue?bot=${encodeURIComponent(bot)}`),

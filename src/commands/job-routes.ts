@@ -40,6 +40,7 @@ import { buildAgentPackage, describePackage, PackageError, parseMemoryList, type
 import type { BoardTask } from '../lib/bot/board-model.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
 import { resolveTier } from '../lib/jobs/model-tiers.ts'
+import { pickPlacement, placedNote, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
@@ -474,6 +475,11 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       ...(typeof b.maxTurns === 'number' ? { shownTurns: b.maxTurns } : {}),
     })
   }
+  if (p === '/api/jobs/placement') {
+    // Where a job would run, and why: nothing is made. The Run now box and `seeyourai job run` ask before they start one.
+    if (req.method !== 'POST') return no('POST only', 405)
+    return previewPlacement(req, o)
+  }
   if (p === '/api/jobs/terms') {
     if (req.method !== 'GET') return no('GET only', 405)
     return sdkTerms(url, o)
@@ -580,7 +586,17 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   }
   // Where: what was asked, else the card's own choice (a label `on:<computer>`), else this computer.
   let worker = typeof b.on === 'string' ? b.on.trim().toLowerCase() : ''
-  if (!worker && cardTask) worker = cardWorker(cardTask) ?? LOCAL_WORKER
+  if (!worker && cardTask) worker = cardWorker(cardTask) ?? ''
+  // Still nothing said: find the computer that fits what the job needs (lib/jobs/placement.ts). A request that names nothing
+  // from no card keeps the old answer: the caller must say which worker.
+  let placed: Extract<Placement, { ok: true }> | undefined
+  const askedWhat = placementRequest(b)
+  if (!worker && (cardTask || askedWhat.tier || askedWhat.model || askedWhat.harness)) {
+    const pk = pickPlacement(askedWhat, await placementCandidates(o))
+    if (!pk.ok) return no(pk.error, pk.invalid ? 400 : 409, pk.invalid ? undefined : { reason: 'no-placement' })
+    placed = pk
+    worker = pk.computer
+  }
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
   if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}', 400)
   // A job on this computer is a shell here, with the owner's own git credentials: the owner's hand
@@ -614,6 +630,8 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     if (!h) return no(`unknown harness '${b.harness}' (${JOB_HARNESSES.join(', ')})`, 400)
     harness = h
   }
+  // A tool the placement chose (a model that only one tool lists) stands as if it was asked for.
+  if (placed && !harness && placed.harness !== 'claude') harness = placed.harness
   // The primary supports only jobs that use Claude Code's sandbox and private-path rules.
   if (worker === LOCAL_WORKER && harness && !LOCAL_HARNESSES.includes(harness)) {
     return no(`jobs on this computer run with ${LOCAL_HARNESSES.join(' or ')} only: use a worker computer for ${harness}`, 400)
@@ -696,6 +714,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(harness ? { harness } : {}),
     ...(model ? { model } : {}),
     ...(tier ? { tier } : {}),
+    ...(placed ? { placed: placedNote(placed) } : {}),
     ...(askedBy ? { askedBy } : {}),
     ...(card ? { card } : {}),
     ...(grant ? { queue: grant.queue } : {}),
@@ -705,6 +724,68 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   })
   if (!r.ok) return no(r.error, r.status)
   return Response.json({ job: jobView(r.job) }, { status: 201, ...nostore })
+}
+
+function placementRequest(b: Record<string, unknown>): PlacementRequest {
+  const h = typeof b.harness === 'string' && b.harness.trim() ? normalizeJobHarness(b.harness) ?? b.harness.trim() : undefined
+  return {
+    ...(typeof b.tier === 'string' && b.tier.trim() ? { tier: b.tier.trim() } : {}),
+    ...(typeof b.model === 'string' && b.model.trim() ? { model: b.model.trim() } : {}),
+    ...(h ? { harness: h } : {}),
+  }
+}
+
+/** The computers a job could run on now: this one (when jobs here are on and a slot is free) and each enrolled worker (when connected). */
+export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCandidate[]> {
+  const out: PlacementCandidate[] = []
+  const open = await o.jobs.list()
+  const busyOn = (w: string) => open.filter(j => j.worker === w && (j.status === 'claimed' || j.status === 'running')).length
+  if (!o.localJobs) {
+    // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
+    out.push({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true })
+  } else {
+    const st = await o.localJobs.status()
+    const free = st.running.length < st.max
+    out.push({
+      computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length,
+      available: st.enabled && free,
+      ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: 'has no free slot' } : {}),
+    })
+  }
+  const aDir = authDir(o.seeyouraiHome)
+  for (const w of (await loadWorkers(aDir)).workers) {
+    const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
+    const hs = cached.info?.harnesses
+    const models: Partial<Record<JobHarness, string[]>> = {}
+    for (const t of cached.info?.aiSetup?.tools ?? []) {
+      const key = t.id === 'claude-code' ? 'claude' : t.id
+      if (t.models.length && (JOB_HARNESSES as readonly string[]).includes(key)) models[key as JobHarness] = t.models.map(m => m.id)
+    }
+    out.push({
+      computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy: busyOn(w.name),
+      available: cached.connected, ...(cached.connected ? {} : { unavailable: 'is not connected' }),
+    })
+  }
+  return out
+}
+
+async function previewPlacement(req: Request, o: JobRouteOpts): Promise<Response> {
+  const b = await body(req)
+  if (!b) return no('expected a JSON body', 400)
+  const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
+  // A card's own label is where it runs: that is not a choice to make.
+  if (askedBy && typeof b.card === 'string' && b.card) {
+    const ref = await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
+    if (!ref) return no(`no agent called '${askedBy}' on this computer`, 404)
+    const board = await loadBoard(ref.dir, ref.name)
+    const pick = resolveCardId(board.tasks, board.ideas ?? [], b.card, board.prefix, board.prefixAliases)
+    if ('error' in pick) return no(pick.error, 404)
+    const label = cardWorker(pick.card)
+    if (label) return Response.json({ ok: true, computer: label === 'local' || label === 'this' ? LOCAL_WORKER : label, label: true, reason: "the card's label says so" }, nostore)
+  }
+  const pk = pickPlacement(placementRequest(b), await placementCandidates(o))
+  // A refusal is an answer, not an error: `why`, because a page treats any `error` field as a failed call.
+  return Response.json(pk.ok ? pk : { ok: false, why: pk.error }, nostore)
 }
 
 /**

@@ -3,6 +3,7 @@
 
 import { cardWorker } from '../lib/jobs/card-where.ts'
 import { computerLabel, withRunRecord, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
+import { TIER_NAMES, type Tier } from '../lib/jobs/model-tiers.ts'
 import { durationWords } from './run-rows.ts'
 
 const ENDED = ['done', 'failed', 'cancelled']
@@ -39,4 +40,15 @@ export function billedWords(t: { billed: boolean; maxBudgetUsd?: number; maxTurn
 export function runsOnWords(task: { labels?: readonly string[] }): string {
   const w = cardWorker(task)
   return w ? `${w} (this card's label)` : 'this computer'
+}
+
+/** What the Run now box says about where the job goes: "Runs on demo-linux (Workhorse · sonnet) because …", or why nothing fits. */
+export function placementWords(p: { ok: true; computer: string; local?: boolean; label?: boolean; tier?: string | null; model?: string | null; harness?: string; reason: string } | { ok: false; why: string } | null, chosen: string, task: { labels?: readonly string[] }): string {
+  if (chosen) return `Runs on ${computerLabel(chosen)}, as you chose.`
+  if (!p) return `Runs on ${runsOnWords(task)}.`
+  if (!p.ok) return `${p.why}.`
+  const what = [p.tier && p.tier in TIER_NAMES ? TIER_NAMES[p.tier as Tier] : null, p.model ?? (p.harness && p.harness !== 'claude' ? p.harness : null)].filter(Boolean).join(' · ')
+  // This computer is the usual answer: no reason to give. Anywhere else, say what pushed it there.
+  if (p.local || p.label) return `Runs on ${computerLabel(p.computer)}${what ? ` (${what})` : ''}${p.label ? ` (the card's label)` : ''}.`
+  return `Runs on ${computerLabel(p.computer)}${what ? ` (${what})` : ''} because ${p.reason}.`
 }

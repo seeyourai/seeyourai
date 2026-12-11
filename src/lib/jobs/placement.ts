@@ -1,0 +1,129 @@
+// Where a job runs when nobody said: "go run this" finds the computer that fits. Pure: it is given what the job
+// needs and a snapshot of the computers (this one, and each worker), and answers with one computer plus the
+// tool and model to run, or the plain reason none fits. The rules, in order:
+//   - a named tool or model must be there on that computer;
+//   - a tier means a model per tool (modelForTier); it is a MINIMUM: the asked tier first, a more capable one only
+//     when no computer can run the asked one, so the cheapest that satisfies the request wins;
+//   - a computer that is off, full or not connected is never picked;
+//   - a worker that fits first (this computer is the brain and portal: heavy work goes to workers), the least busy of them,
+//     then by name; this computer only when no worker fits, so an install with no workers runs jobs here as before.
+// No imports of Node: the dashboard uses it too.
+
+import { computerLabel } from './run-record.ts'
+import { harnessForTier, modelForTier, parseTier, resolveTier, TIER_NAMES, TIERS, tierOfModel, unknownTierText, type Tier } from './model-tiers.ts'
+
+type JobHarness = 'claude' | 'antigravity' | 'grok' | 'codex' | 'ollama'
+
+export const HARNESS_NAMES: Record<JobHarness, string> = { claude: 'Claude Code', antigravity: 'Antigravity', grok: 'Grok Build', codex: 'Codex', ollama: 'Ollama' }
+
+/** One computer a job could run on, as the primary knows it now. */
+export interface PlacementCandidate {
+  /** Its name: a worker's, or the reserved name for this computer. */
+  computer: string
+  local?: boolean
+  /** Can it take a job now? A worker that is connected; this computer with local jobs on and a slot free. */
+  available: boolean
+  /** Why not, in words ("is not connected", "has jobs turned off"): used when nothing fits. */
+  unavailable?: string
+  /** The tools it can run (installed, and allowed there). */
+  harnesses: readonly JobHarness[]
+  /** The model ids each tool lists on it, when it reported them; a tool with no list takes any id. */
+  models?: Partial<Record<JobHarness, readonly string[]>>
+  /** Jobs open on it now. */
+  busy: number
+}
+
+export interface PlacementRequest { tier?: string; model?: string; harness?: string }
+
+export type Placement =
+  | { ok: true; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; reason: string }
+  /** `invalid`: the request itself is wrong (an unknown tier), not a matter of which computers are there. */
+  | { ok: false; error: string; invalid?: true }
+
+/** The tiers that satisfy an asked one, cheapest first: itself, then each more capable (Local stands alone). */
+export function ladder(tier: Tier): Tier[] {
+  if (tier === 'local') return ['local']
+  return TIERS.filter(t => t !== 'local').slice(0, TIERS.indexOf(tier) + 1).reverse()
+}
+
+const has = (c: PlacementCandidate, h: JobHarness, model: string | null): boolean =>
+  c.harnesses.includes(h) && (!model || !c.models?.[h] || c.models[h]!.includes(model))
+
+const named = (h: JobHarness) => HARNESS_NAMES[h]
+
+/** The sentence for what was asked: "Codex", "Workhorse", "the model opus". */
+function askedWords(req: PlacementRequest, h: JobHarness | null): string {
+  if (req.model) return `the model ${req.model}`
+  if (req.tier && parseTier(req.tier)) return h && h !== 'claude' ? `${TIER_NAMES[parseTier(req.tier)!]} on ${named(h)}` : TIER_NAMES[parseTier(req.tier)!]
+  return h ? named(h) : 'that'
+}
+
+export function pickPlacement(req: PlacementRequest, candidates: readonly PlacementCandidate[]): Placement {
+  const harness = req.harness ? (req.harness as JobHarness) : null
+  const tier = req.tier ? parseTier(req.tier) : null
+  if (req.tier && !tier) return { ok: false, error: unknownTierText(req.tier), invalid: true }
+  if (req.tier && req.model && tier !== 'local') return { ok: false, error: 'ask for a tier or a model, not both', invalid: true }
+
+  // What to try, cheapest first: [harness, model, tier] triples.
+  type Try = { h: JobHarness | null; model: string | null; tier: Tier | null }
+  let tries: Try[]
+  if (tier) {
+    tries = ladder(tier).map(t => ({ h: harness ?? harnessForTier(t), model: modelForTier(t, harness ?? harnessForTier(t)), tier: t }))
+    const first = tries[0]!
+    if (!first.model && first.h !== 'ollama') {
+      const rt = resolveTier(tier, first.h as JobHarness)
+      return { ok: false, error: rt.ok ? 'no model is known for that tier' : rt.error }
+    }
+  } else if (req.model) {
+    tries = [{ h: harness, model: req.model, tier: tierOfModel(req.model, harness ?? 'claude') }]
+  } else {
+    tries = [{ h: harness ?? 'claude', model: null, tier: null }]
+  }
+
+  const fits = (c: PlacementCandidate, t: Try): JobHarness | null => {
+    if (t.h) return has(c, t.h, t.model) ? t.h : null
+    // A model with no tool named: the tool whose list holds it on this computer, else Claude Code (its aliases).
+    const listed = c.harnesses.find(h => c.models?.[h]?.includes(t.model!))
+    if (listed) return listed
+    return has(c, 'claude', t.model) && (tierOfModel(t.model!, 'claude') || !c.models?.claude) ? 'claude' : null
+  }
+
+  for (const t of tries) {
+    const ok = candidates.filter(c => c.available && fits(c, t))
+    if (!ok.length) continue
+    ok.sort((a, b) => Number(!!a.local) - Number(!!b.local) || a.busy - b.busy || a.computer.localeCompare(b.computer))
+    const c = ok[0]!
+    const h = fits(c, t)!
+    // Why this one: what pushed the job off the computer it would otherwise have used.
+    const local = candidates.find(x => x.local)
+    let reason: string
+    if (c.local) reason = 'this computer can run it'
+    else if (local && !local.available) reason = `this computer ${local.unavailable ?? 'is not available'}`
+    else if (local && !fits(local, t)) reason = `this computer cannot run ${askedWords(req, h)}`
+    else if (local) reason = 'a worker is preferred over this computer'
+    else reason = ok.length > 1 ? 'it is the least busy' : 'it is the one that fits'
+    return { ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, reason }
+  }
+
+  // Nothing fits. Say why, plainly.
+  const t0 = tries[0]!
+  const wanted = t0.h ?? 'claude'
+  const holders = candidates.filter(c => fits(c, t0) !== null)
+  if (!holders.length) {
+    const what = req.model && !t0.h ? `the model ${req.model}` : named(wanted)
+    return { ok: false, error: `No connected computer has ${what}: add a worker that does` }
+  }
+  const why = holders.map(c => `${c.local ? 'this computer' : c.computer} ${c.unavailable ?? 'is not available'}`).join('; ')
+  return { ok: false, error: `No computer is available to run ${askedWords(req, wanted)}: ${why}` }
+}
+
+/** "Running on demo-linux (Workhorse · sonnet) because this computer has jobs turned off." */
+export function placementLine(p: Extract<Placement, { ok: true }>, label: (c: string) => string = computerLabel): string {
+  const what = [p.tier ? TIER_NAMES[p.tier] : null, p.model ?? (p.harness !== 'claude' ? named(p.harness) : null)].filter(Boolean).join(' · ')
+  return `Running on ${label(p.computer)}${what ? ` (${what})` : ''} because ${p.reason}`
+}
+
+/** What a job record keeps, in one short line: "Best available: demo-linux (Workhorse · sonnet), because this computer has jobs turned off". */
+export function placedNote(p: Extract<Placement, { ok: true }>, label: (c: string) => string = computerLabel): string {
+  return placementLine(p, label).replace(/^Running on /, 'Best available: ').replace(' because ', ', because ')
+}
