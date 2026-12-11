@@ -1,15 +1,18 @@
 // The brain folder as the owner sees it: where it is, how that was decided, whether it is there, whether
-// it is a git repo (and its remote), and how much is in it. And the one way to change it: the BRAIN_ROOT
-// line of <home>/config. Changing it moves nothing; what is made from then on goes to the new folder.
-// brainRoot() (brain-root.ts) is the rule for where; this only describes and sets it.
+// it is a git repo (and its remote), and how much is in it. Also where agents already live, from each
+// declaration's BOT_DIR: the git top-level when that folder is inside a repo, otherwise its parent.
+// And the one way to change it: the BRAIN_ROOT line of <home>/config. Changing it moves nothing; what is
+// made from then on goes to the new folder. brainRoot() (brain-root.ts) is the rule for where; this only
+// describes and sets it.
 
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, parse, resolve } from 'node:path'
 import { globalConfigPath, loadGlobalConfig } from '../channels/operator.ts'
-import { setLiveEnvLine } from '../bot/env-file.ts'
+import { parseEnvFile, setLiveEnvLine } from '../bot/env-file.ts'
 import { cloneQuietly, repoError } from '../../commands/bot-new.ts'
 import { pendingAgentMoves } from '../bot/agent-folder.ts'
+import { botsDirOf } from '../bot/bot-roster.ts'
 import { agentsDirOf, brainRoot, legacyBotsDirOf } from './brain-root.ts'
 import { defaultHarnessHome } from './harness-home.ts'
 import { expandTilde, tildeify } from './paths.ts'
@@ -28,6 +31,21 @@ export interface BrainFolderInfo {
   contents: { bots: number; boards: number; skills: number }
   /** Agents whose folder is still at bots/ (they move at their next start). */
   pendingMoves?: string[]
+  /**
+   * Where agents' BOT_DIR folders actually are, one entry per brain folder: the git top-level when the
+   * folder sits inside a repo, otherwise the parent of BOT_DIR. Most agents, then the path.
+   */
+  homes: BrainFolderHome[]
+}
+
+/** One folder that holds agents, as the brain card lists it. */
+export interface BrainFolderHome {
+  /** The folder, with the home directory written as ~. */
+  path: string
+  count: number
+  isGitRepo: boolean
+  /** Declaration names, in order. */
+  agents: string[]
 }
 
 export class BrainFolderError extends Error {
@@ -61,6 +79,60 @@ function agentFolderCount(root: string): number {
 }
 const isDirSync = (p: string): boolean => { try { return statSync(p).isDirectory() } catch { return false } }
 
+/**
+ * The git work tree that contains `dir`, or null. A `.git` file or directory on the way up is enough:
+ * the same check the card uses for the configured folder, and it does not run git (a stand-in git refuses).
+ */
+function gitTop(dir: string): string | null {
+  let cur = dir
+  const root = parse(cur).root
+  for (;;) {
+    if (existsSync(join(cur, '.git'))) return cur
+    if (cur === root) return null
+    const up = dirname(cur)
+    if (up === cur) return null
+    cur = up
+  }
+}
+
+/** Declared agents that name a BOT_DIR. An unreadable file, or one with no BOT_DIR, is left out. */
+function declaredBotDirs(home: string): { name: string; dir: string }[] {
+  let files: string[]
+  try { files = readdirSync(botsDirOf(home)) } catch { return [] }
+  const out: { name: string; dir: string }[] = []
+  for (const file of files) {
+    if (!file.endsWith('.env')) continue
+    const name = file.slice(0, -'.env'.length)
+    if (!name) continue
+    try {
+      const dir = parseEnvFile(readFileSync(join(botsDirOf(home), file), 'utf8')).BOT_DIR?.trim()
+      if (dir) out.push({ name, dir })
+    } catch { /* unreadable: leave it out */ }
+  }
+  return out
+}
+
+/** Where the declared agents live, grouped. A relative BOT_DIR is left out: it has no folder of its own. */
+function agentHomes(home: string, userHome?: string): BrainFolderHome[] {
+  const groups = new Map<string, { isGitRepo: boolean; agents: string[] }>()
+  for (const { name, dir } of declaredBotDirs(home)) {
+    const full = expandTilde(dir, userHome)
+    if (!isAbsolute(full)) continue
+    const abs = resolve(full)
+    const top = gitTop(abs)
+    const folder = top ?? dirname(abs)
+    const had = groups.get(folder)
+    if (had) had.agents.push(name)
+    else groups.set(folder, { isGitRepo: top !== null, agents: [name] })
+  }
+  return [...groups.entries()].map(([folder, g]) => ({
+    path: tildeify(folder, userHome),
+    count: g.agents.length,
+    isGitRepo: g.isGitRepo,
+    agents: g.agents.sort((a, b) => a.localeCompare(b)),
+  })).sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))
+}
+
 export function describeBrainFolder(home: string = defaultHarnessHome(), env: Env = process.env, userHome?: string): BrainFolderInfo {
   const root = brainRoot(home, env)
   const source = env.SEEYOURAI_BRAIN_ROOT ? 'env' : loadGlobalConfig(home).BRAIN_ROOT ? 'config' : 'default'
@@ -72,6 +144,7 @@ export function describeBrainFolder(home: string = defaultHarnessHome(), env: En
     isGitRepo: exists && existsSync(join(root, '.git')),
     remote: exists ? originOf(root) : null,
     pendingMoves: exists ? pendingAgentMoves(home, root) : [],
+    homes: agentHomes(home, userHome),
     contents: {
       bots: agentFolderCount(root),
       boards: dirsIn(join(root, 'boards')),

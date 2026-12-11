@@ -111,6 +111,7 @@ export const STAGES = {
   'brain-folder': { host: 'demo-host', port: 4389, about: 'helperbot, and a brain folder ~/demo-brain from config: a git repo with an example remote, 2 agents, 1 board, 2 skills' },
   'own-responsibility': { module: 'brain-folder', arg: 'own-resp', host: 'demo-host', port: 4389, about: 'helperbot on an example Mac, with the "agents answer for themselves in macOS warnings" switch turned on' },
   'brain-folder-missing': { module: 'brain-folder', arg: 'missing', host: 'demo-host', port: 4389, about: 'helperbot, and no brain folder set: the default one, which is not there' },
+  'brain-where': { module: 'brain-folder', arg: 'where', host: 'demo-host', port: 4389, about: 'helperbot and notesbot live in ~/Development/example-brain, a git repo; the brain folder is not set, so new agents go to ~/.seeyourai/brain, which is not a git repo' },
   'lead-bot': { host: 'demo-host', port: 4389, about: 'gardenbot is the lead agent, helperbot is shown as "Garden helper" (letters GH), tripbot is plain' },
   'terminal-attach': { host: 'demo-host', port: 4389, about: 'helperbot running with a short pane, and the command to open its tmux session on this computer' },
   'terminal-full': { host: 'demo-host', port: 4389, about: 'helperbot stopped at a question with a picker, for the full terminal; sign-in off, so every device has it' },

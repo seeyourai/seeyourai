@@ -1,7 +1,7 @@
 // The brain folder from the dashboard: where this computer's brain lives (lib/core/brain-folder.ts).
 //
-//   GET  /api/brain-folder   { path, source: env|config|default, exists, isGitRepo, remote, contents: { bots, boards, skills }, canChange }
-//                            any signed-in device may read it
+//   GET  /api/brain-folder   { path, source: env|config|default, exists, isGitRepo, remote, contents, homes, canChange }
+//                            homes groups agents by where their BOT_DIR lives. Any signed-in device may read it.
 //   POST /api/brain-folder   { path, create? }  writes BRAIN_ROOT in <home>/config. Full access only. Refused
 //                            for a relative path, and while SEEYOURAI_BRAIN_ROOT is set (it wins). Moves
 //                            nothing; `create: true` makes the folder. Answers the same as GET.
