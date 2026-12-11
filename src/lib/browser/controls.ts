@@ -71,6 +71,8 @@ export function viewportFromScreencast(opts: {
   frameHeight: number
   /** `window.devicePixelRatio` when the frame metadata does not carry one. */
   deviceScaleFactor: number
+  /** The CSS width the page was set to, when one was. Lets a frame that reports device pixels be read back in CSS pixels. */
+  cssWidth?: number
 }): ViewportFrame | null {
   if (!opts.metadata || typeof opts.metadata !== 'object') return null
   const m = opts.metadata as Record<string, unknown>
@@ -83,12 +85,18 @@ export function viewportFromScreencast(opts: {
   if (!(deviceScaleFactor > 0)) return null
   const pageScale = Number(m.pageScaleFactor)
   const offsetTop = Number(m.offsetTop)
+  // Some frames give the page size in device pixels (twice the CSS width at 2x) while their neighbours give CSS
+  // pixels. Taken as is, such a frame flips the picture's shape and maps every tap to the wrong place.
+  const inDevicePixels = deviceScaleFactor > 1 && opts.cssWidth !== undefined && opts.cssWidth > 0
+    && Math.round(deviceWidth) !== Math.round(opts.cssWidth)
+    && Math.round(deviceWidth / deviceScaleFactor) === Math.round(opts.cssWidth)
+  const toCss = inDevicePixels ? deviceScaleFactor : 1
   return {
-    deviceWidth,
-    deviceHeight,
+    deviceWidth: deviceWidth / toCss,
+    deviceHeight: deviceHeight / toCss,
     deviceScaleFactor,
     pageScaleFactor: Number.isFinite(pageScale) && pageScale > 0 ? pageScale : 1,
-    offsetTop: Number.isFinite(offsetTop) ? offsetTop : 0,
+    offsetTop: Number.isFinite(offsetTop) ? offsetTop / toCss : 0,
     frameWidth: opts.frameWidth,
     frameHeight: opts.frameHeight,
   }
@@ -113,7 +121,11 @@ function cssPerDisplayPixel(displayWidth: number, displayHeight: number, frame: 
   return { sx, sy }
 }
 
-/** A point on the displayed image → CSS pixels for `Input.dispatchMouseEvent`. Outside the image is null. */
+/**
+ * A point on the displayed image → CSS pixels for `Input.dispatchMouseEvent`. Outside the image is null.
+ * The picture shows the page zoomed by `pageScaleFactor` (a page with no mobile viewport is drawn zoomed out),
+ * while input is in the page's own CSS pixels, so the point is divided by that zoom.
+ */
 export function mapPointerToViewport(
   point: { x: number; y: number; displayWidth: number; displayHeight: number },
   frame: ViewportFrame,
@@ -122,8 +134,8 @@ export function mapPointerToViewport(
   if (!scale) return null
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null
   if (point.x < 0 || point.y < 0 || point.x > point.displayWidth || point.y > point.displayHeight) return null
-  const x = point.x * scale.sx
-  const y = point.y * scale.sy - frame.offsetTop
+  const x = point.x * scale.sx / frame.pageScaleFactor
+  const y = (point.y * scale.sy - frame.offsetTop) / frame.pageScaleFactor
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null
   return { x, y }
 }
@@ -136,8 +148,8 @@ export function mapWheelDelta(
   const scale = cssPerDisplayPixel(delta.displayWidth, delta.displayHeight, frame)
   if (!scale) return null
   if (!Number.isFinite(delta.deltaX) || !Number.isFinite(delta.deltaY)) return null
-  const deltaX = delta.deltaX * scale.sx
-  const deltaY = delta.deltaY * scale.sy
+  const deltaX = delta.deltaX * scale.sx / frame.pageScaleFactor
+  const deltaY = delta.deltaY * scale.sy / frame.pageScaleFactor
   if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return null
   return { deltaX, deltaY }
 }

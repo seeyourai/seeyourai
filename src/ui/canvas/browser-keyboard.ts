@@ -10,15 +10,25 @@ export type KeyboardEvent =
   | { t: 'handback' }                   // control ended
 
 /**
- * The keyboard is wanted only after the remote page reports an editable field in focus, or the owner presses
- * the keyboard button (which toggles it). A tap on anything else closes it. Never otherwise.
+ * HARD RULE: the keyboard on the page picture opens only when the owner presses the keyboard button (which
+ * toggles it). A tap on the page, in a text field or not, never opens it: Android ignores a keyboard asked for
+ * after the tap (measured on a phone), and a keyboard from a plain tap is the bug this prevents.
+ * A page reply about its focus only ever closes it.
  */
 export function keyboardWanted(current: boolean, ev: KeyboardEvent): boolean {
   switch (ev.t) {
-    case 'focus': return ev.editable
+    case 'focus': return false
     case 'button': return !current
     case 'handback': return false
   }
+}
+
+/**
+ * The small "type here, then Send" bar: shown on a phone while the remote page has a text field in focus. Its own
+ * input is focused by the owner's tap on it, which is the one way Android opens the keyboard from a reply.
+ */
+export function typeBarWanted(controlling: boolean, phone: boolean, editable: boolean): boolean {
+  return controlling && phone && editable
 }
 
 /** A phone: a coarse pointer on a narrow screen (the same split as the pop-out check). */

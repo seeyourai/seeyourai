@@ -9,6 +9,7 @@ import {
   jpegSize,
   mapPointerToViewport,
   mapWheelDelta,
+  viewportFromScreencast,
   OWNER_CONTROL_IDLE_MS,
   OWNER_ONLY_INPUT,
   OWNER_USING_BROWSER,
@@ -77,6 +78,27 @@ describe('checkNavigateUrl', () => {
   })
 })
 
+describe('viewportFromScreencast', () => {
+  const meta = { pageScaleFactor: 411 / 980, offsetTop: 0, deviceScaleFactor: 2 }
+  test('reads a frame that reports device pixels back in CSS pixels, so neighbouring frames agree', () => {
+    const css = viewportFromScreencast({ metadata: { ...meta, deviceWidth: 411, deviceHeight: 597 }, frameWidth: 822, frameHeight: 1194, deviceScaleFactor: 2, cssWidth: 411 })!
+    const dev = viewportFromScreencast({ metadata: { ...meta, deviceWidth: 822, deviceHeight: 1194 }, frameWidth: 822, frameHeight: 1194, deviceScaleFactor: 2, cssWidth: 411 })!
+    expect(dev).toEqual(css)
+    expect([dev.deviceWidth, dev.deviceHeight]).toEqual([411, 597])
+    // Both map a tap to the same page point.
+    const tap = { x: 100, y: 50, displayWidth: 411, displayHeight: 597 }
+    expect(mapPointerToViewport(tap, dev)).toEqual(mapPointerToViewport(tap, css))
+  })
+
+  test('leaves the size alone with no set width, at 1x, or when it is not a device-pixel copy of the set width', () => {
+    const at = (deviceWidth: number, deviceHeight: number, cssWidth: number | undefined, dpr = 2) =>
+      viewportFromScreencast({ metadata: { ...meta, deviceScaleFactor: dpr, deviceWidth, deviceHeight }, frameWidth: 822, frameHeight: 1194, deviceScaleFactor: dpr, cssWidth })!.deviceWidth
+    expect(at(822, 1194, undefined)).toBe(822)
+    expect(at(822, 1194, 822, 1)).toBe(822)
+    expect(at(1280, 720, 411)).toBe(1280)
+  })
+})
+
 describe('mapPointerToViewport', () => {
   test('maps a point on a high-DPR screencast onto CSS pixels, including a downscale', () => {
     // Phone, device pixel ratio 2, JPEG is the full device-pixel bitmap, shown at CSS size.
@@ -101,8 +123,20 @@ describe('mapPointerToViewport', () => {
     const full: ViewportFrame = { ...desktop, frameWidth: 2560, frameHeight: 1440 }
     expect(mapPointerToViewport({ x: 320, y: 180, displayWidth: 640, displayHeight: 360 }, full)).toEqual({ x: 640, y: 360 })
 
-    // Pinch-zoom is already reflected in the DIP size, so page scale does not move the point again.
-    expect(mapPointerToViewport({ x: 195, y: 422, displayWidth: 390, displayHeight: 844 }, { ...phone, pageScaleFactor: 2 })).toEqual({ x: 195, y: 422 })
+  })
+
+  test('a page drawn zoomed out (no mobile viewport) maps to its own CSS pixels', () => {
+    // 411 CSS px wide at 2x, the page laid out 980 wide and drawn at a zoom of 411/980 ≈ 0.42. Input is in the
+    // page's CSS pixels, so a point on the picture is divided by that zoom: the middle of the picture is the
+    // middle of the 980-wide layout, not x=205.
+    const zoomed: ViewportFrame = { deviceWidth: 411, deviceHeight: 597, deviceScaleFactor: 2, pageScaleFactor: 411 / 980, offsetTop: 0, frameWidth: 822, frameHeight: 1194 }
+    const p = mapPointerToViewport({ x: 205.5, y: 100, displayWidth: 411, displayHeight: 597 }, zoomed)!
+    expect(p.x).toBeCloseTo(490, 6)
+    expect(p.y).toBeCloseTo(100 * 980 / 411, 6)
+    const d = mapWheelDelta({ deltaX: 0, deltaY: 42, displayWidth: 411, displayHeight: 597 }, zoomed)!
+    expect(d.deltaY).toBeCloseTo(42 * 980 / 411, 6)
+    // Zoomed in (pinch, scale 2): the same point is half as far into the page.
+    expect(mapPointerToViewport({ x: 195, y: 422, displayWidth: 390, displayHeight: 844 }, { ...phone, pageScaleFactor: 2 })).toEqual({ x: 97.5, y: 211 })
   })
 
   test('subtracts the frame top inset and rejects points outside the picture', () => {
@@ -460,7 +494,7 @@ const pointer = (x: number, y: number, phase = 'down') => JSON.stringify({
 describe('viewer size', () => {
   const size = (width: number, height: number, scale?: number) => JSON.stringify({ t: 'size', width, height, scale })
 
-  test('a screencast started after the size arrived uses it', async () => {
+  test('a viewer that has not taken over does not size the screencast it opens', async () => {
     const h = harness()
     const { v } = h.viewer()
     await h.hub.open(v)
@@ -469,7 +503,8 @@ describe('viewer size', () => {
     h.hub.onBrowserStart('helperbot', 'ws://x')
     await Promise.resolve()
     await Promise.resolve()
-    expect(h.starts.at(-1)).toEqual({ viewer: { width: 800, height: 1100, scale: 1 } })
+    expect(h.starts.at(-1)).toEqual({ viewer: undefined })
+    expect(h.resizes).toEqual([])
   })
 
   test('a size that arrives while the screencast is still starting is applied once it is up', async () => {
@@ -477,9 +512,26 @@ describe('viewer size', () => {
     await h.manager.ensure('helperbot')
     const { v } = h.viewer()
     const opening = h.hub.open(v)
+    await h.hub.message(v, JSON.stringify({ t: 'takeover' }))
     await h.hub.message(v, size(390, 700))
     await opening
     expect(h.resizes.at(-1)).toEqual([390, 700, 1])
+  })
+
+  test('a phone takeover that carries its full-screen size resizes the page once, to that size', async () => {
+    const h = harness()
+    await h.manager.ensure('helperbot')
+    const { v } = h.viewer()
+    await h.hub.open(v)
+    // The small pane it is leaving.
+    await h.hub.message(v, size(411, 300, 2))
+    expect(h.resizes).toEqual([])
+    await h.hub.message(v, JSON.stringify({ t: 'takeover', width: 411, height: 700, scale: 2 }))
+    expect(h.resizes).toEqual([[411, 700, 2]])
+    // The full-screen pane then reports the same size: nothing changes.
+    await h.hub.message(v, size(411, 700, 2))
+    expect(h.resizes.at(-1)).toEqual([411, 700, 2])
+    expect(h.resizes.some(([w, ht]) => w === 411 && ht !== 700)).toBe(false)
   })
 
   test('a later resize reaches the running screencast, and nonsense is ignored', async () => {
@@ -487,6 +539,7 @@ describe('viewer size', () => {
     await h.manager.ensure('helperbot')
     const { v } = h.viewer()
     await h.hub.open(v)
+    await h.hub.message(v, JSON.stringify({ t: 'takeover' }))
     await h.hub.message(v, size(1000, 600))
     expect(h.resizes.at(-1)).toEqual([1000, 600, 1])
     await h.hub.message(v, size(-5, 600))
