@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import type { EnvRecord } from './env-file.ts'
 import { words } from './provider.ts'
 import { isRestrictedBot } from './restricted.ts'
+import { memoryInboxSettings } from './memory-inbox.ts'
 
 export const BILL_TO_KEY = 'BOT_BILL_TO'
 export const API_KEY_KEY = 'BOT_ANTHROPIC_API_KEY'
@@ -124,6 +125,7 @@ export function billingSettings(raw: EnvRecord, seeyouraiHome: string, bot: stri
   return {
     $comment: 'Written by seeyourai at each launch: this agent bills an API key (Bill to, in its Settings). Choosing Plan removes it.',
     apiKeyHelper: `cat ${shq(keyFile(seeyouraiHome, bot))}`,
+    ...memoryInboxSettings(seeyouraiHome, bot),
     ...(workspace ? { env: { ANTHROPIC_CUSTOM_HEADERS: `anthropic-workspace-id: ${workspace}` } } : {}),
   }
 }

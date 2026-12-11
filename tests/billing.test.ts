@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
+import { agentSettingsFile } from '../src/lib/bot/memory-inbox.ts'
 import { billingSettingsFile, changesBilling, dropHandSettings, handSettings, handSettingsLabel, syncBillingFiles } from '../src/lib/bot/billing.ts'
 import { readBilling, setBilling } from '../src/commands/bot-billing.ts'
 import { botAdminRoutes, type BotAdminOpts } from '../src/commands/bot-admin-routes.ts'
@@ -37,7 +38,7 @@ const mode = (f: string) => statSync(f).mode & 0o777
 describe('the launch command', () => {
   test('plan (the default) launches BOT_CMD as written', async () => {
     declare("BOT_CMD='claude --permission-mode auto'", `BOT_ANTHROPIC_API_KEY=${KEY}`)
-    expect((await resolve()).botCmd).toBe('claude --permission-mode auto')
+    expect((await resolve()).botCmd).toBe(`claude --permission-mode auto --settings '${agentSettingsFile(home, BOT)}'`)
   })
 
   test('api-key adds --settings with the generated file; the key is in no command or env', async () => {
@@ -68,7 +69,7 @@ describe('the launch command', () => {
 
   test('api-key with no key saved adds nothing', async () => {
     declare("BOT_CMD='claude'", 'BOT_BILL_TO=api-key')
-    expect((await resolve()).botCmd).toBe('claude')
+    expect((await resolve()).botCmd).toBe(`claude --settings '${agentSettingsFile(home, BOT)}'`)
   })
 
   test('a local-model agent never gets it', async () => {
@@ -97,7 +98,7 @@ describe('changing it', () => {
     expect(st).toEqual({ bot: BOT, applies: true, to: 'api-key', hasKey: true, workspace: 'wrkspc_demo', handSettings: null, restricted: false })
 
     expect(await setBilling(paths(), { to: 'plan' })).toEqual({ changed: true })
-    expect((await resolve()).botCmd).toBe('claude')
+    expect((await resolve()).botCmd).toBe(`claude --settings '${agentSettingsFile(home, BOT)}'`)
     expect(existsSync(billingSettingsFile(home, BOT))).toBe(true) // still there for the live session
     syncBillingFiles((await resolve()).raw, home, BOT)
     expect(existsSync(join(billingSettingsFile(home, BOT), '..'))).toBe(false)
@@ -124,7 +125,7 @@ describe('changing it', () => {
     declare(`BOT_CMD='${cmd}'`)
     expect((await readBilling(paths())).handSettings).toBe('--settings ~/.seeyourai/billing.json')
     expect(await setBilling(paths(), { dropHandSettings: true })).toEqual({ changed: true })
-    expect((await resolve()).botCmd).toBe('claude --permission-mode auto --chrome')
+    expect((await resolve()).botCmd).toBe(`claude --permission-mode auto --chrome --settings '${agentSettingsFile(home, BOT)}'`)
     expect((await readBilling(paths())).handSettings).toBeNull()
   })
 
@@ -329,7 +330,7 @@ describe('the CLI', () => {
     const back = cli(['plan'])
     outs.push(back.out)
     expect(back.out).toContain('bills its plan')
-    expect((await resolve()).botCmd).toBe('claude')
+    expect((await resolve()).botCmd).toBe(`claude --settings '${agentSettingsFile(home, BOT)}'`)
     for (const o of outs) expect(o).not.toContain(KEY)
   })
 

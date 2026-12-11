@@ -45,6 +45,7 @@ import type { StartedFrom } from '../lib/bot/started-from.ts'
 import { crashLoopAlert, exitLine, exitsIn, lastWords, NO_AGENT } from '../lib/bot/last-exit.ts'
 import { logSince } from '../lib/bot/bot-readiness.ts'
 import { syncBillingFiles } from '../lib/bot/billing.ts'
+import { syncMemoryInbox } from '../lib/bot/memory-inbox.ts'
 import { assertProviderLaunchable, noteRunning, providerStateDir, seedProviderConfig } from '../lib/bot/provider.ts'
 import { dropTurn } from './inject.ts'
 import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
@@ -175,6 +176,8 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   await provisionAgentFolder(ctx, log)
   // The files its --settings names when it bills an API key; removed when it does not (lib/bot/billing.ts).
   syncBillingFiles(ctx.provider || ctx.harness ? {} : ctx.raw, ctx.seeyouraiHome, ctx.botName)
+  // Claude Code's auto memory goes to a private inbox folder (lib/bot/memory-inbox.ts).
+  if (!ctx.provider && !ctx.harness) syncMemoryInbox(ctx.raw, ctx.botCmd, ctx.seeyouraiHome, ctx.botName)
   await provisionTelegramEnv(ctx)
   await provisionTelegramServer(ctx, log)
   await provisionTelegramPluginOff(ctx, log)

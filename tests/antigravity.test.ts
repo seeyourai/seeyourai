@@ -413,7 +413,7 @@ describe('bot context', () => {
   }
   test('a Claude Code bot has no harness field and its usual command', async () => {
     const ctx = await resolve([])
-    expect([ctx.harness, ctx.harnessError, ctx.botCmd, ctx.childEnv.BOT_CHANNEL_DELIVERY]).toEqual([undefined, undefined, 'claude', undefined])
+    expect([ctx.harness, ctx.harnessError, ctx.botCmd.replace(/ --settings '[^']*claude-settings\.json'/, ''), ctx.childEnv.BOT_CHANNEL_DELIVERY]).toEqual([undefined, undefined, 'claude', undefined])
   })
   test('an Antigravity bot: agy by default, hook delivery, no self-update, no Telegram token', async () => {
     const ctx = await resolve(['BOT_HARNESS=antigravity', 'TELEGRAM_BOT_TOKEN=x'])

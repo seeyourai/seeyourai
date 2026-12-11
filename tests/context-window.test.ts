@@ -17,7 +17,7 @@ async function launchOf(env: string): Promise<string> {
   const envPath = join(botsDir, 'helperbot.env')
   await writeFile(envPath, `BOT_NAME=helperbot\nBOT_DIR=${botDir}\n${env}`)
   const ctx = await resolveBotContext({ selfHarnessDir: dir, botEnvPath: envPath, botNameOverride: 'helperbot', seeyouraiHome: dir } as never)
-  return ctx.botCmd
+  return ctx.botCmd.replace(/ --settings '[^']*claude-settings\.json'/, '') // the generated settings file (lib/bot/memory-inbox.ts) is not what this tests
 }
 
 describe('the launch command', () => {
