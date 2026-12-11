@@ -116,6 +116,10 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   memoryInboxCheck?: () => Promise<unknown>
   memoryInboxEveryMs?: number
   memoryInboxClock?: IntervalClock
+  /** Skill-use counting from Claude Code transcripts (commands/skill-usage-check): unset = none. */
+  skillUsageCheck?: () => Promise<unknown>
+  skillUsageEveryMs?: number
+  skillUsageClock?: IntervalClock
   /** The registry check-in's once-a-minute pass (commands/registry-checkin). Unset = none. */
   registryCheck?: () => Promise<unknown>
   registryEveryMs?: number
@@ -786,6 +790,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   }, 60_000)
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
   const stopRegistry = opts.registryCheck ? startPeriodic(opts.registryCheck, opts.registryEveryMs ?? 60_000, undefined, opts.registryClock) : null
+  const stopSkillUsage = opts.skillUsageCheck ? startPeriodic(opts.skillUsageCheck, opts.skillUsageEveryMs ?? 10 * 60_000, undefined, opts.skillUsageClock) : null
   const stopMemoryInbox = opts.memoryInboxCheck ? startPeriodic(opts.memoryInboxCheck, opts.memoryInboxEveryMs ?? 60_000, undefined, opts.memoryInboxClock) : null
 
   // Log every bot's card changes in its feed, whoever made them; one look at every bot first.
@@ -829,6 +834,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       chatFeed.stop()
       stopRegistry?.()
       stopMemoryInbox?.()
+      stopSkillUsage?.()
       void workerService?.stop()
       void localRunner?.stop()
       stopWorkerRetry?.()

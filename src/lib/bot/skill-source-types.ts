@@ -25,6 +25,10 @@ export interface SourcedSkill {
   wins: boolean
   /** The source of the copy that wins, when this one does not. */
   shadowedBy?: SkillSource
+  /** The last day (UTC, YYYY-MM-DD) the agent used it, from its transcripts; null = none counted. Absent when usage is not counted for this agent. */
+  lastUsed?: string | null
+  /** Uses in the last 30 days. Absent with `lastUsed`. */
+  uses30d?: number
 }
 
 export type SyncState = 'on' | 'off' | 'not set'
@@ -40,4 +44,18 @@ export interface SkillSourcesReport {
   /** Claude Code's two account-sync settings, from the agent's effective settings. Null for other tools. */
   sync: { skills: SyncState; plugins: SyncState } | null
   errors: string[]
+  /** Whether uses are counted for this agent (Claude Code only so far), and the first day the counts speak for. */
+  usage?: { tracked: boolean; coveredFrom: string | null }
+}
+
+/** "used 3 days ago, 12 times in 30 days", or why there is nothing to say. Empty when usage is not counted. */
+export function usageText(s: Pick<SourcedSkill, 'lastUsed' | 'uses30d'> & { wins?: boolean }, tracked: boolean, nowMs: number): string {
+  if (!tracked) return ''
+  if (s.wins === false) return 'not loaded (another copy of the name is used)'
+  if (s.lastUsed === undefined) return ''
+  if (!s.lastUsed) return 'no use counted yet'
+  const days = Math.max(0, Math.floor((nowMs - Date.parse(`${s.lastUsed}T00:00:00Z`)) / 86_400_000))
+  const when = days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`
+  const n = s.uses30d ?? 0
+  return `last used ${when}, ${n} ${n === 1 ? 'use' : 'uses'} in 30 days`
 }

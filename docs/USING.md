@@ -1111,6 +1111,34 @@ Antigravity, Grok or Codex reads only `.agents/skills` (Grok also `.grok/skills`
 shows only those. The same list, read-only, is on the agent's **Settings** page under
 **Where this agent's skills come from**. Only those folders are read, never the rest of your home folder.
 
+### Which skills get used, and tidying the unused ones
+
+For a Claude Code agent the dashboard counts skill use, with no model and nothing per turn.
+Every 10 minutes it reads what is new in the agent's transcripts (and its sub-agents') and counts two things: a
+`Skill` tool call, and a Read of a path ending in `/<skill>/SKILL.md`. The counts are
+appended by day to `<seeyourai home>/data/<agent>/skill-usage.jsonl` (with a byte offset
+per transcript in `skill-usage-state.json`, so nothing is counted twice; a pass reads at
+most 8 MB). Claude Code deletes transcripts after about 30 days, which is why the counts
+are kept. Codex, Grok and Antigravity agents are not counted yet.
+
+Each skill on the agent's **Settings** page, and in `seeyourai skills list --bot <agent> --json`
+(`lastUsed`, `uses30d`), shows when it was last used and how often in the last 30 days.
+
+```bash
+seeyourai skills archive --bot <agent> <skill>   # move one of its OWN skills aside
+seeyourai skills restore --bot <agent> <skill>   # move it back
+seeyourai skills tidy --bot <agent> --dry-run    # list its own skills unused for 30 days
+seeyourai skills tidy --bot <agent>              # archive them
+```
+
+Only a skill that is a real folder in the agent's own `.agents/skills` can be archived.
+Linked skills (built-in and library ones), and anything shared, from your user folder,
+synced or from a plugin, are refused. Archive moves the folder to
+`.agents/skills-archived/<name>`; nothing is ever deleted, and the skill stops loading when
+the agent next starts. `tidy` skips a skill written, or restored, less than 30 days ago, and says "not
+enough data yet" until the counts cover 30 days. It is a command you run; nothing runs it
+on a schedule.
+
 ## Updating the harness
 
 ```bash
