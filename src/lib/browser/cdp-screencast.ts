@@ -72,7 +72,10 @@ export interface ScreencastOpts {
   now?: () => number
   schedule?: (fn: () => void, ms: number) => unknown
   cancelSchedule?: (t: unknown) => void
-  onFrame: (jpeg: Uint8Array) => void
+  /** A picture of the page. `lossless` marks the PNG taken once the page has been still for a moment. */
+  onFrame: (image: Uint8Array, info?: { lossless: boolean }) => void
+  /** Quiet time after the last screencast frame before one lossless PNG is taken. Default 400 ms; 0 turns it off. */
+  stillAfterMs?: number
   onMeta: (meta: ScreencastMeta) => void
   /** Latest viewport for mapping a point on the picture onto the page. */
   onFrameInfo?: (info: ViewportFrame) => void
@@ -99,7 +102,7 @@ export interface KeyInput {
   text?: string
 }
 
-/** A viewer's pane: `width` × `height` in device pixels, `scale` the device pixel ratio they were measured at. */
+/** A viewer's pane: `width` × `height` in CSS pixels, `scale` the device pixel ratio it was measured at. */
 export interface ViewerSize { width: number; height: number; scale?: number }
 
 export interface ViewerFit {
@@ -107,35 +110,50 @@ export interface ViewerFit {
   cssWidth: number
   cssHeight: number
   deviceScaleFactor: number
+  /** A narrow viewport asks the page for its phone layout. */
+  mobile: boolean
   /** The screencast bound, device pixels. Same aspect as the viewport, so the picture has no bars. */
   maxWidth: number
   maxHeight: number
 }
 
-/** Largest picture asked of Chrome (device pixels) and smallest page viewport (CSS pixels). */
-export const MAX_DEVICE_W = 2000
-export const MAX_DEVICE_H = 1600
-const MIN_CSS_W = 200
-const MIN_CSS_H = 150
+/** Largest picture asked of Chrome (device pixels). */
+export const MAX_DEVICE_W = 2560
+export const MAX_DEVICE_H = 2560
+/** The page viewport is kept inside these bounds (CSS pixels), whatever size is asked for. */
+export const MIN_CSS_W = 320
+export const MAX_CSS_W = 2000
+export const MIN_CSS_H = 400
+export const MAX_CSS_H = 2000
+/** Narrower than this (CSS pixels) the page is shown its phone layout. */
+export const MOBILE_BELOW_CSS_W = 600
+
+/** A size from the wire or the command line, clamped to the bounds above (scale 1 to 3). Null for nonsense. */
+export function clampViewerSize(v: { width: unknown; height: unknown; scale?: unknown }): Required<ViewerSize> | null {
+  const w = typeof v.width === 'number' ? v.width : Number.NaN
+  const h = typeof v.height === 'number' ? v.height : Number.NaN
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null
+  const s = typeof v.scale === 'number' && Number.isFinite(v.scale) && v.scale >= 1 ? Math.min(v.scale, 3) : 1
+  return {
+    width: Math.min(MAX_CSS_W, Math.max(MIN_CSS_W, Math.round(w))),
+    height: Math.min(MAX_CSS_H, Math.max(MIN_CSS_H, Math.round(h))),
+    scale: s,
+  }
+}
 
 /** Turn a viewer's pane into a bounded viewport that keeps the pane's aspect ratio. Null for nonsense. */
 export function fitViewer(v: ViewerSize): ViewerFit | null {
-  const w = Number(v.width)
-  const h = Number(v.height)
-  if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return null
-  const rawScale = Number(v.scale ?? 1)
-  const scale = Number.isFinite(rawScale) && rawScale >= 1 ? Math.min(rawScale, 3) : 1
-  // Shrink the whole pane (never one side alone) so it fits the picture bound.
-  const shrink = Math.min(1, MAX_DEVICE_W / w, MAX_DEVICE_H / h)
-  const cssWidth = Math.max(MIN_CSS_W, Math.round((w * shrink) / scale))
-  const cssHeight = Math.max(MIN_CSS_H, Math.round((h * shrink) / scale))
-  const deviceScaleFactor = Math.min(scale, 2)
+  const c = clampViewerSize(v)
+  if (!c) return null
+  const deviceScaleFactor = Math.min(c.scale, 2)
   return {
-    cssWidth,
-    cssHeight,
+    cssWidth: c.width,
+    cssHeight: c.height,
     deviceScaleFactor,
-    maxWidth: Math.round(cssWidth * deviceScaleFactor),
-    maxHeight: Math.round(cssHeight * deviceScaleFactor),
+    mobile: c.width < MOBILE_BELOW_CSS_W,
+    // Frames at device pixels, up to the picture cap (Chrome keeps the aspect when it shrinks one).
+    maxWidth: Math.min(MAX_DEVICE_W, Math.round(c.width * deviceScaleFactor)),
+    maxHeight: Math.min(MAX_DEVICE_H, Math.round(c.height * deviceScaleFactor)),
   }
 }
 
@@ -158,6 +176,9 @@ const clampDim = (n: number, lo: number, hi: number, dflt: number) => {
 }
 
 export const DEFAULT_MIN_FRAME_INTERVAL_MS = 200
+
+/** No new frame for this long and the page is still: one lossless PNG replaces the JPEG. */
+export const DEFAULT_STILL_AFTER_MS = 400
 
 /** How long one CDP command may sit unanswered before that call is given up. */
 export const CDP_CALL_TIMEOUT_MS = 10_000
@@ -192,7 +213,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   const schedule = opts.schedule ?? ((fn: () => void, ms: number) => setTimeout(fn, ms))
   const cancelSchedule = opts.cancelSchedule ?? ((t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>))
   const minInterval = opts.minFrameIntervalMs ?? DEFAULT_MIN_FRAME_INTERVAL_MS
-  const quality = opts.quality ?? 85
+  const quality = opts.quality ?? 90
   let maxWidth = clampDim(opts.maxWidth ?? 960, 240, MAX_DEVICE_W, 960)
   let maxHeight = clampDim(opts.maxHeight ?? 720, 180, MAX_DEVICE_H, 720)
 
@@ -209,6 +230,10 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   let nextId = 1
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   let ackTimer: unknown = null
+  const stillAfter = opts.stillAfterMs ?? DEFAULT_STILL_AFTER_MS
+  let stillTimer: unknown = null
+  /** Counts screencast frames, so a PNG that was slow to arrive can tell a newer frame passed it. */
+  let frameCount = 0
   let lastFrameAt = 0
 
   let activeTargetId: string | null = null
@@ -282,7 +307,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
       width: fit.cssWidth,
       height: fit.cssHeight,
       deviceScaleFactor: fit.deviceScaleFactor,
-      mobile: false,
+      mobile: fit.mobile,
     }, sid).catch(() => {})
     deviceScaleFactor = fit.deviceScaleFactor
     emulatedSessionId = sid
@@ -334,9 +359,32 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
     )
   }
 
+  const cancelStill = () => {
+    if (stillTimer === null) return
+    cancelSchedule(stillTimer)
+    stillTimer = null
+  }
+
+  /** Once the page has been still for a moment, take one PNG at the current device metrics. A new frame cancels it. */
+  const armStill = () => {
+    cancelStill()
+    if (stillAfter <= 0 || closed || closing || !activeSessionId) return
+    const sid = activeSessionId
+    const at = frameCount
+    stillTimer = schedule(() => {
+      stillTimer = null
+      if (closed || activeSessionId !== sid || frameCount !== at) return
+      void call<{ data?: string }>('Page.captureScreenshot', { format: 'png' }, sid).then(res => {
+        if (closed || activeSessionId !== sid || frameCount !== at || typeof res?.data !== 'string') return
+        opts.onFrame(Uint8Array.from(Buffer.from(res.data, 'base64')), { lossless: true })
+      }).catch(() => {})
+    }, stillAfter)
+  }
+
   const cleanup = () => {
     if (closed) return
     closed = true
+    cancelStill()
     if (ackTimer !== null) {
       cancelSchedule(ackTimer)
       ackTimer = null
@@ -408,7 +456,9 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
       const frameSessionId = params.sessionId as number | undefined
       if (typeof data === 'string') {
         const bytes = Uint8Array.from(Buffer.from(data, 'base64'))
-        opts.onFrame(bytes)
+        frameCount++
+        opts.onFrame(bytes, { lossless: false })
+        armStill()
         const size = jpegSize(bytes)
         if (size) {
           const info = viewportFromScreencast({
@@ -491,7 +541,8 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
         params.buttons = 0
         params.clickCount = 1
       } else {
-        params.button = 'none'
+        // A move with the button held is a drag: say so, or the page sees a hover and never selects or drags.
+        params.button = buttonsDown ? 'left' : 'none'
         params.buttons = buttonsDown
       }
       await call('Input.dispatchMouseEvent', params, sid)
@@ -535,6 +586,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
     },
     close() {
       if (closed || closing) return
+      cancelStill()
       const sid = activeSessionId
       const finish = () => {
         cleanup()

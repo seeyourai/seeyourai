@@ -4,6 +4,24 @@ Each agent can run an on-demand headless Chromium (`chrome-headless-shell`) owne
 
 The dashboard shows the current page title, a **Live** indicator, and live JPEG frames (`~2–5 fps`) over an owner-only WebSocket. The owner can **Take over** that same connection: an address bar, Back, Forward, Reload, and clicks, scrolling, and typing on the picture (mouse and keyboard on a desktop, touch on a phone). **Hand back** returns the browser to the agent. Control also ends when that viewer disconnects, or after a minute with no input.
 
+## Fitting the window
+
+The live view sizes the page to the window that is watching it. The window (the in-chat pane or the pop-out) reports its size in CSS pixels and its pixel ratio when it connects and, after a 300 ms pause, when it is resized. The daemon sets the page's viewport to that size (width 320 to 2000, height 400 to 2000 CSS pixels; pixel ratio at most 2; a viewport under 600 wide gets the phone layout) so the page is laid out, and sharp, at the size you see. With several windows open, the last one to send input or a size wins. The picture is drawn from the page's CSS size, so a page rendered at 2x is not drawn small, and clicks map to the page's CSS pixels.
+
+Frames are JPEG at quality 90, at device pixels up to 2560 × 2560. After 400 ms without a new frame the daemon takes one lossless PNG of the page and shows that instead; a new frame cancels it.
+
+The agent can hold the page at a size of its own, for example a phone layout:
+
+```sh
+seeyourai browser viewport 390x844 --scale 2   # pin; the window letterboxes the page and labels it "set by the agent"
+seeyourai browser viewport --fit               # follow the window again
+seeyourai browser status                       # the window's last size and any pinned size
+```
+
+A pin lasts until `--fit` or until the browser stops, and takes effect while a window is watching. `seeyourai browser status` also says whether anyone is watching.
+
+When the owner pops the view out into its own window, the in-chat pane collapses to a small "Showing in its own window" bar with a **Bring back** button, so only one copy streams. It returns when the pop-out closes. In Take over, a mouse drag selects and drags in the page like any browser; **Drag to scroll** makes a mouse drag scroll instead, and a one-finger drag on a touch screen always scrolls.
+
 Only `http` and `https` addresses can be opened. `file:`, `javascript:`, `chrome:`, `data:`, and every other scheme are refused.
 
 While the owner has control, `seeyourai browser endpoint` answers **the owner is using this browser**. A CDP connection the agent already has open gets that same answer on each command, and the command is not sent to the page, until the owner hands the browser back. Events on that connection are not delivered either, and a reply to a command sent before the takeover is replaced by the same answer.

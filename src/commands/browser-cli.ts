@@ -44,7 +44,7 @@ async function resolveTargetBot(flag: string | undefined, deps: BrowserCliDeps):
 
 export async function runBrowserCli(args: readonly string[], deps: BrowserCliDeps): Promise<BrowserCliResult> {
   try {
-    const parsed = parseArgs([...args], { valueFlags: ['bot'], boolFlags: ['help'] })
+    const parsed = parseArgs([...args], { valueFlags: ['bot', 'scale'], boolFlags: ['help', 'fit'] })
     const botFlag = parsed.values.bot
     const sub = parsed.bools.help ? 'help' : parsed.positionals[0]
     if (!sub || sub === 'help' || sub === '--help' || sub === '-h') {
@@ -53,12 +53,21 @@ export async function runBrowserCli(args: readonly string[], deps: BrowserCliDep
           'usage:',
           '  seeyourai browser endpoint [--bot NAME]   start (if needed) and print the CDP ws:// endpoint',
           '  seeyourai browser stop [--bot NAME]       stop the agent browser',
+          '  seeyourai browser viewport WxH [--scale N] [--bot NAME]   pin the page size (the live view letterboxes it)',
+          '  seeyourai browser viewport --fit [--bot NAME]             follow the viewer\'s window again',
+          '  seeyourai browser status [--bot NAME]     what the live view shows: the viewer\'s size and any pinned size',
         ].join('\n'),
         code: sub ? 0 : 1,
       }
     }
-    if (sub !== 'endpoint' && sub !== 'stop') {
-      return { text: `browser: unknown subcommand '${sub}' (expected endpoint or stop)`, code: 1 }
+    if (sub !== 'endpoint' && sub !== 'stop' && sub !== 'viewport' && sub !== 'status') {
+      return { text: `browser: unknown subcommand '${sub}' (expected endpoint, stop, viewport or status)`, code: 1 }
+    }
+    let viewportBody: Record<string, unknown> | null = null
+    if (sub === 'viewport') {
+      const parsedSize = parseViewportArgs(parsed.positionals[1], parsed.values.scale, parsed.bools.fit === true)
+      if (typeof parsedSize === 'string') return { text: `browser: ${parsedSize}`, code: 1 }
+      viewportBody = parsedSize
     }
 
     const bot = await resolveTargetBot(botFlag, deps)
@@ -69,16 +78,21 @@ export async function runBrowserCli(args: readonly string[], deps: BrowserCliDep
     }
 
     const doFetch = deps.fetch ?? fetch
-    const path = sub === 'endpoint' ? `/api/bot/${encodeURIComponent(bot)}/browser/endpoint` : `/api/bot/${encodeURIComponent(bot)}/browser/stop`
+    const path = `/api/bot/${encodeURIComponent(bot)}/browser/${sub}`
     const res = await doFetch(`http://127.0.0.1:${port}${path}`, {
       method: 'POST',
+      ...(viewportBody ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(viewportBody) } : {}),
       redirect: 'manual',
       signal: AbortSignal.timeout(20_000),
     })
-    const body = (await res.json().catch(() => ({}))) as { wsEndpoint?: string; stopped?: boolean; error?: string }
+    const body = (await res.json().catch(() => ({}))) as { wsEndpoint?: string; stopped?: boolean; error?: string; pinned?: PageSize | null } & Partial<ViewStatus>
     if (!res.ok) {
       return { text: `browser: ${body.error ?? `HTTP ${res.status}`}`, code: 1 }
     }
+    if (sub === 'viewport') {
+      return { text: body.pinned ? `pinned ${bot}'s page to ${body.pinned.width}×${body.pinned.height}${body.pinned.scale > 1 ? ` at ${body.pinned.scale}x` : ''}` : `${bot}'s page follows the viewer's window again`, code: 0 }
+    }
+    if (sub === 'status') return { text: statusText(bot, body), code: 0 }
     if (sub === 'endpoint') {
       if (!body.wsEndpoint) return { text: 'browser: daemon did not return a wsEndpoint', code: 1 }
       return { text: body.wsEndpoint, code: 0 }
@@ -87,4 +101,42 @@ export async function runBrowserCli(args: readonly string[], deps: BrowserCliDep
   } catch (err) {
     return { text: `browser: ${err instanceof Error ? err.message : String(err)}`, code: 1 }
   }
+}
+
+interface PageSize { width: number; height: number; scale: number }
+interface ViewStatus {
+  running: boolean
+  url: string
+  title: string
+  viewers: number
+  viewer: PageSize | null
+  pinned: PageSize | null
+  viewport: 'viewer' | 'pinned' | 'own'
+}
+
+const sizeText = (s: PageSize) => `${s.width}×${s.height} at ${s.scale}x`
+
+/** `viewport` arguments → the request body, or a message saying what is wrong. */
+export function parseViewportArgs(size: string | undefined, scale: string | undefined, fit: boolean): Record<string, unknown> | string {
+  if (fit) return size || scale ? '--fit takes no size' : { fit: true }
+  const m = /^(\d{2,5})[x×](\d{2,5})$/i.exec(size ?? '')
+  if (!m) return 'give a size like 390x844, or --fit to follow the viewer'
+  const body: Record<string, unknown> = { width: Number(m[1]), height: Number(m[2]) }
+  if (scale !== undefined) {
+    const n = Number(scale)
+    if (!Number.isFinite(n) || n < 1 || n > 3) return '--scale must be a number from 1 to 3'
+    body.scale = n
+  }
+  return body
+}
+
+/** What `seeyourai browser status` prints: plain lines an agent can read. */
+export function statusText(bot: string, st: Partial<ViewStatus>): string {
+  if (!st.running) return `browser for ${bot}: not running`
+  return [
+    `browser for ${bot}: running${st.url ? ` at ${st.url}` : ''}`,
+    `viewers: ${st.viewers ?? 0}`,
+    `viewer size: ${st.viewer ? sizeText(st.viewer) : 'unknown (nobody has watched yet)'}`,
+    `page size: ${st.pinned ? `pinned to ${sizeText(st.pinned)} (use --fit to follow the viewer)` : st.viewport === 'viewer' ? 'follows the viewer' : 'its own (nobody is watching)'}`,
+  ].join('\n')
 }

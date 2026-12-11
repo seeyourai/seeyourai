@@ -2,7 +2,7 @@
 // Pure rules only: no Chrome, no sockets, no timers.
 
 import { describe, expect, test } from 'bun:test'
-import { canPopOut, browserPopoutHref, messagesForInput } from '../src/ui/canvas/browser-input.ts'
+import { canPopOut, browserPopoutHref, messagesForInput, paneHidden } from '../src/ui/canvas/browser-input.ts'
 import { FULL_TOP_PX, snapPoints, tapExpand, topClearFor } from '../src/ui/canvas/sheet.ts'
 import { fitViewer } from '../src/lib/browser/cdp-screencast.ts'
 
@@ -45,10 +45,22 @@ describe('the pop-out window', () => {
 
 describe('sharpness follows the viewer\'s real size', () => {
   test('the page viewport is the pane in CSS pixels and the picture its device pixels', () => {
-    expect(fitViewer({ width: 1600, height: 1200, scale: 2 })).toMatchObject({ cssWidth: 800, cssHeight: 600, deviceScaleFactor: 2, maxWidth: 1600, maxHeight: 1200 })
+    expect(fitViewer({ width: 800, height: 600, scale: 2 })).toMatchObject({ cssWidth: 800, cssHeight: 600, deviceScaleFactor: 2, mobile: false, maxWidth: 1600, maxHeight: 1200 })
   })
-  test('a phone pane gets a phone-width page at its own pixel ratio', () => {
-    expect(fitViewer({ width: 1080, height: 1500, scale: 3 })).toMatchObject({ cssWidth: 360, cssHeight: 500, deviceScaleFactor: 2 })
+  test('a phone pane gets a phone layout at a pixel ratio of at most 2', () => {
+    expect(fitViewer({ width: 390, height: 844, scale: 3 })).toMatchObject({ cssWidth: 390, cssHeight: 844, deviceScaleFactor: 2, mobile: true })
+  })
+})
+
+describe('one view at a time', () => {
+  test('the pane steps aside when its pop-out opens and returns when it closes', () => {
+    expect(paneHidden(false, { t: 'open', bot: 'helperbot' }, 'helperbot')).toBe(true)
+    expect(paneHidden(true, { t: 'closed', bot: 'helperbot' }, 'helperbot')).toBe(false)
+  })
+  test('another agent\'s window and a ping change nothing', () => {
+    expect(paneHidden(false, { t: 'open', bot: 'otherbot' }, 'helperbot')).toBe(false)
+    expect(paneHidden(true, { t: 'closed', bot: 'otherbot' }, 'helperbot')).toBe(true)
+    expect(paneHidden(true, { t: 'ping', bot: 'helperbot' }, 'helperbot')).toBe(true)
   })
 })
 
