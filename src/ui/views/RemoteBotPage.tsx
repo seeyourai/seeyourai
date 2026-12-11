@@ -13,7 +13,7 @@ import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { ActivityView } from './ActivityView.tsx'
 import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
-import { BotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
+import { ConnectedBotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
 import { SchedulesPage } from './SchedulesPage.tsx'
 import { useChatChannels } from '../components/ChatChannels.tsx'
@@ -73,7 +73,7 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
         <>
           <BotPageTitle bot={bot} name={name} host={host} picture={entry?.picture} emoji={entry?.emoji}
             status={listed ? status : undefined} reach={!down} runs={!down && entry ? <BotRuns bot={entry} /> : undefined}
-            menu={menuConfig ? <BotPageMenu {...menuConfig} /> : undefined} />
+            menu={menuConfig ? <ConnectedBotPageMenu {...menuConfig} /> : undefined} />
           {!down && tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} />}
         </>
       )}

@@ -12,6 +12,7 @@
 
 import { safeKV, type KV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import type { CanvasState } from '../../lib/channels/canvas.ts'
+import { presence, type Presence } from './presence.ts'
 import { moved, onPublish, type SheetMemo, type Snap } from './sheet.ts'
 
 export const CLOSED_KEY = 'sya:canvas-closed'
@@ -61,8 +62,10 @@ export interface CanvasStore {
   publish(bot: string, state: CanvasState): void
   visible(bot: string): boolean
   close(bot: string): void
-  /** The person closed a canvas that still holds something: it can be brought back (phone.ts reopenOffer). */
+  /** A canvas that is put away but not closed and not too old: the "Show canvas" bar is drawn (phone.ts reopenOffer). */
   closed(bot: string): boolean
+  /** Something is held but not showing (closed, or old): the agent's menu can bring it back. */
+  held(bot: string): boolean
   /** Bring a closed canvas back: the closed mark is cleared and, on a phone, the sheet opens at half. */
   reopen(bot: string): void
   /** The canvas rev at which the person chose Chat on a phone; 0 when they have not. */
@@ -80,15 +83,24 @@ export interface CanvasStore {
   version(): number
 }
 
-export function createCanvasStore(kv: KV = deviceKV): CanvasStore {
+export function createCanvasStore(kv: KV = deviceKV, clock?: () => number): CanvasStore {
   const states = new Map<string, CanvasState>()
   const closed = new Map<string, ClosedCanvas>()
   const chat = new Map<string, number>()
+  // Brought back on purpose (the menu or the bar): shows whatever its age, until closed again.
+  const forced = new Set<string>()
   const sheets = new Map<string, SheetMemo>()
   const subs = new Set<() => void>()
   let n = 0
   const changed = () => { n++; for (const f of [...subs]) f() }
   const setMemo = (bot: string, m: SheetMemo | undefined) => { if (m) sheets.set(bot, m); else sheets.delete(bot) }
+  // Without a clock (tests of the closing rules) age never counts.
+  const how = (bot: string): Presence => {
+    const s = states.get(bot)
+    let c = closed.get(bot)
+    if (c === undefined) { c = readClosed(kv, bot); closed.set(bot, c) }
+    return presence({ held: !!s && s.kind !== 'none', dismissed: !shown(s, c), ts: s?.ts ?? '', now: clock ? clock() : 0, forced: forced.has(bot) && shown(s, c) })
+  }
   const store: CanvasStore = {
     get: bot => states.get(bot),
     publish(bot, state) {
@@ -101,10 +113,11 @@ export function createCanvasStore(kv: KV = deviceKV): CanvasStore {
       setMemo(bot, onPublish(sheets.get(bot), was, store.visible(bot), state.rev))
       changed()
     },
-    visible(bot) {
-      let c = closed.get(bot)
-      if (c === undefined) { c = readClosed(kv, bot); closed.set(bot, c) }
-      return shown(states.get(bot), c)
+    visible: bot => how(bot) === 'open',
+    closed: bot => how(bot) === 'bar',
+    held(bot) {
+      const s = states.get(bot)
+      return !!s && s.kind !== 'none' && how(bot) !== 'open'
     },
     close(bot) {
       const s = states.get(bot)
@@ -112,16 +125,14 @@ export function createCanvasStore(kv: KV = deviceKV): CanvasStore {
       const item = { epoch: s.epoch, ts: s.ts, rev: s.rev }
       closed.set(bot, item)
       writeClosed(kv, bot, item)
+      forced.delete(bot)
       sheets.delete(bot)
       changed()
     },
-    closed(bot) {
-      const s = states.get(bot)
-      return !!s && s.kind !== 'none' && !store.visible(bot)
-    },
     reopen(bot) {
       const s = states.get(bot)
-      if (!s || !store.closed(bot)) return
+      if (!s || !store.held(bot)) return
+      forced.add(bot)
       closed.set(bot, 0)
       writeClosed(kv, bot, 0)
       chat.delete(bot)
@@ -156,4 +167,4 @@ export function createCanvasStore(kv: KV = deviceKV): CanvasStore {
 }
 
 /** The page's one store. */
-export const canvasStore = createCanvasStore()
+export const canvasStore = createCanvasStore(deviceKV, Date.now)
