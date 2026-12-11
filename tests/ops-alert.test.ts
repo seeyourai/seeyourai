@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { mkdir, rm, stat, utimes, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -110,19 +110,49 @@ describe('checkTickLiveness + stampTick (cron-silence detection)', () => {
   test('a fresh marker (normal minute cadence) does not alert', async () => {
     await stampTick(home)
     const sent: string[] = []
-    await checkTickLiveness(home, home, { send: async m => (sent.push(m), true) })
+    const detectSleepMs = mock(async () => 0)
+    await checkTickLiveness(home, home, { detectSleepMs, send: async m => (sent.push(m), true) })
     expect(sent).toEqual([])
+    expect(detectSleepMs).not.toHaveBeenCalled()
   })
 
-  test('a stale marker (cron was silent) alerts', async () => {
+  async function stampStaleTick() {
     await stampTick(home)
     const marker = join(home, '.watchdog', 'last_tick')
     const longAgo = new Date(Date.now() - 3 * 60 * 60_000) // 3 hours
     await utimes(marker, longAgo, longAgo)
+    return (await stat(marker)).mtimeMs
+  }
+
+  test('a gap mostly spent asleep is logged without an alert', async () => {
+    const lastTick = await stampStaleTick()
+    const log = mock(async (_message: string) => {})
+    const send = mock(async () => true)
+    const detectSleepMs = mock(async (from: number, to: number) => to - from - 60_000)
+    await checkTickLiveness(home, home, { detectSleepMs, send, log })
+    expect(detectSleepMs).toHaveBeenCalledWith(lastTick, expect.any(Number))
+    expect(send).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledWith('tick resumed after computer sleep (179 of 180 min asleep)')
+  })
+
+  test.each([0, 60 * 60_000])('a gap mostly spent awake alerts (sleep time %i ms)', async asleepMs => {
+    await stampStaleTick()
     const sent: string[] = []
-    await checkTickLiveness(home, home, { send: async m => (sent.push(m), true) })
-    expect(sent.length).toBe(1)
-    expect(sent[0]).toContain('SILENT')
+    await checkTickLiveness(home, home, {
+      detectSleepMs: async () => asleepMs,
+      send: async m => (sent.push(m), true),
+    })
+    expect(sent).toEqual([tickGapAlert(3 * 60 * 60_000, 10)!])
+  })
+
+  test.each([
+    ['unavailable', async (): Promise<null> => null],
+    ['throws', async (): Promise<never> => { throw new Error('sleep history unavailable') }],
+  ] as const)('a stale marker still alerts when detection is %s', async (_reason, detectSleepMs) => {
+    await stampStaleTick()
+    const sent: string[] = []
+    await checkTickLiveness(home, home, { detectSleepMs, send: async m => (sent.push(m), true) })
+    expect(sent).toEqual([tickGapAlert(3 * 60 * 60_000, 10)!])
   })
 
   test('stampTick writes the marker so a subsequent check sees a fresh tick', async () => {
