@@ -38,6 +38,8 @@ type Id = string | number
 export class StdioMcpServer {
   /** Set by the server (channels/delivery-gate.ts): the client has finished connecting. */
   oninitialized?: () => void
+  /** The client's own name from `initialize` (clientInfo.name), once it has connected. */
+  clientName?: string
   private readonly handlers = new Map<string, Handler>()
   private readonly notificationHandlers = new Map<string, (params: McpRequest['params']) => unknown>()
   private out?: Writable
@@ -51,6 +53,8 @@ export class StdioMcpServer {
   ) {
     this.handlers.set('ping', () => ({}))
     this.handlers.set('initialize', req => {
+      const client = req.params.clientInfo as { name?: unknown } | undefined
+      if (typeof client?.name === 'string') this.clientName = client.name
       const asked = req.params.protocolVersion
       return {
         protocolVersion: typeof asked === 'string' && SUPPORTED_PROTOCOL_VERSIONS.includes(asked) ? asked : SUPPORTED_PROTOCOL_VERSIONS[0],

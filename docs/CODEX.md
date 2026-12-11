@@ -70,6 +70,14 @@ to start a turn. The mail server reports live presence under the agent's own nam
 replies with the web `reply` tool using the original thread, or with `send_mail` using the
 original sender and conversation ID.
 
+Codex starts these MCP servers from its shared app-server daemon, not from the agent's
+terminal, so they are not under the agent's tmux pane. The mailbox check counts a server as the
+agent's when its environment names the agent and its agent inbox (`BOT_NAME`,
+`BOT_CHANNEL_DELIVERY=hook`, `BOT_AGENT_INBOX`). The daemon can keep a server from an earlier
+session alive: before each launch the watchdog stops this agent's mail and web servers that are
+bound to anything else, and a mail server whose client is Codex but that has no agent inbox
+leaves mail in the inbox rather than claiming it.
+
 ## Switching from Settings
 
 Settings → Model starts with **Runs on**: Claude Code, Antigravity, Grok Build, Codex, and Ollama,
