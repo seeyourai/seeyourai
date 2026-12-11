@@ -4,7 +4,7 @@
 // file down with it, or a rejected entry vanishing with no explanation.
 
 import { describe, expect, test } from 'bun:test'
-import { parseLinks } from '../src/lib/bot/bot-links.ts'
+import { framingRefusal, isOwnOrigin, parseLinks } from '../src/lib/bot/bot-links.ts'
 
 const parse = (doc: unknown, host = 'box.tail1234.ts.net') =>
   parseLinks(JSON.stringify(doc), { bot: 'testbot', host })
@@ -105,5 +105,27 @@ describe('parseLinks', () => {
 
   test('reachability starts unknown — never rendered as broken', () => {
     expect(parse(['http://a.test/']).links[0]?.ok).toBeNull()
+  })
+})
+
+describe('framingRefusal / isOwnOrigin', () => {
+  const h = (o: Record<string, string>) => new Headers(o)
+  test('SAMEORIGIN and frame-ancestors self: refusal for other origins, fine for the own origin', () => {
+    expect(framingRefusal(h({ 'x-frame-options': 'SAMEORIGIN' }))).toBe('X-Frame-Options: sameorigin')
+    expect(framingRefusal(h({ 'content-security-policy': "frame-ancestors 'self'" }))).toBe("CSP frame-ancestors 'self'")
+    expect(framingRefusal(h({ 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "frame-ancestors 'self'" }), true)).toBeNull()
+  })
+  test('DENY and none are refusals everywhere', () => {
+    for (const same of [false, true]) {
+      expect(framingRefusal(h({ 'x-frame-options': 'DENY' }), same)).not.toBeNull()
+      expect(framingRefusal(h({ 'content-security-policy': "frame-ancestors 'none'" }), same)).not.toBeNull()
+    }
+  })
+  test('isOwnOrigin matches loopback or the host name on the dashboard port only', () => {
+    expect(isOwnOrigin('http://127.0.0.1:4300/talk', 4300, 'demo-host')).toBe(true)
+    expect(isOwnOrigin('http://demo-host:4300/talk', 4300, 'demo-host')).toBe(true)
+    expect(isOwnOrigin('http://127.0.0.1:5173/', 4300, 'demo-host')).toBe(false)
+    expect(isOwnOrigin('http://other-host:4300/', 4300, 'demo-host')).toBe(false)
+    expect(isOwnOrigin('http://127.0.0.1:4300/', undefined, 'demo-host')).toBe(false)
   })
 })

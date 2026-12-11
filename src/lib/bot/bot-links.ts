@@ -275,19 +275,38 @@ async function readBotLinks(bot: string, botDir: string, host?: string): Promise
 
 // Probe results, keyed by URL. Shared across bots on purpose: two bots pointing
 // at the same dev server should cost one request, not two.
-interface Probe { ok: boolean; status: number | null; detail: string | null; frameBlocked: string | null }
+interface Probe {
+  ok: boolean; status: number | null; detail: string | null
+  /** Refusal that applies to any embedder, including this dashboard. */
+  frameBlocked: string | null
+  /** Refusal as seen from a page on the SAME origin (SAMEORIGIN / 'self' allow it). */
+  frameBlockedSameOrigin: string | null
+}
 const probeCache = new Map<string, { at: number } & Probe>()
 
 /** Why this response could never appear in an iframe, or null. Only unambiguous refusals: a
- *  `frame-ancestors` allowlist might include this dashboard. */
-function framingRefusal(headers: Headers): string | null {
+ *  `frame-ancestors` allowlist might include this dashboard. With `sameOrigin` (the target is
+ *  served by the embedding dashboard itself) SAMEORIGIN and 'self' are allowed, since that is
+ *  what the dashboard's own pages send. */
+export function framingRefusal(headers: Headers, sameOrigin = false): string | null {
   const xfo = headers.get('x-frame-options')?.trim().toLowerCase()
-  if (xfo === 'deny' || xfo === 'sameorigin') return `X-Frame-Options: ${xfo}`
+  if (xfo === 'deny' || (xfo === 'sameorigin' && !sameOrigin)) return `X-Frame-Options: ${xfo}`
   const csp = headers.get('content-security-policy') ?? ''
   const fa = /frame-ancestors\s+([^;]*)/i.exec(csp)?.[1]?.trim().toLowerCase()
   if (fa === "'none'") return "CSP frame-ancestors 'none'"
-  if (fa === "'self'") return "CSP frame-ancestors 'self'"
+  if (fa === "'self'" && !sameOrigin) return "CSP frame-ancestors 'self'"
   return null
+}
+
+/** Is this URL served by the dashboard itself: a loopback or this host's name, on its port? */
+export function isOwnOrigin(rawUrl: string, ownPort: number | undefined, host?: string): boolean {
+  if (!ownPort) return false
+  let u: URL
+  try { u = new URL(rawUrl) } catch { return false }
+  const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80))
+  if (port !== ownPort) return false
+  const h = u.hostname.toLowerCase()
+  return LOOPBACK.has(h) || LOOPBACK.has(`[${h}]`) || (!!host && h === host.toLowerCase())
 }
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
@@ -295,7 +314,7 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 async function probeOne(url: string): Promise<Probe> {
   const hit = probeCache.get(url)
   if (hit && Date.now() - hit.at < PROBE_TTL_MS) {
-    return { ok: hit.ok, status: hit.status, detail: hit.detail, frameBlocked: hit.frameBlocked }
+    return { ok: hit.ok, status: hit.status, detail: hit.detail, frameBlocked: hit.frameBlocked, frameBlockedSameOrigin: hit.frameBlockedSameOrigin }
   }
   let result: Probe
   try {
@@ -309,17 +328,17 @@ async function probeOne(url: string): Promise<Probe> {
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       ...(loopbackTls ? { tls: { rejectUnauthorized: false } } : {}),
     })
-    result = { ok: true, status: res.status, detail: null, frameBlocked: framingRefusal(res.headers) }
+    result = { ok: true, status: res.status, detail: null, frameBlocked: framingRefusal(res.headers), frameBlockedSameOrigin: framingRefusal(res.headers, true) }
   } catch (err) {
     const msg = err instanceof Error ? (err.name === 'TimeoutError' ? 'timeout' : err.message) : String(err)
-    result = { ok: false, status: null, detail: msg.slice(0, 120), frameBlocked: null }
+    result = { ok: false, status: null, detail: msg.slice(0, 120), frameBlocked: null, frameBlockedSameOrigin: null }
   }
   probeCache.set(url, { at: Date.now(), ...result })
   return result
 }
 
 /** Fill in reachability for a set of links, bounded in both time and fan-out. */
-async function probeLinks(links: BotLink[], concurrency = 6): Promise<void> {
+async function probeLinks(links: BotLink[], own: { port?: number; host?: string } = {}, concurrency = 6): Promise<void> {
   const queue = [...links]
   const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
     for (;;) {
@@ -332,7 +351,8 @@ async function probeLinks(links: BotLink[], concurrency = 6): Promise<void> {
       // The embed is usually the same URL; when it is not, its own headers are
       // the ones that decide whether a frame can render it.
       if (link.embed) {
-        link.embedBlocked = link.embed === link.probeUrl ? r.frameBlocked : (await probeOne(link.embed)).frameBlocked
+        const e = link.embed === link.probeUrl ? r : await probeOne(link.embed)
+        link.embedBlocked = isOwnOrigin(link.embed, own.port, own.host) ? e.frameBlockedSameOrigin : e.frameBlocked
       }
     }
   })
@@ -342,10 +362,10 @@ async function probeLinks(links: BotLink[], concurrency = 6): Promise<void> {
 /** Read (and optionally probe) links for many bots at once. */
 export async function gatherLinks(
   bots: { name: string; dir: string }[],
-  opts: { probe?: boolean } = {},
+  opts: { probe?: boolean; ownPort?: number } = {},
 ): Promise<BotLinks[]> {
   const host = await publicHostName()
   const all = await Promise.all(bots.map(b => readBotLinks(b.name, b.dir, host)))
-  if (opts.probe) await probeLinks(all.flatMap(b => b.links))
+  if (opts.probe) await probeLinks(all.flatMap(b => b.links), { port: opts.ownPort, host })
   return all
 }
