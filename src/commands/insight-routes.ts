@@ -19,6 +19,8 @@ import { ACTIVITY_LIMIT, readChannelActivity } from '../lib/claude/channel-activ
 import { declaredProjectsRoot, providerUrl } from '../lib/bot/provider.ts'
 import { ollamaModels, isOllamaModel } from '../lib/harness/ollama-models.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { readTelegramLog } from '../lib/channels/telegram-log.ts'
+import { telegramStateDirOf } from '../lib/bot/config.ts'
 import { attachTelegramMedia } from '../lib/channels/telegram-media.ts'
 import { attachmentsDir } from './chat.ts'
 import { resolveOperator } from '../lib/channels/operator.ts'
@@ -574,7 +576,12 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const root = raw ? declaredProjectsRoot(raw, home, ref.name) : undefined
       // Its Telegram messages with the operator are told apart from everyone else's (the chat id stays here).
       const operatorChatId = resolveOperator(raw ?? {}, home).chatId
-      const { items } = readChannelActivity(ref.dir, { limit, keepPaths: true, ...(root ? { root } : {}), ...(operatorChatId ? { operatorChatId } : {}) })
+      // An agent on Antigravity, Grok Build or Codex has no Claude transcript: its Telegram messages come from
+      // the log our telegram channel keeps (lib/channels/telegram-log.ts); its mail and schedules are not read here.
+      const hookHarness = raw && harnessOf(raw).harness.kind !== 'claude-code'
+      const items = hookHarness
+        ? readTelegramLog(telegramStateDirOf(home, ref.name, raw), { limit, ...(operatorChatId ? { operatorChatId } : {}) })
+        : readChannelActivity(ref.dir, { limit, keepPaths: true, ...(root ? { root } : {}), ...(operatorChatId ? { operatorChatId } : {}) }).items
       // Telegram's pictures and files are copied into the bot's chat store, so the page shows them like web attachments.
       return Response.json({ bot: ref.name, items: attachTelegramMedia(items, attachmentsDir(home, ref.name)) }, nostore)
     } catch (err) {
