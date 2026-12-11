@@ -27,6 +27,8 @@ export const MAX_TAPS = 20
 /** A repeated A2UI tap within this long is dropped (a double tap, a bounce). */
 export const TAP_REPEAT_MS = 500
 export const MAX_TITLE = 80
+/** The title of a live browser view shown without one, so an old canvas's title never labels it. */
+export const BROWSER_DEFAULT_TITLE = 'Live browser'
 export const MAX_BROWSER_CONTROLS = 6
 export const BROWSER_CONTROL_VARIANTS = ['primary', 'outline', 'secondary'] as const
 export const BROWSER_CONTROL_SURFACE = 'browser-controls'
@@ -149,7 +151,8 @@ export function applyShow(prev: CanvasState, input: ShowInput, now: Date): Chang
           ...base,
           epoch: prev.epoch + 1,
           kind: 'browser',
-          ...(t.title ? { title: t.title } : {}),
+          // Never the previous canvas's title: a new view gets its own, or this default.
+          title: t.title ?? BROWSER_DEFAULT_TITLE,
           ...(checked.controls.length ? { controls: checked.controls } : {}),
         },
         note: 'showing the live browser view',

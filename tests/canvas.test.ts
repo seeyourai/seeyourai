@@ -78,6 +78,11 @@ describe('show and clear', () => {
     expect(parseCanvas(s, 'helperbot')).toEqual(s)
     expect(readResult(s, [])).toMatchObject({ showing: 'browser', view: 'browser', title: 'Browser' })
   })
+  test('a show without a title never keeps the old one', () => {
+    const docs = ok(show(empty, { view: '/schedules', title: 'Docs draft' }))
+    expect(ok(show(docs, { view: 'browser' })).title).toBe('Live browser')
+    expect(ok(show(docs, { view: '/schedules' })).title).toBeUndefined()
+  })
   test('a title is a short heading', () => {
     expect(show(empty, { view: '/schedules', title: 'x'.repeat(81) }).ok).toBe(false)
     expect(show(empty, { view: '/schedules', title: 5 }).ok).toBe(false)

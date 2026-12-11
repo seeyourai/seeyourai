@@ -861,7 +861,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .chat-file { color: var(--info); text-decoration: underline; }
 .chat-audio { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; }
 .chat-audio audio { display: block; width: 280px; max-width: 100%; height: 40px; }
-.chat-status { text-align: right; }
+.chat-status { text-align: right; white-space: nowrap; line-height: 1.2; }
 .chat-err { color: var(--err); }
 .chat-composer { display: flex; gap: 8px; align-items: flex-end; }
 /* In a call, the talk kit's mute matches the composer's other buttons. */
