@@ -9,7 +9,7 @@ import { hostMap } from '../bot-identity.ts'
 import { rowMark } from '../bot-list.ts'
 import { useBotList } from '../useBotList.ts'
 import { useBotLabel, useBotUsername } from '../useBotLabel.ts'
-import { BotPageMenu, useBotMenu } from './BotPageMenu.tsx'
+import { ConnectedBotPageMenu, useBotMenu } from './BotPageMenu.tsx'
 import { BotPicture } from './BotPicture.tsx'
 import { BotRuns } from './BotRuns.tsx'
 import { ReachButtons } from './ReachButtons.tsx'
@@ -36,7 +36,7 @@ export function BotTopbar({ bot, tab = 'chat' }: { bot: string; tab?: BotTab }) 
         <BotRuns bot={brief} />
       </div>
       {reach && <ReachButtons bot={name} host={parts?.host} showText={false} />}
-      <BotPageMenu {...menu} />
+      <ConnectedBotPageMenu {...menu} />
     </div>
   )
 }

@@ -206,10 +206,22 @@ export const scenes: Scene[] = [
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${throughputDrawn} && ${phoneSheet}`,
   }),
   shot('canvas-stale-phone', 'A canvas from two hours ago says so, calmly, and offers Refresh (phone)', 'canvas-stale-phone', {
-    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet} && ${stale}`,
+    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `!!document.querySelector('[data-testid="bot-menu-button"]')`,
+    // A canvas two hours old does not open by itself: the agent's menu brings it up.
+    act: async page => {
+      await page.getByRole('button', { name: 'Agent menu' }).first().click()
+      await page.locator('[data-testid="menu-canvas"]').click()
+    },
+    then: `${a2uiDrawn} && ${phoneSheet} && ${stale}`, final: `${a2uiDrawn} && ${stale}`,
   }),
   shot('canvas-stale-desktop', 'The same beside the conversation: "From 2 h ago · may be out of date", and Refresh (desktop)', 'canvas-stale-desktop', {
-    ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: `${a2uiDrawn} && ${stale}`,
+    ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: `!!document.querySelector('[data-testid="bot-menu-button"]')`,
+    // A canvas two hours old does not open by itself: the agent's menu brings it up.
+    act: async page => {
+      await page.getByRole('button', { name: 'Agent menu' }).first().click()
+      await page.locator('[data-testid="menu-canvas"]').click()
+    },
+    then: `${a2uiDrawn} && ${stale}`, final: `${a2uiDrawn} && ${stale}`,
   }),
   shot('canvas-a2ui-desktop', "An agent's Chat with its canvas beside it: two numbers and three things to tap (desktop)", 'canvas-a2ui', {
     ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
@@ -224,13 +236,14 @@ export const scenes: Scene[] = [
   }),
   ...([PHONE, [1280, 800]] as [number, number][]).map(size => {
     const phone = size[0] === PHONE[0]
-    // The offer: a chip above the message box on a phone (nothing else covers it), a small button over the chat on a wide screen.
-    const offered = `!document.querySelector('.canvas-pane') && !!document.querySelector('.chat-scroll') && ${phone
-      ? `!!document.querySelector('.canvas-reopen .canvas-chip') && !!(${at('.canvas-reopen .canvas-chip')})?.closest('.canvas-chip')`
-      : `[...document.querySelectorAll('.canvas-reopen button')].some(b => b.innerText.includes('Show canvas'))`}`
-    return shot(`canvas-reopen-${phone ? 'phone' : 'desktop'}`, `After Close, a way back: ${phone ? 'a "Show canvas" chip above the message box' : 'a small "Show canvas" button over the chat'}; tapping it opens the canvas again${phone ? ' at half height' : ''}`, 'canvas-a2ui', {
+    // After Close nothing sits over the chat; the way back is the agent's menu ("…"), whose Canvas item brings it up again.
+    const offered = `!document.querySelector('.canvas-pane') && !document.querySelector('.canvas-reopen') && !!document.querySelector('[data-testid="menu-canvas"]')`
+    return shot(`canvas-reopen-${phone ? 'phone' : 'desktop'}`, `After Close, the canvas stays away until the agent shows something new; the way back is the Canvas item in the agent's menu (${phone ? 'phone' : 'desktop'})`, 'canvas-a2ui', {
       ...base, path: `/bot/${BOT}`, size, ready: `${a2uiDrawn}${phone ? ` && ${phoneSheet}` : ''}`,
-      act: async page => { await page.getByRole('button', { name: 'Close the canvas' }).click() },
+      act: async page => {
+        await page.getByRole('button', { name: 'Close the canvas' }).click()
+        await page.getByRole('button', { name: 'Agent menu' }).first().click()
+      },
       then: offered, final: offered,
     })
   }),

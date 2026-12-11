@@ -22,7 +22,8 @@ const nav = (await ui('canvas/navigation.ts')) as {
 const { isEmbed, keepEmbed } = (await ui('embed.ts')) as typeof import('../src/ui/embed.ts')
 const { CanvasCard } = (await ui('canvas/CanvasPane.tsx')) as { CanvasCard: (p: { bot: string | null; thread: string }) => ReactElement | null }
 
-const T0 = new Date('2026-12-05T10:00:00.000Z')
+// The page's own store reads the real clock, so these canvases are made now (a days-old one would not open by itself: presence.ts).
+const T0 = new Date()
 const state = (bot: string, input: object, prev?: CanvasState, now = T0): CanvasState => {
   const r = applyShow(prev ?? emptyCanvas(bot), input, now)
   if (!r.ok) throw new Error(r.error)

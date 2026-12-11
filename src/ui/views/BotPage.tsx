@@ -29,7 +29,7 @@ import { useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../bot-tabs.ts'
 import { ActivityView } from './ActivityView.tsx'
 import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
-import { BotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
+import { ConnectedBotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
 import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
@@ -100,7 +100,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
       {!embed && (
         <>
           <BotPageTitle bot={bot} name={inv?.bot ?? bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined}
-            description={mine?.description} runs={<BotRuns bot={mine} />} menu={<BotPageMenu {...menuConfig} />} />
+            description={mine?.description} runs={<BotRuns bot={mine} />} menu={<ConnectedBotPageMenu {...menuConfig} />} />
           {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
           <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
           <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />

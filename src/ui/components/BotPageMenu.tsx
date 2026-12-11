@@ -6,8 +6,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CheckIcon, ClockIcon, EllipsisIcon, FolderIcon, HistoryIcon, ImagesIcon, InfoIcon, KanbanIcon, ListIcon,
-  MessageSquareIcon, PanelRightIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
+  LayoutPanelLeftIcon, MessageSquareIcon, PanelRightIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
 } from 'lucide-react'
+import { useCanvas } from '../canvas/useCanvas.ts'
 import { BOT_TABS, boardViewHref, botTabHref, botTerminalHref, remoteTabs, type BotTab } from '../bot-tabs.ts'
 import { FILTERS, filterLabel, parseFilter } from '../chat-timeline.ts'
 import type { ChatChannels } from './ChatChannels.tsx'
@@ -31,6 +32,8 @@ export interface BotMenuConfig {
   chatShared?: BotChatShared
   channels?: ChatChannels
   sidePanel?: { open: boolean; toggle: () => void; available: boolean }
+  /** A canvas that is held but not showing: the menu's way back to it (given by ConnectedBotPageMenu). */
+  canvas?: { title?: string; reopen: () => void }
 }
 
 function sameMenu(a: BotMenuConfig | null, b: BotMenuConfig | null): boolean {
@@ -90,11 +93,11 @@ const TAB_ICON: Record<BotTab, typeof KanbanIcon> = {
   settings: SettingsIcon,
 }
 
-export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatSearch, chatShared, channels, sidePanel }: BotMenuConfig) {
+export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatSearch, chatShared, channels, sidePanel, canvas }: BotMenuConfig) {
   if (disabled) return null
   const tabs = remote ? remoteTabs() : BOT_TABS
   const navTabs = tabs.filter(t => t.id !== 'chat')
-  const showChatTools = tab === 'chat' && (!!chatSearch || !!chatShared || !!channels?.can || !!sidePanel?.available)
+  const showChatTools = tab === 'chat' && (!!chatSearch || !!chatShared || !!channels?.can || !!sidePanel?.available || !!canvas)
 
   return (
     <DropdownMenu>
@@ -113,6 +116,12 @@ export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatS
       <DropdownMenuContent align="end" className="w-56" data-testid="bot-menu">
         {showChatTools && (
           <>
+            {canvas && (
+              <DropdownMenuItem className="min-h-10 gap-2.5 px-2.5 text-sm" data-testid="menu-canvas" onSelect={canvas.reopen}>
+                <LayoutPanelLeftIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                <span className="truncate">Canvas{canvas.title ? `: ${canvas.title}` : ''}</span>
+              </DropdownMenuItem>
+            )}
             {chatSearch && (
               <DropdownMenuItem
                 className="min-h-10 gap-2.5 px-2.5 text-sm"
@@ -220,4 +229,10 @@ export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatS
       </DropdownMenuContent>
     </DropdownMenu>
   )
+}
+
+/** The menu with the canvas entry: reads the canvas store (a hook), so the plain BotPageMenu above stays a pure function of its props. */
+export function ConnectedBotPageMenu(props: BotMenuConfig) {
+  const c = useCanvas(props.disabled || props.remote ? null : props.bot)
+  return <BotPageMenu {...props} canvas={c.held ? { title: c.canvas?.title, reopen: c.reopen } : undefined} />
 }
