@@ -1,4 +1,5 @@
 import type { AiSetup } from '../lib/ai-setup/types.ts'
+import type { ComputerInsights } from '../lib/insights/types.ts'
 // Typed client for the dashboard's own JSON API. Add no endpoint just for the UI:
 // trusted addresses get no sign-in by default, so every endpoint is attack surface.
 // Types are hand-written because the server types live in a DOM-less project the
@@ -1316,6 +1317,8 @@ export const api = {
   newBotPlan: (r: NewBotRequest) => postJSON<NewBotPlan>('/api/new-bot/plan', r),
   createBot: (r: NewBotRequest) => postJSON<ActionResult>('/api/new-bot', r),
   aiSetup: (computer?: string, signal?: AbortSignal) => requestJSON<AiSetup>(computer ? `/api/ai-setup?computer=${encodeURIComponent(computer)}` : '/api/ai-setup', { signal }),
+  computerInsights: (computer?: string, signal?: AbortSignal) => requestJSON<ComputerInsights>(computer ? `/api/computer/insights?computer=${encodeURIComponent(computer)}` : '/api/computer/insights', { signal }),
+  refreshInsights: () => postJSON<{ ok: true }>('/api/computer/insights/refresh', {}),
   machine: () => getJSON<{ ok: boolean; checks: MachineCheck[] }>('/api/machine'),
   daemonService: () => getJSON<{ installed: boolean; isOwner: boolean }>('/api/daemon-service'),
   channelsCheck: () => getJSON<import('../lib/channels/channels-check.ts').ChannelsCheckState>('/api/channels-check'),

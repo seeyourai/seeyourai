@@ -5,6 +5,8 @@
 
 import type { AiSetup } from '../../../src/lib/ai-setup/types.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { createInsightsCache } from '../../../src/lib/insights/computer-insights.ts'
+import type { AgentUsage, UsageCategory } from '../../../src/lib/insights/types.ts'
 import { join } from 'node:path'
 import { authDir, digest, loadAuth, saveAuth } from '../../../src/lib/access/auth-store.ts'
 import { createJobService, jobsDir } from '../../../src/lib/jobs/job-files.ts'
@@ -116,8 +118,32 @@ export async function serve(ctx: StageCtx): Promise<void> {
     extra: {
       findComputers,
       ...(ctx.arg === 'ai-setup' ? { readAiSetup: async () => exampleAiSetup(host, ctx.now) } : {}),
+      ...(ctx.arg === 'insights' ? { insights: await warmed(exampleInsights(host, ctx.now)) } : {}),
       ...worker,
     },
+  })
+}
+
+async function warmed<T extends { get(): Promise<unknown> }>(c: T): Promise<T> {
+  await c.get()
+  await new Promise(r => setTimeout(r, 20))
+  return c
+}
+
+/** Invented sizes (GB) for the "Space used by See Your AI" list: messages, media, logs, transcripts, brain. */
+function exampleInsights(host: string, now: number) {
+  const GB = 1024 ** 3
+  const agent = (name: string, gb: [number, number, number, number, number], ageH: number): AgentUsage => {
+    const keys: UsageCategory[] = ['messages', 'media', 'logs', 'transcripts', 'brain']
+    const categories = Object.fromEntries(keys.map((k, i) => [k, { bytes: Math.round(gb[i]! * GB), files: 10, newestMs: now - ageH * 3_600_000, partial: false }])) as AgentUsage['categories']
+    return { name, bytes: Math.round(gb.reduce((a, b) => a + b, 0) * GB), newestMs: now - ageH * 3_600_000, partial: false, categories }
+  }
+  const agents = [agent('helperbot', [3.4, 1.2, 0.1, 2.1, 0.2], 1), agent('notesbot', [0.4, 0.1, 0.02, 0.6, 0.05], 5)]
+  return createInsightsCache({
+    now: () => now, name: host,
+    disk: async () => ({ path: '/', totalBytes: 494 * GB, freeBytes: 41 * GB }),
+    specs: async () => ({ model: 'ExampleBook1,1', chip: 'Example Chip', cores: 10, memoryBytes: 32 * GB, os: 'macOS', osVersion: '15.0', arch: 'arm64', uptimeSec: 3 * 86400 + 4 * 3600 }),
+    measure: async () => ({ totalBytes: Math.round(8.4 * GB), sharedBytes: Math.round(0.3 * GB), partial: false, agents }),
   })
 }
 
