@@ -42,3 +42,20 @@ export const browserPopoutHref = (bot: string): string => `/browser?bot=${encode
 /** Desktop-width: where a second window makes sense. A phone gets no pop-out. */
 export const POPOUT_MIN_WIDTH = 768
 export const canPopOut = (innerWidth: number, coarsePointer: boolean): boolean => innerWidth >= POPOUT_MIN_WIDTH && !coarsePointer
+
+/** Pop-out window and in-chat pane tell each other over a BroadcastChannel, so only one streams the picture. */
+export const POPOUT_CHANNEL = 'sya-browser-popout'
+export type PopoutMsg = { t: 'open' | 'closed' | 'ping'; bot: string }
+
+/** Whether the in-chat pane should step aside, given a message from the channel. Other agents' windows are ignored. */
+export function paneHidden(hidden: boolean, msg: PopoutMsg, bot: string): boolean {
+  if (msg.bot !== bot) return hidden
+  if (msg.t === 'open') return true
+  if (msg.t === 'closed') return false
+  return hidden
+}
+
+/** The label shown while the agent holds the page at a size, or null when the page follows the window. */
+export function pinnedLabel(pinned: { width: number; height: number } | null | undefined): string | null {
+  return pinned ? `${pinned.width}×${pinned.height} set by the agent` : null
+}

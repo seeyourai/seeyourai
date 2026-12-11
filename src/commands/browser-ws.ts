@@ -20,6 +20,7 @@ import {
   type ViewportFrame,
 } from '../lib/browser/controls.ts'
 import {
+  clampViewerSize,
   startScreencastSession,
   type CdpConnector,
   type ScreencastMeta,
@@ -73,8 +74,27 @@ interface BotRelay {
   meta: ScreencastMeta
   lastFrame: Uint8Array | null
   frame: ViewportFrame | null
-  /** The newest size a viewer reported (device pixels). Used to start the screencast and kept for restarts. */
-  size: { width: number; height: number; scale: number } | null
+  /** The size the active viewer reported (CSS pixels). Used to start the screencast and kept for restarts. */
+  size: PageSize | null
+  /** The last size any viewer reported. Kept after the viewers leave, so the agent can still read it. */
+  lastViewer: PageSize | null
+  /** The viewer whose size is in force: the last one to send input or a size. */
+  active: BrowserViewer | null
+}
+
+/** A viewport in CSS pixels and the pixel ratio it is drawn at. */
+export interface PageSize { width: number; height: number; scale: number }
+
+/** What the agent reads about the live view. `viewport` says whose size the page has. */
+export interface BrowserViewStatus {
+  running: boolean
+  url: string
+  title: string
+  ownerControlled: boolean
+  viewers: number
+  viewer: PageSize | null
+  pinned: PageSize | null
+  viewport: 'viewer' | 'pinned' | 'own'
 }
 
 interface ControlHold {
@@ -110,6 +130,10 @@ export function createBrowserHub(opts: BrowserHubOpts) {
   const inflight = new Set<string>()
   /** Input held behind the call in flight, in arrival order. Only wheel and move are ever merged. */
   const pending = new Map<string, { viewer: BrowserViewer; msg: string }[]>()
+  /** A size the agent pinned. It beats every viewer's size until it is set back to follow the viewer. */
+  const pins = new Map<string, PageSize>()
+  /** Each viewer's own latest size, so the one that is active can be switched to. */
+  const viewerSizes = new WeakMap<BrowserViewer, PageSize>()
 
   const clearPending = (bot: string) => {
     pending.delete(bot)
@@ -118,7 +142,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
   const getRelay = (bot: string): BotRelay => {
     let r = relays.get(bot)
     if (!r) {
-      r = { session: null, starting: false, meta: { url: '', title: '' }, lastFrame: null, frame: null, size: null }
+      r = { session: null, starting: false, meta: { url: '', title: '' }, lastFrame: null, frame: null, size: null, lastViewer: null, active: null }
       relays.set(bot, r)
     }
     return r
@@ -130,13 +154,40 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     try { viewer.send(JSON.stringify(body)) } catch { /* closing */ }
   }
 
+  /** The size the page should have: the agent's pin, else the active viewer's. */
+  const effective = (bot: string): PageSize | null => pins.get(bot) ?? relays.get(bot)?.size ?? null
+
+  const applySize = async (bot: string) => {
+    const r = relays.get(bot)
+    const size = effective(bot)
+    if (r?.session && size) await r.session.resize(size.width, size.height, size.scale)
+  }
+
+  /** This viewer is the one being watched: its size is the page's size (unless the agent pinned one). */
+  const activate = (bot: string, viewer: BrowserViewer): Promise<void> | null => {
+    const r = getRelay(bot)
+    if (r.active === viewer) return null
+    r.active = viewer
+    const own = viewerSizes.get(viewer)
+    if (!own) return null
+    r.size = own
+    r.lastViewer = own
+    return applySize(bot)
+  }
+
   const sendState = (viewer: BrowserViewer, running: boolean, meta: ScreencastMeta) => {
+    const bot = viewer.data.bot
+    const pinned = pins.get(bot) ?? null
+    const f = running ? relays.get(bot)?.frame : null
     sendJson(viewer, {
       t: 'state',
       running,
       url: meta.url,
       title: meta.title,
-      controlling: holding(viewer.data.bot, viewer),
+      controlling: holding(bot, viewer),
+      // The page's own size in CSS pixels: the picture is drawn from this, not from its pixel size.
+      ...(f ? { page: { width: Math.round(f.deviceWidth), height: Math.round(f.deviceHeight) } } : {}),
+      ...(pinned ? { pinned: { width: pinned.width, height: pinned.height, scale: pinned.scale } } : {}),
     })
   }
 
@@ -237,7 +288,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     try {
       const session = await startCast({
         wsEndpoint,
-        ...(r.size ? { viewer: r.size } : {}),
+        ...(effective(bot) ? { viewer: effective(bot)! } : {}),
         ...(opts.connectCdp ? { connect: opts.connectCdp } : {}),
         now,
         schedule,
@@ -249,7 +300,11 @@ export function createBrowserHub(opts: BrowserHubOpts) {
           broadcastFrame(bot, bytes)
         },
         onFrameInfo: info => {
+          const was = r.frame
           r.frame = info
+          if (!was || Math.round(was.deviceWidth) !== Math.round(info.deviceWidth) || Math.round(was.deviceHeight) !== Math.round(info.deviceHeight)) {
+            broadcastState(bot, true, r.meta)
+          }
         },
         onMeta: meta => {
           r.meta = meta
@@ -274,7 +329,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       }
       r.session = session
       // A viewer may have reported its size while CDP was connecting.
-      if (r.size) await session.resize(r.size.width, r.size.height, r.size.scale)
+      await applySize(bot)
       r.meta = session.meta()
       broadcastState(bot, true, r.meta)
     } catch (err) {
@@ -331,13 +386,15 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     }
 
     if (m.t === 'size') {
-      const width = finite(m.width)
-      const height = finite(m.height)
-      if (width === null || height === null || width <= 0 || height <= 0) return
+      const size = clampViewerSize({ width: m.width, height: m.height, scale: m.scale })
+      if (!size) return
       const r = getRelay(bot)
-      const scale = finite(m.scale)
-      r.size = { width: Math.round(width), height: Math.round(height), scale: scale !== null && scale >= 1 ? Math.min(scale, 3) : 1 }
-      if (r.session) await r.session.resize(r.size.width, r.size.height, r.size.scale)
+      // The newest size wins: whoever resized last is the one being watched.
+      viewerSizes.set(viewer, size)
+      r.active = viewer
+      r.size = size
+      r.lastViewer = size
+      await applySize(bot)
       return
     }
 
@@ -356,6 +413,9 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       sendError(viewer, TAKE_OVER_FIRST)
       return
     }
+    // Input makes this window the one being watched, so the page takes its size.
+    const switched = activate(bot, viewer)
+    if (switched) await switched
 
     const relay = getRelay(bot)
     const session = relay.session
@@ -598,6 +658,21 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       if (q && q.length) pending.set(bot, q)
       else pending.delete(bot)
       if (holding(bot, viewer)) releaseControl(bot, 'viewer left')
+      const rel = relays.get(bot)
+      if (rel && rel.active === viewer) {
+        // Fall back to the newest remaining window that has told us its size.
+        rel.active = null
+        for (const other of [...set].reverse()) {
+          const own = viewerSizes.get(other)
+          if (own) {
+            rel.active = other
+            rel.size = own
+            rel.lastViewer = own
+            void applySize(bot).catch(() => {})
+            break
+          }
+        }
+      }
       opts.manager.setViewerCount(bot, set.size)
       if (set.size === 0) {
         viewers.delete(bot)
@@ -626,16 +701,47 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     },
 
     onBrowserStop(bot: string) {
+      pins.delete(bot)
+      const r = relays.get(bot)
+      if (r) r.lastViewer = null
       stopRelay(bot)
       broadcastState(bot, false, { url: '', title: '' })
     },
 
-    status(bot: string): { running: boolean; url: string; title: string; ownerControlled: boolean } {
+    /**
+     * Pin the page to a size (the agent chose it), or give it back to the viewer with null.
+     * The size is clamped like a viewer's. It applies while a window is watching.
+     */
+    async setViewport(bot: string, size: { width: number; height: number; scale?: number } | null): Promise<{ ok: true; pinned: PageSize | null } | { ok: false; error: string }> {
+      if (!opts.manager.get(bot)) return { ok: false, error: BROWSER_NOT_RUNNING }
+      if (size === null) pins.delete(bot)
+      else {
+        const c = clampViewerSize(size)
+        if (!c) return { ok: false, error: 'width and height must be positive numbers' }
+        pins.set(bot, c)
+      }
+      await applySize(bot)
+      broadcastState(bot, true, getRelay(bot).meta)
+      return { ok: true, pinned: pins.get(bot) ?? null }
+    },
+
+    status(bot: string): BrowserViewStatus {
       const ownerControlled = opts.manager.isOwnerControlled(bot)
       const running = opts.manager.get(bot)
-      if (!running) return { running: false, url: '', title: '', ownerControlled: false }
       const r = relays.get(bot)
-      return { running: true, url: r?.meta.url ?? '', title: r?.meta.title ?? '', ownerControlled }
+      const viewer = r?.lastViewer ?? null
+      const pinned = pins.get(bot) ?? null
+      if (!running) return { running: false, url: '', title: '', ownerControlled: false, viewers: 0, viewer, pinned: null, viewport: 'own' }
+      return {
+        running: true,
+        url: r?.meta.url ?? '',
+        title: r?.meta.title ?? '',
+        ownerControlled,
+        viewers: viewers.get(bot)?.size ?? 0,
+        viewer,
+        pinned,
+        viewport: pinned ? 'pinned' : r?.size ? 'viewer' : 'own',
+      }
     },
 
     get viewerCount(): number {

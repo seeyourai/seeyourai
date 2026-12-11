@@ -1,12 +1,14 @@
 // Agent browser HTTP routes:
 //   GET  /api/bot/<name>/browser            status (running, url, title) — Full or Owner only (requireFullDevice)
 //   POST /api/bot/<name>/browser/endpoint   ensure running & return wsEndpoint — LOOPBACK ONLY
+//   POST /api/bot/<name>/browser/viewport   pin the page size ({width,height,scale?}) or follow the viewer ({fit:true}) — LOOPBACK ONLY
+//   POST /api/bot/<name>/browser/status     what the agent sees of the live view (viewer size, pinned size) — LOOPBACK ONLY
 //   POST /api/bot/<name>/browser/stop       stop the agent's browser — OWNER OR LOOPBACK
 
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { isDirectLocal } from '../lib/access/caller.ts'
 import type { AgentBrowserManager } from '../lib/browser/agent-browser.ts'
-import { OWNER_USING_BROWSER } from '../lib/browser/controls.ts'
+import { BROWSER_NOT_RUNNING, OWNER_USING_BROWSER } from '../lib/browser/controls.ts'
 import type { BrowserHub } from './browser-ws.ts'
 import { botFromPath, isFullSession, knownBots, no, nostore, requireFullDevice, type RouteCtx } from './route-kit.ts'
 
@@ -18,6 +20,8 @@ export interface BrowserRouteOpts {
 }
 
 const ENDPOINT_RE = /^\/api\/bot\/[A-Za-z0-9._-]+\/browser\/endpoint$/
+const VIEWPORT_RE = /^\/api\/bot\/[A-Za-z0-9._-]+\/browser\/viewport$/
+const STATUS_POST_RE = /^\/api\/bot\/[A-Za-z0-9._-]+\/browser\/status$/
 const STOP_RE = /^\/api\/bot\/[A-Za-z0-9._-]+\/browser\/stop$/
 const STATUS_RE = /^\/api\/bot\/[A-Za-z0-9._-]+\/browser$/
 
@@ -38,7 +42,7 @@ export async function browserRoutes(
     if (!ref) return no(`unknown agent '${name}' (unknown bot)`, 404)
     const st = o.browserHub
       ? o.browserHub.status(ref.name)
-      : { running: Boolean(o.browserManager.get(ref.name)), url: '', title: '', ownerControlled: o.browserManager.isOwnerControlled(ref.name) }
+      : { running: Boolean(o.browserManager.get(ref.name)), url: '', title: '', ownerControlled: o.browserManager.isOwnerControlled(ref.name), viewers: 0, viewer: null, pinned: null, viewport: 'own' as const }
     return Response.json({ bot: ref.name, ...st }, nostore)
   }
 
@@ -61,6 +65,35 @@ export async function browserRoutes(
       if (message === OWNER_USING_BROWSER) return no(message, 409, { reason: 'owner-controlled' })
       return no(message, 500)
     }
+  }
+
+  if (STATUS_POST_RE.test(url.pathname) && req.method === 'POST') {
+    if (!isDirectLocal(req, ctx.peerIp)) return no('only this machine may read the live view state', 403, { reason: 'loopback-only' })
+    const name = botFromPath(url.pathname, 'browser/status')
+    if (!name) return no('bad agent name', 400)
+    const ref = await resolveBotRef(name, knownBots(o))
+    if (!ref) return no(`unknown agent '${name}' (unknown bot)`, 404)
+    const running = Boolean(o.browserManager.get(ref.name))
+    const st = o.browserHub
+      ? o.browserHub.status(ref.name)
+      : { running, url: '', title: '', ownerControlled: false, viewers: 0, viewer: null, pinned: null, viewport: 'own' as const }
+    return Response.json({ bot: ref.name, ...st }, nostore)
+  }
+
+  if (VIEWPORT_RE.test(url.pathname) && req.method === 'POST') {
+    if (!isDirectLocal(req, ctx.peerIp)) return no('only this machine may set the page size', 403, { reason: 'loopback-only' })
+    const name = botFromPath(url.pathname, 'browser/viewport')
+    if (!name) return no('bad agent name', 400)
+    const ref = await resolveBotRef(name, knownBots(o))
+    if (!ref) return no(`unknown agent '${name}' (unknown bot)`, 404)
+    if (!o.browserHub) return no('the live view is not available', 503)
+    const body = (await req.json().catch(() => null)) as { fit?: unknown; width?: unknown; height?: unknown; scale?: unknown } | null
+    if (!body || typeof body !== 'object') return no('send {"fit":true} or {"width":390,"height":844}', 400)
+    const result = body.fit === true
+      ? await o.browserHub.setViewport(ref.name, null)
+      : await o.browserHub.setViewport(ref.name, { width: Number(body.width), height: Number(body.height), ...(body.scale !== undefined ? { scale: Number(body.scale) } : {}) })
+    if (!result.ok) return no(result.error, result.error === BROWSER_NOT_RUNNING ? 409 : 400)
+    return Response.json({ bot: ref.name, pinned: result.pinned }, nostore)
   }
 
   if (STOP_RE.test(url.pathname) && req.method === 'POST') {

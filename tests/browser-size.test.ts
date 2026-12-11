@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { containRect, createSizeReporter, requestedSize, type PaneSize } from '../src/ui/canvas/browser-size.ts'
 
 describe('requestedSize', () => {
-  test('scales by device pixel ratio and ignores an empty pane', () => {
-    expect(requestedSize(390, 600, 3)).toEqual({ width: 1170, height: 1800, scale: 3 })
+  test('reports CSS size with the pixel ratio and ignores an empty pane', () => {
+    expect(requestedSize(390, 600, 3)).toEqual({ width: 390, height: 600, scale: 3 })
     expect(requestedSize(800.4, 1100.6, 1)).toEqual({ width: 800, height: 1101, scale: 1 })
     expect(requestedSize(0, 600, 2)).toBeNull()
     expect(requestedSize(400, 300, Number.NaN)).toEqual({ width: 400, height: 300, scale: 1 })

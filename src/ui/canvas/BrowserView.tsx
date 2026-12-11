@@ -9,8 +9,8 @@ import { cn } from 'cn'
 import { browserSocketUrl, reconnectAfterSignIn } from '../api.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { browserPopoutHref, canPopOut, messagesForInput } from './browser-input.ts'
-import { containRect, createSizeReporter, requestedSize } from './browser-size.ts'
+import { browserPopoutHref, canPopOut, messagesForInput, paneHidden, pinnedLabel, POPOUT_CHANNEL, type PopoutMsg } from './browser-input.ts'
+import { createSizeReporter, pageRect, requestedSize, RESIZE_DEBOUNCE_MS } from './browser-size.ts'
 
 interface BrowserStateMsg {
   t: 'state'
@@ -18,6 +18,10 @@ interface BrowserStateMsg {
   url?: string
   title?: string
   controlling?: boolean
+  /** The page's own size in CSS pixels. The picture is laid out from this, not from its pixel size. */
+  page?: { width: number; height: number }
+  /** Set while the agent holds the page at a size. */
+  pinned?: { width: number; height: number; scale: number }
 }
 
 interface BrowserErrorMsg {
@@ -31,8 +35,44 @@ function modifiersOf(e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; s
   return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0)
 }
 
-/** `popout`: this is the pop-out window itself (no pop-out button, and it fills the window). */
+/**
+ * One view at a time: while the pop-out window is open the in-chat pane shows a small bar instead of
+ * streaming a second copy, and comes back when the window closes (or when the owner asks for it).
+ * `popout`: this is the pop-out window itself (it announces itself and fills the window).
+ */
 export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boolean }) {
+  const [hidden, setHidden] = useState(false)
+  const channelRef = useRef<BroadcastChannel | null>(null)
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return
+    const ch = new BroadcastChannel(POPOUT_CHANNEL)
+    channelRef.current = ch
+    const say = (t: PopoutMsg['t']) => ch.postMessage({ t, bot } satisfies PopoutMsg)
+    if (popout) {
+      say('open')
+      const onPageHide = () => say('closed')
+      window.addEventListener('pagehide', onPageHide)
+      ch.onmessage = ev => { if ((ev.data as PopoutMsg)?.t === 'ping' && (ev.data as PopoutMsg).bot === bot) say('open') }
+      return () => { window.removeEventListener('pagehide', onPageHide); say('closed'); ch.close(); channelRef.current = null }
+    }
+    ch.onmessage = ev => setHidden(h => paneHidden(h, ev.data as PopoutMsg, bot))
+    say('ping')
+    return () => { ch.close(); channelRef.current = null }
+  }, [bot, popout])
+
+  if (hidden && !popout) {
+    return (
+      <div className="canvas-browser flex items-center gap-2 border-b border-border bg-background px-3 py-2 text-xs" role="status">
+        <ExternalLinkIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="min-w-0 flex-1 text-foreground">Showing in its own window</span>
+        <Button type="button" size="sm" variant="outline" onClick={() => setHidden(false)}>Bring back</Button>
+      </div>
+    )
+  }
+  return <BrowserLive bot={bot} popout={popout} />
+}
+
+function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   const [running, setRunning] = useState(false)
   const [url, setUrl] = useState('')
   const [title, setTitle] = useState('')
@@ -41,6 +81,11 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
   const [controlling, setControlling] = useState(false)
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
+  const [page, setPage] = useState<{ width: number; height: number } | null>(null)
+  const [pinned, setPinned] = useState<{ width: number; height: number } | null>(null)
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null)
+  const [dragScroll, setDragScroll] = useState(false)
+  const dragScrollRef = useRef(false)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
@@ -54,6 +99,7 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean; pointerType: string } | null>(null)
 
   controllingRef.current = controlling
+  dragScrollRef.current = dragScroll
 
   const revokeFrame = () => {
     if (objectUrlRef.current) {
@@ -69,18 +115,20 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
     ws.send(JSON.stringify(body))
   }
 
-  const imagePoint = (e: { clientX: number; clientY: number }) => {
+  // `clamp`: a drag that leaves the picture still ends at its edge (pointer capture keeps the events coming).
+  const imagePoint = (e: { clientX: number; clientY: number }, clamp = false) => {
     const img = imgRef.current
     if (!img) return null
+    // The picture is placed at its page's aspect, so its box is exactly where the page is drawn.
     const rect = img.getBoundingClientRect()
-    // The picture fills the pane and letterboxes inside it, so map against where it is really drawn.
-    const drawn = containRect({ width: rect.width, height: rect.height }, { width: img.naturalWidth, height: img.naturalHeight })
-    if (!drawn) return null
+    if (!(rect.width > 0) || !(rect.height > 0)) return null
+    const x = e.clientX - rect.left
+    const y = e.clientY - rect.top
     return {
-      x: e.clientX - rect.left - drawn.x,
-      y: e.clientY - rect.top - drawn.y,
-      displayWidth: drawn.width,
-      displayHeight: drawn.height,
+      x: clamp ? Math.min(rect.width, Math.max(0, x)) : x,
+      y: clamp ? Math.min(rect.height, Math.max(0, y)) : y,
+      displayWidth: rect.width,
+      displayHeight: rect.height,
     }
   }
 
@@ -94,7 +142,7 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
       send: size => send({ t: 'size', ...size }),
       schedule: (fn, ms) => setTimeout(fn, ms),
       cancel: t => clearTimeout(t as ReturnType<typeof setTimeout>),
-      debounceMs: 200,
+      debounceMs: RESIZE_DEBOUNCE_MS,
     })
     const measure = () => {
       const el = stageRef.current
@@ -141,6 +189,8 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
             setUrl(nextUrl)
             setTitle(msg.title ?? '')
             setControlling(Boolean(msg.controlling))
+            setPage(msg.page && msg.page.width > 0 && msg.page.height > 0 ? msg.page : null)
+            setPinned(msg.pinned ?? null)
             if (!editingUrl.current) setDraft(nextUrl)
             if (!msg.running) {
               setControlling(false)
@@ -149,6 +199,7 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
           }
           return
         }
+        // The still-page picture is a PNG, the moving ones JPEG; the image element sniffs which.
         const blob = ev.data instanceof Blob ? ev.data : new Blob([ev.data as ArrayBuffer], { type: 'image/jpeg' })
         const nextUrl = URL.createObjectURL(blob)
         if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
@@ -182,6 +233,7 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
     const ro = typeof ResizeObserver !== 'undefined' && stageRef.current
       ? new ResizeObserver(entries => {
           const r = entries[0]?.contentRect
+          if (r) setBox({ width: r.width, height: r.height })
           const size = r ? requestedSize(r.width, r.height, window.devicePixelRatio) : null
           if (size) reporter.report(size)
         })
@@ -217,6 +269,9 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
   }, [bot])
 
   const canDrive = controlling && running && !denied
+  // The page is drawn by its CSS size (so a 2x page is not drawn small); a pinned size letterboxes the same way.
+  const shown = box ? pageRect(box, page, null) : null
+  const label = pinnedLabel(pinned)
 
   // React's onBeforeInput is NOT the browser's `beforeinput` (it is built from keypress/textInput, so it has no
   // inputType): typed characters never reached the page. Listen to the real event on the input instead.
@@ -284,7 +339,7 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
     e.currentTarget.setPointerCapture(e.pointerId)
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, pointerType: e.pointerType }
     const point = imagePoint(e)
-    if (e.pointerType === 'mouse' && point) go({ t: 'pointer', phase: 'down', ...point })
+    if (e.pointerType === 'mouse' && point && !dragScrollRef.current) go({ t: 'pointer', phase: 'down', ...point })
   }
 
   const onPointerMove = (e: React.PointerEvent<HTMLInputElement>) => {
@@ -294,9 +349,9 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
     const dy = e.clientY - d.y
     if (!d.moved && Math.hypot(dx, dy) < 6) return
     d.moved = true
-    const point = imagePoint(e)
+    const point = imagePoint(e, true)
     if (!point) return
-    if (d.pointerType === 'mouse') {
+    if (d.pointerType === 'mouse' && !dragScrollRef.current) {
       go({ t: 'pointer', phase: 'move', ...point })
     } else {
       go({ t: 'wheel', ...point, deltaX: d.x - e.clientX, deltaY: d.y - e.clientY })
@@ -311,9 +366,9 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
     drag.current = null
     // A tap on a phone opens its keyboard: focus must be set inside the tap itself.
     e.currentTarget.focus({ preventScroll: true })
-    const point = imagePoint(e)
+    const point = imagePoint(e, d.pointerType === 'mouse')
     if (!point || !canDrive) return
-    if (d.pointerType === 'mouse') go({ t: 'pointer', phase: 'up', ...point })
+    if (d.pointerType === 'mouse' && !dragScrollRef.current) go({ t: 'pointer', phase: 'up', ...point })
     else if (!d.moved) {
       go({ t: 'pointer', phase: 'down', ...point })
       go({ t: 'pointer', phase: 'up', ...point })
@@ -347,6 +402,19 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
               onClick={() => { window.open(browserPopoutHref(bot), `sya-browser-${bot}`, 'popup,width=1200,height=860') }}
             >
               <ExternalLinkIcon />
+            </Button>
+          )}
+          {controlling && (
+            <Button
+              type="button"
+              size="sm"
+              variant={dragScroll ? 'default' : 'outline'}
+              className="shrink-0"
+              aria-pressed={dragScroll}
+              title="With a mouse, drag the page to scroll it (instead of selecting text)"
+              onClick={() => setDragScroll(v => !v)}
+            >
+              Drag to scroll
             </Button>
           )}
           <Button
@@ -401,8 +469,12 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
               src={frameSrc}
               alt={title || url || `${bot} browser`}
               draggable={false}
-              className="pointer-events-none size-full object-contain"
+              className={cn('pointer-events-none', !shown && 'size-full object-contain')}
+              style={shown ? { position: 'absolute', left: shown.x, top: shown.y, width: shown.width, height: shown.height } : undefined}
             />
+            {label && (
+              <span className="pointer-events-none absolute right-2 top-2 rounded bg-background/85 px-2 py-0.5 text-xs text-muted-foreground shadow-sm" role="status">{label}</span>
+            )}
             {canDrive && (
               <input
                 ref={inputRef}

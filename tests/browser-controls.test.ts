@@ -247,7 +247,7 @@ describe('screencast controls (fake CDP)', () => {
     expect(moves).toEqual([
       { type: 'mouseMoved', x: 1, y: 2, button: 'none', buttons: 0 },
       { type: 'mousePressed', x: 3, y: 4, button: 'left', buttons: 1, clickCount: 1 },
-      { type: 'mouseMoved', x: 8, y: 9, button: 'none', buttons: 1 },
+      { type: 'mouseMoved', x: 8, y: 9, button: 'left', buttons: 1 },
       { type: 'mouseReleased', x: 8, y: 9, button: 'left', buttons: 0, clickCount: 1 },
       { type: 'mouseMoved', x: 1, y: 1, button: 'none', buttons: 0 },
     ])

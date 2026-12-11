@@ -3,14 +3,27 @@
 
 export interface Size { width: number; height: number }
 
-/** The pane in device pixels plus the pixel ratio it was measured at, so the server can size the page to it. */
+/** The pane in CSS pixels plus its device pixel ratio, so the server can size the page to it. */
 export interface PaneSize extends Size { scale: number }
 
-/** The size to request: the pane in device pixels (sharp on retina), whole numbers. Null if there is no pane yet. */
+/** Quiet time before a later resize is sent. */
+export const RESIZE_DEBOUNCE_MS = 300
+
+/** The size to report: the pane in CSS pixels (whole numbers) and its pixel ratio. Null if there is no pane yet. */
 export function requestedSize(width: number, height: number, dpr: number): PaneSize | null {
   if (!(width > 0) || !(height > 0)) return null
   const scale = Number.isFinite(dpr) && dpr >= 1 ? Math.min(dpr, 3) : 1
-  return { width: Math.round(width * scale), height: Math.round(height * scale), scale }
+  return { width: Math.round(width), height: Math.round(height), scale }
+}
+
+/**
+ * Where the page is drawn in its pane: scaled by the page's CSS size (what the server reports from the
+ * screencast), never by the frame's pixel size, so a page rendered at 2x is not drawn small. Without a
+ * reported page size it falls back to the picture's own size. Centred, undistorted, relative to the pane.
+ */
+export function pageRect(box: Size, page: Size | null | undefined, natural: Size | null | undefined) {
+  const basis = page && page.width > 0 && page.height > 0 ? page : natural
+  return basis ? containRect(box, basis) : null
 }
 
 /** Where a natural-size picture is drawn inside a box with `object-fit: contain`, relative to the box. */

@@ -156,7 +156,7 @@ describe('browserRoutes access control', () => {
       o,
     )
     expect(statusOwner?.status).toBe(200)
-    expect(await statusOwner?.json()).toEqual({ bot: 'helperbot', running: false, url: '', title: '', ownerControlled: false })
+    expect(await statusOwner?.json()).toMatchObject({ bot: 'helperbot', running: false, url: '', title: '', ownerControlled: false, pinned: null })
 
     // Remote caller cannot fetch CDP endpoint
     const epRemote = await browserRoutes(
@@ -394,32 +394,33 @@ describe('viewer-sized page', () => {
   const methods = (cdp: ReturnType<typeof createFakeCdp>) => cdp.sent.map(m => m.method)
 
   test('the page viewport takes the pane size, so the picture has the pane\'s shape', async () => {
-    const { cdp, session } = await open({ width: 780, height: 1000, scale: 2 })
+    const { cdp, session } = await open({ width: 390, height: 500, scale: 2 })
     const set = cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!
-    expect(set.params).toEqual({ width: 390, height: 500, deviceScaleFactor: 2, mobile: false })
+    expect(set.params).toEqual({ width: 390, height: 500, deviceScaleFactor: 2, mobile: true })
     expect(set.sessionId).toBe('sess-page-1')
     const cast = cdp.sent.find(m => m.method === 'Page.startScreencast')!
     expect(cast.params?.maxWidth).toBe(780)
     expect(cast.params?.maxHeight).toBe(1000)
+    expect(cast.params?.quality).toBe(90)
     expect(methods(cdp).indexOf('Emulation.setDeviceMetricsOverride')).toBeLessThan(methods(cdp).indexOf('Page.startScreencast'))
     session.close()
   })
 
   test('the screencast is sharp: high JPEG quality, a retina pane at its real device size', async () => {
-    const { cdp, session } = await open({ width: 1600, height: 1200, scale: 2 })
+    const { cdp, session } = await open({ width: 800, height: 600, scale: 2 })
     const cast = cdp.sent.find(m => m.method === 'Page.startScreencast')!
-    expect(cast.params).toMatchObject({ format: 'jpeg', quality: 85, maxWidth: 1600, maxHeight: 1200 })
-    expect(cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!.params).toMatchObject({ width: 800, height: 600, deviceScaleFactor: 2 })
+    expect(cast.params).toMatchObject({ format: 'jpeg', quality: 90, maxWidth: 1600, maxHeight: 1200 })
+    expect(cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!.params).toMatchObject({ width: 800, height: 600, deviceScaleFactor: 2, mobile: false })
     session.close()
   })
 
-  test('a huge pane is shrunk as a whole, keeping its shape, and a tiny one is raised to a minimum', async () => {
+  test('a huge pane is held to the bounds, and a tiny one is raised to a minimum', async () => {
     const big = await open({ width: 4000, height: 2000, scale: 1 })
     const set = big.cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!
-    expect(set.params).toMatchObject({ width: 2000, height: 1000 })
+    expect(set.params).toMatchObject({ width: 2000, height: 2000 })
     big.session.close()
     const tiny = await open({ width: 10, height: 10 })
-    expect(tiny.cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!.params).toMatchObject({ width: 200, height: 150 })
+    expect(tiny.cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!.params).toMatchObject({ width: 320, height: 400 })
     tiny.session.close()
   })
 
