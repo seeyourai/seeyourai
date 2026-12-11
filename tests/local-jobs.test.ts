@@ -247,11 +247,11 @@ describe('the owner switch (/api/local-jobs)', () => {
       expect([harness, res.status]).toEqual([harness, 400])
     }
     // A job stored by another route (or an old file) is still not run.
-    const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'hi', harness: 'codex' })
+    const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'hi', harness: 'grok' })
     if (!made.ok) throw new Error(made.error)
     await t.runner.startIfReady()
     await until(() => t.states.includes(`${made.job.id}:finished`), 'the job to be refused')
-    expect(await t.jobs.get(made.job.id)).toMatchObject({ status: 'failed', result: expect.stringContaining('no sandbox') })
+    expect(await t.jobs.get(made.job.id)).toMatchObject({ status: 'failed', result: expect.stringContaining('grok jobs require a worker computer') })
     await t.runner.stop()
   })
 

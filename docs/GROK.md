@@ -33,6 +33,17 @@ Then restart the agent. With no `BOT_CMD` it runs `grok --always-approve --no-al
 Claude Code's auto mode does not apply; Settings → Permissions leaves its `BOT_CMD` as it is.
 To pick a model, put `-m <id>` in `BOT_CMD`. `BOT_PROVIDER` cannot be combined with it.
 
+For one-off Grok jobs, the worker pairs `--always-approve` with `--sandbox workspace` and starts
+Grok in the job's own folder. Long-lived agents need write access to both their brain and data
+folders, so their default command leaves the sandbox off. See [worker jobs](WORKERS.md).
+
+The job sandbox protects the rest of the disk from accidents, not from a hostile job. The job can
+read anywhere, including secrets such as SSH keys and tokens, and network access is on. Grok's own
+state folder (`~/.grok`, which holds the Grok program, its hooks and its config) stays writable, so
+a hostile job could change what the next Grok run does. Long-lived Grok agents run with
+`--always-approve` and no sandbox, so a prompt-injected message can run any shell command as the
+user.
+
 ## What it is kept from
 
 grok imports a lot of Claude Code's setup by default: skills, rules, `CLAUDE.md`, hooks, MCP

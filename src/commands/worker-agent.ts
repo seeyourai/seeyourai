@@ -672,7 +672,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
   }
 
   if (d.onlyHarnesses && !d.onlyHarnesses.includes(harness)) {
-    await failEarly(`${harness} jobs have no sandbox on this computer (only ${d.onlyHarnesses.join(' or ')} run here)`)
+    await failEarly(`${harness} jobs require a worker computer (only ${d.onlyHarnesses.join(' or ')} run here)`)
     return 'ok'
   }
   // The Agent SDK runs Claude Code underneath: no other harness, and a refusal (never a looser run) for anything it cannot hold to.

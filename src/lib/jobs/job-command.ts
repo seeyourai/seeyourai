@@ -228,12 +228,12 @@ export function buildJobCommand(o: {
       }
     case 'grok':
       return {
-        args: [o.bin, '--always-approve', '--no-alt-screen', '--output-format', 'stream-json', '--no-memory', '--disable-web-search', ...(o.model ? ['-m', o.model] : []), '-p', o.prompt],
+        args: [o.bin, '--always-approve', '--sandbox', 'workspace', '--no-alt-screen', '--output-format', 'stream-json', '--no-memory', '--disable-web-search', ...(o.model ? ['-m', o.model] : []), `--single=${o.prompt}`],
         env: grokJobEnv(o.ambient),
       }
     case 'codex':
       return {
-        args: [o.bin, 'exec', '--dangerously-bypass-approvals-and-sandbox', '--json', ...(o.model ? ['-m', o.model] : []), o.prompt],
+        args: [o.bin, 'exec', '--dangerously-bypass-approvals-and-sandbox', '--json', ...(o.model ? ['-m', o.model] : []), '--', o.prompt],
         env: jobEnv(o.ambient),
       }
     default:
