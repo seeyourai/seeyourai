@@ -14,6 +14,8 @@ the agent reads it.
 - The worker instance can also run its own declared agents, whose sessions and memory are
   separate from jobs.
 
+To see how instances on workers share one brain, read [One brain, many instances](BRAIN.md).
+
 ## Before you start
 
 - Both computers run seeyourai and are signed in to Tailscale as **you**. Computers that are
