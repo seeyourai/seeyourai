@@ -170,9 +170,11 @@ const PERIOD_WINDOWS: Record<string, string> = {
 }
 
 /**
- * The billing lookup's `creditUsagePercent` is the share of the period's credit still LEFT, not used:
- * Grok's own /usage screen labels the same figure "Weekly limit left", and an account that had used
- * 3% of its week read 97 here. The window comes from `currentPeriod.type`. A period type Grok has
+ * The billing lookup's `creditUsagePercent` is the share of the period's credit USED. The response has
+ * no other usage field (the onDemand and prepaid values are separate money balances), so this is the
+ * only number. Observed 2026-12-11: an account with a spent week read 100 here while Grok's /usage
+ * screen showed "Weekly limit left: 0%". (An earlier reading took it as the share left.) The window
+ * comes from `currentPeriod.type`. A period type Grok has
  * not used before gives no window, so the dashboard says "unknown" rather than guess.
  */
 function billingWindow(
@@ -181,13 +183,13 @@ function billingWindow(
   group: string,
   resetsAt: string | null,
 ): GrokLimitWindow | null {
-  const left = config.creditUsagePercent
-  if (typeof left !== 'number' || !Number.isFinite(left)) return null
+  const used = config.creditUsagePercent
+  if (typeof used !== 'number' || !Number.isFinite(used)) return null
   const type = period && typeof period.type === 'string' ? period.type : null
   const window = type ? PERIOD_WINDOWS[type] : 'Plan period'
   if (!window) return null
-  const remainingPct = clampPct(left)
-  return { group, window, windowLabel: shortWindowLabel(window), pct: clampPct(100 - remainingPct), remainingPct, resetsAt }
+  const pct = clampPct(used)
+  return { group, window, windowLabel: shortWindowLabel(window), pct, remainingPct: clampPct(100 - pct), resetsAt }
 }
 
 /**
