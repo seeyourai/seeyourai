@@ -86,8 +86,13 @@ for (const name of ['spawn', 'spawnSync'] as const) {
 // Temp folders: tests make theirs through ./tmp.ts, which this removes after every test file.
 // The two folders this preload made itself go when the process exits.
 afterAll(removeTempDirs)
-process.on('exit', () => {
+const cleanupOwn = () => {
   removeTempDirs()
   for (const d of [preloadHome, preloadTmuxDir])
     try { rmSync(d, { recursive: true, force: true }) } catch {}
-})
+}
+process.on('exit', cleanupOwn)
+// A timeout or CI cancel ends the process with a signal, and 'exit' does not fire for that.
+// (SIGKILL cannot be caught; nothing can clean up after it.)
+for (const [sig, code] of [['SIGTERM', 15], ['SIGINT', 2], ['SIGHUP', 1]] as const)
+  process.on(sig, () => { cleanupOwn(); process.exit(128 + code) })
