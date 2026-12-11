@@ -367,6 +367,25 @@ describe('joining: the link, the pin, https only', () => {
     expect(shownBoth.text).toContain(pinFingerprint(pin))
     expect(shownBoth.text).toContain('Add worker dialog')
     expect(sent).toEqual([])
+    // `join <primary>` alone (not a link) asks only for the code, and still checks the fingerprint before sending it.
+    const askCode = async (extra: string[], answerFp = 'n') => {
+      const out: string[] = []
+      const asked: string[] = []
+      const home_ = await temp('code-cli-primary')
+      const c = await runWorkerCli(['join', '100.64.0.1', ...extra], { home: home_, tailnet: workerNet, fetch: net, peek, now: () => now, write: x => { out.push(x) }, terminal: { isTTY: true, ask: async q => { asked.push(q); return q.startsWith('Code') ? code : answerFp } } })
+      return { code: c, text: out.join(''), asked, home: home_ }
+    }
+    const primaryOnly = await askCode([])
+    expect(primaryOnly.asked.map(q => q.split(' ')[0])).toEqual(['Code', 'Do'])
+    expect(primaryOnly.code).toBe(1)
+    expect(sent).toEqual([])
+    const wrongFp = await askCode(['--fingerprint', '00000-00000'])
+    expect(wrongFp.asked.map(q => q.split(' ')[0])).toEqual(['Code'])
+    expect(wrongFp.code).toBe(1)
+    expect(sent).toEqual([])
+    const primaryNoTty = await cli(['join', '100.64.0.1'])
+    expect(primaryNoTty.code).toBe(1)
+    expect(primaryNoTty.text).toContain('usage: seeyourai worker join')
     const viaFlag = await cli(['join', '100.64.0.1', code.toLowerCase(), '--fingerprint', pinFingerprint(pin).toLowerCase()])
     expect(viaFlag.code).toBe(0)
     expect(await loadPrimary(viaFlag.home)).toMatchObject({ pin, name: 'demo-linux' })
@@ -2498,6 +2517,7 @@ describe('worker invite from the terminal checks the dashboard first', () => {
     const code = await runWorkerCli(['invite', 'worker-box', '--address', '127.0.0.1'], { home, port: 4300, workerPort: port, tailnet: primaryNet, ownerCheck: async () => null, write: s => out.push(s) })
     expect(code).toBe(1)
     expect(out.join('')).toContain('is not serving workers')
+    expect(out.join('')).toContain('choose Add worker once')
     expect(out.join('')).not.toContain('seeyourai://')
     expect((await loadWorkers(authDir(home))).invites).toEqual([])
   })

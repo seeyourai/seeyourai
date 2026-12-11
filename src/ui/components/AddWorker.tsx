@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, type WorkerInviteResult } from '../api.ts'
 import { copyText } from '../copy-text.ts'
-import { addWorkerStep, workerInstallCommand, WORKER_JOIN_COMMAND, type AddWorkerStep } from '../add-worker.ts'
+import { addWorkerStep, workerInstallCommand, workerJoinCommand, type AddWorkerStep } from '../add-worker.ts'
 import { askOwnerSignIn, pageIsLocal, refusalFromAccess } from '../owner-signin.ts'
 import type { AccessInfo } from '../access-banner.ts'
 import { Button } from '@/components/ui/button'
@@ -79,18 +79,19 @@ export function JoinStepView({ made, joined, expired }: { made: WorkerInviteResu
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="add-worker-join">
       <div className="flex flex-col gap-1 rounded-ctl border border-line bg-raised p-3" data-testid="add-worker-code-box">
-        <span className="tiny faint">On {made.name}, enter the primary {made.address} and this code</span>
+        <span className="tiny faint">On {made.name}, run the command below, or enter the primary {made.address} and this code</span>
         <code className="select-all font-mono font-semibold" style={{ fontSize: 32, letterSpacing: "0.12em", lineHeight: 1.2 }} data-testid="add-worker-code">{made.code}</code>
         <span className="tiny faint">It works once, until {untilTime(made.expiresAt)}. {made.name} will show a fingerprint: it must read <code className="font-mono">{made.fingerprint}</code>.</span>
       </div>
       <div className="flex flex-col gap-1" data-testid="add-worker-have">
         <Label>Already have seeyourai there? Run</Label>
-        <CopyLine text={WORKER_JOIN_COMMAND} label="join command" />
+        <CopyLine text={workerJoinCommand(made)} label="join command" />
+        <span className="tiny faint">It holds the code and the fingerprint, so pasting it joins. Typing just <code className="font-mono">seeyourai worker join</code> asks for them instead.</span>
       </div>
       <div className="flex flex-col gap-1" data-testid="add-worker-install">
         <Label>Not installed yet? Run</Label>
         <CopyLine text={workerInstallCommand(made.version)} label="install command" />
-        <span className="tiny faint">It installs seeyourai, then asks for the same two things. It holds no secret, so it is safe to paste into a chat.</span>
+        <span className="tiny faint">It installs seeyourai, then asks for the primary and the code above. It holds no secret, so it is safe to paste into a chat.</span>
       </div>
       {joined ? (
         <div role="status" className="small text-ok" data-testid="add-worker-joined">{made.name} joined. It is listed under Workers now.</div>
