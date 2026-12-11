@@ -125,6 +125,8 @@ export interface WakeDeps {
   readyToWake?: (screen: string | null) => boolean
   /** The tool's name for the log, and how it tells its own screens; default Antigravity's. */
   tool?: { name: string; screenOf: (screen: string | null | undefined) => string | null; says: (screen: string) => string }
+  /** On the tool's own trust screen: answer it when the owner granted that (bot-screen.ts); true = answered. Other screens are never answered. */
+  answerTrust?: () => Promise<boolean>
   launchedAt: number
   /** The launch command supplies its first prompt. Check for blocked startup without typing one. */
   startsWithPrompt?: boolean
@@ -157,6 +159,10 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
   const readScreen = () => d.screen?.().catch(() => null) ?? Promise.resolve(null)
   const onItsOwnScreen = async (screen: string | null): Promise<boolean> => {
     const now = tool.screenOf(screen)
+    if (now === 'trust' && d.answerTrust && await d.answerTrust()) {
+      await d.log?.(`${tool.name}: the owner trusted this folder in the dashboard: answered its trust question yes`)
+      return true
+    }
     if (now && now !== shown) await d.log?.(`${tool.name}: ${tool.says(now)} seeyourai does not answer it, so nothing is typed until the owner does, in its terminal`)
     if (!now && shown) await d.log?.(`${tool.name}: its own screen is gone`)
     shown = now

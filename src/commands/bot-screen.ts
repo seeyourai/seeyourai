@@ -4,11 +4,17 @@
 // edited, and a key is pressed only while the screen is the one they saw.
 
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { asksForTool, firstRunScreen, type StuckKind } from '../lib/bot/bot-readiness.ts'
 import { parseMenu, type Menu } from '../lib/bot/menu.ts'
+import { grokScreenOf } from '../lib/harness/grok.ts'
+import { harnessOf } from '../lib/harness/harness.ts'
+import { clearTrustGrant, hasTrustGrant } from '../lib/harness/trust-grant.ts'
 import { sleep as realSleep } from '../lib/system/proc.ts'
 import { capturePane, sendKey } from '../lib/system/tmux.ts'
-import type { DeclaredBot } from './bot-lifecycle.ts'
+import { declaredBot, type DeclaredBot } from './bot-lifecycle.ts'
+import { withInputLock } from './inject.ts'
+import { providerStateDir } from '../lib/bot/provider.ts'
 import { botNow, type BotNow, type ReadyDeps } from './bot-ready.ts'
 
 export interface ScreenDeps {
@@ -16,6 +22,9 @@ export interface ScreenDeps {
   capture?: (session: string) => Promise<string | null>
   key?: (session: string, key: 'Up' | 'Down' | 'Enter') => Promise<void>
   sleep?: (ms: number) => Promise<void>
+  /** The agent's state under the seeyourai home, where the owner's trust grant is. None = nothing is granted. */
+  grantDir?: string
+  now?: () => number
 }
 
 /** Runs it while nothing else presses keys there; null = something else does. */
@@ -30,7 +39,13 @@ export interface BotScreen {
   id: string
   rows?: string[]
   enter?: boolean
+  /** Set on Grok's and Codex's own trust screen: the one answer that is pressed, with a grant, is `rows[yes]`. */
+  tool?: ToolWithTrust
+  yes?: number
 }
+
+/** The tools whose own trust screen is answered, and only with the owner's saved grant (lib/harness/trust-grant.ts). */
+export type ToolWithTrust = 'grok'
 
 export class ScreenError extends Error {}
 
@@ -47,7 +62,7 @@ const trimmed = (pane: string) => pane.split('\n').map(l => l.replace(/\s+$/, ''
 const unnumbered = (row: string) => row.replace(/^\d+\.\s+/, '')
 const look = (bot: DeclaredBot, d: ScreenDeps) => (d.capture ?? (s => capturePane(s)))(bot.session)
 
-interface Question { id: string; menu: Menu | null; enter: boolean }
+interface Question { id: string; menu: Menu | null; enter: boolean; yes?: number }
 /** The question on this screen, if it is the kind that can be answered here; its id is the same wherever the cursor is. */
 function question(stuck: StuckKind, pane: string): Question | null {
   const answer = ANSWERABLE[stuck]
@@ -61,11 +76,58 @@ function question(stuck: StuckKind, pane: string): Question | null {
   return { id: createHash('sha256').update(what).digest('hex').slice(0, 16), menu, enter: !menu }
 }
 
+/**
+ * Grok's trust screen, strictly: its question, then the folder it names (this agent's own), then a numbered menu
+ * with the cursor mark directly below, at the bottom of the screen. Rows come from that block only, so agent
+ * output quoting the question above some other dialog is never taken for it.
+ */
+function toolTrustQuestion(tool: ToolWithTrust, pane: string, dir: string): Question | null {
+  const lines = pane.split('\n').map(l => l.replace(/\s+$/, ''))
+  while (lines.length && !lines.at(-1)!.trim()) lines.pop()
+  let ask = -1
+  for (let i = lines.length - 1; i >= 0; i--) if (grokScreenOf(lines[i]) === 'trust') { ask = i; break }
+  if (ask < 0) return null
+  let i = ask + 1
+  while (i < lines.length && !lines[i]!.trim()) i++
+  const named = lines[i]?.trim()
+  const mine = new Set([dir, (() => { try { return realpathSync(dir) } catch { return dir } })()])
+  if (!named || !mine.has(named)) return null
+  i++
+  while (i < lines.length && !lines[i]!.trim()) i++
+  const rows: string[] = []
+  let at = -1
+  for (; i < lines.length; i++) {
+    const m = /^\s*(❯)?\s*(\d+)\.\s+(\S.*)$/.exec(lines[i]!)
+    if (!m || Number(m[2]) !== rows.length + 1) break
+    if (m[1]) { if (at >= 0) return null; at = rows.length }
+    rows.push(`${m[2]}. ${m[3]}`)
+  }
+  // Below the menu only blank lines and a key hint: the menu is the bottom of the screen.
+  for (; i < lines.length; i++) if (lines[i]!.trim() && !/^\s*(Enter|Esc|Use |↑|Press )/i.test(lines[i]!)) return null
+  const yes = rows.flatMap((r, k) => (/^\d+\.\s+Yes\b/i.test(r) ? [k] : []))
+  if (rows.length < 2 || rows.length > 6 || at < 0 || yes.length !== 1) return null
+  const what = `${tool}-trust\n${dir}\n${rows.join('\n')}`
+  return { id: createHash('sha256').update(what).digest('hex').slice(0, 16), menu: { rows, at }, enter: false, yes: yes[0]! }
+}
+
+const granted = (bot: DeclaredBot, tool: ToolWithTrust, d: ScreenDeps): boolean => !!d.grantDir && hasTrustGrant(d.grantDir, bot.dir, tool, (d.now ?? Date.now)())
+
+const toolOf = (bot: DeclaredBot): ToolWithTrust | null => {
+  const kind = harnessOf(bot.raw).harness.kind
+  return kind === 'grok' ? kind : null
+}
+
 /** What it is stuck on, when that is a question that can be answered; else null. */
 export async function botScreen(bot: DeclaredBot, d: ScreenDeps = {}): Promise<BotScreen | null> {
   const now = await botNow(bot, d.ready)
   if (now.state !== 'stuck' || !now.stuck) return null
   const pane = await look(bot, d)
+  const tool = toolOf(bot)
+  // Grok and Codex ask in their own words; theirs is answered only with the owner's grant for this folder.
+  if (tool) {
+    const t = pane === null || now.stuck !== 'trust' || !granted(bot, tool, d) ? null : toolTrustQuestion(tool, pane, bot.dir)
+    return t ? { stuck: now.stuck, detail: now.detail, text: trimmed(pane!), id: t.id, rows: t.menu!.rows, tool, yes: t.yes! } : null
+  }
   const q = pane === null ? null : question(now.stuck, pane)
   if (!q) return null
   return { stuck: now.stuck, detail: now.detail, text: trimmed(pane!), id: q.id, ...(q.menu ? { rows: q.menu.rows } : { enter: true }) }
@@ -88,10 +150,12 @@ async function answerHeld(bot: DeclaredBot, id: unknown, choice: unknown, d: Scr
   if (!screen || screen.id !== id) throw changed
   const want = choice === 'enter' ? -1 : typeof choice === 'string' ? screen.rows?.indexOf(choice) ?? -1 : -1
   if (choice === 'enter' ? !screen.enter : want < 0) throw new ScreenError('That is not one of its answers.')
+  // A trust screen with a grant takes yes and nothing else.
+  if (screen.tool && want !== screen.yes) throw new ScreenError('Only yes is answered here.')
   /** Where its cursor is, on the very question that was seen. */
   const at = async (): Promise<number> => {
     const pane = await look(bot, d)
-    const q = pane === null ? null : question(screen.stuck, pane)
+    const q = pane === null ? null : screen.tool ? (granted(bot, screen.tool, d) ? toolTrustQuestion(screen.tool, pane, bot.dir) : null) : question(screen.stuck, pane)
     if (!q || q.id !== id) throw changed
     return q.menu?.at ?? -1
   }
@@ -107,6 +171,8 @@ async function answerHeld(bot: DeclaredBot, id: unknown, choice: unknown, d: Scr
   // Seen to stay there, then Enter.
   await sleep(150)
   if ((await at()) !== want) throw new ScreenError('The cursor did not stay on that answer. Answer it in its terminal.')
+  // A grant answers once.
+  if (screen.tool && d.grantDir) clearTrustGrant(d.grantDir)
   await key(bot.session, 'Enter')
   // Until it is gone, the next tap would be read off this same screen.
   for (let i = 0; i < LOOKS; i++) {
@@ -115,4 +181,22 @@ async function answerHeld(bot: DeclaredBot, id: unknown, choice: unknown, d: Scr
     if (gone) return
   }
   throw new ScreenError('Enter was pressed, but the question is still on its screen. Look at its terminal.')
+}
+
+/**
+ * For the watchdog, on the tool's own trust screen: answer yes when the owner has saved a grant for this tool and
+ * folder, and only then. True = it was answered. Never throws: a screen it cannot answer stays for a person.
+ */
+export async function answerGrantedTrust(seeyouraiHome: string, botName: string, d: ScreenDeps & { hold?: Hold } = {}): Promise<boolean> {
+  try {
+    const bot = await declaredBot(seeyouraiHome, botName)
+    if (!bot) return false
+    const dd = { ...d, grantDir: providerStateDir(seeyouraiHome, botName) }
+    const screen = await botScreen(bot, dd)
+    if (!screen?.tool || screen.yes === undefined) return false
+    await answerScreen(bot, screen.id, screen.rows![screen.yes], { ...dd, hold: d.hold ?? (fn => withInputLock(providerStateDir(seeyouraiHome, botName), fn, 2000)) })
+    return true
+  } catch {
+    return false
+  }
 }

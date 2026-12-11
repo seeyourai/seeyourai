@@ -388,7 +388,9 @@ function trustOf(to: Picked, dir: string, d: PreflightDeps): 'yes' | 'no' | 'unk
   if (to === 'codex') {
     const text = d.read(join(d.userHome, '.codex', 'config.toml'))
     if (text === null) return 'no'
-    const keys = new Set([real, d.repoRoot(real)].filter((x): x is string => !!x))
+    // Codex trusts by the repository when the folder is inside one: a key for the folder alone does not count there.
+    const repo = d.repoRoot(real)
+    const keys = new Set([repo && repo !== real ? repo : real])
     let section: string | null = null
     for (const line of text.split('\n')) {
       const head = /^\s*\[projects\.(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\]\s*$/.exec(line)
@@ -440,7 +442,10 @@ export function preflight(state: HarnessState, setup: AiSetup, botDir: string, d
     const trust = to === 'grok' ? 'unknown' : trustOf(to, botDir, deps)
     if (trust === 'yes') items.push({ key: 'trust', level: 'ok', text: `${label} already trusts this agent's folder.` })
     else if (to === 'grok') items.push({ key: 'trust', level: 'warn', text: 'Grok Build will ask whether to trust this folder on its first start.', fix: "Answer it in the agent's terminal." })
-    else items.push({ key: 'trust', level: 'warn', text: `${label} has not been told to trust this agent's folder: it will ask on its first start.`, fix: "Answer yes in the agent's terminal." })
+    else {
+      const byRepo = to === 'codex' && (() => { const r = deps.repoRoot(deps.real(botDir)); return !!r && r !== deps.real(botDir) })()
+      items.push({ key: 'trust', level: 'warn', text: byRepo ? `${label} trusts by repository, and this folder is inside one: it may still ask on its first start, even after this folder is trusted.` : `${label} has not been told to trust this agent's folder: it will ask on its first start.`, fix: "Answer yes in the agent's terminal." })
+    }
   }
 
   for (const l of switchGaps(state, to)) items.push({ key: `gap-${l.key}`, level: 'warn', text: l.text })

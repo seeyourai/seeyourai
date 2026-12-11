@@ -72,6 +72,10 @@ describe('preflight', () => {
     expect(run().level).toBe('warn')
     files[at] = '[model]\nname = "x"\n\n[projects."/work/helperbot"]\ntrust_level = "trusted"\n'
     expect(run().level).toBe('ok')
+    // The folder's own key does not count inside a repository, and the warning says Codex may still ask.
+    files[at] = '[projects."/work/helperbot/agent"]\ntrust_level = "trusted"\n'
+    expect(run().level).toBe('warn')
+    expect(run().text).toContain('may still ask')
   })
 
   test('Grok has no file to read: it warns it will ask', async () => {
