@@ -269,7 +269,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
     return r.ok ? Response.json({ cancel: r.job.cancel }, nostore) : no(r.error, r.status)
   }
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit })
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: b.reason })
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }
 

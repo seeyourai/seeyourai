@@ -39,6 +39,13 @@ describe('the states of a job', () => {
     expect(finish(r, 'other-box', { status: 'done' }, T0)).toMatchObject({ ok: false, status: 404 })
   })
 
+  test('a failed worker report keeps its short reason: one line, 200 characters, text only', () => {
+    expect(ok(finish(running(), W, { status: 'failed', reason: 'stopped: Claude Code loaded more than it was asked to (an MCP server was loaded: x)' }, T0 + 9)).reason).toBe('stopped: Claude Code loaded more than it was asked to (an MCP server was loaded: x)')
+    expect(ok(finish(running(), W, { status: 'failed', reason: `a\nb\t${'z'.repeat(300)}` }, T0 + 9)).reason).toHaveLength(200)
+    expect(ok(finish(running(), W, { status: 'failed', reason: { not: 'text' } }, T0 + 9)).reason).toBe('the job failed')
+    expect(ok(finish(running(), W, { status: 'failed', reason: '  ' }, T0 + 9)).reason).toBe('the job failed')
+    expect(ok(finish(running(), W, { status: 'done', reason: 'ignored' }, T0 + 9)).reason).toBeUndefined()
+  })
   test('a status the worker makes up is a failure; a timeout is clamped', () => {
     expect(ok(finish(running(), W, { status: 'great' }, T0 + 9))).toMatchObject({ status: 'failed', reason: 'the job failed' })
     expect(queued({ timeoutSec: 1 }).timeoutSec).toBe(10)
@@ -82,7 +89,7 @@ describe('time: lost workers, timeouts, revoked workers', () => {
   test('no heartbeat for a minute: worker lost', () => {
     const r = running()
     expect(sweep(r, T0 + 2000 + HEARTBEAT_LOST_MS, true)).toBe(r)
-    expect(sweep(r, T0 + 2001 + HEARTBEAT_LOST_MS, true)).toMatchObject({ status: 'failed', reason: 'worker lost' })
+    expect(sweep(r, T0 + 2001 + HEARTBEAT_LOST_MS, true)).toMatchObject({ status: 'failed', reason: 'the worker disconnected' })
     // A queued job waits for its worker however long.
     const q = queued()
     expect(sweep(q, T0 + 10 * HEARTBEAT_LOST_MS, true)).toBe(q)

@@ -200,7 +200,7 @@ describe('Run now (the route)', () => {
     expect(jobWords(j('j-1', 'running', 0, { startedAt: 0 }), 6 * 60_000)).toBe('Running on demo-linux · 6m')
     expect(jobWords(j('j-1', 'done', 0, { worker: LOCAL_WORKER, startedAt: 0, endedAt: 14 * 60_000 }), 0)).toBe('Done on this computer · 14m')
     expect(jobWords(j('j-1', 'done', 0, { outcome: 'blocked' }), 0)).toContain('needs an answer')
-    expect(jobWords(j('j-1', 'failed', 0, { reason: 'worker lost' }), 0)).toBe('Failed on demo-linux (worker lost)')
+    expect(jobWords(j('j-1', 'failed', 0, { reason: 'the worker disconnected' }), 0)).toBe('Failed on demo-linux (the worker disconnected)')
   })
 })
 
@@ -242,7 +242,7 @@ describe('the notice text', () => {
     expect(say(job(), [pr])).toBe('Job notice: SYA-12 *Fix the call button*: PR #340 ready (job on demo-linux, 14 min). https://github.com/example-org/demo/pull/340')
     expect(say(job())).toBe('Job notice: SYA-12 *Fix the call button*: done, ready for you to check (job on demo-linux, 14 min).')
     expect(say(job({ outcome: 'blocked', result: 'Which\nlanguage\nfor the labels?' }))).toBe('Job notice: SYA-12 *Fix the call button*: blocked, it needs an answer (job on demo-linux, 14 min). Question from the job: "Which language for the labels?"')
-    expect(say(job({ status: 'failed', reason: 'worker lost' }))).toBe('Job notice: SYA-12 *Fix the call button*: failed (job on demo-linux, 14 min). Reason given: "worker lost"')
+    expect(say(job({ status: 'failed', reason: 'the worker disconnected' }))).toBe('Job notice: SYA-12 *Fix the call button*: failed (job on demo-linux, 14 min). Reason given: "the worker disconnected"')
     expect(say(job({ worker: LOCAL_WORKER, endedAt: 20_000 }))).toBe('Job notice: SYA-12 *Fix the call button*: done, ready for you to check (job on this computer, under a minute).')
   })
   test('stopped by the owner: no notice; stopped by the clock: a failure; open: none', () => {
@@ -350,7 +350,7 @@ describe('told once, at the end, by the harness', () => {
     t.advance(31 * 60_000)
     await t.jobs.sweepAll()
     await t.jobs.flushNotices()
-    expect(t.told.at(-1)!.text).toContain('Reason given: "worker lost"')
+    expect(t.told.at(-1)!.text).toContain('Reason given: "the worker disconnected"')
     expect(t.told).toHaveLength(3)
     // Stopped by the owner while queued: ends cancelled, and no notice.
     const d = await t.start(t.cardId)
