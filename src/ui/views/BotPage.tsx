@@ -42,7 +42,7 @@ import { useBotChatShared } from '../components/ChatSharedSheet.tsx'
 import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
 import { BotContextSection } from '../components/BotContext.tsx'
 import { InheritedSettings } from '../components/InheritedSettings.tsx'
-import { BotConfigPanel, BotLinksPanel, BotSkillsPanel, ChannelStatusPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
+import { BotConfigPanel, BotLinksPanel, BotSkillsPanel, ChannelStatusPanel, SkillSourcesPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
 import { SchedulesPage } from './SchedulesPage.tsx'
 import type { CanvasView } from '../../lib/channels/canvas-navigation.ts'
 
@@ -140,6 +140,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           <div id="agent-model-effort"><ModelEffortPanel bot={bot} /></div>
           <ChannelStatusPanel key={life} bot={bot} />
           <BotSkillsPanel key={`skills-${bot}`} bot={bot} />
+          <SkillSourcesPanel key={`skill-sources-${bot}`} bot={bot} />
           <div id="agent-config"><BotConfigPanel bot={bot} sdk={!mine?.harness || mine.harness === 'claude-agent-sdk'} /></div>
           <div className="mt-4.5 text-xs text-faint">
             Folder <span className="font-mono text-xs break-all">{inv.dir}</span>

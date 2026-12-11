@@ -6,10 +6,42 @@ import { botsDirOf } from '../lib/bot/bot-roster.ts'
 import { listLibrarySkills, parseSkillList, setBotSkill, SKILLS_KEY } from '../lib/bot/library-skills.ts'
 import { librarySkillsDir } from '../lib/bot/library-skills.ts'
 import { readDeclared } from '../lib/bot/bot-roster.ts'
+import { homedir } from 'node:os'
+import { skillSourcesForBot } from '../lib/bot/skill-sources.ts'
+import { SOURCE_LABEL, type SkillSourcesReport } from '../lib/bot/skill-source-types.ts'
 
-export interface SkillsCliDeps { home: string; env: Readonly<Record<string, string | undefined>> }
+export interface SkillsCliDeps { home: string; env: Readonly<Record<string, string | undefined>>; /** The user's home for Claude Code's folders (tests pass a temp one). */ userHome?: string }
 
-const USAGE = 'usage: seeyourai skills list | on <skill> <bot> | off <skill> <bot>'
+const USAGE = 'usage: seeyourai skills list [--bot <agent>] [--json] | on <skill> <bot> | off <skill> <bot>'
+
+/** The sources view as text: one row per skill, then the clashes and the sync settings. */
+export function renderSkillSources(r: SkillSourcesReport): string {
+  const lines = [`Skills ${r.bot} will load (runs on ${r.harness}); the first copy of a name wins:`]
+  if (!r.skills.length) lines.push('  none found')
+  for (const s of r.skills) {
+    const src = (s.via ? `${s.source} (${s.via})` : s.source).padEnd(26)
+    lines.push(`  ${s.name.padEnd(22)} ${src} ${s.wins ? '' : `[shadowed by ${s.shadowedBy}] `}${s.path}${s.description ? `\n      ${s.description}` : ''}`)
+  }
+  for (const c of r.clashes) lines.push(`Clash: ${c.name} is in ${[c.winner, ...c.others].join(', ')}; the ${c.winner} copy wins.`)
+  if (r.sync) lines.push(`claude.ai sync: skills ${r.sync.skills}, plugins ${r.sync.plugins} (syncClaudeAiSkills, syncClaudeAiPlugins).`)
+  lines.push(`Read for this agent: ${r.read.map(k => SOURCE_LABEL[k]).join('; ')}.`)
+  for (const e of r.errors) lines.push(`Problem: ${e}`)
+  return lines.join('\n')
+}
+
+function flagsOf(args: string[]): { rest: string[]; json: boolean; bot?: string } | null {
+  const rest: string[] = []
+  let json = false
+  let bot: string | undefined
+  for (let n = 0; n < args.length; n++) {
+    const a = args[n]!
+    if (a === '--json') json = true
+    else if (a === '--bot') { bot = args[++n]; if (!bot) return null }
+    else if (a.startsWith('--bot=')) bot = a.slice(6)
+    else rest.push(a)
+  }
+  return { rest, json, bot }
+}
 export const APPLIES = 'It applies when the agent next starts (seeyourai agent restart <agent>): skills are linked into its folder at launch, and /clear does not do that.'
 
 /** Every bot's switched-on skills, by bot name. */
@@ -20,7 +52,19 @@ export async function skillsByBot(home: string): Promise<Map<string, string[]>> 
 }
 
 export async function runSkills(args: string[], d: SkillsCliDeps): Promise<{ text: string; code: number }> {
+  const flags = flagsOf(args)
+  if (!flags) return { text: USAGE, code: 1 }
+  args = flags.rest
   const [verb, skill, bot] = args
+  if ((!verb || verb === 'list') && flags.bot) {
+    if (args.length > 1) return { text: USAGE, code: 1 }
+    const r = await skillSourcesForBot(flags.bot, { seeyouraiHome: d.home, userHome: d.userHome ?? homedir(), env: d.env })
+    if (!r) return { text: `seeyourai skills: no such agent: ${flags.bot}`, code: 1 }
+    return { text: flags.json ? JSON.stringify(r, null, 2) : renderSkillSources(r), code: 0 }
+  }
+  if ((!verb || verb === 'list') && flags.json) {
+    return { text: JSON.stringify(await listLibrarySkills(d.home, d.env), null, 2), code: 0 }
+  }
   if (!verb || verb === 'list') {
     const lib = await listLibrarySkills(d.home, d.env)
     const dir = librarySkillsDir(d.home, d.env)

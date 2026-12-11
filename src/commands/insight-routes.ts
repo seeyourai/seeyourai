@@ -48,6 +48,7 @@ import { isModelId, withModelFlag, type ModelList } from '../lib/harness/model-c
 import { MODEL_CHOICES } from '../ui/botcmd.ts'
 import { configSet } from './bots.ts'
 import { join } from 'node:path'
+import { skillSourcesForBot } from '../lib/bot/skill-sources.ts'
 import { gatherUsage } from './usage.ts'
 
 export interface InsightOpts {
@@ -191,6 +192,18 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       if (!ref) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
       const inv = await inventoryBot(ref.name, ref.dir, homedir(), homeOf(o))
       return Response.json(inv, nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // Where each skill an agent will load comes from (built in, its brain, shared, user, synced, plugins).
+  if (url.pathname === '/api/bot-skill-sources') {
+    const name = url.searchParams.get('bot') ?? ''
+    if (!name) return Response.json({ error: 'missing ?bot=' }, { status: 400 })
+    try {
+      const r = await skillSourcesForBot(name, { seeyouraiHome: homeOf(o), userHome: homedir(), botsDir: bots.botsDir })
+      if (!r) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
+      return Response.json(r, nostore)
     } catch (err) {
       return failed(err)
     }

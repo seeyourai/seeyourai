@@ -23,6 +23,7 @@ import { IdleClearPanel } from './IdleClearPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
 import { HelpersSheet } from './HelpersSheet.tsx'
+import { SOURCE_LABEL } from '../../lib/bot/skill-source-types.ts'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Card } from './ui/card.tsx'
@@ -448,6 +449,44 @@ export function BotSkillsPanel({ bot }: { bot: string }) {
           ))}
         </>
       )}
+    </Card>
+  )
+}
+
+/** Read-only: every skill this agent will load, grouped by where it comes from, with clashes and the claude.ai sync settings. */
+export function SkillSourcesPanel({ bot }: { bot: string }) {
+  const st = usePoll(() => api.skillSources(bot), 0, [bot])
+  const r = st.data
+  if (st.error && !r) return <ErrorBox error={st.error} />
+  if (!r) return null
+  return (
+    <Card className={BOX} data-testid="skill-sources">
+      <div className="mb-1 text-sm font-semibold">Where this agent's skills come from</div>
+      {r.sync && (
+        <div className={NOTE} data-testid="skill-sync">
+          Synced from your claude.ai account: skills {r.sync.skills}, plugins {r.sync.plugins}.
+        </div>
+      )}
+      {r.read.map(src => {
+        const list = r.skills.filter(s => s.source === src)
+        return (
+          <div key={src} className="mt-2" data-testid={`skill-source-${src}`}>
+            <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <span>{SOURCE_LABEL[src]}</span><Badge variant="outline">{list.length}</Badge>
+            </div>
+            {list.length === 0 && <div className={NOTE}>None.</div>}
+            {list.map(s => (
+              <div key={s.path} className="flex flex-wrap items-center gap-x-2 py-0.5">
+                <span className={`${MONO} ${s.wins ? '' : 'line-through'}`}>{s.name}</span>
+                {s.via && <Badge variant="outline">{s.via}</Badge>}
+                {!s.wins && <Badge variant="secondary">the {s.shadowedBy} copy wins</Badge>}
+                {s.description && <span className={`${NOTE} basis-full`}>{s.description}</span>}
+              </div>
+            ))}
+          </div>
+        )
+      })}
+      {r.errors.map((e, i) => <ErrorBox key={i} error={e} />)}
     </Card>
   )
 }
