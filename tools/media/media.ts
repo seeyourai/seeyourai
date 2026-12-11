@@ -133,7 +133,7 @@ try {
             // front proxy saw. Say it is a tailnet peer, as Tailscale Serve would, or the dashboard refuses it.
             if (hostUrl && o.url.startsWith(hostUrl)) await p.context().setExtraHTTPHeaders({ 'x-forwarded-for': '100.64.0.7' })
             for (const glob of o.hold ?? []) await p.route(glob, () => {}) // never answered
-            for (const [glob, body] of Object.entries(o.answer ?? {})) await p.route(glob, r => r.fulfill({ json: body }))
+            for (const [glob, body] of Object.entries(o.answer ?? {})) await p.route(glob, r => { const e = body as { __status?: number; body?: unknown } | null; return e && typeof e.__status === 'number' ? r.fulfill({ status: e.__status, json: e.body }) : r.fulfill({ json: body }) })
             if (o.url !== 'about:blank') await p.goto(o.url)
             return p
           },

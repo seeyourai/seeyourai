@@ -199,6 +199,11 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
 
   if (typeof body?.on !== 'boolean') return no('on is true or false', 400)
   const on = body.on
+  // Turning Terminal ON asks again, even from an Owner browser: a sign-in under 5 minutes old. Turning it off never does.
+  if (on) {
+    const stale = requireFreshProof(ctx, (o.now ?? Date.now)(), 'turn Terminal on')
+    if (stale) return stale
+  }
   const state = await updateAuth(dir, s => (s.damaged ? null : { ...s, terminal: on }))
   if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
   log(`daemon: ACCESS: Terminal turned ${on ? 'ON' : 'OFF'} (by a signed-in browser)`)

@@ -99,3 +99,10 @@ export function terminalSwitchView(computerTerminal: boolean | undefined, device
   if (computerTerminal === false) return { checked: false, disabled: true, hint: 'Off for this whole computer' }
   return { checked: deviceOn, disabled: busy, hint: null }
 }
+
+/** What the Terminal page shows when the computer-wide Terminal is off: the owner gets a Turn on button, anyone else is told whom to ask. */
+export function terminalOffPanel(isOwner: boolean): { title: string; body: string; canTurnOn: boolean } {
+  return isOwner
+    ? { title: 'Terminal is off for this computer', body: 'Turn it on to watch and type into sessions here. You may be asked to sign in again.', canTurnOn: true }
+    : { title: 'Terminal is off', body: 'Ask the owner to turn it on.', canTurnOn: false }
+}

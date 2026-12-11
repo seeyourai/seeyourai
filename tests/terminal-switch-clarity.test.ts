@@ -22,3 +22,16 @@ describe('terminal-off error', () => {
     expect(TERMINAL_SWITCH_HREF).toBe('/access#terminal-notice')
   })
 })
+
+describe('Terminal page when Terminal is off', () => {
+  test('owner gets Turn on; anyone else is told to ask the owner, with no button', async () => {
+    const { terminalOffPanel } = await import('../src/ui/access-state.ts')
+    expect(terminalOffPanel(true)).toMatchObject({ title: 'Terminal is off for this computer', canTurnOn: true })
+    expect(terminalOffPanel(false)).toEqual({ title: 'Terminal is off', body: 'Ask the owner to turn it on.', canTurnOn: false })
+  })
+  test('the page turns it on with the Access page call (same step-up), and is named in the sign-in sheet', async () => {
+    const src = await Bun.file(new URL('../src/ui/views/TerminalView.tsx', import.meta.url)).text()
+    expect(src).toContain('api.setTerminal(true)')
+    expect(src).not.toContain('fetch(')
+  })
+})
