@@ -1,3 +1,4 @@
+import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
 // WORKERS (docs/WORKERS.md): another of the owner's computers runs one-off jobs for this one.
 // What the tests prove, from the design's threat model:
 //   - enrolment: a one-time code, ten minutes, one use, bound to the machine Tailscale says is calling;
@@ -957,6 +958,13 @@ async function enrolPair(h: E2E) {
   h.out.length = 0
 }
 
+function exampleAiSetup(now = 0): AiSetup {
+  return {
+    computer: 'demo-linux', readAt: new Date(now).toISOString(),
+    tools: AI_TOOLS.map(id => ({ id, installed: null, signedIn: 'unknown', usage: null, models: [] })),
+  }
+}
+
 const managementInfo: WorkerInfo = {
   version: '2026.12.1',
   os: { platform: 'Linux', release: '6.8', arch: 'x64' },
@@ -964,6 +972,7 @@ const managementInfo: WorkerInfo = {
   memory: { totalBytes: 16 * 1024 ** 3, freeBytes: 8 * 1024 ** 3 },
   disk: { totalBytes: 512 * 1024 ** 3, freeBytes: 128 * 1024 ** 3 },
   harnesses: { claude: true, antigravity: false, grok: true, codex: true, ollama: false },
+  aiSetup: exampleAiSetup(1_800_000_000_000),
   agents: [{ name: 'gardenbot', status: 'RUNNING' }],
   uptimeSec: 3600,
   collectedAt: 1_800_000_000_000,
@@ -1232,7 +1241,7 @@ describe('the primary instance manages its worker instances', () => {
       await writeFile(join(defaultRoster, 'gardenbot.env'), `TMUX_SESSION=${decoy}\n`)
       expect(await newSession(decoy, { cwd: h.scratch, command: ['/bin/sleep', '30'], env: { SEEYOURAI_HOME: h.workerHome } })).toBe(true)
       const ac = new AbortController()
-      const worker = h.start({ signal: ac.signal, maxJobs: undefined, manage: { botsDir, harnessDir, version: '2026.12.2' } })
+      const worker = h.start({ signal: ac.signal, maxJobs: undefined, manage: { botsDir, harnessDir, version: '2026.12.2', readAiSetup: async () => exampleAiSetup() } })
       try {
         const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
         const base = h.url + '/api/workers/worker-box'
@@ -1548,14 +1557,15 @@ describe('the primary instance manages its worker instances', () => {
     const botsDir = join(home, 'bots')
     await mkdir(botsDir)
     await writeFile(join(botsDir, 'gardenbot.env'), 'BOT_CMD=true\n')
+    const aiSetup = exampleAiSetup(10)
     const info = await collectWorkerInfo({
       home, tailnet: tailnet(WORKER, [PRIMARY]), env: { PATH: '' }, userHome: home, botDirs: [],
       bins: { claude: '/bin/true', antigravity: null, grok: null, codex: null, ollama: '/bin/true' },
-      manage: { version: '2026.12.2', botsDir, hasSession: async name => name === 'gardenbot' },
+      manage: { version: '2026.12.2', botsDir, hasSession: async name => name === 'gardenbot', readAiSetup: async () => aiSetup },
       now: () => 10,
     })
     expect(info).toMatchObject({
-      version: '2026.12.2', collectedAt: 10, agents: [{ name: 'gardenbot', status: 'RUNNING' }],
+      version: '2026.12.2', collectedAt: 10, aiSetup, agents: [{ name: 'gardenbot', status: 'RUNNING' }],
       harnesses: { claude: true, antigravity: false, grok: false, codex: false, ollama: true },
     })
     expect(info.cpuCores).toBeGreaterThan(0)

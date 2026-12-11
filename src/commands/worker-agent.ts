@@ -41,6 +41,9 @@ import { makeJobDir, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/
 import { execCapture } from '../lib/system/proc.ts'
 import { machineLockHeld, tryMachineLock, withMachineLock } from '../lib/system/machine-lock.ts'
 import { hasSession } from '../lib/system/tmux.ts'
+import type { AiSetup, AiToolId } from '../lib/ai-setup/types.ts'
+import { withoutAccounts } from '../lib/ai-setup/validate.ts'
+import { AI_TOOL_BINS, localAiSetupReader } from './ai-setup.ts'
 import { startBot, stopBot } from './bot-lifecycle.ts'
 import { listBots } from './bots.ts'
 import { realProbe } from './bot-harness.ts'
@@ -359,6 +362,7 @@ export interface WorkerManageDeps {
   port?: number
   selfRun?: readonly string[]
   collectInfo?: () => Promise<WorkerInfo>
+  readAiSetup?: () => Promise<AiSetup>
   runUpdate?: () => Promise<{ ok: true; oldVersion: string; newVersion: string; updated: boolean; summary?: string } | { ok: false; error: string }>
   restartService?: () => Promise<{ ok: true; summary?: string } | { ok: false; error: string }>
   controlAgent?: (agent: string, action: 'start' | 'stop') => Promise<{ ok: true; did: string[] } | { ok: false; error: string }>
@@ -981,18 +985,31 @@ async function appendManageLog(home: string, line: string, ts: number): Promise<
   await appendFile(workerManageLogPath(home), `${new Date(ts).toISOString()} ${line}\n`, { mode: 0o600 })
 }
 
+const workerAiSetupReaders = new WeakMap<WorkerManageDeps | RunDeps, () => Promise<AiSetup>>()
+
+function workerToolBin(d: RunDeps, id: AiToolId): string | null {
+  const key = id === 'claude-code' ? 'claude' : id
+  if (d.bins && key in d.bins) return d.bins[key] ?? null
+  if (key === 'claude' && d.claudeBin) return d.claudeBin
+  return findHarnessBin(AI_TOOL_BINS[id], d.env.PATH, d.userHome)
+}
+
 export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
   if (d.manage?.collectInfo) return d.manage.collectInfo()
   const now = d.now ?? Date.now
-  const claudeBin = d.bins && 'claude' in d.bins ? d.bins.claude : (d.claudeBin ?? findHarnessBin('claude', d.env.PATH, d.userHome))
-  const agyBin = d.bins && 'antigravity' in d.bins ? d.bins.antigravity : findHarnessBin('agy', d.env.PATH, d.userHome)
-  const grokBin = d.bins && 'grok' in d.bins ? d.bins.grok : findHarnessBin('grok', d.env.PATH, d.userHome)
-  const codexBin = d.bins && 'codex' in d.bins ? d.bins.codex : findHarnessBin('codex', d.env.PATH, d.userHome)
-  const ollamaBin = d.bins && 'ollama' in d.bins ? d.bins.ollama : findHarnessBin('ollama', d.env.PATH, d.userHome)
-  const disk = await statfs(d.home).then(s => ({
-    totalBytes: Number(s.bsize) * Number(s.blocks),
-    freeBytes: Number(s.bsize) * Number(s.bavail),
-  })).catch(() => null)
+  const readerKey = d.manage ?? d
+  let readAiSetup = d.manage?.readAiSetup ?? workerAiSetupReaders.get(readerKey)
+  if (!readAiSetup) {
+    readAiSetup = localAiSetupReader({ home: d.home, env: d.env, userHome: d.userHome, now, binary: id => workerToolBin(d, id) })
+    workerAiSetupReaders.set(readerKey, readAiSetup)
+  }
+  const [aiSetup, disk] = await Promise.all([
+    readAiSetup().then(withoutAccounts),
+    statfs(d.home).then(s => ({
+      totalBytes: Number(s.bsize) * Number(s.blocks),
+      freeBytes: Number(s.bsize) * Number(s.bavail),
+    })).catch(() => null),
+  ])
   let os: WorkerInfo['os'] = { platform: platform(), release: release(), arch: arch() }
   if (os.platform === 'darwin') {
     const product = await execCapture(['/usr/bin/sw_vers', '-productVersion'], { timeoutMs: 3000 })
@@ -1010,12 +1027,13 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
     memory: { totalBytes: totalmem(), freeBytes: freemem() },
     disk,
     harnesses: {
-      claude: Boolean(claudeBin),
-      antigravity: Boolean(agyBin),
-      grok: Boolean(grokBin),
-      codex: Boolean(codexBin),
-      ollama: Boolean(ollamaBin),
+      claude: Boolean(workerToolBin(d, 'claude-code')),
+      antigravity: Boolean(workerToolBin(d, 'antigravity')),
+      grok: Boolean(workerToolBin(d, 'grok')),
+      codex: Boolean(workerToolBin(d, 'codex')),
+      ollama: Boolean(workerToolBin(d, 'ollama')),
     },
+    aiSetup,
     agents: bots.map(b => ({ name: b.name, status: b.status })),
     uptimeSec: Math.floor(uptime()),
     collectedAt: now(),

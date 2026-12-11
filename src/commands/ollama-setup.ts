@@ -65,15 +65,16 @@ export interface OllamaNow {
   models: OllamaModel[]
 }
 
+export function readOllamaVersion(d: OllamaDeps = {}): Promise<string | undefined> {
+  return (d.fetch ?? fetch)(`${urlOf(d)}/api/version`, { redirect: 'error', signal: AbortSignal.timeout(3000) })
+    .then(async r => {
+      const v = r.ok ? ((await r.json()) as { version?: unknown }).version : undefined
+      return typeof v === 'string' && /^[\w.+-]{1,40}$/.test(v) ? v : undefined
+    }).catch(() => undefined)
+}
+
 export async function ollamaNow(d: OllamaDeps = {}): Promise<OllamaNow> {
-  const [version, l] = await Promise.all([
-    (d.fetch ?? fetch)(`${urlOf(d)}/api/version`, { redirect: 'error', signal: AbortSignal.timeout(3000) })
-      .then(async r => {
-        const v = r.ok ? ((await r.json()) as { version?: unknown }).version : undefined
-        return typeof v === 'string' && /^[\w.+-]{1,40}$/.test(v) ? v : undefined
-      }).catch(() => undefined),
-    list(d),
-  ])
+  const [version, l] = await Promise.all([readOllamaVersion(d), list(d)])
   return l.ok ? { running: true, ...(version ? { version } : {}), models: l.models } : { running: false, reason: l.reason, models: [] }
 }
 

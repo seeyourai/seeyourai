@@ -179,6 +179,7 @@ export function hostRoute(method: string, url: URL): 'mail' | 'describe' | 'chat
   const p = url.pathname
   if (p === '/api/mail') return method === 'POST' ? 'mail' : null
   if (p === '/api/identity') return method === 'GET' ? 'describe' : null
+  if (p === '/api/ai-setup') return method === 'GET' && !url.searchParams.has('computer') ? 'describe' : null
   if (p === '/api/links') return method === 'GET' && url.searchParams.get('local') === '1' && !url.searchParams.has('bot') ? 'describe' : null
   if (p === '/api/board/work') return method === 'GET' && url.searchParams.get('local') === '1' ? 'describe' : null
   if (p === '/api/fleet') return method === 'GET' && url.searchParams.get('local') === '1' ? 'describe' : null

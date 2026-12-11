@@ -3,6 +3,7 @@
 // fourth, demo-lab, hidden. Discovery is a stub (findComputers) that answers with demo-host and
 // demo-mac; demo-linux and the hidden demo-lab are in the home's computers.json from earlier.
 
+import type { AiSetup } from '../../../src/lib/ai-setup/types.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { authDir, digest, loadAuth, saveAuth } from '../../../src/lib/access/auth-store.ts'
@@ -68,6 +69,28 @@ esac`)
   hostStandIns(sh, host)
 }
 
+function exampleAiSetup(computer: string, now: number): AiSetup {
+  const models = (...ids: string[]) => ids.map(id => ({ id, label: id }))
+  const usage = (windowLabel: string, pct: number) => ({
+    group: '', window: windowLabel, windowLabel, pct, remainingPct: 100 - pct, resetsAt: null,
+  })
+  const account = 'someone@example.com'
+  return {
+    computer, readAt: new Date(now).toISOString(),
+    tools: [
+      { id: 'claude-code', installed: { version: '2.1.10' }, signedIn: { account, plan: 'Max' },
+        usage: [usage('5-hour', 34), usage('7-day', 71)], models: models('opus', 'sonnet', 'haiku'),
+        problem: "Channels are turned off by this computer's organization." },
+      { id: 'codex', installed: { version: '0.90.0' }, signedIn: { account: null, plan: null },
+        usage: [usage('5-hour', 12), usage('7-day', 40)], models: models('gpt-5-codex', 'gpt-5-codex-mini') },
+      { id: 'antigravity', installed: { version: '1.2.0' }, signedIn: { account: null, plan: null },
+        usage: [usage('5-hour', 8)], models: models('gemini-pro', 'gemini-flash') },
+      { id: 'ollama', installed: { version: '0.17.0' }, signedIn: 'unknown', usage: null, models: models('qwen3:8b', 'gemma3:4b') },
+      { id: 'grok', installed: null, signedIn: 'unknown', usage: null, models: [] },
+    ],
+  }
+}
+
 export async function serve(ctx: StageCtx): Promise<void> {
   exampleMachine(ctx.root, ctx.host, ctx.now)
   const host = ctx.host
@@ -90,7 +113,11 @@ export async function serve(ctx: StageCtx): Promise<void> {
     harnessDir,
     hasSession: () => true,
     capture: () => SCREEN.join('\n'),
-    extra: { findComputers, ...worker },
+    extra: {
+      findComputers,
+      ...(ctx.arg === 'ai-setup' ? { readAiSetup: async () => exampleAiSetup(host, ctx.now) } : {}),
+      ...worker,
+    },
   })
 }
 

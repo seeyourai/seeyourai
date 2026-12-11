@@ -1,3 +1,4 @@
+import { AI_TOOLS, type AiSetup } from '../../../src/lib/ai-setup/types.ts'
 // What every example machine needs, for stages/*.ts: the fence that keeps the dashboard's
 // process off the network, stand-in programs on its PATH, and startDaemon with everything that
 // would reach the real machine answered here. Runs only in the stage's own process
@@ -138,6 +139,11 @@ export async function startExample(o: ExampleOpts): Promise<void> {
     hostname: '127.0.0.1',
     botsDir,
     findComputers,
+    readAiSetup: async (): Promise<AiSetup> => ({
+      computer: o.ctx.host,
+      readAt: new Date(o.ctx.now).toISOString(),
+      tools: AI_TOOLS.map(id => ({ id, installed: null, signedIn: 'unknown', usage: null, models: [] })),
+    }),
     seeyouraiHome: home,
     harnessDir: o.harnessDir ?? REPO,
     hasSession: async (s: string) => o.hasSession(s),

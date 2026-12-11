@@ -37,6 +37,8 @@ export function holdSeconds(method: string, url: URL): number | null {
     if (m !== 'GET' && bot.includes('@')) return REMOTE_WRITE_HOLD_S
     return null
   }
+  // A cold AI inventory can wait for a local CLI or another computer.
+  if (m === 'GET' && p === '/api/ai-setup') return cap(30 + HOLD_MARGIN_S)
   // A worker waiting for work, and `job run` waiting for a job's events (commands/job-routes.ts, at most 25 s).
   if (m === 'POST' && /^\/api\/workers\/[^/]+\/info$/.test(p) && url.searchParams.get('cached') !== '1') return cap(25 + HOLD_MARGIN_S)
   if ((m === 'GET' && (p === '/api/worker/next' || p === '/api/worker/commands/next' ||
