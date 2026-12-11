@@ -26,8 +26,8 @@ export function Section({ title, right, children }: { title: string; right?: Rea
   )
 }
 
-export function ErrorBox({ error }: { error: string }) {
-  return <div className="err-box">{error}</div>
+export function ErrorBox({ error, title }: { error: string; /** Detail (a status code) kept for a tooltip, off the plain line. */ title?: string }) {
+  return <div className="err-box" title={title}>{error}</div>
 }
 
 /**
@@ -72,7 +72,7 @@ export function Panel<T>({ state, children, what, remote = false }: {
   }
   return (
     <>
-      {state.error && <div className="mb-2.5">{remote ? <RemoteNote>{state.error} Showing what it said last.</RemoteNote> : <ErrorBox error={`${state.error} — showing the last good data`} />}</div>}
+      {state.error && <div className="mb-2.5">{remote ? <RemoteNote>{state.error} Showing what it said last.</RemoteNote> : <ErrorBox error="Can't reach the computer right now, retrying… (showing what was loaded before)" title={state.error} />}</div>}
       {children(state.data)}
     </>
   )

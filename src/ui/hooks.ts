@@ -31,22 +31,29 @@ export function usePoll<T>(fn: (signal: AbortSignal) => Promise<T>, everyMs = 30
     const controller = new AbortController()
     const { signal } = controller
 
-    const run = async () => {
+    // Resolves false when the read failed, so startPolling retries soon (2 s, 5 s, 10 s, 30 s).
+    const run = async (): Promise<boolean> => {
       try {
         const next = await fnRef.current(signal)
-        if (signal.aborted) return
+        if (signal.aborted) return true
         setData(next)
         setError(null)
+        return true
       } catch (e) {
-        if (signal.aborted) return
+        if (signal.aborted) return true
         setError(e instanceof Error ? e.message : String(e))
+        return false
       } finally {
         if (!signal.aborted) setLoading(false)
       }
     }
 
-    const stop = startPolling(() => void run(), everyMs, typeof document === 'undefined' ? undefined : document)
+    const stop = startPolling(run, everyMs, typeof document === 'undefined' ? undefined : document)
+    // The network came back: read again now, whatever the backoff says.
+    const onOnline = () => setNonce(n => n + 1)
+    if (typeof window !== 'undefined') window.addEventListener('online', onOnline)
     return () => {
+      if (typeof window !== 'undefined') window.removeEventListener('online', onOnline)
       controller.abort()
       stop()
     }

@@ -232,6 +232,7 @@ export function useChatThread(
               if (!gotIds.has(id)) { deletedInLook.add(id); seen.delete(id) }
             }
           }
+          setError(null) // a read worked: whatever failed before is over
           ingest(got, deletedInLook)
           if (!looked && !closed) { looked = true; if (!paging) { const st = moreAfterLook(d.hasMore, (d.messages ?? []).length, FIRST_LOOK); start = start || st === 'start'; setMore(m => (m === 'unknown' ? st : m)) } }
         })
