@@ -1,0 +1,166 @@
+// Filling in a CLAUDE.md's @imports for tools that do not follow them. Invented example agents only.
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assembleInstructions, expandImports, GENERATED_HEADER, MAX_IMPORT_DEPTH, provisionAssembledInstructions } from '../src/lib/harness/assemble-instructions.ts'
+import { provisionAgyFolder } from '../src/commands/agy-watchdog.ts'
+import { provisionCodexFolder } from '../src/commands/codex-watchdog.ts'
+import { provisionGrokFolder } from '../src/commands/grok-watchdog.ts'
+import { makeTestCtx } from './fixtures/test-ctx.ts'
+import { mkdtempSync } from './tmp'
+
+let dir: string
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'syai-assemble-')) })
+afterEach(() => Bun.spawnSync(['rm', '-rf', dir]))
+const put = (rel: string, text: string) => {
+  mkdirSync(join(dir, rel, '..'), { recursive: true })
+  writeFileSync(join(dir, rel), text)
+}
+
+describe('expandImports', () => {
+  test('replaces an import line with the file, paths relative to the file that holds it', async () => {
+    put('CLAUDE.md', '# helperbot\n@memory/MEMORY.md\n@../shared/memory/MEMORY.md\nend\n')
+    put('memory/MEMORY.md', '- [a](a.md)\n@more.md\n')
+    put('memory/more.md', 'nested fact')
+    put('../shared/memory/MEMORY.md', 'shared fact')
+    const text = await expandImports(join(dir, 'CLAUDE.md'))
+    expect(text).toContain('- [a](a.md)')
+    expect(text).toContain('nested fact')
+    expect(text).toContain('<!-- seeyourai: begin memory/more.md (imported by memory/MEMORY.md) -->')
+    expect(text).toContain('shared fact')
+    expect(text).not.toMatch(/^@/m)
+    expect(text.endsWith('end\n')).toBe(true)
+  })
+
+  test('a missing file is a one-line note', async () => {
+    put('CLAUDE.md', 'a\n@nope.md\nb')
+    expect(await expandImports(join(dir, 'CLAUDE.md'))).toBe('a\n<!-- seeyourai: nope.md skipped (file not found) -->\nb')
+  })
+
+  test('a cycle is cut where it comes back', async () => {
+    put('CLAUDE.md', '@a.md')
+    put('a.md', 'in a\n@b.md')
+    put('b.md', 'in b\n@a.md')
+    const text = await expandImports(join(dir, 'CLAUDE.md'))
+    expect(text).toContain('in a')
+    expect(text).toContain('in b')
+    expect(text).toContain('a.md skipped (it imports itself)')
+  })
+
+  test('depth is capped like Claude Code, and the same file twice (not a cycle) is fine', async () => {
+    put('CLAUDE.md', '@f1.md')
+    for (let i = 1; i <= 8; i++) put(`f${i}.md`, `level ${i}\n@f${i + 1}.md`)
+    const text = await expandImports(join(dir, 'CLAUDE.md'))
+    expect(text).toContain(`level ${MAX_IMPORT_DEPTH}`)
+    expect(text).not.toContain(`level ${MAX_IMPORT_DEPTH + 1}`)
+    expect(text).toContain('skipped (imports go 5 deep at most)')
+    put('CLAUDE.md', '@x.md\n@x.md')
+    put('x.md', 'twice')
+    expect((await expandImports(join(dir, 'CLAUDE.md'))).match(/twice/g)).toHaveLength(2)
+  })
+
+  test('code fences, absolute and home paths are left or skipped', async () => {
+    put('CLAUDE.md', '```\n@memory/MEMORY.md\n```\n@/etc/hosts\n@~/notes.md')
+    const text = await expandImports(join(dir, 'CLAUDE.md'))
+    expect(text).toContain('```\n@memory/MEMORY.md\n```')
+    expect(text).toContain('/etc/hosts skipped')
+    expect(text).toContain('~/notes.md skipped')
+  })
+})
+
+describe('provisionAssembledInstructions', () => {
+  const lines: string[] = []
+  const log = (l: string) => { lines.push(l) }
+  beforeEach(() => { lines.length = 0 })
+  const agent = () => { put('CLAUDE.md', '# helperbot\n@memory/MEMORY.md\n'); put('memory/MEMORY.md', 'remember the milk') }
+
+  test('codex: AGENTS.override.md is written and ignored; CLAUDE.md and AGENTS.md are untouched', async () => {
+    agent()
+    symlinkSync('CLAUDE.md', join(dir, 'AGENTS.md'))
+    expect(await provisionAssembledInstructions(dir, 'agents-override', log)).toBe('AGENTS.override.md')
+    const out = readFileSync(join(dir, 'AGENTS.override.md'), 'utf8')
+    expect(out.startsWith(GENERATED_HEADER)).toBe(true)
+    expect(out).toContain('remember the milk')
+    expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toContain('@memory/MEMORY.md')
+    expect(readlinkSync(join(dir, 'AGENTS.md'))).toBe('CLAUDE.md')
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('AGENTS.override.md\n')
+    // a second launch changes nothing, and the ignore line is not repeated
+    expect(await provisionAssembledInstructions(dir, 'agents-override', log)).toBeNull()
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('AGENTS.override.md\n')
+  })
+
+  test('agy/grok: our own link to CLAUDE.md becomes the generated AGENTS.md, then is refreshed', async () => {
+    agent()
+    symlinkSync('CLAUDE.md', join(dir, 'AGENTS.md'))
+    expect(await provisionAssembledInstructions(dir, 'agents', log)).toBe('AGENTS.md')
+    expect(lstatSync(join(dir, 'AGENTS.md')).isSymbolicLink()).toBe(false)
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('remember the milk')
+    expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toBe('# helperbot\n@memory/MEMORY.md\n')
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('AGENTS.md\n')
+    put('memory/MEMORY.md', 'remember the tea')
+    expect(await provisionAssembledInstructions(dir, 'agents', log)).toBe('AGENTS.md')
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('remember the tea')
+  })
+
+  test('a hand-written AGENTS.md is never replaced', async () => {
+    agent()
+    put('AGENTS.md', 'my own words\n')
+    expect(await provisionAssembledInstructions(dir, 'agents', log)).toBeNull()
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe('my own words\n')
+    expect(lines.join()).toContain("AGENTS.md is the agent's own")
+  })
+
+  test('an agent with no CLAUDE.md gets nothing', async () => {
+    put('AGENTS.md', '# only agents\n')
+    expect(await assembleInstructions(dir)).toBeNull()
+    expect(await provisionAssembledInstructions(dir, 'agents-override', log)).toBeNull()
+  })
+
+  test('a CLAUDE.md with no imports needs no copy', async () => {
+    put('CLAUDE.md', '# helperbot\nbe kind\n')
+    expect(await provisionAssembledInstructions(dir, 'agents-override', log)).toBeNull()
+    expect(await provisionAssembledInstructions(dir, 'agents', log)).toBeNull()
+  })
+
+  test('an existing .gitignore keeps its lines', async () => {
+    agent()
+    put('.gitignore', 'tmp/')
+    await provisionAssembledInstructions(dir, 'agents-override', log)
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('tmp/\nAGENTS.override.md\n')
+  })
+})
+
+describe('each tool is provisioned with the filled-in instructions', () => {
+  const agent = (): string => {
+    const botDir = join(dir, 'helperbot')
+    mkdirSync(join(botDir, 'memory'), { recursive: true })
+    writeFileSync(join(botDir, 'CLAUDE.md'), '# helperbot\n@memory/MEMORY.md\n')
+    writeFileSync(join(botDir, 'memory', 'MEMORY.md'), '- the demo-host backup runs at night\n')
+    return botDir
+  }
+  const ctxOf = (botDir: string) => makeTestCtx('helperbot', { botDir, seeyouraiHome: join(dir, 'home'), harnessDir: process.cwd(), stateDir: join(botDir, '.watchdog') })
+
+  test('codex: AGENTS.override.md beside the AGENTS.md link', async () => {
+    const botDir = agent()
+    const changed = await provisionCodexFolder(ctxOf(botDir), async () => {}, { launcher: '/bin/seeyourai' })
+    expect(changed).toContain('AGENTS.override.md')
+    expect(readFileSync(join(botDir, 'AGENTS.override.md'), 'utf8')).toContain('demo-host backup')
+    expect(readlinkSync(join(botDir, 'AGENTS.md'))).toBe('CLAUDE.md')
+  })
+
+  test('antigravity: the AGENTS.md link becomes the generated file', async () => {
+    const botDir = agent()
+    await provisionAgyFolder(ctxOf(botDir), async () => {}, '/bin/seeyourai')
+    expect(lstatSync(join(botDir, 'AGENTS.md')).isSymbolicLink()).toBe(false)
+    expect(readFileSync(join(botDir, 'AGENTS.md'), 'utf8')).toContain('demo-host backup')
+    expect(readFileSync(join(botDir, '.gitignore'), 'utf8')).toBe('AGENTS.md\n')
+  })
+
+  test('grok: a generated AGENTS.md; CLAUDE.md is unchanged', async () => {
+    const botDir = agent()
+    await provisionGrokFolder(ctxOf(botDir), async () => {}, { launcher: '/bin/seeyourai', home: join(dir, 'home') })
+    expect(readFileSync(join(botDir, 'AGENTS.md'), 'utf8')).toContain('demo-host backup')
+    expect(readFileSync(join(botDir, 'CLAUDE.md'), 'utf8')).toBe('# helperbot\n@memory/MEMORY.md\n')
+  })
+})

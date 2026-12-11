@@ -15,6 +15,7 @@ import type { BotContext } from '../lib/bot/config.ts'
 import { makeLogger, type Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { channelServerSpec } from '../lib/channels/channel-setup.ts'
+import { provisionAssembledInstructions } from '../lib/harness/assemble-instructions.ts'
 import { provisionTelegramEnv } from './bot-folder.ts'
 import { hookChannels, hookServerEntry, hookTelegramOn } from '../lib/harness/hook-telegram.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
@@ -94,6 +95,8 @@ export async function provisionGrokFolder(ctx: BotContext, log: Logger, o: { lau
   }
   if (changed.length) await log(`grok: wrote ${changed.join(', ')}`)
   await provisionGrokLinks(ctx.botDir, log)
+  const wrote = await provisionAssembledInstructions(ctx.botDir, 'agents', line => log(`grok: ${line}`))
+  if (wrote) changed.push(wrote)
   return changed
 }
 

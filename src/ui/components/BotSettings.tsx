@@ -385,9 +385,9 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
           <ul className="m-0 list-disc pl-[18px]">{loses.map(l => <li key={l.key}>{l.text}</li>)}</ul>
         </div>
       )}
-      {switching && target === 'antigravity' && hs && hs.imports.length > 0 && (
-        <div className="mt-2 text-xs wrap-anywhere text-warn" data-testid="harness-imports">
-          Antigravity won’t load: {hs.imports.join(', ')}. Its CLAUDE.md pulls these in with @, which agy does not follow.
+      {switching && target !== 'claude-code' && target !== 'ollama' && hs && hs.imports.length > 0 && (
+        <div className={`${NOTE} mt-2 wrap-anywhere`} data-testid="harness-imports">
+          Its CLAUDE.md pulls in {hs.imports.join(', ')} with @. {label(target)} does not follow those, so at each start seeyourai writes a copy with the files filled in. CLAUDE.md itself is not changed.
         </div>
       )}
       {switching && <div className={`${NOTE} mt-1.5`}>{target === 'ollama' ? 'Web chat and schedules keep working.' : target === 'claude-code' ? 'Every channel works again.' : 'Web chat, Talk, mail and schedules keep working.'} Switching back later restores the model it had here.</div>}
