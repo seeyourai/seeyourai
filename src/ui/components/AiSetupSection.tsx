@@ -35,6 +35,7 @@ export function AiSetupSection({ setup, legacy, pending, note }: {
                     <ItemTitle>{row.label}</ItemTitle>
                     <Badge variant={row.tone}>{row.status}</Badge>
                   </div>
+                  {row.account && <div className="text-xs wrap-anywhere" data-testid="ai-account">{row.account}</div>}
                   {(row.detail || row.modelCount) && (
                     <div className="flex flex-wrap justify-between gap-x-2 text-xs text-dim">
                       {row.detail && <span className="wrap-anywhere">{row.detail}</span>}
@@ -42,8 +43,8 @@ export function AiSetupSection({ setup, legacy, pending, note }: {
                     </div>
                   )}
                   {row.usage.map((window, index) => (
-                    <div key={index} className="grid grid-cols-[minmax(48px,1fr)_minmax(36px,3fr)_4ch] items-center gap-2 text-xs text-dim">
-                      <span className="wrap-anywhere">{window.label}</span>
+                    <div key={index} className="grid grid-cols-[minmax(min-content,1fr)_minmax(36px,3fr)_4ch] items-center gap-2 text-xs text-dim">
+                      <span className="wrap-break-word">{window.label}</span>
                       <Progress aria-label={`${row.label} ${window.label} used`} value={window.pct}
                         className={window.pct >= 70 ? '[&_[data-slot=progress-indicator]]:bg-warn' : '[&_[data-slot=progress-indicator]]:bg-ok'} />
                       <span className="text-right tabular-nums">{window.percent}</span>

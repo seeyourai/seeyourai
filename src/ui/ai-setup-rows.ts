@@ -10,6 +10,8 @@ interface AiSetupRow {
   status: string
   tone: 'ok' | 'warn' | 'outline' | 'dashed'
   detail: string
+  /** Who it is signed in as, and under which organisation, when the tool says. */
+  account: string | null
   modelCount: string | null
   usage: { label: string; pct: number; percent: string }[]
   problem?: string
@@ -24,11 +26,12 @@ function formatTool(tool: ToolSetup): AiSetupRow {
     : 'signed in'
   const tone = status === 'signed in' ? 'ok' : status === 'not signed in' ? 'warn' : installed ? 'outline' : 'dashed'
   const plan = signedIn && signedIn !== 'unknown' && signedIn.plan ? `${signedIn.plan} plan` : null
-  const account = signedIn && signedIn !== 'unknown' ? signedIn.account : null
+  const who = signedIn && signedIn !== 'unknown' ? [signedIn.account, signedIn.org].filter(Boolean).join(' · ') : ''
   const version = installed && (installed.version ? `v${installed.version}` : 'version unknown')
   return {
     id, label: labels[id], status, tone, problem,
-    detail: [account, plan, version].filter(Boolean).join(' · '),
+    account: who ? `Signed in as ${who}` : null,
+    detail: [plan, version].filter(Boolean).join(' · '),
     modelCount: installed ? `${models.length} ${models.length === 1 ? 'model' : 'models'}` : null,
     usage: (usage ?? []).map(window => {
       const group = window.group === labels[id] ? '' : window.group
@@ -49,7 +52,7 @@ export function aiSetupRows(setup: AiSetup | null | undefined, legacy?: WorkerHa
       id, label: labels[id], status: installed ? 'installed' : 'not installed',
       tone: installed ? 'outline' : 'dashed',
       detail: installed ? 'Installed, details need an update' : '',
-      modelCount: null, usage: [], problem: undefined,
+      account: null, modelCount: null, usage: [], problem: undefined,
     }]
   })
 }

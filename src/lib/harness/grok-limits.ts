@@ -8,7 +8,6 @@ import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { COMPAT_ENV } from './grok.ts'
 import {
-  DEFAULT_LIMITS_TIMEOUT_MS,
   formatProviderLimits,
   readProviderLimits,
   runProviderCommand,
@@ -29,6 +28,9 @@ export type GrokLimitsOpts = ProviderLimitsOpts
 const UNAVAILABLE_RE = /can't show your plan's usage here yet|background service can't report usage yet/i
 const TEAM_MANAGED_RE = /usage limits are managed by your team/i
 const SIGN_IN_RE = /authentication required|not signed in|not authenticated/i
+/** `grok usage --json` fails at once here; a cold billing lookup behind it can take over 10 s. */
+const GROK_TIMEOUT_MS = 25_000
+
 const BILLING_REQUEST = { jsonrpc: '2.0', id: 1, method: '_x.ai/billing', params: {} }
 
 const USED_PCT_KEYS = [
@@ -40,7 +42,6 @@ const USED_PCT_KEYS = [
   'usedPercentage',
   'used_percentage',
   'utilization',
-  'creditUsagePercent',
 ] as const
 
 const REMAINING_PCT_KEYS = [
@@ -162,6 +163,33 @@ function extractWindow(
   }
 }
 
+const PERIOD_WINDOWS: Record<string, string> = {
+  USAGE_PERIOD_TYPE_DAILY: 'Daily',
+  USAGE_PERIOD_TYPE_WEEKLY: 'Weekly',
+  USAGE_PERIOD_TYPE_MONTHLY: 'Monthly',
+}
+
+/**
+ * The billing lookup's `creditUsagePercent` is the share of the period's credit still LEFT, not used:
+ * Grok's own /usage screen labels the same figure "Weekly limit left", and an account that had used
+ * 3% of its week read 97 here. The window comes from `currentPeriod.type`. A period type Grok has
+ * not used before gives no window, so the dashboard says "unknown" rather than guess.
+ */
+function billingWindow(
+  config: Record<string, unknown>,
+  period: Record<string, unknown> | null,
+  group: string,
+  resetsAt: string | null,
+): GrokLimitWindow | null {
+  const left = config.creditUsagePercent
+  if (typeof left !== 'number' || !Number.isFinite(left)) return null
+  const type = period && typeof period.type === 'string' ? period.type : null
+  const window = type ? PERIOD_WINDOWS[type] : 'Plan period'
+  if (!window) return null
+  const remainingPct = clampPct(left)
+  return { group, window, windowLabel: shortWindowLabel(window), pct: clampPct(100 - remainingPct), remainingPct, resetsAt }
+}
+
 /**
  * Parse stdout of `grok usage --json`.
  * Tolerates both BillingConfig-like objects (observed in the grok binary) and generic
@@ -221,7 +249,9 @@ export function parseGrokUsage(
     const periodObj = asObj(configObj.currentPeriod) ?? asObj(root.currentPeriod)
     const periodReset = periodObj ? parseResetAt(periodObj) : null
     if (!limits.length) {
-      const billing = extractWindow(configObj, 'Monthly', tier, periodReset)
+      const billing = 'creditUsagePercent' in configObj
+        ? billingWindow(configObj, periodObj, tier, periodReset)
+        : extractWindow(configObj, 'Monthly', tier, periodReset)
       if (billing) limits.push(billing)
     }
 
@@ -301,7 +331,7 @@ export async function runGrokUsage(
   opts: { timeoutMs?: number; env?: Record<string, string> } = {},
 ): Promise<string> {
   const env = opts.env ?? grokUsageEnv()
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_LIMITS_TIMEOUT_MS
+  const timeoutMs = opts.timeoutMs ?? GROK_TIMEOUT_MS
   const started = performance.now()
   try {
     return await runProviderCommand(bin, ['usage', '--json'], { label: 'grok usage', timeoutMs, env })
@@ -316,6 +346,7 @@ export async function runGrokUsage(
 const GROK_SPEC: ProviderLimitsSpec = {
   binName: 'grok',
   cacheFile: 'grok-limits.json',
+  timeoutMs: GROK_TIMEOUT_MS,
   env: grokUsageEnv,
   run: runGrokUsage,
   parse: parseGrokUsage,

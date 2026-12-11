@@ -61,7 +61,7 @@ export interface InsightOpts {
   grokModels?: typeof grokModels
   codexModels?: typeof codexModels
   /** Where the plan readers look for provider CLIs (tests use an isolated path and home). */
-  providerLimits?: Pick<ProviderLimitsOpts, 'pathEnv' | 'userHome'>
+  providerLimits?: Pick<ProviderLimitsOpts, 'pathEnv' | 'userHome' | 'timeoutMs'>
   /** The models installed in an Ollama, by its address (tests pass their own). */
   ollamaModels?: typeof ollamaModels
 }
