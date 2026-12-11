@@ -205,6 +205,11 @@ selected, so version skew between the installed CLI and an agent's harness is fi
 
 Each agent has a data folder, `<seeyourai home>/data/<agent>/` (mode 700), made when the agent is made and again on every launch for agents that already exist. Its session gets the path as `SEEYOURAI_DATA_DIR`, and the built-in `seeyourai` skill tells the agent to keep screenshots, videos, downloads and probe output there, not in its brain. The brain is synced with git and stays small: instructions, memory and boards. The agent's **Settings** shows one read-only line, for example "Working files: 1.2 GB in data/helperbot" (a very large folder reads "at least"). Removing an agent leaves its folder alone, like its brain; delete `data/<agent>` yourself if you want the space back.
 
+### Claude Code's own memory notes
+
+Claude Code can save notes of its own (its "auto memory"). For a Claude Code agent, seeyourai sends them to a folder of that agent alone, `<seeyourai home>/data/<agent>/claude-memory-inbox/`, outside the brain and outside git. Two agents never share one, even when they share a brain repository. The path is set as `autoMemoryDirectory` in the settings file seeyourai passes to that agent with `--settings` (`data/<agent>/claude-settings.json`, or the Bill to settings file for an agent billed to an API key), never in your own `~/.claude/settings.json`. The same file turns off Claude Code's background memory consolidation (`autoDreamEnabled: false`), so nothing rewrites or deletes those notes. At start Claude Code loads the first 200 lines or 25 KB of that folder's `MEMORY.md`; other notes are read on demand. The folder is made at every launch, so an agent that already exists picks this up at its next restart. An agent whose `BOT_CMD` has its own `--settings`, a locked-down agent and an agent on a local model are left as they are.
+
+
 ## Multiple agents on one machine
 
 Fully supported — e.g. a personal agent and a dev agent. Each agent needs a distinct

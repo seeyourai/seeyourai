@@ -68,7 +68,7 @@ describe('an ordinary bot', () => {
     const ctx = await resolve(["BOT_CMD='claude --dangerously-skip-permissions'"])
     expect(ctx.provider).toBeUndefined()
     expect('provider' in ctx).toBe(false)
-    expect(ctx.botCmd).toBe('claude --dangerously-skip-permissions')
+    expect(ctx.botCmd).toMatch(/^claude --dangerously-skip-permissions --settings '[^']*claude-settings\.json'$/)
     const { PATH: _p, ...ambient } = AMBIENT
     expect(ctx.childEnv).toMatchObject(ambient)
     const added = Object.keys(ctx.childEnv).filter(k => !(k in AMBIENT)).sort()

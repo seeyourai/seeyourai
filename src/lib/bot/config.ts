@@ -18,6 +18,7 @@ import { isRestrictedBot } from './restricted.ts'
 import { showSuperprojectWorkingTree } from '../system/git.ts'
 import { selfBinDirs, toolDirs } from '../system/tool-dirs.ts'
 import { billingLaunchCmd } from './billing.ts'
+import { memoryInboxLaunchCmd } from './memory-inbox.ts'
 import { applyProviderEnv, dropLeakedProviderEnv, providerBotCmd, resolveProvider, type BotProvider } from './provider.ts'
 import { HARNESS_KEY, harnessOf, launchCmdOf, type HarnessKind } from '../harness/harness.ts'
 import { applyAgyEnv } from '../harness/antigravity.ts'
@@ -181,7 +182,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   const provider = harness === 'claude-code' ? resolveProvider({ raw, ambient, seeyouraiHome, botName, botCmd }) : undefined
   if (provider) botCmd = providerBotCmd(provider, botCmd)
   // Billed to an API key (lib/bot/billing.ts): its settings are added here, BOT_CMD stays as written.
-  else if (harness === 'claude-code') botCmd = billingLaunchCmd(botCmd, raw, seeyouraiHome, botName)
+  else if (harness === 'claude-code') botCmd = memoryInboxLaunchCmd(billingLaunchCmd(botCmd, raw, seeyouraiHome, botName), raw, seeyouraiHome, botName)
   // The context window (lib/bot/context-window.ts): Claude Code only; another tool or a model provider ignores it.
   if (harness === 'claude-code' && !provider) botCmd = contextWindowLaunchCmd(botCmd, raw)
 
