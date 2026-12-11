@@ -14,7 +14,8 @@ import { workerEndpoint } from '../src/lib/jobs/worker-invite.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 // Browser files, imported by a computed name: they are outside the test tsconfig's libs.
-const { addWorkerStep, workerInstallCommand } = (await ui('add-worker.ts')) as {
+const { addWorkerStep, workerInstallCommand, workerJoinCommand } = (await ui('add-worker.ts')) as {
+  workerJoinCommand(o: { address: string; code: string; fingerprint: string }): string
   addWorkerStep(a: never): { kind: string; command?: string }
   workerInstallCommand(v?: string): string
 }
@@ -168,6 +169,8 @@ describe('the dialog steps', () => {
     expect(waiting).toContain('100.64.0.1:4303')
     expect(waiting).toContain('1A2B3-C4D5E')
     expect(waiting).toContain('Already have seeyourai there?')
+    expect(waiting).toContain('seeyourai worker join 100.64.0.1:4303 K7P-4QX --fingerprint 1A2B3-C4D5E')
+    expect(workerJoinCommand(made)).toBe('seeyourai worker join 100.64.0.1:4303 K7P-4QX --fingerprint 1A2B3-C4D5E')
     expect(waiting.indexOf('seeyourai worker join')).toBeLessThan(waiting.indexOf('Not installed yet?'))
     expect(waiting).toContain('/releases/download/v2026.12.40/install.sh | bash -s -- --worker')
     expect(waiting).not.toContain('syaj_')

@@ -155,7 +155,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
       const base = workerEndpoint({ authDirPath: aDir, tailnet: d.tailnet, port: d.workerPort ?? workerPortFromEnv(env), address })
       // A link is only handed out if the running dashboard really answers there with this certificate.
-      const endpoint = probedEndpoint(base, d.probe ?? probeCert, "Make the first invite from the dashboard's Computers page (it opens the worker port), or start the dashboard with sign-in required")
+      const endpoint = probedEndpoint(base, d.probe ?? probeCert, "Next step: open the dashboard's Computers page and choose Add worker once (that opens the worker port), then run this again")
       const r = await inviteWorker({ authDirPath: aDir, name, endpoint, now: now() })
       if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
       d.write([
@@ -291,10 +291,10 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const fi = rest.indexOf('--fingerprint')
       const given = fi >= 0 ? rest[fi + 1] : undefined
       const pos = rest.filter((_, k) => fi < 0 || (k !== fi && k !== fi + 1))
-      const JOIN_USAGE = "usage: seeyourai worker join              (asks for the primary and the code its Add worker dialog shows)\n       seeyourai worker join <primary> <code> [--fingerprint <12345-ABCDE>]\n       seeyourai worker join '<link>'   (the link from Add worker; quote it)\n"
+      const JOIN_USAGE = "usage: seeyourai worker join              (asks for the primary and the code its Add worker dialog shows)\n       seeyourai worker join <primary>      (asks for the code)\n       seeyourai worker join <primary> <code> [--fingerprint <12345-ABCDE>]   (the one-line command Add worker shows)\n       seeyourai worker join '<link>'   (the link from Add worker; quote it)\n"
       if (pos.length > 2 || (fi >= 0 && !given) || pos.some(a => a.startsWith('--'))) { d.write(JOIN_USAGE); return 1 }
       let r: Awaited<ReturnType<typeof joinPrimary>>
-      if (pos.length === 1) {
+      if (pos.length === 1 && pos[0]!.includes('://')) {
         r = await joinPrimary(pos[0]!, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, probe: d.probe, now })
       } else {
         let primary = pos[0], code = pos[1]

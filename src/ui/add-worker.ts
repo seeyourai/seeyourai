@@ -26,8 +26,12 @@ export function addWorkerStep(a: AccessInfo): AddWorkerStep {
   return a.owner ? { kind: 'require' } : { kind: 'sign-in' }
 }
 
-/** The worker's own command when seeyourai is already there: it asks for the primary and the short code. */
-export const WORKER_JOIN_COMMAND = 'seeyourai worker join'
+/**
+ * The worker's own command, whole: the primary, the one-time code and the certificate fingerprint, so pasting it joins
+ * with nothing more to type. The code works once and ends within the hour, which is why it may sit in the command.
+ */
+export const workerJoinCommand = (o: { address: string; code: string; fingerprint: string }): string =>
+  `seeyourai worker join ${o.address} ${o.code} --fingerprint ${o.fingerprint}`
 
 /** Not installed yet: install (this computer's version, from the release; never from here, which has a self-signed certificate), then join. It holds no secret. */
 export function workerInstallCommand(version?: string): string {
