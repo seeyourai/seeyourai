@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { closeSync, mkdirSync, openSync, realpathSync, rmSync, utimesSync, writeFileSync, writeSync, ftruncateSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { logTelegramLine } from '../src/lib/channels/telegram-log.ts'
 import { MAX_TEXT, parseChannelActivity, readChannelActivity, resolveTelegramPeople } from '../src/lib/claude/channel-activity.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
@@ -304,6 +305,28 @@ describe('GET /api/bot/<name>/activity', () => {
     expect(items[3]!.to).toBeUndefined()
     // Nothing a page would show is a number (an item's key is an opaque list key, and is not shown).
     expect(items.some(i => 'chat' in i || /\d{5,}/.test(`${i.from ?? ''} ${i.to ?? ''}`))).toBe(false)
+  })
+
+  test('an agent off Claude Code gets its Telegram items from the channel log, with a picture copied in, and nothing from a transcript', async () => {
+    writeFileSync(join(home, 'config'), 'TELEGRAM_ADMIN_CHAT_ID=5550001\n')
+    writeFileSync(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir()}\nBOT_HARNESS=antigravity\n`)
+    transcript('s', [userRec(tg(1, 'a Claude transcript line that must not show twice', 1), 1)])
+    const stateDir = join(home, 'channels', 'helperbot', 'telegram')
+    const pic = join(root, 'garden.png')
+    writeFileSync(pic, Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'))
+    logTelegramLine(stateDir, { ts: at(1), dir: 'in', chat: '5550001', id: 4, name: 'alex', text: 'how is the garden?', files: [pic] })
+    logTelegramLine(stateDir, { ts: at(2), dir: 'out', kind: 'reply', chat: '5550001', id: 5, text: 'growing well' })
+    server = await startActivityDaemon()
+    const r = await fetch(`http://127.0.0.1:${server.port}/api/bot/helperbot/activity`)
+    const body = await r.text()
+    const items = (JSON.parse(body) as { items: { source: string; text: string; direction: string; from?: string; to?: string; operator?: boolean; media?: { kind?: string }[] }[] }).items
+    expect(items.map(i => [i.source, i.direction, i.text, i.from ?? i.to, !!i.operator])).toEqual([
+      ['telegram', 'in', 'how is the garden?', 'alex', true],
+      ['telegram', 'out', 'growing well', 'alex', true],
+    ])
+    expect(items[0]!.media?.[0]?.kind).toBe('image')
+    expect(body).not.toContain('5550001')
+    expect(body).not.toContain(root)
   })
 
   test('only for a device with full access', async () => {

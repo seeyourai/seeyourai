@@ -41,6 +41,7 @@ import { createTypedDelivery, typedDeliveryOn, type TypedDelivery } from './type
 import { pushToAgent } from '../agent-inbox.ts'
 // PATCH(seeyourai): HISTORY_TO_REPO, messages kept in the bot's repo (docs/SYNC.md).
 import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
+import { logTelegramLine } from '../../src/lib/channels/telegram-log.ts'
 import { randomBytes } from 'crypto'
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, renameSync, realpathSync, chmodSync } from 'fs'
 import { homedir } from 'os'
@@ -295,6 +296,12 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   const history = HISTORY_BOT_DIR
     ? new History({ botDir: HISTORY_BOT_DIR, known: () => secretsFor(env.SEEYOURAI_HOME ?? join(homedir(), '.seeyourai'), BOT_NAME ?? '', env) })
     : null
+  // PATCH(seeyourai): an agent on Antigravity, Grok Build or Codex has no transcript the Chat timeline can read, so in hook
+  // mode each allowed message in and each reply, edit and reaction out is noted in <state dir>/chat-log.jsonl (lib/channels/telegram-log.ts).
+  const noteChat = (l: { dir: 'in' | 'out'; chat: string; id?: number; name?: string; text: string; files?: string[]; kind?: 'reply' | 'edit' | 'react' }): void => {
+    if (env.BOT_CHANNEL_DELIVERY !== 'hook') return
+    logTelegramLine(STATE_DIR, { ts: new Date(now()).toISOString(), ...l })
+  }
   const keep = (m: Record<string, any>, files: string[] = []): void => {
     if (!history || m?.chat?.id == null) return
     history.record('telegram', String(m.chat.id), historyLine(m), files.map(path => ({ path })))
@@ -721,6 +728,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
               })
               sentIds.push(sent.message_id)
               keep(sentLine(sent, { text: chunks[i]!, reply_to: shouldReplyTo ? reply_to : undefined }))
+              noteChat({ dir: 'out', kind: 'reply', chat: chat_id, id: sent.message_id, text: chunks[i]! })
             }
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e)
@@ -741,10 +749,12 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
               const sent = await bot.api.sendPhoto(chat_id, input, opts)
               sentIds.push(sent.message_id)
               keep(sentLine(sent, { reply_to: opts ? reply_to : undefined }), [f])
+              noteChat({ dir: 'out', kind: 'reply', chat: chat_id, id: sent.message_id, text: '', files: [f] })
             } else {
               const sent = await bot.api.sendDocument(chat_id, input, opts)
               sentIds.push(sent.message_id)
               keep(sentLine(sent, { reply_to: opts ? reply_to : undefined }), [f])
+              noteChat({ dir: 'out', kind: 'reply', chat: chat_id, id: sent.message_id, text: '', files: [f] })
             }
           }
 
@@ -759,6 +769,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
           await bot.api.setMessageReaction(args.chat_id as string, Number(args.message_id), [
             { type: 'emoji', emoji: args.emoji as ReactionTypeEmoji['emoji'] },
           ])
+          noteChat({ dir: 'out', kind: 'react', chat: String(args.chat_id), id: Number(args.message_id), text: String(args.emoji) })
           return { content: [{ type: 'text', text: 'reacted' }] }
         }
         case 'download_attachment': {
@@ -793,6 +804,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
             ...sentLine(typeof edited === 'object' ? edited : { message_id: Number(args.message_id), chat: { id: Number(args.chat_id) } }, { text: args.text as string }),
             edit_date: (typeof edited === 'object' && (edited as any).edit_date) || Math.floor(now() / 1000),
           })
+          noteChat({ dir: 'out', kind: 'edit', chat: String(args.chat_id), id: Number(id), text: args.text as string })
           return { content: [{ type: 'text', text: `edited (id: ${id})` }] }
         }
         default:
@@ -1157,6 +1169,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
       err(`telegram channel: failed to deliver inbound to Claude: ${e}`)
     })
     if (ctx.message) keep(ctx.message, imagePath ? [imagePath] : [])
+    noteChat({ dir: 'in', chat: chat_id, ...(msgId != null ? { id: msgId } : {}), name: from.username ?? String(from.id), text, ...(imagePath ? { files: [imagePath] } : {}) })
   }
 
   /** PATCH(seeyourai): one of our own messages as Telegram returned it, with what we know it said. */

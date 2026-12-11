@@ -765,3 +765,36 @@ describe('history in the bot\'s repo (HISTORY_TO_REPO=on)', () => {
     expect(existsSync(join(botDir, 'history'))).toBe(false)
   })
 })
+
+describe('chat log for the Chat timeline (hook mode)', () => {
+  const hookEnv = (dir: string) => ({ BOT_CHANNEL_DELIVERY: 'hook', BOT_AGENT_INBOX: join(dir, 'agent-inbox') })
+
+  test('an allowed message, a reply, an edit and a reaction are noted; a stranger is not', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'syai-tglog-'))
+    dirs.push(dir)
+    const { api, session, stateDir } = await start({ dir, access: allowed, env: hookEnv(dir) })
+    api.push(dm(STRANGER, 'let me in'))
+    api.push(dm(FRIEND, 'hello helper'))
+    await api.waitFor(c => c.method === 'sendChatAction')
+    await callTool(session, 'reply', { chat_id: FRIEND, text: 'hi there' })
+    await callTool(session, 'edit_message', { chat_id: FRIEND, message_id: '500', text: 'hi again' })
+    await callTool(session, 'react', { chat_id: FRIEND, message_id: '77', emoji: '👍' })
+    const lines = readFileSync(join(stateDir, 'chat-log.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
+    expect(lines.map(l => [l.dir, l.kind ?? null, l.chat, l.text])).toEqual([
+      ['in', null, FRIEND, 'hello helper'],
+      ['out', 'reply', FRIEND, 'hi there'],
+      ['out', 'edit', FRIEND, 'hi again'],
+      ['out', 'react', FRIEND, '👍'],
+    ])
+    expect(lines[0].name).toBe(`user${FRIEND}`)
+    expect(JSON.stringify(lines)).not.toContain(TOKEN)
+    expect(JSON.stringify(lines)).not.toContain('let me in')
+  })
+
+  test('nothing is noted when the agent is not in hook mode', async () => {
+    const { api, session, stateDir } = await start({ access: allowed })
+    api.push(dm(FRIEND, 'hello'))
+    await session.waitFor(isInbound)
+    expect(existsSync(join(stateDir, 'chat-log.jsonl'))).toBe(false)
+  })
+})
