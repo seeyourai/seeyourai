@@ -24,6 +24,7 @@ import { createVideoEncoder, findFfmpeg, type EncoderSpawn, type VideoEncoder } 
 import {
   clampViewerSize,
   fitViewer,
+  frameIntervalFor,
   startScreencastSession,
   type CdpConnector,
   type ScreencastMeta,
@@ -318,6 +319,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
   const syncEncoder = (bot: string) => {
     const r = relays.get(bot)
     if (!r) return
+    r.session?.setMinFrameInterval?.(frameIntervalFor([...(viewers.get(bot) ?? [])].filter(isVideo).length))
     const want = Boolean(r.session) && !r.paused && hasVideoViewer(bot) && Boolean(opts.manager.get(bot))
     if (!want) {
       if (r.encoder) stopEncoder(r)

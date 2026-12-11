@@ -62,10 +62,47 @@ export const STUCK_MS = 2_000
 
 export interface EncodeSize { width: number; height: number }
 
+export type H264Encoder = 'libx264' | 'h264_videotoolbox'
+/** Hardware encoder bitrate: about what libx264 at crf 16 spends on a page that moves. */
+export const VT_BITRATE = '8M'
+
+/** Encoders the ffmpeg binary lists, read once per binary. Empty when it cannot be run. */
+const probed = new Map<string, ReadonlySet<string>>()
+export function probeEncoders(
+  ffmpeg: string,
+  run: (cmd: string[]) => string = cmd => {
+    try { return new TextDecoder().decode(Bun.spawnSync(cmd, { stdout: 'pipe', stderr: 'ignore' }).stdout) } catch { return '' }
+  },
+): ReadonlySet<string> {
+  const hit = probed.get(ffmpeg)
+  if (hit) return hit
+  const names = new Set<string>()
+  for (const line of run([ffmpeg, '-hide_banner', '-encoders']).split('\n')) {
+    const m = /^\s*V\S*\s+(\S+)/.exec(line)
+    if (m) names.add(m[1]!)
+  }
+  probed.set(ffmpeg, names)
+  return names
+}
+
+/** VideoToolbox on a Mac when ffmpeg has it and it has not already failed here; libx264 everywhere else. */
+export function chooseEncoder(o: { platform: string; available: ReadonlySet<string>; hardwareFailed: boolean }): H264Encoder {
+  return o.platform === 'darwin' && o.available.has('h264_videotoolbox') && !o.hardwareFailed ? 'h264_videotoolbox' : 'libx264'
+}
+
+/** Set once VideoToolbox has failed to start, so this process does not try it again. */
+let hardwareFailed = false
+
 /** Whole even pixels: H.264 4:2:0 needs them. */
 const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2)
 
-export function ffmpegArgs(ffmpeg: string, o: { crf: number; profile: string; preset?: string; size: EncodeSize }): string[] {
+export function ffmpegArgs(ffmpeg: string, o: { crf: number; profile: string; preset?: string; size: EncodeSize; encoder?: H264Encoder }): string[] {
+  const hw = o.encoder === 'h264_videotoolbox'
+  const codec = hw
+    ? ['-c:v', 'h264_videotoolbox', '-realtime', '1', '-prio_speed', '1', '-profile:v', o.profile, '-b:v', VT_BITRATE, '-bf', '0', '-g', '120']
+    : ['-c:v', 'libx264', '-preset', o.preset ?? DEFAULT_PRESET, '-tune', 'zerolatency', '-profile:v', o.profile,
+      '-crf', String(o.crf), '-threads', '1', '-bf', '0', '-g', '120',
+      '-x264-params', 'repeat-headers=1:slices=1:sliced-threads=0:rc-lookahead=0']
   return [
     ffmpeg, '-loglevel', 'error', '-nostdin',
     '-fflags', 'nobuffer', '-flags', 'low_delay', '-probesize', '32', '-analyzeduration', '0',
@@ -73,9 +110,7 @@ export function ffmpegArgs(ffmpeg: string, o: { crf: number; profile: string; pr
     '-an', '-fps_mode', 'passthrough',
     // Every frame is made the stream's size: Chrome sometimes sends one at device pixels among the CSS-pixel ones.
     '-vf', `scale=${o.size.width}:${o.size.height}:flags=bicubic,format=yuv420p`,
-    '-c:v', 'libx264', '-preset', o.preset ?? DEFAULT_PRESET, '-tune', 'zerolatency', '-profile:v', o.profile,
-    '-crf', String(o.crf), '-threads', '1', '-bf', '0', '-g', '120',
-    '-x264-params', 'repeat-headers=1:slices=1:sliced-threads=0:rc-lookahead=0',
+    ...codec,
     '-flush_packets', '1', '-f', 'h264', 'pipe:1',
   ]
 }
@@ -95,6 +130,9 @@ export interface VideoEncoderOpts {
   preset?: string
   echoMs?: number
   maxInflight?: number
+  /** Force an encoder (tests). Default: chosen from the platform and what ffmpeg lists. */
+  encoder?: H264Encoder
+  platform?: string
   log?: (line: string) => void
 }
 
@@ -110,6 +148,8 @@ function hookExit() {
 }
 /** Encoders still running (tests check none is left). */
 export const liveEncoderCount = () => live.size
+/** Tests: forget a recorded hardware failure and the probe cache. */
+export function resetEncoderChoice() { hardwareFailed = false; probed.clear() }
 
 export function createVideoEncoder(opts: VideoEncoderOpts) {
   const spawn = opts.spawn ?? defaultEncoderSpawn
@@ -132,6 +172,7 @@ export function createVideoEncoder(opts: VideoEncoderOpts) {
   let stopped = false
   let dropped = 0
   let generation = 0
+  let encoder: H264Encoder | null = null
 
   const handle = { kill: () => killProc() }
 
@@ -156,7 +197,14 @@ export function createVideoEncoder(opts: VideoEncoderOpts) {
     splitter = createAuSplitter()
     inflight = 0
     lastUnitAt = now()
-    const p = spawn(ffmpegArgs(opts.ffmpeg, { crf, profile, preset, size: s }))
+    encoder = opts.encoder ?? chooseEncoder({
+      platform: opts.platform ?? process.platform,
+      available: opts.spawn ? new Set() : probeEncoders(opts.ffmpeg),
+      hardwareFailed,
+    })
+    const usedEncoder = encoder
+    let produced = false
+    const p = spawn(ffmpegArgs(opts.ffmpeg, { crf, profile, preset, size: s, encoder: usedEncoder }))
     proc = p
     live.add(handle)
     hookExit()
@@ -166,6 +214,7 @@ export function createVideoEncoder(opts: VideoEncoderOpts) {
         for await (const chunk of p.stdout) {
           if (mine !== generation || stopped) return
           for (const unit of splitter.push(chunk)) {
+            produced = true
             inflight = Math.max(0, inflight - 1)
             lastUnitAt = now()
             opts.onUnit(unit)
@@ -174,6 +223,11 @@ export function createVideoEncoder(opts: VideoEncoderOpts) {
       } catch { /* the child went away */ }
       // ffmpeg ended without being asked to: the next frame starts a new one.
       if (mine === generation && !stopped) {
+        if (usedEncoder === 'h264_videotoolbox' && !produced) {
+          if (!hardwareFailed) opts.log?.('daemon: BROWSER VIDEO h264_videotoolbox did not start; using libx264')
+          hardwareFailed = true
+          if (opts.encoder === 'h264_videotoolbox') opts.encoder = 'libx264'
+        }
         opts.log?.('daemon: BROWSER VIDEO ffmpeg ended by itself; starting over on the next frame')
         proc = null
         size = null
