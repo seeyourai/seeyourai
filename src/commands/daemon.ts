@@ -1,6 +1,7 @@
 // The all-in-one daemon: one HTTP server hosting the dashboard, the JSON API
 // (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
 
+import { maybeGzip } from './compress.ts'
 import { sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { assets } from '../lib/core/assets.ts'
@@ -537,7 +538,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // The feed is a long poll: Bun cuts a request idle for 10 s unless told otherwise.
     if (url.pathname === NOTIFY_FEED_PATH) s.timeout?.(req, FEED_IDLE_S)
     // peer is the source IP; mail ingest derives the origin host from it, never from the payload.
-    return (await web(req, { peerIp: peer, ...g })) ?? new Response('not found', { status: 404 })
+    // Text answers go gzipped to a browser that takes it (compress.ts): a phone pays for every byte.
+    return maybeGzip(req, (await web(req, { peerIp: peer, ...g })) ?? new Response('not found', { status: 404 }))
   }
 
   const server = Bun.serve<WsData>({

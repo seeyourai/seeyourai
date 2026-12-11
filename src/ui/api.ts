@@ -1386,6 +1386,12 @@ export const api = {
   botScreen: (bot: string) => getJSON<{ screen: BotScreen | null }>(`/api/setup/screen/${encodeURIComponent(bot)}`),
   answerScreen: (bot: string, id: string, choice: string) => postJSON<{ ok: true }>(`/api/setup/screen/${encodeURIComponent(bot)}`, { id, choice }),
   botState: (bot: string) => getJSON<BotState>(`/api/bot/${encodeURIComponent(bot)}/state`),
+  /** Several agents' states in one request (one for each that exists); a dashboard older than that is asked one by one. */
+  botStates: (bots: readonly string[]): Promise<BotState[]> => bots.length === 0 ? Promise.resolve([])
+    : getJSON<{ states: BotState[] }>(`/api/bot-states?bots=${bots.map(encodeURIComponent).join(',')}`).then(r => r.states, (e: unknown) => {
+      if (!(e instanceof ApiError) || e.status !== 404) throw e
+      return Promise.all(bots.map(n => api.botState(n).catch(() => null))).then(all => all.filter((st): st is BotState => st !== null))
+    }),
   setBotService: (bot: string, enabled: boolean) =>
     postJSON<ActionResult>(`/api/bot/${encodeURIComponent(bot)}/service`, { enabled }),
   // Same as `seeyourai bot restart <bot>`. One that fails is an ApiError (HTTP 500).

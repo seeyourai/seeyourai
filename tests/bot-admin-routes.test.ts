@@ -316,6 +316,21 @@ describe('start, stop, remove', () => {
     expect(sessions.has('one')).toBe(false)
   })
 
+  test('/api/bot-states answers for many at once, the same as each one\'s /state', async () => {
+    declare('one')
+    declare('two')
+    sessions.add('two')
+    const base = await up()
+    const r = await call(`${base}/api/bot-states?bots=one,two,one,nobody`)
+    expect(r.status).toBe(200)
+    const states = r.body.states as { bot: string; state: string }[]
+    expect(states.map(s => s.bot)).toEqual(['one', 'two']) // once each; an unknown one with no job is left out
+    expect(states[0]).toEqual((await call(`${base}/api/bot/one/state`)).body)
+    expect(states[1]).toEqual((await call(`${base}/api/bot/two/state`)).body)
+    expect((await call(`${base}/api/bot-states?bots=`)).body).toEqual({ states: [] })
+    expect((await call(`${base}/api/bot/nobody/state`)).status).toBe(404)
+  })
+
   test('stopping a supervised one unloads its service first, and says the file stays', async () => {
     declare('one')
     sessions.add('one')

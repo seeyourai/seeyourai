@@ -5,11 +5,11 @@
 // there forever, and a background Bash task whose notification shares the shape
 // but no agent file.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { rm, mkdir, writeFile, utimes } from 'node:fs/promises'
+import { appendFile, rm, mkdir, writeFile, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
-import { countActiveSubagents } from '../src/lib/claude/subagents.ts'
+import { countActiveSubagents, stopTimes } from '../src/lib/claude/subagents.ts'
 import { mkdtemp } from './tmp'
 
 const CWD = '/Users/fixture/Development/fixture-bot'
@@ -163,5 +163,54 @@ describe('countActiveSubagents', () => {
     await writeFile(join(dir, `${old}.jsonl`), '')
     await utimes(join(dir, `${old}.jsonl`), at(600_000), at(600_000)) // older than the live one
     expect(await countActiveSubagents(CWD, root)).toBe(0)
+  })
+})
+
+// The parent transcript is read once and then only what is appended: it reaches hundreds of MB,
+// and /api/fleet asks for every agent on every poll. The cache must still see each change at once.
+describe('stopTimes reads only what was appended', () => {
+  let root: string
+  let file: string
+  const line = (id: string, ts: string) => `${notify('queue-operation', id, ts)}\n`
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'syai-stops-'))
+    file = join(root, 'session.jsonl')
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  test('a stop appended after the first read is seen on the next one', async () => {
+    await writeFile(file, `{"type":"assistant"}\n${line('a1', '2026-01-01T00:00:00Z')}`)
+    expect([...(await stopTimes(file)).keys()]).toEqual(['a1'])
+    await appendFile(file, line('b2', '2026-01-01T00:01:00Z'))
+    const stops = await stopTimes(file)
+    expect([...stops.keys()].sort()).toEqual(['a1', 'b2'])
+    expect(stops.get('b2')).toBe(Date.parse('2026-01-01T00:01:00Z'))
+  })
+
+  test('a line still being written is read once it is whole', async () => {
+    await writeFile(file, line('a1', '2026-01-01T00:00:00Z'))
+    await stopTimes(file)
+    const half = line('c3', '2026-01-01T00:02:00Z')
+    await appendFile(file, half.slice(0, 40))
+    expect((await stopTimes(file)).has('c3')).toBe(false)
+    await appendFile(file, half.slice(40))
+    expect((await stopTimes(file)).has('c3')).toBe(true)
+  })
+
+  test('a newer stop of the same agent moves its time; a replaced, shorter file is read again', async () => {
+    await writeFile(file, line('a1', '2026-01-01T00:00:00Z'))
+    await stopTimes(file)
+    await appendFile(file, line('a1', '2026-01-01T00:05:00Z'))
+    expect((await stopTimes(file)).get('a1')).toBe(Date.parse('2026-01-01T00:05:00Z'))
+    await writeFile(file, line('z9', '2026-01-02T00:00:00Z'))
+    expect([...(await stopTimes(file)).keys()]).toEqual(['z9'])
+  })
+
+  test('a quoted notification inside a tool result stops nothing', async () => {
+    const quoted = JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: '<task-notification><task-id>q1</task-id>' }] }, timestamp: '2026-01-01T00:00:00Z' })
+    await writeFile(file, `${quoted}\n`)
+    expect((await stopTimes(file)).has('q1')).toBe(false)
   })
 })

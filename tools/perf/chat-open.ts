@@ -178,13 +178,54 @@ try {
     if (ok === 5) console.log(`settled ${Math.round(performance.now() - ts)} ms after the first page; slowest /healthz meanwhile ${Math.round(worst)} ms`)
     await Bun.sleep(500)
   }
+  if (process.argv.includes('--api')) {
+    // No browser: each API the chat open asks for, one at a time, three times (cold, then warm).
+    const paths = ['/api/bots', '/api/fleet', `/api/bot/${OPEN}/helpers`, `/api/bot/${OPEN}/state`, `/api/bot/${OPEN}/board`,
+      `/api/bot/${OPEN}/board/feed?limit=60`, '/api/board/work', '/api/board/waiting', `/api/bot/${OPEN}/activity?limit=100`,
+      `/api/chat/${OPEN}/threads`, `/api/chat/${OPEN}/threads/voice?limit=100`, `/api/bot-inventory?bot=${OPEN}`, `/api/jobs?agent=${OPEN}`,
+      `/api/bot-states?bots=${OPEN}`]
+    for (const p of paths) {
+      const times: number[] = []
+      let status = 0
+      for (let i = 0; i < (process.env.PERF_REPEAT ? Number(process.env.PERF_REPEAT) : 3); i++) {
+        const tp = performance.now()
+        const r = await fetch(`${base}${p}`)
+        await r.arrayBuffer()
+        status = r.status
+        times.push(Math.round(performance.now() - tp))
+      }
+      console.log(`  ${times.map(t => String(t).padStart(5)).join(' ')} ms  ${status}  ${p}`)
+    }
+    child.kill('SIGINT')
+    await child.exited
+    process.exit(0)
+  }
   // browser.ts is checked with the DOM lib (tools/media/tsconfig.json); this file is server code, so it is loaded by a path tsc does not follow.
   const { launch } = (await import(new URL('../media/lib/browser.ts', import.meta.url).href)) as { launch: () => Promise<import('playwright-core').Browser> }
   const browser = await launch()
-  for (const round of [1, 2]) {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  // Round 1 and 2 each in a new browser profile (nothing kept); round 3 on open the chat again in round 2's, as a person coming back
+  // does (--rounds=N, default 3). Each round's newest-message time is kept, and their medians printed at the end.
+  const rounds = Math.max(3, Number(process.argv.find(a => a.startsWith('--rounds='))?.slice(9) ?? 3))
+  const results: { round: number; shown: number; seen: number }[] = []
+  let kept: import('playwright-core').BrowserContext | null = null
+  for (let round = 1; round <= rounds; round++) {
+    // --phone: a phone's screen, a phone's CPU (4x slower) and a home network (30 Mbit/s, 10 ms).
+    const phone = process.argv.includes('--phone')
+    const context: import('playwright-core').BrowserContext = round >= 3 && kept ? kept : await browser.newContext(phone ? { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: 1280, height: 900 } })
+    if (round === 2) kept = context
+    const page = await context.newPage()
+    if (phone) {
+      const c = await page.context().newCDPSession(page)
+      await c.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+      await c.send('Network.enable')
+      await c.send('Network.emulateNetworkConditions', { offline: false, latency: 10, downloadThroughput: 30e6 / 8, uploadThroughput: 10e6 / 8 })
+    }
     // The page's own work: every main-thread task over 50 ms, from the first script on.
     await page.addInitScript(`window.__long = []; new PerformanceObserver(l => { for (const e of l.getEntries()) window.__long.push([Math.round(e.startTime), Math.round(e.duration)]) }).observe({ type: 'longtask', buffered: true })`)
+    // When the newest message is first in the page's text (in-page clock, rAF), apart from Playwright's visible check.
+    const lastText = `(${Math.floor((messages - 1) / 2) + 1})`
+    await page.addInitScript(`window.__seen = 0; const tick = () => { if (document.body && document.body.innerText.includes(${JSON.stringify(lastText)})) { window.__seen = Math.round(performance.now()); return } requestAnimationFrame(tick) }; requestAnimationFrame(tick)`)
+    page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log(`  console ${m.type()}: ${m.text().slice(0, 200)}`) })
     const rows: { url: string; start: number; ms: number; bytes: number }[] = []
     const t = Date.now()
     page.on('requestfinished', async r => {
@@ -194,21 +235,36 @@ try {
     })
     const sockets: { url: string; at: number }[] = []
     page.on('websocket', ws => sockets.push({ url: ws.url().replace(base.replace('http', 'ws'), ''), at: Date.now() - t }))
+    const trace = process.argv.find(a => a.startsWith('--trace='))?.slice(8)
+    if (trace) await browser.startTracing(page, { path: `${trace}-${round}.json`, categories: ['devtools.timeline', 'v8.execute', 'disabled-by-default-devtools.timeline', 'blink.user_timing', 'loading', 'toplevel'] })
+    const jsprof = process.argv.find(a => a.startsWith('--jsprof='))?.slice(9)
+    const cdp = jsprof ? await page.context().newCDPSession(page) : null
+    if (cdp) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }
     await page.goto(`${base}/bot/${OPEN}`, { waitUntil: 'commit', timeout: 120_000 })
     const last = `(${Math.floor((messages - 1) / 2) + 1})`
     await page.getByText(last, { exact: false }).first().waitFor({ timeout: 120_000 })
     const shown = Date.now() - t
+    if (trace) await browser.stopTracing()
+    if (cdp) writeFileSync(`${jsprof}-${round}.cpuprofile`, JSON.stringify((await cdp.send('Profiler.stop')).profile))
     await page.waitForTimeout(1500)
     console.log(`\nround ${round}: newest message on screen after ${shown} ms`)
     for (const r of rows.sort((a, b) => b.ms - a.ms).slice(0, 25)) console.log(`  ${String(r.ms).padStart(6)} ms  start +${String(r.start).padStart(5)}  ${String(r.bytes).padStart(9)} B  ${r.url}`)
     console.log(`  requests: ${rows.length}; websockets: ${sockets.map(s => `${s.url} @${s.at}ms`).join(', ')}`)
     const perf = await page.evaluate(`(() => { const n = performance.getEntriesByType('navigation')[0]; return { dcl: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd), long: window.__long } })()`) as { dcl: number; load: number; long: [number, number][] }
-    console.log(`  DOMContentLoaded ${perf.dcl} ms, load ${perf.load} ms`)
+    const seen = await page.evaluate('window.__seen') as number
+    results.push({ round, shown, seen })
+    console.log(`  DOMContentLoaded ${perf.dcl} ms, load ${perf.load} ms, newest message in the page's text at ${seen} ms`)
     console.log(`  page tasks over 50 ms (start+duration): ${perf.long.filter(([at]) => at < shown).map(([at, d]) => `+${at}:${d}`).join(' ')} = ${perf.long.filter(([at]) => at < shown).reduce((a, [, d]) => a + d, 0)} ms`)
     const firsts = rows.filter(r => r.start < shown).sort((a, b) => a.start - b.start).map(r => `+${r.start}(${r.ms}) ${r.url.replace(/^\/api\//, '')}`)
     console.log(`  by start: ${firsts.join(' | ')}`)
     await page.close()
+    if (context !== kept) await context.close()
   }
+  await kept?.close()
+  const median = (xs: number[]) => { const v = [...xs].sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)]! : 0 }
+  const again = results.filter(r => r.round >= 3)
+  console.log(`\nnewest message in the page's text: first open ${results[0]?.seen} ms, fresh profile ${results[1]?.seen} ms, opened again (median of ${again.length}) ${median(again.map(r => r.seen))} ms [${again.map(r => r.seen).join(' ')}]`)
+  console.log(`newest message on screen (Playwright): first open ${results[0]?.shown} ms, fresh profile ${results[1]?.shown} ms, opened again (median) ${median(again.map(r => r.shown))} ms`)
   await browser.close()
   // The dashboard's memory (macOS `footprint`, not RSS): it has to stay under 0.5 GB.
   const fp = Bun.spawnSync(['footprint', '-p', String(child.pid)], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString()

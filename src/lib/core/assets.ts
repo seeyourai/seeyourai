@@ -45,6 +45,8 @@ export const BUDDY_BUNDLE = 'ui-bundle/buddy.js'
 export const CANVAS_BUNDLE = 'ui-bundle/canvas.js'
 /** The syntax highlighter for code blocks (ui/highlight-entry.ts, highlight.js with a few languages inside), built the same way: loaded the first time a code block names a language. */
 export const HIGHLIGHT_BUNDLE = 'ui-bundle/highlight.js'
+/** The Terminal page's terminal (ui/xterm-entry.ts, xterm.js inside), built the same way: loaded only when a terminal is shown. */
+export const XTERM_BUNDLE = 'ui-bundle/xterm.js'
 /** The default avatar, Eye-bot (examples/buddies/eyebot/make.ts), built the same way. */
 export const EYEBOT_VRM = 'ui-bundle/eyebot.vrm'
 /** Eye-bot as a still in 24 colours side by side, the small picture of a bot (src/ui/bot-picture.ts). Made by tools/media/bot-stills.ts and committed. */

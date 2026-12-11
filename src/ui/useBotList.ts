@@ -3,7 +3,7 @@
 // boards and the cards waiting on you every 30 s: exactly what Home read before the list existed.
 // What a row says and the order is bot-list.ts.
 
-import { api, type BotBrief, type BotList, type BotState } from './api.ts'
+import { api, type BotBrief, type BotList } from './api.ts'
 import { leadFirst, listOrder, needYouCount, oneList, rowFacts, type RowFacts } from './bot-list.ts'
 import { homeGroups, withRemembered, type HomeGroup } from './home-list.ts'
 import { pollStore, useSharedPoll, type PollStore } from './shared-poll.ts'
@@ -29,11 +29,11 @@ export function useBotList() {
   const peers = usePeers()
   const local = (list.data?.bots ?? []).filter(b => !b.remote).map(b => b.bot)
   // Each bot's own verdict, the one its page shows: what the dots and "needs you" say.
-  const states = useSharedPoll(`states:${local.join(',')}`, () => Promise.all(local.map(n => api.botState(n).catch(() => null))), BOTS_MS)
+  const states = useSharedPoll(`states:${local.join(',')}`, () => api.botStates(local), BOTS_MS)
   const work = useBoardWork()
   const waiting = useBoardWaiting()
 
-  const stateOf = new Map((states.data ?? []).filter((s): s is BotState => !!s).map(s => [s.bot, s]))
+  const stateOf = new Map((states.data ?? []).map(s => [s.bot, s]))
   const workAll = work.data ? [...work.data.bots, ...(work.data.remote ?? [])] : null
   const facts = new Map<string, RowFacts>()
   const factsOf = (b: BotBrief): RowFacts => {

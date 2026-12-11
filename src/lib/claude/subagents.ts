@@ -21,12 +21,12 @@
 //      same tag and stops nothing.
 //
 // Polled for every bot, and a parent transcript can be hundreds of MB, so the mtime filter
-// comes FIRST and usually the transcript is never opened. Every error is 0.
+// comes FIRST and usually the transcript is never opened; when it is, only the bytes appended
+// since the last look are read (stopTimes). Every error is 0.
 
-import { createReadStream } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { createInterface } from 'node:readline'
+import { readLines } from './agent-scan.ts'
 import { stoppedTaskIds, TASK_TAG, type NotificationEntry } from './task-notification.ts'
 import { activeTranscript, projectsRoot } from './transcript.ts'
 
@@ -38,34 +38,56 @@ const RESUME_SLACK_MS = 2_000
 
 const AGENT_FILE = /^agent-(.+)\.jsonl$/
 
-/** Newest stop time (ms) per task-id, from the parent transcript. Streams the
- *  file line by line — it is far too big to read whole. */
-async function stopTimes(transcript: string): Promise<Map<string, number>> {
-  const out = new Map<string, number>()
-  const rl = createInterface({ input: createReadStream(transcript, 'utf8'), crlfDelay: Infinity })
+/** What has been read of one parent transcript: its stops so far, and where the reading stopped. */
+interface StopScan { offset: number; size: number; mtimeMs: number; stops: Map<string, number> }
+const stopScans = new Map<string, StopScan>()
+/** Parent transcripts remembered (one per bot's live session, plus a few just replaced). */
+const STOP_SCANS_MAX = 64
+
+/** Fold the stop notifications in one line into `into`. */
+function foldStops(line: string, into: Map<string, number>): void {
+  // Cheap substring gate: only a handful of lines in a session are ever notifications, and
+  // JSON.parse on the rest would dominate the cost.
+  if (!line.includes(TASK_TAG)) return
+  let o: NotificationEntry & { timestamp?: string }
   try {
-    for await (const line of rl) {
-      // Cheap substring gate — only a handful of lines in a session are ever
-      // notifications, and JSON.parse on the rest would dominate the cost.
-      if (!line.includes(TASK_TAG)) continue
-      let o: NotificationEntry & { timestamp?: string }
-      try {
-        o = JSON.parse(line)
-      } catch {
-        continue // partial/garbled line — the file is being appended to live
-      }
-      const ids = stoppedTaskIds(o)
-      if (ids.length === 0) continue
-      const ts = Date.parse(o.timestamp ?? '')
-      if (!Number.isFinite(ts)) continue
-      for (const id of ids) {
-        if (ts > (out.get(id) ?? -1)) out.set(id, ts)
-      }
-    }
-  } finally {
-    rl.close()
+    o = JSON.parse(line)
+  } catch {
+    return // partial/garbled line
   }
-  return out
+  const ids = stoppedTaskIds(o)
+  if (ids.length === 0) return
+  const ts = Date.parse(o.timestamp ?? '')
+  if (!Number.isFinite(ts)) return
+  for (const id of ids) {
+    if (ts > (into.get(id) ?? -1)) into.set(id, ts)
+  }
+}
+
+/**
+ * Newest stop time (ms) per task-id, from the parent transcript. A transcript is append-only and
+ * reaches hundreds of MB, so only what was appended since the last call is read: the first call
+ * reads the file once, line by line, and every later one the new lines (none while its size and
+ * mtime are the same). A file that got shorter was replaced, and is read again from the start.
+ * A line still being written is left for the next call.
+ */
+export async function stopTimes(transcript: string): Promise<Map<string, number>> {
+  const st = await stat(transcript)
+  let scan = stopScans.get(transcript)
+  if (scan && scan.size === st.size && scan.mtimeMs === st.mtimeMs) {
+    stopScans.delete(transcript)
+    stopScans.set(transcript, scan)
+    return scan.stops
+  }
+  const fresh = !scan || st.size < scan.offset
+  const stops = fresh ? new Map<string, number>() : new Map(scan!.stops)
+  const from = fresh ? 0 : scan!.offset
+  const offset = await readLines(transcript, from, st.size, line => { if (line.includes(TASK_TAG)) foldStops(line.toString('utf8'), stops) })
+  scan = { offset, size: st.size, mtimeMs: st.mtimeMs, stops }
+  stopScans.delete(transcript)
+  stopScans.set(transcript, scan)
+  if (stopScans.size > STOP_SCANS_MAX) stopScans.delete(stopScans.keys().next().value!)
+  return stops
 }
 
 /** Count the sub-agents currently running under `botDir`'s live session. 0 on

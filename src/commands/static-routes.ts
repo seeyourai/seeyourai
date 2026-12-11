@@ -3,8 +3,9 @@
 // itself for any path that is not an API.
 
 import { hostname } from 'node:os'
-import { assets, BUDDY_BUNDLE, CANVAS_BUNDLE, HIGHLIGHT_BUNDLE, UI_BUNDLE, UI_CSS } from '../lib/core/assets.ts'
+import { assets, BUDDY_BUNDLE, CANVAS_BUNDLE, HIGHLIGHT_BUNDLE, UI_BUNDLE, UI_CSS, XTERM_BUNDLE } from '../lib/core/assets.ts'
 import { built } from './ui-built.ts'
+import { acceptsGzip } from './compress.ts'
 import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { knownBots, NO_STORE, type RouteCtx } from './route-kit.ts'
 import { talkHref } from '../ui/links.ts'
@@ -85,6 +86,32 @@ export function buildManifest(bots: { name: string; running: boolean }[], host =
   })
 }
 
+/** A built bundle's tag (its bytes' hash) and its gzipped copy, made once per bundle. */
+const bundleForms = new WeakMap<Uint8Array, { etag: string; gz: Uint8Array }>()
+function formsOf(js: Uint8Array): { etag: string; gz: Uint8Array } {
+  let f = bundleForms.get(js)
+  if (!f) {
+    f = { etag: `"${Bun.hash(js).toString(36)}-${js.byteLength.toString(36)}"`, gz: Bun.gzipSync(js as Uint8Array<ArrayBuffer>, { level: 9 }) }
+    bundleForms.set(js, f)
+  }
+  return f
+}
+
+/**
+ * A bundle as the browser may keep it: asked again on every load (`no-cache`), and answered
+ * 304 while it is the same build, so an open costs a round trip and not megabytes; a phone's
+ * browser can then also keep the bundle compiled between opens, which it does not for an answer
+ * it may not store. Gzipped for a browser that takes it.
+ */
+export function bundleResponse(req: Request, js: Uint8Array): Response {
+  const { etag, gz } = formsOf(js)
+  const base = { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-cache', etag, vary: 'Accept-Encoding' }
+  const asked = req.headers.get('if-none-match')
+  if (asked && asked.split(',').some(t => t.trim().replace(/^W\//, '') === etag)) return new Response(null, { status: 304, headers: base })
+  if (acceptsGzip(req)) return new Response(gz, { headers: { ...base, 'content-encoding': 'gzip' } })
+  return new Response(js, { headers: base })
+}
+
 const escapeAttr = (s: string): string => s.replace(/[&"<>]/g, c => `&#${c.charCodeAt(0)};`)
 
 async function nextShell(): Promise<string> {
@@ -115,16 +142,25 @@ async function nextShell(): Promise<string> {
 </html>`
 }
 
-export async function staticRoutes(_req: Request, url: URL, ctx: RouteCtx, o: StaticOpts): Promise<Response | null> {
+/** The page's bundle, the 3D renderer, the canvas's A2UI renderer, the highlighter and the terminal, by address. */
+const BUNDLES: Readonly<Record<string, string>> = {
+  '/next.js': UI_BUNDLE, '/buddy.js': BUDDY_BUNDLE, '/canvas.js': CANVAS_BUNDLE, '/highlight.js': HIGHLIGHT_BUNDLE, '/xterm.js': XTERM_BUNDLE,
+}
+
+export async function staticRoutes(req: Request, url: URL, ctx: RouteCtx, o: StaticOpts): Promise<Response | null> {
   // The page's bundle, the 3D renderer it imports where an avatar is shown (three.js
-  // inside, so it is not in every page's bundle), and the canvas's A2UI renderer (where a canvas holds A2UI).
-  const bundle = url.pathname === '/next.js' ? UI_BUNDLE : url.pathname === '/buddy.js' ? BUDDY_BUNDLE : url.pathname === '/canvas.js' ? CANVAS_BUNDLE : url.pathname === '/highlight.js' ? HIGHLIGHT_BUNDLE : null
+  // inside, so it is not in every page's bundle), the canvas's A2UI renderer (where a canvas holds
+  // A2UI), the code highlighter and the terminal (each the first time one is shown).
+  const bundle = Object.hasOwn(BUNDLES, url.pathname) ? BUNDLES[url.pathname]! : null
   if (bundle) {
     const js = await built(bundle)
-    return new Response(js ?? '/* see-your-ai bundle unavailable */', {
-      status: js ? 200 : 500,
-      headers: { 'content-type': 'application/javascript; charset=utf-8', ...NO_STORE },
-    })
+    if (!js) {
+      return new Response('/* see-your-ai bundle unavailable */', {
+        status: 500,
+        headers: { 'content-type': 'application/javascript; charset=utf-8', ...NO_STORE },
+      })
+    }
+    return bundleResponse(req, js)
   }
   // The service worker is served from the root so its default scope covers /next.
   if (url.pathname === '/manifest.webmanifest') {
