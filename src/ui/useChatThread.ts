@@ -35,7 +35,7 @@ import { canvasStore } from './canvas/store.ts'
 import { requestCanvasView } from './canvas/navigation.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
 import { onResume } from './resume.ts'
-import { freshLines, gapAction, pollDue } from './page-heal.ts'
+import { freshLines, gapAction, pollDue, socketWanted } from './page-heal.ts'
 
 /** A line we will draw: a message with an id and text. */
 const isLine = (m: unknown): m is ChatLine =>
@@ -158,8 +158,10 @@ export function useChatThread(
       if (!closed) setLines(prev => (held = withReactions(prev, new Map([[id, reactions]]))))
     }
 
+    // Hidden (and not in a call): no socket, no reconnects, no polls. Shown again: onVisible reads and reconnects.
+    const parked = () => !socketWanted({ hidden: typeof document !== 'undefined' && document.hidden, inCall })
     const connect = () => {
-      if (closed) return
+      if (closed || parked()) return
       try { ws = new WebSocket(chatSocketUrl(bot, thread, held.length ? held[held.length - 1]!.id : undefined)) } catch { return void scheduleReconnect() }
       ws.onopen = () => {
         backoff = 1000; setLive(true); setError(null)
@@ -199,7 +201,7 @@ export function useChatThread(
       ws.onclose = () => { setLive(false); ws = null; scheduleReconnect() }
     }
     const scheduleReconnect = () => {
-      if (closed) return
+      if (closed || parked()) return
       reconnect = setTimeout(connect, backoff)
       backoff = Math.min(backoff * 2, 30_000)
     }
@@ -243,7 +245,7 @@ export function useChatThread(
     // Down: read every few seconds. "Open": still read now and then, since a socket can be open and dead
     // (the daemon restarted, or the phone suspended the tab) and never say so.
     const poll = setInterval(() => {
-      if (pollDue({ open: !!ws && ws.readyState === WebSocket.OPEN, lastReadAt, now: Date.now() })) fetchAll()
+      if (!parked() && pollDue({ open: !!ws && ws.readyState === WebSocket.OPEN, lastReadAt, now: Date.now() })) fetchAll()
     }, 4000)
     // A tab that comes back, or a network that returns: read the thread, and do not wait out the backoff.
     const wake = (renew = false) => {
@@ -256,7 +258,14 @@ export function useChatThread(
       }
     }
     const onBack = () => wake(true)
-    const onVisible = () => { if (!document.hidden) { markRead(); wake() } }
+    const onVisible = () => {
+      if (!parked()) {
+        if (!document.hidden) { markRead(); wake() }
+        return
+      }
+      if (reconnect) { clearTimeout(reconnect); reconnect = null }
+      if (ws) { ws.onclose = null; ws.close(); ws = null; setLive(false) }
+    }
     const offResume = onResume(() => { markRead(); wake(true) }) // the app came back to the front (resume.ts)
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('online', onBack)

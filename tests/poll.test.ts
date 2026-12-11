@@ -92,4 +92,29 @@ describe('startPolling', () => {
     t.tick()
     expect(runs).toBe(2)
   })
+  test('a slow answer is not asked for again behind itself', async () => {
+    const t = fakeTimers()
+    let runs = 0
+    let answer: () => void = () => {}
+    startPolling(() => { runs++; return new Promise<void>(r => { answer = r }) }, 3000, undefined, t.timers)
+    expect(runs).toBe(1)
+    // The dashboard takes 30 s to answer a 3 s poll: ten ticks pass with the first ask still open.
+    for (let i = 0; i < 10; i++) t.tick()
+    expect(runs).toBe(1)
+    answer()
+    await Promise.resolve()
+    await Promise.resolve()
+    t.tick()
+    expect(runs).toBe(2)
+  })
+
+  test('a failed answer frees the next tick too', async () => {
+    const t = fakeTimers()
+    let runs = 0
+    startPolling(() => { runs++; return Promise.reject(new Error('down')) }, 3000, undefined, t.timers)
+    await Promise.resolve()
+    await Promise.resolve()
+    t.tick()
+    expect(runs).toBe(2)
+  })
 })

@@ -13,6 +13,13 @@ export const DOWN_POLL_MS = 4_000
 export const IDLE_RELOAD_MS = 60_000
 
 /** Should the thread be read now? Down: every DOWN_POLL_MS. Open: only as a backstop, every BACKSTOP_MS. */
+/** Whether a chat page keeps its live socket open. A hidden page (the app in the background, the screen off)
+ *  closes it, so the server stops pushing frames that wake the phone, and opens it again when shown; during a
+ *  call it stays, since the call goes on with the screen off. */
+export function socketWanted(o: { hidden: boolean; inCall: boolean }): boolean {
+  return !o.hidden || o.inCall
+}
+
 export function pollDue(o: { open: boolean; lastReadAt: number; now: number }): boolean {
   return o.now - o.lastReadAt >= (o.open ? BACKSTOP_MS : DOWN_POLL_MS)
 }
