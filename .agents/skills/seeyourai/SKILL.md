@@ -132,6 +132,10 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
 - If the `backlog` CLI is installed you may use it too. Whatever you use, keep the layout and keys as above so
   all of them can read the cards.
 
+## Delegate work
+
+Plan, judge and talk to your owner yourself. Hand building, checks, searches and summaries to short-lived workers (`seeyourai job run` or your harness's sub-agents) on the cheapest model that fits. Use a bigger model only for judgement, design, security or final review. Say which model tier a hand-off uses in your notes on the card (or in your summary), not as a separate message.
+
 ## Working files
 
 Screenshots, videos, downloads, probe output and other working files go in `$SEEYOURAI_DATA_DIR`
