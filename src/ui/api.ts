@@ -1103,6 +1103,8 @@ export interface DeviceRequestInfo {
   createdAt: number; expiresAt: number; status: 'pending' | 'approved' | 'denied' | 'expired' | 'claimed'
   decidedAt: number | null; claimedAt: number | null
   scope?: SessionScope
+  /** The owner's optional words with the answer. */
+  reason?: string
 }
 export interface SessionInfo {
   id: string; kind: 'device' | 'login'; label: string; createdAt: number; expiresAt: number
@@ -1127,7 +1129,8 @@ export interface TlsInfo {
   missingIps?: string[]
 }
 export interface DevicesState {
-  notifier: { kind: string; describe: string }
+  /** `bot`: the approver agent, whose chat shows a card for each waiting request. */
+  notifier: { kind: string; describe: string; bot?: string }
   pending: DeviceRequestInfo[]
   recent: DeviceRequestInfo[]
   sessions: SessionInfo[]
@@ -1445,6 +1448,8 @@ export const api = {
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/attach`, { method: 'POST', body: form })
   },
   devices: () => getJSON<DevicesState>('/api/devices'),
+  /** Only the waiting and recent requests and who is asked: a light read the chat polls (no sessions, no TLS probe, no writes). */
+  deviceRequests: () => getJSON<Pick<DevicesState, 'notifier' | 'pending' | 'recent'>>('/api/devices?requests=1'),
   deviceRequest: (id: string) => getJSON<{ request: DeviceRequestInfo }>(`/api/devices/requests/${encodeURIComponent(id)}`),
   access: () => getJSON<AccessInfo>('/api/access'),
   setProfile: (profile: 'locked' | 'home') => postJSON<AccessInfo & { ok: true }>('/api/access/profile', { profile }),
@@ -1458,9 +1463,9 @@ export const api = {
   deviceGrantOwner: (id: string) => postJSON<{ ok: true; id: string; scope: 'owner'; ownerUntil: number }>('/api/devices/grant-owner', { id }),
   deviceRemoveLocalPasskey: (id: string) => postJSON<{ ok: true }>('/api/devices/remove-local-passkey', { id }),
   deviceRevokeOwners: () => postJSON<{ ok: true; revoked: number }>('/api/devices/revoke-owners', {}),
-  deviceApprove: (id: string, scope?: SessionScope) => postJSON<{ ok: true }>('/api/devices/approve', scope ? { id, scope } : { id }),
+  deviceApprove: (id: string, scope?: SessionScope, reason?: string) => postJSON<{ ok: true }>('/api/devices/approve', { id, ...(scope ? { scope } : {}), ...(reason ? { reason } : {}) }),
   deviceScope: (id: string, scope: SessionScope) => postJSON<{ ok: true; id: string; scope: SessionScope }>('/api/devices/scope', { id, scope }),
-  deviceDeny: (id: string) => postJSON<{ ok: true }>('/api/devices/deny', { id }),
+  deviceDeny: (id: string, reason?: string) => postJSON<{ ok: true }>('/api/devices/deny', { id, ...(reason ? { reason } : {}) }),
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),
   deviceCapability: (id: string, name: string, on: boolean) => postJSON<{ ok: true }>('/api/devices/capability', { id, name, on }),
   deviceRename: (id: string, name: string) => postJSON<{ ok: true; id: string; name: string }>('/api/devices/rename', { id, name }),

@@ -12,6 +12,7 @@ import { ChatSharedButton, ChatSharedSheet, type BotChatShared } from './ChatSha
 import { ChatFilterMenu, type ChatChannels } from './ChatChannels.tsx'
 import { CanvasSplit } from '../canvas/CanvasPane.tsx'
 import { PermissionPrompts } from './PermissionPrompts.tsx'
+import { DeviceApprovals } from './DeviceApprovals.tsx'
 import { canGoBackToChat, canvasViewLabel, useCanvasNavigation } from '../canvas/navigation.ts'
 import type { CanvasView } from '../../lib/channels/canvas-navigation.ts'
 import { botLabel } from '../bot-identity.ts'
@@ -134,7 +135,7 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
         youLabel="you"
         // A tool permission prompt waiting for an answer: from its own API only, never from a message.
         composerMic={mic}
-        composerNote={<><PermissionPrompts bot={bot} />{note()}</>}
+        composerNote={<><PermissionPrompts bot={bot} /><DeviceApprovals bot={bot} />{note()}</>}
       />
       {chatShared && (
         <ChatSharedSheet
