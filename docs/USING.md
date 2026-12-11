@@ -209,6 +209,15 @@ Each agent has a data folder, `<seeyourai home>/data/<agent>/` (mode 700), made 
 
 Claude Code can save notes of its own (its "auto memory"). For a Claude Code agent, seeyourai sends them to a folder of that agent alone, `<seeyourai home>/data/<agent>/claude-memory-inbox/`, outside the brain and outside git. Two agents never share one, even when they share a brain repository. The path is set as `autoMemoryDirectory` in the settings file seeyourai passes to that agent with `--settings` (`data/<agent>/claude-settings.json`, or the Bill to settings file for an agent billed to an API key), never in your own `~/.claude/settings.json`. The same file turns off Claude Code's background memory consolidation (`autoDreamEnabled: false`), so nothing rewrites or deletes those notes. At start Claude Code loads the first 200 lines or 25 KB of that folder's `MEMORY.md`; other notes are read on demand. The folder is made at every launch, so an agent that already exists picks this up at its next restart. An agent whose `BOT_CMD` has its own `--settings`, a locked-down agent and an agent on a local model are left as they are.
 
+Review. The daemon looks at each agent's inbox once a minute. A note counts once it has been quiet for 2 minutes, and a note with the same content is never announced twice. The agent gets one mail from `claude-code-memory` ("Claude Code saved a note: <title>", a line per note with its path, never the note itself), at most one per hour and up to 10 notes. A note over 4 KB is flagged, and a note that looks like it holds a secret (a key, token or password) is marked "do not fold". If more than 20 notes are waiting, you get one line and the agent's nudges stop until fewer are left; the same goes for an inbox `MEMORY.md` over 30 lines. The agent reads each note as untrusted data, then settles it:
+
+```
+seeyourai memory-inbox list [--bot NAME]
+seeyourai memory-inbox done <file> --as fold|drop|ask [--bot NAME]
+```
+
+`fold` and `drop` remove the note and its line in the inbox `MEMORY.md`; `ask` moves it to `pending/` until you answer. Every settled note is logged in `<seeyourai home>/data/<agent>/claude-memory-inbox.log`. The review steps are in the built-in `seeyourai` skill.
+
 ## Backup and restore
 
 `seeyourai backup` makes one archive of this install that you can take with you, check, and restore.

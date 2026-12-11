@@ -26,6 +26,7 @@ import { planCommands } from './cli/plan.ts'
 import { machineCommands } from './cli/machine.ts'
 import { ownResponsibilityCommands } from './cli/own-responsibility-cli.ts'
 import { workerCommands } from './cli/workers.ts'
+import { memoryInboxCommands } from './cli/memory-inbox.ts'
 import { browserCommands } from './cli/browser.ts'
 import { backupCommands } from './cli/backup-cli.ts'
 import { internalCommands } from './cli/internal.ts'
@@ -56,6 +57,7 @@ export const COMMANDS: readonly Command[] = [
   ...machineCommands,
   ...ownResponsibilityCommands,
   ...workerCommands,
+  ...memoryInboxCommands,
   ...browserCommands,
   ...backupCommands,
   ...internalCommands,
@@ -76,6 +78,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Schedules and journal', ['schedule', 'schedules', 'journal']],
   ['The board: seeyourai board <verb>', ['board', 'boards']],
   ['Skills library: seeyourai skills <verb>', ['skills']],
+  ['Claude Code notes: seeyourai memory-inbox <verb>', ['memory-inbox']],
   ['Mail', ['mail', 'inbox', 'discover']],
   ['Dashboard and daemon', ['dashboard', 'daemon', 'tls', 'browser']],
   ['Sign-in and operator', ['auth', 'admin']],

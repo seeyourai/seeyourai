@@ -4,6 +4,7 @@ import { parseArgs } from '../lib/core/args.ts'
 import { hasSession, leaveTmux } from '../lib/system/tmux.ts'
 import { daemonOwner } from '../lib/access/daemon-proof.ts'
 import { registryCheckin } from '../commands/registry-checkin.ts'
+import { memoryInboxCheck } from '../commands/memory-inbox-check.ts'
 import { journalTickAll } from '../commands/journal-timer.ts'
 import { tlsSetup, tlsStatus } from '../commands/tls.ts'
 import { startDaemon } from '../commands/daemon.ts'
@@ -162,6 +163,7 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
       freshInstallProfile: 'locked',
       journalCheck: () => journalTickAll({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, deps: { spawn: spawnJournalWorker } }),
       registryCheck: () => registryCheckin({ seeyouraiHome: SEEYOURAI_HOME, botsDir, hasSession, version: harnessVersion(), port }),
+      memoryInboxCheck: () => memoryInboxCheck({ home: SEEYOURAI_HOME, botsDir }),
     })
   } catch (err) {
     die(`daemon: could not bind port ${port} — ${err instanceof Error ? err.message : String(err)} (is another service using it?)`)
