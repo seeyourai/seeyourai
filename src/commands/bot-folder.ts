@@ -3,6 +3,7 @@
 // of seeyourai's own Telegram channel when BOT_CMD loads it. The relaunch loop itself is
 // watchdog.ts.
 
+import { hookTelegramToken } from '../lib/harness/hook-telegram.ts'
 import { appendFile, lstat, mkdir, readFile, readdir, readlink, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
@@ -128,10 +129,13 @@ async function pruneRetiredSkillLinks(harnessDir: string, destRoot: string, giti
 // the token from `$TELEGRAM_STATE_DIR/.env` and exits without it. Its tools stay
 // registered, but nothing is received. So write it (0600) on every launch.
 export async function provisionTelegramEnv(ctx: BotContext): Promise<void> {
-  if (!ctx.botCmd.includes('telegram') || !ctx.telegramBotToken) return
+  // An agent on Antigravity, Grok Build or Codex has no telegram in BOT_CMD: its token is its saved one (lib/harness/hook-telegram.ts).
+  const token = ctx.botCmd.includes('telegram') ? ctx.telegramBotToken : hookTelegramToken(ctx)
+  if (!token) return
   await mkdir(ctx.telegramStateDir, { recursive: true, mode: 0o700 })
-  const lines = [`TELEGRAM_BOT_TOKEN=${ctx.telegramBotToken}`]
-  if (ctx.telegramChatId) lines.push(`TELEGRAM_CHAT_ID=${ctx.telegramChatId}`)
+  const lines = [`TELEGRAM_BOT_TOKEN=${token}`]
+  const chat = ctx.botCmd.includes('telegram') ? ctx.telegramChatId : ctx.raw.TELEGRAM_CHAT_ID?.trim()
+  if (chat) lines.push(`TELEGRAM_CHAT_ID=${chat}`)
   await writeFile(join(ctx.telegramStateDir, '.env'), `${lines.join('\n')}\n`, { mode: 0o600 })
 }
 

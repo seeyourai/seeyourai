@@ -37,6 +37,8 @@ import { realProbe, releaseTokenLock, tokenLockPath, tryTokenLock, isTelegramSer
 import { formatPermissionPrompt, permissionChats, type PermissionRequest } from './permissions.ts'
 // PATCH(seeyourai): typed delivery for an agent that is not pushed channel messages (./typed.ts).
 import { createTypedDelivery, typedDeliveryOn, type TypedDelivery } from './typed.ts'
+// PATCH(seeyourai): an agent on Antigravity, Grok Build or Codex takes messages from its agent inbox (../agent-inbox.ts), as mail and web do.
+import { pushToAgent } from '../agent-inbox.ts'
 // PATCH(seeyourai): HISTORY_TO_REPO, messages kept in the bot's repo (docs/SYNC.md).
 import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
 import { randomBytes } from 'crypto'
@@ -283,6 +285,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   const typed = typedDeliveryOn(env)
     ? createTypedDelivery({ stateDir: STATE_DIR, env, sleep, now, log: err, tell: async (chat, text) => void (await bot.api.sendMessage(chat, text)) })
     : null
+  if (env.BOT_CHANNEL_DELIVERY === 'hook' && !env.BOT_AGENT_INBOX) err('telegram channel: BOT_CHANNEL_DELIVERY=hook but BOT_AGENT_INBOX is not set: messages would be pushed as channel notifications, which this agent drops')
   let botUsername = ''
 
   // PATCH(seeyourai): HISTORY_TO_REPO=on writes every message in and out to the bot's repo,
@@ -1150,10 +1153,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
     }
     // PATCH(seeyourai): typed into the session, for an agent that is not pushed channel messages.
     if (typed && msgId != null) typed.enqueue({ content: text, meta })
-    else mcp.notification({
-      method: 'notifications/claude/channel',
-      params: { content: text, meta },
-    }).catch(e => {
+    else pushToAgent(mcp, 'telegram', { content: text, meta }, env).catch(e => {
       err(`telegram channel: failed to deliver inbound to Claude: ${e}`)
     })
     if (ctx.message) keep(ctx.message, imagePath ? [imagePath] : [])

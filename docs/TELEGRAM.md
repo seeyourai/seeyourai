@@ -16,7 +16,7 @@ steps below are the same thing from the command line.
 
 ![The agent page's Telegram section, with example data: on, token tested, a warning that another agent shares the token, and a two-id allowlist](media/telegram-form.webp)
 
-An agent on a local model ([Ollama](OLLAMA.md)) gets Telegram too, a different way: see [An agent on a local model](#an-agent-on-a-local-model) below. The steps are the same.
+An agent on a local model ([Ollama](OLLAMA.md)) gets Telegram too, a different way: see [An agent on a local model](#an-agent-on-a-local-model) below. So does one on [Antigravity, Grok Build or Codex](#an-agent-on-antigravity-grok-build-or-codex). The steps are the same.
 
 1. **Token:** DM [@BotFather](https://t.me/BotFather) → `/newbot` → copy the token.
    ```bash
@@ -51,6 +51,15 @@ Claude Code turns channels off for any model that isn't Anthropic's, so a local-
 - **A merged turn never crosses origins.** Several messages from the same chat in one turn get one answer. If a turn holds messages from more than one origin (two chats, or a chat and a web thread), the text goes nowhere and each sender is told to send again.
 
 Limits: messages arrive one at a time (no live typing), so the agent is slow to answer when it is on a long turn; there are no permission buttons (permission prompts stay on the agent's terminal and dashboard, [Ollama](OLLAMA.md)); a photo reaches it as a line `[attached image: <path>]`, another file by `download_attachment`; and the final text is sent as plain text, with no Markdown.
+
+## An agent on Antigravity, Grok Build or Codex
+
+These tools are not pushed channel messages either, so Telegram reaches them the way mail and web chat do: through the agent inbox and the tool's hooks ([Antigravity](ANTIGRAVITY.md), [Grok Build](GROK.md), [Codex](CODEX.md)). Switching an agent to one of them keeps its Telegram: nothing to set up beyond the `TELEGRAM_BOT_TOKEN` it already has in its `.env`.
+
+- With a token, the agent's launch adds seeyourai's own telegram server (the one used for Claude Code agents) to the servers of its plugin or project file, next to mail and web. Without a token there is no telegram server.
+- Each message from an allowed sender is written to the agent inbox in the usual `<channel source="telegram" chat_id="…" message_id="…" …>` tag and handed over by the hooks (the agent is woken if it is idle). Who may write is decided before that, by the same gate and the same per-agent `access.json`: pairing, allowlist, DM and group policy. A stranger's message is never written.
+- The agent answers with the server's `reply`, `react`, `edit_message` and `download_attachment` tools. There is no final-text fallback (that is for local models), and no permission buttons.
+- **The token:** it is the agent's own, written (mode 0600) to `$TELEGRAM_STATE_DIR/.env`, which only the telegram server reads. It is not put in the tool's config files, and the tool's own environment still has `TELEGRAM_*` removed, so Claude's Telegram plugin, were it to start, finds no token. One poller per token on a computer: a second server given the same token waits instead of polling. The server only polls out to Telegram; it opens no port.
 
 ## Switching an agent to `server:telegram`
 

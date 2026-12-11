@@ -15,6 +15,8 @@ import type { BotContext } from '../lib/bot/config.ts'
 import { makeLogger, type Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { channelServerSpec } from '../lib/channels/channel-setup.ts'
+import { provisionTelegramEnv } from './bot-folder.ts'
+import { hookChannels, hookServerEntry, hookTelegramOn } from '../lib/harness/hook-telegram.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, sendEnter, sendKeysLiteral, tmuxAvailable } from '../lib/system/tmux.ts'
 import { exitLine, lastWords } from '../lib/bot/last-exit.ts'
@@ -66,8 +68,9 @@ async function provisionGrokLinks(botDir: string, log: Logger): Promise<void> {
 
 /** Write the bot's `.grok/` (channel servers, disabled plugins, hooks, harness skills); returns the files that changed. */
 export async function provisionGrokFolder(ctx: BotContext, log: Logger, o: { launcher?: string; home?: string } = {}): Promise<string[]> {
+  await provisionTelegramEnv(ctx)
   const launcher = o.launcher ?? launcherOf(ctx.harnessDir)
-  const servers = Object.fromEntries(GROK_CHANNELS.map(name => [name, channelServerSpec(name, ctx.harnessDir)]))
+  const servers = Object.fromEntries(hookChannels(GROK_CHANNELS, ctx).map(name => [name, hookServerEntry(name, ctx, channelServerSpec(name, ctx.harnessDir))]))
   const disabledPlugins = pluginsToDisable(await pluginIdsIn(o.home ?? ctx.childEnv.HOME ?? process.env.HOME ?? ''))
   const files: Record<string, string> = {
     ...renderGrokFiles({ launcher, botDir: ctx.botDir, servers, disabledPlugins, blocked: mcpJsonToBlock(await readFile(join(ctx.botDir, '.mcp.json'), 'utf8').catch(() => null)) }),
@@ -126,7 +129,7 @@ export async function runGrokOnce(ctx: BotContext, log: Logger, fastExits = 0, o
   if (seen === null) {
     await log('grok: could not read `grok inspect --json`; launching on the environment and project file alone')
   } else {
-    const extra = unexpectedExtensions(seen, await realpath(ctx.botDir).catch(() => ctx.botDir))
+    const extra = unexpectedExtensions(seen, await realpath(ctx.botDir).catch(() => ctx.botDir), { telegram: hookTelegramOn(ctx) })
     if (extra.length) {
       await log(`grok: NOT launched: it would start ${extra.join(', ')}, which are not this agent's own (an MCP server or plugin from the Claude Code setup or ~/.grok). Remove or disable them (grok mcp list, grok plugin list), then restart the agent`)
       return 78

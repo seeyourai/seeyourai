@@ -90,7 +90,7 @@ the `.env` as `# was <tool>:` comment lines, so switching back brings its model 
 | Feature | Codex agent |
 |---|---|
 | Web chat, Talk, Mail, Schedules, Board | Existing channel and tool support. Inbox and hook delivery tested with a fake CLI. |
-| Telegram | **no** |
+| Telegram | yes, when the agent has a `TELEGRAM_BOT_TOKEN` of its own: [Telegram](TELEGRAM.md#an-agent-on-antigravity-grok-build-or-codex) |
 | Permission prompts in chat | **no** (runs with `--dangerously-bypass-approvals-and-sandbox`) |
 | Model and reasoning effort | New agent and Settings |
 | Plan limits | Capacity → Refresh or `seeyourai limits`. Shows the weekly window and the 5-hour window where available. Reads the ChatGPT account via app-server without a model turn and caches the result for 60 seconds. |

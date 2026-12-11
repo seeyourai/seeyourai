@@ -11,6 +11,8 @@ import type { BotContext } from '../lib/bot/config.ts'
 import { makeLogger, type Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { channelServerSpec } from '../lib/channels/channel-setup.ts'
+import { provisionTelegramEnv } from './bot-folder.ts'
+import { hookChannels, hookServerEntry } from '../lib/harness/hook-telegram.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, sendEnter, sendKeysLiteral, tmuxAvailable } from '../lib/system/tmux.ts'
 import { exitLine, lastWords } from '../lib/bot/last-exit.ts'
@@ -20,7 +22,7 @@ import { launchFastExitsPath } from './notify.ts'
 import { readPending } from './agy-hook.ts'
 import { AGENT_INBOX, AGY_SCREEN_SAYS, AGY_SKILLS, agyLinksNeeded, AGY_STATE, agyScreenOf, PLUGIN_DIR, START_LINE, START_TRIES, WAKE_LINE, decideStart, decideWake, parseAgyState, renderAgyPlugin, type AgyScreen, type AgyState } from '../lib/harness/antigravity.ts'
 
-/** The channel servers an Antigravity bot replies through (its plugin's mcp_config.json). Telegram is not one yet. */
+/** The channel servers an Antigravity bot replies through (its plugin's mcp_config.json). Telegram joins them when the agent has a token (lib/harness/hook-telegram.ts). */
 export const AGY_CHANNELS = ['mail', 'web'] as const
 
 /** Every file under `dir`, as paths relative to it; none when it is not there. */
@@ -74,7 +76,7 @@ async function provisionAgyLinks(botDir: string, log: Logger): Promise<string[]>
 
 /** Write the bot's seeyourai plugin (hooks, channel servers, the harness skills); returns the files that changed. The plugin folder ignores itself in git: its paths are this machine's. */
 export async function provisionAgyFolder(ctx: BotContext, log: Logger, launcher: string = launcherOf(ctx.harnessDir)): Promise<string[]> {
-  const servers = Object.fromEntries(AGY_CHANNELS.map(name => [name, channelServerSpec(name, ctx.harnessDir)]))
+  const servers = Object.fromEntries(hookChannels(AGY_CHANNELS, ctx).map(name => [name, hookServerEntry(name, ctx, channelServerSpec(name, ctx.harnessDir))]))
   const files: Record<string, string> = {
     ...renderAgyPlugin({ launcher, botDir: ctx.botDir, servers }),
     ...(await harnessSkillFiles(ctx.harnessDir)),
@@ -97,6 +99,7 @@ export async function provisionAgyFolder(ctx: BotContext, log: Logger, launcher:
     changed.push(full)
   }
   if (changed.length) await log(`antigravity: wrote ${PLUGIN_DIR} (${changed.map(f => f.slice(PLUGIN_DIR.length + 1)).join(', ')})`)
+  await provisionTelegramEnv(ctx)
   await provisionAgyLinks(ctx.botDir, log)
   return changed
 }

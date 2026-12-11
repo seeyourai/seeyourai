@@ -18,7 +18,8 @@
 //   - writes the bot's own MCP servers (mail, web) and `[plugins] disabled` into the project file
 //     `<bot folder>/.grok/config.toml`, the one per-process place grok allows for them;
 //   - strips TELEGRAM_* from its environment and points TELEGRAM_STATE_DIR at an empty folder, so a
-//     Telegram server that did start would find no token;
+//     Telegram server that did start would find no token (the agent's own telegram server, when it has
+//     a token, is written into the project file with its own TELEGRAM_STATE_DIR: harness/hook-telegram.ts);
 //   - turns telemetry, crash reports and self-update off.
 // And before the launch, `grok inspect --json` is read (it starts no server) and a launch that would
 // start an MCP server or plugin that is not the bot's own is refused (unexpectedExtensions).
@@ -222,7 +223,7 @@ export function grokLaunchCmd(botCmd: string, stateDir: string): string {
 // The check before a launch
 
 interface InspectJson {
-  mcpServers?: Array<{ name?: string; disabled?: boolean; enabled?: boolean; source?: { type?: string; path?: string } }>
+  mcpServers?: Array<{ name?: string; command?: string; args?: string[]; disabled?: boolean; enabled?: boolean; source?: { type?: string; path?: string } }>
   plugins?: Array<{ name?: string; enabled?: boolean; provides?: { mcpServers?: number; hooks?: boolean } }>
 }
 
@@ -232,7 +233,7 @@ interface InspectJson {
  * one called telegram wherever it comes from, or an enabled plugin that provides MCP servers or hooks.
  * `botDir` is the bot's folder with links resolved, as grok prints paths. Empty = safe to launch.
  */
-export function unexpectedExtensions(inspect: unknown, botDir: string): string[] {
+export function unexpectedExtensions(inspect: unknown, botDir: string, o: { telegram?: boolean } = {}): string[] {
   const v = (inspect ?? {}) as InspectJson
   const out: string[] = []
   const here = botDir.replace(/\/+$/, '') + '/'
@@ -241,7 +242,9 @@ export function unexpectedExtensions(inspect: unknown, botDir: string): string[]
     const fromHere = typeof s.source?.path === 'string' && s.source.path.startsWith(here)
     // From the project .mcp.json only the agent's own channels count; the rest are provisioned off (mcpJsonToBlock).
     const ours = (s.source?.type === 'configToml' && fromHere) || (s.source?.type === 'mcpJson' && fromHere && (GROK_CHANNELS as readonly string[]).includes(String(s.name)))
-    if (!ours || /telegram/i.test(String(s.name))) out.push(`MCP server ${s.name}`)
+    // Our own telegram server (from the project file, when the agent has a token) is the one telegram that may start.
+    const ourTelegram = o.telegram === true && s.name === 'telegram' && s.source?.type === 'configToml' && s.source.path === `${here}.grok/config.toml` && /telegram/.test([s.command, ...(s.args ?? [])].filter(Boolean).join(' '))
+    if (!ours || (/telegram/i.test(String(s.name)) && !ourTelegram)) out.push(`MCP server ${s.name}`)
   }
   for (const p of v.plugins ?? []) {
     if (!p.enabled) continue
