@@ -414,7 +414,7 @@ describe('scoped device pairing and enforcement', () => {
       '/api/bot/helperbot/schedules', '/api/boards/work/board',
       '/api/devices/requests/0123456789abcdef0123456789abcdef',
       '/api/fleet/requests/123',
-      '/api/canvas/helperbot/file.html',
+      '/api/bot/helperbot/canvas', '/api/bot/helperbot/canvas/action',
       '/api/setup/step',
       '/api/jobs/123',
       '/api/worker/enroll',

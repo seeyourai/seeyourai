@@ -14,10 +14,13 @@ import {
 import { MAX_A2UI_BYTES } from '../src/lib/channels/canvas-a2ui.ts'
 import { runCanvas, readCanvasState } from '../channels/web/canvas.ts'
 import { canvasRoutes } from '../src/commands/canvas-routes.ts'
+import { parseCookies, SESSION_COOKIE } from '../src/commands/auth-routes.ts'
 import { canvasPath, loadCanvas, loadTaps, recordTap } from '../src/commands/canvas.ts'
 import { chatDir, readThread } from '../src/commands/chat.ts'
 import { chatWebSocketHandler, makeChatSocketData } from '../src/commands/chat-ws.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
+import { authDir, createSession } from '../src/lib/access/auth-store.ts'
+import { createGate } from '../src/lib/access/gate.ts'
 import { hostRoute } from '../src/lib/access/host-credential.ts'
 import { startChannelServer } from './channel-server.ts'
 import { Changes } from './wait.ts'
@@ -327,6 +330,54 @@ function routes(clock: { now: Date }) {
 
 describe('the canvas routes', () => {
   const tapBody = (over: object = {}) => ({ name: 'pick', surfaceId: 'board', sourceComponentId: 'b3', context: { item: 'item3' }, epoch: 1, thread: 'voice', ...over })
+
+  test('a chat device session reads the local bot canvas and sends a tap through the gate', async () => {
+    await botsHome()
+    runCanvas({ action: 'show', a2ui: SURFACE, title: 'Board' }, io())
+    const aDir = authDir(home)
+    const now = Date.now()
+    const token = (await createSession(aDir, 'Tablet', { now, meta: { kind: 'device', scope: 'chat' } }))!
+    const gate = createGate({
+      authDirPath: aDir,
+      peerAccess: {},
+      loginOnly: { cidrs: [] },
+      verifyHost: async () => ({ kind: 'unknown' }),
+      tokenOf: req => parseCookies(req.headers.get('cookie'))[SESSION_COOKIE],
+      logRefusal: () => {},
+      now: () => now,
+    })
+    const web = webRoute({ port: 0, seeyouraiHome: home, botsDir: join(home, 'bots'), hasSession: async () => false })
+    const hit = async (method: string, path: string, body?: unknown) => {
+      const url = new URL(`http://demo-host${path}`)
+      const req = new Request(url.href, {
+        method,
+        headers: { cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      const ctx = await gate(req, url, '192.0.2.10')
+      return 'response' in ctx ? ctx.response : (await web(req, ctx))!
+    }
+
+    const path = `/api/bot/${BOT}/canvas`
+    const state = await hit('GET', path)
+    expect(state.status).toBe(200)
+    expect(await state.json()).toMatchObject({ bot: BOT, canvas: { kind: 'a2ui', title: 'Board', epoch: 1 } })
+    const tap = await hit('POST', `${path}/action`, tapBody())
+    expect(tap.status).toBe(200)
+    expect(await tap.json()).toMatchObject({ ok: true, dropped: false, thread: 'voice' })
+
+    for (const [method, deniedPath] of [
+      ['POST', path], ['DELETE', path], ['GET', `${path}/action`], ['PUT', `${path}/action`],
+      ['POST', `${path}/clear`], ['POST', `${path}/action/extra`], ['GET', '/api/canvas'],
+      ['GET', `/api/bot/${BOT}@demo-peer/canvas`], ['POST', `/api/bot/${BOT}@demo-peer/canvas/action`],
+      ['POST', `/api/bot/${BOT}/restart`],
+    ] as const) {
+      const denied = await hit(method, deniedPath, method === 'POST' || method === 'PUT' ? tapBody() : undefined)
+      expect(denied.status, `${method} ${deniedPath}`).toBe(403)
+      expect(await denied.json()).toMatchObject({ reason: 'scope-denied', scope: 'chat' })
+    }
+    expect((await readThread(home, BOT, 'voice', 0)).map(m => m.text)).toEqual(['[canvas tap: pick on b3 — {"item":"item3"}]'])
+  })
 
   test('GET: the empty canvas, then what the bot showed; not store-cached', async () => {
     await botsHome()
