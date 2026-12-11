@@ -167,6 +167,8 @@ export interface ScreencastSession {
   mouse: (ev: MouseInput) => Promise<ControlResult>
   key: (ev: KeyInput) => Promise<ControlResult>
   insertText: (text: string) => Promise<ControlResult>
+  /** Whether the page's focused element takes text (an input, a textarea, or editable content). */
+  editableFocused: () => Promise<boolean>
   close: () => void
 }
 
@@ -185,6 +187,19 @@ export const CDP_CALL_TIMEOUT_MS = 10_000
 
 /** How long close() waits for Chrome to answer the detach before it closes the socket anyway. */
 export const DETACH_WAIT_MS = 1_000
+
+/** Read-only: is the focused element something a keyboard types into? */
+export const EDITABLE_FOCUSED_JS = `(() => {
+  const el = document.activeElement
+  if (!el || el === document.body) return false
+  if (el.isContentEditable) return true
+  if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled
+  if (el instanceof HTMLInputElement) {
+    const none = ['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'range', 'color', 'hidden']
+    return !none.includes(el.type) && !el.readOnly && !el.disabled
+  }
+  return false
+})()`
 
 const PAGE_DID_NOT_ANSWER = 'The page did not answer in time.'
 
@@ -567,6 +582,16 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
       await call('Input.insertText', { text }, sid)
       return { ok: true }
     }),
+    async editableFocused() {
+      const sid = activeSessionId
+      if (closed || !sid) return false
+      const res = await call<{ result?: { value?: unknown } }>(
+        'Runtime.evaluate',
+        { expression: EDITABLE_FOCUSED_JS, returnByValue: true },
+        sid,
+      ).catch(() => null)
+      return res?.result?.value === true
+    },
     async resize(width: number, height: number, scale = 1) {
       const next = fitViewer({ width, height, scale })
       if (!next) return

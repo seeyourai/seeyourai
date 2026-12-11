@@ -654,7 +654,10 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       }
       const phase = m.phase === 'down' ? 'mousePressed' : m.phase === 'up' ? 'mouseReleased' : m.phase === 'move' ? 'mouseMoved' : null
       if (!phase) return
-      await acted(await session.mouse({ type: phase, x: mapped.x, y: mapped.y }))
+      const done = await session.mouse({ type: phase, x: mapped.x, y: mapped.y })
+      await acted(done)
+      // After a tap, say whether the page now has a text field in focus: the phone opens its keyboard only then.
+      if (done.ok && m.phase === 'up') sendJson(viewer, { t: 'focus', editable: await session.editableFocused() })
       return
     }
 
