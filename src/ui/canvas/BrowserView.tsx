@@ -4,11 +4,12 @@
 // Input is sent only while this viewer has taken over. The server checks the owner on every message.
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeftIcon, ArrowRightIcon, GlobeIcon, RotateCwIcon } from 'lucide-react'
+import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon, GlobeIcon, RotateCwIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { browserSocketUrl, reconnectAfterSignIn } from '../api.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { browserPopoutHref, canPopOut, messagesForInput } from './browser-input.ts'
 import { containRect, createSizeReporter, requestedSize } from './browser-size.ts'
 
 interface BrowserStateMsg {
@@ -30,7 +31,8 @@ function modifiersOf(e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; s
   return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0)
 }
 
-export function BrowserBody({ bot }: { bot: string }) {
+/** `popout`: this is the pop-out window itself (no pop-out button, and it fills the window). */
+export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boolean }) {
   const [running, setRunning] = useState(false)
   const [url, setUrl] = useState('')
   const [title, setTitle] = useState('')
@@ -47,6 +49,8 @@ export function BrowserBody({ bot }: { bot: string }) {
   const urlRef = useRef('')
   const controllingRef = useRef(false)
   const composing = useRef(false)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const [wide, setWide] = useState(() => typeof window !== 'undefined' && canPopOut(window.innerWidth, window.matchMedia?.('(pointer: coarse)').matches ?? false))
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean; pointerType: string } | null>(null)
 
   controllingRef.current = controlling
@@ -184,6 +188,9 @@ export function BrowserBody({ bot }: { bot: string }) {
       : null
     if (ro && stageRef.current) ro.observe(stageRef.current)
 
+    const onResizeWin = () => setWide(canPopOut(window.innerWidth, window.matchMedia?.('(pointer: coarse)').matches ?? false))
+    window.addEventListener('resize', onResizeWin)
+
     const stage = stageRef.current
     const onWheel = (e: WheelEvent) => {
       if (!controllingRef.current) return
@@ -202,6 +209,7 @@ export function BrowserBody({ bot }: { bot: string }) {
       ro?.disconnect()
       reporter.dispose()
       stage?.removeEventListener('wheel', onWheel)
+      window.removeEventListener('resize', onResizeWin)
       wsRef.current?.close()
       wsRef.current = null
       revokeFrame()
@@ -209,6 +217,25 @@ export function BrowserBody({ bot }: { bot: string }) {
   }, [bot])
 
   const canDrive = controlling && running && !denied
+
+  // React's onBeforeInput is NOT the browser's `beforeinput` (it is built from keypress/textInput, so it has no
+  // inputType): typed characters never reached the page. Listen to the real event on the input instead.
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el || !canDrive) return
+    const onNative = (ev: Event) => {
+      if (composing.current) return
+      const ie = ev as InputEvent
+      const msgs = messagesForInput(ie.inputType, ie.data ?? (ie.dataTransfer ? ie.dataTransfer.getData('text') : null))
+      if (!msgs.length) return
+      ev.preventDefault()
+      for (const m of msgs) send(m)
+    }
+    el.addEventListener('beforeinput', onNative)
+    // A taken-over view takes the keyboard at once (a phone opens its keyboard on the tap that follows).
+    if (!/Mobi|Android/i.test(navigator.userAgent)) el.focus({ preventScroll: true })
+    return () => el.removeEventListener('beforeinput', onNative)
+  }, [canDrive, frameSrc === null])
 
   const go = (body: unknown) => {
     setNotice(null)
@@ -229,6 +256,8 @@ export function BrowserBody({ bot }: { bot: string }) {
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (!canDrive) return
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') return
+    // Keys belong to the page now: none reaches the chat's message box or a shortcut behind this view.
+    e.stopPropagation()
     if (e.metaKey || e.ctrlKey || e.altKey || SPECIAL_KEYS.has(e.key)) {
       e.preventDefault()
       sendKey('keyDown', e)
@@ -238,15 +267,6 @@ export function BrowserBody({ bot }: { bot: string }) {
   const onKeyUp = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (!canDrive) return
     if (e.metaKey || e.ctrlKey || e.altKey || SPECIAL_KEYS.has(e.key)) sendKey('keyUp', e)
-  }
-
-  const onBeforeInput = (e: React.FormEvent<HTMLInputElement>) => {
-    if (!canDrive || composing.current) return
-    const ev = e.nativeEvent as InputEvent
-    if ((ev.inputType === 'insertText' || ev.inputType === 'insertFromPaste') && ev.data) {
-      e.preventDefault()
-      go({ t: 'text', text: ev.data })
-    }
   }
 
   const onPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
@@ -260,6 +280,7 @@ export function BrowserBody({ bot }: { bot: string }) {
   const onPointerDown = (e: React.PointerEvent<HTMLInputElement>) => {
     if (!canDrive) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
+    e.currentTarget.focus({ preventScroll: true })
     e.currentTarget.setPointerCapture(e.pointerId)
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, pointerType: e.pointerType }
     const point = imagePoint(e)
@@ -288,6 +309,8 @@ export function BrowserBody({ bot }: { bot: string }) {
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
     drag.current = null
+    // A tap on a phone opens its keyboard: focus must be set inside the tap itself.
+    e.currentTarget.focus({ preventScroll: true })
     const point = imagePoint(e)
     if (!point || !canDrive) return
     if (d.pointerType === 'mouse') go({ t: 'pointer', phase: 'up', ...point })
@@ -298,7 +321,7 @@ export function BrowserBody({ bot }: { bot: string }) {
   }
 
   return (
-    <div className="canvas-browser flex min-h-0 flex-1 flex-col bg-background">
+    <div className={cn('canvas-browser flex min-h-0 flex-1 flex-col bg-background', popout && 'h-dvh')}>
       <div className="flex flex-col gap-1.5 border-b border-border px-2 py-1.5">
         <div className="flex items-center gap-2 text-xs">
           {running ? (
@@ -313,11 +336,24 @@ export function BrowserBody({ bot }: { bot: string }) {
             </span>
           )}
           {title && <span className="min-w-0 flex-1 truncate font-medium text-foreground">{title}</span>}
+          {wide && !popout && (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="outline"
+              className="ml-auto shrink-0"
+              aria-label="Open in its own window"
+              title="Open in its own window"
+              onClick={() => { window.open(browserPopoutHref(bot), `sya-browser-${bot}`, 'popup,width=1200,height=860') }}
+            >
+              <ExternalLinkIcon />
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
             variant={controlling ? 'outline' : 'default'}
-            className="ml-auto shrink-0"
+            className={cn('shrink-0', !(wide && !popout) && 'ml-auto')}
             aria-pressed={controlling}
             disabled={!running || Boolean(denied)}
             onClick={() => go(controlling ? { t: 'handback' } : { t: 'takeover' })}
@@ -349,7 +385,7 @@ export function BrowserBody({ bot }: { bot: string }) {
         {notice && <p className="px-1 text-xs text-destructive" role="status">{notice}</p>}
       </div>
 
-      <div ref={stageRef} className="relative flex min-h-60 flex-1 items-center justify-center overflow-hidden bg-muted/30">
+      <div ref={stageRef} data-vaul-no-drag className="relative flex min-h-60 flex-1 items-center justify-center overflow-hidden bg-muted/30">
         {denied ? (
           <p className="px-4 text-center text-sm text-muted-foreground" role="status">{denied}</p>
         ) : !running ? (
@@ -369,6 +405,9 @@ export function BrowserBody({ bot }: { bot: string }) {
             />
             {canDrive && (
               <input
+                ref={inputRef}
+                inputMode="text"
+                enterKeyHint="enter"
                 aria-label="Click, scroll, or type on the page"
                 value=""
                 autoCapitalize="off"
@@ -386,7 +425,6 @@ export function BrowserBody({ bot }: { bot: string }) {
                 onPointerCancel={onPointerUp}
                 onKeyDown={onKeyDown}
                 onKeyUp={onKeyUp}
-                onBeforeInput={onBeforeInput}
                 onPaste={onPaste}
                 onCompositionStart={() => { composing.current = true }}
                 onCompositionEnd={e => {

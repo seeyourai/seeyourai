@@ -45,6 +45,31 @@ export const scenes: Scene[] = [
     then: ready,
     maxChanged: COMPOSER_NOISE,
   }),
+  shot('browser-view-phone-full', 'Live browser on a phone with the bottom sheet pulled all the way to the top: Live, Take over and the address bar stay, the page fills the rest', 'browser-view', {
+    path: '/talk?bot=helperbot',
+    size: [390, 844],
+    scale: 2,
+    motion: 'reduce',
+    clock: 'running',
+    ready: `!!document.querySelector('.app')`,
+    act: async page => {
+      await setOwnerCookie(page)
+      await page.waitForFunction(ready)
+      await page.getByRole('button', { name: 'Fill the screen with the browser' }).click()
+      await page.waitForFunction(`document.querySelector('[data-snap="full"]')?.getBoundingClientRect().top <= 8`)
+    },
+    then: ready,
+    maxChanged: COMPOSER_NOISE,
+  }),
+  shot('browser-popout-desktop', 'The live browser in a window of its own, opened from the pop-out button: the page fills the window, with Take over and the address bar on top', 'browser-view', {
+    path: '/browser?bot=helperbot',
+    size: [1280, 800],
+    motion: 'reduce',
+    clock: 'paused',
+    ready: `!!document.querySelector('.app')`,
+    act: setOwnerCookie,
+    then: ready,
+  }),
   shot('browser-controls-phone', 'Agent controls docked above the live browser showing example slides on a phone', 'browser-controls', {
     path: '/talk?bot=helperbot',
     size: [390, 844],

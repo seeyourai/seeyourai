@@ -405,10 +405,18 @@ describe('viewer-sized page', () => {
     session.close()
   })
 
+  test('the screencast is sharp: high JPEG quality, a retina pane at its real device size', async () => {
+    const { cdp, session } = await open({ width: 1600, height: 1200, scale: 2 })
+    const cast = cdp.sent.find(m => m.method === 'Page.startScreencast')!
+    expect(cast.params).toMatchObject({ format: 'jpeg', quality: 85, maxWidth: 1600, maxHeight: 1200 })
+    expect(cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!.params).toMatchObject({ width: 800, height: 600, deviceScaleFactor: 2 })
+    session.close()
+  })
+
   test('a huge pane is shrunk as a whole, keeping its shape, and a tiny one is raised to a minimum', async () => {
     const big = await open({ width: 4000, height: 2000, scale: 1 })
     const set = big.cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!
-    expect(set.params).toMatchObject({ width: 1440, height: 720 })
+    expect(set.params).toMatchObject({ width: 2000, height: 1000 })
     big.session.close()
     const tiny = await open({ width: 10, height: 10 })
     expect(tiny.cdp.sent.find(m => m.method === 'Emulation.setDeviceMetricsOverride')!.params).toMatchObject({ width: 200, height: 150 })

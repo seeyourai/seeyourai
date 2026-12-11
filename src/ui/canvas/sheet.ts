@@ -31,6 +31,12 @@ export const moved = (snap: Snap, rev: number): SheetMemo => ({ snap, seen: rev 
 /** Tapping the grab bar or the strip: peek and half swap, and from full it comes down to half. */
 export const tapHandle = (snap: Snap): Snap => (snap === 'peek' ? 'half' : snap === 'half' ? 'peek' : 'half')
 
+/** The live browser's sheet reaches the very top of the screen (below the status bar), so the page gets the full height. */
+export const topClearFor = (kind: string): number => (kind === 'browser' ? 0 : FULL_TOP_PX)
+
+/** The expand button: from peek or half it goes to full, from full it comes back to half. */
+export const tapExpand = (snap: Snap): Snap => (snap === 'full' ? 'half' : 'full')
+
 /** The chevron: from peek it opens to half, from anywhere else it collapses to peek. */
 export const tapChevron = (snap: Snap): Snap => (snap === 'peek' ? 'half' : 'peek')
 
@@ -47,22 +53,22 @@ export const handleLabel = (snap: Snap): string => (snap === 'peek' ? 'Open the 
  * The snap points vaul takes, in pixels visible from the screen's foot, lowest first: peek is the strip's height plus
  * whatever lifts it clear of the message box (`dock`); half is most of the window; full leaves the top bar.
  */
-export function snapPoints(dock: number, windowHeight: number, safeTop = 0): [string, string, string] {
+export function snapPoints(dock: number, windowHeight: number, safeTop = 0, topClear = FULL_TOP_PX): [string, string, string] {
   const peek = PEEK_PX + Math.max(0, Math.round(dock))
-  const full = Math.max(peek + 2, Math.round(windowHeight) - FULL_TOP_PX - Math.max(0, Math.round(safeTop)))
+  const full = Math.max(peek + 2, Math.round(windowHeight) - Math.max(0, topClear) - Math.max(0, Math.round(safeTop)))
   const half = Math.min(full - 1, Math.max(peek + 1, Math.round(windowHeight * HALF_SHARE)))
   return [`${peek}px`, `${half}px`, `${full}px`]
 }
 
 /** Which position a snap point vaul reports is (the same list as `snapPoints`); half when it is none of them. */
-export function snapOf(point: string | number | null | undefined, dock: number, windowHeight: number, safeTop = 0): Snap {
-  const [p, h, f] = snapPoints(dock, windowHeight, safeTop)
+export function snapOf(point: string | number | null | undefined, dock: number, windowHeight: number, safeTop = 0, topClear = FULL_TOP_PX): Snap {
+  const [p, h, f] = snapPoints(dock, windowHeight, safeTop, topClear)
   return point === f ? 'full' : point === p ? 'peek' : point === h ? 'half' : 'half'
 }
 
 /** The snap point of a position. */
-export function pointOf(snap: Snap, dock: number, windowHeight: number, safeTop = 0): string {
-  const [p, h, f] = snapPoints(dock, windowHeight, safeTop)
+export function pointOf(snap: Snap, dock: number, windowHeight: number, safeTop = 0, topClear = FULL_TOP_PX): string {
+  const [p, h, f] = snapPoints(dock, windowHeight, safeTop, topClear)
   return snap === 'peek' ? p : snap === 'half' ? h : f
 }
 
