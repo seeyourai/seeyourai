@@ -44,6 +44,7 @@ import { pickPlacement, placedNote, type Placement, type PlacementCandidate, typ
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
+import { hostname } from 'node:os'
 import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
@@ -693,7 +694,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
   if (!agentRef && memory.length) return no('--memory needs the asking agent: send {bot}', 400)
   const buildPackage = agentRef
-    ? (jobId: string) => buildAgentPackage({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory') })
+    ? (jobId: string) => buildAgentPackage({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, primary: primaryName() })
     : undefined
   // An API-key job the owner pressed Run now on: refused if its caps are now higher than the ones the page showed.
   const limits = pick.runner === 'agent-sdk' ? jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}), owner: await readOwnerLimits(homeOf(o)) }) : undefined
@@ -840,6 +841,9 @@ function memoryOf(raw: unknown): string[] {
   throw new PackageError('memory must be a list of note names')
 }
 
+/** This computer's own name, for the words a job reads about where its agent lives. */
+const primaryName = (): string => hostname().replace(/\.local$/i, '')
+
 /** `seeyourai job package`: what would be sent for this agent, card and notes, built the way a job's is, and not sent. */
 async function previewPackage(req: Request, o: JobRouteOpts): Promise<Response> {
   const b = await body(req)
@@ -858,7 +862,7 @@ async function previewPackage(req: Request, o: JobRouteOpts): Promise<Response> 
   }
   let built: BuiltPackage
   try {
-    built = await buildAgentPackage({ id: ref.name, name: ref.name, dir: ref.dir }, cardTask, memoryOf(b?.memory), { jobId: 'j-preview', now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(ref.dir), 'shared', 'memory') })
+    built = await buildAgentPackage({ id: ref.name, name: ref.name, dir: ref.dir }, cardTask, memoryOf(b?.memory), { jobId: 'j-preview', now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(ref.dir), 'shared', 'memory'), ...(typeof b?.on === 'string' && b.on.trim() ? { worker: b.on.trim().toLowerCase() } : {}), primary: primaryName() })
   } catch (e) {
     return no(e instanceof Error ? e.message : String(e), e instanceof PackageError ? 422 : 500)
   }

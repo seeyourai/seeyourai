@@ -3,7 +3,8 @@
 //   manifest.json   agent, job, card, created, expires, and every file with its size and SHA-256
 //   AGENTS.md       the agent's instructions, its imports written in (only files inside its own folder)
 //   skills/<name>/  the agent's own skills
-//   memory/         the notes chosen below, and a MEMORY.md listing only those
+//   memory/         the notes chosen below, a MEMORY.md listing only those, and AGENT-MEMORY-INDEX.md: the
+//                   agent's WHOLE index (titles only), so the job knows what the original knows and can ask by name
 //   card.md         the card: title, description, acceptance, the last 10 notes, links
 //
 // The harness chooses what goes in, by rules, never a model:
@@ -28,6 +29,7 @@
 import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
+import { computerLabel } from './run-record.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { frontmatter } from '../bot/inspect.ts'
 import type { BoardTask } from '../bot/board-model.ts'
@@ -153,6 +155,20 @@ export function neutraliseImports(text: string): string {
   return text.replace(/(^|[\s(\[{"'`])@(?=[~/.\w-]*[/~])/gm, '$1@\u200b')
 }
 
+/** Where the job runs and for whom: the first words of its instructions, with the real names. */
+export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number }): string {
+  const local = !o.worker || computerLabel(o.worker) === 'this computer'
+  const primary = o.primary?.trim()
+  const where = local ? 'on this computer' : `on ${o.worker}`
+  const home = local ? '' : primary ? ` on ${primary}` : ''
+  return [
+    `> You are a short-lived copy of ${agent}, running a one-off job ${where} for ${agent}${home}. Your files here are a read-only snapshot taken ${new Date(o.now).toISOString()}.`,
+    `> If you need anything the snapshot does not have (a fact, a decision, more context), use the \`ask\` tool. Your question goes to ${agent} itself, which answers from its full memory.`,
+    `> memory/AGENT-MEMORY-INDEX.md lists every note ${agent} has: ask for a note by name.`,
+    `> Use \`propose\` to suggest memory changes; ${agent} decides what to keep. Finish with \`done\`.`,
+  ].join('\n')
+}
+
 async function instructionsOf(agent: PackageAgent, root: string): Promise<string> {
   // The one Claude Code reads: CLAUDE.md, else AGENTS.md.
   for (const name of ['CLAUDE.md', 'AGENTS.md']) {
@@ -252,13 +268,13 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; sharedMemoryDir?: string | null },
+  o: { jobId: string; now: number; sharedMemoryDir?: string | null; worker?: string; primary?: string },
 ): Promise<BuiltPackage> {
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
   const add = (path: string, part: PackagePart, text: string | Buffer) => files.push({ path, part, data: Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8') })
 
-  add('AGENTS.md', 'instructions', `${(await instructionsOf(agent, root)).trimEnd()}\n`)
+  add('AGENTS.md', 'instructions', `${jobHeader(agent.name, o)}\n\n${(await instructionsOf(agent, root)).trimEnd()}\n`)
   const warnings: string[] = []
   for (const f of await skillsOf(root, warnings)) add(f.path, 'skills', f.data)
   if (card) add('card.md', 'card', cardText(card))
@@ -297,6 +313,12 @@ export async function buildAgentPackage(
     const index = ['# Notes for this job', '', ...notes.map(([key, n]) => `- [${n.fm.name || n.slug}](${key.replace(/^shared:/, 'shared-')}.md)${n.big ? ` — ${bigNote(n)}` : n.fm.description ? ` — ${n.fm.description}` : ''}`)].join('\n') + '\n'
     for (const [key, n] of notes) if (!n.big) add(`memory/${key.replace(/^shared:/, 'shared-')}.md`, 'memory', n.text)
     add('memory/MEMORY.md', 'memory', index)
+  }
+
+  // The agent's WHOLE index, so the job knows what the original knows and can ask for a note by name.
+  if (own) {
+    const idx = await readPlain(join(own, 'MEMORY.md'), PACKAGE_LIMITS.memoryBytes, 'the memory index (MEMORY.md)').catch(e => { warnings.push(`the full memory index was left out: ${e instanceof PackageError ? e.message : String(e)}`); return null })
+    if (idx !== null) add('memory/AGENT-MEMORY-INDEX.md', 'memory', neutraliseImports(idx.toString('utf8')))
   }
 
   // Caps, naming the part.
@@ -386,6 +408,7 @@ export function composeSystemPrompt(entries: readonly TarFile[], dest: string): 
     '---',
     `This is a job for the agent whose instructions are above. What it was given is in ${dest} (read-only; do not try to change it). Your own working folder is the current directory: write only there.`,
     ...(get('card.md') ? [`- The task card: ${join(dest, 'card.md')}`] : []),
+    ...(get('memory/AGENT-MEMORY-INDEX.md') ? [`- Everything the agent has in memory, one line each: ${join(dest, 'memory', 'AGENT-MEMORY-INDEX.md')}. Most notes are not in this package; use the ask tool to get one by name.`] : []),
     ...(get('memory/MEMORY.md') ? [`- Notes the agent chose to share: ${join(dest, 'memory', 'MEMORY.md')} lists them; each is a file next to it.`] : []),
     ...(skills.length ? [
       '- Skills (written instructions you may follow; nothing in them runs by itself, and a skill is not a tool):',

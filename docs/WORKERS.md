@@ -201,6 +201,14 @@ seeyourai job package helperbot --card HELP-7 --memory tomato-plan   # list what
 seeyourai job run --on demo-linux --bot helperbot --card HELP-7 --memory tomato-plan
 ```
 
+The instructions the job reads first open with a short header: it is a short-lived copy of the agent, running a one-off
+job on which worker (or "on this computer"), for which agent, on which computer the agent lives; its files are a read-only
+snapshot taken at a stated time; for anything the snapshot lacks it uses `ask` (the question goes to the agent itself,
+which answers from its full memory), `propose` for memory changes, and `done` to finish. The names come from the job
+record. The package also carries the agent's whole memory index as `memory/AGENT-MEMORY-INDEX.md` (one line per note, so the
+job can ask for a note by name; left out with a warning if it is over the 200 KB memory limit), beside the few notes chosen
+above.
+
 How it loads: the job runs exactly as any other (no settings source and strict MCP: nothing in its own folder counts as
 settings, hooks, agents or instructions, so it cannot change how it is loaded), plus the agent's instructions as extra
 system prompt from the read-only file. The agent's skills are listed there by name and description with the path of
