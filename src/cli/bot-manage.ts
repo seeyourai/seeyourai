@@ -11,7 +11,7 @@ import { daemonOwner, otherDaemon } from '../lib/access/daemon-proof.ts'
 import { freshly, restartService, restartFleet, formatFleetResults } from '../commands/restart.ts'
 import { daemonServiceAction } from '../commands/daemon-service.ts'
 import { addOllamaBot } from '../commands/bot-create.ts'
-import { botServices, startHeld, stopHeld, bringUp, declaredBot, removeDeclaration, retireServices, setBotService, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
+import { bringUp, declaredBot, removeDeclaration, retireServices, setBotService, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
 import { cloneQuietly, createBot, NOT_SIGNED_IN_YET, type NewBotDeps } from '../commands/bot-new.ts'
 import { loginCheck, type MachineCheck } from '../commands/machine-check.ts'
 import { daemonMachine } from '../commands/ask-daemon.ts'
@@ -25,14 +25,7 @@ import type { Command } from './command.ts'
 import { readRetired } from '../lib/bot/retired-bots.ts'
 import { newBotRequest } from './bot-new-cli.ts'
 import { templateList } from '../lib/bot/bot-templates.ts'
-import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
-import { homedir } from 'node:os'
-import { declaredProjectsRoot } from '../lib/bot/provider.ts'
-import { harnessOf } from '../lib/harness/harness.ts'
-import { ownerAtTerminal } from '../commands/auth.ts'
-import { cliOwnerTerminal } from './owner-terminal.ts'
-import { brainRoot } from '../lib/core/brain-root.ts'
-import { moveAgentTo, MoveError } from '../lib/bot/agent-move.ts'
+import { inAgentSession } from '../lib/bot/lead-bot.ts'
 import { agentAbove } from '../lib/system/touch-id.ts'
 
 const list: Command = {
@@ -387,48 +380,4 @@ export async function reportReady(bot: DeclaredBot): Promise<boolean> {
   return false
 }
 
-const move: Command = {
-  name: 'move',
-  botVerb: true,
-  startsDaemon: false,
-  help: [
-    '  seeyourai agent move <agent> [--to DIR] [--dry-run] [--gitignore] [--trust-repo-root]   [whole computer] stop it, move its folder (default: <brain folder>/<agent>), update BOT_DIR and its Claude Code session history, start it again (owner at terminal)',
-  ],
-  run: cmdMove,
-}
-
-async function cmdMove(args: string[], daemon: DaemonStart): Promise<void> {
-  const { positionals, bools, values } = parseArgs(args, { boolFlags: ['dry-run', 'trust-repo-root', 'gitignore'], valueFlags: ['to'] })
-  const name = positionals[0]
-  if (!name || positionals.length !== 1) die('usage: seeyourai agent move <agent> [--to DIR] [--dry-run] [--gitignore] [--trust-repo-root]')
-  const bot = (await declaredBot(SEEYOURAI_HOME, name)) ?? die(`no such agent: ${name} (seeyourai agent list)`)
-  const dry = !!bools['dry-run']
-  if (!dry) {
-    const terminal = cliOwnerTerminal()
-    const refusal = cliOwnerRefusal(process.env, terminal.isTTY, "move an agent's folder")
-    if (refusal) die(refusal)
-    const why = await ownerAtTerminal({ seeyouraiHome: SEEYOURAI_HOME }, terminal, `move the agent ${name}'s folder`)
-    if (why) die(why.trim())
-  }
-  const deps = lifecycle(daemon)
-  try {
-    say(await moveAgentTo({
-      envPath: bot.envPath, name, to: values.to, brain: brainRoot(SEEYOURAI_HOME), dry,
-      userHome: homedir(),
-      projectsRoot: declaredProjectsRoot(bot.raw, SEEYOURAI_HOME, name),
-      harness: harnessOf(bot.raw).harness.kind,
-      trustRepoRoot: !!bools['trust-repo-root'], gitignore: !!bools.gitignore,
-      hasSession: () => hasSession(bot.session),
-      lock: fn => withBotLock(SEEYOURAI_HOME, name, 'restart', fn, 5000),
-      stop: async () => { await stopHeld(name, deps) },
-      stayedStopped: () => stayedStopped(name, deps),
-      start: () => startHeld(name, deps),
-      serviceFiles: async () => (await botServices(name, deps)).map(s => s.file),
-    }))
-  } catch (e) {
-    if (e instanceof MoveError) die(e.message)
-    throw e
-  }
-}
-
-export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, stop, service, restart, move, alias]
+export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, stop, service, restart, alias]
