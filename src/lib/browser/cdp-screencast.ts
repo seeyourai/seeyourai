@@ -158,6 +158,8 @@ export function fitViewer(v: ViewerSize): ViewerFit | null {
 }
 
 export interface ScreencastSession {
+  /** Change the pause between frame acks (see frameIntervalFor). */
+  setMinFrameInterval?: (ms: number) => void
   meta: () => ScreencastMeta
   resize: (width: number, height: number, scale?: number) => Promise<void>
   navigate: (url: string) => Promise<ControlResult & { url?: string }>
@@ -178,6 +180,12 @@ const clampDim = (n: number, lo: number, hi: number, dflt: number) => {
 }
 
 export const DEFAULT_MIN_FRAME_INTERVAL_MS = 200
+/** While a viewer plays H.264 the next frame is requested this soon after the last (about 30 fps at most). */
+export const VIDEO_MIN_FRAME_INTERVAL_MS = 33
+
+/** The pause between frame acks: short when someone plays video, the slow JPEG pace otherwise. */
+export const frameIntervalFor = (videoViewers: number): number =>
+  videoViewers > 0 ? VIDEO_MIN_FRAME_INTERVAL_MS : DEFAULT_MIN_FRAME_INTERVAL_MS
 
 /** No new frame for this long and the page is still: one lossless PNG replaces the JPEG. */
 export const DEFAULT_STILL_AFTER_MS = 400
@@ -227,7 +235,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   const now = opts.now ?? Date.now
   const schedule = opts.schedule ?? ((fn: () => void, ms: number) => setTimeout(fn, ms))
   const cancelSchedule = opts.cancelSchedule ?? ((t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>))
-  const minInterval = opts.minFrameIntervalMs ?? DEFAULT_MIN_FRAME_INTERVAL_MS
+  let minInterval = opts.minFrameIntervalMs ?? DEFAULT_MIN_FRAME_INTERVAL_MS
   const quality = opts.quality ?? 90
   let maxWidth = clampDim(opts.maxWidth ?? 960, 240, MAX_DEVICE_W, 960)
   let maxHeight = clampDim(opts.maxHeight ?? 720, 180, MAX_DEVICE_H, 720)
@@ -524,6 +532,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   })
 
   return {
+    setMinFrameInterval: (ms: number) => { if (Number.isFinite(ms) && ms >= 0) minInterval = ms },
     meta: () => currentMeta,
     async navigate(url: string) {
       const checked = checkNavigateUrl(url)
