@@ -1,7 +1,7 @@
 // What the "This computer" card shows, worked out from the insights answer: plain text, no DOM.
 
 import { bytes, relative } from './format.ts'
-import { LOW_DISK_BYTES, LOW_DISK_PCT, USAGE_CATEGORIES, type AgentUsage, type ComputerInsights, type UsageCategory } from '../lib/insights/types.ts'
+import { biggestDiskUser, diskSpace, USAGE_CATEGORIES, type AgentUsage, type ComputerInsights, type UsageCategory } from '../lib/insights/types.ts'
 
 export const CATEGORY_LABEL: Record<UsageCategory, string> = {
   messages: 'Messages', media: 'Media', logs: 'Logs', transcripts: 'Transcripts', brain: 'Brain',
@@ -59,17 +59,13 @@ export const agentRows = (i: ComputerInsights, now = Date.now()): AgentRow[] => 
 /** "Low disk: 8.2 GB free, See Your AI uses 3.1 GB (biggest: helperbot messages)" when free space is under 10% or 10 GB; else null. */
 export function lowDiskLine(i: ComputerInsights): string | null {
   const d = i.disk
-  if (!d || d.totalBytes <= 0) return null
-  if (d.freeBytes >= LOW_DISK_BYTES && d.freeBytes / d.totalBytes >= LOW_DISK_PCT / 100) return null
+  if (!d || !diskSpace(d)?.low) return null
   const gb = (n: number) => (n / 1024 ** 3).toFixed(1) + ' GB'
   let line = `Low disk: ${gb(d.freeBytes)} free`
   if (i.usage.measuredAt > 0) {
     line += `, See Your AI uses ${gb(i.usage.totalBytes)}`
-    const top = i.usage.agents[0]
-    if (top && top.bytes > 0) {
-      const cat = USAGE_CATEGORIES.reduce((b, c) => (top.categories[c].bytes > top.categories[b].bytes ? c : b), USAGE_CATEGORIES[0])
-      line += ` (biggest: ${top.name} ${CATEGORY_LABEL[cat].toLowerCase()})`
-    }
+    const biggest = biggestDiskUser(i.usage)
+    if (biggest) line += ` (biggest: ${biggest})`
   }
   return line
 }
