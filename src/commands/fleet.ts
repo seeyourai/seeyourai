@@ -27,7 +27,7 @@ import { createWorkingCache } from '../lib/bot/working-cache.ts'
 import { sharedRestartQueue } from './restart-queue.ts'
 import { isStale } from './stale-bots.ts'
 import { countActiveSubagents } from '../lib/claude/subagents.ts'
-import { observedModel, transcriptModel } from '../lib/claude/observed-model.ts'
+import { observedModelCached, transcriptModel } from '../lib/claude/observed-model.ts'
 import { deliveryStatus, type DeliveryStatus } from '../lib/channels/delivery.ts'
 import { computerSide, readDeliveryRecord } from './delivery.ts'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
@@ -405,7 +405,7 @@ export async function gatherFleet(opts: FleetOpts): Promise<Fleet> {
     // a failure here must never fail the fleet response.
     const [observed, uptimeSince, activeAgents] = s.running
       ? await Promise.all([
-        brief.harness ? null : observedModel(s.dir, projects).catch(() => null),
+        brief.harness ? null : observedModelCached(s.dir, projects).catch(() => null),
         sessionCreated(brief.session),
         // Skipping stopped bots also spares the readdir. Best-effort — never fails the fleet response.
         countActiveSubagents(s.dir, projects).catch(() => 0),

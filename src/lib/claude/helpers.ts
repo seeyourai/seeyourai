@@ -7,7 +7,8 @@
 // command's own description (never the command), a search pattern. Never a tool's output. Every
 // line is clipped and passes maskSecrets.
 //
-// Cached by path, size and mtime: an agent that wrote nothing since the last poll costs one stat.
+// Cached by path, size, mtime and inode: an agent that wrote nothing since the last poll costs one stat,
+// and one that wrote reads only the bytes appended.
 
 import { open, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
@@ -101,35 +102,84 @@ export function stepsOfTail(text: string, limit = STEP_LIMIT): HelperStep[] {
   return out.slice(-limit)
 }
 
-const tails = new Map<string, { size: number; mtimeMs: number; steps: HelperStep[] }>()
-const TAILS_MAX = 200
+/** What the step reader needs of the file system, injectable for tests. */
+export interface StepIo {
+  stat(file: string): Promise<{ size: number; mtimeMs: number; ino: number }>
+  /** The bytes in [from, to). */
+  read(file: string, from: number, to: number): Promise<Buffer>
+}
 
-/** The latest steps of one agent file (cached until it changes). [] when it cannot be read. */
-export async function readSteps(file: string, limit = STEP_LIMIT): Promise<HelperStep[]> {
-  try {
-    const st = await stat(file)
-    const had = tails.get(file)
-    if (had && had.size === st.size && had.mtimeMs === st.mtimeMs) return had.steps.slice(-limit)
-    const from = Math.max(0, st.size - TAIL_BYTES)
+export const nodeStepIo: StepIo = {
+  async stat(file) {
+    const s = await stat(file)
+    return { size: s.size, mtimeMs: s.mtimeMs, ino: s.ino }
+  },
+  async read(file, from, to) {
     const fh = await open(file, 'r')
-    let text: string
     try {
-      const buf = Buffer.alloc(st.size - from)
+      const buf = Buffer.alloc(Math.max(0, to - from))
       const { bytesRead } = await fh.read(buf, 0, buf.length, from)
-      text = buf.subarray(0, bytesRead).toString('utf8')
+      return buf.subarray(0, bytesRead)
     } finally {
       await fh.close()
     }
-    if (from > 0) text = text.slice(text.indexOf('\n') + 1) // the first line is cut
-    const steps = stepsOfTail(text, STEP_LIMIT)
+  },
+}
+
+interface TailEntry { size: number; mtimeMs: number; ino: number; offset: number; steps: HelperStep[] }
+const TAILS_MAX = 200
+
+/**
+ * The latest steps of agent files, remembered per file (path, size, mtime, inode). An unchanged file
+ * costs a stat. A file that grew is read only from where the last read ended (the end of its last
+ * complete line), and its new steps join the old; one that grew by more than a tail, shrank, or was
+ * replaced is read again as a tail. Each entry holds at most STEP_LIMIT one-line steps.
+ */
+export function createStepReader(io: StepIo = nodeStepIo, max = TAILS_MAX) {
+  const tails = new Map<string, TailEntry>()
+  const keep = (file: string, e: TailEntry) => {
     tails.delete(file)
-    tails.set(file, { size: st.size, mtimeMs: st.mtimeMs, steps })
-    if (tails.size > TAILS_MAX) tails.delete(tails.keys().next().value!)
-    return steps.slice(-limit)
-  } catch {
-    return []
+    tails.set(file, e)
+    if (tails.size > max) tails.delete(tails.keys().next().value!)
+  }
+  return {
+    get size() { return tails.size },
+    /** The latest steps of one agent file. [] when it cannot be read. */
+    async read(file: string, limit = STEP_LIMIT): Promise<HelperStep[]> {
+      try {
+        const st = await io.stat(file)
+        const had = tails.get(file)
+        if (had && had.size === st.size && had.mtimeMs === st.mtimeMs && had.ino === st.ino) {
+          keep(file, had)
+          return had.steps.slice(-limit)
+        }
+        if (had && had.ino === st.ino && st.size >= had.offset && st.size - had.offset <= TAIL_BYTES) {
+          const buf = await io.read(file, had.offset, st.size)
+          const nl = buf.lastIndexOf(10)
+          const added = nl >= 0 ? stepsOfTail(buf.subarray(0, nl + 1).toString('utf8'), STEP_LIMIT) : []
+          const steps = [...had.steps, ...added].slice(-STEP_LIMIT)
+          keep(file, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, offset: had.offset + nl + 1, steps })
+          return steps.slice(-limit)
+        }
+        const from = Math.max(0, st.size - TAIL_BYTES)
+        const buf = await io.read(file, from, st.size)
+        let text = buf.toString('utf8')
+        if (from > 0) text = text.slice(text.indexOf('\n') + 1) // the first line is cut
+        const steps = stepsOfTail(text, STEP_LIMIT)
+        const nl = buf.lastIndexOf(10)
+        keep(file, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, offset: nl >= 0 ? from + nl + 1 : from === 0 ? 0 : st.size, steps })
+        return steps.slice(-limit)
+      } catch {
+        return []
+      }
+    },
   }
 }
+
+const stepReader = createStepReader()
+
+/** The latest steps of one agent file (cached until it changes). [] when it cannot be read. */
+export const readSteps = (file: string, limit = STEP_LIMIT): Promise<HelperStep[]> => stepReader.read(file, limit)
 
 export interface HelperOpts {
   now?: number

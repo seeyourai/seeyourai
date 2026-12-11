@@ -8,6 +8,7 @@
 // `<synthetic>` (any model starting with `<`) is a local notice or API-error stand-in, so it
 // is skipped. The fleet endpoint polls this: every error is null, never a throw.
 
+import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { activeTranscript, projectsRoot, readTail, TAIL_BYTES, WIDE_TAIL_BYTES } from './transcript.ts'
 
 export interface ObservedModel {
@@ -16,7 +17,7 @@ export interface ObservedModel {
 }
 
 /** Scan a tail-read chunk backwards for the newest real (non-synthetic) model. */
-function newestModelInTail(tail: string, truncated: boolean): ObservedModel | null {
+export function newestModelInTail(tail: string, truncated: boolean): ObservedModel | null {
   const lines = tail.split('\n')
   // A TRUNCATED read starts mid-line, so its first line goes. Not otherwise: a fresh
   // transcript can be a handful of lines.
@@ -75,6 +76,97 @@ export function transcriptModel(transcript: string): ObservedModel | null {
     }
 
     return null
+  } catch {
+    return null
+  }
+}
+
+/** What the memo needs of the file system, injectable for tests. */
+export interface ModelIo {
+  stat(file: string): { size: number; mtimeMs: number; ino: number } | null
+  /** The bytes in [from, to). */
+  read(file: string, from: number, to: number): Buffer
+  /** The whole bounded read (transcriptModel). */
+  full(file: string): ObservedModel | null
+}
+
+export const nodeModelIo: ModelIo = {
+  stat(file) {
+    try {
+      const s = statSync(file)
+      return { size: s.size, mtimeMs: s.mtimeMs, ino: s.ino }
+    } catch {
+      return null
+    }
+  },
+  read(file, from, to) {
+    const fd = openSync(file, 'r')
+    try {
+      const buf = Buffer.allocUnsafe(Math.max(0, to - from))
+      const n = buf.length ? readSync(fd, buf, 0, buf.length, from) : 0
+      return buf.subarray(0, n)
+    } finally {
+      closeSync(fd)
+    }
+  },
+  full: transcriptModel,
+}
+
+interface MemoEntry { size: number; mtimeMs: number; ino: number; offset: number; value: ObservedModel | null }
+
+/**
+ * transcriptModel, remembered per file. An unchanged file costs a stat. A file that grew is read
+ * only from where the last read ended, and the newest real model in that part (when there is one)
+ * is the answer: whatever it holds is newer than all before it. A file that shrank or was replaced
+ * (new inode) is read again with the bounded tail read. Entries are a model name and a time, at
+ * most `max` of them.
+ */
+export function createModelMemo(io: ModelIo = nodeModelIo, max = 200) {
+  const entries = new Map<string, MemoEntry>()
+  const keep = (file: string, e: MemoEntry) => {
+    entries.delete(file)
+    entries.set(file, e)
+    if (entries.size > max) entries.delete(entries.keys().next().value!)
+  }
+  return {
+    get size() { return entries.size },
+    get(file: string): ObservedModel | null {
+      try {
+        const st = io.stat(file)
+        if (!st) { entries.delete(file); return null }
+        const prev = entries.get(file)
+        if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs && prev.ino === st.ino) {
+          keep(file, prev)
+          return prev.value
+        }
+        if (prev && prev.ino === st.ino && st.size >= prev.offset && st.size - prev.offset <= TAIL_BYTES) {
+          const buf = io.read(file, prev.offset, st.size)
+          const nl = buf.lastIndexOf(10)
+          const hit = nl >= 0 ? newestModelInTail(buf.subarray(0, nl + 1).toString('utf8'), false) : null
+          keep(file, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, offset: prev.offset + nl + 1, value: hit ?? prev.value })
+          return hit ?? prev.value
+        }
+        const value = io.full(file)
+        // Where the last complete line ends, so a line still being written is read whole next time.
+        const from = Math.max(0, st.size - TAIL_BYTES)
+        const nl = io.read(file, from, st.size).lastIndexOf(10)
+        const offset = nl >= 0 ? from + nl + 1 : from === 0 ? 0 : st.size
+        keep(file, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, offset, value })
+        return value
+      } catch {
+        return null
+      }
+    },
+  }
+}
+
+const memo = createModelMemo()
+
+/** observedModel with the memo: what the fleet poll asks for. */
+export async function observedModelCached(botDir: string, root = projectsRoot()): Promise<ObservedModel | null> {
+  try {
+    const transcript = activeTranscript(botDir, root)
+    return transcript ? memo.get(transcript) : null
   } catch {
     return null
   }
