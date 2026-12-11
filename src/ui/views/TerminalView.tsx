@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type TermSessions } from '../api.ts'
 import { usePoll } from '../hooks.ts'
+import { useAccess } from '../components/AccessBanner.tsx'
+import { isTerminalOffError, TERMINAL_SWITCH_HREF } from '../access-state.ts'
 import { TerminalRenderer } from '../components/TerminalRenderer.tsx'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { AttachHint } from '../components/AttachHint.tsx'
@@ -122,9 +124,11 @@ function useTerminalPoll<T>(
 }
 
 function TerminalReadError({ error, retry }: { error: string; retry: () => void }) {
+  const { access } = useAccess()
   return (
     <div className="flex flex-col items-start gap-2">
       <ErrorBox error={error} />
+      {isTerminalOffError(error) && access?.owner && <a className="small underline" href={TERMINAL_SWITCH_HREF} data-testid="terminal-off-link">Turn it on on the Access page</a>}
       <Button variant="outline" size="sm" onClick={retry}>Retry</Button>
     </div>
   )

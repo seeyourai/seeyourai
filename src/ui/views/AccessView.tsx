@@ -11,7 +11,7 @@
 // Never throws while rendering: every value from the server is treated as
 // possibly missing.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { GRANTABLE_LEVELS, levelOf } from '../access-levels.ts'
 import { LevelName } from '../components/LevelName.tsx'
 import { api, type DeviceRequestInfo, type DevicesState, type SessionInfo, type GrantableScope, type SessionScope, type ShortSignInInfo, type SignInInfo, type TlsInfo } from '../api.ts'
@@ -28,7 +28,7 @@ import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
 import { AddPasskey } from '../components/AddPasskey.tsx'
 import { SetPinForm } from '../components/SetPinForm.tsx'
 import { appLine } from '../app-version-report.ts'
-import { pinOffer, requireSwitch } from '../access-state.ts'
+import { pinOffer, requireSwitch, terminalSwitchView } from '../access-state.ts'
 import type { AccessInfo } from '../api.ts'
 
 const IPV4_RE = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/
@@ -165,6 +165,9 @@ const ago = (ms: unknown, now = Date.now()): string => {
 }
 
 function DevicesPanel() {
+  const { access, setAccess } = useAccess()
+  const computerTerminal = access ? access.terminal : undefined
+  useEffect(() => { if (computerTerminal === false && location.hash === '#terminal-notice') document.getElementById('terminal-notice')?.scrollIntoView() }, [computerTerminal])
   const st = usePoll(() => api.devices(), 5000)
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
@@ -273,12 +276,18 @@ function DevicesPanel() {
       </Section>
       <Section title="Approved devices">
         <Card className="gap-2 px-4">
+          {computerTerminal === false && (
+            <div className="flex flex-wrap items-center gap-2" id="terminal-notice" data-testid="terminal-off-notice">
+              <p className="small flex-[1_1_200px]"><strong>Terminal is off for this whole computer.</strong> No device can open it until it is turned on.</p>
+              {access?.owner && <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => { setBusy('terminal'); api.setTerminal(true).then(setAccess).catch(e => setNote({ ok: false, text: e instanceof Error ? e.message : String(e) })).finally(() => setBusy(null)) }} data-testid="terminal-notice-on">Turn on</Button>}
+            </div>
+          )}
           {d && devices.length === 0 && <p className="muted small">None yet.</p>}
           {devices.map(s => typeof s.deviceId === 'string' && s.deviceId
-            ? <DeviceRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.name ?? s.label ?? 'this device'))} onRenamed={() => { st.reload(); void refreshDeviceNames() }} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.name ?? s.label ?? 'this device'))} onScope={sc => void setScope(s.id, sc, String(s.name ?? s.label ?? 'this device'))} onMakeOwner={() => void makeOwner(s.id, String(s.name ?? s.label ?? 'this device'))} />
-            : <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this device'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this device'))} onScope={sc => void setScope(s.id, sc, String(s.label ?? 'this device'))} />)}
+            ? <DeviceRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.name ?? s.label ?? 'this device'))} onRenamed={() => { st.reload(); void refreshDeviceNames() }} computerTerminal={computerTerminal} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.name ?? s.label ?? 'this device'))} onScope={sc => void setScope(s.id, sc, String(s.name ?? s.label ?? 'this device'))} onMakeOwner={() => void makeOwner(s.id, String(s.name ?? s.label ?? 'this device'))} />
+            : <SessionRow key={s.id} computerTerminal={computerTerminal} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this device'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this device'))} onScope={sc => void setScope(s.id, sc, String(s.label ?? 'this device'))} />)}
           {logins.length > 0 && <p className="tiny faint mt-3">PIN / password / passkey sign-ins</p>}
-          {logins.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this session'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this session'))} onScope={sc => void setScope(s.id, sc, String(s.label ?? 'this session'))} />)}
+          {logins.map(s => <SessionRow key={s.id} computerTerminal={computerTerminal} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this session'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this session'))} onScope={sc => void setScope(s.id, sc, String(s.label ?? 'this session'))} />)}
           {sessions.some(s => s.scope === 'owner') && (
             <div className="access-row" data-testid="owner-list">
               <span className="small flex-[1_1_240px]">
@@ -311,8 +320,8 @@ const SCOPE_LABEL: Record<SessionScope, string> = { owner: 'Owner', full: 'Full'
  * when it was approved and when it was last seen. Renaming needs the owner's own signed-in
  * session; the server says so when it is not.
  */
-export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, onScope, onMakeOwner, rename = api.deviceRename }: {
-  s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onRenamed: () => void; onCapability?: (name: string, on: boolean) => void; onScope?: (scope: SessionScope) => void; onMakeOwner?: () => void
+export function DeviceRow({ computerTerminal, s, mine, busy, onRevoke, onRenamed, onCapability, onScope, onMakeOwner, rename = api.deviceRename }: {
+  computerTerminal?: boolean; s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onRenamed: () => void; onCapability?: (name: string, on: boolean) => void; onScope?: (scope: SessionScope) => void; onMakeOwner?: () => void
   rename?: (id: string, name: string) => Promise<unknown>
 }) {
   const id = String(s.deviceId ?? '')
@@ -373,12 +382,15 @@ export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, on
           {GRANTABLE_LEVELS.map(l => <option key={l.value} value={l.value}>{scope === 'owner' ? 'Lower to ' : ''}{l.label} ({l.github})</option>)}
         </select>
       )}
-      {onCapability && caps.map(([cap, on]) => (
-        <label key={cap} className="row gap-1.5 small flex-none cursor-pointer">
-          <Switch checked={on} disabled={busy} onCheckedChange={v => onCapability(cap, v)} aria-label={`${CAPABILITY_LABEL[cap] ?? cap} for ${name}`} />
-          <span className="pl-1">{CAPABILITY_LABEL[cap] ?? cap}</span>
-        </label>
-      ))}
+      {onCapability && caps.map(([cap, on]) => {
+        const v = cap === 'terminal' ? terminalSwitchView(computerTerminal, on, busy) : { checked: on, disabled: busy, hint: null }
+        return (
+          <label key={cap} className="row gap-1.5 small flex-none cursor-pointer">
+            <Switch checked={v.checked} disabled={v.disabled} onCheckedChange={x => onCapability(cap, x)} aria-label={`${CAPABILITY_LABEL[cap] ?? cap} for ${name}`} />
+            <span className="pl-1">{CAPABILITY_LABEL[cap] ?? cap}{v.hint && <span className="tiny faint" data-testid="terminal-row-hint"> · {v.hint}</span>}</span>
+          </label>
+        )
+      })}
       {onMakeOwner && scope !== 'owner' && (
         <Button variant="outline" size="sm" disabled={busy || mine || s.secure !== true} title={s.secure !== true ? 'Owner is granted only to a device on the https address. It can ask again from there.' : undefined} onClick={onMakeOwner}>Make Owner</Button>
       )}
@@ -389,7 +401,7 @@ export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, on
 
 
 
-function SessionRow({ s, mine, busy, onRevoke, onCapability, onScope }: { s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onCapability: (name: string, on: boolean) => void; onScope?: (scope: SessionScope) => void }) {
+function SessionRow({ computerTerminal, s, mine, busy, onRevoke, onCapability, onScope }: { computerTerminal?: boolean; s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onCapability: (name: string, on: boolean) => void; onScope?: (scope: SessionScope) => void }) {
   const where = [s.ip ? String(s.ip) : '', s.hostname ? `(${String(s.hostname)})` : ''].filter(Boolean).join(' ')
   const scope: SessionScope = levelOf(s.scope)
   const caps = (scope === 'full' || scope === 'owner') && s.capabilities && typeof s.capabilities === 'object' ? Object.entries(s.capabilities).filter((e): e is [string, boolean] => typeof e[1] === 'boolean') : []
@@ -414,12 +426,15 @@ function SessionRow({ s, mine, busy, onRevoke, onCapability, onScope }: { s: Ses
           {GRANTABLE_LEVELS.map(l => <option key={l.value} value={l.value}>{scope === 'owner' ? 'Lower to ' : ''}{l.label} ({l.github})</option>)}
         </select>
       )}
-      {caps.map(([name, on]) => (
-        <label key={name} className="row gap-1.5 small flex-none cursor-pointer">
-          <Switch checked={on} disabled={busy} onCheckedChange={v => onCapability(name, v)} aria-label={`${CAPABILITY_LABEL[name] ?? name} for ${String(s.label ?? 'this session')}`} />
-          <span className="pl-1">{CAPABILITY_LABEL[name] ?? name}</span>
-        </label>
-      ))}
+      {caps.map(([name, on]) => {
+        const v = name === 'terminal' ? terminalSwitchView(computerTerminal, on, busy) : { checked: on, disabled: busy, hint: null }
+        return (
+          <label key={name} className="row gap-1.5 small flex-none cursor-pointer">
+            <Switch checked={v.checked} disabled={v.disabled} onCheckedChange={x => onCapability(name, x)} aria-label={`${CAPABILITY_LABEL[name] ?? name} for ${String(s.label ?? 'this session')}`} />
+            <span className="pl-1">{CAPABILITY_LABEL[name] ?? name}{v.hint && <span className="tiny faint"> · {v.hint}</span>}</span>
+          </label>
+        )
+      })}
       <Button variant="outline" size="sm" disabled={busy} onClick={onRevoke}>Revoke</Button>
     </div>
   )
