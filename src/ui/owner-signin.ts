@@ -4,6 +4,7 @@
 // This file is the logic with no DOM, so tests can run it; the sheet is components/OwnerSignInSheet.tsx.
 
 import { signInText, type SignInMethod } from '../lib/access/sign-in-text.ts'
+import { FRESH_PROOF_MS } from '../lib/access/scope-policy.ts'
 import { ACCESS_CHANGED } from './access-state.ts'
 
 export type { SignInMethod }
@@ -54,12 +55,50 @@ export function offeredMethods(r: OwnerRefusal, browser: { passkeys: boolean }):
 /** The one line the sheet leads with: what this computer has, or why a passkey is not offered here. */
 export function sheetNote(r: OwnerRefusal, offered: SignInMethod[]): string {
   if (offered.length === 0 && r.canSetPin) return 'Nothing to sign in with is set up on this computer yet. Choose a PIN here: it is set now, and you are signed in with it.'
-  if (offered.length === 0 && r.methods.includes('passkey') && !r.setUp.pin && !r.setUp.password) {
-    return 'Only a passkey is set up, and this address cannot use it. Open the dashboard on its secure (https) address, or at this computer run: seeyourai auth pin'
+  if (passkeyNeedsSecureAddress(r, offered)) {
+    return 'Only a passkey is set up, and a passkey cannot be used on a plain http address like this one. Open this page on its secure (https) address, or on this computer itself. Or, at this computer, run: seeyourai auth pin'
   }
   if (offered.length === 0 && r.text) return r.text
   if (offered.length === 0) return 'Nothing to sign in with is set up on this computer yet. At this computer, run: seeyourai auth pin'
   return r.text
+}
+
+/** The only way in is a passkey, and this browser cannot make one (no secure address): there is no button that works. */
+export function passkeyNeedsSecureAddress(r: OwnerRefusal, offered: SignInMethod[]): boolean {
+  return offered.length === 0 && r.methods.includes('passkey') && !r.methods.some(m => m !== 'passkey') && !r.canSetPin
+}
+
+/** Where to open this page so a passkey works: its https address (not offered when it is already https), and this computer itself. */
+export function secureAddresses(loc: { protocol: string; hostname: string; port: string }): { https: string | null; computer: string } {
+  const port = loc.port ? `:${loc.port}` : ''
+  return {
+    https: loc.protocol === 'http:' && !pageIsLocal(loc.hostname) ? `https://${loc.hostname}/` : null,
+    computer: `http://localhost${port}/`,
+  }
+}
+
+/** "Confirmed: Owner actions open for 5 minutes", from the real window (lib/access/scope-policy), never a typed number. */
+export function confirmedNote(ms: number = FRESH_PROOF_MS): string {
+  const mins = Math.round(ms / 60000)
+  return `Confirmed: Owner actions open for ${mins} ${mins === 1 ? 'minute' : 'minutes'}`
+}
+
+/**
+ * The one place a refusal becomes a sheet. Given an answer (status + body) and a way to ask again:
+ * when it is an owner refusal (confirm it is you, owner-only, no session) and the person signs in, the
+ * action runs again ONCE and that answer is returned as it is. A second refusal is not asked about
+ * again (no loop). Anything else, or a closed sheet, returns the first answer untouched.
+ */
+export async function retryAfterSignIn<R extends { status: number }>(
+  first: R,
+  body: unknown,
+  action: string,
+  retry: () => Promise<R>,
+  ask: (r: OwnerRefusal) => Promise<boolean> = askOwnerSignIn,
+): Promise<{ res: R; retried: boolean }> {
+  const refusal = ownerRefusalOf(first.status, body, action)
+  if (!refusal || !(await ask(refusal))) return { res: first, retried: false }
+  return { res: await retry(), retried: true }
 }
 
 /**

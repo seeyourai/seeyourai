@@ -24,6 +24,13 @@ async function signInWithPin(p: Page, base: string, next = '/'): Promise<void> {
   await settle(p)
 }
 
+/** Open the quiet Account row (sidebar, in Other) to reach Unlock owner actions and Sign out. */
+async function openAccount(p: Page): Promise<void> {
+  const t = p.locator('[data-testid="account-toggle"]:visible').first()
+  await t.waitFor({ state: 'visible', timeout: 10_000 })
+  await t.click()
+}
+
 /** Answer the "Confirm it's you" sheet with the PIN. */
 async function confirmInSheet(p: Page): Promise<void> {
   await p.locator(SHEET_SECRET).fill(PIN)
@@ -76,10 +83,13 @@ flow('b. step-up: past 5 minutes, the computer itself still starts an agent, and
   await until(() => j.inst.sessions.has('helperbot'), true)
   await expect(page.locator(SHEET_SECRET).isVisible()).resolves.toBe(false)
   // The menu offers to unlock the rest: the same sheet, in place; then the offer is gone, no reload.
+  await openAccount(page)
   await page.locator('[data-testid="access-unlock"]').click()
   await page.locator(SHEET_SECRET).waitFor({ state: 'visible', timeout: 10_000 })
   await confirmInSheet(page)
+  await expect(page.locator('[data-testid="owner-confirmed"]').innerText()).resolves.toBe('Confirmed: Owner actions open for 5 minutes')
   await until(async () => page.locator('[data-testid="access-unlock"]').isVisible(), false)
+  await expect(page.locator('[data-testid="account-line"]').innerText()).resolves.toBe('Owner')
   await expect(page.locator('[data-testid="access-signout"]').isVisible()).resolves.toBe(true)
 })
 
@@ -89,6 +99,7 @@ flow('b. step-up: a wrong PIN says so and keeps the sheet open', async j => {
   await signInWithPin(page, j.inst.local(), '/bot/helperbot')
   await ageSessions(j.inst.home, FRESH_PROOF_MS + 1000)
   await page.reload()
+  await openAccount(page)
   await page.locator('[data-testid="access-unlock"]').click()
   await page.locator(SHEET_SECRET).fill('000000')
   await page.getByRole('button', { name: 'Sign in and continue' }).click()

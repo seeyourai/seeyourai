@@ -41,6 +41,26 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('[data-testid=owner-signin]')`,
     final: `document.body.innerText.includes('Confirm it')`,
   }),
+  // Passkey is the only way in and this page is on plain http: the sheet says so, with where to open it instead.
+  shot('owner-signin-passkey-http-phone', 'A phone on plain http, where only a passkey is set up: the sheet says a passkey cannot be used here and links to the https address and to this computer, no dead button', 'home-channels', {
+    motion: 'reduce', size: [390, 844], storage: { 'sya:access-banner-dismissed': '0' }, path: '/', ready: drawn,
+    answer: { '**/api/access': { ...ACCESS, owner: true, signIn: 'on' } },
+    act: async page => {
+      // A plain-http address has no WebAuthn: take it away from this page, as the browser does there.
+      await page.evaluate(() => { Object.defineProperty(window, 'PublicKeyCredential', { value: undefined, configurable: true }) })
+      await page.route('**/api/access/profile', r => r.fulfill({ status: 403, json: { error: 'confirm it is you', reason: 'confirm-it-is-you', scope: 'chat', signIn: { methods: ['passkey'], setUp: { pin: false, password: false, passkeys: 1 }, text: 'Use your passkey.' } } }))
+      await page.click('[data-testid=lock-it-down]')
+      await page.click('[data-testid=confirm-lock]')
+    },
+    then: `!!document.querySelector('[data-testid=owner-signin-secure-links]')`,
+  }),
+  // The quiet Account row in Other, opened: how this browser is signed in, Unlock owner actions and Sign out.
+  shot('account-row-desktop', 'A wide screen: the sidebar Other section with a quiet Account row under Sign-in & devices, opened to show "Signed in · PIN", Unlock owner actions and Sign out', 'home-channels', {
+    motion: 'reduce', size: [1280, 800], path: '/', ready: `!!document.querySelector('[data-testid=account-toggle]') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`,
+    answer: { '**/api/access': { ...ACCESS, owner: false, session: true, signedInWith: 'PIN', signIn: 'on' } },
+    act: async page => { const t = page.locator('[data-testid=account-toggle]:visible').first(); await t.click(); await t.scrollIntoViewIfNeeded(); await page.locator('[data-testid=account-menu]').scrollIntoViewIfNeeded() },
+    then: `!!document.querySelector('[data-testid=account-menu]')`,
+  }),
   // A fresh install, in the browser on the computer itself: nothing is set up, so the sheet offers to set a PIN right there.
   shot('owner-signin-set-pin-phone', "A phone-size window on the computer itself with nothing to sign in with yet: the sheet says to choose a PIN here, with two boxes and Set PIN and continue, and no terminal command", 'home-channels', {
     motion: 'reduce', size: [390, 844], storage: { 'sya:access-banner-dismissed': '0' }, path: '/', ready: drawn,

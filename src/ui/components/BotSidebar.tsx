@@ -29,13 +29,13 @@ import { BotRowMenu } from './BotRowMenu.tsx'
 import { GroupLabel, NewGroupButton, useBotGroups, type BotGroupsApi } from './BotGroups.tsx'
 import { computersAction } from '../app-computers.ts'
 import { MenuPanel, pageActions } from './NavMenu.tsx'
-import { AccessActions } from './AccessActions.tsx'
+import { AccountItem } from './AccountItem.tsx'
 import { VersionText } from './DashboardVersion.tsx'
 import { ThemeToggle } from './ThemeRow.tsx'
 import { Wordmark } from './Wordmark.tsx'
 import { Badge } from './ui/badge.tsx'
 import {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
+  Sidebar, SidebarContent, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator, SidebarTrigger, useSidebar,
 } from './ui/sidebar.tsx'
 
@@ -111,6 +111,7 @@ function Places({ route }: { route: SidebarRoute }) {
           </SidebarMenuButton>
         </SidebarMenuItem>
   )
+  const account = <SidebarMenuItem key="account"><AccountItem variant="sidebar" /></SidebarMenuItem>
   return (
     <>
       <SidebarGroup className="pt-0" data-testid="sidebar-places">
@@ -118,13 +119,13 @@ function Places({ route }: { route: SidebarRoute }) {
       </SidebarGroup>
       <SidebarGroup data-testid="sidebar-other">
         <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">{OTHER_LABEL}</SidebarGroupLabel>
-        <SidebarMenu aria-label={OTHER_LABEL}>{items.slice(split).map(row)}</SidebarMenu>
+        <SidebarMenu aria-label={OTHER_LABEL}>{[...items.slice(split).flatMap(i => i.id === 'access' ? [row(i), account] : [row(i)]), ...(items.some(i => i.id === 'access') ? [] : [account])]}</SidebarMenu>
       </SidebarGroup>
     </>
   )
 }
 
-/** At the foot of the column: unlock full access and Sign out (AccessActions). */
+/** The column: agents, pages, and Account (unlock owner actions, Sign out) in the Other section. */
 export function BotSidebar({ route }: { route: SidebarRoute }) {
   const { bots, factsOf, needCount, list } = useBotList()
   useBotNames()
@@ -231,15 +232,10 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
         {isMobile && (
           <SidebarGroup className="border-t border-sidebar-border">
             <MenuPanel items={menuItems(route).filter(i => !TOP.includes(i.id))} id="sidebar-menu" onPick={close} actions={{ ...pageActions, computers: typeof window === 'undefined' ? null : computersAction(window) }} />
-            <AccessActions onPick={close} />
           </SidebarGroup>
         )}
         <SidebarGroup className="pt-0"><VersionText /></SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className={`gap-0 p-0${!isMobile ? ' border-t border-sidebar-border' : ''}`}>
-        {/* Unlock and Sign out (any session; a shared device's Sign out is this one too). */}
-        {!isMobile && <AccessActions />}
-      </SidebarFooter>
     </Sidebar>
   )
 }

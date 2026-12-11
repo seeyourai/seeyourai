@@ -49,6 +49,8 @@ export type Admitted = {
   proofAt?: number
   /** Which session it is (the digest of its token: never the token), so something kept for it (a push subscription) can be checked against it later. */
   sessionKey?: string
+  /** How the session signed in (passkey, password, PIN, recovery code, approved device), only to say so in the page. Decides nothing. */
+  sessionMethod?: string
   /** The session was made at http://localhost: its cookie reaches every localhost port, so Owner actions from it want fresh proof (commands/route-kit). */
   local?: true
   /** What this computer has to sign in with, for a refusal to tell (lib/access/sign-in-have). Describes, never grants. */
@@ -193,7 +195,7 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const ownScope = sessionRec ? sessionScope(sessionRec, now()) : undefined
     const scope: SessionScope | undefined = !ownScope ? undefined : !staleLocal ? ownScope : atComputer ? lowerOf(ownScope, STALE_LOCAL_SCOPE) : 'chat'
     const sessionKey = sessionRec ? await digest(token!) : undefined
-    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}), ...(sessionRec?.local ? { local: true as const } : {}), ...(atComputer ? { atComputer: true as const } : {}) })
+    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec?.method ? { sessionMethod: sessionRec.method } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}), ...(sessionRec?.local ? { local: true as const } : {}), ...(atComputer ? { atComputer: true as const } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
       // Signing in, confirming it is you and the one-time link from \`seeyourai auth browser\` work whatever session the
       // browser already has: they are how a session that is too old, or too low, is replaced.

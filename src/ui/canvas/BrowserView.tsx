@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftIcon, ArrowRightIcon, GlobeIcon, RotateCwIcon } from 'lucide-react'
 import { cn } from 'cn'
-import { browserSocketUrl } from '../api.ts'
+import { browserSocketUrl, reconnectAfterSignIn } from '../api.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { containRect, createSizeReporter, requestedSize } from './browser-size.ts'
@@ -161,19 +161,12 @@ export function BrowserBody({ bot }: { bot: string }) {
           return
         }
         if (!openedOnce) {
-          // Check status endpoint to distinguish 403 owner-only from a transient drop.
-          void fetch(`/api/bot/${encodeURIComponent(bot)}/browser`, { cache: 'no-store' })
-            .then(r => {
-              if (gone) return
-              if (r.status === 403) {
-                setDenied('Sign in as the owner to view the live browser.')
-              } else {
-                reconnectTimer = setTimeout(connect, 1500)
-              }
-            })
-            .catch(() => {
-              if (!gone) reconnectTimer = setTimeout(connect, 1500)
-            })
+          // A confirm-it-is-you refusal opens the sign-in sheet; once signed in, reconnect. Else it was a drop or owner-only.
+          void reconnectAfterSignIn(`/api/bot/${encodeURIComponent(bot)}/browser`, 'see the live browser').then(ok => {
+            if (gone) return
+            if (ok === 'denied') setDenied('Sign in as the owner to view the live browser.')
+            else reconnectTimer = setTimeout(connect, ok === 'signed-in' ? 0 : 1500)
+          })
           return
         }
         reconnectTimer = setTimeout(connect, 1500)

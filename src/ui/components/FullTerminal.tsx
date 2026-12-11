@@ -14,7 +14,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { api, ApiError, terminalSocketUrl, type TermAccess } from '../api.ts'
+import { api, ApiError, reconnectAfterSignIn, terminalSocketUrl, type TermAccess } from '../api.ts'
 import { keyBytes, withCtrl, type RowKey } from '../terminal-key-row.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -172,10 +172,7 @@ function FullTerminal({ name }: { name: string }) {
       if (opened || e.code !== 1006) return
       // A failed upgrade hides its HTTP response from WebSocket. The access check can still
       // read the refusal if the proof expired since the first check.
-      let asked = false
-      void api.termAccess({ signal, confirmFresh: () => { asked = true; return true } })
-        .then(access => { if (!signal.aborted && asked && access.allowed) setAttempt(a => a + 1) })
-        .catch(() => { /* keep the connection error and Reconnect */ })
+      void reconnectAfterSignIn('/api/terminal-access', 'open Terminal', signal).then(ok => { if (ok === 'signed-in' && !signal.aborted) setAttempt(a => a + 1) })
     }
     const typed = t.onData(d => {
       if (ctrl.current) { sticky(false); send(withCtrl(d)) } else send(d)

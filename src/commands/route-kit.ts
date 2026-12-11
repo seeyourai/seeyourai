@@ -27,6 +27,8 @@ export interface RouteCtx {
   proofAt?: Admitted['proofAt']
   /** Which session this is (a digest, lib/access/gate), when admitted via 'session'. */
   sessionKey?: Admitted['sessionKey']
+  /** How that session signed in, to say so in the page. */
+  sessionMethod?: Admitted['sessionMethod']
   /** Made at http://localhost: Owner needs fresh proof (see isOwnerSession). */
   local?: Admitted['local']
   /** What this computer has to sign in with (lib/access/sign-in-have): refusals carry it so the page can offer it. */

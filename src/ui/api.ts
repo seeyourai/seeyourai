@@ -12,7 +12,7 @@ import type { QueueRun, QueueStatus } from '../lib/jobs/work-queue-defaults.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { Surface } from '../lib/channels/surface.ts'
 import { currentSurface } from './surface.ts'
-import { actionFor, askOwnerSignIn, hasOwnerSignInHost, ownerRefusalOf } from './owner-signin.ts'
+import { actionFor, hasOwnerSignInHost, retryAfterSignIn } from './owner-signin.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import type { ChatReceipt } from '../lib/channels/chat-receipts.ts'
 import type { SearchHit } from '../lib/channels/chat-search.ts'
@@ -825,22 +825,40 @@ async function request(
   const res = await send(path, o)
   if (res.ok) return res
   const body: unknown = await res.json().catch(() => null)
-  // "Only the owner can change this": sign in right here, then do what was tapped, once more.
-  // A foreground read can also ask for fresh proof. Background reads leave the sheet alone.
+  // "Only the owner can change this" / "confirm it is you", on ANY call (read or write): sign in right here,
+  // then do what was asked once more. Only a refusal of a sign-in too old (confirm-it-is-you) opens the sheet for a
+  // read that the person asked for (confirmFresh given); a background poll never pops the sheet by itself, and a
+  // plain owner-only read stays a state the page shows.
   const write = (o.method ?? 'GET') !== 'GET'
-  const refusal = (write || o.confirmFresh) && !o.signal?.aborted && hasOwnerSignInHost()
-    ? ownerRefusalOf(res.status, body, o.action ?? actionFor(path))
-    : null
-  if (refusal && (write || (refusal.reason === 'confirm-it-is-you' && o.confirmFresh?.()))
-    && (await askOwnerSignIn(refusal)) && !o.signal?.aborted) {
-    const again = await send(path, o)
-    if (again.ok) return again
-    const body2: unknown = await again.json().catch(() => null)
-    signInIfAsked(again.status, body2)
-    throw new ApiError((body2 as { error?: string } | null)?.error || `HTTP ${again.status}`, again.status, (body2 as { reason?: string } | null)?.reason)
+  const canAsk = !o.signal?.aborted && hasOwnerSignInHost()
+  let last = res
+  let lastBody = body
+  if (canAsk) {
+    const isConfirm = (body as { reason?: unknown } | null)?.reason === 'confirm-it-is-you'
+    if (write || (isConfirm && o.confirmFresh?.() === true)) {
+      const r = await retryAfterSignIn(res, body, o.action ?? actionFor(path), () => send(path, o))
+      if (r.retried && !o.signal?.aborted) {
+        if (r.res.ok) return r.res
+        last = r.res
+        lastBody = await r.res.json().catch(() => null)
+      }
+    }
   }
-  signInIfAsked(res.status, body)
-  throw new ApiError((body as { error?: string } | null)?.error || `HTTP ${res.status}`, res.status, (body as { reason?: string } | null)?.reason)
+  signInIfAsked(last.status, lastBody)
+  throw new ApiError((lastBody as { error?: string } | null)?.error || `HTTP ${last.status}`, last.status, (lastBody as { reason?: string } | null)?.reason)
+}
+
+/**
+ * A socket that failed to open hides its HTTP refusal from the page. Ask the same gate with a plain GET
+ * (`probePath`): when it says "confirm it is you" the sheet opens. Answers 'signed-in' (reconnect now),
+ * 'denied' (a 403 that signing in here would not fix, or the sheet was closed) or 'none' (not a refusal: retry later).
+ */
+export async function reconnectAfterSignIn(probePath: string, action: string, signal?: AbortSignal): Promise<'signed-in' | 'denied' | 'none'> {
+  let asked = false
+  try {
+    await request(probePath, { action, ...(signal ? { signal } : {}), confirmFresh: () => { asked = true; return true } })
+  } catch (e) { return e instanceof ApiError && e.status === 403 ? 'denied' : 'none' }
+  return asked && !signal?.aborted ? 'signed-in' : 'none'
 }
 
 function send(

@@ -18,6 +18,10 @@ export interface AccessState {
   /** This is the computer itself (a first PIN can be set here with no sign-in). */
   atComputer: boolean
   remoteSignIn?: { pin: boolean; password: boolean }
+  /** How this session signed in, as the daemon names it (PIN, passkey, ...). */
+  signedInWith?: string
+  /** This page is on the computer itself (loopback), for the line when there is no session. */
+  local?: boolean
 }
 
 /** Until /api/access answers: every page shown, as before; no unlock, no sign out. */
@@ -41,17 +45,26 @@ export function accessFrom(d: unknown): AccessState {
     password: b.password === true,
     passkeys: typeof b.passkeys === 'number' ? b.passkeys : 0,
     atComputer: b.atComputer === true,
+    ...(typeof b.signedInWith === 'string' ? { signedInWith: b.signedInWith } : {}),
     ...(rs ? { remoteSignIn: { pin: rs.pin === true, password: rs.password === true } } : {}),
   }
 }
 
-/** "It's me: unlock full access": whenever this browser is not the owner right now. */
+/** The Account row's second line: how this browser is signed in. */
+export function accountLine(a: AccessState): string {
+  if (!a.loaded) return ''
+  if (a.owner && a.session) return 'Owner'
+  if (a.session) return a.signedInWith ? `Signed in · ${a.signedInWith.toLowerCase() === 'pin' ? 'PIN' : a.signedInWith.toLowerCase()}` : 'Signed in'
+  return a.local || a.atComputer ? 'This computer' : 'Not signed in'
+}
+
+/** "Unlock owner actions": whenever this browser is not the owner right now. */
 export const showUnlock = (a: AccessState): boolean => a.loaded && !a.owner
 
 /** Sign out: whenever there is a session to end. */
 export const showSignOut = (a: AccessState): boolean => a.loaded && a.session
 
-export const UNLOCK_LABEL = "It's me: unlock full access"
+export const UNLOCK_LABEL = "Unlock owner actions"
 
 /**
  * The PIN box on the Access page: "set" when none exists (the owner's browser, or the computer itself), "change"
