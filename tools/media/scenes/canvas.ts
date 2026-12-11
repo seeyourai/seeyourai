@@ -222,6 +222,18 @@ export const scenes: Scene[] = [
     act: async page => { await page.getByRole('button', { name: 'Close the canvas' }).click() },
     then: `!document.querySelector('.canvas-pane') && !!document.querySelector('.chat-scroll')`, final: `!document.querySelector('.canvas-pane')`,
   }),
+  ...([PHONE, [1280, 800]] as [number, number][]).map(size => {
+    const phone = size[0] === PHONE[0]
+    // The offer: a chip above the message box on a phone (nothing else covers it), a small button over the chat on a wide screen.
+    const offered = `!document.querySelector('.canvas-pane') && !!document.querySelector('.chat-scroll') && ${phone
+      ? `!!document.querySelector('.canvas-reopen .canvas-chip') && !!(${at('.canvas-reopen .canvas-chip')})?.closest('.canvas-chip')`
+      : `[...document.querySelectorAll('.canvas-reopen button')].some(b => b.innerText.includes('Show canvas'))`}`
+    return shot(`canvas-reopen-${phone ? 'phone' : 'desktop'}`, `After Close, a way back: ${phone ? 'a "Show canvas" chip above the message box' : 'a small "Show canvas" button over the chat'}; tapping it opens the canvas again${phone ? ' at half height' : ''}`, 'canvas-a2ui', {
+      ...base, path: `/bot/${BOT}`, size, ready: `${a2uiDrawn}${phone ? ` && ${phoneSheet}` : ''}`,
+      act: async page => { await page.getByRole('button', { name: 'Close the canvas' }).click() },
+      then: offered, final: offered,
+    })
+  }),
   shot('resizable-panels-desktop', 'The desktop has a drag handle on each side of the conversation: the agent list on the left (here dragged a little wider) and the canvas on the right (dragged a little wider too); each width is remembered on this device (desktop)', 'canvas-resize-desktop', {
     ...live, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
     act: async page => {

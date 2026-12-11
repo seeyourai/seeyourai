@@ -22,6 +22,16 @@ export function phoneLayer(shown: boolean, rev: number, chatRev: number): Layer 
 /** The chip over the chat. */
 export const chipLabel = (title: string | undefined): string => `Show canvas: ${title?.trim() || 'canvas'}`
 
+/**
+ * What a closed canvas leaves for the person to bring it back: the words of the button, or null when there is
+ * nothing to offer (no canvas, one still showing, or the call's own chip handles it). Closing hides a canvas until the
+ * agent changes it; this is the person's way back before that.
+ */
+export function reopenOffer(held: boolean, closed: boolean, title: string | undefined): { label: string; short: string } | null {
+  if (!held || !closed) return null
+  return { label: chipLabel(title), short: 'Show canvas' }
+}
+
 /** A message as one short line: markers named, whitespace folded. */
 export function oneLine(text: string): string {
   return text

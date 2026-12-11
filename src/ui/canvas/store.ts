@@ -61,6 +61,10 @@ export interface CanvasStore {
   publish(bot: string, state: CanvasState): void
   visible(bot: string): boolean
   close(bot: string): void
+  /** The person closed a canvas that still holds something: it can be brought back (phone.ts reopenOffer). */
+  closed(bot: string): boolean
+  /** Bring a closed canvas back: the closed mark is cleared and, on a phone, the sheet opens at half. */
+  reopen(bot: string): void
   /** The canvas rev at which the person chose Chat on a phone; 0 when they have not. */
   chatRev(bot: string): number
   /** Where the phone sheet rests (sheet.ts); undefined while nothing is shown. */
@@ -109,6 +113,19 @@ export function createCanvasStore(kv: KV = deviceKV): CanvasStore {
       closed.set(bot, item)
       writeClosed(kv, bot, item)
       sheets.delete(bot)
+      changed()
+    },
+    closed(bot) {
+      const s = states.get(bot)
+      return !!s && s.kind !== 'none' && !store.visible(bot)
+    },
+    reopen(bot) {
+      const s = states.get(bot)
+      if (!s || !store.closed(bot)) return
+      closed.set(bot, 0)
+      writeClosed(kv, bot, 0)
+      chat.delete(bot)
+      sheets.set(bot, moved('half', s.rev))
       changed()
     },
     sheet: bot => sheets.get(bot),
