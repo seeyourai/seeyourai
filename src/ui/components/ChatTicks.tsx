@@ -68,8 +68,9 @@ export function WorkingRow({ bot, label, text, kind = 'working' }: { bot: string
  */
 export function BotStatusRow({ bot, label, grace, readOnly }: { bot: string; label: string; grace: boolean; readOnly: boolean }) {
   const { working, up } = useBotWorking(bot)
-  // Only a bot that is running can be waiting on a prompt; read through the shared poll, a stat on the daemon.
-  const perm = useSharedPoll<BotPermissions | null>(`chat-permissions:${bot}`, () => (up === false || readOnly ? Promise.resolve(null) : api.permissions(bot).catch(() => null)), 5000)
+  // Only a bot that is running can be waiting on a prompt, and only a bot at work asks for one: read every 5 s then, every 20 s
+  // when it is idle (a phone left on the chat woke every 5 s for nothing). A shared poll, a stat on the daemon.
+  const perm = useSharedPoll<BotPermissions | null>(`chat-permissions:${bot}`, () => (up === false || readOnly ? Promise.resolve(null) : api.permissions(bot).catch(() => null)), working || grace ? 5000 : 20_000)
   const row = workRow({ name: label, up: readOnly ? undefined : up, working, grace, permission: !readOnly && (perm.data?.pending.length ?? 0) > 0 })
   return row ? <WorkingRow bot={bot} label={label} text={row.text} kind={row.kind} /> : null
 }

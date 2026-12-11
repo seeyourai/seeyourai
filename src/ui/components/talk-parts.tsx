@@ -12,7 +12,8 @@ import { FEATURED_VOICES, isKokoro, HIGH_PITCH, prettyVoice, speechEngineSentenc
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
 import type { HoldGesture } from '../../../packages/talk-sdk/src/browser/hold-gesture.ts'
 import { Conversation, HoldButton, LiveButton, LiveNews, LockHint, MUTE_WORDS, MuteButton, MutedBanner, Orb, ORB_WORDS, OrbWord, RecordingBar, SpeakerButton, useHoldGesture, type SpeakerState } from '../../../packages/talk-sdk/src/ui.ts'
-import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
+import { avatarStyle } from '../avatar/BotAvatar.tsx'
+import { ChatAvatar } from '../avatar/StillAvatar.tsx'
 import { PictureImageFrame, usePictureLook } from './BotPicture.tsx'
 
 // ---------------------------------------------------------------- explainers
@@ -149,8 +150,8 @@ function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, on
     <div className={`talk-card-stage${on ? ' is-live' : ''}${muted ? ' is-muted' : ''}`} style={bot ? avatarStyle(bot) : undefined}>
       <div className="talk-card" onPointerDown={touch}>
         <MutedBanner state={state} className="talk-card-muted" />
-        {bot ? (look.kind === 'image' ? <PictureImageFrame src={look.src} fallback={orb} /> : <BotAvatar key={bot} bot={bot} talk={sdk} touch fallback={orb} onShown={s => setDrawn(s !== 'none')} />) : <div className="bot-avatar-fallback">{orb}</div>}
-        {look.kind !== 'image' && drawn && !touched && <span className="talk-card-hint" aria-hidden="true">tap me · drag me</span>}
+        {bot ? (look.kind === 'image' ? <PictureImageFrame src={look.src} fallback={orb} /> : <ChatAvatar key={bot} live={on} snapshot bot={bot} talk={sdk} touch fallback={orb} onShown={s => setDrawn(s !== 'none')} />) : <div className="bot-avatar-fallback">{orb}</div>}
+        {look.kind !== 'image' && on && drawn && !touched && <span className="talk-card-hint" aria-hidden="true">tap me · drag me</span>}
         {onMinimize && (
           <button type="button" className="talk-card-min" onClick={onMinimize} onPointerDown={e => e.stopPropagation()} aria-label="Make the buddy small" title="Make the buddy small">
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M10 14l-7 7M14 10l7-7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>

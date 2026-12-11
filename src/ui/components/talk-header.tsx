@@ -12,7 +12,8 @@ import { friendlyModel, modelEffortLine } from '../../lib/claude/model-name.ts'
 import { usePoll, useDismiss } from '../hooks.ts'
 import { callButton, headerStatus, talkMenu, type TalkMenuEntry } from '../talk-chat.ts'
 import { Link } from './bot-parts.tsx'
-import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
+import { avatarStyle } from '../avatar/BotAvatar.tsx'
+import { ChatAvatar } from '../avatar/StillAvatar.tsx'
 import { CallTimer, MuteButton, Orb } from '../../../packages/talk-sdk/src/ui.ts'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
 import { Button } from './ui/button.tsx'
@@ -229,7 +230,7 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
       {bot && (
         <button type="button" className="talk-head-face avatar-backdrop" onClick={onToggleExpanded}
           aria-label={expanded ? 'Make the buddy small' : 'Make the buddy big'} title={expanded ? 'Make the buddy small' : 'Make the buddy big'}>
-          {look.kind === 'image' ? <PictureImageFrame src={look.src} fallback={orb} /> : <BotAvatar key={bot} bot={bot} talk={sdk} fallback={orb} />}
+          {look.kind === 'image' ? <PictureImageFrame src={look.src} fallback={orb} /> : <ChatAvatar key={bot} live={liveOn} bot={bot} talk={sdk} fallback={orb} />}
           {dot !== 'unknown' && <span className={`talk-head-dot ${dot}`} data-testid="talk-head-status" data-status={dot === 'ok' ? 'online' : 'off'} aria-hidden="true" />}
         </button>
       )}
