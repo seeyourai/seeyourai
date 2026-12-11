@@ -217,6 +217,10 @@ export async function startBot(name: string, deps: StartDeps, { onlyStopped = fa
   return r.ok ? r : { ok: true, did: r.did }
 }
 
+/** Stop and start for a caller that already holds the bot's lock (`agent move`); same steps, no lock of their own. */
+export const stopHeld = async (name: string, deps: LifecycleDeps): Promise<string[]> => (await stop(name, deps)).did
+export const startHeld = async (name: string, deps: StartDeps): Promise<string[]> => (await start(name, deps, false, false)).did
+
 /** Start the local declarations in roster order, reporting each before moving on. */
 export async function startFleet(deps: StartDeps, report: (line: string) => void): Promise<0 | 1> {
   const files = await declaredFiles(deps.botsDir ?? botsDirOf(deps.seeyouraiHome), { sort: true })

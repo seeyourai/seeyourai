@@ -50,6 +50,7 @@ Then, on its dashboard page or here:
 seeyourai agent start mybot          # in the background; waits like new, exit 2 = not up
 seeyourai agent stop mybot           # its services are unloaded, its watchdog ends; exit 2 = it came back
 seeyourai agent remove mybot --stop  # and forget it; its folder stays
+seeyourai agent move mybot --dry-run # plan: move its folder into your brain folder (see below)
 seeyourai doctor                   # what this machine lacks, with the fix; --json
 ```
 An agent's name is its ID for good. `remove` writes it to `retired-agents.json` in the seeyourai
@@ -1180,3 +1181,7 @@ it never runs half-rewritten code.
 To make one agent self-contained, add seeyourai to its repo as a git submodule at
 `.harness/` and set `SEEYOURAI_DIR=<agent>/.harness`. Update it by bumping the submodule and
 committing. Most agents don't need this: they use the shared install and their own `.env`.
+
+## Moving an agent's folder
+
+`seeyourai agent move <agent> [--to DIR] [--dry-run]` moves an agent's folder into your brain folder (`<brain folder>/<agent>`, or the `--to` folder). It stops the agent and waits for it to stop, moves the folder (a rename; across disks it copies, checks the copy file by file, then removes the original), points `BOT_DIR` in its declaration at the new folder, moves its Claude Code session history (`~/.claude/projects/<its real path, escaped>`) so it keeps its resume history, and starts it again if it was running. Its mail, board, logs and data are kept by agent name, so they stay. It refuses when the new folder exists or the old one is a link, and if a step fails after the folder moved, it puts everything back. `--dry-run` prints the plan and changes nothing. Only the owner, in a terminal on this computer, can run it (not an agent). If the old folder was inside a git repository, the move takes it out of that repository: commit the deletion there yourself.
