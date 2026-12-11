@@ -1,0 +1,297 @@
+// The CHANGE QUEUE: what a job proposes to its agent's brain, as typed records the agent accepts or declines.
+//
+// Only the agent's primary session writes its brain. A job (an instance of the agent running here or on a
+// worker) can only PROPOSE: `propose` makes a record `c-<hex>` in
+//   <home>/data/<agent>/brain-changes/<id>.json      (the agent's data folder, never the brain)
+// and accepting it is the one place that writes, to one path built here from the kind and the slug, never from
+// a path in the content. Who proposed it comes from the job record (`job:<id>`, the worker), never from the text.
+//
+// The brain is a git folder the agent's autosync commits, so this code never commits.
+
+import { lstat, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import { join, sep } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { writeFileAtomic } from '../core/atomic-write.ts'
+import { secretKinds } from '../core/mask-secrets.ts'
+import { agentDataDir } from '../bot/data-dir.ts'
+
+export const CHANGE_ID_RE = /^c-[0-9a-f]{8}$/
+export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
+const AGENT_RE = /^[A-Za-z0-9._-]{1,64}$/
+
+export type ChangeKind = 'note' | 'skill'
+export type ChangeOp = 'add' | 'replace' | 'archive'
+export type ChangeState = 'queued' | 'accepted' | 'declined' | 'stale'
+
+export const CHANGE_LIMITS = {
+  /** Records waiting for the agent, per agent. */
+  queued: 50,
+  /** Records waiting from one job. */
+  perJob: 10,
+  /** Decided records are kept this long, then pruned when the queue is listed. */
+  keepDecidedMs: 30 * 24 * 60 * 60 * 1000,
+  contentBytes: 32 * 1024,
+} as const
+
+export interface ChangeRecord {
+  id: string
+  agent: string
+  kind: ChangeKind
+  /** The name the job gave; it becomes the slug on accept, and must already be one. */
+  name: string
+  op: ChangeOp
+  content: string
+  /** The brain's git HEAD when the job started, or 'unknown'. */
+  base: string
+  /** Who proposed it: `job:<id>`, from the job record. */
+  source: string
+  worker: string
+  card?: string
+  createdAt: number
+  state: ChangeState
+  decidedAt?: number
+  /** Why it was declined (or refused as stale). */
+  reason?: string
+  /** What accept wrote. */
+  path?: string
+}
+
+export const changesDir = (home: string, agent: string): string => join(agentDataDir(home, agent), 'brain-changes')
+
+export const newChangeId = (): string => `c-${randomBytes(4).toString('hex')}`
+
+export const checkAgent = (agent: string): void => {
+  if (!AGENT_RE.test(agent) || agent === '.' || agent === '..') throw new ChangeError('not an agent name')
+}
+
+export class ChangeError extends Error {
+  constructor(msg: string, readonly status = 400) { super(msg) }
+}
+
+const file = (home: string, agent: string, id: string) => join(changesDir(home, agent), `${id}.json`)
+
+export async function saveChange(home: string, rec: ChangeRecord): Promise<void> {
+  checkAgent(rec.agent)
+  if (!CHANGE_ID_RE.test(rec.id)) throw new ChangeError('not a change id')
+  const dir = changesDir(home, rec.agent)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await writeFileAtomic(file(home, rec.agent, rec.id), JSON.stringify(rec, null, 2) + '\n', { mode: 0o600 })
+}
+
+export async function readChange(home: string, agent: string, id: string): Promise<ChangeRecord | null> {
+  checkAgent(agent)
+  if (!CHANGE_ID_RE.test(id)) return null
+  try { return JSON.parse(await readFile(file(home, agent, id), 'utf8')) as ChangeRecord } catch { return null }
+}
+
+export async function deleteChange(home: string, agent: string, id: string): Promise<void> {
+  checkAgent(agent)
+  if (CHANGE_ID_RE.test(id)) await unlink(file(home, agent, id)).catch(() => {})
+}
+
+/** Every record of an agent, oldest first. With `now`, decided records older than 30 days are deleted first. */
+export async function listChanges(home: string, agent: string, now?: number): Promise<ChangeRecord[]> {
+  checkAgent(agent)
+  let names: string[] = []
+  try { names = await readdir(changesDir(home, agent)) } catch { return [] }
+  const out: ChangeRecord[] = []
+  for (const n of names) {
+    const id = n.replace(/\.json$/, '')
+    if (!n.endsWith('.json') || !CHANGE_ID_RE.test(id)) continue
+    const r = await readChange(home, agent, id)
+    if (!r) continue
+    if (now !== undefined && (r.state === 'accepted' || r.state === 'declined') && r.decidedAt !== undefined && now - r.decidedAt > CHANGE_LIMITS.keepDecidedMs) { await deleteChange(home, agent, id); continue }
+    out.push(r)
+  }
+  return out.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+}
+
+/** A new record from a job's proposal. The source and worker come from the job record the caller passes. */
+export function makeChange(o: {
+  id: string; agent: string; kind: ChangeKind; name: string; op: ChangeOp; content: string
+  job: { id: string; worker: string; brainBase?: string; card?: { id: string } }
+  now: number
+}): ChangeRecord {
+  return {
+    id: o.id, agent: o.agent, kind: o.kind, name: o.name, op: o.op, content: o.content,
+    base: o.job.brainBase ?? 'unknown', source: `job:${o.job.id}`, worker: o.job.worker,
+    ...(o.job.card ? { card: o.job.card.id } : {}),
+    createdAt: o.now, state: 'queued',
+  }
+}
+
+// ---------------------------------------------------------------- git
+
+export type Git = (cwd: string, args: string[]) => Promise<{ ok: boolean; out: string }>
+
+/** Plain `git -C`, with a small environment: no hooks of ours, no pager. */
+export const realGit: Git = async (cwd, args) => {
+  try {
+    const p = Bun.spawn(['git', '-C', cwd, ...args], {
+      stdout: 'pipe', stderr: 'pipe', stdin: 'ignore',
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+    })
+    const out = await new Response(p.stdout).text()
+    return { ok: (await p.exited) === 0, out: out.trim() }
+  } catch { return { ok: false, out: '' } }
+}
+
+/** The brain's git HEAD, or undefined when the folder is not in a git repo. */
+export async function brainHead(dir: string, git: Git = realGit): Promise<string | undefined> {
+  const r = await git(dir, ['rev-parse', '--verify', 'HEAD'])
+  return r.ok && /^[0-9a-f]{7,64}$/.test(r.out) ? r.out : undefined
+}
+
+// ---------------------------------------------------------------- where it goes
+
+/** The one path (relative to the agent's folder) a change touches: built from kind and slug only. */
+export function targetOf(rec: Pick<ChangeRecord, 'kind' | 'name' | 'op'>): { parts: string[]; rel: string } {
+  if (!SLUG_RE.test(rec.name)) throw new ChangeError(`'${rec.name.slice(0, 80)}' is not a slug (lowercase letters, digits and dashes, at most 64): decline it and ask for a name like that`)
+  if (rec.kind === 'note') {
+    if (rec.op === 'archive') throw new ChangeError('only skills are archived')
+    return { parts: ['memory', `${rec.name}.md`], rel: `memory/${rec.name}.md` }
+  }
+  if (rec.op === 'archive') return { parts: ['.agents', 'skills', rec.name], rel: `.agents/skills/${rec.name}` }
+  return { parts: ['.agents', 'skills', rec.name, 'SKILL.md'], rel: `.agents/skills/${rec.name}/SKILL.md` }
+}
+
+const lst = async (p: string) => { try { return await lstat(p) } catch { return null } }
+
+/** Each folder on the way exists as a real folder (no link); made when missing. Returns the last. */
+async function realDirs(root: string, parts: string[], make: boolean): Promise<string | null> {
+  let cur = root
+  for (const p of parts) {
+    cur = join(cur, p)
+    const st = await lst(cur)
+    if (!st) {
+      if (!make) return null
+      await mkdir(cur, { mode: 0o755 })
+    } else if (st.isSymbolicLink() || !st.isDirectory()) throw new ChangeError(`${p} is a link or not a folder: refused`, 409)
+  }
+  return cur
+}
+
+// ---------------------------------------------------------------- the file's words
+
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
+const q = (s: string) => JSON.stringify(oneLine(s))
+
+/** The job's own name, description and (notes) type; everything else in its front matter is dropped. */
+function readFront(content: string): { name?: string; description?: string; type?: string; body: string } {
+  const text = content.replace(/^\s+/, '')
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text)
+  if (!m) return { body: text }
+  const get = (key: string, top: boolean) => {
+    const r = new RegExp(`^${top ? '' : '[ \\t]*'}${key}:[ \\t]*(.*)$`, 'm').exec(m[1]!)
+    return r ? r[1]!.trim().replace(/^(["'])(.*)\1$/, '$2') : undefined
+  }
+  const type = get('type', false)
+  const name = get('name', true)
+  const description = get('description', true)
+  // Any further front-matter block left at the start of the body is dropped too, so the job cannot add keys after ours.
+  let body = text.slice(m[0].length)
+  for (let i = 0; i < 5; i++) { const n = /^\s*---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(body); if (!n) break; body = body.slice(n[0].length) }
+  return { ...(name ? { name } : {}), ...(description ? { description } : {}), ...(type ? { type } : {}), body }
+}
+
+/** The file text for an accepted add/replace: fresh front matter stamped from the record, then the job's body. */
+export function fileText(rec: ChangeRecord): string {
+  const f = readFront(rec.content)
+  const body = f.body.replace(/^\s*\n/, '')
+  const description = oneLine(f.description ?? body.split(/\r?\n/).find(l => l.trim()) ?? rec.name).slice(0, 200)
+  const head = rec.kind === 'note'
+    ? ['---', `name: ${q(rec.name)}`, `description: ${q(description)}`, 'metadata:',
+      `  type: ${['user', 'feedback', 'project', 'reference'].includes(f.type ?? '') ? f.type : 'project'}`,
+      `  source: ${q(rec.source)}`, `  computer: ${q(rec.worker)}`, '---']
+    : ['---', `name: ${q(rec.name)}`, `description: ${q(description)}`, 'origin: instance', `from: ${q(rec.source)}`, '---']
+  return `${head.join('\n')}\n\n${body.replace(/\s+$/, '')}\n`
+}
+
+// ---------------------------------------------------------------- accept
+
+export interface AcceptOpts {
+  home: string
+  agentDir: string
+  force?: boolean
+  now?: () => number
+  git?: Git
+}
+
+/** Has the target changed since the record's base? Returns the words for a refusal, or null. */
+async function staleWhy(o: AcceptOpts, rec: ChangeRecord, rel: string, exists: boolean): Promise<string | null> {
+  if (rec.base === 'unknown') return exists ? 'stale: changed since unknown (the job did not record the brain it started from, and the target is already there)' : null
+  const git = o.git ?? realGit
+  const log = await git(o.agentDir, ['log', '-1', '--format=%H', `${rec.base}..HEAD`, '--', rel])
+  if (!log.ok) return `stale: changed since ${rec.base} (that commit is not in this brain)`
+  if (log.out) return `stale: changed since ${rec.base}`
+  const dirty = await git(o.agentDir, ['status', '--porcelain', '--', rel])
+  if (!dirty.ok || dirty.out) return `stale: changed since ${rec.base} (edited, not yet committed)`
+  return null
+}
+
+/** Write one accepted change. Returns the path written (or the archive's new place). Never commits. */
+export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ ok: true; rec: ChangeRecord; path: string } | { ok: false; error: string; status: number; rec: ChangeRecord }> {
+  const now = (o.now ?? Date.now)()
+  const fail = async (error: string, status: number, stale = false): Promise<{ ok: false; error: string; status: number; rec: ChangeRecord }> => {
+    let r = rec
+    if (stale && rec.state !== 'stale') { r = { ...rec, state: 'stale', reason: error }; await saveChange(o.home, r).catch(() => {}) }
+    return { ok: false, error, status, rec: r }
+  }
+  if (rec.state === 'accepted' || rec.state === 'declined') return fail(`${rec.id} is already ${rec.state}`, 409)
+  try {
+    const t = targetOf(rec)
+    if (rec.op !== 'archive' && !rec.content.trim()) return await fail('the change has no content', 400)
+    if (Buffer.byteLength(rec.content) > CHANGE_LIMITS.contentBytes) return await fail('the content is over 32 KB', 400)
+    if (secretKinds(rec.content).length) return await fail('the content looks like it holds a secret: decline it', 422)
+    const root = await realpath(o.agentDir).catch(() => null)
+    if (!root) return await fail('the agent has no folder here', 404)
+    const parentParts = t.parts.slice(0, -1)
+    const leaf = t.parts[t.parts.length - 1]!
+    const parent = await realDirs(root, parentParts, false)
+    const abs = parent ? join(parent, leaf) : join(root, ...t.parts)
+    const st = parent ? await lst(abs) : null
+    if (st?.isSymbolicLink()) return await fail(`${t.rel} is a link: refused`, 409)
+    if (st && (rec.op === 'archive' ? !st.isDirectory() : !st.isFile())) return await fail(`${t.rel} is not a regular ${rec.op === 'archive' ? 'folder' : 'file'}: refused`, 409)
+    const exists = st !== null
+    if (rec.op === 'add' && exists) return await fail(`${t.rel} already exists: ask the job to propose a replace`, 409)
+    if ((rec.op === 'replace' || rec.op === 'archive') && !exists) return await fail(`${t.rel} is not there to ${rec.op}`, 409)
+    if (!o.force) {
+      const why = await staleWhy(o, rec, t.rel, exists)
+      if (why) return await fail(why, 409, true)
+    }
+    let written: string
+    if (rec.op === 'archive') {
+      const dest = await realDirs(root, ['.agents', 'skills-archived'], true)
+      let to = join(dest!, rec.name)
+      if (await lst(to)) to = join(dest!, `${rec.name}-${rec.id}`)
+      await rename(abs, to)
+      written = to
+    } else {
+      const dir = await realDirs(root, parentParts, true)
+      const target = join(dir!, leaf)
+      if (!(target + sep).startsWith(root + sep)) return await fail('outside the agent folder: refused', 409)
+      // An add never replaces: an exclusive create. A replace writes whole, atomically.
+      if (rec.op === 'add') await writeFile(target, fileText(rec), { flag: 'wx', mode: 0o644 })
+      else await writeFileAtomic(target, fileText(rec), { mode: 0o644 })
+      written = target
+    }
+    const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: now, path: written }
+    delete done.reason
+    await saveChange(o.home, done)
+    return { ok: true, rec: done, path: written }
+  } catch (e) {
+    if (e instanceof ChangeError) return fail(e.message, e.status)
+    throw e
+  }
+}
+
+export async function declineChange(home: string, rec: ChangeRecord, reason: string, now: number): Promise<{ ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }> {
+  if (rec.state === 'accepted' || rec.state === 'declined') return { ok: false, error: `${rec.id} is already ${rec.state}`, status: 409 }
+  const why = oneLine(reason)
+  if (!why) return { ok: false, error: 'say why: --reason "..."', status: 400 }
+  if (why.length > 1000) return { ok: false, error: 'the reason is over 1000 characters', status: 400 }
+  if (secretKinds(why).length) return { ok: false, error: 'the reason looks like it holds a secret; a job is never sent one', status: 422 }
+  const next: ChangeRecord = { ...rec, state: 'declined', decidedAt: now, reason: why }
+  await saveChange(home, next)
+  return { ok: true, rec: next }
+}

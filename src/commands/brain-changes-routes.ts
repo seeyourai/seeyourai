@@ -1,0 +1,81 @@
+// The agent's change queue over the dashboard's own API (lib/jobs/brain-changes.ts):
+//
+//   GET  /api/brain-changes?bot=<agent>[&state=queued]    the queue, without the content
+//   GET  /api/brain-changes/<c-id>?bot=<agent>            one change, with its content
+//   POST /api/brain-changes/<c-id>/accept {bot, force?}   write it (one path), never commit
+//   POST /api/brain-changes/<c-id>/decline {bot, reason}  say no; the job is told
+//
+// Who may: the owner's signed-in session, or the agent itself (`bot`, self-declared like `job answer`: it stops mistakes,
+// not a hostile local caller). A job is refused before it gets here (job-routes.ts traces the calling process on writes).
+// `force` (accept a stale change) is the owner's session only.
+
+import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { acceptChange, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
+import type { JobService } from '../lib/jobs/job-files.ts'
+import { homeOf, knownBots, no, nostore, ownerSessionRefusal, type RouteCtx } from './route-kit.ts'
+
+export interface BrainChangeOpts {
+  botsDir?: string
+  seeyouraiHome?: string
+  jobs: JobService
+  now?: () => number
+  brainGit?: Git
+  log?: (line: string) => void
+}
+
+export const isBrainChangePath = (p: string): boolean => p === '/api/brain-changes' || p.startsWith('/api/brain-changes/')
+
+const AGENT = /^[A-Za-z0-9._-]{1,64}$/
+
+const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
+
+export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
+  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline))?)?$/.exec(url.pathname)
+  if (!m) return no('not found', 404)
+  const [, id, verb] = m
+  const post = req.method === 'POST'
+  if (verb ? !post : req.method !== 'GET') return no(verb ? 'POST only' : 'GET only', 405)
+  const b = post ? ((await req.json().catch(() => null)) as Record<string, unknown> | null) ?? {} : {}
+  const named = String(post ? (b.bot ?? '') : (url.searchParams.get('bot') ?? ''))
+  if (!AGENT.test(named)) return no('which agent? send bot', 400)
+  const owner = ownerSessionRefusal(ctx) === null
+  // The agent's own hand or the owner's; `bot` names the agent whose queue it is, so the two are the same name here.
+  const ref = await resolveBotRef(named, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
+  if (!ref) return no(`no agent called '${named}' on this computer`, 404)
+  if (!owner && ctx.via !== 'loopback') return no('only the agent on this computer or the owner signed in may do this', 403)
+  const home = homeOf(o)
+  const now = (o.now ?? Date.now)()
+  if (!id) {
+    const state = url.searchParams.get('state')
+    const all = (await listChanges(home, ref.name, now)).filter(r => !state || r.state === state)
+    return Response.json({ agent: ref.name, changes: all.map(r => view(r, false)) }, nostore)
+  }
+  if (!CHANGE_ID_RE.test(id)) return no('not a change id (c-xxxxxxxx)', 400)
+  if (!verb) {
+    const one = await readChange(home, ref.name, id)
+    return one ? Response.json({ change: one }, nostore) : no(`no change ${id} for ${ref.name}`, 404)
+  }
+  const log = o.log ?? ((l: string) => console.error(l))
+  if (verb === 'accept') {
+    if (b.force === true && !owner) return no('--force is the owner\'s: sign in as the owner to take a stale change', 403)
+    // One at a time with everything else the job service does, re-reading the record inside: a second accept sees the first.
+    const r = await o.jobs.exclusive(async () => {
+      const rec = await readChange(home, ref.name, id)
+      return rec ? acceptChange(rec, { home, agentDir: ref.dir, force: b.force === true, now: () => now, ...(o.brainGit ? { git: o.brainGit } : {}) }) : null
+    })
+    if (!r) return no(`no change ${id} for ${ref.name}`, 404)
+    if (!r.ok) return no(r.error, r.status, r.rec.state === 'stale' ? { reason: 'stale' } : undefined)
+    log(`daemon: brain change ${r.rec.id} accepted for ${ref.name} (${r.rec.source}): ${r.path}`)
+    return Response.json({ change: view(r.rec, false), path: r.path }, nostore)
+  }
+  const d = await o.jobs.exclusive(async () => {
+    const rec = await readChange(home, ref.name, id)
+    return rec ? declineChange(home, rec, typeof b.reason === 'string' ? b.reason : '', now) : null
+  })
+  if (!d) return no(`no change ${id} for ${ref.name}`, 404)
+  if (!d.ok) return no(d.error, d.status)
+  const rec = d.rec
+  const jobId = rec.source.startsWith('job:') ? rec.source.slice(4) : ''
+  const told = jobId ? await o.jobs.declined(jobId, rec.id, d.rec.reason!) : { ok: false as const, error: 'no job', status: 404 }
+  return Response.json({ change: view(d.rec, false), told: told.ok ? told.delivered : 'nobody' }, nostore)
+}

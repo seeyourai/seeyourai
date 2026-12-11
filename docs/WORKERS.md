@@ -231,7 +231,7 @@ talks to this job's primary about this job and nothing else:
 | Tool | What it does |
 |---|---|
 | `ask(question)` | The job is **blocked**. The question goes on the card and to the agent as mail from `<agent>+<job id>`. The call waits (up to about 20 minutes) and returns the answer, so the job carries on. |
-| `propose(kind, name, content)` | A `skill` or `note` for the agent to consider. Sent as mail, quoted as data. Nothing writes it to any memory; the agent decides. |
+| `propose(kind, name, content, op?)` | A `skill` or `note` (`op`: `add`, `replace`, or `archive` for a skill) for the agent to consider. It becomes a **change** `c-<hex>` in the agent's queue, with a mail notice quoting it as data. Nothing is written until the agent accepts it. |
 | `note(text)`, `link(url)` | On the card. |
 | `done(summary, blocked?)` | Ends the job. `blocked: true` records that it stopped on an unanswered question. The agent checks the work and closes the card. |
 
@@ -239,7 +239,7 @@ Answer with `seeyourai job answer <id> "<text>"` (add `--question q2` when sever
 dashboard, or by replying to the question's mail: the reply goes to the job's own address and is its
 answer. Only a reply from the agent itself counts. A question that asks for a secret (a password,
 token, key or login) is never sent on or answered by itself: an ALARM note goes on the card and only the
-owner can answer it. Each tool has limits (10 questions, 5 proposals, 60 notes, 20 links, 400 calls
+owner can answer it. Each tool has limits (10 questions, 10 proposals, 60 notes, 20 links, 400 calls
 a job; text over 2 KB, or content that looks like a secret, is refused). `seeyourai job status <id>`
 lists the questions and answers; the run record shows the job as blocked while one is open.
 
@@ -258,9 +258,33 @@ starts in the job's folder (where a `bunfig.toml` or `.env` would load): it star
 also ignores `.env` and uses an empty config. A call the primary cannot read still counts toward the job's 400 calls, and a
 question can have only one live `wait`.
 
+### Changes: the agent accepts or declines
+
+Only the agent's own session writes its brain. A proposal is a change record kept in the agent's data folder
+(`<home>/data/<agent>/brain-changes/`, not the brain): kind, name, content, op, the brain's git commit when the job
+started (`base`, or `unknown`), who proposed it (`job:<id>` and the worker, taken from the job's record, never from its
+text) and a state (`queued`, `accepted`, `declined`, `stale`). Up to 50 wait per agent.
+
+```
+seeyourai brain changes list [--agent NAME] [--state queued]
+seeyourai brain changes show <c-id>
+seeyourai brain changes accept <c-id> [--force]
+seeyourai brain changes decline <c-id> --reason "<why>"
+```
+
+Accept writes exactly one path, built from the kind and a slug (`^[a-z0-9][a-z0-9-]{0,63}$`), never from a path in the
+content: a note to `memory/<slug>.md` (its front matter says `metadata.source: job:<id>`), a skill to
+`.agents/skills/<slug>/SKILL.md` (`origin: instance`, `from: job:<id>`). `archive` moves a skill to
+`.agents/skills-archived/<slug>`; nothing is deleted. A link, or a folder that is not a plain folder, on the way is
+refused. Accept does not commit: the brain's own sync does. If the file changed in git (or has uncommitted edits) since
+`base`, or `base` is unknown and the file is there, accept says `stale: changed since <base>` and refuses; only the owner,
+signed in at a terminal, can `--force` it. Decline needs a reason: a job still running gets it with the result of its
+next tool call, an ended job gets it on its card. These commands, and the `/api/brain-changes` routes behind them, are
+for the agent and the owner; a job that tries is refused.
+
 The mail about a question or proposal quotes the job's text with `> ` in front of every line, so nothing in it can pass for
 the end of the quote or for our own words; a proposal is labelled as untrusted text from the job, and nothing is saved
-unless the agent decides to and the owner accepts. An answer over the dashboard's API comes from the owner's signed-in session
+unless the agent accepts its change. An answer over the dashboard's API comes from the owner's signed-in session
 or from the job's own agent, nobody else.
 
 The worker also reads Claude Code's start-up report and stops the job at once, with a reason, if more loaded than asked: any

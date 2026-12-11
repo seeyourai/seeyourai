@@ -34,7 +34,7 @@ export interface JobCliDeps {
   waitS?: number
 }
 
-class Stop extends Error {
+export class Stop extends Error {
   constructor(msg: string, readonly code = 1) { super(msg) }
 }
 
@@ -45,7 +45,7 @@ export function parseTimeout(s: string): number {
   return Number(m[1]) * (m[2] === 'h' ? 3600 : m[2] === 'm' ? 60 : 1)
 }
 
-function flags(args: string[], values: string[], bools: string[]): { pos: string[]; v: Record<string, string>; b: Set<string> } {
+export function flags(args: string[], values: string[], bools: string[]): { pos: string[]; v: Record<string, string>; b: Set<string> } {
   const out = { pos: [] as string[], v: {} as Record<string, string>, b: new Set<string>() }
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
@@ -207,10 +207,10 @@ export function statusLine(j: Job): string {
   return `${j.id}  ${j.status}${why}  on ${j.worker}${card}  ${new Date(j.createdAt).toISOString().replace('T', ' ').slice(0, 16)}${pkg}`
 }
 
-type Api = (method: string, path: string, body?: unknown) => Promise<Record<string, unknown>>
+export type Api = (method: string, path: string, body?: unknown) => Promise<Record<string, unknown>>
 
 /** Calls to this home's own daemon on loopback; refuses another home's, and never starts one. */
-async function client(d: JobCliDeps): Promise<Api> {
+export async function client(d: JobCliDeps): Promise<Api> {
   const owner = await (d.owner ?? daemonOwner)(d.port, d.home)
   if (owner !== 'ours') {
     throw new Stop(owner === 'none'

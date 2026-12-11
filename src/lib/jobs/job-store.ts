@@ -133,6 +133,10 @@ export interface Job {
   /** What the job asked and proposed through its tools (job-tools.ts); counts are the limits' memory. */
   questions?: JobQuestion[]
   proposals?: JobProposal[]
+  /** The agent's brain git HEAD when the job was made; absent = not known (a change then has base 'unknown'). */
+  brainBase?: string
+  /** The agent declined a change this job proposed; `told` once the job's next tool result carried it. */
+  declines?: { change: string; reason: string; at: number; told?: true }[]
   toolUse?: { ask: number; propose: number; note: number; link: number; total: number }
 }
 
@@ -161,6 +165,7 @@ export function newJob(
     maxTurns?: number
     package?: JobPackage
     queue?: string
+    brainBase?: string
   },
   now: number,
 ): Job {
@@ -183,6 +188,7 @@ export function newJob(
     ...(runner === 'agent-sdk' && o.maxBudgetUsd ? { maxBudgetUsd: o.maxBudgetUsd } : {}),
     ...(runner === 'agent-sdk' && o.maxTurns ? { maxTurns: o.maxTurns } : {}),
     ...(o.package ? { package: o.package } : {}),
+    ...(o.brainBase ? { brainBase: o.brainBase } : {}),
     ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false }, notice: { state: o.queue ? ('skipped' as const) : ('due' as const) } } : {}),
     ...(o.queue ? { queue: o.queue } : {}),
   }

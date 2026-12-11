@@ -18,6 +18,7 @@ import { LOCAL_WORKER } from './local-jobs.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import { asksForSecret, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
+import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange } from './brain-changes.ts'
 import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from './agent-package.ts'
 import {
@@ -45,6 +46,8 @@ export interface JobServiceOpts {
     send(o: { agent: string; jobId: string; subject: string; body: string }): Promise<void>
     replies(agent: string, jobId: string): Promise<{ from: string; body: string }[]>
   }
+  /** The brain's git HEAD for an agent folder, recorded on each job as the base of what it proposes (default: git rev-parse). */
+  brainHead?: (dir: string) => Promise<string | undefined>
   now?: () => number
   log?: (line: string) => void
   /** Who is told, once, when a card's job ends. Absent = nobody is. */
@@ -92,6 +95,13 @@ export interface JobService {
   tool(id: string, worker: string, jobKey: string | null, call: unknown): Promise<ToolResult>
   /** The agent or owner answers a question (the oldest open one when none is named). */
   answer(id: string, o: { question?: string; text: string; by: string; force?: boolean }): Promise<{ ok: true; job: Job; question: string } | { ok: false; error: string; status: number }>
+  /**
+   * The agent declined a change this job proposed: the reason goes on its card, and a job still running gets it with
+   * the result of its next tool call (like an answer). `delivered`: 'job' = it will be told, 'card' = the job has ended.
+   */
+  declined(id: string, change: string, reason: string): Promise<{ ok: true; delivered: 'job' | 'card' } | { ok: false; error: string; status: number }>
+  /** Run `fn` inside the job service's one-at-a-time chain (the change queue's accept and decline). `fn` must not call another method of this service. */
+  exclusive<T>(fn: () => Promise<T>): Promise<T>
   /** Time's effects on every open job (lost, timed out, revoked), and late card notes. */
   sweepAll(): Promise<void>
   /** Wait until the notices sent so far have gone (the daemon never needs this; tests do). */
@@ -319,6 +329,119 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   const refuse = (error: string, status: number): ToolResult => ({ ok: false, error, status })
 
+  const toolCall = async (id: string, worker: string, jobKey: string | null, raw: unknown): Promise<ToolResult> => {
+    const parsed = parseToolCall(raw)
+    const pre = async (): Promise<{ job: Job; fail?: undefined } | { fail: ToolResult }> => {
+      const job = await read(id)
+      if (!job || job.worker !== worker) return { fail: refuse('no such job', 404) }
+      // An ended job has dropped its key: say it has ended (to its own worker) rather than 'wrong key'.
+      if (isFinal(job.status)) return { fail: refuse(`the job has ended (${job.status}); its tools are closed`, 409) }
+      if (!(await keyOk(job, jobKey))) return { fail: refuse('wrong job key', 403) }
+      return { job }
+    }
+    if (!parsed.ok) {
+      // A call that makes no sense still costs one of the job's calls, so a loop of them runs out.
+      return serial(async (): Promise<ToolResult> => {
+        const g = await pre()
+        if (g.fail) return g.fail
+        const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...g.job.toolUse }
+        if (use.total >= TOOL_LIMITS.total) return refuse(`this job has used its ${TOOL_LIMITS.total} tool calls`, 429)
+        use.total++
+        await save({ ...g.job, toolUse: use })
+        return refuse(parsed.error, 400)
+      })
+    }
+    const call = parsed.call
+    if (call.tool === 'wait') {
+      // Waiting changes nothing and does not count against the limits; the primary holds it up to 25 s.
+      const until = now() + (call.waitS ?? TOOL_LIMITS.waitS) * 1000
+      const wkey = `${id}:${call.question}`
+      if (waiting.has(wkey)) return refuse('this question is already being waited on', 429)
+      waiting.add(wkey)
+      try {
+      for (;;) {
+        const r = await serial(async (): Promise<ToolResult | null> => {
+          const g = await pre()
+          if (g.fail) return !g.fail.ok && g.fail.status === 409 ? { ok: true, answered: false, ended: true } : g.fail
+          const job = await pullMail(g.job)
+          const q = job.questions?.find(x => x.id === call.question)
+          if (!q) return refuse('no such question', 404)
+          if (q.answer !== undefined) return { ok: true, answered: true, answer: q.answer }
+          return null
+        })
+        if (r) return r
+        const left = until - now()
+        if (left <= 0) return { ok: true, answered: false }
+        await changed(Math.min(left, 3000))
+      }
+      } finally { waiting.delete(wkey) }
+    }
+    return serial(async (): Promise<ToolResult> => {
+      const g = await pre()
+      if (g.fail) return g.fail
+      let job = g.job
+      const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...job.toolUse }
+      if (use.total >= TOOL_LIMITS.total) return refuse(`this job has used its ${TOOL_LIMITS.total} tool calls`, 429)
+      const kind = call.tool === 'done' ? null : call.tool
+      if (kind && use[kind] >= TOOL_LIMITS[kind]) return refuse(`this job has used its ${TOOL_LIMITS[kind]} ${kind} calls`, 429)
+      use.total++
+      if (kind) use[kind]++
+      job = { ...job, toolUse: use }
+
+      if (call.tool === 'ask') {
+        const alarm = asksForSecret(call.question)
+        const qid = `q${(job.questions?.length ?? 0) + 1}`
+        const q = { id: qid, text: call.question, askedAt: now(), ...(alarm ? { alarm: true as const } : {}) }
+        job = { ...job, questions: [...(job.questions ?? []), q] }
+        const text = alarm
+          ? `ALARM: job ${job.id} asked for something that looks like a secret (a password, token, key or login). It was NOT sent to the agent and is not answered by itself; only the owner can answer it. Question ${qid}: ${oneLine(call.question, 300)}`
+          : `Question ${qid}, the job is blocked until it is answered: ${oneLine(call.question)}`
+        job = await addEvent(job, { type: 'note', text })
+        if (!alarm && o.mail && job.agent) {
+          try { await o.mail.send({ agent: job.agent, jobId: job.id, ...questionMail(job, q) }) }
+          catch (e) { log(`job ${job.id}: could not mail its question to ${job.agent}: ${e instanceof Error ? e.message : String(e)}`) }
+        }
+        await save(job)
+        wake()
+        job = await toCard(urgent(job))
+        return { ok: true, question: qid, ...(alarm ? { alarm: true } : {}) }
+      }
+      if (call.tool === 'propose') {
+        if (secretKinds(call.content).length) return refuse('the content looks like it holds a secret (a token, key or password); it was not sent. Take it out and propose again.', 422)
+        if (!o.mail || !job.agent) return refuse('this job has no agent to send a proposal to', 409)
+        const waiting = (await listChanges(o.home, job.agent, now())).filter(r => r.state === 'queued' || r.state === 'stale')
+        if (waiting.length >= CHANGE_LIMITS.queued) return refuse(`the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`, 429)
+        if (waiting.filter(r => r.source === `job:${job.id}`).length >= CHANGE_LIMITS.perJob) return refuse(`this job already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`, 429)
+        const change = newChangeId()
+        // The record first, then the mail that names it: a mail never points at nothing. A mail that fails takes the record back.
+        // Its source and worker come from this job's record, never from what the job wrote.
+        await saveChange(o.home, makeChange({ id: change, agent: job.agent, kind: call.kind, name: call.name, op: call.op, content: call.content, job, now: now() }))
+        try { await o.mail.send({ agent: job.agent, jobId: job.id, ...proposalMail(job, { ...call, change }) }) }
+        catch (e) { await deleteChange(o.home, job.agent, change); return refuse(`the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, 502) }
+        job = { ...job, proposals: [...(job.proposals ?? []), { kind: call.kind, name: call.name, bytes: Buffer.byteLength(call.content), at: now(), change }] }
+        job = await addEvent(job, { type: 'note', text: `Proposed ${call.op === 'add' ? '' : `${call.op} of `}${call.kind} '${call.name}' as change ${change}. It waits for the agent to accept or decline; nothing is saved until it accepts.` })
+        await save(job)
+        await toCard(job)
+        return { ok: true, change }
+      }
+      if (call.tool === 'note' || call.tool === 'link') {
+        if (call.tool === 'note' && secretKinds(call.text).length) return refuse('the note looks like it holds a secret; it was not written to the card', 422)
+        job = await addEvent(job, call.tool === 'note' ? { type: 'note', text: call.text } : { type: 'link', url: call.url, ...(call.label ? { label: call.label } : {}) })
+        await save(job)
+        wake()
+        await toCard(job)
+        return { ok: true }
+      }
+      // done
+      const step = finish(job, worker, { status: 'done', result: call.summary, exitCode: 0, ...(call.blocked ? { blocked: true } : {}) }, now())
+      if (!step.ok) return refuse(step.error, step.status)
+      await save(step.job)
+      wake()
+      await toCard(step.job)
+      return { ok: true, ended: true, outcome: call.blocked ? 'blocked' : 'done' }
+    })
+  }
+
   const svc: JobService = {
     create: c => serial(async () => {
       if (!(await enrolledNow()).has(c.worker)) {
@@ -338,7 +461,10 @@ export function createJobService(o: JobServiceOpts): JobService {
         try { built = await c.buildPackage(id) } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e), status: 422 } }
       }
       const { buildPackage: _b, afterCreate, ...rest } = c
-      const job = newJob({ id, ...rest, ...(built ? { package: built.record } : {}) }, now())
+      const agent = c.askedBy ?? c.card?.bot
+      const agentDir = agent ? await o.botDir(agent).catch(() => null) : null
+      const brainBase = agentDir ? await (o.brainHead ?? (d => brainHead(d)))(agentDir).catch(() => undefined) : undefined
+      const job = newJob({ id, ...rest, ...(built ? { package: built.record } : {}), ...(brainBase ? { brainBase } : {}) }, now())
       if (built) {
         await mkdir(dir, { recursive: true, mode: 0o700 })
         await writeFile(pkgFile(id), built.gz, { mode: 0o600 })
@@ -446,110 +572,29 @@ export function createJobService(o: JobServiceOpts): JobService {
       return { ok: true, job: await planNotice(await toCard(step.job)) }
     }),
     tool: async (id, worker, jobKey, raw) => {
-      const parsed = parseToolCall(raw)
-      const pre = async (): Promise<{ job: Job; fail?: undefined } | { fail: ToolResult }> => {
-        const job = await read(id)
-        if (!job || job.worker !== worker) return { fail: refuse('no such job', 404) }
-        // An ended job has dropped its key: say it has ended (to its own worker) rather than 'wrong key'.
-        if (isFinal(job.status)) return { fail: refuse(`the job has ended (${job.status}); its tools are closed`, 409) }
-        if (!(await keyOk(job, jobKey))) return { fail: refuse('wrong job key', 403) }
-        return { job }
-      }
-      if (!parsed.ok) {
-        // A call that makes no sense still costs one of the job's calls, so a loop of them runs out.
-        return serial(async (): Promise<ToolResult> => {
-          const g = await pre()
-          if (g.fail) return g.fail
-          const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...g.job.toolUse }
-          if (use.total >= TOOL_LIMITS.total) return refuse(`this job has used its ${TOOL_LIMITS.total} tool calls`, 429)
-          use.total++
-          await save({ ...g.job, toolUse: use })
-          return refuse(parsed.error, 400)
-        })
-      }
-      const call = parsed.call
-      if (call.tool === 'wait') {
-        // Waiting changes nothing and does not count against the limits; the primary holds it up to 25 s.
-        const until = now() + (call.waitS ?? TOOL_LIMITS.waitS) * 1000
-        const wkey = `${id}:${call.question}`
-        if (waiting.has(wkey)) return refuse('this question is already being waited on', 429)
-        waiting.add(wkey)
-        try {
-        for (;;) {
-          const r = await serial(async (): Promise<ToolResult | null> => {
-            const g = await pre()
-            if (g.fail) return !g.fail.ok && g.fail.status === 409 ? { ok: true, answered: false, ended: true } : g.fail
-            const job = await pullMail(g.job)
-            const q = job.questions?.find(x => x.id === call.question)
-            if (!q) return refuse('no such question', 404)
-            if (q.answer !== undefined) return { ok: true, answered: true, answer: q.answer }
-            return null
-          })
-          if (r) return r
-          const left = until - now()
-          if (left <= 0) return { ok: true, answered: false }
-          await changed(Math.min(left, 3000))
-        }
-        } finally { waiting.delete(wkey) }
-      }
+      const r = await toolCall(id, worker, jobKey, raw)
+      if (!r.ok) return r
+      // A decline the job has not heard yet rides on this result, once.
       return serial(async (): Promise<ToolResult> => {
-        const g = await pre()
-        if (g.fail) return g.fail
-        let job = g.job
-        const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...job.toolUse }
-        if (use.total >= TOOL_LIMITS.total) return refuse(`this job has used its ${TOOL_LIMITS.total} tool calls`, 429)
-        const kind = call.tool === 'done' ? null : call.tool
-        if (kind && use[kind] >= TOOL_LIMITS[kind]) return refuse(`this job has used its ${TOOL_LIMITS[kind]} ${kind} calls`, 429)
-        use.total++
-        if (kind) use[kind]++
-        job = { ...job, toolUse: use }
-
-        if (call.tool === 'ask') {
-          const alarm = asksForSecret(call.question)
-          const qid = `q${(job.questions?.length ?? 0) + 1}`
-          const q = { id: qid, text: call.question, askedAt: now(), ...(alarm ? { alarm: true as const } : {}) }
-          job = { ...job, questions: [...(job.questions ?? []), q] }
-          const text = alarm
-            ? `ALARM: job ${job.id} asked for something that looks like a secret (a password, token, key or login). It was NOT sent to the agent and is not answered by itself; only the owner can answer it. Question ${qid}: ${oneLine(call.question, 300)}`
-            : `Question ${qid}, the job is blocked until it is answered: ${oneLine(call.question)}`
-          job = await addEvent(job, { type: 'note', text })
-          if (!alarm && o.mail && job.agent) {
-            try { await o.mail.send({ agent: job.agent, jobId: job.id, ...questionMail(job, q) }) }
-            catch (e) { log(`job ${job.id}: could not mail its question to ${job.agent}: ${e instanceof Error ? e.message : String(e)}`) }
-          }
-          await save(job)
-          wake()
-          job = await toCard(urgent(job))
-          return { ok: true, question: qid, ...(alarm ? { alarm: true } : {}) }
-        }
-        if (call.tool === 'propose') {
-          if (secretKinds(call.content).length) return refuse('the content looks like it holds a secret (a token, key or password); it was not sent. Take it out and propose again.', 422)
-          if (!o.mail || !job.agent) return refuse('this job has no agent to send a proposal to', 409)
-          try { await o.mail.send({ agent: job.agent, jobId: job.id, ...proposalMail(job, call) }) }
-          catch (e) { return refuse(`the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, 502) }
-          job = { ...job, proposals: [...(job.proposals ?? []), { kind: call.kind, name: call.name, bytes: Buffer.byteLength(call.content), at: now() }] }
-          job = await addEvent(job, { type: 'note', text: `Proposed ${call.kind} '${call.name}' to the agent by mail. It is not saved anywhere unless the agent decides to.` })
-          await save(job)
-          await toCard(job)
-          return { ok: true }
-        }
-        if (call.tool === 'note' || call.tool === 'link') {
-          if (call.tool === 'note' && secretKinds(call.text).length) return refuse('the note looks like it holds a secret; it was not written to the card', 422)
-          job = await addEvent(job, call.tool === 'note' ? { type: 'note', text: call.text } : { type: 'link', url: call.url, ...(call.label ? { label: call.label } : {}) })
-          await save(job)
-          wake()
-          await toCard(job)
-          return { ok: true }
-        }
-        // done
-        const step = finish(job, worker, { status: 'done', result: call.summary, exitCode: 0, ...(call.blocked ? { blocked: true } : {}) }, now())
-        if (!step.ok) return refuse(step.error, step.status)
-        await save(step.job)
-        wake()
-        await toCard(step.job)
-        return { ok: true, ended: true, outcome: call.blocked ? 'blocked' : 'done' }
+        const job = await read(id)
+        const fresh = job?.declines?.filter(d => !d.told) ?? []
+        if (!job || !fresh.length) return r
+        await save({ ...job, declines: job.declines!.map(d => (d.told ? d : { ...d, told: true as const })) })
+        return { ...r, declined: fresh.map(d => ({ change: d.change, reason: d.reason })) }
       })
     },
+    exclusive: fn => serial(fn),
+    declined: (id, change, reason) => serial(async () => {
+      const job0 = await read(id)
+      if (!job0) return { ok: false as const, error: 'no such job', status: 404 }
+      const ended = isFinal(job0.status)
+      let job: Job = { ...job0, ...(ended ? {} : { declines: [...(job0.declines ?? []), { change, reason, at: now() }] }) }
+      job = await addEvent(job, { type: 'note', text: `The agent declined change ${change}: ${oneLine(reason)}` })
+      await save(job)
+      wake()
+      await toCard(urgent(job))
+      return { ok: true as const, delivered: ended ? ('card' as const) : ('job' as const) }
+    }),
     answer: (id, a) => serial(async () => {
       const job0 = await read(id)
       if (!job0) return { ok: false as const, error: 'no such job', status: 404 }
