@@ -107,3 +107,34 @@ scenes.push(
     final: `[...document.querySelectorAll('[data-testid="permission-card"] button')].map(b => b.textContent).join(',') === 'Deny,Allow' && !document.querySelector('[data-testid="call-in-chat"]')`,
   }),
 )
+
+/** A device asking to sign in, helperbot being the approver agent (invented: demo-host, a Pixel phone). */
+const pixel = {
+  id: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', code: 'K7P2', ip: '192.0.2.44', hostname: 'demo-host.example.com',
+  device: 'Pixel phone · Chrome on Android', name: 'Pixel phone', shortSignIn: null,
+  createdAt: Date.UTC(2026, 11, 2, 14, 51), expiresAt: Date.UTC(2026, 11, 2, 15, 6), status: 'pending', decidedAt: null, claimedAt: null,
+}
+const devicesWith = (pending: unknown[], recent: unknown[]) => ({
+  notifier: { kind: 'bot', describe: 'bot:helperbot (mail)', bot: 'helperbot' }, pending, recent, sessions: [], mine: null,
+  signIn: { mode: 'on', pin: false, password: true, passkeys: 1, hosts: [] },
+})
+const deviceReady = `!!document.querySelector('[data-testid="device-approval-card"]') && !!document.querySelector('.chat-composer')`
+
+scenes.push(
+  ...pair('chat-device-approval', "The approver agent's Chat with a device sign-in request above the composer: device, browser, network, time, an optional reason, Deny then Allow", 'talk-open', {
+    path: '/bot/helperbot', motion: 'reduce', maxChanged: COMPOSER_NOISE,
+    answer: { '**/api/devices**': devicesWith([pixel], []), '**/api/bot/helperbot/permissions': { available: true, bot: 'helperbot', pending: [], recent: [] } },
+    ready: deviceReady,
+    final: `[...document.querySelectorAll('[data-testid="device-approval-card"] button')].map(b => b.textContent).join(',') === 'Deny,Allow (no terminal)'
+      && !!document.querySelector('[data-testid="device-approval-card"] input[placeholder="Reason (optional)"]')
+      && (() => { const c = document.querySelector('[data-testid="device-approval-card"]').getBoundingClientRect(); const k = document.querySelector('.chat-composer').getBoundingClientRect(); return c.top >= 0 && c.bottom <= k.top + 1 })()`,
+  }),
+  // Answered on the Sign-in & devices page: the card is gone and one line in the chat says so.
+  ...pair('chat-device-approval-answered', 'A device sign-in request that was allowed on the devices page: the card is gone and one line in the chat says it was allowed', 'talk-open', {
+    path: '/bot/helperbot', motion: 'reduce', maxChanged: COMPOSER_NOISE,
+    init: `(() => { let n = 0; const f = window.fetch; const body = (p, r) => new Response(JSON.stringify({ notifier: { kind: 'bot', describe: 'bot:helperbot (mail)', bot: 'helperbot' }, pending: p, recent: r, sessions: [], mine: null, signIn: { mode: 'on', pin: false, password: true, passkeys: 1, hosts: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } }); window.fetch = async (u, o) => { if (String(u).split('?')[0] !== '/api/devices') return f(u, o); n++; const P = ${JSON.stringify(pixel)}; return n < 2 ? body([P], []) : body([], [{ ...P, status: 'approved', decidedAt: P.createdAt + 90000 }]) } })()`,
+    answer: { '**/api/bot/helperbot/permissions': { available: true, bot: 'helperbot', pending: [], recent: [] } },
+    ready: `!!document.querySelector('[data-testid="permission-outcome"]') && !!document.querySelector('.chat-composer')`,
+    final: `!document.querySelector('[data-testid="device-approval-card"]') && document.querySelector('[data-testid="permission-outcome"]').textContent.includes('Allowed Pixel phone')`,
+  }),
+)

@@ -78,6 +78,8 @@ export type DeviceRequest = {
   claimedAt: number | null
   /** Chosen by the owner on approval (lib/access/scope-policy). */
   scope?: SessionScope
+  /** The owner's optional words with the answer (sanitized, short). Untrusted by whoever reads it later. */
+  reason?: string
   /** Made over the HTTPS address. Only such a request can be approved as Owner: its id and secret never crossed plain http. */
   https?: boolean
 }
@@ -91,6 +93,12 @@ export function publicRequest(r: DeviceRequest): PublicDeviceRequest {
 }
 
 // --- sanitizers ------------------------------------------------------------
+
+/** The owner's optional reason with an answer: plain text, controls and line breaks to spaces, at most 120 characters. */
+export function sanitizeReason(v: unknown): string {
+  if (typeof v !== 'string') return ''
+  return v.replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+}
 
 /**
  * The name the requester typed. Anything outside letters, digits, space, `'`
@@ -227,6 +235,7 @@ function sanitizeFile(raw: unknown): File {
         decidedAt: typeof r.decidedAt === 'number' ? r.decidedAt : null,
         claimedAt: typeof r.claimedAt === 'number' ? r.claimedAt : null,
         ...(isSessionScope(r.scope) ? { scope: r.scope } : {}),
+        ...(typeof r.reason === 'string' && sanitizeReason(r.reason) ? { reason: sanitizeReason(r.reason) } : {}),
         ...(r.https === true ? { https: true } : {}),
       })
     }
@@ -292,7 +301,7 @@ export type ClaimOutcome =
 export interface DeviceRequestStore {
   request(input: RequestInput, now?: number): Promise<RequestOutcome>
   setHostname(id: string, hostname: string | null): Promise<void>
-  decide(id: string, verdict: 'approved' | 'denied', now?: number, scope?: SessionScope): Promise<DecideOutcome>
+  decide(id: string, verdict: 'approved' | 'denied', now?: number, scope?: SessionScope, reason?: string): Promise<DecideOutcome>
   /** `https`: whether the browser collects on the HTTPS address; Owner is not handed out on plain http. */
   claim(id: string, secret: string, now?: number, o?: { https?: boolean }): Promise<ClaimOutcome>
   list(now?: number): Promise<PublicDeviceRequest[]>
@@ -355,7 +364,7 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
         if (r) r.hostname = sanitizeHostname(hostname)
       })
     },
-    decide(id, verdict, now = Date.now(), scope?: SessionScope) {
+    decide(id, verdict, now = Date.now(), scope?: SessionScope, reason?: string) {
       return mutate(f => {
         sweep(f, now)
         const r = f.requests.find(x => x.id === id)
@@ -367,6 +376,9 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
         if (verdict === 'approved' && scope === 'owner' && r.https !== true) return { kind: 'not-https' } as DecideOutcome
         r.status = verdict
         r.decidedAt = now
+        const why = sanitizeReason(reason)
+        if (why) r.reason = why
+        else delete r.reason
         if (verdict === 'approved') {
           r.expiresAt = now + CLAIM_WINDOW_MS
           // Owner arrives only from a route or command that asked for a fresh proof first.

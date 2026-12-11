@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ChatComposer, ChatThread, type ChatSender } from '../components/ChatThread.tsx'
 import { useChatVoice } from '../components/ChatVoice.tsx'
 import { PermissionPrompts } from '../components/PermissionPrompts.tsx'
+import { DeviceApprovals } from '../components/DeviceApprovals.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { navigate, usePathname } from '../hooks.ts'
 import { setTalkBot } from '../useReplyAlert.ts'
@@ -393,7 +394,7 @@ export function TalkView() {
     />
   ) : null
   // A tool permission prompt that arrives in the middle of a call: the same card, bigger. Allow stays behind See more, and nothing said aloud answers it.
-  const permEl = bot ? <PermissionPrompts bot={bot} big={liveOn} /> : null
+  const permEl = bot ? <><PermissionPrompts bot={bot} big={liveOn} /><DeviceApprovals bot={bot} big={liveOn} /></> : null
   const restNotes = (
     <>
       {callNote && <div className="talk-note warn">{callNote}</div>}

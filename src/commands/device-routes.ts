@@ -51,6 +51,7 @@ import {
   setCapabilityByHandle,
   setScopeByHandle,
   sanitizeHostname,
+  sanitizeReason,
   sanitizeRequestName,
   sessionHandle,
   summarizeUserAgent,
@@ -240,6 +241,11 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     if (req.method !== 'GET') return json({ error: 'GET only' }, 405)
     const t = now()
     const all = await deps.store.list(t)
+    const notifier = { kind: deps.notifier.kind, describe: deps.notifier.describe, ...(deps.notifier.bot ? { bot: deps.notifier.bot } : {}) }
+    // The chat's card reads only this much, often: no auth-store read or write, no TLS probe.
+    if (url.searchParams.get('requests') === '1') {
+      return json({ notifier, pending: all.filter(r => r.status === 'pending'), recent: all.filter(r => r.status !== 'pending').slice(-20).reverse() })
+    }
     // A device approved before devices had records gets one now, so the page can name and rename it.
     const before = await loadAuth(deps.authDirPath)
     for (const [key, s] of Object.entries(before.sessions)) if (s.kind === 'device' && !s.deviceId && s.expiresAt > t) await ensureDeviceFor(deps.authDirPath, key, t)
@@ -259,7 +265,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
         ? await inspectTlsSummary(deps.tlsDir).catch(() => undefined)
         : undefined
     return json({
-      notifier: { kind: deps.notifier.kind, describe: deps.notifier.describe },
+      notifier,
       pending: all.filter(r => r.status === 'pending'),
       recent: all.filter(r => r.status !== 'pending').slice(-20).reverse(),
       sessions,
@@ -288,7 +294,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     return notOwner
   }
   if (!isJson(req)) return json({ error: 'send JSON' }, 415)
-  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown; scope?: unknown } | null
+  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown; scope?: unknown; reason?: unknown } | null
 
   if (p === '/api/devices/rename') {
     const devId = body?.id
@@ -339,12 +345,14 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
       if (stale) return stale
     }
     const scope = verdict === 'approved' ? (isSessionScope(body?.scope) ? body.scope : DEFAULT_DEVICE_SCOPE) : undefined
-    const d = await deps.store.decide(id, verdict, now(), scope)
+    const d = await deps.store.decide(id, verdict, now(), scope, sanitizeReason(body?.reason))
     if (d.kind === 'not-found') return json({ error: 'no such request' }, 404)
     if (d.kind === 'expired') return json({ error: 'that request has expired' }, 410)
     if (d.kind === 'already') return json({ error: `already ${d.status}`, status: d.status }, 409)
     if (d.kind === 'not-https') return json({ error: 'That request was made over plain http, so it cannot be approved as Owner. Ask again from the https address (the person opens this dashboard at https and asks there), then approve it as Owner.', reason: 'needs-https' }, 409)
     log(`daemon: DEVICE ${d.request.code} ${verdict.toUpperCase()} by ${ip ?? 'local'} (request from ${d.request.ip}${scope ? `, scope ${scope}` : ''})`)
+    // The approver agent hears how it ended (by mail), so it does not ask its human again in text.
+    void Promise.resolve(deps.notifier.notifyOutcome?.(d.request, verdict)).catch(() => {})
     return json({ ok: true, id, code: d.request.code, status: verdict, ...(scope ? { scope } : {}) })
   }
 
