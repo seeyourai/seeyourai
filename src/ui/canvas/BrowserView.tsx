@@ -10,6 +10,7 @@ import { browserSocketUrl, reconnectAfterSignIn } from '../api.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { browserPopoutHref, canPopOut, messagesForInput, paneHidden, pinnedLabel, POPOUT_CHANNEL, type PopoutMsg } from './browser-input.ts'
+import { browserPlayerEnv, createVideoPlayer, videoSupported } from './browser-video.ts'
 import { createSizeReporter, pageRect, requestedSize, RESIZE_DEBOUNCE_MS } from './browser-size.ts'
 
 interface BrowserStateMsg {
@@ -22,6 +23,13 @@ interface BrowserStateMsg {
   page?: { width: number; height: number }
   /** Set while the agent holds the page at a size. */
   pinned?: { width: number; height: number; scale: number }
+}
+
+interface BrowserVideoMsg {
+  t: 'video'
+  enabled?: boolean
+  /** `avc1.PPCCLL`, read from the stream's SPS. */
+  codec?: string
 }
 
 interface BrowserErrorMsg {
@@ -77,7 +85,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   const [url, setUrl] = useState('')
   const [title, setTitle] = useState('')
   const [denied, setDenied] = useState<string | null>(null)
-  const [frameSrc, setFrameSrc] = useState<string | null>(null)
+  const [hasFrame, setHasFrame] = useState(false)
   const [controlling, setControlling] = useState(false)
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
@@ -87,9 +95,8 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   const [dragScroll, setDragScroll] = useState(false)
   const dragScrollRef = useRef(false)
   const stageRef = useRef<HTMLDivElement | null>(null)
-  const imgRef = useRef<HTMLImageElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
-  const objectUrlRef = useRef<string | null>(null)
   const editingUrl = useRef(false)
   const urlRef = useRef('')
   const controllingRef = useRef(false)
@@ -102,11 +109,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   dragScrollRef.current = dragScroll
 
   const revokeFrame = () => {
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current)
-      objectUrlRef.current = null
-    }
-    setFrameSrc(null)
+    setHasFrame(false)
   }
 
   const send = (body: unknown) => {
@@ -117,10 +120,10 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
 
   // `clamp`: a drag that leaves the picture still ends at its edge (pointer capture keeps the events coming).
   const imagePoint = (e: { clientX: number; clientY: number }, clamp = false) => {
-    const img = imgRef.current
-    if (!img) return null
+    const canvas = canvasRef.current
+    if (!canvas) return null
     // The picture is placed at its page's aspect, so its box is exactly where the page is drawn.
-    const rect = img.getBoundingClientRect()
+    const rect = canvas.getBoundingClientRect()
     if (!(rect.width > 0) || !(rect.height > 0)) return null
     const x = e.clientX - rect.left
     const y = e.clientY - rect.top
@@ -151,6 +154,28 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
       if (size) reporter.report(size)
     }
 
+    // Every picture, still or video, is drawn on one canvas at device pixels; CSS lays it out by the page's size.
+    const draw = (source: CanvasImageSource, width: number, height: number) => {
+      const canvas = canvasRef.current
+      if (!canvas || width <= 0 || height <= 0) return
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width
+        canvas.height = height
+      }
+      canvas.getContext('2d')?.drawImage(source, 0, 0)
+      setHasFrame(true)
+    }
+    let stillSeq = 0
+    const playerEnv = browserPlayerEnv()
+    const player = playerEnv
+      ? createVideoPlayer({
+          env: playerEnv,
+          onPicture: p => draw(p as unknown as CanvasImageSource, p.displayWidth, p.displayHeight),
+          // The server replays the last key picture to a viewer that says it can play video.
+          onNeedKey: () => { if (!gone) send({ t: 'caps', video: true }) },
+        })
+      : null
+
     const connect = () => {
       if (gone) return
       let ws: WebSocket
@@ -159,7 +184,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
       } catch {
         return
       }
-      ws.binaryType = 'blob'
+      ws.binaryType = 'arraybuffer'
       wsRef.current = ws
 
       ws.addEventListener('open', () => {
@@ -167,15 +192,22 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
         setDenied(null)
         reporter.reset()
         measure()
+        // Say whether this browser can play the video stream; without it the server keeps sending JPEG.
+        player?.reset()
+        void videoSupported().then(ok => { if (!gone && wsRef.current === ws) send({ t: 'caps', video: ok }) })
       })
 
       ws.addEventListener('message', ev => {
         if (gone) return
         if (typeof ev.data === 'string') {
-          let msg: BrowserStateMsg | BrowserErrorMsg
+          let msg: BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg
           try {
-            msg = JSON.parse(ev.data) as BrowserStateMsg | BrowserErrorMsg
+            msg = JSON.parse(ev.data) as BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg
           } catch {
+            return
+          }
+          if (msg.t === 'video') {
+            if (msg.enabled && msg.codec) player?.configure(msg.codec)
             return
           }
           if (msg.t === 'error') {
@@ -199,12 +231,21 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
           }
           return
         }
-        // The still-page picture is a PNG, the moving ones JPEG; the image element sniffs which.
-        const blob = ev.data instanceof Blob ? ev.data : new Blob([ev.data as ArrayBuffer], { type: 'image/jpeg' })
-        const nextUrl = URL.createObjectURL(blob)
-        if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
-        objectUrlRef.current = nextUrl
-        setFrameSrc(nextUrl)
+        // One byte of kind, then the picture: 1 JPEG, 2 PNG still, 3 H.264 delta, 4 H.264 key.
+        const bytes = new Uint8Array(ev.data as ArrayBuffer)
+        const kind = bytes[0]
+        const body = bytes.subarray(1)
+        if (kind === 3 || kind === 4) {
+          player?.decode(kind === 4, body)
+          return
+        }
+        if (kind !== 1 && kind !== 2) return
+        const seq = ++stillSeq
+        void createImageBitmap(new Blob([body], { type: kind === 1 ? 'image/jpeg' : 'image/png' })).then(bmp => {
+          if (gone || seq !== stillSeq) { bmp.close(); return }
+          draw(bmp, bmp.width, bmp.height)
+          bmp.close()
+        }).catch(() => {})
       })
 
       ws.addEventListener('close', ev => {
@@ -264,6 +305,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
       window.removeEventListener('resize', onResizeWin)
       wsRef.current?.close()
       wsRef.current = null
+      player?.reset()
       revokeFrame()
     }
   }, [bot])
@@ -290,7 +332,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     // A taken-over view takes the keyboard at once (a phone opens its keyboard on the tap that follows).
     if (!/Mobi|Android/i.test(navigator.userAgent)) el.focus({ preventScroll: true })
     return () => el.removeEventListener('beforeinput', onNative)
-  }, [canDrive, frameSrc === null])
+  }, [canDrive, !hasFrame])
 
   const go = (body: unknown) => {
     setNotice(null)
@@ -462,20 +504,20 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
             <p className="text-sm font-medium text-foreground">Not running</p>
             <p className="text-xs text-muted-foreground">The agent has not opened a browser yet.</p>
           </div>
-        ) : frameSrc ? (
+        ) : (
           <>
-            <img
-              ref={imgRef}
-              src={frameSrc}
-              alt={title || url || `${bot} browser`}
-              draggable={false}
-              className={cn('pointer-events-none', !shown && 'size-full object-contain')}
+            <canvas
+              ref={canvasRef}
+              role="img"
+              aria-label={title || url || `${bot} browser`}
+              className={cn('pointer-events-none', !shown && 'size-full object-contain', !hasFrame && 'hidden')}
               style={shown ? { position: 'absolute', left: shown.x, top: shown.y, width: shown.width, height: shown.height } : undefined}
             />
+            {!hasFrame && <p className="text-xs text-muted-foreground" role="status">Waiting for frame…</p>}
             {label && (
               <span className="pointer-events-none absolute right-2 top-2 rounded bg-background/85 px-2 py-0.5 text-xs text-muted-foreground shadow-sm" role="status">{label}</span>
             )}
-            {canDrive && (
+            {canDrive && hasFrame && (
               <input
                 ref={inputRef}
                 inputMode="text"
@@ -506,8 +548,6 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
               />
             )}
           </>
-        ) : (
-          <p className="text-xs text-muted-foreground" role="status">Waiting for frame…</p>
         )}
       </div>
     </div>

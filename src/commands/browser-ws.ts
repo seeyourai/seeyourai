@@ -19,8 +19,11 @@ import {
   WAITING_FOR_FRAME,
   type ViewportFrame,
 } from '../lib/browser/controls.ts'
+import { KIND_H264_DELTA, KIND_H264_KEY, KIND_JPEG, KIND_PNG, withKind, type AccessUnit, type FrameKind } from '../lib/browser/h264.ts'
+import { createVideoEncoder, findFfmpeg, type EncoderSpawn, type VideoEncoder } from '../lib/browser/video-encoder.ts'
 import {
   clampViewerSize,
+  fitViewer,
   startScreencastSession,
   type CdpConnector,
   type ScreencastMeta,
@@ -63,7 +66,20 @@ export interface BrowserHubOpts {
   admitCacheMs?: number
   /** Messages one socket may send per second before the rest are dropped. Default 200. */
   maxMessagesPerSec?: number
+  /** Where ffmpeg is. A path, or null for none (the view stays on JPEG). Default: looked up once, on first need. */
+  ffmpeg?: string | null
+  /** Starts the ffmpeg child. Tests pass a fake. */
+  spawnEncoder?: EncoderSpawn
+  /** No viewer input and no new frame for this long pauses the encoder. Default 10 minutes. */
+  videoIdleMs?: number
 }
+
+/** The live video pauses after this long with no viewer input and no new frame. */
+export const VIDEO_IDLE_MS = 10 * 60 * 1000
+/** JPEG quality of the screencast frames: they feed the encoder, so they are kept high. */
+const SCREENCAST_QUALITY = 92
+/** Pictures kept for a viewer that joins: the last key and what followed it (a key comes every 120 pictures). */
+const MAX_GOP = 130
 
 /** Inputs held while one call is in flight. Beyond this the oldest wheel/move is dropped, else the newest message. */
 const MAX_PENDING_INPUT = 256
@@ -80,6 +96,17 @@ interface BotRelay {
   lastViewer: PageSize | null
   /** The viewer whose size is in force: the last one to send input or a size. */
   active: BrowserViewer | null
+  /** Which kind `lastFrame` is (a JPEG, or the lossless PNG). */
+  lastKind: FrameKind
+  /** The ffmpeg child, only while a viewer that can play video is watching and the encoder is not paused. */
+  encoder: VideoEncoder | null
+  /** The last key picture and the ones after it, replayed to a viewer that joins. */
+  gop: AccessUnit[]
+  /** The last viewer input or new frame. The idle guard measures from here. */
+  activityAt: number
+  idleTimer: unknown
+  /** Idle for a long time: the encoder is off and the last picture stays up. Any viewer input resumes it. */
+  paused: boolean
 }
 
 /** A viewport in CSS pixels and the pixel ratio it is drawn at. */
@@ -120,6 +147,11 @@ export function createBrowserHub(opts: BrowserHubOpts) {
   const controlIdleMs = opts.controlIdleMs ?? OWNER_CONTROL_IDLE_MS
   const admitCacheMs = opts.admitCacheMs ?? 1_500
   const maxPerSec = opts.maxMessagesPerSec ?? 200
+  const videoIdleMs = opts.videoIdleMs ?? VIDEO_IDLE_MS
+  let ffmpegPath: string | null | undefined = opts.ffmpeg
+  /** Viewers that said they can play video, and whether a key picture has reached them yet. */
+  const videoViewers = new WeakMap<BrowserViewer, { gotKey: boolean; codec: string | null }>()
+  const isVideo = (v: BrowserViewer) => videoViewers.has(v)
   /** A positive owner check, kept for a moment so a burst of moves is not a burst of gate evaluations. */
   const admitCache = new WeakMap<BrowserViewer, number>()
   const rate = new WeakMap<BrowserViewer, { windowStart: number; count: number }>()
@@ -142,7 +174,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
   const getRelay = (bot: string): BotRelay => {
     let r = relays.get(bot)
     if (!r) {
-      r = { session: null, starting: false, meta: { url: '', title: '' }, lastFrame: null, frame: null, size: null, lastViewer: null, active: null }
+      r = { session: null, starting: false, meta: { url: '', title: '' }, lastFrame: null, frame: null, size: null, lastViewer: null, active: null, lastKind: KIND_JPEG, encoder: null, gop: [], activityAt: 0, idleTimer: null, paused: false }
       relays.set(bot, r)
     }
     return r
@@ -201,11 +233,126 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     for (const viewer of set) sendState(viewer, running, meta)
   }
 
-  const broadcastFrame = (bot: string, frame: Uint8Array) => {
+  const sendBin = (viewer: BrowserViewer, data: Uint8Array) => {
+    try { viewer.sendBinary?.(data) } catch { /* closing */ }
+  }
+
+  /** A still picture (JPEG or PNG) to every viewer. A viewer playing video gets JPEGs only until its first key. */
+  const broadcastFrame = (bot: string, frame: Uint8Array, kind: FrameKind) => {
     const set = viewers.get(bot)
     if (!set) return
+    const msg = withKind(kind, frame)
     for (const viewer of set) {
-      try { viewer.sendBinary?.(frame) } catch { /* closing */ }
+      const v = videoViewers.get(viewer)
+      if (kind === KIND_JPEG && v?.gotKey) continue
+      sendBin(viewer, msg)
+    }
+  }
+
+  /** One video picture to the viewers that play video. Deltas wait for a viewer's first key. */
+  const sendUnit = (viewer: BrowserViewer, unit: AccessUnit) => {
+    const v = videoViewers.get(viewer)
+    if (!v) return
+    if (unit.key) {
+      if (unit.codec && unit.codec !== v.codec) {
+        v.codec = unit.codec
+        sendJson(viewer, { t: 'video', enabled: true, codec: unit.codec })
+      }
+      v.gotKey = true
+      sendBin(viewer, withKind(KIND_H264_KEY, unit.data))
+    } else if (v.gotKey) {
+      sendBin(viewer, withKind(KIND_H264_DELTA, unit.data))
+    }
+  }
+
+  const ffmpeg = (): string | null => {
+    if (ffmpegPath === undefined) {
+      ffmpegPath = findFfmpeg()
+      if (!ffmpegPath) log('daemon: BROWSER VIDEO ffmpeg not found (PATH, /opt/homebrew/bin, /usr/local/bin, /usr/bin): the live view stays on JPEG')
+    }
+    return ffmpegPath
+  }
+
+  /** The stream's size: the page's viewport in CSS pixels, as asked for by the viewer or the agent's pin. */
+  const encodeSize = (bot: string) => {
+    const size = effective(bot)
+    const fit = size ? fitViewer(size) : null
+    return fit ? { width: fit.cssWidth, height: fit.cssHeight } : null
+  }
+
+  const clearIdle = (r: BotRelay) => {
+    if (r.idleTimer != null) cancelSchedule(r.idleTimer)
+    r.idleTimer = null
+  }
+
+  /** Stop ffmpeg (by pid) and forget its pictures. */
+  const stopEncoder = (r: BotRelay) => {
+    clearIdle(r)
+    r.gop = []
+    const e = r.encoder
+    r.encoder = null
+    e?.stop()
+  }
+
+  const hasVideoViewer = (bot: string) => {
+    for (const v of viewers.get(bot) ?? []) if (isVideo(v)) return true
+    return false
+  }
+
+  const armIdleGuard = (bot: string, ms = videoIdleMs) => {
+    const r = relays.get(bot)
+    if (!r) return
+    clearIdle(r)
+    r.idleTimer = schedule(() => {
+      r.idleTimer = null
+      if (!r.encoder) return
+      const left = videoIdleMs - (now() - r.activityAt)
+      if (left > 0) { armIdleGuard(bot, left); return }
+      r.paused = true
+      stopEncoder(r)
+      log(`daemon: BROWSER VIDEO ${bot} paused (no input or new picture for ${Math.round(videoIdleMs / 60_000)} min); any input resumes it`)
+    }, ms)
+  }
+
+  /** Run ffmpeg exactly when a video viewer is watching a live page and the view is not paused; stop it otherwise. */
+  const syncEncoder = (bot: string) => {
+    const r = relays.get(bot)
+    if (!r) return
+    const want = Boolean(r.session) && !r.paused && hasVideoViewer(bot) && Boolean(opts.manager.get(bot))
+    if (!want) {
+      if (r.encoder) stopEncoder(r)
+      return
+    }
+    if (r.encoder) return
+    const path = ffmpeg()
+    if (!path) return
+    r.encoder = createVideoEncoder({
+      ffmpeg: path,
+      ...(opts.spawnEncoder ? { spawn: opts.spawnEncoder } : {}),
+      now,
+      schedule,
+      cancelSchedule,
+      log,
+      onRestart: () => { r.gop = [] },
+      onUnit: unit => {
+        r.gop = unit.key ? [unit] : [...r.gop, unit].slice(-MAX_GOP)
+        for (const viewer of viewers.get(bot) ?? []) sendUnit(viewer, unit)
+      },
+    })
+    r.activityAt = now()
+    armIdleGuard(bot)
+    // The picture on screen is the first one encoded, so a viewer that just asked for video gets video.
+    if (r.lastFrame && r.lastKind === KIND_JPEG) r.encoder.push(r.lastFrame, encodeSize(bot))
+  }
+
+  /** The viewer did something: the idle clock restarts, and a paused encoder comes back. */
+  const noteActivity = (bot: string) => {
+    const r = relays.get(bot)
+    if (!r) return
+    r.activityAt = now()
+    if (r.paused) {
+      r.paused = false
+      syncEncoder(bot)
     }
   }
 
@@ -271,6 +418,8 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     const s = r.session
     r.session = null
     r.starting = false
+    r.paused = false
+    stopEncoder(r)
     r.lastFrame = null
     r.frame = null
     r.size = null
@@ -288,16 +437,21 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     try {
       const session = await startCast({
         wsEndpoint,
+        quality: SCREENCAST_QUALITY,
         ...(effective(bot) ? { viewer: effective(bot)! } : {}),
         ...(opts.connectCdp ? { connect: opts.connectCdp } : {}),
         now,
         schedule,
         cancelSchedule,
         log,
-        onFrame: bytes => {
+        onFrame: (bytes, info) => {
+          const lossless = Boolean(info?.lossless)
           r.lastFrame = bytes
+          r.lastKind = lossless ? KIND_PNG : KIND_JPEG
           opts.manager.touch(bot)
-          broadcastFrame(bot, bytes)
+          r.activityAt = now()
+          broadcastFrame(bot, bytes, r.lastKind)
+          if (!lossless) r.encoder?.push(bytes, encodeSize(bot))
         },
         onFrameInfo: info => {
           const was = r.frame
@@ -318,7 +472,10 @@ export function createBrowserHub(opts: BrowserHubOpts) {
           for (const viewer of set) sendError(viewer, `The page says: ${clean}`)
         },
         onClose: () => {
-          if (r.session === session) r.session = null
+          if (r.session === session) {
+            r.session = null
+            syncEncoder(bot)
+          }
         },
       })
       r.starting = false
@@ -328,6 +485,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
         return
       }
       r.session = session
+      syncEncoder(bot)
       // A viewer may have reported its size while CDP was connecting.
       await applySize(bot)
       r.meta = session.meta()
@@ -382,6 +540,26 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       // A session that lost full access must not keep the agent locked out.
       if (holding(bot, viewer)) releaseControl(bot, 'no longer owner')
       sendError(viewer, OWNER_ONLY_INPUT)
+      return
+    }
+
+    if (m.t === 'caps') {
+      if (!viewers.get(bot)?.has(viewer)) return
+      if (m.video === true) {
+        if (ffmpeg()) {
+          videoViewers.set(viewer, { gotKey: false, codec: null })
+          sendJson(viewer, { t: 'video', enabled: true })
+          // Catch up on what is already encoded: the last key and the pictures after it.
+          for (const unit of getRelay(bot).gop) sendUnit(viewer, unit)
+        } else {
+          videoViewers.delete(viewer)
+          sendJson(viewer, { t: 'video', enabled: false })
+        }
+      } else {
+        videoViewers.delete(viewer)
+      }
+      noteActivity(bot)
+      syncEncoder(bot)
       return
     }
 
@@ -624,9 +802,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
         return Promise.resolve()
       }
       sendState(viewer, true, r.meta)
-      if (r.lastFrame) {
-        try { viewer.sendBinary?.(r.lastFrame) } catch { /* closing */ }
-      }
+      if (r.lastFrame) sendBin(viewer, withKind(r.lastKind, r.lastFrame))
       return ensureRelay(bot, running.wsEndpoint)
     },
 
@@ -636,6 +812,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
         log(`daemon: BROWSER CONTROL ${bot} failed: ${err instanceof Error ? err.message : String(err)}`)
       }
       // Take over and hand back must not wait behind a stuck click or a pile of wheel events.
+      noteActivity(bot)
       const kind = controlKind(msg)
       if (kind !== 'handback' && overRate(viewer)) return Promise.resolve()
       if (kind) return handle(viewer, msg).catch(fail)
@@ -677,8 +854,15 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       if (set.size === 0) {
         viewers.delete(bot)
         stopRelay(bot)
+      } else {
+        syncEncoder(bot)
       }
       log(`daemon: BROWSER VIEW CLOSED ${bot} for ${viewer.data.who}`)
+    },
+
+    /** The daemon is going down: end every live view, which kills every ffmpeg child. */
+    shutdown() {
+      for (const bot of [...relays.keys()]) stopRelay(bot)
     },
 
     /** Ends owner control whose last input is older than the idle timeout. Tests drive this with an injected clock. */

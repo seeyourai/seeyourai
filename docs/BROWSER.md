@@ -2,13 +2,27 @@
 
 Each agent can run an on-demand headless Chromium (`chrome-headless-shell`) owned by the daemon, so the owner can watch what the agent is doing live in the dashboard's side panel (desktop) or bottom sheet (phone).
 
-The dashboard shows the current page title, a **Live** indicator, and live JPEG frames (`~2–5 fps`) over an owner-only WebSocket. The owner can **Take over** that same connection: an address bar, Back, Forward, Reload, and clicks, scrolling, and typing on the picture (mouse and keyboard on a desktop, touch on a phone). **Hand back** returns the browser to the agent. Control also ends when that viewer disconnects, or after a minute with no input.
+The dashboard shows the current page title, a **Live** indicator, and a live picture of the page over an owner-only WebSocket (H.264 video when the computer has ffmpeg, JPEG frames otherwise). The owner can **Take over** that same connection: an address bar, Back, Forward, Reload, and clicks, scrolling, and typing on the picture (mouse and keyboard on a desktop, touch on a phone). **Hand back** returns the browser to the agent. Control also ends when that viewer disconnects, or after a minute with no input.
 
 ## Fitting the window
 
 The live view sizes the page to the window that is watching it. The window (the in-chat pane or the pop-out) reports its size in CSS pixels and its pixel ratio when it connects and, after a 300 ms pause, when it is resized. The daemon sets the page's viewport to that size (width 320 to 2000, height 400 to 2000 CSS pixels; pixel ratio at most 2; a viewport under 600 wide gets the phone layout) so the page is laid out, and sharp, at the size you see. With several windows open, the last one to send input or a size wins. The picture is drawn from the page's CSS size, so a page rendered at 2x is not drawn small, and clicks map to the page's CSS pixels.
 
-Frames are JPEG at quality 90, at device pixels up to 2560 × 2560. After 400 ms without a new frame the daemon takes one lossless PNG of the page and shows that instead; a new frame cancels it.
+Chrome's screencast frames are JPEG at quality 92, up to 2560 × 2560. After 400 ms without a new frame the daemon takes one lossless PNG of the page and shows that instead; a new frame cancels it.
+
+### Live video
+
+When the computer running the dashboard has `ffmpeg` (on `PATH`, or in `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`) and the viewer's browser can decode H.264 (WebCodecs `VideoDecoder`), the frames are encoded to H.264 and the view is real video: smooth motion at roughly a tenth of the bandwidth of JPEG frames (measured scrolling a text page: about 0.3 MB/s against 2.5 MB/s). The viewer says on connect whether it can play video. Without ffmpeg, or in a browser without WebCodecs, nothing changes: the view stays on JPEG frames (the daemon logs one line when ffmpeg is missing). ffmpeg is optional.
+
+Each binary message on the socket is one kind byte then the picture: `1` JPEG, `2` PNG still, `3` H.264 delta, `4` H.264 key. The still PNG replaces the video picture when the page settles, as it replaces a JPEG. A viewer that joins gets a key picture first and is shown JPEG until then.
+
+The encoder is one ffmpeg per watched agent (libx264, `veryfast`, High profile, CRF 16, no B-frames, one slice, a key picture every 120). It runs **only while it is wanted**:
+
+- it starts when a viewer that can play video is watching an agent whose browser is running;
+- it is killed (and the screencast stopped) when the last viewer leaves, when the agent's browser closes, stops or restarts, when the browser's connection drops, and when the daemon shuts down; ffmpeg also exits by itself if the daemon dies, and an exit hook kills any left over;
+- after 10 minutes with no viewer input and no new picture it pauses (the last picture stays on screen) and any input resumes it.
+
+When ffmpeg falls behind, new frames are dropped so the picture never lags further and further behind.
 
 The agent can hold the page at a size of its own, for example a phone layout:
 
