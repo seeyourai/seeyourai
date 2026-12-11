@@ -13,7 +13,6 @@
 // socket sends { type: 'canvas', canvas } with the whole (small) state and an optional openView
 // for a live navigation request. The page also reads GET /api/bot/<name>/canvas when it opens.
 
-import { watch, type FSWatcher } from 'node:fs'
 import { dirname } from 'node:path'
 import type { ServerWebSocket } from 'bun'
 import { defaultHome, readThread, threadPath, type ChatMessage } from './chat.ts'
@@ -23,6 +22,7 @@ import { editSig } from '../lib/channels/chat-edits.ts'
 import { receiptSig, RECEIPTS_FILE } from '../lib/channels/chat-receipts.ts'
 import { CANVAS_FILE } from '../lib/channels/canvas.ts'
 import { canvasPath, loadCanvas } from './canvas.ts'
+import { watchOffThread, type OffThreadHandle } from '../lib/core/off-thread-watch.ts'
 
 export interface ChatSocketData {
   kind: 'chat' // discriminant so the daemon's one websocket handler can dispatch
@@ -40,8 +40,8 @@ export interface ChatSocketData {
   canvasRev?: number
   canvasTs?: string
   navigationRev?: number
-  watcher?: FSWatcher
-  canvasWatcher?: FSWatcher
+  watcher?: OffThreadHandle
+  canvasWatcher?: OffThreadHandle
   timer?: ReturnType<typeof setInterval>
   canvasTimer?: ReturnType<typeof setInterval>
 }
@@ -151,21 +151,15 @@ export function chatWebSocketHandler() {
       ws.data.reacted = new Map()
       await pushCanvas(ws)
       await push(ws) // the newest messages on connect
-      try {
-        ws.data.watcher = watch(threadPath(ws.data.home, ws.data.bot, ws.data.thread), () => void push(ws))
-      } catch {
-        // thread file may not exist yet (empty thread) — the poll below covers it
-      }
+      // Both watches run on a thread of their own (lib/core/off-thread-watch.ts): on macOS one
+      // fs.watch call can wait seconds for fseventsd, and the whole dashboard with it. One that
+      // cannot start (no thread file yet) never fires: the poll below covers it.
+      ws.data.watcher = watchOffThread(threadPath(ws.data.home, ws.data.bot, ws.data.thread), () => void push(ws))
       // The canvas is replaced by a rename, so watch the folder, and look only when its file moved.
-      try {
-        const dir = dirname(canvasPath(ws.data.home, ws.data.bot))
-        ws.data.canvasWatcher = watch(dir, (_event, name) => {
-          if (!name || name === CANVAS_FILE) void pushCanvas(ws)
-          if (!name || name === RECEIPTS_FILE) void push(ws) // a receipt moved: the ticks
-        })
-      } catch {
-        // no folder yet — the poll below covers it
-      }
+      ws.data.canvasWatcher = watchOffThread(dirname(canvasPath(ws.data.home, ws.data.bot)), name => {
+        if (!name || name === CANVAS_FILE) void pushCanvas(ws)
+        if (!name || name === RECEIPTS_FILE) void push(ws) // a receipt moved: the ticks
+      })
       // Fallback poll: fs.watch can miss events, and the watcher above is absent
       // until the file first exists.
       ws.data.timer = setInterval(() => void push(ws), 3000)

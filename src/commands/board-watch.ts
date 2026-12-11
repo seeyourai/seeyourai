@@ -17,12 +17,12 @@
 // the compare), so a test passes its own and nothing sleeps. Memory: a handle per folder and
 // a few flags per bot.
 
-import { watch as fsWatch } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import { BOARD_DIR, reconcileBoard } from '../lib/bot/board.ts'
 import { boardDir } from '../lib/bot/board-spaces.ts'
+import { watchOffThread } from '../lib/core/off-thread-watch.ts'
 
 export interface WatchHandle { close(): void }
 
@@ -62,16 +62,15 @@ interface Bot {
 
 const TEMP = (name: string) => name.startsWith('.') || name.endsWith('.tmp')
 
-/** The real thing: fs.watch, which does not keep the process alive. */
-export const realWatch: BoardWatchDeps['watch'] = (dir, onChange, onDead) => {
-  try {
-    const w = fsWatch(dir, { persistent: false }, (_event, name) => onChange(name == null ? null : String(name)))
-    w.on('error', () => { try { w.close() } catch { /* already closed */ } onDead() })
-    return { close: () => { try { w.close() } catch { /* already closed */ } } }
-  } catch {
-    return null
-  }
-}
+/**
+ * The real thing: fs.watch, on a thread of its own (lib/core/off-thread-watch.ts: on macOS one
+ * fs.watch call can wait seconds for fseventsd, and ~5 per bot held the dashboard for a minute
+ * after start), which does not keep the process alive. A folder that cannot be watched is said
+ * in the log; the handle stays, so it is not tried again in a loop (a folder that goes away is
+ * dropped by the next look, and watched again when it is back).
+ */
+export const realWatch: BoardWatchDeps['watch'] = (dir, onChange, onDead) =>
+  watchOffThread(dir, onChange, { onDead, onFail: m => console.error(`daemon: board watch: cannot watch ${dir}: ${m}`) })
 
 export function startBoardWatch(deps: BoardWatchDeps): BoardWatch {
   const debounce = deps.debounceMs ?? 300

@@ -34,13 +34,14 @@
 // Everything outside the process is a parameter (the bot list, fs.watch, the timers, the clock),
 // so a test drives it without sleeping.
 
-import { watch as fsWatch, closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { displayNameOf, labelOf } from '../lib/bot/display-name.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { readTail } from '../lib/claude/transcript.ts'
+import { watchOffThread } from '../lib/core/off-thread-watch.ts'
 import { splitMarkers, stripMarkers } from '../lib/channels/chat-markers.ts'
 import { APP_THREAD } from './app-api.ts'
 import { chatDir, threadsDir } from './chat.ts'
@@ -145,15 +146,9 @@ export interface ChatFeed {
   stop(): void
 }
 
-const realWatch: NonNullable<ChatFeedDeps['watch']> = (dir, onChange) => {
-  try {
-    const w = fsWatch(dir, { persistent: false }, (_e, name) => onChange(name == null ? null : String(name)))
-    w.on('error', () => { try { w.close() } catch { /* closed */ } })
-    return { close: () => { try { w.close() } catch { /* closed */ } } }
-  } catch {
-    return null
-  }
-}
+// On a thread of its own: one fs.watch call can wait seconds for fseventsd (lib/core/off-thread-watch.ts).
+// The periodic sweep covers a folder that could not be watched.
+const realWatch: NonNullable<ChatFeedDeps['watch']> = (dir, onChange) => watchOffThread(dir, onChange)
 
 const unref = (t: unknown) => (t as { unref?: () => void } | null)?.unref?.()
 
