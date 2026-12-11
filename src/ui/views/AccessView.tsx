@@ -443,15 +443,16 @@ function SignInPanel({ info, tls, reload }: { info: SignInInfo; tls?: TlsInfo; r
     setRemoving(id)
     try { await api.deviceRemoveLocalPasskey(id); reload?.() } catch (e) { alert(e instanceof Error ? e.message : String(e)) } finally { setRemoving(null) }
   }
-  const hosts = Array.isArray(info.hosts) ? info.hosts.map(h => `${String(h?.name)} (${h?.chat ? 'mail and chat' : 'mail'})`) : []
+  const hosts = Array.isArray(info.hosts) ? info.hosts.filter(h => h && typeof h.name === 'string') : []
   return (
     <Section title="Sign-in">
       <Card className="gap-2 px-4">
         {info.damaged && <p className="small access-err">The sign-in file on this host is damaged, so nobody is signed in. Run seeyourai auth status on the machine.</p>}
         <p className="small"><strong>{MODES[info.mode] ?? String(info.mode)}</strong></p>
         <p className="small muted">
-          PIN {info.pin ? 'set' : 'not set'} · password {info.password ? 'set' : 'not set'} · {Number(info.passkeys) || 0} passkey(s) · other hosts: {hosts.length ? hosts.join(', ') : 'none listed'}
+          PIN {info.pin ? 'set' : 'not set'} · password {info.password ? 'set' : 'not set'} · {Number(info.passkeys) || 0} passkey(s) · {hosts.length ? `${hosts.length} other computer${hosts.length === 1 ? '' : 's'} let in` : 'no other computers let in'}
         </p>
+        <HostsControl hosts={hosts} reload={reload} />
         {(info.localPasskeys ?? []).map(k => (
           <div className="access-row" key={k.id} data-testid="local-passkey">
             <span className="small">{k.label} · works only in this Mac's browser, at localhost · added {ago(k.createdAt)}{k.lastUsedAt ? `, used ${ago(k.lastUsedAt)}` : ', never used'}</span>
@@ -462,10 +463,72 @@ function SignInPanel({ info, tls, reload }: { info: SignInInfo; tls?: TlsInfo; r
         <AddPasskey reload={reload} />
         {tls && <TlsNote tls={tls} />}
         <p className="tiny faint">
-          Changed by you on the machine, in a terminal (each asks for the PIN or password): <code>seeyourai auth pin</code>, <code>seeyourai auth require watch</code> / <code>on</code> / <code>off</code>, <code>seeyourai auth hosts</code>, <code>seeyourai auth profile</code>.
+          Changed by you on the machine, in a terminal (each asks for the PIN or password): <code>seeyourai auth pin</code>, <code>seeyourai auth require watch</code> / <code>on</code> / <code>off</code>, <code>seeyourai auth profile</code>.
         </p>
       </Card>
     </Section>
+  )
+}
+
+/** The other computers let in: each with Remove, and Add computer. Owner only, and each change asks for a fresh sign-in (the page's own sheet). */
+export function HostsControl({ hosts, reload }: { hosts: { name: string; chat: boolean }[]; reload?: () => void }) {
+  const { access } = useAccess()
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
+  const [chat, setChat] = useState(false)
+  const [options, setOptions] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
+  const owner = access?.owner === true && access.signIn === 'on'
+  const needSignIn = access?.owner === true && access.signIn !== 'on'
+  const run = async (what: Promise<unknown>, done: string): Promise<boolean> => {
+    setBusy(true); setNote(null)
+    try { await what; setNote({ ok: true, text: done }); reload?.(); return true } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) })
+      return false
+    } finally { setBusy(false) }
+  }
+  const show = () => {
+    setOpen(true); setNote(null)
+    api.hostCandidates().then(r => setOptions(Array.isArray(r.hosts) ? r.hosts.filter(h => typeof h === 'string') : []), () => setOptions([]))
+  }
+  const add = async () => {
+    const n = name.trim()
+    if (await run(api.hostAdd(n, chat), `Added ${n}${chat ? ' (mail and chat)' : ''}.`)) { setName(''); setChat(false); setOpen(false) }
+  }
+  return (
+    <div className="flex flex-col gap-2" data-testid="hosts-control">
+      {hosts.map(h => (
+        <div className="access-row" key={h.name} data-testid="listed-host">
+          <span className="small flex-[1_1_240px]"><strong>{h.name}</strong> · {h.chat ? 'mail and chat' : 'mail'}</span>
+          {owner && <Button size="sm" variant="outline" disabled={busy} aria-label={`Remove ${h.name}`} onClick={() => {
+            if (confirm(`Take ${h.name} off the list? It can no longer send mail to the agents here.`)) void run(api.hostRemove(h.name), `Removed ${h.name}.`)
+          }}>Remove</Button>}
+        </div>
+      ))}
+      {needSignIn && <p className="small faint" data-testid="hosts-need-signin">Turn on Require sign-in first to let another computer in.</p>}
+      {owner && !open && <div><Button size="sm" variant="outline" disabled={busy} onClick={show} data-testid="host-add-open">Add computer</Button></div>}
+      {owner && open && (
+        <form className="flex flex-col gap-2" data-testid="host-add-form" onSubmit={e => { e.preventDefault(); if (name.trim()) void add() }}>
+          <label className="text-xs text-faint" htmlFor="host-add-name">Computer name (one of your own, on your tailnet)</label>
+          <Input id="host-add-name" className="max-w-64" list="host-add-options" value={name} autoFocus autoComplete="off" placeholder="demo-host" onChange={e => setName(e.target.value)} />
+          <datalist id="host-add-options">{options.map(o => <option key={o} value={o} />)}</datalist>
+          <label className="row gap-1.5 small flex-none cursor-pointer">
+            <Switch checked={chat} disabled={busy} onCheckedChange={setChat} aria-label="Also allow chat" />
+            <span className="pl-1">Also allow chat</span>
+          </label>
+          <p className="tiny faint" data-testid="host-add-grants">
+            Anything running on that computer can send mail to the agents here and read short summaries: the agents, the board, AI tools and links.
+            {chat ? ' With chat on, it can also read and write the chats here, as if a person had typed them. Turn on Require sign-in on that computer first.' : ' It cannot use the chats unless chat is on.'}
+          </p>
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={busy || !name.trim()}>Add</Button>
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+          </div>
+        </form>
+      )}
+      {note && <p className={`small ${note.ok ? 'access-ok' : 'access-err'}`} role="status">{note.text}</p>}
+    </div>
   )
 }
 

@@ -34,7 +34,7 @@ import {
   type AccessProfile,
 } from '../lib/access/auth-store.ts'
 import { inAgentSession } from '../lib/bot/lead-bot.ts'
-import { findHost, localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
+import { addListedHost, removeListedHost, type Tailnet } from '../lib/access/host-credential.ts'
 import { createLocalLink } from '../lib/access/local-link.ts'
 import { loopbackRisks } from '../lib/access/loopback-risks.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, shortSignInPath } from '../lib/access/short-signin.ts'
@@ -442,11 +442,10 @@ export async function authHosts(args: readonly string[], deps: AuthCliDeps = {})
   if (verb === undefined) return chat ? usage : hostLines(await loadAuth(dir)).join('\n') + '\n'
   if ((verb !== 'add' && verb !== 'remove') || !name || more.length || (chat && verb !== 'add')) return usage
   if (verb === 'add') {
-    const r = await findHost(name, deps.tailnet ?? localTailnet)
+    const r = await addListedHost(dir, name, { chat, tailnet: deps.tailnet, now: deps.now })
     if ('error' in r) return `Not added: ${r.error}\n`
-    const n = r.node
-    const host: ListedHost = { name: n.name, nodeId: n.nodeId, addedAt: deps.now ?? Date.now(), ...(chat ? { chat } : {}) }
-    await updateAuth(dir, s => ({ ...s, hosts: [...s.hosts.filter(h => h.nodeId !== n.nodeId && h.name !== n.name), host] }))
+    const n = r.host
+    const host = r.host
     return [
       `Added ${n.name}: ${grants(host)}.`,
       `Anything running on that machine can now send mail to the agents here and see which agents there are.`,
@@ -459,12 +458,7 @@ export async function authHosts(args: readonly string[], deps: AuthCliDeps = {})
     ].join('\n') + '\n'
   }
   const gone = name.toLowerCase()
-  let there = false
-  await updateAuth(dir, s => {
-    const hosts = s.hosts.filter(h => h.name !== gone)
-    there = hosts.length !== s.hosts.length
-    return there ? { ...s, hosts } : null
-  })
+  const there = await removeListedHost(dir, name)
   return there ? `Removed ${gone}.\n` : `No host '${name}' on the list.\n`
 }
 

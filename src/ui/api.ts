@@ -832,7 +832,7 @@ function signInIfAsked(status: number, body: unknown): void {
  */
 async function request(
   path: string,
-  o: ConfirmFresh & { method?: 'GET' | 'POST' | 'PUT'; json?: unknown; body?: BodyInit; type?: string; /** What this does, for the sign-in sheet if the owner is asked for. */ action?: string } = {},
+  o: ConfirmFresh & { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; body?: BodyInit; type?: string; /** What this does, for the sign-in sheet if the owner is asked for. */ action?: string } = {},
 ): Promise<Response> {
   const res = await send(path, o)
   if (res.ok) return res
@@ -875,7 +875,7 @@ export async function reconnectAfterSignIn(probePath: string, action: string, si
 
 function send(
   path: string,
-  o: { method?: 'GET' | 'POST' | 'PUT'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal },
+  o: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal },
 ): Promise<Response> {
   const type = o.json !== undefined ? 'application/json' : o.type
   return fetch(path, {
@@ -1483,6 +1483,10 @@ export const api = {
   requireSignIn: () => postJSON<AccessInfo & { ok: true }>('/api/access/require-signin', { on: true }),
   /** Set or change the PIN: the first one at the computer itself, otherwise the owner with the current PIN or a fresh sign-in. */
   setPin: (pin: string, current?: string) => postJSON<AccessInfo & { ok: true }>('/api/access/pin', current ? { pin, current } : { pin }),
+  /** Other computers let in (owner + a fresh sign-in): the owner's tailnet computers not listed yet, add one, take one off. */
+  hostCandidates: () => getJSON<{ hosts: string[] }>('/api/access/hosts/candidates'),
+  hostAdd: (name: string, chat: boolean) => postJSON<{ ok: true; host: { name: string; chat: boolean } }>('/api/access/hosts', { name, chat }),
+  hostRemove: (name: string) => requestJSON<{ ok: true }>(`/api/access/hosts/${encodeURIComponent(name)}`, { method: 'DELETE', action: 'take a computer off the list' }),
   setHttpsOnly: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/https-only', { on }),
   deviceGrantOwner: (id: string) => postJSON<{ ok: true; id: string; scope: 'owner'; ownerUntil: number }>('/api/devices/grant-owner', { id }),
   deviceRemoveLocalPasskey: (id: string) => postJSON<{ ok: true }>('/api/devices/remove-local-passkey', { id }),

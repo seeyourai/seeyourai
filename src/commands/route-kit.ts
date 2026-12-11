@@ -156,11 +156,14 @@ export function requireOwnerSession(ctx: RouteCtx): Response | null {
   const why = ownerSessionRefusal(ctx)
   if (!why) return null
   return why === 'sign-in-off'
-    ? no('sign-in is off on this computer: turn it on to answer this here', 403, { reason: why, ...signInPart(ctx) })
+    ? no(OWNER_SESSION_TEXT, 403, { reason: why, ...signInPart(ctx) })
     : why === 'needs-owner'
       ? no(NEEDS_OWNER_TEXT, 403, { reason: 'owner-only', ...signInPart(ctx) })
-      : no(`only a signed-in session may do this. ${ctx.signInHave?.text ?? ''}`.trim(), 403, { reason: why, ...signInPart(ctx) })
+      : no(`${OWNER_SESSION_TEXT} ${ctx.signInHave?.text ?? ''}`.trim(), 403, { reason: why, ...signInPart(ctx) })
 }
+
+/** What requireOwnerSession says to a caller that is no signed-in owner, or where sign-in is not required: true for every caller of it. */
+const OWNER_SESSION_TEXT = 'Only the owner, signed in with sign-in required, can do this here. Turn on Require sign-in first.'
 
 /**
  * For what changes who gets in, in either profile (the profile, Terminal on or off, device

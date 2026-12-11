@@ -92,6 +92,7 @@ describe('sign-in off: another web page cannot act on the dashboard', () => {
           expect([origin, path, await raw(h.tlsPort, { method: 'POST', path, headers, body: MAIL, tls: true })]).toEqual([origin, path, 403])
         }
         for (const method of ['PUT', 'DELETE', 'PATCH']) expect(await raw(h.port, { method, path: '/api/mail', headers })).toBe(403)
+        expect(await raw(h.port, { method: 'DELETE', path: '/api/access/hosts/x', headers })).toBe(403)
         for (const path of ['/ws/chat/homebot/main', '/ws/chat/homebot%40otherhost/main']) {
           expect([origin, await ws(h.port, path, { origin })]).toEqual([origin, 403])
           expect([origin, await ws(h.tlsPort, path, { origin }, true)]).toEqual([origin, 403])

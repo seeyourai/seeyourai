@@ -4,6 +4,7 @@
 //                               widen: for the dashboard's banner and the Access page.
 //   POST /api/access/profile    {profile: 'locked' | 'home'}   owner only (route-kit requireOwner)
 //   POST /api/access/terminal   {on: boolean}                  owner only
+//   /api/access/hosts           add / remove another computer (owner + fresh proof), see hostsRoute
 //   POST /api/access/pin        {pin, current?}                the first PIN at the computer itself (nothing set up), or an owner's set/change with fresh proof
 //
 // Owner only means a signed-in browser, in either profile: never this machine by itself, so a
@@ -13,6 +14,7 @@ import { accessProfile, authDir, hashPassword, pinProblem, verifyPassword, witho
 import { remotePasskeys } from '../lib/access/local-link.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
 import { looksLikeBrowser } from '../lib/access/access-profile.ts'
+import { addListedHost, removeListedHost, unlistedHosts, type Tailnet } from '../lib/access/host-credential.ts'
 import { createPinGuard, type PinGuard } from '../lib/access/pin-guard.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
 import { isOwnerSession, no, nostore, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
@@ -30,6 +32,8 @@ export interface AccessRouteOpts {
   placeIp?: string | null
   /** Clock for tests; defaults to Date.now. */
   now?: () => number
+  /** The tailnet the hosts list is checked against; default the local Tailscale. */
+  tailnet?: Tailnet
 }
 
 /** What the environment widens: the setting names only, never their values. */
@@ -84,6 +88,8 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     if (req.method !== 'GET') return no('GET only', 405)
     return Response.json(accessSummary(await loadAuth(dir), ctx, env, { tlsServing }), nostore)
   }
+
+  if (p === '/api/access/hosts' || p.startsWith('/api/access/hosts/')) return hostsRoute(req, p, ctx, o, dir, log)
 
   const which = p === '/api/access/profile' ? 'profile'
     : p === '/api/access/terminal' ? 'terminal'
@@ -188,6 +194,49 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
   if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
   log(`daemon: ACCESS: Terminal turned ${on ? 'ON' : 'OFF'} (by a signed-in browser)`)
   return Response.json({ ok: true, ...accessSummary(state, ctx, env, { tlsServing }) }, nostore)
+}
+
+/**
+ * The other computers let in (the dashboard's twin of `seeyourai auth hosts`), by the owner's own hand only:
+ * a real Owner session (never a host, this machine itself, mail, a bot or a tool) AND a sign-in under 5 minutes old.
+ *   GET    /api/access/hosts/candidates   the owner's tailnet computers not listed yet (for the name box)
+ *   POST   /api/access/hosts              {name, chat?}
+ *   DELETE /api/access/hosts/<name>
+ */
+async function hostsRoute(req: Request, p: string, ctx: RouteCtx, o: AccessRouteOpts, dir: string, log: (l: string) => void): Promise<Response> {
+  const notOwner = requireOwnerSession(ctx)
+  if (notOwner) {
+    log(`daemon: ACCESS: refused a hosts change from ${ctx.via === 'loopback' ? 'a program on this machine' : ctx.via === 'host' ? 'another computer' : `a caller without an Owner sign-in (${ctx.via ?? 'ungated'})`}`)
+    return notOwner
+  }
+  const rest = p.slice('/api/access/hosts'.length)
+  if (rest === '/candidates') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    return Response.json({ hosts: await unlistedHosts((await loadAuth(dir)).hosts, o.tailnet) }, nostore)
+  }
+  const stale = req.method === 'POST' || req.method === 'DELETE' ? requireFreshProof(ctx, (o.now ?? Date.now)(), 'change the computers let in') : null
+  if (rest === '') {
+    if (req.method !== 'POST') return no('POST only', 405)
+    if (stale) return stale
+    if (!isJson(req)) return no('send JSON', 415)
+    const body = (await req.json().catch(() => null)) as { name?: unknown; chat?: unknown } | null
+    if (typeof body?.name !== 'string' || !body.name.trim()) return no('send the computer name as name', 400)
+    if (body.chat !== undefined && typeof body.chat !== 'boolean') return no('chat must be true or false', 400)
+    if ((await loadAuth(dir)).damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
+    const r = await addListedHost(dir, body.name, { chat: body.chat === true, tailnet: o.tailnet, now: (o.now ?? Date.now)() })
+    if ('error' in r) return no(`Not added: ${r.error}`, 400, { reason: 'bad-host' })
+    log(`daemon: ACCESS: computer ${r.host.name} let in (${r.host.chat ? 'mail and chat' : 'mail'}) by a signed-in browser`)
+    return Response.json({ ok: true, host: { name: r.host.name, chat: r.host.chat === true } }, nostore)
+  }
+  if (!rest.startsWith('/') || rest.indexOf('/', 1) !== -1) return no('not found', 404)
+  if (req.method !== 'DELETE') return no('DELETE only', 405)
+  if (stale) return stale
+  let name: string
+  try { name = decodeURIComponent(rest.slice(1)) } catch { return no('bad computer name encoding', 400) }
+  if ((await loadAuth(dir)).damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
+  if (!(await removeListedHost(dir, name))) return no(`No computer '${name}' on the list.`, 404)
+  log(`daemon: ACCESS: computer ${name.toLowerCase()} taken off the list by a signed-in browser`)
+  return Response.json({ ok: true }, nostore)
 }
 
 /**
