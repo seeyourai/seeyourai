@@ -39,6 +39,8 @@ export interface LocalJobRunner {
 export interface LocalJobRunnerOpts {
   home: string
   jobs: JobService
+  /** Execute a claimed job (defaults to the sandboxed worker runner). */
+  runJob?: typeof runJob
   /** The rest of what a job needs (the harness binaries, the environment...); tests pass fakes. */
   deps?: Partial<Omit<RunDeps, 'home' | 'signal' | 'botDirs'>>
   botDirs?: () => Promise<string[]>
@@ -174,7 +176,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       running.add(job.id)
       try {
         const harness = typeof job.harness === 'string' ? normalizeJobHarness(job.harness) ?? undefined : undefined
-        await runJob({
+        await (o.runJob ?? runJob)({
           id: job.id, prompt: job.prompt, timeoutSec: job.timeoutSec, jobKey,
           ...(job.repo ? { repo: job.repo } : {}),
           ...(job.ref ? { ref: job.ref } : {}),

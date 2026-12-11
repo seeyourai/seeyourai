@@ -490,21 +490,54 @@ describe('running a job here', () => {
   }, 30_000)
 
   test('at most `max` run at once; the rest wait their turn', async () => {
-    const t = await setup(1)
-    await t.runner.startIfReady()
-    const a = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'HANG one' })
-    const b = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'HANG two' })
-    if (!a.ok || !b.ok) throw new Error('create')
-    await until(() => t.states.includes(`${a.job.id}:started`), 'the first to start')
-    for (let i = 0; i < 300; i++) await yieldTurn()
-    expect(await t.jobs.get(b.job.id)).toMatchObject({ status: 'queued' })
-    expect((await t.runner.status()).running).toEqual([a.job.id])
-    // Raise the cap: the second starts beside the first, which is not disturbed.
-    await t.runner.configure({ max: 2 })
-    await until(() => t.states.includes(`${b.job.id}:started`), 'the second to start')
-    expect((await t.runner.status()).running.sort()).toEqual([a.job.id, b.job.id].sort())
-    await t.runner.stop()
-  }, 30_000)
+    const home = await temp('cap')
+    await saveLocalJobs(home, { enabled: true, max: 1 })
+    let now = 1_800_000_000_000
+    const jobs = createJobService({
+      home, authDirPath: authDir(home), now: () => now, botDir: async () => null,
+      localEnabled: async () => (await loadLocalJobs(home)).enabled,
+    })
+    const enqueue = async (prompt: string) => {
+      now += 1 // Give jobs distinct creation times so the oldest is always claimed first.
+      const made = await jobs.create({ worker: LOCAL_WORKER, prompt })
+      if (!made.ok) throw new Error(made.error)
+      return { id: made.job.id, started: Promise.withResolvers<void>(), finish: Promise.withResolvers<void>() }
+    }
+    const runs = [await enqueue('one'), await enqueue('two'), await enqueue('three')] as const
+    const [a, b, c] = runs
+    const idle = Promise.withResolvers<void>()
+    const runner = createLocalJobRunner({
+      home, jobs, waitS: 0, pause: () => idle.promise, botDirs: async () => [],
+      runJob: async ({ id }, link) => {
+        const run = runs.find(r => r.id === id)!
+        run.started.resolve()
+        await run.finish.promise
+        await link.finish({ status: 'done', result: 'Done', exitCode: 0 })
+        return 'ok'
+      },
+    })
+    try {
+      await runner.startIfReady()
+      await a.started.promise
+      expect(await jobs.get(b.id)).toMatchObject({ status: 'queued' })
+      expect((await runner.status()).running).toEqual([a.id])
+
+      await runner.configure({ max: 2 })
+      await b.started.promise
+      expect(await jobs.get(c.id)).toMatchObject({ status: 'queued' })
+      expect((await runner.status()).running.sort()).toEqual([a.id, b.id].sort())
+
+      a.finish.resolve()
+      await c.started.promise
+      expect(await jobs.get(a.id)).toMatchObject({ status: 'done' })
+      expect((await runner.status()).running.sort()).toEqual([b.id, c.id].sort())
+    } finally {
+      const stopped = runner.stop()
+      idle.resolve()
+      for (const run of runs) run.finish.resolve()
+      await stopped
+    }
+  })
 
   test('turning it off stops the runner and kills what is running', async () => {
     const t = await setup()
