@@ -72,7 +72,7 @@ const dirsIn = (dir: string, keep: (name: string) => boolean = () => true): numb
 /**
  * Agents in the brain, each folder once (compared on real paths): those under `agents/` and the older
  * `bots/` (a moved agent is in both, as a link), and the ones that sit directly in the brain folder
- * (`<brain>/<name>`, which is where an agent moved there by `seeyourai agent move` lives).
+ * (`<brain>/<name>`).
  */
 function agentFolderCount(root: string, declared: { dir: string }[], userHome?: string): number {
   const folders = new Set<string>()
