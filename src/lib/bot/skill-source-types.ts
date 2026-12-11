@@ -29,6 +29,8 @@ export interface SourcedSkill {
   lastUsed?: string | null
   /** Uses in the last 30 days. Absent with `lastUsed`. */
   uses30d?: number
+  /** Written by the agent itself (frontmatter `origin: agent`): the day it was written and, if changed since, the day it was last patched. */
+  agentWritten?: { written: string | null; patched: string | null }
 }
 
 export type SyncState = 'on' | 'off' | 'not set'
@@ -58,4 +60,11 @@ export function usageText(s: Pick<SourcedSkill, 'lastUsed' | 'uses30d'> & { wins
   const when = days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`
   const n = s.uses30d ?? 0
   return `last used ${when}, ${n} ${n === 1 ? 'use' : 'uses'} in 30 days`
+}
+
+/** "written by the agent 2026-12-11, patched 2026-12-14", or '' for a skill the agent did not write. */
+export function agentWrittenText(s: Pick<SourcedSkill, 'agentWritten'>): string {
+  if (!s.agentWritten) return ''
+  const { written, patched } = s.agentWritten
+  return `written by the agent${written ? ` ${written}` : ''}${patched ? `, patched ${patched}` : ''}`
 }

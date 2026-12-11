@@ -13,6 +13,8 @@ pushes its folder, and runs its schedules. Read the reference that fits the requ
   a new agent): `references/configure.md`
 - **Restart this session** (restart / reload / reboot, pick up new skills or
   config, free context): `references/restart.md`
+- **Write and patch your own skills** (only when a nightly "Skill pass" schedule exists, or
+  your owner asks): `references/skill-writing.md`
 
 ## Where you make changes
 

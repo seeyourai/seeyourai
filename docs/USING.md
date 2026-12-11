@@ -1140,6 +1140,30 @@ the agent next starts. `tidy` skips a skill written, or restored, less than 30 d
 enough data yet" until the counts cover 30 days. It is a command you run; nothing runs it
 on a schedule.
 
+### Agents write and patch their own skills
+
+Off by default. The agent does the work itself, as a nightly schedule you add:
+
+```bash
+seeyourai schedules add <agent> --title "Skill pass" --cron "30 3 * * *" --prompt "Run the skill pass in the seeyourai skill's references/skill-writing.md."
+```
+
+Each night it looks at its recent work. A kind of task done 3 or more times with no skill
+covering it gets a new skill, and a skill it had to correct gets a patch. It uses three commands (you can run them too):
+
+```bash
+seeyourai skills new --bot <agent> <skill> --description "<when to use it>" --file draft.md
+seeyourai skills patch --bot <agent> <skill> --file fixed.md   # keeps the old version
+seeyourai skills history --bot <agent> <skill>
+```
+
+A new skill is written to the agent's own `.agents/skills/<skill>/SKILL.md` with `origin: agent` and
+`written: <day>` in its frontmatter (a patch adds `patched: <day>`). Before a patch, the old `SKILL.md` is copied to
+`.agents/skills-archived/.history/<skill>/<time>/`. Nothing is ever deleted, nothing outside the agent's own
+`.agents/skills` is written, and links (built-in, library) are refused. The skill loads when the agent next starts.
+Such skills show an "agent-written" badge on **Settings** and a line in `seeyourai skills list --bot <agent>`.
+Remove the schedule to switch the pass off.
+
 ## Updating the harness
 
 ```bash

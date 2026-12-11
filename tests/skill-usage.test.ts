@@ -311,3 +311,41 @@ describe('tidy', () => {
     }
   })
 })
+
+describe('agents write and patch their own skills', () => {
+  test('new, patch with history, never outside, shown as agent-written', async () => {
+    await rig(async r => {
+      const run = (args: string[], text = '') => runSkills(args, { home: r.home, env: r.env, userHome: join(r.home, 'u'), now: () => NOW, readStdin: async () => text })
+      const own = join(r.home, '..', 'brain', 'agents', 'helperbot', '.agents', 'skills')
+      const made = await run(['new', '--bot', 'helperbot', 'deploy-notes', '--description', 'Deploy the demo site'], '# Deploy\n\n1. build\n')
+      expect(made.code).toBe(0)
+      const text = readFileSync(join(own, 'deploy-notes', 'SKILL.md'), 'utf8')
+      expect(text).toContain('origin: agent')
+      expect(text).toContain('written: 2026-12-11')
+      expect((await run(['new', '--bot', 'helperbot', 'deploy-notes', '--description', 'x'], 'again')).code).toBe(1)
+      expect((await run(['new', '--bot', 'helperbot', '../evil', '--description', 'x'], 'x')).code).toBe(1)
+
+      const p = await run(['patch', '--bot', 'helperbot', 'deploy-notes'], '# Deploy\n\n1. build\n2. check the logs\n')
+      expect(p.code).toBe(0)
+      const now = readFileSync(join(own, 'deploy-notes', 'SKILL.md'), 'utf8')
+      expect(now).toContain('check the logs')
+      expect(now).toContain('origin: agent')
+      expect(now).toContain('patched: 2026-12-11')
+      const h = await run(['history', '--bot', 'helperbot', 'deploy-notes', '--json'])
+      const versions = JSON.parse(h.text) as { path: string }[]
+      expect(versions).toHaveLength(1)
+      expect(readFileSync(versions[0]!.path, 'utf8')).not.toContain('check the logs')
+
+      // links and missing skills are refused; nothing is deleted
+      mkdirSync(join(r.home, 'lib', 'linked'), { recursive: true })
+      writeFileSync(join(r.home, 'lib', 'linked', 'SKILL.md'), '---\nname: linked\n---\n')
+      symlinkSync(join(r.home, 'lib', 'linked'), join(own, 'linked'))
+      expect((await run(['patch', '--bot', 'helperbot', 'linked'], 'x')).code).toBe(1)
+      expect((await run(['patch', '--bot', 'helperbot', 'nope'], 'x')).code).toBe(1)
+      expect(readFileSync(join(r.home, 'lib', 'linked', 'SKILL.md'), 'utf8')).toBe('---\nname: linked\n---\n')
+
+      const src = await skillSourcesOf({ bot: 'helperbot', botDir: join(own, '..', '..'), userHome: join(r.home, 'u'), seeyouraiHome: r.home, harness: 'claude-code', env: r.env } as never)
+      expect(src.skills.find(s => s.name === 'deploy-notes')?.agentWritten).toEqual({ written: '2026-12-11', patched: '2026-12-11' })
+    })
+  })
+})
