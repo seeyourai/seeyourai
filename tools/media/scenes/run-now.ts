@@ -47,6 +47,23 @@ export const scenes: Scene[] = [
       await env.settle(page, { network: false })
       return await page.screenshot({ type: 'png' })
     } },
+  // Where, open on a phone: demo-linux has no credit left on its meter, so it is greyed out with the reason until it has some.
+  { name: 'run-now-where-no-credit-phone', file: 'run-now-where-no-credit-phone.webp', stage: 'board',
+    about: "A card's page with Where open: This computer, and demo-linux greyed out with 'limit reached, back Dec 15 22:34' because its tool is out of credit (phone)",
+    async shoot(env: SceneEnv) {
+      const worker = { name: 'demo-linux', createdAt: 1, job: null, connected: true, lastSeen: 1 }
+      const answer = { ...jobsOf([]), '**/api/workers': { isOwner: true, legacyWorkers: 0, invites: [], workers: [worker] },
+        '**/api/jobs/credit': { tools: [{ computer: 'demo-linux', local: false, harness: 'claude', reason: 'limit reached, back Dec 15 22:34' }] } }
+      const page = await env.page({ url: `${env.url}/bot/helperbot/task/task-7`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce', answer })
+      await until(page, `${drawn} && !!document.querySelector('[data-testid="run-now-button"]') && !!document.querySelector('[aria-label="Where"]')`, false, 'Where')
+      const pick = page.getByRole('combobox', { name: 'Where' })
+      await pick.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 200))
+      await pick.focus()
+      await page.keyboard.press('ArrowDown')
+      await until(page, `document.querySelectorAll('[role=option]').length >= 3 && ${text('limit reached, back Dec 15 22:34')}`, false, 'the Where list')
+      await env.settle(page, { network: false })
+      return await page.screenshot({ type: 'png' })
+    } },
   ...pair('run-now-running', "A card's page (In Progress) while its job runs on demo-linux: its state and the way to the run, and no second button", 'board', {
     ...base, path: '/bot/helperbot/task/task-2', answer: jobsOf([job({}, 'TASK-2')]),
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-job"]')`,

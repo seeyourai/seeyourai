@@ -72,7 +72,7 @@ const EFFORT_OPTIONS: { value: string; label: string }[] = [{ value: '', label: 
 // Radix Select has no empty value, so "unset" is this word on the way in and out.
 const UNSET = '__unset__'
 
-export function Choice({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void }) {
+export function Choice({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string; disabled?: boolean }[]; onChange: (v: string) => void }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <Label>{label}</Label>
@@ -81,7 +81,7 @@ export function Choice({ label, value, options, onChange }: { label: string; val
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {options.map(o => <SelectItem key={o.value || UNSET} value={o.value || UNSET} className={TOUCH}>{o.label}</SelectItem>)}
+          {options.map(o => <SelectItem key={o.value || UNSET} value={o.value || UNSET} disabled={o.disabled} className={TOUCH}>{o.label}</SelectItem>)}
         </SelectContent>
       </Select>
     </div>

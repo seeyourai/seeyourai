@@ -1532,6 +1532,8 @@ export const api = {
   /** Where a job would run, and why (lib/jobs/placement.ts): nothing is made. */
   jobPlacement: (bot: string, card: string, asked: { tier?: string; model?: string }) =>
     postJSON<{ ok: true; computer: string; local?: boolean; label?: boolean; harness?: string; model?: string | null; tier?: string | null; reason: string } | { ok: false; why: string }>('/api/jobs/placement', { bot, card, ...asked }),
+  /** Which tool is out of credit on which computer, from the meters already read (GET /api/jobs/credit). */
+  jobCredit: () => getJSON<{ tools: { computer: string; local: boolean; harness: string; reason: string }[] }>('/api/jobs/credit'),
   runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string; on?: string }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
   cancelJob: (id: string) => postJSON<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
   /** Work the queue (commands/queue-routes.ts): what it is doing now, for this agent's board. */
