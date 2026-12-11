@@ -362,6 +362,8 @@ export interface RunDeps {
   /** Allow file:// / local repo paths (tests only; production refuses them). */
   allowLocalRepo?: boolean
   gitExec?: GitExec
+  /** Own limit for each clone or fetch of a job's repo (default 15 min). */
+  checkoutTimeoutMs?: number
   /** The environment the worker was started with; a job gets only the allowlist of it (lib/jobs/job-command). */
   env: Record<string, string | undefined>
   /** The user's home, for the places a job may not read. */
@@ -377,6 +379,8 @@ export interface RunDeps {
   now?: () => number
   /** Call `fn` every so often (default every 10 s); returns how to stop. A test calls it by hand. */
   beat?: (fn: () => void) => () => void
+  /** The same, for the setup before the run starts (its own, so a test driving the run's beat is not caught by it). */
+  setupBeat?: (fn: () => void) => () => void
   /** Wait before asking again after the primary could not be reached. */
   pause?: (ms: number) => Promise<void>
   log?: (line: string) => void
@@ -737,7 +741,54 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
 const clampBudget = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(CAP_MAX_BUDGET_USD, v) : DEFAULT_MAX_BUDGET_USD)
 const clampTurns = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v >= 1 ? Math.min(CAP_MAX_TURNS, Math.floor(v)) : DEFAULT_MAX_TURNS)
 
+/**
+ * Setup (folder, clone or fetch, worktree, package) can take longer than the primary waits for a
+ * sign of life, so the job beats from the moment it is claimed and says each step in its log; the
+ * run's own beat takes over when the child starts. `stopped` is set when the primary no longer
+ * wants the job (gone, worker revoked, or cancelled): setup stops and cleans up.
+ */
+interface Setup {
+  /** The next batch number; the run goes on from here. */
+  nextSeq(): number
+  step(text: string): void
+  stopped: null | 'gone' | 'revoked' | 'cancel'
+  signal: AbortSignal
+  stop(): Promise<void>
+}
+
+function startSetup(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Setup {
+  let seq = 0
+  let chain: Promise<void> = Promise.resolve()
+  const ac = new AbortController()
+  const st: Setup = { nextSeq: () => ++seq, step: () => {}, stopped: null, signal: ac.signal, stop: async () => {} }
+  const send = (events: JobEvent[]) => {
+    chain = chain.then(async () => {
+      if (st.stopped) return
+      try {
+        const res = await link.report({ seq: ++seq, events })
+        if (res === 'revoked') st.stopped = 'revoked'
+        else if (res === 'gone') st.stopped = 'gone'
+        else if (res.cancel) st.stopped = 'cancel'
+      } catch (e) {
+        log(`job ${job.id}: could not report (${e instanceof Error ? e.message : String(e)}); will try again`)
+      }
+      if (st.stopped) ac.abort()
+    })
+  }
+  st.step = text => { log(`job ${job.id}: ${oneLine(text, 200)}`); send([{ type: 'progress', text: text.slice(0, 500) }]) }
+  const stopBeat = (d.setupBeat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => send([]))
+  // The claim itself is the first beat; the first report would also mark the job running before its child exists.
+  let done = false
+  st.stop = async () => { if (done) return; done = true; stopBeat(); await chain }
+  return st
+}
+
 export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
+  const setup = startSetup(job, link, d, log)
+  try { return await runJobInner(job, link, d, log, setup) } finally { await setup.stop() }
+}
+
+async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void, setup: Setup): Promise<'ok' | 'revoked'> {
   const now = d.now ?? Date.now
   const settingsFile = join(runDir(d.home), `${job.id}.settings.json`)
   const ollamaConfigDir = join(runDir(d.home), `${job.id}.claude`)
@@ -750,9 +801,10 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
 
   log(`job ${job.id}: started — ${oneLine(job.prompt, 120)}`)
 
-  const failEarly = async (msg: string) => {
+  const failEarly = async (msg: string, reason?: string) => {
     log(`job ${job.id}: failed — ${oneLine(msg, 160)}`)
-    await link.finish({ status: 'failed', result: msg, exitCode: null }).catch(() => {})
+    if (setup.stopped === 'gone' || setup.stopped === 'revoked') { d.onState?.({ job: job.id, state: 'finished', detail: setup.stopped }); return }
+    await link.finish({ status: 'failed', result: msg, ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: null }).catch(() => {})
     d.onState?.({ job: job.id, state: 'finished', detail: 'failed' })
   }
 
@@ -796,18 +848,28 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
 
   let cloneDir: string | null = null
   let revoked = false
+  // The primary no longer wants this job: nothing further is set up, and the folders go in the finally below.
+  const stoppedInSetup = async (): Promise<'ok' | 'revoked'> => {
+    log(`job ${job.id}: stopped during setup (${setup.stopped}); cleaning up`)
+    if (setup.stopped === 'cancel') await link.finish({ status: 'cancelled', result: '', reason: 'cancelled', exitCode: null }).catch(() => {})
+    d.onState?.({ job: job.id, state: 'finished', detail: setup.stopped ?? 'stopped' })
+    return setup.stopped === 'revoked' ? 'revoked' : 'ok'
+  }
   // Where an agent package is unpacked: read-only, beside the jobs' folders and never inside one.
   const pkgRoot = packageRoot(d)
   let pkgDir: string | null = null
   try {
     if (job.repo) {
       try {
-        const wt = await prepareJobWorktree({ home: d.home, jobDir: dir, repo: job.repo, ref: job.ref, allowLocal: d.allowLocalRepo, exec: d.gitExec })
+        const wt = await prepareJobWorktree({ home: d.home, jobDir: dir, repo: job.repo, ref: job.ref, allowLocal: d.allowLocalRepo, exec: d.gitExec, onStep: setup.step, signal: setup.signal, now, ...(d.checkoutTimeoutMs ? { checkoutTimeoutMs: d.checkoutTimeoutMs } : {}) })
         cloneDir = wt.cloneDir
       } catch (e) {
-        await failEarly(e instanceof Error ? e.message : String(e))
+        const msg = e instanceof Error ? e.message : String(e)
+        if (setup.stopped) return await stoppedInSetup()
+        await failEarly(msg, msg)
         return 'ok'
       }
+      if (setup.stopped) return await stoppedInSetup()
     }
 
     // The agent package: fetched over the same link, its hash checked, then written into a
@@ -826,12 +888,14 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
         promptFile = done.promptFile
         pkgDir = done.dest
         log(`job ${job.id}: package ${done.files} files, ${done.bytes} bytes, ${job.package.sha256.slice(0, 12)}`)
+        setup.step(`Unpacked the agent package (${done.files} files)`)
       } catch (e) {
         await failEarly(`the agent package was refused: ${e instanceof Error ? e.message : String(e)}`)
         return 'ok'
       }
     }
 
+    if (setup.stopped) return await stoppedInSetup()
     // The job's tool server (ask, propose, note, link, done), for Claude Code and Ollama jobs: it talks to the runner
     // through a folder inside the job folder, and the runner sends its calls to the primary with the job's key.
     let toolServer: JobToolServer | undefined
@@ -916,10 +980,9 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     // Events go back in numbered batches; a batch that did not get through is sent again as it was.
     const queue: JobEvent[] = []
     let batch: { seq: number; events: JobEvent[] } | null = null
-    let seq = 0
     let inFlight: Promise<void> | null = null
     const send = async (): Promise<void> => {
-      if (!batch) batch = { seq: ++seq, events: queue.splice(0, 200) }
+      if (!batch) batch = { seq: setup.nextSeq(), events: queue.splice(0, 200) }
       try {
         const res = await link.report(batch)
         if (res === 'revoked') { revoked = true; kill('revoked'); return }
@@ -1025,6 +1088,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     d.signal?.addEventListener('abort', onAbort)
     if (d.signal?.aborted) kill('cancel')
     const started = now()
+    await setup.stop() // the run's own beat takes over
     const stopBeat = (d.beat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => {
       if (now() - started > job.timeoutSec * 1000) kill('timeout')
       if (!initSeen && (harness === 'claude' || harness === 'ollama') && now() - started > INIT_WAIT_MS) guardStop('no start-up report within 45 seconds')

@@ -8,12 +8,30 @@
 import { createHash } from 'node:crypto'
 import { mkdir, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { execCapture } from '../system/proc.ts'
+import { execCapture, execGroup } from '../system/proc.ts'
 
-export type GitExec = (cmd: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
+export type GitExec = (cmd: string[], opts?: { timeoutMs?: number; signal?: AbortSignal }) => Promise<{ code: number; stdout: string; stderr: string }>
 
-const defaultGitExec: GitExec = cmd =>
-  execCapture(cmd, { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+/** Git here never asks anyone anything: no password prompt, no ssh question (an unknown host key or a passphrase fails at once). StrictHostKeyChecking is left as the worker set it. */
+export function gitEnv(base: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+  const ssh = base.GIT_SSH_COMMAND?.trim() || 'ssh'
+  return { ...base, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: /\bBatchMode=/.test(ssh) ? ssh : `${ssh} -o BatchMode=yes` }
+}
+
+const defaultGitExec: GitExec = async (cmd, opts = {}) => {
+  const env = gitEnv()
+  if (!opts.timeoutMs && !opts.signal) return execCapture(cmd, { env })
+  // A clone or fetch starts ssh: ended together, and bounded.
+  const r = await execGroup(cmd, { env, timeoutMs: opts.timeoutMs ?? 24 * 3600_000, ...(opts.signal ? { signal: opts.signal } : {}) })
+  if (r.ended === 'timeout') return { code: 124, stdout: '', stderr: `timed out after ${Math.round((opts.timeoutMs ?? 0) / 60_000)} min` }
+  if (r.ended === 'aborted') return { code: 130, stdout: '', stderr: 'stopped' }
+  return r
+}
+
+/** A URL with its user:password part hidden, for anything shown or logged. */
+export const hideUrlAuth = (s: string): string => s.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, '$1***@')
+
+export const CHECKOUT_TIMEOUT_MS = 15 * 60_000
 
 const SCP_SSH_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$/
 const CONTROL_OR_SPACE_RE = /[\s\x00-\x1f\x7f]/
@@ -74,6 +92,13 @@ export async function prepareJobWorktree(o: {
   ref?: string
   allowLocal?: boolean
   exec?: GitExec
+  /** Each setup step, in words, as it happens (the job's log shows them). */
+  onStep?: (text: string) => void
+  /** Own limit for each clone or fetch (default 15 min), apart from the job's. */
+  checkoutTimeoutMs?: number
+  /** Stops setup: a git command running is ended and nothing further starts. */
+  signal?: AbortSignal
+  now?: () => number
 }): Promise<{ cloneDir: string }> {
   const vUrl = validateRepoUrl(o.repo, { allowLocal: o.allowLocal })
   if (!vUrl.ok) throw new Error(vUrl.error)
@@ -83,22 +108,37 @@ export async function prepareJobWorktree(o: {
     if (!vRef.ok) throw new Error(vRef.error)
     ref = vRef.ref
   }
-  const git = o.exec ?? defaultGitExec
+  const raw = o.exec ?? defaultGitExec
+  const limit = o.checkoutTimeoutMs ?? CHECKOUT_TIMEOUT_MS
+  const now = o.now ?? Date.now
+  const step = (t: string) => o.onStep?.(hideUrlAuth(t))
+  const stopped = () => { if (o.signal?.aborted) throw new Error('setup stopped: the job is no longer wanted') }
+  const git = async (cmd: string[], bounded = false) => { stopped(); const r = await raw(cmd, bounded ? { timeoutMs: limit, ...(o.signal ? { signal: o.signal } : {}) } : o.signal ? { signal: o.signal } : undefined); stopped(); return r }
+  const gitFail = (what: string, r: { code: number; stdout: string; stderr: string }) => {
+    const out = hideUrlAuth((r.stderr || r.stdout).trim()).split('\n').map(l => l.trim()).filter(l => l && !/^Cloning into/i.test(l)).slice(-3).join(' / ').slice(-400) || `exit ${r.code}`
+    const hint = /host key verification failed|permission denied|could not read username|terminal prompts disabled|authentication failed/i.test(out)
+      ? ' (git runs here without prompts: the worker needs its own working git credentials or ssh key, and the host in its known_hosts)' : ''
+    return new Error(r.code === 124 ? `${what} timed out after ${Math.round(limit / 60_000)} min: ${out}` : `${what} failed: ${out}${hint}`)
+  }
   const cloneDir = repoCloneDir(o.home, vUrl.url)
   const hasRepo = await exists(join(cloneDir, 'HEAD'))
   if (!hasRepo) {
     await rm(cloneDir, { recursive: true, force: true }).catch(() => {})
     await mkdir(dirname(cloneDir), { recursive: true, mode: 0o700 })
-    const cl = await git(['git', 'clone', '--bare', '--', vUrl.url, cloneDir])
+    step(`Fetching ${vUrl.url} (first time: a full clone)`)
+    const t0 = now()
+    const cl = await git(['git', 'clone', '--bare', '--', vUrl.url, cloneDir], true).catch(async e => { await rm(cloneDir, { recursive: true, force: true }).catch(() => {}); throw e })
     if (cl.code !== 0) {
       await rm(cloneDir, { recursive: true, force: true }).catch(() => {})
-      throw new Error(`git clone failed: ${(cl.stderr || cl.stdout).trim().slice(-400) || `exit ${cl.code}`}`)
+      throw gitFail('git clone', cl)
     }
+    step(`Fetched in ${Math.round((now() - t0) / 1000)} s`)
   }
-  const ft = await git(['git', '-C', cloneDir, 'fetch', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'])
-  if (ft.code !== 0) {
-    throw new Error(`git fetch failed: ${(ft.stderr || ft.stdout).trim().slice(-400) || `exit ${ft.code}`}`)
-  }
+  step(`Updating ${vUrl.url}`)
+  const t1 = now()
+  const ft = await git(['git', '-C', cloneDir, 'fetch', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
+  if (ft.code !== 0) throw gitFail('git fetch', ft)
+  step(`Updated in ${Math.round((now() - t1) / 1000)} s`)
 
   let target = 'HEAD'
   if (ref) {
@@ -117,8 +157,10 @@ export async function prepareJobWorktree(o: {
 
   const wt = await git(['git', '-C', cloneDir, 'worktree', 'add', '--detach', o.jobDir, target])
   if (wt.code !== 0) {
-    throw new Error(`git worktree add failed: ${(wt.stderr || wt.stdout).trim().slice(-400) || `exit ${wt.code}`}`)
+    throw gitFail('git worktree add', wt)
   }
+  const head = await git(['git', '-C', o.jobDir, 'rev-parse', '--short', 'HEAD'])
+  step(`Checked out ${ref ?? 'the default branch'} at ${head.code === 0 && head.stdout.trim() ? head.stdout.trim().slice(0, 12) : 'its latest commit'}`)
   return { cloneDir }
 }
 
