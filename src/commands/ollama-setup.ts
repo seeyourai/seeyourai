@@ -7,6 +7,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { freeMemoryPct } from '../lib/system/free-memory.ts'
 import { DEFAULT_OLLAMA_URL } from '../lib/bot/provider.ts'
+import { OLLAMA_CLOUD_TAG } from '../lib/harness/ollama-models.ts'
 import { listModels, MIN_CONTEXT, type ModelList, type OllamaModel } from './bot-provider.ts'
 
 /** Offered first. Small enough for most machines; docs/OLLAMA.md has how it did. */
@@ -43,8 +44,6 @@ export function modelNameError(v: unknown): string | null {
   return null
 }
 
-/** Ollama's name for what runs on its servers. */
-const CLOUD_TAG = /:([\w.-]+-)?cloud$/i
 const cloudSays = (model: string) => `${model} runs on Ollama's servers, not on this machine, so setup does not use it. Choose another.`
 
 async function freeDisk(): Promise<number | null> {
@@ -124,7 +123,7 @@ export class OllamaPull {
   async start(model: string): Promise<{ refused?: string; status?: number }> {
     const bad = modelNameError(model)
     if (bad) return { refused: bad, status: 400 }
-    if (CLOUD_TAG.test(model)) return { refused: cloudSays(model), status: 400 }
+    if (OLLAMA_CLOUD_TAG.test(model)) return { refused: cloudSays(model), status: 400 }
     if (this.busy) return { refused: `${this.view.model} is being downloaded right now.`, status: 409 }
     const run = ++this.run
     const abort = (this.abort = new AbortController())
@@ -256,7 +255,7 @@ let preparing: { model: string; result: Promise<Prepared> } | null = null
 export async function prepareModel(model: string, d: OllamaDeps = {}): Promise<Prepared> {
   const bad = modelNameError(model)
   if (bad) throw new Error(bad)
-  if (CLOUD_TAG.test(model)) throw new Error(cloudSays(model))
+  if (OLLAMA_CLOUD_TAG.test(model)) throw new Error(cloudSays(model))
   // Two pages that watched the same download both ask.
   if (preparing) {
     if (sameModel(preparing.model, model)) return preparing.result

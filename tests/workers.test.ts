@@ -1553,14 +1553,17 @@ describe('the primary instance manages its worker instances', () => {
   })
 
   test('inventory reads only declared agents and probes the configured harnesses', async () => {
-    const home = await temp('inventory')
+    const home = await authHome(true)
     const botsDir = join(home, 'bots')
     await mkdir(botsDir)
     await writeFile(join(botsDir, 'gardenbot.env'), 'BOT_CMD=true\n')
     const aiSetup = exampleAiSetup(10)
+    const ollama = aiSetup.tools.find(t => t.id === 'ollama')!
+    ollama.installed = { version: '0.40.19' }
+    ollama.models = [{ id: 'qwen-small:latest', label: 'qwen-small:latest' }]
     const info = await collectWorkerInfo({
       home, tailnet: tailnet(WORKER, [PRIMARY]), env: { PATH: '' }, userHome: home, botDirs: [],
-      bins: { claude: '/bin/true', antigravity: null, grok: null, codex: null, ollama: '/bin/true' },
+      bins: { claude: '/bin/true', antigravity: null, grok: null, codex: null, ollama: null },
       manage: { version: '2026.12.2', botsDir, hasSession: async name => name === 'gardenbot', readAiSetup: async () => aiSetup },
       now: () => 10,
     })
@@ -1572,6 +1575,20 @@ describe('the primary instance manages its worker instances', () => {
     expect(info.memory.totalBytes).toBeGreaterThan(0)
     expect(info.disk?.totalBytes).toBeGreaterThan(0)
     expect(info.os.release).not.toBeEmpty()
+    const output: string[] = []
+    expect(await runWorkerCli(['info', 'demo-linux'], {
+      home, tailnet: primaryNet, env: {}, owner: async () => 'ours',
+      terminal: { isTTY: true, ask: async () => '123456' }, write: text => output.push(text),
+      fetch: async url => {
+        switch (new URL(url).pathname) {
+          case '/auth/pin': return new Response(null, { headers: { 'set-cookie': 'sya_session=fixture' } })
+          case '/auth/logout': return new Response(null)
+          case '/api/workers/demo-linux/info': return Response.json({ command: { status: 'done', result: info } })
+          default: return new Response(null, { status: 404 })
+        }
+      },
+    })).toBe(0)
+    expect(output.join('')).toContain('Ollama models: qwen-small:latest')
   })
 
   test('official release lookup ignores real Git URL rewrite configuration', async () => {
@@ -1983,7 +2000,7 @@ describe('harness per job', () => {
     const ambient = {
       HOME: '/tmp/h', PATH: '/usr/bin',
       TELEGRAM_BOT_TOKEN: 'secret-tg', SEEYOURAI_PORT: '4300', GH_TOKEN: 'ghp_secret',
-      CLAUDE_CODE_OAUTH_TOKEN: 'oauth_secret',
+      CLAUDE_CODE_OAUTH_TOKEN: 'oauth_secret', ANTHROPIC_API_KEY: 'fake-key', ANTHROPIC_BASE_URL: 'https://example.com',
     }
 
     const claude = buildJobCommand({ harness: 'claude', bin: '/bin/claude', prompt: 'hi', settingsFile: '/tmp/s.json', model: 'sonnet', ambient })
@@ -2015,10 +2032,17 @@ describe('harness per job', () => {
     expect(codex.env.TELEGRAM_BOT_TOKEN).toBeUndefined()
     expect(codex.env.GH_TOKEN).toBeUndefined()
 
-    const ollama = buildJobCommand({ harness: 'ollama', bin: '/bin/claude', prompt: 'hi', settingsFile: '/tmp/s.json', model: 'qwen3', ambient, ollama: { url: 'http://127.0.0.1:11434', configDir: '/tmp/oc' } })
+    const ollama = buildJobCommand({ harness: 'ollama', bin: '/bin/claude', prompt: 'hi', settingsFile: '/tmp/s.json', model: 'qwen-small', ambient, ollama: { url: 'http://127.0.0.1:11434', configDir: '/tmp/oc' } })
+    expect(ollama.args).toEqual(jobArgs('/bin/claude', '/tmp/s.json', 'qwen-small'))
+    expect(ollama.stdin).toBe('hi')
     expect(ollama.env.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:11434')
     expect(ollama.env.ANTHROPIC_AUTH_TOKEN).toBe('ollama')
-    expect(ollama.env.ANTHROPIC_MODEL).toBe('qwen3')
+    expect(ollama.env.ANTHROPIC_API_KEY).toBe('')
+    expect(ollama.env.ANTHROPIC_MODEL).toBe('qwen-small')
+    expect(ollama.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('qwen-small')
+    expect(ollama.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('qwen-small')
+    expect(ollama.env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('qwen-small')
+    expect(ollama.env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe('qwen-small')
     expect(ollama.env.CLAUDE_CONFIG_DIR).toBe('/tmp/oc')
     expect(ollama.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
     expect(ollama.env.TELEGRAM_BOT_TOKEN).toBeUndefined()

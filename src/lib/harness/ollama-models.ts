@@ -7,15 +7,17 @@ import { createModelListCache, type ModelChoice } from './model-choices.ts'
 
 const TIMEOUT_MS = 3000
 const MAX_BYTES = 2_000_000
+export const OLLAMA_CLOUD_TAG = /:([\w.-]+-)?cloud$/i
 
 /** `/api/tags` → one choice per installed model, its size in the label when Ollama gives one. */
-export function parseOllamaTags(text: string): ModelChoice[] {
+export function parseOllamaTags(text: string, localOnly = false): ModelChoice[] {
   const tags = JSON.parse(text) as { models?: unknown }
   if (!Array.isArray(tags?.models)) throw new Error('its answer is not what Ollama sends')
   const out: ModelChoice[] = []
   for (const m of tags.models.slice(0, 100) as Record<string, unknown>[]) {
     const name = m?.name
     if (!isOllamaModel(name)) continue
+    if (localOnly && (m.remote_host || m.remote_model || OLLAMA_CLOUD_TAG.test(name))) continue
     out.push({ id: name, label: typeof m.size === 'number' && m.size > 0 ? `${name} (${(m.size / 1e9).toFixed(1)} GB)` : name })
   }
   return out
@@ -52,11 +54,12 @@ type Cache = ReturnType<typeof createModelListCache>
 /** One list per Ollama address, kept for the process; each is read again at most once a minute. */
 export function createOllamaModelCaches(run: (url: string) => Promise<string> = u => runOllamaTags(u), now: () => number = Date.now) {
   const caches = new Map<string, Cache>()
-  return (url: string): Cache => {
-    let c = caches.get(url)
+  return (url: string, localOnly = false): Cache => {
+    const key = localOnly ? `local:${url}` : url
+    let c = caches.get(key)
     if (!c) {
-      c = createModelListCache(() => run(url), parseOllamaTags, 'Ollama has no models installed', now)
-      caches.set(url, c)
+      c = createModelListCache(() => run(url), text => parseOllamaTags(text, localOnly), 'Ollama has no models installed', now)
+      caches.set(key, c)
     }
     return c
   }

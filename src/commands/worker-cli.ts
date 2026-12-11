@@ -229,6 +229,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (r.command.status === 'failed') { d.write(`seeyourai: ${r.command.error ?? 'info failed'}\n`); return 1 }
       const i = r.command.result as WorkerInfo
       const harnesses = (Object.entries(i.harnesses) as [string, boolean][]).filter(([, ok]) => ok).map(([k]) => k === 'antigravity' ? 'agy' : k)
+      const ollama = i.aiSetup?.tools.find(t => t.id === 'ollama')
       const agents = i.agents.map(a => `${a.name} (${a.status.toLowerCase()})`)
       d.write([
         `Worker: ${name}`,
@@ -239,6 +240,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         `Disk: ${i.disk ? `${fmtBytes(i.disk.freeBytes)} free / ${fmtBytes(i.disk.totalBytes)} total` : 'unknown'}`,
         `Uptime: ${fmtUptime(i.uptimeSec)}`,
         `Harnesses: ${harnesses.length ? harnesses.join(', ') : 'none'}`,
+        ...(ollama?.installed ? [`Ollama models: ${ollama.models.map(m => m.id).join(', ') || 'none reported'}`] : []),
         `Agents: ${agents.length ? agents.join(', ') : 'none'}`,
         '',
       ].join('\n'))

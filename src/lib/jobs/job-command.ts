@@ -8,7 +8,6 @@
 
 import { join } from 'node:path'
 import { homedir, userInfo } from 'node:os'
-import { DEFAULT_OLLAMA_URL } from '../bot/provider.ts'
 import { COMPAT_ENV } from '../harness/grok.ts'
 import { JOB_HARNESSES, type JobHarness } from './job-store.ts'
 
@@ -186,7 +185,7 @@ export function grokJobEnv(ambient: Record<string, string | undefined>): Record<
   return env
 }
 
-export function ollamaJobEnv(ambient: Record<string, string | undefined>, o: { url: string; configDir: string; model?: string }): Record<string, string> {
+export function ollamaJobEnv(ambient: Record<string, string | undefined>, o: { url: string; configDir: string; model: string }): Record<string, string> {
   const env = jobEnv(ambient)
   delete env.CLAUDE_CODE_OAUTH_TOKEN
   env.CLAUDE_CONFIG_DIR = o.configDir
@@ -194,10 +193,8 @@ export function ollamaJobEnv(ambient: Record<string, string | undefined>, o: { u
   env.ANTHROPIC_AUTH_TOKEN = 'ollama'
   env.ANTHROPIC_API_KEY = ''
   env.MAX_THINKING_TOKENS = '0'
-  if (o.model) {
-    env.ANTHROPIC_MODEL = o.model
-    for (const tier of ['HAIKU', 'SONNET', 'OPUS', 'FABLE']) env[`ANTHROPIC_DEFAULT_${tier}_MODEL`] = o.model
-  }
+  env.ANTHROPIC_MODEL = o.model
+  for (const tier of ['HAIKU', 'SONNET', 'OPUS', 'FABLE']) env[`ANTHROPIC_DEFAULT_${tier}_MODEL`] = o.model
   return env
 }
 
@@ -218,9 +215,10 @@ export function buildJobCommand(o: {
     case 'claude':
       return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer), env: jobEnv(o.ambient), stdin: o.prompt }
     case 'ollama':
+      if (!o.ollama || !o.model) throw new Error('An Ollama job needs a worker endpoint and an installed model')
       return {
         args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer),
-        env: ollamaJobEnv(o.ambient, { url: o.ollama?.url ?? DEFAULT_OLLAMA_URL, configDir: o.ollama!.configDir, model: o.model }),
+        env: ollamaJobEnv(o.ambient, { ...o.ollama, model: o.model }),
         stdin: o.prompt,
       }
     case 'antigravity':
