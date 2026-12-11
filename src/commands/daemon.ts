@@ -816,6 +816,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       stopSocketSweep()
       clearInterval(jobTimer)
       stopMinuteSweep()
+      browserHub.shutdown()
       void agentBrowsers.stopAll()
       stopJournal?.()
       boardWatch?.stop()

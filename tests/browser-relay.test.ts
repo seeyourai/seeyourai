@@ -290,7 +290,9 @@ describe('daemon /ws/browser/<bot> live view', () => {
       expect(states.some(s => s.t === 'state' && s.running === true && s.title === 'Example Page')).toBe(true)
       const bins = received.filter((x): x is Uint8Array => typeof x !== 'string')
       expect(bins).toHaveLength(1)
-      expect(Buffer.from(bins[0]!).toString()).toBe('jpeg-1')
+      // One kind byte (1 = JPEG) in front of the picture.
+      expect(bins[0]![0]).toBe(1)
+      expect(Buffer.from(bins[0]!.subarray(1)).toString()).toBe('jpeg-1')
       const stop = await fetch(`${origin}/api/bot/helperbot/browser/stop`, { method: 'POST' })
       expect(stop.status).toBe(200)
     } finally {
