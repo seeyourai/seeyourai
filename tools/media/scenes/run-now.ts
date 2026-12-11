@@ -11,13 +11,21 @@ const job = (o: Record<string, unknown>, id = 'TASK-7') => ({
 })
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText) && !!document.querySelector('[data-testid="task-page"]')`
 const base = { motion: 'reduce' } as const
-const jobsOf = (jobs: object[]) => ({ '**/api/jobs?*': { jobs } })
+const jobsOf = (jobs: object[]) => ({ '**/api/jobs?*': { jobs }, '**/api/jobs/placement': { ok: true, computer: 'this-computer', local: true, harness: 'claude', model: null, tier: null, reason: 'this computer can run it' } })
+// Where the press would go: this computer has jobs turned off, so the computer that fits is picked (Best available).
+const placed = { ok: true, computer: 'demo-linux', local: false, harness: 'claude', model: 'sonnet', tier: 'workhorse', reason: 'this computer has jobs turned off' }
+const noFit = { ok: false, why: 'No connected computer has Codex: add a worker that does' }
 
 export const scenes: Scene[] = [
-  ...pair('run-now-ready', "A card's page: Run now under the title, and where it will run (this computer); nothing has run yet", 'board', {
-    ...base, path: '/bot/helperbot/task/task-7', answer: jobsOf([]),
+  ...pair('run-now-ready', "A card's page: Run now under the title, Where set to Best available, and the computer it picked and why (demo-linux, this computer has jobs turned off); nothing has run yet", 'board', {
+    ...base, path: '/bot/helperbot/task/task-7', answer: { ...jobsOf([]), '**/api/jobs/placement': placed },
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-button"]')`,
-    final: `${text('Runs on this computer. You hear back once')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run now'`,
+    final: `${text('Runs on demo-linux (Workhorse · sonnet) because this computer has jobs turned off. You hear back once')} && !!document.querySelector('[aria-label="Where"]') && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run now'`,
+  }),
+  ...pair('run-now-no-fit', "A card's page when no connected computer can run what was asked: Where says so in plain words and what to do about it", 'board', {
+    ...base, path: '/bot/helperbot/task/task-7', answer: { ...jobsOf([]), '**/api/jobs/placement': noFit },
+    ready: `${drawn} && !!document.querySelector('[data-testid="run-now-button"]')`,
+    final: `${text('No connected computer has Codex: add a worker that does.')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run now' && document.querySelector('[data-testid="run-now-button"]')?.hasAttribute('disabled')`,
   }),
   ...pair('run-now-billed', "A card's page for an agent that runs on the Agent SDK: Run now says before the press that an API key pays for it, up to what, and from which key", 'board', {
     ...base, path: '/bot/helperbot/task/task-7', answer: { ...jobsOf([]), '**/api/jobs/terms**': { billed: true, maxBudgetUsd: 5, maxTurns: 100, keyFrom: 'agent' } },
@@ -45,8 +53,8 @@ export const scenes: Scene[] = [
     final: `${text('Running on demo-linux · 6m')} && !document.querySelector('[data-testid="run-now-button"]') && !!document.querySelector('#run-j-5c2e91')`,
   }),
   ...pair('run-now-ended', "A card's page after its job ended: Done on demo-linux, the way to the run, and Run again", 'board', {
-    ...base, path: '/bot/helperbot/task/task-7', answer: jobsOf([job({ status: 'done', outcome: 'done', endedAt: NOW - ago('2m'), runner: 'agent-sdk', billing: 'api-key', costUsd: 0.0421, tokens: { input: 38200, output: 3100 }, modelUsed: 'claude-example-1', tier: 'workhorse', model: 'sonnet', card: { bot: 'helperbot', id: 'TASK-7', written: 4, noteAt: 0, started: true, closed: true } })]),
+    ...base, path: '/bot/helperbot/task/task-7', answer: jobsOf([job({ status: 'done', outcome: 'done', endedAt: NOW - ago('2m'), runner: 'agent-sdk', billing: 'api-key', costUsd: 0.0421, tokens: { input: 38200, output: 3100 }, modelUsed: 'claude-example-1', tier: 'workhorse', model: 'sonnet', placed: 'Best available: demo-linux (Workhorse · sonnet), because this computer has jobs turned off', card: { bot: 'helperbot', id: 'TASK-7', written: 4, noteAt: 0, started: true, closed: true } })]),
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-job"]')`,
-    final: `${text('Done on demo-linux · 4m')} && ${text('Agent SDK · API key · $0.04 · 41.3k tokens · Workhorse (sonnet) · claude-example-1')} && ${text('Run again goes to this computer')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run again'`,
+    final: `${text('Done on demo-linux · 4m')} && ${text('Agent SDK · API key · $0.04 · 41.3k tokens · Workhorse (sonnet) · claude-example-1')} && ${text('Best available: demo-linux (Workhorse · sonnet), because this computer has jobs turned off')} && ${text('Runs on this computer.')} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run again'`,
   }),
 ]

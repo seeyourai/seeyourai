@@ -3,7 +3,8 @@
 // daemon, and it only talks to the daemon of its own home (lib/access/daemon-proof.ts).
 //
 //   run [--on <worker>] [--card <id>] [--memory a,b] [--bot <name>] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
-//   (--on left out with --card: the card's label on:<computer>, else this computer)
+//   (--on forces a computer. Left out: the card's label on:<computer>; else, if --tier/--model/--harness name something this
+//    computer cannot run (or jobs here are off), the computer that fits is picked and said; else this computer)
 //   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
 //   logs <id> [--follow]     status <id>     cancel <id>     list [--card <id>] [--worker <name>]
 //
@@ -11,8 +12,9 @@
 
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
-import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
+import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
+import { placementLine, type Placement } from '../lib/jobs/placement.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
 import { boardBot } from './board-cli.ts'
 import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
@@ -86,7 +88,8 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   switch (verb) {
     case 'run': {
       const f = flags(rest, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner'], ['detach'])
-      if (!f.v.on && !f.v.card) throw new Stop('which worker? --on <name> (seeyourai worker list)')
+      const needs = !!(f.v.tier || f.v.model || f.v.harness)
+      if (!f.v.on && !f.v.card && !needs) throw new Stop('which worker? --on <name> (seeyourai worker list), or say what it needs: --tier, --model or --harness')
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
       if (f.v.tier && !parseTier(f.v.tier)) throw new Stop(unknownTierText(f.v.tier))
@@ -99,11 +102,20 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       // the body carries no `on`. Here the card is only read to know which way to send it: this computer needs
       // the owner's sign-in at this terminal, another computer does not.
       let on = f.v.on ?? ''
-      if (!on) {
+      if (!on && f.v.card) {
         botDir ??= (await boardBot(bot, { home: d.home, env: d.env, cwd: d.cwd })).dir
         const board = await loadBoard(botDir, bot!)
         const pick = resolveCardId(board.tasks, board.ideas ?? [], f.v.card!, board.prefix, board.prefixAliases)
-        on = 'error' in pick ? 'local' : (cardWorker(pick.card) ?? 'local')
+        on = 'error' in pick ? 'local' : (cardWorker(pick.card) ?? (needs ? '' : 'local'))
+      }
+      // Nobody named a computer: when it needs a tool, model or tier, the primary says which one fits (and why not this one).
+      let placedLine = ''
+      if (!on) {
+        const p = (await api('POST', '/api/jobs/placement', { ...(f.v.tier ? { tier: f.v.tier } : {}), ...(f.v.model ? { model: f.v.model } : {}), ...(f.v.harness ? { harness: f.v.harness } : {}) })) as unknown as Extract<Placement, { ok: true }> | { ok: false; why: string }
+        if (!p.ok) throw new Stop(p.why)
+        on = p.computer
+        // This computer fitting is today's behaviour: no sentence about it.
+        if (!p.local) placedLine = `${placementLine(p, computerLabel)}.\n`
       }
       const body = {
         ...(f.v.on ? { on: f.v.on } : {}), prompt,
@@ -118,6 +130,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.tier ? { tier: f.v.tier } : {}),
         ...(f.v.runner ? { runner: f.v.runner } : {}),
       }
+      if (placedLine) d.write(placedLine)
       let job: Job
       if (['local', 'this', LOCAL_WORKER].includes(on.toLowerCase())) {
         if (!d.createAsOwner) throw new Stop('a job on this computer is for the owner: run this at your own terminal')

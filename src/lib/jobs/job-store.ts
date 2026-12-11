@@ -78,6 +78,8 @@ export interface Job {
   model?: string
   /** The model tier it was asked for (lib/jobs/model-tiers.ts); `model` is what that meant for this tool. Absent when a model (or nothing) was asked for. */
   tier?: string
+  /** Why it is on this computer, when the placement chose it (lib/jobs/placement.ts); absent when someone named the computer. */
+  placed?: string
   status: JobStatus
   createdAt: number
   claimedAt?: number
@@ -149,6 +151,7 @@ export function newJob(
     harness?: JobHarness
     model?: string
     tier?: string
+    placed?: string
     timeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
@@ -172,6 +175,7 @@ export function newJob(
     ...(o.harness ? { harness: o.harness } : {}),
     ...(o.model ? { model: o.model } : {}),
     ...(o.tier ? { tier: o.tier } : {}),
+    ...(o.placed ? { placed: o.placed.slice(0, 240) } : {}),
     ...(o.askedBy ? { askedBy: o.askedBy } : {}),
     ...(o.askedBy || o.card ? { agent: o.askedBy ?? o.card!.bot } : {}),
     ...(runner ? { runner } : {}),

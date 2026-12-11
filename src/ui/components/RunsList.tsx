@@ -37,6 +37,7 @@ export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { fi
                   </ItemTitle>
                   <ItemDescription className="text-xs" data-testid="run-line">{runLine(j)}</ItemDescription>
                   {awayLine(j) && <ItemDescription className="text-xs text-warn" data-testid="run-away">{awayLine(j)}</ItemDescription>}
+                  {j.placed && <ItemDescription className="text-xs" data-testid="run-placed">{j.placed}</ItemDescription>}
                   {packageLine(j) && <ItemDescription className="text-xs" data-testid="run-package">{packageLine(j)}</ItemDescription>}
                   <ItemDescription className="text-xs text-faint">
                     {relative(new Date(j.endedAt ?? j.startedAt ?? j.createdAt).toISOString())}{j.reason && j.outcome !== 'done' ? ` · ${j.reason}` : ''}

@@ -72,6 +72,8 @@ export interface RunRecordJob {
   /** The model asked for, and the tier it came from (lib/jobs/model-tiers.ts). */
   model?: string
   tier?: string
+  /** Why it is on this computer, when the placement chose it (lib/jobs/placement.ts). */
+  placed?: string
   /** The Agent SDK stopped it at its spending or length cap. */
   limitHit?: 'budget' | 'turns'
   /** How it ended; absent while it is open. */
