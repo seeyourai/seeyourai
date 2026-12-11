@@ -377,8 +377,8 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     if (stale) return stale
     const r = await grantOwnerByHandle(deps.authDirPath, id, now())
     if (r.kind === 'not-found') return json({ error: 'no such device' }, 404)
-    if (r.kind === 'not-a-device') return json({ error: 'only an approved device is raised to Owner; a sign-in on this computer is Owner already' }, 400)
-    if (r.kind === 'already-owner') return json({ error: 'that device is already Owner' }, 409)
+    if (r.kind === 'not-a-device') return json({ error: 'That is already Owner: a sign-in with the PIN, password or a passkey is Owner by itself. Only an approved device is raised to Owner.' }, 400)
+    if (r.kind === 'already-owner') return json({ error: 'That device is already Owner, nothing to change. It signs in again when its 30 days end.' }, 409)
     if (r.kind === 'not-https') return json({ error: 'Owner is only granted to a device that is on the HTTPS address. Open this dashboard at its https address on that device, ask for access again from there, and approve it as Owner.', reason: 'needs-https' }, 409)
     log(`daemon: OWNER GRANTED to ${r.device} (session ${id}) by ${ip ?? 'local'} for 30 days`)
     await deps.ownerNotices?.drain().catch(() => {})

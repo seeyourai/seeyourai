@@ -10,11 +10,13 @@
 // Owner only means a signed-in browser, in either profile: never this machine by itself, so a
 // bot asked in chat to "let that computer in" has no route here that does it.
 
-import { accessProfile, authDir, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
+import { accessProfile, authDir, revokeAllSessions, setRecoveryCode, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
 import { remotePasskeys } from '../lib/access/local-link.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
 import { looksLikeBrowser } from '../lib/access/access-profile.ts'
 import { addListedHost, removeListedHost, unlistedHosts, type Tailnet } from '../lib/access/host-credential.ts'
+import { sessionHandle } from '../lib/access/device-requests.ts'
+import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { createPinGuard, type PinGuard } from '../lib/access/pin-guard.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
 import { isOwnerSession, no, nostore, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
@@ -32,6 +34,10 @@ export interface AccessRouteOpts {
   placeIp?: string | null
   /** Clock for tests; defaults to Date.now. */
   now?: () => number
+  /** The daemon's open terminals and chats: a signed-out browser's end at once. */
+  terminals?: { closeHandle(handle: string, why: string): number }
+  /** Tells the other Owner devices (lib/access/owner-notice). */
+  ownerNotices?: { drain(): Promise<unknown> }
   /** The tailnet the hosts list is checked against; default the local Tailscale. */
   tailnet?: Tailnet
 }
@@ -97,9 +103,12 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     : p === '/api/access/https-only' ? 'https-only'
     : p === '/api/access/require-signin' ? 'require-signin'
     : p === '/api/access/pin' ? 'pin'
+    : p === '/api/access/logout-all' ? 'logout-all'
+    : p === '/api/access/recovery-code' ? 'recovery-code'
     : null
   if (!which) return no('not found', 404)
   if (req.method !== 'POST') return no('POST only', 405)
+  if (which === 'logout-all' || which === 'recovery-code') return secretsRoute(which, req, ctx, o, dir, log)
   if (which === 'pin') return pinRoute(req, ctx, o, dir, env, log, tlsServing)
   const notOwner = which === 'https-only' ? requireOwnerSession(ctx) : requireOwner(ctx)
   if (notOwner) {
@@ -237,6 +246,40 @@ async function hostsRoute(req: Request, p: string, ctx: RouteCtx, o: AccessRoute
   if (!(await removeListedHost(dir, name))) return no(`No computer '${name}' on the list.`, 404)
   log(`daemon: ACCESS: computer ${name.toLowerCase()} taken off the list by a signed-in browser`)
   return Response.json({ ok: true }, nostore)
+}
+
+/**
+ * Two owner actions the command line has always had (`auth logout-all`, `auth recovery`), by the owner's own hand:
+ * a real Owner session (sign-in required; never this machine alone, a bot, another computer or a chat-only
+ * device), a sign-in under 5 minutes old, and a request from one of our own pages. POST with JSON only.
+ *   POST /api/access/logout-all      {}   every other session ends; THIS browser stays signed in
+ *   POST /api/access/recovery-code   {}   a new recovery code, in the answer ONCE; the old one stops working
+ * The code is never logged; only its hash is stored (setRecoveryCode), as the CLI does.
+ */
+async function secretsRoute(which: 'logout-all' | 'recovery-code', req: Request, ctx: RouteCtx, o: AccessRouteOpts, dir: string, log: (l: string) => void): Promise<Response> {
+  const notOwner = requireOwnerSession(ctx)
+  if (notOwner) {
+    log(`daemon: ACCESS: refused ${which} from ${ctx.via === 'loopback' ? 'a program on this machine' : `a caller without an Owner sign-in (${ctx.via ?? 'ungated'})`}`)
+    return notOwner
+  }
+  if (!isOwnOrigin(req, ctx.peerIp, declaredHosts())) return no('not from this dashboard', 403)
+  if (!isJson(req)) return no('send JSON', 415)
+  const stale = requireFreshProof(ctx, (o.now ?? Date.now)(), which === 'logout-all' ? 'sign everyone out' : 'make new recovery codes')
+  if (stale) return stale
+  if ((await loadAuth(dir)).damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
+  if (which === 'logout-all') {
+    const gone = Object.entries((await loadAuth(dir)).sessions).filter(([k]) => k !== ctx.sessionKey).map(([k, v]) => sessionHandle(k, v))
+    const n = await revokeAllSessions(dir, (o.now ?? Date.now)(), ctx.sessionKey)
+    // Their open terminals and chats end now, not at the next check.
+    for (const h of gone) o.terminals?.closeHandle(h, 'signed out')
+    log(`daemon: ACCESS: everyone signed out by a signed-in browser (${n} other session(s) ended)`)
+    return Response.json({ ok: true, revoked: n, keptThisBrowser: ctx.sessionKey !== undefined }, nostore)
+  }
+  const mine = ctx.sessionKey !== undefined ? (await loadAuth(dir)).sessions[ctx.sessionKey] : undefined
+  const code = await setRecoveryCode(dir, mine && ctx.sessionKey ? { device: 'A signed-in browser (new recovery code)', handle: sessionHandle(ctx.sessionKey, mine), now: (o.now ?? Date.now)() } : undefined)
+  await o.ownerNotices?.drain().catch(() => {})
+  log('daemon: ACCESS: a new recovery code was made by a signed-in browser (the old one no longer works)')
+  return Response.json({ ok: true, codes: [code] }, nostore)
 }
 
 /**

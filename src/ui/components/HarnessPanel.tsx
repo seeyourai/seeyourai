@@ -21,6 +21,8 @@ const OUTCOME: Record<NonNullable<HarnessUpdateRun['outcome']>, { text: string; 
   'failed': { text: 'Not updated', tone: 'err' },
   'blocked': { text: 'Not updated', tone: 'warn' },
 }
+/** A finished run that did not update: the same update can be tried again (the Update button's own path). */
+export const retryable = (run: Pick<HarnessUpdateRun, 'outcome'>): boolean => run.outcome === 'failed' || run.outcome === 'rolled-back' || run.outcome === 'rollback-unhealthy'
 const when = (iso?: string) => { try { return iso ? new Date(iso).toLocaleString() : '' } catch { return '' } }
 
 export function HarnessPanel() {
@@ -141,6 +143,7 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
               <div className="small mt-1" data-testid="harness-restored"><b>{run.oldVersion ? (run.restored ? `The binary was put back to ${run.oldVersion}.` : 'The binary was NOT put back.') : run.restored ? `The checkout was restored to ${run.oldSha?.slice(0, 7) ?? 'the old commit'}.` : 'The checkout was NOT restored.'}</b></div>
             )}
             {run.reason && <div className="small mt-1">{run.reason}</div>}
+            {retryable(run) && info && (info.binary ? !!info.target : !!info.newSha) && <Button size="sm" className="mt-2" disabled={starting} onClick={onUpdate} data-testid="harness-retry">Retry update</Button>}
             {run.todo && <div className="small mt-1">{run.todo}</div>}
             {finished && run.outcome === 'updated' && <Button size="sm" className="mt-2" onClick={() => location.reload()}>Reload the page</Button>}
             {run.log.length > 0 && (
@@ -154,7 +157,8 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
         {!waiting && run?.interrupted && (
           <div className="mt-3">
             <Badge variant="destructive">Interrupted</Badge>
-            <div className="small mt-1">The update's process ended part way. Run <code>seeyourai update</code> on the machine to see where it is.</div>
+            <div className="small mt-1">The update's process ended part way. Retry it here, or run <code>seeyourai update</code> on the machine to see where it is.</div>
+            {(info?.binary ? !!info.target : !!info?.newSha) && <Button size="sm" className="mt-2" disabled={starting} onClick={onUpdate} data-testid="harness-retry">Retry update</Button>}
             {run.restore && <div className="small mt-1" data-testid="harness-restore">If the dashboard misbehaves, put the old code back with <code>{run.restore}</code>, then <code>seeyourai daemon restart</code>.</div>}
             {(run.childLog?.length ?? 0) > 0 && <pre className="tiny whitespace-pre-wrap">{run.childLog!.join('\n')}</pre>}
           </div>

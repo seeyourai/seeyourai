@@ -471,11 +471,14 @@ export function withoutPinSessions(sessions: AuthState['sessions'], keep?: strin
 }
 
 /** Drop every session, and whatever was on its way to becoming one (and every approved device with them). Returns how many sessions there were. */
-export async function revokeAllSessions(dir: string, now = Date.now()): Promise<number> {
+export async function revokeAllSessions(dir: string, now = Date.now(), keep?: string): Promise<number> {
   let n = 0
   await updateAuth(dir, s => {
-    n = Object.keys(s.sessions).length
-    return { ...s, sessions: {}, devices: {}, enrollments: {}, logoutAllAt: now }
+    const kept = keep !== undefined ? s.sessions[keep] : undefined
+    n = Object.keys(s.sessions).length - (kept ? 1 : 0)
+    // `keep` is one session's key (the caller's own): it stays signed in, with its approved-device record.
+    const devices = kept?.deviceId && s.devices?.[kept.deviceId] ? { [kept.deviceId]: s.devices[kept.deviceId]! } : {}
+    return { ...s, sessions: kept ? { [keep!]: kept } : {}, devices, enrollments: {}, logoutAllAt: now }
   })
   return n
 }
@@ -522,12 +525,13 @@ export async function consumeEnrollment(dir: string, code: string, now = Date.no
  * One recovery code, shown once at setup. A passkey lives on the device, so a
  * lost or wiped phone takes it along; without this the fix is a shell on the host.
  */
-export async function setRecoveryCode(dir: string): Promise<string> {
+export async function setRecoveryCode(dir: string, notice?: { device: string; handle: string; now?: number }): Promise<string> {
   // Grouped for reading aloud; the dashes are cosmetic and stripped on entry.
   const raw = randomToken(15).replace(/[-_]/g, '').slice(0, 20).toUpperCase()
   const code = (raw.match(/.{1,5}/g) ?? []).join('-')
   const recoveryHash = await hashPassword(normalizeRecovery(code))
-  await updateAuth(dir, s => ({ ...s, recoveryHash }))
+  // With a notice, the other Owner devices are told in the same write (lib/access/owner-notice), as for a new passkey.
+  await updateAuth(dir, s => ({ ...s, recoveryHash, ...(notice ? { ownerNotices: [...(s.ownerNotices ?? []), { id: toB64Url(crypto.getRandomValues(new Uint8Array(9))), at: notice.now ?? Date.now(), device: notice.device, handle: notice.handle }] } : {}) }))
   return code
 }
 

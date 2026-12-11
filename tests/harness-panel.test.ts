@@ -87,4 +87,13 @@ describe('This harness', () => {
     expect(done).toContain('2026.12.1 → 2026.12.2')
     expect(card({ info: bin, finished: run({ outcome: 'rollback-unhealthy', oldVersion: '2026.12.1', restored: false, reason: 'x' }) })).toContain('The binary was NOT put back.')
   })
+
+  test('a run that did not update offers Retry update, the Update button\'s own path; one that did not', () => {
+    const avail = { ...base, available: true, newSha: 'b'.repeat(40), ahead: 1, commits: [] }
+    for (const outcome of ['failed', 'rolled-back', 'rollback-unhealthy']) expect(card({ info: avail, finished: run({ outcome }) })).toContain('Retry update')
+    for (const outcome of ['updated', 'up-to-date', 'blocked']) expect(card({ info: avail, finished: run({ outcome }) })).not.toContain('Retry update')
+    // Nothing to install (no commit to name): no button that could not do anything.
+    expect(card({ info: { ...base, available: false }, finished: run({ outcome: 'failed' }) })).not.toContain('Retry update')
+    expect(card({ info: { ...avail, run: run({ state: 'running', interrupted: true }) } })).toContain('Retry update')
+  })
 })

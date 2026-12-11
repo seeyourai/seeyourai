@@ -129,7 +129,7 @@ export function actionFor(path: string): string {
     '/api/devices/approve': 'approve this device', '/api/devices/grant-owner': 'make this device Owner', '/api/devices/revoke-owners': 'sign out every Owner device', '/api/devices/deny': 'deny this device', '/api/devices/revoke': 'sign this device out', '/api/devices/remove-local-passkey': "remove this Mac's Touch ID passkey",
     '/api/devices/scope': 'change what this device can do', '/api/devices/capability': 'change what this device can do',
     '/api/access/profile': 'change the access profile', '/api/access/terminal': 'switch Terminal on or off',
-    '/api/access/https-only': 'change HTTPS-only', '/api/access/remote-signin': 'change remote sign-in', '/api/access/require-signin': 'require sign-in', '/api/access/pin': 'set the PIN',
+    '/api/access/https-only': 'change HTTPS-only', '/api/access/remote-signin': 'change remote sign-in', '/api/access/require-signin': 'require sign-in', '/api/access/pin': 'set the PIN', '/api/access/logout-all': 'sign everyone out', '/api/access/recovery-code': 'make new recovery codes',
   }
   return known[p] ?? 'do this'
 }

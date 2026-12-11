@@ -1506,6 +1506,8 @@ export const api = {
   setRemoteSignIn: (body: { pin?: boolean; password?: boolean }) => postJSON<AccessInfo & { ok: true }>('/api/access/remote-signin', body),
   /** Require sign-in on this computer (owner only, with a way to sign in set up). */
   requireSignIn: () => postJSON<AccessInfo & { ok: true }>('/api/access/require-signin', { on: true }),
+  logoutAll: () => postJSON<{ ok: true; revoked: number; keptThisBrowser: boolean }>('/api/access/logout-all', {}),
+  newRecoveryCode: () => postJSON<{ ok: true; codes: string[] }>('/api/access/recovery-code', {}),
   /** Set or change the PIN: the first one at the computer itself, otherwise the owner with the current PIN or a fresh sign-in. */
   setPin: (pin: string, current?: string) => postJSON<AccessInfo & { ok: true }>('/api/access/pin', current ? { pin, current } : { pin }),
   /** Other computers let in (owner + a fresh sign-in): the owner's tailnet computers not listed yet, add one, take one off. */

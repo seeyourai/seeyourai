@@ -270,7 +270,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     }
     // How locked this computer is, and the owner's switches (access-routes.ts).
     {
-      const r = await accessRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, peerAccess: opts.peerAccess, tlsServing: opts.tlsServing, pinGuard, placeIp: clientAddress(req, ctx.peerIp) })
+      const r = await accessRoutes(req, url, ctx, { terminals: opts.terminals, ownerNotices: opts.ownerNotices, seeyouraiHome: opts.seeyouraiHome, peerAccess: opts.peerAccess, tlsServing: opts.tlsServing, pinGuard, placeIp: clientAddress(req, ctx.peerIp) })
       if (r) return r
     }
     // Device approval: request/status (login surface) and the owner's side.
