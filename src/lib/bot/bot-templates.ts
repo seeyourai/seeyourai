@@ -46,6 +46,18 @@ Say how sure you are, and keep what you saw apart from what you guess. When you 
 with the answer, then the evidence, then what you could not check.
 `
 
+/** One line for the session-start hook; the same rule as RESUME_SECTION, short enough to say at every start. */
+export const RESUME_REMINDER =
+  'Fresh session: before you act, read your recent messages on each channel you have (chat threads, Telegram, mail) and pick up where you left off. The seeyourai skill says where they are.'
+
+/** Added to every new agent's AGENTS.md: look at recent conversation before acting on a fresh session. */
+export const RESUME_SECTION = `## When a session starts fresh
+
+After a restart, a \`/clear\` or a summary you remember nothing of the chat. Before you act, read
+the last few messages on each channel you have (web chat threads, Telegram, mail) and pick up where
+you left off. The seeyourai skill (\`When you start fresh\`) says where each channel keeps them.
+`
+
 export const TEMPLATES: BotTemplate[] = [
   {
     name: DEFAULT_TEMPLATE,

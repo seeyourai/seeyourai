@@ -14,6 +14,7 @@ import { librarySkillsDir, parseSkillList, SKILLS_KEY } from '../lib/bot/library
 import { hasChannelFlag, isChannelServerSpec, mergeMcpServer, removeMcpServer, telegramServerSpec } from '../lib/channels/channel-setup.ts'
 import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { RESUME_REMINDER } from '../lib/bot/bot-templates.ts'
 import { ABOUT_YOU_MAX_BYTES, aboutYouPath, loadAboutYouForAgents } from '../lib/bot/about-you.ts'
 
 async function ensureGitignoreLine(path: string, line: string): Promise<void> {
@@ -379,7 +380,10 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
   sessionStart = sessionStart.filter(
     block =>
       !(block.hooks ?? []).some(
-        h => (h.command ?? '').includes('notify-restart') || (h.command ?? '').includes('limits-context'),
+        h =>
+          (h.command ?? '').includes('notify-restart') ||
+          (h.command ?? '').includes('limits-context') ||
+          (h.command ?? '').includes(RESUME_REMINDER),
       ),
   )
   // An absolute path to the harness THIS bot selected: PATH may hold another harness, where
@@ -411,6 +415,13 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
     // because it messages the operator. `fork` inherits its parent's context.
     sessionStart.push({ matcher: 'startup|resume|clear|compact', hooks: [limitsHook(' --always')] })
   }
+  // Resume where you left off: on every kind of start, tell the agent to read its recent
+  // messages first. Claude Code adds a hook's output to the session; other tools get the same
+  // rule from their instructions file (AGENTS.md) and the skill.
+  sessionStart.push({
+    matcher: 'startup|resume|clear|compact',
+    hooks: [{ type: 'command', command: `printf '%s\\n' '${RESUME_REMINDER}'` }],
+  })
   hooks.SessionStart = sessionStart
 
   // The app guard: no agent writes into an installed application without the owner's yes. A hard
