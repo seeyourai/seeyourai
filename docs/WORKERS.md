@@ -26,7 +26,7 @@ seeyourai job fetch j-abc123            # run inside a checkout of the same repo
 - Leave out `--detach` and `job run` follows the job, printing its output until it ends. Its exit code is 0 done, 1 failed, 130 cancelled.
 - Leave out `--on` and the router picks a connected worker, else this computer.
 - `--repo` takes a hosted repo you can read (https or ssh). It refuses `file://` and local paths, so to try it, use any repo you can read.
-- `job fetch` puts the job's commits on a new branch `job/<id>` in your checkout; main and your current branch are untouched. A job without `--repo` has no commits to fetch.
+- `job fetch` puts the job's commits on a new branch `job/<id>` in your checkout; main and your current branch are untouched. A job without `--repo` has no commits to fetch. If your checkout is behind (it lacks the commit the job started from), it runs `git fetch` from the checkout's own remote once and tries again.
 - In the dashboard: **Runs**, then tap the run. It shows the output, any open question to answer, and the `job fetch` command for its commits.
 
 Further reading: [How work flows](HOW-WORK-FLOWS.md) is the idea and the pictures. The rest of this page is the reference.
@@ -553,7 +553,9 @@ seeyourai worker agent demo-linux start helperbot
   seconds) and kills the job and everything the job started.
 - A worker that goes quiet for a minute ends its job as failed ("the worker disconnected").
 - A job queued for a worker that is not connected waits for it, and its run row says so ("Waiting
-  for demo-linux to connect"); it runs when the worker is back.
+  for demo-linux to connect"); it runs when the worker is back. When nobody named a computer, a
+  worker away only for a moment (heard from in the last 10 minutes, or busy with a job) still gets
+  the job, queued, rather than a refusal; one gone longer is refused with when it was last seen.
 - **Revoke** on the primary: `seeyourai worker revoke demo-linux`. The worker's next call is
   refused as revoked and it stops (a primary older than this tells it only by refusing for three
   minutes running). A job it was running is killed on the worker and ends as failed ("worker

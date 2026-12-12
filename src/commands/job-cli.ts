@@ -23,7 +23,7 @@ import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { sentLine, type Placement } from '../lib/jobs/placement.ts'
 import { validateAllowHosts } from '../lib/jobs/job-command.ts'
-import { commitsReadyLine, fetchJobBundle, jobBundlePath } from '../lib/jobs/job-bundle.ts'
+import { commitsReadyLine, fetchFromRemote, fetchJobBundle, jobBundlePath, type RemoteFetch } from '../lib/jobs/job-bundle.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
 import { manifestLines } from '../lib/jobs/package-manifest.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
@@ -53,6 +53,8 @@ export interface JobCliDeps {
   waitS?: number
   /** Registers what an attached `job run` does on Ctrl-C (SIGINT); returns the way to unregister. Default: the process's own SIGINT. Tests call the handler themselves. */
   onInterrupt?: (handler: () => void) => () => void
+  /** `job fetch`: how a checkout that is behind is brought up to date once before giving up (default: git fetch from its own remote). */
+  remoteFetch?: RemoteFetch
 }
 
 const processInterrupt = (handler: () => void): (() => void) => { process.on('SIGINT', handler); return () => { process.off('SIGINT', handler) } }
@@ -259,7 +261,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job fetch <id> [--into <dir>]') })()
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       if (!job.bundle) throw new Stop(job.bundleExpired ? `${id}: its commits were kept two weeks and have been removed` : isFinal(job.status) && job.commitsLost ? `${id}: ${job.commitsLost}` : isFinal(job.status) ? `${id} came back with no commits${job.repo ? '' : ' (it had no --repo)'}` : `${id} has not ended yet: its commits come back when it does`)
-      const r = await fetchJobBundle({ bundleFile: jobBundlePath(d.home, id), jobId: id, repoDir: resolve(d.cwd, f.v.into ?? '.'), ...(f.v.into ? {} : { allowSubdir: true }), ...(f.v.into || !job.repo ? {} : { expectRepo: job.repo }) })
+      const r = await fetchJobBundle({ bundleFile: jobBundlePath(d.home, id), jobId: id, repoDir: resolve(d.cwd, f.v.into ?? '.'), ...(f.v.into ? {} : { allowSubdir: true }), ...(f.v.into || !job.repo ? {} : { expectRepo: job.repo }), remoteFetch: d.remoteFetch ?? fetchFromRemote })
       if (!r.ok) throw new Stop(`${id}: ${r.error}`)
       for (const b of r.branches) d.write(`${b.branch}  ${b.sha.slice(0, 12)}\n`)
       d.write(`${job.bundle.commits} commit${job.bundle.commits === 1 ? '' : 's'} fetched. Review them (git log ${r.branches[0]!.branch}), then push with your own credentials, e.g. git push origin ${r.branches[0]!.branch}\n`)

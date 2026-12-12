@@ -52,6 +52,7 @@ import { lowCreditReason, outOfCreditReason } from '../lib/ai-setup/credit.ts'
 import { HARNESS_NAMES, pickPlacement, placedNote, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { typedMessage } from '../lib/jobs/instance.ts'
+import { ago, BRIEFLY_AWAY_MS } from '../lib/jobs/worker-list.ts'
 import { DEFAULT_TIMEOUT_S, isFinal, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { hostname } from 'node:os'
@@ -215,9 +216,12 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   const enrollment = ctx.worker?.tokenHash
   if (!worker || !enrollment) return no('not an enrolled worker', 401)
   if (o.hidden?.({ name: worker }) || o.hidden?.({ ip: ctx.peerIp ?? '' })) return no('this computer is hidden here, so it takes no work from here', 403)
+  // Any call the worker's own token signed is contact: a worker running a job does not ask for work, but its heartbeat
+  // (events), tool calls and bundle still arrive. Counting only the polls made a busy worker read "not connected" after
+  // a minute, and placement refused jobs that should have queued behind it.
+  o.workerCommands?.touchWorker(enrollment)
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
-    o.workerCommands?.touchWorker(enrollment)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
     const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer') }
     const got = await o.jobs.claimNext(worker, waitOf(url), 1, features)
@@ -1030,6 +1034,7 @@ export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCan
   }
   const aDir = authDir(o.seeyouraiHome)
   for (const w of (await loadWorkers(aDir)).workers) {
+    if (o.hidden?.({ name: w.name })) continue // a hidden computer takes no work from here, so it is never a candidate
     const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
     const hs = cached.info?.harnesses
     const models: Partial<Record<JobHarness, string[]>> = {}
@@ -1037,11 +1042,17 @@ export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCan
       const key = t.id === 'claude-code' ? 'claude' : t.id
       if (t.models.length && (JOB_HARNESSES as readonly string[]).includes(key)) models[key as JobHarness] = t.models.map(m => m.id)
     }
+    // Not connected this moment: say for how long, and when it was heard from lately (or has a job of its own open) a job
+    // placed now waits in its queue for it rather than being refused.
+    const busy = busyOn(w.name)
+    const away = cached.connected ? null : cached.lastSeen === null ? 'has not connected yet' : `is not connected (last seen ${ago(nowMs - cached.lastSeen)})`
+    const queueable = !cached.connected && (busy > 0 || (cached.lastSeen !== null && nowMs - cached.lastSeen < BRIEFLY_AWAY_MS))
+    const known = cached.connected || queueable
     // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
     out.push(withCredit({
-      computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy: busyOn(w.name),
-      available: cached.connected, ...(cached.connected ? {} : { unavailable: 'is not connected' }),
-    }, cached.connected ? creditOf(cached.info?.aiSetup, nowMs) : {}, cached.connected ? cached.info?.aiSetup : null))
+      computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy,
+      available: cached.connected, ...(away ? { unavailable: away } : {}), ...(queueable ? { queueable: true } : {}),
+    }, known ? creditOf(cached.info?.aiSetup, nowMs) : {}, known ? cached.info?.aiSetup : null))
   }
   return out
 }

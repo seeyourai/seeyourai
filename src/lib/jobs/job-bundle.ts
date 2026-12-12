@@ -270,6 +270,26 @@ export function repoKey(url: string): string {
 
 export interface FetchedBranch { branch: string; sha: string }
 
+/** `git fetch <remote>` in the person's own checkout: what they would type, with their own credentials; no https password prompt (ssh may still ask for a key passphrase at their own terminal). */
+export type RemoteFetch = (cwd: string, remote: string) => Promise<{ code: number; stdout: string; stderr: string }>
+export const fetchFromRemote: RemoteFetch = (cwd, remote) => execCapture(['git', 'fetch', '--no-tags', '--no-recurse-submodules', '--quiet', remote], {
+  cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeoutMs: GIT_TIMEOUT_MS,
+})
+const FETCH_FIRST = 'run git fetch in this checkout first, then try again'
+
+/** The remote to bring the checkout up to date from: the one that is the job's repo, else origin, else the only one. */
+async function ownRemote(git: BundleGit, cwd: string, expectRepo?: string): Promise<string | null> {
+  const r = await git(['remote'], { cwd })
+  const names = r.code === 0 ? r.stdout.split('\n').map(x => x.trim()).filter(x => /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(x)) : []
+  if (expectRepo) {
+    for (const n of names) {
+      const u = await git(['remote', 'get-url', n], { cwd })
+      if (u.code === 0 && repoKey(u.stdout.trim()) === repoKey(expectRepo)) return n
+    }
+  }
+  return names.includes('origin') ? 'origin' : names.length === 1 ? names[0]! : null
+}
+
 /**
  * Write a job's bundle into the checkout `repoDir` as branch `job/<id>` (plus `job/<id>-<name>`). Hooks are off, no network protocol
  * is allowed and the checkout's own `core.sshCommand` / `insteadOf` are neutralised; only the refs checkBundleRefs lets through are
@@ -277,7 +297,7 @@ export interface FetchedBranch { branch: string; sha: string }
  * checkout (its top folder, or with `allowSubdir` any folder inside one) and is never created. `expectRepo`: the job's --repo URL;
  * when given, the checkout's `origin` must be that repo. Fetching the same bundle again is a no-op.
  */
-export async function fetchJobBundle(o: { bundleFile: string; jobId: string; repoDir: string; expectRepo?: string; allowSubdir?: boolean; git?: BundleGit }): Promise<{ ok: true; branches: FetchedBranch[] } | { ok: false; error: string }> {
+export async function fetchJobBundle(o: { bundleFile: string; jobId: string; repoDir: string; expectRepo?: string; allowSubdir?: boolean; git?: BundleGit; remoteFetch?: RemoteFetch }): Promise<{ ok: true; branches: FetchedBranch[] } | { ok: false; error: string }> {
   const git = o.git ?? realGit
   if (!JOB_ID_RE.test(o.jobId)) return { ok: false, error: 'not a job id' }
   const head = await inspectBundle(o.bundleFile, o.jobId, o.git)
@@ -297,7 +317,20 @@ export async function fetchJobBundle(o: { bundleFile: string; jobId: string; rep
       return { ok: false, error: `this checkout's origin is not the job's repo; run it inside a checkout of that repo, or name one with --into <dir>` }
     }
   }
-  const v = await git(['bundle', 'verify', o.bundleFile], { cwd })
+  let v = await git(['bundle', 'verify', o.bundleFile], { cwd })
+  // The commit the job started from is not here: usually this checkout is only behind its remote. Fetch once (with
+  // `remoteFetch`, the person's own git, which the rest of this function never uses) and check again.
+  const missingStart = (r: typeof v) => r.code !== 0 && /prerequisite/i.test(`${r.stderr}\n${r.stdout}`)
+  if (missingStart(v) && o.remoteFetch) {
+    const remote = await ownRemote(git, cwd, o.expectRepo)
+    const fetched = remote ? await o.remoteFetch(cwd, remote) : null
+    if (fetched && fetched.code === 0) v = await git(['bundle', 'verify', o.bundleFile], { cwd })
+    if (missingStart(v)) {
+      const tried = !remote ? 'this checkout has no remote to fetch from' : fetched && fetched.code !== 0 ? `git fetch ${remote} failed: ${lastLine(fetched.stderr || fetched.stdout)}` : `it is still missing after git fetch ${remote}`
+      return { ok: false, error: `this checkout does not have the commit the job started from (${tried}): ${FETCH_FIRST}` }
+    }
+  }
+  if (missingStart(v)) return { ok: false, error: `this checkout does not have the commit the job started from: ${FETCH_FIRST}` }
   if (v.code !== 0) return { ok: false, error: `the bundle does not fit this checkout (does it have the commit the job started from?): ${lastLine(v.stderr || v.stdout)}` }
   const branches = head.refs.map(r => ({ branch: r.ref.replace(/^refs\/heads\//, ''), sha: r.sha, ref: r.ref }))
   const existing: string[] = []

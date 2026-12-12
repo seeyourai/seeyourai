@@ -10,6 +10,11 @@ import { WORKER_NAME_RE } from './worker-tokens.ts'
 
 /** A worker heard from this recently counts as connected (the same window the dashboard uses). */
 export const CONNECTED_MS = 60_000
+/**
+ * A worker not connected now but heard from within this long (or with a job of its own open) is away for a moment: a
+ * reconnect, a restart, a long poll in between. A job placed while it is away waits in its queue instead of being refused.
+ */
+export const BRIEFLY_AWAY_MS = 10 * 60_000
 
 export interface WorkerLine { connected: boolean; lastSeen: number | null; jobId: string | null; version: string | null; harnesses: string[]; selfCheck: string | null }
 

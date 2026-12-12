@@ -4,7 +4,8 @@
 //   - a named tool or model must be there on that computer;
 //   - a tier means a model per tool (modelForTier); it is a MINIMUM: the asked tier first, a more capable one only
 //     when no computer can run the asked one, so the cheapest that satisfies the request wins;
-//   - a computer that is off, full or not connected is never picked;
+//   - a computer that is off, full or not connected is never picked while one that can take it now fits; a worker away
+//     only for a moment (heard from lately, or busy with a job) is picked next, and the job waits in its queue for it;
 //   - a worker that fits first (this computer is the brain and portal: heavy work goes to workers), the least busy of them,
 //     then by name; this computer only when no worker fits, so an install with no workers runs jobs here as before.
 // No imports of Node: the dashboard uses it too.
@@ -25,6 +26,11 @@ export interface PlacementCandidate {
   available: boolean
   /** Why not, in words ("is not connected", "has jobs turned off"): used when nothing fits. */
   unavailable?: string
+  /**
+   * Not connected this moment, but heard from moments ago (or busy with a job): a job sent there waits in its queue for it
+   * (and gives up after the queue's own limit) instead of being refused. Used only when no computer is available now.
+   */
+  queueable?: boolean
   /** The tools it can run (installed, and allowed there). */
   harnesses: readonly JobHarness[]
   /** The model ids each tool lists on it, when it reported them; a tool with no list takes any id. */
@@ -124,8 +130,9 @@ export function pickPlacement(req: PlacementRequest, candidates: readonly Placem
     }
   }
 
-  for (const t of tries) {
-    const ok = candidates.filter(c => c.available && fits(c, t))
+  // Computers that can take it now first; only then a worker that is away for a moment, where the job waits in the queue.
+  for (const usable of [(c: PlacementCandidate) => c.available, (c: PlacementCandidate) => !c.local && !!c.queueable]) for (const t of tries) {
+    const ok = candidates.filter(c => usable(c) && fits(c, t))
     if (!ok.length) continue
     ok.sort((a, b) => Number(!!a.local) - Number(!!b.local) || a.busy - b.busy || a.computer.localeCompare(b.computer))
     const c = ok[0]!
@@ -133,7 +140,8 @@ export function pickPlacement(req: PlacementRequest, candidates: readonly Placem
     // Why this one: what pushed the job off the computer it would otherwise have used.
     const local = candidates.find(x => x.local)
     let reason: string
-    if (c.local) reason = candidates.some(x => !x.local) ? 'no worker can take it' : 'this computer can run it'
+    if (!c.available) reason = `it ${c.unavailable ?? 'is not connected right now'}, so the job waits in its queue until it is back`
+    else if (c.local) reason = candidates.some(x => !x.local) ? 'no worker can take it' : 'this computer can run it'
     else if (local && !local.available) reason = `this computer ${local.unavailable ?? 'is not available'}`
     else if (local && !fits(local, t)) reason = `this computer cannot run ${askedWords(req, h)}`
     else if (local) reason = 'a worker is preferred over this computer'
