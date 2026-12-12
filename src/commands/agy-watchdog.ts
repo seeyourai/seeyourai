@@ -4,6 +4,8 @@
 // Code launch guards run, and while it runs a small loop wakes it when messages wait and it is
 // idle. Experimental: docs/ANTIGRAVITY.md says what works and what does not.
 
+import { launchCommand, readOwnResponsibility } from '../lib/bot/own-responsibility.ts'
+import { SELF_RUN } from '../cli/context.ts'
 import { watch as fsWatch } from 'node:fs'
 import { lstat, mkdir, readdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -214,6 +216,10 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
 }
 
 export interface AgyOnceOpts {
+  /** Starts the launch command; default `sh -c`. A test passes its own. */
+  spawn?: (cmd: string) => { exited: Promise<number> }
+  /** What the launch wrapper (own-responsibility.ts launchCommand) checks; a test passes its own. */
+  disclaim?: { computerOn?: boolean; selfRun?: readonly string[]; platform?: NodeJS.Platform; exists?: (path: string) => boolean }
   staggerMs?: number
   /** The bot's screen, read when the agent has exited. Default its tmux pane. */
   screen?: () => Promise<string | null>
@@ -251,7 +257,9 @@ export async function runAgyOnce(ctx: BotContext, log: Logger, fastExits = 0, o:
   await log(`launching (Antigravity, experimental): ${ctx.botCmd}  (cwd=${ctx.botDir})`)
   noteRunning(ctx)
   const launchedAt = Date.now()
-  const child = Bun.spawn(['sh', '-c', ctx.botCmd], { cwd: ctx.botDir, env: ctx.childEnv, stdio: ['inherit', 'inherit', 'inherit'] })
+  const launch = launchCommand(ctx.botCmd, { raw: ctx.raw, computerOn: readOwnResponsibility(ctx.seeyouraiHome), ...o.disclaim, selfRun: o.disclaim?.selfRun ?? SELF_RUN })
+  if (launch.note) await log(launch.note)
+  const child = o.spawn ? o.spawn(launch.cmd) : Bun.spawn(['sh', '-c', launch.cmd], { cwd: ctx.botDir, env: ctx.childEnv, stdio: ['inherit', 'inherit', 'inherit'] })
   let running = true
   void child.exited.then(() => {
     running = false

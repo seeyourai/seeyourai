@@ -35,7 +35,17 @@ export interface NewSessionOpts {
   cwd: string
   command: string[]
   env?: Record<string, string>
+  /** Goes in front of `tmux` (own-responsibility.ts serverStartPrefix). Default: the provider's. */
+  prefix?: readonly string[]
 }
+
+/**
+ * What goes in front of `tmux` when a session is started (the exec-disclaimed wrapper, own-responsibility.ts),
+ * set once by cli/context.ts, which knows the computer's home and how seeyourai is run. Nothing until then,
+ * so a test or a library user starts tmux as usual.
+ */
+let serverPrefixProvider: () => readonly string[] = () => []
+export function setServerPrefixProvider(fn: () => readonly string[]): void { serverPrefixProvider = fn }
 
 /** tmux expands `#(command)` and `#{…}` in these; `##` is a plain `#`. */
 const literal = (s: string) => s.replaceAll('#', '##')
@@ -47,6 +57,12 @@ export async function newSession(session: string, opts: NewSessionOpts): Promise
     args.push('-e', `${k}=${v}`)
   }
   args.push(...opts.command)
+  // Only a server this call starts takes the prefix; a running one keeps what it has.
+  const prefix = [...(opts.prefix ?? serverPrefixProvider())]
+  if (prefix.length && (await serverPath()) === null) {
+    if ((await execCapture([...prefix, ...args])).code === 0) return true
+    if (await hasSession(session)) return true
+  }
   const r = await execCapture(args)
   return r.code === 0
 }

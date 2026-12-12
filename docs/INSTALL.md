@@ -336,6 +336,12 @@ find tmux there, which keeps its agent from starting.
 On a laptop: while it sleeps, its agents, schedules and dashboard don't run. On macOS,
 `caffeinate -s` keeps it awake while it is plugged in and that command runs.
 
+On macOS, agents answer for themselves in privacy warnings: a prompt for Documents, Photos or the
+network names the agent's own program (Claude Code, Codex), not seeyourai. A new install turns it on (an existing one keeps its setting), for
+the agent's launch and for the tmux server it starts; change it with `seeyourai responsibility off`
+or on the Computers page. It takes effect at each agent's next restart, and a tmux server that was
+already running keeps its old attribution until it exits.
+
 ## Move an agent to another machine
 
 Run an agent on one machine at a time, so stop it on the old one first.

@@ -5,8 +5,10 @@
 // to the agent's own program, so the warning names Claude Code or Codex.
 //
 // A setting of the computer, not of an agent: `agentsOwnResponsibility` in computer-settings.json in
-// this computer's home. An agent may override it with BOT_OWN_RESPONSIBILITY=on|off. Off by default,
-// macOS only, applied at an agent's next start.
+// this computer's home. An agent may override it with BOT_OWN_RESPONSIBILITY=on|off. Off when the key
+// is absent (existing installs keep what they have; a new install writes it on), macOS only, applied at an agent's next start. The tmux server is started
+// the same way (serverStartPrefix), so pane shells do not inherit seeyourai either; a tmux server that
+// was already running keeps the attribution it started with.
 //
 // A convenience, not a security boundary: an agent runs as the same user and can edit its own
 // declaration or this file. The dashboard and the config route make the change Owner-only so a
@@ -23,6 +25,7 @@ export const computerSettingsPath = (home: string) => join(home, 'computer-setti
 /** Only macOS has the responsible-process rule. */
 export const ownResponsibilitySupported = (platform: NodeJS.Platform = process.platform): boolean => platform === 'darwin'
 
+/** On only when it was turned on (new installs do at install time); a missing file or key means off for now. */
 export function readOwnResponsibility(home: string): boolean {
   try {
     return (JSON.parse(readFileSync(computerSettingsPath(home), 'utf8')) as { agentsOwnResponsibility?: unknown }).agentsOwnResponsibility === true
@@ -48,6 +51,19 @@ export function ownResponsibilityFor(raw: Readonly<Record<string, string | undef
   if (['on', '1', 'true', 'yes'].includes(own)) return true
   if (['off', '0', 'false', 'no'].includes(own)) return false
   return computerOn
+}
+
+let probed: boolean | undefined
+/** Does `<self> internal exec-disclaimed /usr/bin/true` work? Asked once per process (a removed dev worktree or a downgraded binary fails). */
+export function selfRunWorks(selfRun: readonly string[]): boolean {
+  if (probed === undefined) {
+    try {
+      probed = Bun.spawnSync([...selfRun, 'internal', 'exec-disclaimed', '/usr/bin/true'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', timeout: 15_000 }).exitCode === 0
+    } catch {
+      probed = false
+    }
+  }
+  return probed
 }
 
 export type WrapDecision = { wrap: true; cmd: string } | { wrap: false; why: string }
@@ -82,11 +98,25 @@ export function wrapForDisclaim(botCmd: string, selfRun: readonly string[]): Wra
 }
 
 /** What the watchdog runs: the wrapped command when it is on and can be, else BOT_CMD as written; `note` is a line for the log. */
-export function launchCommand(botCmd: string, o: { raw: Readonly<Record<string, string | undefined>>; computerOn: boolean; selfRun: readonly string[]; platform?: NodeJS.Platform; exists?: (path: string) => boolean }): { cmd: string; note?: string } {
+export function launchCommand(botCmd: string, o: { raw: Readonly<Record<string, string | undefined>>; computerOn: boolean; selfRun: readonly string[]; platform?: NodeJS.Platform; exists?: (path: string) => boolean; probe?: (selfRun: readonly string[]) => boolean }): { cmd: string; note?: string } {
   if (!ownResponsibilityFor(o.raw, o.computerOn)) return { cmd: botCmd }
   if (!ownResponsibilitySupported(o.platform)) return { cmd: botCmd }
   // A program that is not there (a dev path, a bun removed by an upgrade) would make sh exit 127 on every launch.
   if (!o.selfRun[0] || !(o.exists ?? existsSync)(o.selfRun[0])) return { cmd: botCmd, note: `agents answer for themselves is on, but not applied: ${o.selfRun[0] ?? 'seeyourai'} does not exist` }
+  // A test that passes its own `exists` has no real program to ask.
+  if (!(o.probe ?? (o.exists ? () => true : selfRunWorks))(o.selfRun)) return { cmd: botCmd, note: `agents answer for themselves is on, but not applied: ${o.selfRun[0]} internal exec-disclaimed does not run here` }
   const d = wrapForDisclaim(botCmd, o.selfRun)
   return d.wrap ? { cmd: d.cmd, note: 'macOS warnings will name the agent itself (agents answer for themselves is on)' } : { cmd: botCmd, note: `agents answer for themselves is on, but not applied: ${d.why}` }
+}
+
+/**
+ * What goes in front of `tmux …` so the tmux server (and every pane shell under it) answers for
+ * itself: `<seeyourai> internal exec-disclaimed`. Empty = start tmux as usual (off, not macOS, or the
+ * program is missing). Only the server that is started with it is affected.
+ */
+export function serverStartPrefix(o: { computerOn: boolean; selfRun: readonly string[]; platform?: NodeJS.Platform; exists?: (path: string) => boolean; probe?: (selfRun: readonly string[]) => boolean }): string[] {
+  if (!o.computerOn || !ownResponsibilitySupported(o.platform)) return []
+  if (!o.selfRun[0] || !(o.exists ?? existsSync)(o.selfRun[0])) return []
+  if (!(o.probe ?? (o.exists ? () => true : selfRunWorks))(o.selfRun)) return []
+  return [...o.selfRun, 'internal', 'exec-disclaimed']
 }

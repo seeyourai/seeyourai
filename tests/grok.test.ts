@@ -206,9 +206,23 @@ describe('the launch', () => {
       inspect: async () => ({ mcpServers: [], plugins: [] }),
       spawn: c => { cmd = c; return { exited: Promise.resolve(0) } },
       screen: async () => null,
+      disclaim: { platform: 'linux' },
     })
     expect(code).toBe(0)
     expect(cmd).toBe(`grok --no-alt-screen --leader-socket '${join(dir, '.watchdog')}/grok-leader.sock'`)
+  })
+  test('on macOS the launch goes through exec-disclaimed, the leader socket after the program', async () => {
+    const ctx = makeTestCtx('grokbot', { botDir: dir, harnessDir: process.cwd(), stateDir: join(dir, '.watchdog'), logFile: join(dir, 'log'), botCmd: 'grok --no-alt-screen', seeyouraiHome: dir })
+    mkdirSync(join(dir, '.watchdog'), { recursive: true })
+    let cmd = ''
+    await runGrokOnce(ctx, async () => {}, 0, {
+      home: join(dir, 'nohome'), staggerMs: 0, wake: async () => {},
+      inspect: async () => ({ mcpServers: [], plugins: [] }),
+      spawn: c => { cmd = c; return { exited: Promise.resolve(0) } },
+      screen: async () => null,
+      disclaim: { computerOn: true, platform: 'darwin', selfRun: ['/opt/demo/bun', '/opt/demo/cli.ts'], exists: () => true },
+    })
+    expect(cmd).toBe(`exec '/opt/demo/bun' '/opt/demo/cli.ts' internal exec-disclaimed grok --no-alt-screen --leader-socket '${join(dir, '.watchdog')}/grok-leader.sock'`)
   })
 })
 

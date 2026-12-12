@@ -26,7 +26,7 @@ export function OwnResponsibilityRow() {
         <ItemContent className="min-w-0 gap-0.5">
           <ItemTitle className="text-sm font-medium">Agents answer for themselves in macOS warnings</ItemTitle>
           <ItemDescription className="line-clamp-none text-[12.5px]">
-            macOS will name Claude Code or Codex instead of seeyourai, and ask about each agent's own program. It may ask again after that program updates. Applies at each agent's next start.
+            macOS will name Claude Code or Codex instead of seeyourai, and ask about each agent's own program. It may ask again after that program updates. New installs turn it on. Applies at each agent's next restart; a tmux server that is already running keeps its old attribution until it restarts.
           </ItemDescription>
         </ItemContent>
         <Switch checked={s.enabled} disabled={busy || !s.isOwner} onCheckedChange={set} aria-label="Agents answer for themselves in macOS warnings" />
