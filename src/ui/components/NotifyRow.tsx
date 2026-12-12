@@ -2,6 +2,7 @@
 // quiet look as the app notice beside it (AppNotice.tsx): one slim row on Home, dismissed with ×
 // (remembered in this browser), one line on Notifications that always says where things stand.
 
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemSeparator, ItemTitle } from '@/components/ui/item'
 import { useEffect, useState } from 'react'
@@ -41,10 +42,10 @@ export function useNotifyRow() {
   return { ...notifyRow({ can, status, phase, dismissed }), act, battery, dismiss }
 }
 
-function Button({ v, act }: { v: NotifyView; act: (a: 'enable' | 'disable') => void }) {
+function ActionButton({ v, act }: { v: NotifyView; act: (a: 'enable' | 'disable') => void }) {
   if (!v.button) return null
   const b = v.button
-  return <button type="button" className="btn quiet flex-none" disabled={b.disabled} onClick={() => act(b.action)} data-testid="notify-action">{b.label}</button>
+  return <Button type="button" variant="quiet" className="flex-none" disabled={b.disabled} onClick={() => act(b.action)} data-testid="notify-action">{b.label}</Button>
 }
 
 /** Home: the offer (or a pause that needs the person), one slim row. */
@@ -52,17 +53,17 @@ export function HomeNotifyRow() {
   const { home, act, dismiss } = useNotifyRow()
   if (!home) return null
   return (
-    <div className="flex items-center gap-2 min-h-11 mt-3 py-1.5 pl-3 pr-0.5 rounded-card border border-line-soft bg-surface text-[13px]" data-testid="notify-row" data-kind={home.kind}>
+    <Card size="sm" className="mt-3 min-h-11 flex-row items-center gap-2 py-1.5 pr-0.5 pl-3 text-[13px]" data-testid="notify-row" data-kind={home.kind}>
       <span aria-hidden>🔔</span>
       <span className="flex-1 min-w-0 text-dim [overflow-wrap:anywhere]">
         <b className="font-semibold text-fg">{home.title}</b>
         <span className="block text-[11.5px] text-faint" role="status">{home.line}</span>
       </span>
-      <Button v={home} act={act} />
+      <ActionButton v={home} act={act} />
       {home.kind !== 'paused'
-        ? <button type="button" className="flex-none w-11 min-h-11 border-0 bg-[transparent] cursor-pointer text-dim text-[16px]" aria-label="Hide this" title="Hide this" onClick={dismiss}>×</button>
+        ? <Button type="button" variant="ghost" size="icon-lg" className="flex-none text-base" aria-label="Hide this" title="Hide this" onClick={dismiss}>×</Button>
         : <span className="w-2.5 flex-none" />}
-    </div>
+    </Card>
   )
 }
 
@@ -78,7 +79,7 @@ export function MoreNotifyRow() {
           <ItemTitle className="text-sm font-normal">{more.title}</ItemTitle>
           <ItemDescription className="line-clamp-none text-[12.5px]" role="status">{more.line}</ItemDescription>
         </ItemContent>
-        <Button v={more} act={act} />
+        <ActionButton v={more} act={act} />
       </Item>
       {more.battery && (
         <>
@@ -89,7 +90,7 @@ export function MoreNotifyRow() {
               <ItemTitle className="text-sm font-normal">Deliver them right away</ItemTitle>
               <ItemDescription className="line-clamp-none text-[12.5px]">{more.battery} Let the app run unrestricted to stop that.</ItemDescription>
             </ItemContent>
-            <button type="button" className="btn quiet flex-none" onClick={battery}>Allow</button>
+            <Button type="button" variant="quiet" className="flex-none" onClick={battery}>Allow</Button>
           </Item>
         </>
       )}

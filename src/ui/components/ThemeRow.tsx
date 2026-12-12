@@ -1,8 +1,10 @@
 // The theme, in two places. ThemeRow (More): the choice, System, Light, Dark or Dim (theme.ts, useTheme.ts), for
 // this browser. ThemeToggle (top of the bot list): one tap to the other theme.
 
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
+import { cn } from '@/lib/utils'
 import { MoonIcon, SunDimIcon, SunIcon } from 'lucide-react'
 import { nextTheme, THEME_CHOICES, type ThemeChoice } from '../theme.ts'
 import { useTheme } from '../useTheme.ts'
@@ -23,15 +25,17 @@ export function ThemeRow() {
         </ItemContent>
         <div role="radiogroup" aria-labelledby="theme-label" className="flex w-full gap-1 rounded-lg border border-line bg-bg p-1">
           {THEME_CHOICES.map(c => (
-            <button
+            <Button
               key={c}
               type="button"
               role="radio"
               aria-checked={choice === c}
               data-theme-choice={c}
+              variant={choice === c ? 'outline' : 'ghost'}
+              size="lg"
+              className={cn('flex-1 px-3 text-sm font-medium', choice === c && 'text-foreground')}
               onClick={() => setChoice(c)}
-              className={`min-h-10 flex-1 cursor-pointer rounded-md border-0 px-3 text-sm font-medium ${choice === c ? 'bg-raised text-fg shadow-[inset_0_0_0_1px_var(--border-strong)]' : 'bg-transparent text-dim hover:text-fg'}`}
-            >{LABEL[c]}</button>
+            >{LABEL[c]}</Button>
           ))}
         </div>
       </Item>
@@ -46,9 +50,9 @@ export function ThemeToggle() {
   const next = nextTheme(theme)
   const label = `Switch to ${next} mode`
   return (
-    <button type="button" onClick={toggle} aria-label={label} title={label} data-testid="theme-toggle" data-theme-now={theme}
-      className="flex size-11 flex-none cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-dim hover:bg-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-info group-data-[collapsible=icon]:size-8">
+    <Button type="button" variant="ghost" size="icon-lg" onClick={toggle} aria-label={label} title={label} data-testid="theme-toggle" data-theme-now={theme}
+      className="flex-none group-data-[collapsible=icon]:size-8">
       {next === 'light' ? <SunIcon className="size-5" aria-hidden /> : next === 'dim' ? <SunDimIcon className="size-5" aria-hidden /> : <MoonIcon className="size-5" aria-hidden />}
-    </button>
+    </Button>
   )
 }

@@ -7,6 +7,7 @@
 //     itself (useAutoPush), so it is on by default from then on.
 // On a plain http address the switch says push needs the https one instead of failing quietly.
 
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { Switch } from '@/components/ui/switch'
@@ -44,14 +45,14 @@ export function HomePushOffer() {
   const { offer, busy, error, set, dismissOffer } = usePushSwitch()
   if (!offer && !error) return null
   return (
-    <div className="flex items-center gap-2 min-h-11 mt-3 py-1.5 pl-3 pr-0.5 rounded-card border border-line-soft bg-surface text-[13px]" data-testid="push-offer">
+    <Card size="sm" className="mt-3 min-h-11 flex-row items-center gap-2 py-1.5 pr-0.5 pl-3 text-[13px]" data-testid="push-offer">
       <span aria-hidden>🔔</span>
       <span className="flex-1 min-w-0 text-dim [overflow-wrap:anywhere]">
         <b className="font-semibold text-fg">Get notified when an agent writes to you</b>
         <span className="block text-[11.5px] text-faint" role="status">{error ?? 'Every message to you, even with this app closed. Turn it off any time in Notifications.'}</span>
       </span>
-      {offer && <button type="button" className="btn quiet flex-none" disabled={busy} onClick={() => set(true)} data-testid="push-offer-on">Turn on notifications</button>}
-      <button type="button" className="flex-none w-11 min-h-11 border-0 bg-[transparent] cursor-pointer text-dim text-[16px]" aria-label="Hide this" title="Hide this" onClick={dismissOffer}>×</button>
-    </div>
+      {offer && <Button type="button" variant="quiet" className="flex-none" disabled={busy} onClick={() => set(true)} data-testid="push-offer-on">Turn on notifications</Button>}
+      <Button type="button" variant="ghost" size="icon-lg" className="flex-none text-base" aria-label="Hide this" title="Hide this" onClick={dismissOffer}>×</Button>
+    </Card>
   )
 }

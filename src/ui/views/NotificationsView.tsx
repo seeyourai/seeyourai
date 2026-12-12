@@ -12,7 +12,7 @@ import { SectionStack } from '../components/Section.tsx'
 export function NotificationsView() {
   return (
     <SectionStack className="max-w-[640px]" data-testid="notifications">
-      <div className="ph mb-0!"><h1>Notifications</h1></div>
+      <h1 className="m-0 text-[21px] font-semibold tracking-[-0.01em]">Notifications</h1>
       <ReplySoundRow />
       <PushRow />
       <MoreNotifyRow />
