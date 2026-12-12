@@ -269,7 +269,7 @@ describe('fetching into the starter\'s own checkout', () => {
     const wrong = await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: w.mine, expectRepo: 'https://example.com/org/other.git' })
     expect(wrong.ok).toBe(false)
     expect(await git(w.mine, 'for-each-ref', 'refs/heads/job')).toBe('')
-    expect((await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: w.mine, expectRepo: 'git@example.com:org/app.git' })).ok).toBe(true)
+    expect(await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: w.mine, expectRepo: 'git@example.com:org/app.git' })).toMatchObject({ ok: true })
     const plain = await mkdtemp(join(tmpdir(), 'syai-bundle-plain-'))
     expect((await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: plain })).ok).toBe(false)
   })
