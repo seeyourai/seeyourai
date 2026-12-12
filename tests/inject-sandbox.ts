@@ -58,7 +58,8 @@ export function useInjectSandbox(): void {
 
 export const f = (n: string) => join(fake, n)
 export const read = (p: string) => (existsSync(p) ? readFileSync(p, 'utf8') : '')
-export const submitted = () => read(f('submitted.jsonl')).split('\n').filter(Boolean).map(l => JSON.parse(l) as string)
+// Only whole lines: the fake is mid-append while a long prompt is being written.
+export const submitted = () => read(f('submitted.jsonl')).split('\n').slice(0, -1).filter(Boolean).map(l => JSON.parse(l) as string)
 export const thread = (t = 'main') => join(home, 'channels', 'pip', 'web', 'threads', `${t}.jsonl`)
 export const processed = () => (JSON.parse(read(join(home, 'channels', 'pip', 'web', '.server-state.json')) || '{}').processed ?? {}) as Record<string, number>
 export const say = (text: string, id: string, t = 'main') =>

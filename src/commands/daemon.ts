@@ -398,7 +398,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   // Both WebSocket kinds share one handler; `kind` picks the dispatch.
   // `admitted` asks again whether the request that opened the socket would still be let in.
-  type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData | BrowserSocketData) & { admitted: () => Promise<boolean> }
+  type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData | BrowserSocketData) & { admitted: () => Promise<boolean>; refusal?: () => Promise<{ code: number; reason: string } | undefined> }
   const sockets = new Set<ServerWebSocket<WsData>>()
   const remoteChatWs = remoteChatWebSocketHandler((addr, thread) => remote.proxy.read(addr, thread))
   // Host and Origin, for every request on both listeners (lib/access/request-guard).
@@ -492,12 +492,17 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     if (!target) return Response.json({ error: `unknown agent or session '${bot}'` }, { status: 404 })
     if (!target.running) return Response.json({ error: `'${bot}' is not running` }, { status: 409 })
     const asked = new Request(req.url, { headers: req.headers })
-    const data: TerminalSocketData & { admitted: () => Promise<boolean> } = {
+    const data: TerminalSocketData & { admitted: () => Promise<boolean>; refusal: () => Promise<{ code: number; reason: string } | undefined> } = {
       kind: 'terminal', bot, session: target.session, ...termSize(url.searchParams.get('cols'), url.searchParams.get('rows')),
       ...(target.dir ? { asleep: () => sleepStateOf(target.dir!) !== 'awake' } : {}),
       handle: v.handle, who: v.who, ip: at,
       // The sweep asks again: still let in, and this browser still has the switch on.
       admitted: async () => (await admitted()) && (await terminalPermission(asked, ctx, authDirPath, Date.now(), { held: true })).ok,
+      // Told apart from a sign-out: the switch for this browser went off, which is what its terminal is closed for.
+      refusal: async () => {
+        const v = await terminalPermission(asked, ctx, authDirPath, Date.now(), { held: true })
+        return !v.ok && v.reason === 'device-off' ? { code: 4403, reason: 'Terminal was turned off for this device' } : undefined
+      },
     }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
@@ -835,7 +840,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     for (const ws of [...sockets]) {
       if (await ws.data.admitted().catch(() => false)) continue
       sockets.delete(ws)
-      try { ws.close(4401, 'signed out') } catch { /* already closed */ }
+      // The sweep can run between the switch being saved and the terminal being told: it must say the same thing.
+      const why = await ws.data.refusal?.().catch(() => undefined)
+      try { ws.close(why?.code ?? 4401, why?.reason ?? 'signed out') } catch { /* already closed */ }
       // A peer that never answers the close must not keep the line open.
       setTimeout(() => { try { ws.terminate() } catch { /* gone */ } }, 1000).unref?.()
     }
