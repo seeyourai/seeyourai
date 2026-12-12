@@ -97,8 +97,8 @@ describe('every address the dashboard has had', () => {
 })
 
 describe('the three places', () => {
-  test('are Bots, Boards, Activity and Schedules, each at a page of its own', () => {
-    expect(DESTS.map(d => d.label)).toEqual(['Agents', 'Boards', 'Activity', 'Schedules'])
+  test('are Bots, Unread, Boards, Activity and Schedules, each at a page of its own', () => {
+    expect(DESTS.map(d => d.label)).toEqual(['Agents', 'Unread', 'Boards', 'Activity', 'Schedules'])
     for (const d of DESTS) {
       const r = parseRoute(d.href)
       expect(r.kind).toBe('tab')
@@ -260,13 +260,13 @@ describe('the phone menu', () => {
 
   test('lists Bots, Boards, Activity, Schedules, then each page of Other, all at one level, in order', () => {
     const items = at('/')
-    expect(items.map(i => i.label)).toEqual(['Agents', 'Boards', 'Activity', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
-    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', ...OTHER_ITEMS.map(() => 'other' as const)])
-    expect(items.slice(0, 4).map(i => i.href)).toEqual(DESTS.map(d => d.href))
-    for (const i of items.slice(4)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
+    expect(items.map(i => i.label)).toEqual(['Agents', 'Unread', 'Boards', 'Activity', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
+    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', 'places', ...OTHER_ITEMS.map(() => 'other' as const)])
+    expect(items.slice(0, 5).map(i => i.href)).toEqual(DESTS.map(d => d.href))
+    for (const i of items.slice(5)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
     // No "More" row, and Notifications is its own item, first in Other.
     expect(items.map(i => i.id)).not.toContain('more')
-    expect(items[4]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: '🔔', href: '/notifications' })
+    expect(items[5]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: '🔔', href: '/notifications' })
     expect(new Set(items.map(i => i.id)).size).toBe(items.length)
     expect(new Set(items.map(i => i.href)).size).toBe(items.length)
   })

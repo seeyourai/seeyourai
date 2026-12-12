@@ -10,7 +10,7 @@
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
 
 import { useEffect } from 'react'
-import { ClipboardListIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
+import { BellIcon, ClipboardListIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
 import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
@@ -33,6 +33,7 @@ import { AccountItem } from './AccountItem.tsx'
 import { VersionText } from './DashboardVersion.tsx'
 import { ThemeToggle } from './ThemeRow.tsx'
 import { Wordmark } from './Wordmark.tsx'
+import { useUnreadCount } from '../views/UnreadView.tsx'
 import { Badge } from './ui/badge.tsx'
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
@@ -40,7 +41,7 @@ import {
 } from './ui/sidebar.tsx'
 
 /** The places the list itself shows at its top (Everything, Boards), so the pages below leave them out. */
-const TOP = ['bots', 'boards']
+const TOP = ['bots', 'boards', 'unread']
 
 /** The page shown, as the list needs it (App.tsx Route). */
 export interface SidebarRoute extends ListRoute { tab: PageId }
@@ -138,6 +139,8 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   const seen = list.data ? seedSeen(deviceKV, list.data.bots) : {}
   const home = route.kind === 'tab' && route.tab === 'home'
   const boards = route.kind === 'tab' && route.tab === 'boards'
+  const unreadPage = route.kind === 'tab' && route.tab === 'unread'
+  const unreadN = useUnreadCount()
   const need = needYouText(needCount)
   // The lead bot stands alone above the rest, with a divider under it.
   const pinned = pinLead([{ bots }])
@@ -164,6 +167,20 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                   <span className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:hidden">
                     <span className="text-[14px] font-semibold text-fg">Everything</span>
                     {need && <Badge variant="attention" className="ml-auto" data-testid="sidebar-need-count">{need}</Badge>}
+                  </span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild size="lg" isActive={unreadPage} tooltip={unreadN ? `Unread: ${unreadN}` : 'Unread'} className={ROW}>
+                <Link to="/unread" current={unreadPage} onClick={close} aria-label={unreadN ? `Unread, ${unreadN} new` : 'Unread'} data-testid="sidebar-unread">
+                  <span className="relative flex size-10 flex-none items-center justify-center text-dim">
+                    <BellIcon className="size-5!" aria-hidden />
+                    {unreadN > 0 && <span aria-hidden className="absolute -top-0.5 -right-0.5 hidden size-2.5 rounded-full bg-brand ring-2 ring-sidebar group-data-[collapsible=icon]:block" />}
+                  </span>
+                  <span className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:hidden">
+                    <span className="text-[14px] font-semibold text-fg">Unread</span>
+                    {unreadN > 0 && <span className="ml-auto min-w-5 rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-(--on-brand)" data-testid="sidebar-unread-count">{badgeText(unreadN)}</span>}
                   </span>
                 </Link>
               </SidebarMenuButton>
