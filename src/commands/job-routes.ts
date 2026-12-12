@@ -571,6 +571,10 @@ export async function startQueuedJob(o: JobRouteOpts, bot: string, card: string,
   return res.ok && b?.job ? { ok: true, job: b.job } : { ok: false, error: b?.error ?? `refused (${res.status})` }
 }
 
+/** Is a new job working on outside input? Its own label if given; else yes ('agent') unless the owner's signed-in session or an owner-started queue run made it. */
+export const outsideOf = (ctx: RouteCtx, queueRun: boolean, label?: string): string | undefined =>
+  label ?? (queueRun || ownerSessionRefusal(ctx) === null ? undefined : 'agent')
+
 async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: Record<string, unknown>, grant?: QueueGrant): Promise<Response> {
   // A queue run's grant stands in for the owner's session it was started from (only for the API key, which asks for it).
   if (grant?.apiKey) ctx = { ...ctx, access: 'full', via: 'session', scope: 'owner', signIn: true }
@@ -579,6 +583,12 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   const extra = typeof b.prompt === 'string' ? b.prompt : ''
   const timeoutSec = typeof b.timeoutSec === 'number' ? b.timeoutSec : DEFAULT_TIMEOUT_S
   const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
+  // Input from outside the owner: any job made without the owner's signed-in session is outside ('agent') unless it is a queue run
+  // the owner started; a caller may only tighten it (a label of its own, for example mail). What such a job proposes is quarantined.
+  // The owner's own Run now (a signed-in session) and an owner-started queue run are not outside.
+  const label = typeof b.outside === 'string' && /^[a-z0-9-]{1,32}$/.test(b.outside) ? b.outside : undefined
+  if (b.outside !== undefined && !label) return no('outside must be a short channel label (lowercase letters, digits, dashes), for example mail', 400)
+  const outside = outsideOf(ctx, !!grant, label)
   let prompt = extra
   let card: { bot: string; id: string } | undefined
   let cardTask: BoardTask | undefined
@@ -751,6 +761,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(tier ? { tier } : {}),
     ...(placed ? { placed: placedNote(placed) } : {}),
     ...(askedBy ? { askedBy } : {}),
+    ...(outside ? { outside } : {}),
     ...(card ? { card } : {}),
     ...(grant ? { queue: grant.queue } : {}),
     // The card is In Progress while its job is open: moved inside the jobs chain, right after the job is saved, so the

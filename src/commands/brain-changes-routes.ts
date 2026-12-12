@@ -4,12 +4,16 @@
 //   GET  /api/brain-changes/<c-id>?bot=<agent>            one change, with its content
 //   POST /api/brain-changes/<c-id>/accept {bot, force?}   write it (one path), never commit
 //   POST /api/brain-changes/<c-id>/decline {bot, reason}  say no; the job is told
+//   POST /api/brain-changes/<c-id>/promote {bot}          OWNER'S signed-in session only: a QUARANTINED change (outside input) into the brain, stamped
+//   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
+//   (list with ?state=quarantined; drop is the agent's or the owner's, like decline)
 //
 // Who may: the owner's signed-in session, or the agent itself (`bot`, self-declared like `job answer`: it stops mistakes,
 // not a hostile local caller). A job is refused before it gets here (job-routes.ts traces the calling process on writes).
 // `force` (accept a stale change) is the owner's session only.
 
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { dropChange, promoteChange } from '../lib/jobs/quarantine.ts'
 import { acceptChange, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { homeOf, knownBots, no, nostore, ownerSessionRefusal, type RouteCtx } from './route-kit.ts'
@@ -30,7 +34,7 @@ const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
 
 export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
-  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline))?)?$/.exec(url.pathname)
+  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop))?)?$/.exec(url.pathname)
   if (!m) return no('not found', 404)
   const [, id, verb] = m
   const post = req.method === 'POST'
@@ -67,6 +71,22 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     if (!r.ok) return no(r.error, r.status, r.rec.state === 'stale' ? { reason: 'stale' } : undefined)
     log(`daemon: brain change ${r.rec.id} accepted for ${ref.name} (${r.rec.source}): ${r.path}`)
     return Response.json({ change: view(r.rec, false), path: r.path }, nostore)
+  }
+  if (verb === 'promote' || verb === 'drop') {
+    // Promote is the owner's signed-in session only: the agent may have read the held text (it is the party an injection aims
+    // at) and its name is self-declared. The agent may drop.
+    if (verb === 'promote' && !owner) return no('only the owner, signed in, can promote held memory into the brain: look at it with `brain changes show`, then do it from the dashboard or a signed-in terminal. The agent may drop it.', 403, { reason: 'owner-only' })
+    const r = await o.jobs.exclusive(async () => {
+      const rec = await readChange(home, ref.name, id)
+      if (!rec) return null
+      return verb === 'promote'
+        ? promoteChange(rec, { home, agentDir: ref.dir, now: () => now, ...(o.brainGit ? { git: o.brainGit } : {}) })
+        : dropChange(rec, { home, now })
+    })
+    if (!r) return no(`no change ${id} for ${ref.name}`, 404)
+    if (!r.ok) return no(r.error, r.status)
+    log(`daemon: quarantined brain change ${r.rec.id} ${verb === 'promote' ? 'promoted' : 'dropped'} for ${ref.name} (${r.rec.source})`)
+    return Response.json({ change: view(r.rec, false), ...(r.path ? { path: r.path } : {}) }, nostore)
   }
   const d = await o.jobs.exclusive(async () => {
     const rec = await readChange(home, ref.name, id)

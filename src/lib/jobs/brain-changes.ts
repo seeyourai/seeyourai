@@ -21,7 +21,7 @@ const AGENT_RE = /^[A-Za-z0-9._-]{1,64}$/
 
 export type ChangeKind = 'note' | 'skill'
 export type ChangeOp = 'add' | 'replace' | 'archive'
-export type ChangeState = 'queued' | 'accepted' | 'declined' | 'stale'
+export type ChangeState = 'queued' | 'accepted' | 'declined' | 'stale' | 'quarantined'
 
 export const CHANGE_LIMITS = {
   /** Records waiting for the agent, per agent. */
@@ -31,7 +31,15 @@ export const CHANGE_LIMITS = {
   /** Decided records are kept this long, then pruned when the queue is listed. */
   keepDecidedMs: 30 * 24 * 60 * 60 * 1000,
   contentBytes: 32 * 1024,
+  /** Held (quarantined) changes per agent: their own cap, apart from the 50 above, so outside input cannot crowd out real proposals. */
+  quarantined: 20,
+  /** A held change nobody promoted or dropped is deleted this long after it was made. */
+  keepQuarantinedMs: 14 * 24 * 60 * 60 * 1000,
 } as const
+
+/** Records made before this moment have no trust field and are trusted; from here on, no field means untrusted. */
+export const TRUST_STAMPED_FROM = 1_797_040_000_000
+export const trustOf = (rec: Pick<ChangeRecord, 'trust' | 'createdAt'>): 'trusted' | 'untrusted' => rec.trust ?? (rec.createdAt < TRUST_STAMPED_FROM ? 'trusted' : 'untrusted')
 
 export interface ChangeRecord {
   id: string
@@ -52,11 +60,21 @@ export interface ChangeRecord {
   decidedAt?: number
   /** Why it was declined (or refused as stale). */
   reason?: string
-  /** What accept wrote. */
+  /** What accept wrote (or, for a quarantined change, the file in the quarantine folder). */
   path?: string
+  /** Decided from records when the change is made: 'untrusted' = it goes to quarantine (lib/jobs/quarantine.ts), never to the queue. Absent = a record from before this existed, treated as trusted. */
+  trust?: 'trusted' | 'untrusted'
+  /** Why it is untrusted: what the job's record says it worked on (a channel such as 'mail'), never read from the text. */
+  outside?: string
+  /** Who promoted it out of quarantine (`owner` or `agent`), stamped into the file. */
+  promotedBy?: string
 }
 
+
 export const changesDir = (home: string, agent: string): string => join(agentDataDir(home, agent), 'brain-changes')
+
+/** Where a held change's text lives: the agent's data folder, outside the brain (no git, no autosync, no CLAUDE.md discovery), named by change id. */
+export const heldFile = (home: string, agent: string, id: string): string => join(agentDataDir(home, agent), 'quarantine', `${id}.held`)
 
 export const newChangeId = (): string => `c-${randomBytes(4).toString('hex')}`
 
@@ -100,6 +118,7 @@ export async function listChanges(home: string, agent: string, now?: number): Pr
     if (!n.endsWith('.json') || !CHANGE_ID_RE.test(id)) continue
     const r = await readChange(home, agent, id)
     if (!r) continue
+    if (now !== undefined && r.state === 'quarantined' && now - r.createdAt > CHANGE_LIMITS.keepQuarantinedMs) { await unlink(heldFile(home, agent, id)).catch(() => {}); await deleteChange(home, agent, id); continue }
     if (now !== undefined && (r.state === 'accepted' || r.state === 'declined') && r.decidedAt !== undefined && now - r.decidedAt > CHANGE_LIMITS.keepDecidedMs) { await deleteChange(home, agent, id); continue }
     out.push(r)
   }
@@ -109,16 +128,22 @@ export async function listChanges(home: string, agent: string, now?: number): Pr
 /** A new record from a job's proposal. The source and worker come from the job record the caller passes. */
 export function makeChange(o: {
   id: string; agent: string; kind: ChangeKind; name: string; op: ChangeOp; content: string
-  job: { id: string; worker: string; brainBase?: string; card?: { id: string } }
+  job: { id: string; worker: string; brainBase?: string; card?: { id: string }; outside?: string }
   now: number
 }): ChangeRecord {
+  const untrusted = !!o.job.outside
   return {
     id: o.id, agent: o.agent, kind: o.kind, name: o.name, op: o.op, content: o.content,
     base: o.job.brainBase ?? 'unknown', source: `job:${o.job.id}`, worker: o.job.worker,
     ...(o.job.card ? { card: o.job.card.id } : {}),
-    createdAt: o.now, state: 'queued',
+    createdAt: o.now, state: untrusted ? 'quarantined' : 'queued',
+    trust: untrusted ? 'untrusted' : 'trusted',
+    ...(untrusted ? { outside: o.job.outside! } : {}),
   }
 }
+
+/** For any other proposer (an instance): the record, marked as outside input, so it is held in quarantine and never queued. */
+export const markOutside = (rec: ChangeRecord, label: string): ChangeRecord => ({ ...rec, state: 'quarantined', trust: 'untrusted', outside: label })
 
 // ---------------------------------------------------------------- git
 
@@ -155,10 +180,10 @@ export function targetOf(rec: Pick<ChangeRecord, 'kind' | 'name' | 'op'>): { par
   return { parts: ['.agents', 'skills', rec.name, 'SKILL.md'], rel: `.agents/skills/${rec.name}/SKILL.md` }
 }
 
-const lst = async (p: string) => { try { return await lstat(p) } catch { return null } }
+export const lst = async (p: string) => { try { return await lstat(p) } catch { return null } }
 
 /** Each folder on the way exists as a real folder (no link); made when missing. Returns the last. */
-async function realDirs(root: string, parts: string[], make: boolean): Promise<string | null> {
+export async function realDirs(root: string, parts: string[], make: boolean): Promise<string | null> {
   let cur = root
   for (const p of parts) {
     cur = join(cur, p)
@@ -202,8 +227,10 @@ export function fileText(rec: ChangeRecord): string {
   const head = rec.kind === 'note'
     ? ['---', `name: ${q(rec.name)}`, `description: ${q(description)}`, 'metadata:',
       `  type: ${['user', 'feedback', 'project', 'reference'].includes(f.type ?? '') ? f.type : 'project'}`,
-      `  source: ${q(rec.source)}`, `  computer: ${q(rec.worker)}`, '---']
-    : ['---', `name: ${q(rec.name)}`, `description: ${q(description)}`, 'origin: instance', `from: ${q(rec.source)}`, '---']
+      `  source: ${q(rec.source)}`, `  computer: ${q(rec.worker)}`,
+      ...(rec.outside ? [`  outside_input: ${q(rec.outside)}`] : []), ...(rec.promotedBy ? [`  promoted_by: ${q(rec.promotedBy)}`] : []), '---']
+    : ['---', `name: ${q(rec.name)}`, `description: ${q(description)}`, 'origin: instance', `from: ${q(rec.source)}`,
+      ...(rec.outside ? [`outside_input: ${q(rec.outside)}`] : []), ...(rec.promotedBy ? [`promoted_by: ${q(rec.promotedBy)}`] : []), '---']
   return `${head.join('\n')}\n\n${body.replace(/\s+$/, '')}\n`
 }
 
@@ -215,6 +242,8 @@ export interface AcceptOpts {
   force?: boolean
   now?: () => number
   git?: Git
+  /** Promote of a held change: write the file only. Nothing is saved here, so a refusal (stale) leaves the record quarantined. */
+  fromQuarantine?: boolean
 }
 
 /** Has the target changed since the record's base? Returns the words for a refusal, or null. */
@@ -234,10 +263,11 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
   const now = (o.now ?? Date.now)()
   const fail = async (error: string, status: number, stale = false): Promise<{ ok: false; error: string; status: number; rec: ChangeRecord }> => {
     let r = rec
-    if (stale && rec.state !== 'stale') { r = { ...rec, state: 'stale', reason: error }; await saveChange(o.home, r).catch(() => {}) }
+    if (stale && !o.fromQuarantine && rec.state !== 'stale') { r = { ...rec, state: 'stale', reason: error }; await saveChange(o.home, r).catch(() => {}) }
     return { ok: false, error, status, rec: r }
   }
   if (rec.state === 'accepted' || rec.state === 'declined') return fail(`${rec.id} is already ${rec.state}`, 409)
+  if (!o.fromQuarantine && (rec.state === 'quarantined' || trustOf(rec) === 'untrusted')) return fail(`${rec.id} is quarantined (it came from outside input): look at it, then promote or drop it`, 409)
   try {
     const t = targetOf(rec)
     if (rec.op !== 'archive' && !rec.content.trim()) return await fail('the change has no content', 400)
@@ -277,7 +307,7 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
     }
     const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: now, path: written }
     delete done.reason
-    await saveChange(o.home, done)
+    if (!o.fromQuarantine) await saveChange(o.home, done)
     return { ok: true, rec: done, path: written }
   } catch (e) {
     if (e instanceof ChangeError) return fail(e.message, e.status)
@@ -287,6 +317,7 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
 
 export async function declineChange(home: string, rec: ChangeRecord, reason: string, now: number): Promise<{ ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }> {
   if (rec.state === 'accepted' || rec.state === 'declined') return { ok: false, error: `${rec.id} is already ${rec.state}`, status: 409 }
+  if (rec.state === 'quarantined') return { ok: false, error: `${rec.id} is quarantined: drop it instead`, status: 409 }
   const why = oneLine(reason)
   if (!why) return { ok: false, error: 'say why: --reason "..."', status: 400 }
   if (why.length > 1000) return { ok: false, error: 'the reason is over 1000 characters', status: 400 }

@@ -135,7 +135,7 @@ const brain: Command = {
   name: 'brain',
   startsDaemon: false,
   help: [
-    '  seeyourai brain changes list|show <c-id>|accept <c-id>|decline <c-id> --reason "..."  [--agent NAME]   what jobs proposed for the agent\'s brain: only the agent (or you) accepts; never from a job',
+    '  seeyourai brain changes list|show <c-id>|accept <c-id>|decline <c-id> --reason "..."|quarantine|promote <c-id>|drop <c-id>  [--agent NAME]   what jobs proposed for the agent\'s brain: only the agent (or you) accepts; never from a job',
   ],
   run: async args => {
     const terminal = { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden }

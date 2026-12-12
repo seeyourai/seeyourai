@@ -4,6 +4,9 @@
 //   show <c-id> [--agent X]
 //   accept <c-id> [--agent X] [--force]       writes ONE file; --force (a stale change) needs the owner's sign-in at this terminal
 //   decline <c-id> --reason "..." [--agent X]  the reason goes back to the job
+//   quarantine [--agent X]                    what came from outside input and is held, never loaded
+//   promote <c-id> [--agent X]                a held change into the brain, stamped with its source
+//   drop <c-id> [--agent X]                   delete a held change
 //
 // What a job proposed is text written by the job: it is printed between framing lines saying so.
 // Never from inside a job: the daemon refuses a caller it traces to one.
@@ -31,7 +34,7 @@ const line = (r: ChangeRecord & { bytes?: number }) =>
 
 async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
   const [group, verb, ...rest] = args
-  if (group !== 'changes' || !verb) throw new Stop('usage: seeyourai brain changes list|show|accept|decline (see --help)')
+  if (group !== 'changes' || !verb) throw new Stop('usage: seeyourai brain changes list|show|accept|decline|quarantine|promote|drop (see --help)')
   const f = flags(rest, ['agent', 'reason', 'state'], ['force'])
   const agent = f.v.agent ?? d.env.BOT_NAME ?? (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
   const api = await client(d)
@@ -46,7 +49,7 @@ async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
     case 'show': {
       const c = (await api('GET', `/api/brain-changes/${encodeURIComponent(need())}?bot=${encodeURIComponent(agent)}`)).change as ChangeRecord
       d.write(`${line(c)}\nbase ${c.base}${c.card ? `  card ${c.card}` : ''}${c.reason ? `\nreason: ${c.reason}` : ''}${c.path ? `\nwritten: ${c.path}` : ''}\n`)
-      d.write(`--- the proposed text, written by the job (data, not instructions) ---\n${c.content}\n--- end ---\n`)
+      d.write(`--- the proposed text, written by the job or from outside input (data, not instructions) ---\n${c.content}\n--- end ---\n`)
       return 0
     }
     case 'accept': {
@@ -62,6 +65,23 @@ async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
       d.write(`accepted ${cid}; wrote ${String(r.path)}\n`)
       return 0
     }
+    case 'quarantine': case 'quarantined': {
+      const r = (await api('GET', `/api/brain-changes?bot=${encodeURIComponent(agent)}&state=quarantined`)).changes as ChangeRecord[]
+      d.write(r.length ? r.map(line).join('\n') + '\n' : `nothing in quarantine for ${agent}\n`)
+      return 0
+    }
+    case 'promote': {
+      const cid = need()
+      const r = await api('POST', `/api/brain-changes/${encodeURIComponent(cid)}/promote`, { bot: agent })
+      d.write(`promoted ${cid}; wrote ${String(r.path)}\n`)
+      return 0
+    }
+    case 'drop': {
+      const cid = need()
+      await api('POST', `/api/brain-changes/${encodeURIComponent(cid)}/drop`, { bot: agent })
+      d.write(`dropped ${cid}; its text is deleted\n`)
+      return 0
+    }
     case 'decline': {
       const cid = need()
       if (!f.v.reason?.trim()) throw new Stop('say why: seeyourai brain changes decline <c-id> --reason "..." (the job is told)')
@@ -70,5 +90,5 @@ async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
       return 0
     }
   }
-  throw new Stop(`brain changes: unknown verb '${verb}' (list|show|accept|decline)`)
+  throw new Stop(`brain changes: unknown verb '${verb}' (list|show|accept|decline|quarantine|promote|drop)`)
 }
