@@ -1204,6 +1204,8 @@ export interface InstanceBrief { id: string; agent: string; task: string; state:
 export const api = {
   /** The running instances (copies you can talk to) of an agent. */
   instances: (bot: string) => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}`),
+  /** The owner's Start a copy: on a worker (`on`), or on this computer (with an optional tier). */
+  startInstance: (body: { agent: string; task: string; on?: string; tier?: string }) => postJSON<{ ok: true; instance: InstanceBrief }>('/api/instances', body),
   /** The owner's End button. */
   endInstance: (id: string) => postJSON<{ ok: true; id: string }>(`/api/instances/${encodeURIComponent(id)}/end`, {}),
   /** A message typed to an instance: sent in its own thread, which the dashboard types into its pane. */
