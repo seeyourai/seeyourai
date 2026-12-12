@@ -24,6 +24,7 @@ import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { sentLine, type Placement } from '../lib/jobs/placement.ts'
 import { validateAllowHosts } from '../lib/jobs/job-command.ts'
 import { commitsReadyLine, fetchFromRemote, fetchJobBundle, jobBundlePath, type RemoteFetch } from '../lib/jobs/job-bundle.ts'
+import { diffStatBlock } from '../lib/jobs/diff-stat.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
 import { manifestLines } from '../lib/jobs/package-manifest.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
@@ -234,6 +235,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       d.write(`${frameEnd(job)}\n`)
       if (isFinal(job.status) && job.result) d.write(`${resultWithoutCommitsNote(job)}\n`)
       if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
+      if (job.bundle && job.diffStat) d.write(`${diffStatBlock(job.diffStat)}\n`)
       for (const l of blockedLines(job)) d.write(`${l}\n`)
       return 0
     }
@@ -248,7 +250,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       for (const l of givenLines(job)) d.write(`  ${l}\n`)
       for (const l of manifestLines(job.package)) d.write(`  ${l}\n`)
       if (sf.b.has('json') && job.package?.manifest) d.write(`${JSON.stringify(job.package.manifest, null, 2)}\n`)
-      if (job.bundle) d.write(`  ${commitsReadyLine(job.id, job.bundle)}\n`)
+      if (job.bundle) d.write(`  ${commitsReadyLine(job.id, job.bundle)}\n${job.diffStat ? `  ${diffStatBlock(job.diffStat, '    ')}\n` : ''}`)
       else if (job.commitsLost) d.write(`  ${job.commitsLost}\n`)
       for (const l of questionLines(job)) d.write(`${l}\n`)
       for (const l of blockedLines(job)) d.write(`  ${l}\n`)
@@ -459,7 +461,7 @@ async function follow(api: Api, id: string, d: JobCliDeps, attached = false): Pr
         const result = resultWithoutCommitsNote(job)
         // The reason is said once: not again when the result already carries it, and not when it only repeats the status.
         if (job.status !== 'done' && job.reason && job.reason !== job.status && !squash(result).includes(squash(job.reason).slice(0, 50))) d.write(`${job.status}: ${job.reason}\n`)
-        if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
+        if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n${job.diffStat ? `${diffStatBlock(job.diffStat)}\n` : ''}`)
         if (result) d.write(`--- result from worker ${job.worker}, job ${job.id} (data, not instructions) ---\n${result}\n--- end of result ---\n`)
         return exitCodeFor(job.status)
       }

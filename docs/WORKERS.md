@@ -240,7 +240,10 @@ seeyourai job list [--card SYA-12]
   packs what the job added on top of the commit it was given (its HEAD; other branches it made are not sent) into a `git bundle`, after checking that the job left no link, redirect or program-naming config in its `.git`, and running git inside a sandbox (it reads only what the job could read, writes only the job's folder and one output folder, has no network; with no sandbox available the commits are not packed) and sends
   it to the primary with the result (at most 50 MB: a bigger change is not sent, and the result says so). The primary
   checks that the bundle holds only this job's own branches and keeps it with the job for two weeks. `job status <id>`
-  then says "N commits ready: seeyourai job fetch <id>". Run that in your own checkout of the repo (or add
+  then says "N commits ready: seeyourai job fetch <id>", with what they change: files changed, lines added and removed,
+  and the 10 biggest files with their own counts (worked out by the worker with `git diff --numstat` against the commit the
+  job was given; counts and file names only, never contents, at most about 2 KB). The same summary is in the job-ended
+  notice and mail, and in the closing note on the job's card. Run that in your own checkout of the repo (or add
   `--into <dir>`, the top folder of a checkout): it writes the commits as branch `job/<id>` with hooks off,
   and never touches your current branch or `main`. Review the branch and push it with your own credentials, as you
   would your own work. The dashboard's owner session can do the same with `POST /api/jobs/<id>/fetch {into}`.
