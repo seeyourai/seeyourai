@@ -38,8 +38,13 @@ export async function botLeadRoutes(req: Request, url: URL, ctx: RouteCtx, o: { 
       }
       if (leadBot(home, botsDir) !== id) return no(`${id} is not the lead agent`, 409)
       await setLeadFullScope(home, botsDir, body.fullScope === true)
-    } else if (body.lead) await setLeadBot(home, botsDir, id)
-    else if (leadBot(home, botsDir) === id) await setLeadBot(home, botsDir, null)
+    } else {
+      // Who the lead is, is the owner's choice: their own signed-in hand, never an agent's (an agent could make itself the lead).
+      const notOwner = requireOwnerSession(ctx)
+      if (notOwner) return notOwner
+      if (body.lead) await setLeadBot(home, botsDir, id)
+      else if (leadBot(home, botsDir) === id) await setLeadBot(home, botsDir, null)
+    }
     return Response.json({ ok: true, bot: id, lead: leadBot(home, botsDir), fullScope: leadHasFullScope(home, botsDir) }, nostore)
   } catch (e) {
     return no(errorText(e), e instanceof LeadError ? e.status : 500)

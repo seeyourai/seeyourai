@@ -52,7 +52,6 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
   const fail = (e: unknown) => setSay({ kind: 'error', text: e instanceof Error ? e.message : String(e) })
 
   const go = (tab: 'board' | 'memory' | 'settings') => { onPick(); navigate(botTabHref(b.bot, tab)) }
-  const run = async (f: () => Promise<unknown>) => { try { await f(); bots.reload() } catch (e) { fail(e) } }
 
   // Read this bot's notification level when the menu opens (the same setting as on More).
   const opened = (open: boolean) => {
@@ -66,8 +65,6 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
 
   const item = (id: BotMenuItem): ReactNode => {
     switch (id) {
-      case 'make-lead': return <ContextMenuItem key={id} onSelect={() => void run(() => api.setLead(b.bot, true))} data-testid="menu-make-lead">Make lead</ContextMenuItem>
-      case 'stop-lead': return <ContextMenuItem key={id} onSelect={() => void run(() => api.setLead(b.bot, false))} data-testid="menu-stop-lead">Stop being lead</ContextMenuItem>
       case 'open-new-tab': return <ContextMenuItem key={id} disabled={!href} onSelect={() => { if (href) window.open(href, '_blank', 'noopener') }}>Open in new tab</ContextMenuItem>
       case 'copy-name': return <ContextMenuItem key={id} onSelect={() => void copyText(name).catch(fail)}>Copy name</ContextMenuItem>
       case 'board': return <ContextMenuItem key={id} onSelect={() => go('board')}>Board</ContextMenuItem>

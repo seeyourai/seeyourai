@@ -71,7 +71,7 @@ describe('who the lead is', () => {
 describe('the route', () => {
   const send = (body: unknown, access: 'full' | 'login' | 'host' = 'full', bot = 'gardenbot', method = 'POST') => {
     const url = new URL(`http://127.0.0.1/api/bot/${bot}/lead`)
-    return botLeadRoutes(new Request(url.href, { method, ...(method === 'POST' ? { body: JSON.stringify(body) } : {}) }), url, { access }, { botsDir: bots, seeyouraiHome: root })
+    return botLeadRoutes(new Request(url.href, { method, ...(method === 'POST' ? { body: JSON.stringify(body) } : {}) }), url, access === 'full' ? { access, via: 'session', signIn: true } : { access }, { botsDir: bots, seeyouraiHome: root })
   }
   test('200: make it the lead, then another replaces it, then stop', async () => {
     let r = (await send({ lead: true }))!
@@ -88,6 +88,12 @@ describe('the route', () => {
   })
   test('403: not from a signed-out or host-only caller, and nothing is written', async () => {
     for (const access of ['login', 'host'] as const) expect([access, ((await send({ lead: true }, access))!).status]).toEqual([access, 403])
+    expect(config()).toBe('')
+  })
+  test('403: an agent on this computer cannot make itself (or another) the lead; only the owner\'s signed-in session can', async () => {
+    const url = new URL('http://127.0.0.1/api/bot/gardenbot/lead')
+    const r = await botLeadRoutes(new Request(url.href, { method: 'POST', body: JSON.stringify({ lead: true }) }), url, { access: 'full', via: 'loopback', signIn: true }, { botsDir: bots, seeyouraiHome: root })
+    expect(r!.status).toBe(403)
     expect(config()).toBe('')
   })
   test('400: bad input; 404: unknown bot; 405: only POST', async () => {

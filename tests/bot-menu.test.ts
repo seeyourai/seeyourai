@@ -7,15 +7,15 @@ import { botMenuItems, restartQuestion } from '../src/ui/bot-menu.ts'
 const mine = { remote: false, running: true, lead: false, canMove: false }
 
 describe('botMenuItems', () => {
-  test('a running bot of this computer: lead, open, copy, its tabs, notifications, restart', () => {
+  test('a running bot of this computer: open, copy, its tabs, notifications, restart', () => {
     expect(botMenuItems(mine)).toEqual([
-      ['make-lead', 'open-new-tab', 'copy-name'],
+      ['open-new-tab', 'copy-name'],
       ['board', 'memory', 'settings'],
       ['notify', 'restart'],
     ])
   })
-  test('the lead bot offers to stop being the lead instead', () => {
-    expect(botMenuItems({ ...mine, lead: true })[0]![0]).toBe('stop-lead')
+  test('making or stopping the lead is not in the menu (it is an owner action in Settings)', () => {
+    for (const lead of [false, true]) expect(botMenuItems({ ...mine, lead }).flat()).not.toContain('make-lead' as never)
   })
   test('a stopped bot has no Restart (Settings starts it); Move to group only once there are groups', () => {
     expect(botMenuItems({ ...mine, running: false })[2]).toEqual(['notify'])
