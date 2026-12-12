@@ -4,7 +4,7 @@
 // and its test can read it cheaply.
 
 import type { Page } from 'playwright-core'
-import type { StageName } from './stages.ts'
+import { STAGES, type StageDef, type StageName } from './stages.ts'
 
 export interface SceneEnv {
   /** Opens a page at `path` of what the scene runs on. */
@@ -224,13 +224,13 @@ export async function settlePaused(page: Page, shootAtMs = SHOOT_AT_MS): Promise
 }
 
 /** The picture of one page: see Shot. */
-export async function takeShot(env: SceneEnv, s: Shot): Promise<Uint8Array> {
+export async function takeShot(env: SceneEnv, s: Shot, stage?: StageName | 'docs'): Promise<Uint8Array> {
   const [width, height] = s.size
   const clock = s.clock ?? 'fixed'
   const paused = clock === 'paused'
   const page = await env.page({
     url: (s.onHost ? env.hostUrl : env.url) + s.path, width, height, scale: s.scale ?? 2, phone: s.phone ?? width < 500,
-    storage: s.storage, clock, motion: s.motion, hold: s.hold, answer: s.answer, init: s.init,
+    storage: s.storage, clock, motion: s.motion, hold: s.hold, answer: stage && stage !== 'docs' ? { ...(STAGES[stage] as StageDef).answer, ...s.answer } : s.answer, init: s.init,
   })
   await until(page, s.ready, paused, 'the page')
   // Whatever sized itself to the window (a chat that fills it) measures again, now that the page is
@@ -269,7 +269,7 @@ export async function takeShot(env: SceneEnv, s: Shot): Promise<Uint8Array> {
 
 /** A scene that is one shot. */
 export const shot = (name: string, about: string, stage: StageName, s: Shot): Scene =>
-  ({ name, file: `${name}.webp`, about, stage, maxChanged: s.maxChanged, shoot: env => takeShot(env, s) })
+  ({ name, file: `${name}.webp`, about, stage, maxChanged: s.maxChanged, shoot: env => takeShot(env, s, stage) })
 
 /** The same page on a desktop (1280 x 800) and a phone (390 x 844): <name>-desktop and <name>-phone. */
 export const pair = (name: string, about: string, stage: StageName, s: Omit<Shot, 'size'>): Scene[] => [

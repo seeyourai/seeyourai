@@ -68,8 +68,7 @@ const busy: Omit<Shot, 'size'> = {
 // Inspect on a worker card: its facts and the tail of its manage log (the answer stands in for the worker's reply).
 const inspect: Omit<Shot, 'size'> = {
   ...workers,
-  answer: { '**/api/brain-folder': { path: '~/demo', source: 'config', exists: true, isGitRepo: true, remote: null, contents: { bots: 2, boards: 1, skills: 2 }, homes: [{ path: '~/demo', count: 2, isGitRepo: true, agents: ['helperbot', 'gardenbot'] }], canChange: true },
-    '**/api/workers/demo-linux/inspect*': {
+  answer: { '**/api/workers/demo-linux/inspect*': {
     worker: 'demo-linux',
     inspect: {
       version: '2026.12.40',
