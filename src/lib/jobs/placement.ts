@@ -10,7 +10,7 @@
 // No imports of Node: the dashboard uses it too.
 
 import { computerLabel } from './run-record.ts'
-import { harnessForTier, modelForTier, parseTier, resolveTier, TIER_NAMES, TIERS, tierOfModel, unknownTierText, type Tier } from './model-tiers.ts'
+import { parseTier, resolveTier, TIER_NAMES, TIER_ROUTES, TIERS, tierOfModel, unknownTierText, type Tier, type TierRoutes } from './model-tiers.ts'
 
 type JobHarness = 'claude' | 'antigravity' | 'grok' | 'codex' | 'ollama'
 
@@ -33,6 +33,10 @@ export interface PlacementCandidate {
   busy: number
   /** Tools installed there whose usage meter shows no credit left, each with its short reason ("out of credit", "limit reached, back Dec 15 22:34"). A tool not listed is available or its meter is unknown. */
   outOfCredit?: Partial<Record<JobHarness, string>>
+  /** Tools with under 10% of their plan left ("7% left"): still usable, but a tier route that names one goes to the back unless it was named. */
+  lowCredit?: Partial<Record<JobHarness, string>>
+  /** Tools installed there that are not signed in: a tier route never picks one (a tool named outright is still asked for). */
+  signedOut?: Partial<Record<JobHarness, true>>
 }
 
 export interface PlacementRequest { tier?: string; model?: string; harness?: string }
@@ -56,6 +60,8 @@ const has = (c: PlacementCandidate, h: JobHarness, model: string | null): boolea
 const credit = (c: PlacementCandidate, h: JobHarness): boolean => !c.outOfCredit?.[h]
 
 const named = (h: JobHarness) => HARNESS_NAMES[h]
+/** The short name a fallback sentence uses: "Codex plan used up, using Grok". */
+const shortName = (h: JobHarness) => ({ claude: 'Claude', antigravity: 'Gemini', grok: 'Grok', codex: 'Codex', ollama: 'Ollama' })[h]
 
 /** The sentence for what was asked: "Codex", "Workhorse", "the model opus". */
 function askedWords(req: PlacementRequest, h: JobHarness | null): string {
@@ -64,20 +70,20 @@ function askedWords(req: PlacementRequest, h: JobHarness | null): string {
   return h ? named(h) : 'that'
 }
 
-export function pickPlacement(req: PlacementRequest, candidates: readonly PlacementCandidate[]): Placement {
+export function pickPlacement(req: PlacementRequest, candidates: readonly PlacementCandidate[], routes: Readonly<TierRoutes> = TIER_ROUTES): Placement {
   const harness = req.harness ? (req.harness as JobHarness) : null
   const tier = req.tier ? parseTier(req.tier) : null
   if (req.tier && !tier) return { ok: false, error: unknownTierText(req.tier), invalid: true }
   if (req.tier && req.model && tier !== 'local') return { ok: false, error: 'ask for a tier or a model, not both', invalid: true }
 
-  // What to try, cheapest first: [harness, model, tier] triples.
-  type Try = { h: JobHarness | null; model: string | null; tier: Tier | null }
+  // What to try, in order: [harness, model, tier] triples. A tier is its routes (the owner's order), the asked tier first, then
+  // the more capable ones. A tool named outright keeps only that tool's routes; a model named is never replaced.
+  type Try = { h: JobHarness | null; model: string | null; tier: Tier | null; route?: true }
   let tries: Try[]
   if (tier) {
-    tries = ladder(tier).map(t => ({ h: harness ?? harnessForTier(t), model: modelForTier(t, harness ?? harnessForTier(t)), tier: t }))
-    const first = tries[0]!
-    if (!first.model && first.h !== 'ollama') {
-      const rt = resolveTier(tier, first.h as JobHarness)
+    tries = ladder(tier).flatMap(t => routes[t].filter(r => !harness || r.harness === harness).map(r => ({ h: r.harness, model: r.model, tier: t, route: true as const })))
+    if (!tries.length || tries[0]!.tier !== tier) {
+      const rt = resolveTier(tier, harness ?? undefined, undefined, routes)
       return { ok: false, error: rt.ok ? 'no model is known for that tier' : rt.error }
     }
   } else if (req.model) {
@@ -89,7 +95,7 @@ export function pickPlacement(req: PlacementRequest, candidates: readonly Placem
   // `spent`: also count a tool whose meter shows no credit; false answers the plain "is it there" for the error words.
   const fitsWith = (c: PlacementCandidate, t: Try, spent: boolean): JobHarness | null => {
     const found = ((): JobHarness | null => {
-      if (t.h) return has(c, t.h, t.model) ? t.h : null
+      if (t.h) return has(c, t.h, t.model) && !(t.route && c.signedOut?.[t.h]) ? t.h : null
       // A model with no tool named: the tool whose list holds it on this computer, else Claude Code (its aliases).
       const listed = c.harnesses.find(h => c.models?.[h]?.includes(t.model!))
       if (listed) return listed
@@ -98,6 +104,25 @@ export function pickPlacement(req: PlacementRequest, candidates: readonly Placem
     return found && (!spent || credit(c, found)) ? found : null
   }
   const fits = (c: PlacementCandidate, t: Try) => fitsWith(c, t, true)
+
+  // Why a route was passed over, in the order the owner wrote them: "Codex plan used up", "Codex is low on credit (7% left)".
+  const passed = new Map<Try, string>()
+  const origin = [...tries]
+  if (tier) {
+    for (const t of origin) {
+      const can = candidates.filter(c => c.available && fitsWith(c, t, false))
+      if (!can.length) continue
+      if (can.every(c => !credit(c, fitsWith(c, t, false)!))) passed.set(t, `${shortName(t.h!)} plan used up`)
+      else if (can.filter(c => credit(c, fitsWith(c, t, false)!)).every(c => c.lowCredit?.[fitsWith(c, t, false)!])) {
+        const c = can.find(x => credit(x, fitsWith(x, t, false)!))!
+        passed.set(t, `${shortName(t.h!)} is low on credit (${c.lowCredit![fitsWith(c, t, false)!]})`)
+      }
+    }
+    if (!harness) {
+      const low = (t: Try) => (passed.get(t) ?? '').includes('low on credit')
+      tries = [...ladder(tier).flatMap(lt => [...origin.filter(t => t.tier === lt && !low(t)), ...origin.filter(t => t.tier === lt && low(t))])]
+    }
+  }
 
   for (const t of tries) {
     const ok = candidates.filter(c => c.available && fits(c, t))
@@ -113,11 +138,14 @@ export function pickPlacement(req: PlacementRequest, candidates: readonly Placem
     else if (local && !fits(local, t)) reason = `this computer cannot run ${askedWords(req, h)}`
     else if (local) reason = 'a worker is preferred over this computer'
     else reason = ok.length > 1 ? 'it is the least busy' : 'it is the one that fits'
+    // A route before this one in the owner's order was passed over: say why this one runs instead.
+    const before = origin.slice(0, origin.indexOf(t)).filter(x => x.tier === t.tier && passed.has(x))
+    if (t.route && before.length) reason = `${passed.get(before[0]!)}, using ${shortName(h)}; ${reason}`
     return { ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, reason }
   }
 
   // Nothing fits. Say why, plainly.
-  const t0 = tries[0]!
+  const t0 = tries.find(t => candidates.some(c => fitsWith(c, t, false) !== null)) ?? tries[0]!
   const wanted = t0.h ?? 'claude'
   const holders = candidates.filter(c => fitsWith(c, t0, false) !== null)
   // Every computer that has the tool has no credit left for it: say so with the meter's own reason, not "not available".

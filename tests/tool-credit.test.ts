@@ -1,7 +1,7 @@
 // A tool that is installed but out of credit is greyed out and skipped (SYA-468). Unknown is not empty. All invented.
 import { describe, expect, test } from 'bun:test'
-import { outOfCreditReason } from '../src/lib/ai-setup/credit.ts'
-import { creditOf } from '../src/commands/job-routes.ts'
+import { lowCreditReason, outOfCreditReason } from '../src/lib/ai-setup/credit.ts'
+import { creditOf, lowCreditOf } from '../src/commands/job-routes.ts'
 import { pickPlacement, type PlacementCandidate } from '../src/lib/jobs/placement.ts'
 import type { AiSetup } from '../src/lib/ai-setup/types.ts'
 
@@ -66,5 +66,19 @@ describe('placement skips a tool with no credit', () => {
   })
   test('another tool on the same computer is not affected', () => {
     expect(pickPlacement({}, [worker({ outOfCredit: { grok: 'out of credit' } })])).toMatchObject({ ok: true, harness: 'claude' })
+  })
+})
+
+describe('lowCreditReason', () => {
+  test('under 10% left (not spent) is low; 10% and up, spent, and unknown are not', () => {
+    expect(lowCreditReason([win(7)], NOW)).toBe('7% left')
+    expect(lowCreditReason([win(10)], NOW)).toBeNull()
+    expect(lowCreditReason([win(0)], NOW)).toBeNull() // that is out of credit
+    expect(lowCreditReason(null, NOW)).toBeNull()
+    expect(lowCreditReason([win(7)], NOW, new Date(NOW - 3_600_000).toISOString())).toBeNull() // an old reading says nothing
+  })
+
+  test('per computer, by tool; one model\'s own cap does not make the tool low', () => {
+    expect(lowCreditOf(setup([{ id: 'codex', usage: [win(4)] }, { id: 'grok', usage: [win(50)] }, { id: 'antigravity', usage: [win(60), win(3, null, 'Pro')] }]), NOW)).toEqual({ codex: '4% left' })
   })
 })
