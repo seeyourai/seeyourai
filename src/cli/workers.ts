@@ -155,6 +155,8 @@ const job: Command = {
     '     would be sent of the agent (instructions, skills, card, notes), no send',
     '   Follow',
     '  seeyourai job list [--card ID]   recent jobs, newest first',
+    '  seeyourai job repos list|allow URL|remove URL',
+    '     repos trusted to install (anyone lists; only you change it)',
     '  seeyourai job status ID   state, who it runs on, open questions, commits',
     '  seeyourai job logs ID [--follow]   its events and result; --follow waits',
     '   Steer',

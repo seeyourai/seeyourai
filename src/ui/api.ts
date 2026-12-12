@@ -1429,6 +1429,8 @@ export const api = {
   /** Install-wide: the hosts any agent may ask a job to reach. Anyone signed in reads it; only the owner's session changes it (the server refuses a name it will not allow, with the reason). */
   allowedJobHosts: () => getJSON<{ hosts: string[] }>('/api/jobs/allowed-hosts'),
   setAllowedJobHosts: (hosts: string[]) => postJSON<{ hosts: string[] }>('/api/jobs/allowed-hosts', { hosts }),
+  trustedJobRepos: () => getJSON<{ repos: string[] }>('/api/jobs/trusted-repos'),
+  setTrustedJobRepos: (repos: string[]) => postJSON<{ repos: string[] }>('/api/jobs/trusted-repos', { repos }),
   oldBuilds: () => getJSON<{ isOwner: boolean; total: number; count: number; bytes: number; keeping: { build: string; why: string }[] }>('/api/runtime/old-builds'),
   removeOldBuilds: () => postJSON<{ removed: number; bytes: number; words: string }>('/api/runtime/old-builds', { confirm: true }),
   modelTiers: () => getJSON<{ tiers: import('../lib/jobs/model-tiers.ts').TierInfo[] }>('/api/model-tiers'),

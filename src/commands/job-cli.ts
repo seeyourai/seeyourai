@@ -23,6 +23,7 @@ import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { sentLine, type Placement } from '../lib/jobs/placement.ts'
 import { validateAllowHosts } from '../lib/jobs/job-command.ts'
+import { normalizeRepoUrl } from '../lib/jobs/trusted-repos.ts'
 import { commitsReadyLine, fetchFromRemote, fetchJobBundle, jobBundlePath, type RemoteFetch } from '../lib/jobs/job-bundle.ts'
 import { diffStatBlock } from '../lib/jobs/diff-stat.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
@@ -302,6 +303,26 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       d.write(`${isFinal(job.status) ? `${job.id} is ${job.status}` : `${job.id}: asked ${job.worker} to stop it`}\n`)
       return 0
     }
+    case 'repos': {
+      // The install-wide list of repos trusted to install. Anyone reads; only the owner (signed in at a terminal) changes it.
+      const [sub, ...more] = rest
+      if (sub === 'list' || sub === undefined) {
+        const repos = ((await api('GET', '/api/jobs/trusted-repos')).repos as string[] | undefined) ?? []
+        d.write(repos.length ? `${repos.join('\n')}\n` : 'no repos are trusted to install\n')
+        return 0
+      }
+      if (sub !== 'allow' && sub !== 'remove') throw new Stop(`job repos: unknown '${sub}' (list|allow URL|remove URL)`)
+      const url = more[0] ?? (() => { throw new Stop(`which repo? seeyourai job repos ${sub} <url>`) })()
+      const norm = normalizeRepoUrl(url)
+      if (!norm) throw new Stop(`not a repo URL: ${JSON.stringify(url.slice(0, 80))} (an https or ssh URL like https://github.com/owner/repo)`)
+      if (d.env.BOT_NAME || !d.asOwnerCall) throw new Stop('only the owner changes the list of repos trusted to install: in the dashboard (Computers, "Repos trusted to install", signed in), or run this at your own terminal. Nothing was changed.')
+      const cur = ((await api('GET', '/api/jobs/trusted-repos')).repos as string[] | undefined) ?? []
+      const next = sub === 'allow' ? (cur.includes(norm) ? cur : [...cur, norm]) : cur.filter(r => r !== norm)
+      const r = await d.asOwnerCall('change the repos trusted to install', '/api/jobs/trusted-repos', { repos: next })
+      if (!r.ok) throw new Stop(r.error)
+      d.write(sub === 'allow' ? `${norm} is trusted to install\n` : `${norm} is no longer trusted to install\n`)
+      return 0
+    }
     case 'list': case 'ls': case undefined: {
       const f = flags(rest, ['card', 'worker', 'limit'], [])
       const limit = f.v.limit === undefined ? 20 : Number(f.v.limit)
@@ -318,7 +339,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
   }
-  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|fetch|list)`)
+  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|fetch|repos|list)`)
 }
 
 /** Which values the request gave and which the router chose: "given: tier. defaulted: host (demo-linux), tool (Claude Code), model, brain". */

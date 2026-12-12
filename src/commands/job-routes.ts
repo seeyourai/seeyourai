@@ -44,6 +44,7 @@ import { cardTier, cardWorker, inProgressLane } from '../lib/jobs/card-where.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES, packageView, PackageError, parseMemoryList, type BuiltPackage } from '../lib/jobs/agent-package.ts'
 import type { BoardTask } from '../lib/bot/board-model.ts'
 import { loadAllowedHosts, saveAllowedHosts, validateAllowHosts } from '../lib/jobs/allow-hosts.ts'
+import { loadTrustedRepos, saveTrustedRepos, validateTrustedRepos } from '../lib/jobs/trusted-repos.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
 import { parseTier, readTierRoutes, resolveTier, TIER_ROUTES, type TierRoutes } from '../lib/jobs/model-tiers.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
@@ -614,6 +615,17 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (!v.ok) return no(v.error, 400)
     await saveAllowedHosts(homeOf(o), v.hosts)
     return Response.json({ hosts: v.hosts }, nostore)
+  }
+  if (p === '/api/jobs/trusted-repos') {
+    // The repos trusted to install (run their own setup before a job); any agent reads, only the owner's signed-in session changes it.
+    if (req.method === 'GET') return Response.json({ repos: await loadTrustedRepos(homeOf(o)) }, nostore)
+    if (req.method !== 'POST') return no('GET or POST only', 405)
+    const refused = requireOwnerSession(ctx)
+    if (refused) return refused
+    const v = validateTrustedRepos((await body(req))?.repos)
+    if (!v.ok) return no(v.error, 400)
+    await saveTrustedRepos(homeOf(o), v.repos)
+    return Response.json({ repos: v.repos }, nostore)
   }
   if (p === '/api/jobs/credit') {
     // Which tool is out of credit on which computer (from the meters already read): the pickers grey those out.
