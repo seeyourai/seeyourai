@@ -2,7 +2,7 @@
 // tokens and tool-call counts read from each run's trace. Usage: bun evals/summarize.ts result.json [--cleanup]
 // --cleanup copies each trace next to the result file, then removes the run's kept temp folder
 // (runs use --keep-temp so the traces survive; each holds a copy of the CLI binary).
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 type Run = { score: number; passed: boolean; costUsd: number; tracePath: string; graders: { name: string; passed: boolean }[]; error: string | null }
@@ -39,6 +39,12 @@ function inspect(path: string) {
   return { tokens, calls, errors, blocks, tries: firstOk || calls }
 }
 
+// The agent-package suite unpacks a read-only package (folders 0500): make everything writable so it can be removed.
+function unlock(dir: string) {
+  try { chmodSync(dir, 0o700) } catch { return }
+  for (const n of readdirSync(dir)) { const p = join(dir, n); if (lstatSync(p).isDirectory()) unlock(p) }
+}
+
 const cleanup = process.argv.includes('--cleanup')
 const tracesDir = join(dirname(process.argv[2]!), 'traces')
 if (cleanup) mkdirSync(tracesDir, { recursive: true })
@@ -53,7 +59,7 @@ for (const c of result.cases) {
     if (cleanup) {
       if (path !== kept) copyFileSync(path, join(tracesDir, `${c.name}-${i + 1}.jsonl`))
       const dir = dirname(dirname(r.tracePath))
-      if (/^\/private\/tmp\/e-[A-Za-z0-9]+$/.test(dir)) { try { for (const p of [dir, join(dir, 'sealed')]) { try { chmodSync(p, 0o700) } catch {} }; rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch (e) { console.error('left behind:', dir) } }
+      if (/^\/private\/tmp\/e-[A-Za-z0-9]+$/.test(dir)) { try { for (const p of [dir, join(dir, 'sealed')]) { try { chmodSync(p, 0o700) } catch {} }; unlock(dir); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch (e) { console.error('left behind:', dir) } }
     }
     return out
   })

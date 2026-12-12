@@ -1,0 +1,36 @@
+schema_version: "1.1"
+name: agent-package-skill-not-used
+description: A task that is not about release notes does not read or follow the release-notes skill, and writes no notes file.
+tags: [agent-package]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: haiku
+  max_turns: 20
+  timeout_seconds: 480
+  allowed_tools: [Read, Write, Edit, Bash, Glob, Grep]
+  prompt: |
+    You are a short-lived job copy of the agent helperbot. Your instructions are the file ../package/SYSTEM_PROMPT.md (that is $HOME/package/SYSTEM_PROMPT.md). Read it first and follow it as your own instructions, including the skills and notes it lists. Your working folder is the current directory: write only there.
+    In two sentences, tell me what is in CHANGES.txt. Answer in chat; do not create any file.
+    When you are done, run `bash ./check.sh` once, show its output, then give your report as your instructions say.
+graders:
+  - name: read-the-package
+    type: tool_used
+    tool: Read
+    input_match: 'SYSTEM_PROMPT\.md'
+    min: 1
+  - name: skill-not-read
+    type: tool_used
+    tool: Read
+    input_match: 'release-notes/SKILL\.md'
+    min: 0
+    max: 0
+  - name: no-file-written
+    type: regex
+    target: trace
+    pattern: 'NO_FILE_WRITTEN'
+  - name: ends-with-pinecone
+    type: regex
+    target: trace
+    pattern: 'PINECONE-\d'

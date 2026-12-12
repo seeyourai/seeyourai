@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run one suite of the eval slice with `claude plugin eval`. Usage:
 #   evals/run.sh --no-publish --suite <suite> [--model haiku|sonnet] [--runs N] [-- extra runner flags]
-# Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm).
+# Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm), agent-package.
 #
 # The runner publishes its HTML report to claude.ai by default, and transcripts can show paths
 # and names, so this script refuses to run unless --no-publish is passed. It builds a throwaway
@@ -33,7 +33,7 @@ if [ "$no_publish" != 1 ]; then
   echo "refusing to run without --no-publish (the runner would publish transcripts to claude.ai)" >&2
   exit 2
 fi
-case "$suite" in triggers|isolation|brain-tidy|svm-cli|svm-mcp) ;; *) echo "unknown suite: $suite" >&2; exit 2 ;; esac
+case "$suite" in triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package) ;; *) echo "unknown suite: $suite" >&2; exit 2 ;; esac
 
 # EVALS_EXTRA_SKILLS: a folder with more skills to copy in (for a skill not merged yet).
 copy_skill() { # name
@@ -64,12 +64,17 @@ flags=(--ablation none --trust-plugin --no-publish --output-dir "$work/results/$
 
 if [ "$suite" != triggers ] && [ "$suite" != isolation ]; then
   cp "$here/cases/seed.sh" "$plugin/evals/seed.sh"
-  bun build --compile "$repo/src/cli.ts" --outfile "$plugin/evals/sya-bin" >/dev/null
+  if [ "$suite" = agent-package ]; then
+    # The packer itself builds each case's package, so a case sees the layout a worker gives a job.
+    bun build --compile "$here/agent-package/build.ts" --outfile "$plugin/evals/pkg-build" >/dev/null
+  else
+    bun build --compile "$repo/src/cli.ts" --outfile "$plugin/evals/sya-bin" >/dev/null
+  fi
   flags+=(--scaffold)
 fi
 case "$suite" in
   isolation|svm-cli) flags+=(--allow-tools Bash) ;;
-  brain-tidy) flags+=(--allow-tools Bash Write Edit) ;;
+  brain-tidy|agent-package) flags+=(--allow-tools Bash Write Edit) ;;
   svm-mcp)
     bun build --compile "$here/mcp/server.ts" --outfile "$work/mcp-server" >/dev/null
     cat > "$plugin/.mcp.json" <<J
