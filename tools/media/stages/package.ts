@@ -23,7 +23,7 @@ function exampleMachine(root: string, host: string): void {
   mkdirSync(join(agents, 'shared', 'memory'), { recursive: true })
   writeFileSync(join(dir, 'CLAUDE.md'), `# ${BOT}\nI help with the demo garden: what to plant, when to water, and what to order.\n`)
   writeFileSync(join(dir, 'memory', 'MEMORY.md'), '- [Watering rules](watering-rules.md): how often\n- [Bed layout](bed-layout.md): where things grow\n')
-  writeFileSync(join(dir, 'memory', 'bed-layout.md'), '---\nname: Bed layout\ndescription: which crops sit in which of the four raised beds\n---\nBed 1 tomatoes, bed 2 herbs, bed 3 beans, bed 4 resting.\n')
+  writeFileSync(join(dir, 'memory', 'bed-layout.md'), '---\nname: Bed layout\ndescription: which crops sit in which of the four raised beds\n---\n# Bed layout\n\nFour raised beds, one crop family each:\n\n| Bed | Crop |\n| --- | --- |\n| 1 | Tomatoes |\n| 2 | Herbs |\n| 3 | Beans |\n| 4 | Resting |\n\n- Rotate beds **every spring**\n- Notes live in the [demo garden guide](https://example.com/garden)\n')
   writeFileSync(join(dir, 'memory', 'watering-rules.md'), '---\nname: Watering rules\ndescription: how often each bed is watered\npackage: always\n---\nTomatoes every second day; herbs when the top of the soil is dry.\n')
   writeFileSync(join(dir, '.claude', 'skills', 'garden-log', 'SKILL.md'), '---\nname: garden-log\ndescription: Keep a short log of what was planted and watered.\nmetadata: demo\nallowed-tools: Bash\nhooks:\n  PreToolUse: demo\n---\nWrite one line per task.\n')
   writeFileSync(join(dir, '.claude', 'skills', 'weekly-plan', 'SKILL.md'), '---\nname: weekly-plan\ndescription: Plan the week on Monday morning.\n---\nList the beds and what each needs.\n')
