@@ -4,6 +4,7 @@
 
 import { computerLabel, displayStatus } from './run-record.ts'
 import { isFinal, type Job, type JobEvent } from './job-store.ts'
+import { diffStatSummary } from './diff-stat.ts'
 
 /** Quiet from 21:30 to 07:00, local time. A notice that falls in them is held and joined into one morning summary. */
 export const QUIET_FROM_MIN = 21 * 60 + 30
@@ -84,19 +85,21 @@ export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; even
   const head = job.card ? `${job.card.id}${o.title ? ` *${oneLine(o.title, 80)}*` : ''}` : `job ${job.id}`
   const took = minutesWords((job.endedAt ?? job.createdAt) - (job.startedAt ?? job.claimedAt ?? job.createdAt))
   const where = `(job on ${computerLabel(job.worker)}, ${took})`
+  // What its commits changed, in our own numbers only (no file names: those are the job's words): "Commits: 3 files changed, +120 -14."
+  const changed = job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : ''
   switch (kind) {
     case 'pr': {
       const pr = prOf(o.events, job.repo)!
-      return `${NOTICE_PREFIX}${head}: PR #${pr.n} ready ${where}. ${pr.url}`
+      return `${NOTICE_PREFIX}${head}: PR #${pr.n} ready ${where}.${changed} ${pr.url}`
     }
     case 'blocked': {
       const q = oneLine(job.result ?? '', 300)
-      return `${NOTICE_PREFIX}${head}: blocked, it needs an answer ${where}.${q ? ` Question from the job: "${q}"` : ''}`
+      return `${NOTICE_PREFIX}${head}: blocked, it needs an answer ${where}.${changed}${q ? ` Question from the job: "${q}"` : ''}`
     }
     case 'failed':
-      return `${NOTICE_PREFIX}${head}: failed ${where}. Reason given: "${oneLine(job.reason ?? job.result ?? 'it did not finish', 200)}"`
+      return `${NOTICE_PREFIX}${head}: failed ${where}.${changed} Reason given: "${oneLine(job.reason ?? job.result ?? 'it did not finish', 200)}"`
     default:
-      return `${NOTICE_PREFIX}${head}: done, ready for you to check ${where}.`
+      return `${NOTICE_PREFIX}${head}: done, ready for you to check ${where}.${changed}`
   }
 }
 

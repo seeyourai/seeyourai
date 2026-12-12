@@ -7,6 +7,7 @@
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
 import { billingOfRunner, cleanTokens } from './job-runner.ts'
+import { cleanDiffStat, type DiffStat } from './diff-stat.ts'
 import { endsWithQuestion, PACKAGE_TTL_MS, runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 
@@ -150,6 +151,8 @@ export interface Job {
   bundle?: { bytes: number; commits: number; sha256: string; branches: string[]; at: number }
   /** Why a repo job's commits did not come back (one plain sentence from the worker), shown by `job fetch` and `job status`. */
   commitsLost?: string
+  /** What the commits changed (counts and the biggest files, never contents), worked out by the worker; set only with commits that came back. */
+  diffStat?: DiffStat
   /** The bundle was removed after its keeping time. */
   bundleExpired?: true
   /** The bot that asked, if a bot did. */
@@ -361,7 +364,7 @@ export function cleanText(s: string, max = 6000): string {
   return s.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, max)
 }
 
-export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}: this report (a result or commits) came too late and was refused`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -380,9 +383,11 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   const modelUsed = typeof o.modelUsed === 'string' && /^[\w.:/@+-]{1,120}$/.test(o.modelUsed) ? o.modelUsed : undefined
   const limitHit = o.limitHit === 'budget' || o.limitHit === 'turns' ? o.limitHit : undefined
   const commitsLost = typeof o.commitsLost === 'string' && o.commitsLost.trim() ? cleanText(o.commitsLost, 500).replace(/ +/g, ' ').trim() : undefined
+  // Only a repo job whose commits came back has commits to describe (lib/jobs/diff-stat.ts); the worker's numbers are checked and capped again here.
+  const diffStat = job.repo && job.bundle ? cleanDiffStat(o.diffStat) : undefined
   // No done tool, and the plain result ends on a question with nothing asked through the ask tool: nobody could answer it.
   const plainQuestion = status === 'done' && !dc && o.blocked !== true && !job.questions?.length && endsWithQuestion(result)
-  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
+  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 

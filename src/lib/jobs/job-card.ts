@@ -9,6 +9,7 @@
 import type { BoardAction } from '../bot/board-model.ts'
 import { displayStatus } from './run-record.ts'
 import { isFinal, type Job, type JobCard, type JobEvent } from './job-store.ts'
+import { diffStatBlock } from './diff-stat.ts'
 
 /** At most one note a minute from a job's progress; what comes in between is joined into the next. */
 export const NOTE_EVERY_MS = 60_000
@@ -69,7 +70,9 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
       : displayStatus(job) === 'cancelled' ? `Job ${job.id} on ${job.worker} was cancelled${job.reason && job.reason !== 'cancelled' ? ` (${job.reason})` : ''}.`
       : `Job ${job.id} on ${job.worker} failed${job.reason ? ` (${job.reason})` : ''}.`
     const result = job.result ? `\n\n${firstLines(job.result)}` : ''
-    actions.push({ action: 'note', id, text: `${head}${result}\n\nFull log: seeyourai job logs ${job.id}` })
+    // What its commits changed, worked out by the worker (lib/jobs/diff-stat.ts): counts and the biggest files, never contents.
+    const changed = job.diffStat ? `\n\nCommits: ${diffStatBlock(job.diffStat)}` : ''
+    actions.push({ action: 'note', id, text: `${head}${result}${changed}\n\nFull log: seeyourai job logs ${job.id}` })
     next.closed = true
     next.written = events.length
   }

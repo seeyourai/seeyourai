@@ -4,6 +4,7 @@
 // are left absent. A cost is only ever a number a runner reported, never a guess.
 
 import type { JobManifest } from './package-manifest.ts'
+import type { DiffStat } from './diff-stat.ts'
 
 /** What a job ran with, as the record names it (the job's `harness` is the setting; this is the label). */
 export const JOB_RUNNERS = ['claude-code', 'agent-sdk', 'antigravity', 'grok', 'codex', 'ollama'] as const
@@ -107,6 +108,7 @@ export interface JobFull extends RunRecordJob {
   instance?: string
   bundle?: { bytes: number; commits: number; branches: string[]; at: number }
   commitsLost?: string
+  diffStat?: DiffStat
   bundleExpired?: true
 }
 /** One line of a job's event log. */

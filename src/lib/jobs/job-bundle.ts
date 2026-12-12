@@ -18,6 +18,7 @@ import { execCapture } from '../system/proc.ts'
 import { runSandboxed, sandboxKind } from './job-sandbox.ts'
 import { cleanText, JOB_ID_RE } from './job-store.ts'
 import { redactSecrets } from '../harness/sdk.ts'
+import { parseNumstat, type DiffStat } from './diff-stat.ts'
 
 /** The most a job's bundle may weigh. Over it the commits are not sent and the result says so (the job itself is not lost). */
 export const BUNDLE_MAX_BYTES = 50 * 1024 * 1024
@@ -122,8 +123,8 @@ export async function inspectBundle(file: string, jobId: string, git?: BundleGit
 
 export type MadeBundle =
   | { kind: 'none' }
-  | { kind: 'ok'; commits: number; bytes: number; file: string }
-  | { kind: 'toobig'; commits: number; bytes: number }
+  | { kind: 'ok'; commits: number; bytes: number; file: string; stat?: DiffStat }
+  | { kind: 'toobig'; commits: number; bytes: number; stat?: DiffStat }
   | { kind: 'failed'; why: string }
 
 /** The commit a checkout is at (what the job was given), or null. */
@@ -215,6 +216,9 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
     if (cnt.code !== 0 || !/^\d+$/.test(cnt.stdout.trim())) return { kind: 'failed', why: `git could not count the new commits: ${lastLine(cnt.stderr || cnt.stdout) || `exit ${cnt.code}`}` }
     const commits = Number(cnt.stdout.trim())
     if (commits === 0) return { kind: 'none' }
+    // What the commits changed, in counts only (never contents): the job's HEAD against the commit it was given. Not worked out = left out, never a guess.
+    const ns = await g(['diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', o.baseSha, head, '--'])
+    const stat = ns.code === 0 ? parseNumstat(ns.stdout) : undefined
     const name = jobRefName(o.jobId)
     const u = await g(['update-ref', name, head])
     if (u.code !== 0) return { kind: 'failed', why: `could not name ${name}: ${lastLine(u.stderr)}` }
@@ -224,12 +228,12 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
     // What the sandbox wrote is untrusted bytes: a regular file, within the size cap, whose header holds only this job's branch.
     const st = await lstat(made).catch(() => null)
     if (!st || !st.isFile()) return { kind: 'failed', why: 'no bundle was made' }
-    if (st.size > max) return { kind: 'toobig', commits, bytes: st.size }
+    if (st.size > max) return { kind: 'toobig', commits, bytes: st.size, ...(stat ? { stat } : {}) }
     const seen = await inspectBundle(made, o.jobId)
     if (!seen.ok) return { kind: 'failed', why: `the bundle was refused: ${seen.error}` }
     await rm(o.outFile, { force: true })
     await rename(made, o.outFile)
-    return { kind: 'ok', commits, bytes: st.size, file: o.outFile }
+    return { kind: 'ok', commits, bytes: st.size, file: o.outFile, ...(stat ? { stat } : {}) }
   } finally { await rm(outDir, { recursive: true, force: true }).catch(() => {}) }
 }
 
