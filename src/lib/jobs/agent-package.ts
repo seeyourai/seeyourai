@@ -44,6 +44,7 @@ import { readDeclared, botsDirOf } from '../bot/bot-roster.ts'
 import { expandTilde } from '../core/paths.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { frontmatter } from '../bot/inspect.ts'
+import { CLAUDE_MD_POINTER } from './package-view-types.ts'
 import type { BoardTask } from '../bot/board-model.ts'
 import type { JobPackage } from './run-record.ts'
 import { SKILLS_PLUGIN_NAME } from './job-command.ts'
@@ -226,8 +227,7 @@ async function instructionsOf(agent: PackageAgent, root: string): Promise<{ text
   return { text: texts.length ? texts.join('\n\n') : `# ${agent.name}\n`, claudeMd }
 }
 
-/** The text of CLAUDE.md in a package: the instructions are in AGENTS.md (one copy, already the system prompt). */
-export const CLAUDE_MD_POINTER = 'The agent\'s instructions (its CLAUDE.md and AGENTS.md merged, one copy) are in AGENTS.md in this folder, and are already part of your system prompt.\n'
+export { CLAUDE_MD_POINTER }
 
 /** A placeholder for a value that might be a secret. */
 export const REDACTED = '<redacted>'
@@ -778,7 +778,11 @@ export function packageView(b: BuiltPackage, o: { content?: boolean } = {}): Pac
     const m = /^skills\/([^/]+)\/(.*)$/.exec(w)
     if (m) skills.get(m[1]!)?.notes.push(`${m[1]}/${m[2]}`)
   }
-  return { text: describePackage(b), package: b.record, files, skills: [...skills.values()], leftOut, warnings: b.warnings, mcpServers: b.mcpServers, hasSharedIndex: b.parts.some(p => p.path === 'memory/shared-MEMORY.md') }
+  const memoryNotes = b.parts.filter(p => p.part === 'memory' && p.path !== 'memory/MEMORY.md' && p.path !== 'memory/shared-MEMORY.md').map(p => {
+    const fm = frontmatter((byPath.get(p.path) ?? Buffer.alloc(0)).toString('utf8'))
+    return { path: p.path, name: fm.name ?? '', description: fm.description ?? '' }
+  })
+  return { text: describePackage(b), package: b.record, files, skills: [...skills.values()], leftOut, memoryNotes, warnings: b.warnings, mcpServers: b.mcpServers, hasSharedIndex: b.parts.some(p => p.path === 'memory/shared-MEMORY.md') }
 }
 
 /** "7 files, 12 KB, 3fa9c1d2e4b5" */

@@ -78,6 +78,14 @@ describe('GET /api/jobs/package', () => {
     expect(body.leftOut).toEqual([{ name: 'broken', why: expect.stringContaining('front matter') }])
   })
 
+  test('memory notes carry their name and description line; the indexes are not notes', async () => {
+    const t = await setup()
+    const body = JSON.parse((await t.get('bot=helperbot', owner)).text)
+    expect(body.memoryNotes).toEqual([{ path: 'memory/how-it-works.md', name: 'how it works', description: 'about it' }])
+    const withIndex = JSON.parse((await t.get('bot=helperbot&memory=shared%3Aindex', owner)).text)
+    expect(withIndex.memoryNotes.map((n: { path: string }) => n.path)).toEqual(['memory/how-it-works.md'])
+  })
+
   test('nothing secret in the body: the MCP list is the redacted one, and the shared index is opt-in', async () => {
     const t = await setup()
     const res = await t.get('bot=helperbot', owner)
