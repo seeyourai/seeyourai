@@ -17,7 +17,8 @@
 //   3. unless `--memory none`: the notes the agent's MEMORY.md links, in its order, while they fit the memory limits
 //   4. a note named when the job is made (`--memory slug,slug`; `shared:slug` for the shared tier)
 // Never in: a restart handoff, a note marked `private: true`, anything outside the agent's folder
-// (the shared tier only when named), a link. Over a cap, or a file that looks like a secret: no
+// (the shared tier only when named), a link. The one exception: a SKILL is followed when it is a link to a skill folder
+// inside the brain folder and not in another agent's folder; links inside a skill stay inside that skill. Over a cap, or a file that looks like a secret: no
 // package, and the job does not start; the error names the part or file, never the secret.
 //
 // Unpacking (unpackPackage) is as strict as building: a hash, a name list and sizes that must all
@@ -32,9 +33,15 @@
 // /agent-skills:<name> (verified on Claude Code 2.1.346 with --setting-sources ''). Another harness reads the text. A package is good for 3 hours (PACKAGE_TTL_MS) from the moment it is built.
 
 import { createHash } from 'node:crypto'
+import { constants as fsConstants } from 'node:fs'
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { computerLabel, PACKAGE_TTL_MS } from './run-record.ts'
+import { agentsDirOf, brainRoot as defaultBrainRoot, legacyBotsDirOf } from '../core/brain-root.ts'
+import { defaultHarnessHome } from '../core/harness-home.ts'
+import { readDeclared, botsDirOf } from '../bot/bot-roster.ts'
+import { expandTilde } from '../core/paths.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { frontmatter } from '../bot/inspect.ts'
 import type { BoardTask } from '../bot/board-model.ts'
@@ -308,18 +315,107 @@ export function sanitizeSkillMd(text: string): { text: string; removed: string[]
   return { text: head + plain, removed }
 }
 
-async function walk(dir: string, rel: string, out: TarFile[], depth: number, warnings: string[]): Promise<void> {
+/**
+ * How far a TOP-LEVEL skill link may reach: the brain folder the install records (brainRoot, or `brain` as given), when the
+ * agent lives inside it; otherwise the agent's own folder. Never searched for upward, and never the home folder or `/`.
+ */
+async function boundaryOf(root: string, brain: string | undefined): Promise<string> {
+  const b = brain ? await realpath(brain).catch(() => null) : null
+  if (!b || b === sep || b === (await realpath(homedir()).catch(() => homedir())) || !inside(root, b)) return root
+  return b
+}
+
+/** Resolve a link once; the answer is the path that is then read (never the link again). */
+async function resolveLink(p: string): Promise<{ real: string } | { why: string }> {
+  try { return { real: await realpath(p) } } catch (e) {
+    return { why: (e as NodeJS.ErrnoException).code === 'ELOOP' ? 'a link loop' : 'a broken link' }
+  }
+}
+
+/**
+ * The agent folders this install knows: the folders under `<brain>/agents` and `<brain>/bots`, and the BOT_DIR of every bot
+ * declared in the harness home. Read from what seeyourai already records, never guessed from a folder's contents.
+ */
+async function knownAgentDirs(brain: string | undefined, home: string): Promise<string[]> {
+  const found: string[] = []
+  if (brain) {
+    for (const base of [agentsDirOf(brain), legacyBotsDirOf(brain)]) {
+      for (const n of await readdir(base).catch(() => [] as string[])) found.push(join(base, n))
+    }
+  }
+  for (const d of (await readDeclared(botsDirOf(home), { sort: true, unreadable: 'skip' }).catch(() => null)) ?? []) {
+    const dir = d.env.BOT_DIR
+    if (dir) found.push(resolve(expandTilde(dir)))
+  }
+  const real = await Promise.all(found.map(d => realpath(d).catch(() => null)))
+  return [...new Set(real.filter((d): d is string => !!d))]
+}
+
+/** True when `real` sits inside a known agent folder other than this agent's own. */
+const inOtherAgent = (real: string, root: string, agents: readonly string[]): boolean =>
+  !inside(real, root) && agents.some(d => d !== root && inside(real, d))
+
+/** True when `real` is the brain folder, or is, or holds, this agent's folder or any known agent's: a skill never spans agents. */
+const spansAgents = (real: string, root: string, agents: readonly string[], brain: string | undefined): boolean =>
+  real === brain || [root, ...agents].some(d => inside(d, real))
+
+/** Folders directly under the brain that hold their own CLAUDE.md or AGENTS.md: agents the install does not list (retired, undeclared). */
+async function markedAgentDirs(brain: string): Promise<string[]> {
+  const out: string[] = []
+  for (const n of await readdir(brain).catch(() => [] as string[])) {
+    const d = join(brain, n)
+    for (const f of ['CLAUDE.md', 'AGENTS.md']) if (await lstat(join(d, f)).then(st => st.isFile(), () => false)) { out.push(await realpath(d).catch(() => d)); break }
+  }
+  return out
+}
+
+interface WalkCtx { root: string; agents: readonly string[]; brain: string | undefined; skillRoot: string; stack: string[]; visited: Set<string>; budget: { files: number; bytes: number } }
+
+/** Read a file we already resolved: no link at the end, and the size and kind come from the open handle, not from an earlier look. */
+async function readResolved(p: string, skillRoot: string): Promise<{ data: Buffer } | { why: string }> {
+  let fh
+  try { fh = await open(p, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK) } catch { return { why: 'it could not be opened as a plain file' } }
+  try {
+    const st = await fh.stat()
+    if (!st.isFile()) return { why: 'it is not a plain file (a pipe or device)' }
+    if (st.size > PACKAGE_LIMITS.importBytes) return { why: `${kb(st.size)}, over the ${kb(PACKAGE_LIMITS.importBytes)} a single file may be` }
+    // The path must still lead to the same place inside the skill (a swap after we looked is left out).
+    const again = await realpath(p).catch(() => null)
+    if (!again || !inside(again, skillRoot)) return { why: 'it moved outside the skill while it was read' }
+    return { data: await fh.readFile() }
+  } finally { await fh.close() }
+}
+
+async function walk(dir: string, rel: string, out: TarFile[], depth: number, warnings: string[], ctx: WalkCtx): Promise<void> {
   if (depth > 6) throw new PackageError(`skills/${rel} goes too deep`)
   for (const name of (await readdir(dir)).sort()) {
-    const p = join(dir, name)
+    let p = join(dir, name)
     const r = `${rel}/${name}`
     if (!plainSkillName(name)) throw new SkillRefused(`'${name.replace(/[^\x20-\x7e]/g, '?')}' has characters beyond printable ASCII in its name`)
-    const st = await lstat(p)
-    if (st.isSymbolicLink()) throw new PackageError(`skills/${r} is a link; links are never packaged`)
-    if (st.isDirectory()) { await walk(p, r, out, depth + 1, warnings); continue }
-    if (!st.isFile()) throw new PackageError(`skills/${r} is not a plain file`)
-    if (st.size > PACKAGE_LIMITS.importBytes) { warnings.push(`skills/${r} was left out: ${kb(st.size)}, over the ${kb(PACKAGE_LIMITS.importBytes)} a single file may be`); continue }
-    let data: Buffer = await readFile(p)
+    let st = await lstat(p)
+    if (st.isSymbolicLink()) {
+      // A link inside a skill stays inside THAT skill's own folder; anything else is just left out.
+      const f = await resolveLink(p)
+      if ('why' in f) { warnings.push(`skills/${r} was left out: ${f.why}`); continue }
+      if (!inside(f.real, ctx.skillRoot)) { warnings.push(`skills/${r} was left out: a link that leads outside the skill's own folder`); continue }
+      p = f.real
+      st = await lstat(p)
+    }
+    if (st.isDirectory()) {
+      if (ctx.stack.includes(p)) { warnings.push(`skills/${r} was left out: a link loop`); continue }
+      if (inOtherAgent(p, ctx.root, ctx.agents) || spansAgents(p, ctx.root, ctx.agents, ctx.brain)) { warnings.push(`skills/${r} was left out: it is in another agent's folder`); continue }
+      if (ctx.visited.has(p)) { warnings.push(`skills/${r} was left out: that folder is already in the skill`); continue }
+      ctx.visited.add(p)
+      await walk(p, r, out, depth + 1, warnings, { ...ctx, stack: [...ctx.stack, p] })
+      continue
+    }
+    if (!st.isFile()) { warnings.push(`skills/${r} was left out: it is not a plain file (a pipe or device)`); continue }
+    if (++ctx.budget.files > PACKAGE_LIMITS.files || (ctx.budget.bytes += st.size) > PACKAGE_LIMITS.totalBytes) {
+      throw new PackageError(`the skills are over the ${kb(PACKAGE_LIMITS.totalBytes)} / ${PACKAGE_LIMITS.files} files allowed; the biggest part is skills`)
+    }
+    const got = await readResolved(p, ctx.skillRoot)
+    if ('why' in got) { warnings.push(`skills/${r} was left out: ${got.why}`); continue }
+    let data: Buffer = got.data
     let outPath = `skills/${r}`
     if (isSkillFile(name)) {
       // Whatever its casing, it is written as SKILL.md after cleaning (two of them in one folder: refused).
@@ -333,8 +429,12 @@ async function walk(dir: string, rel: string, out: TarFile[], depth: number, war
   }
 }
 
-/** The agent's OWN skills: real folders, not the links to the harness's or the library's. */
-async function skillsOf(root: string, warnings: string[]): Promise<TarFile[]> {
+/**
+ * The agent's skills: real folders, and links to a skill folder (one with SKILL.md) inside the brain folder but not inside
+ * another agent's folder (the known agent folders), such as a shared skills folder or the brain's own skills library. Links
+ * into the install's runtime skills are skipped quietly (the worker has its own); any other link is left out and named in a warning.
+ */
+async function skillsOf(root: string, warnings: string[], o: { brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; home?: string }): Promise<TarFile[]> {
   // A skills/<name>/SKILL.md at the top of the agent folder is not a place any harness loads skills from: say so, never drop it silently.
   const stray = await realpath(join(root, 'skills')).catch(() => null)
   if (stray && inside(stray, root)) {
@@ -346,13 +446,31 @@ async function skillsOf(root: string, warnings: string[]): Promise<TarFile[]> {
   }
   const dir = await realpath(join(root, '.claude', 'skills')).catch(() => null)
   if (!dir || !inside(dir, root)) return []
+  const boundary = await boundaryOf(root, o.brainRoot)
+  const quiet = await Promise.all((o.skipDirs ?? []).map(d => realpath(d).catch(() => resolve(d))))
+  const budget = { files: 0, bytes: 0 }
+  const brainDir = boundary === root ? undefined : boundary
+  const listed = o.agentDirs ? await Promise.all(o.agentDirs.map(d => realpath(d).catch(() => resolve(d)))) : await knownAgentDirs(brainDir, o.home ?? defaultHarnessHome())
+  const agents = [...new Set([...listed, ...(brainDir ? await markedAgentDirs(brainDir) : [])])]
   const out: TarFile[] = []
   for (const name of (await readdir(dir)).sort()) {
     if (!SKILL_RE.test(name)) continue
-    const st = await lstat(join(dir, name))
-    if (st.isSymbolicLink() || !st.isDirectory()) continue
+    let src = join(dir, name)
+    const st = await lstat(src)
+    if (st.isSymbolicLink()) {
+      const f = await resolveLink(src)
+      if ('why' in f) { warnings.push(`skill '${name}' was left out: it is ${f.why}`); continue }
+      if (quiet.some(q => inside(f.real, q))) continue
+      if (!inside(f.real, boundary)) { warnings.push(`skill '${name}' was left out: it is a link that leads outside the brain repo`); continue }
+      if (inOtherAgent(f.real, root, agents) || spansAgents(f.real, root, agents, brainDir)) { warnings.push(`skill '${name}' was left out: it is a link into, or over, another agent's folder`); continue }
+      const target = await lstat(f.real)
+      const hasSkill = target.isDirectory() && (await readdir(f.real)).some(isSkillFile)
+      if (!hasSkill) { warnings.push(`skill '${name}' was left out: it is a link to something that is not a skill (no SKILL.md)`); continue }
+      src = f.real
+    } else if (!st.isDirectory()) continue
+    else src = await realpath(src)
     const mine: TarFile[] = []
-    try { await walk(join(dir, name), name, mine, 0, warnings); out.push(...mine) } catch (e) {
+    try { await walk(src, name, mine, 0, warnings, { root, agents, brain: brainDir, skillRoot: src, stack: [src], visited: new Set([src]), budget }); out.push(...mine) } catch (e) {
       if (!(e instanceof SkillRefused)) throw e
       warnings.push(`skill '${name}' was left out: ${e.message}`)
     }
@@ -448,7 +566,7 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean },
+  o: { jobId: string; now: number; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[] },
 ): Promise<BuiltPackage> {
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
@@ -458,7 +576,7 @@ export async function buildAgentPackage(
   add('AGENTS.md', 'instructions', `${jobHeader(agent.name, o)}\n\n${ins.text.trimEnd()}\n`)
   if (ins.claudeMd) add('CLAUDE.md', 'instructions', CLAUDE_MD_POINTER)
   const warnings: string[] = []
-  for (const f of await skillsOf(root, warnings)) add(f.path, 'skills', f.data)
+  for (const f of await skillsOf(root, warnings, { brainRoot: o.brainRoot ?? defaultBrainRoot(), skipDirs: o.skipDirs ?? defaultSkipDirs(), agentDirs: o.agentDirs })) add(f.path, 'skills', f.data)
   if (card) add('card.md', 'card', cardText(card))
   // The agent's MCP servers, as a list with every secret replaced: for the job to know what the agent has, never to start them.
   const mcpRaw = await readPlain(join(root, '.mcp.json'), PACKAGE_LIMITS.importBytes, '.mcp.json').catch(e => { warnings.push(`the MCP list was skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
@@ -817,3 +935,5 @@ export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: stri
   for (const e of rest) { const k = e.path.split('/')[0]!.replace(/\.(md|json)$/, ''); parts[k] = (parts[k] ?? 0) + e.data.length }
   return { files: entries.length, bytes, promptFile: join(dest, SYSTEM_PROMPT_FILE), dest, ...(live ? { pluginDir: dest } : {}), skills, mcp, parts, stripped }
 }
+
+const defaultSkipDirs = (): string[] => [join(defaultHarnessHome(), 'runtime')]
