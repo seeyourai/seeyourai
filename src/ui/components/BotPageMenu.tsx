@@ -1,5 +1,5 @@
 // The single menu button at the top right of an agent's page (desktop BotPageTitle and phone
-// BotTopbar). Holds what used to live in the tab bar: Board, Activity, Schedules, Memory, About,
+// BotTopbar). Holds what used to live in the tab bar: Board, Activity, History, Schedules, Memory, About,
 // Settings, plus Chat's Terminal, Search, Shared media, source filter (All / Just us / Telegram / Mail /
 // Schedules), and the right side panel toggle (remembered per device).
 
@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import {
   CheckIcon, ClockIcon, EllipsisIcon, FolderIcon,
   PackageIcon, HistoryIcon, ImagesIcon, InfoIcon, KanbanIcon, ListIcon,
-  LayoutPanelLeftIcon, MessageSquareIcon, PanelRightIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
+  LayoutPanelLeftIcon, MessageSquareIcon, PanelRightIcon, ScrollTextIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
 } from 'lucide-react'
 import { useCanvas } from '../canvas/useCanvas.ts'
 import { BOT_TABS, boardViewHref, botTabHref, botTerminalHref, remoteTabs, type BotTab } from '../bot-tabs.ts'
@@ -88,6 +88,7 @@ const TAB_ICON: Record<BotTab, typeof KanbanIcon> = {
   chat: MessageSquareIcon,
   board: KanbanIcon,
   activity: HistoryIcon,
+  history: ScrollTextIcon,
   schedules: ClockIcon,
   memory: FolderIcon,
   package: PackageIcon,

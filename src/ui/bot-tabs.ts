@@ -8,6 +8,7 @@ export const BOT_TABS = [
   { id: 'chat', label: 'Chat' },
   { id: 'board', label: 'Board' },
   { id: 'activity', label: 'Activity' },
+  { id: 'history', label: 'History' },
   { id: 'schedules', label: 'Schedules' },
   { id: 'memory', label: 'Memory' },
   { id: 'package', label: 'Package' },

@@ -1054,6 +1054,21 @@ export interface Capacity {
   codexPlan?: ProviderPlanMeter
 }
 
+/** One line of GET /api/bot/<name>/history (lib/bot/full-history.ts HistoryItem). */
+export interface HistoryLine {
+  key: string; ts: string
+  source: 'web' | 'telegram' | 'mail' | 'schedule' | 'session'
+  direction: 'in' | 'out'
+  kind?: 'tools'
+  text: string
+  from?: string; to?: string; subject?: string; thread?: string; session?: string
+  /** The transcripts folder it came from, when not the agent's own (carried over from another computer). */
+  folder?: string
+  tools?: string[]
+  operator?: true
+}
+/** GET /api/bot/<name>/history: a page, oldest first; `cursor` asks for the older page before it. */
+export interface HistoryPage { bot: string; items: HistoryLine[]; cursor: string | null; more: boolean; partial: boolean }
 /** GET /api/bot/<name>/activity: what it did on Telegram, mail and schedules, oldest first. */
 export interface BotActivity { bot: string; items: ChannelItem[] }
 /** One line of a bot's web-chat thread — mirrors ChatMessage in commands/chat.ts. */
@@ -1274,6 +1289,15 @@ export const api = {
   /** What one bot did on Telegram, mail and schedules (read-only), oldest first. */
   botActivity: (bot: string, limit = 100) =>
     getJSON<BotActivity>(`/api/bot/${encodeURIComponent(bot)}/activity?limit=${limit}`),
+  /** An agent's full history, a page at a time (read-only; Full access, its own computer only). */
+  botHistory: (bot: string, o: { before?: string | null; q?: string; limit?: number } = {}) => {
+    const p = new URLSearchParams()
+    if (o.before) p.set('before', o.before)
+    if (o.q) p.set('q', o.q)
+    if (o.limit) p.set('limit', String(o.limit))
+    const qs = p.toString()
+    return getJSON<HistoryPage>(`/api/bot/${encodeURIComponent(bot)}/history${qs ? `?${qs}` : ''}`)
+  },
   usage: () => getJSON<Usage>('/api/usage'),
   /** Which of this computer's bots notify the person (commands/notify-settings.ts); changing one needs the owner's own signed-in session. */
   notifySettings: () => getJSON<NotifySettings>('/api/notify/settings'),

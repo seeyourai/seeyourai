@@ -1,6 +1,6 @@
 // A single bot: how it is doing (above the tabs), then its tabs; what it is working on is "Right now" in
-// the Chat tab (components/RightNow.tsx). The tabs (bot-tabs.ts): Chat, Board, Activity,
-// Schedules, Memory (what it is made of, and a read-only look inside its folder) and Settings.
+// the Chat tab (components/RightNow.tsx). The tabs (bot-tabs.ts): Chat, Board, Activity, History
+// (everything it said and heard, and its work sessions, components/BotHistory.tsx), Schedules, Memory (what it is made of, and a read-only look inside its folder) and Settings.
 //
 // Containment is enforced on the SERVER (lib/bot/botfiles.ts), never here. A withheld file is
 // listed as withheld, with the server's reason.
@@ -31,6 +31,7 @@ import { ActivityView } from './ActivityView.tsx'
 import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
 import { ConnectedBotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
+import { BotHistory } from '../components/BotHistory.tsx'
 import { BotInstances } from '../components/BotInstances.tsx'
 import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
@@ -117,6 +118,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
       {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}
       {tab === 'board' && <BoardTab bot={bot} />}
       {tab === 'activity' && <ActivityView bot={bot} />}
+      {tab === 'history' && <BotHistory key={bot} bot={bot} />}
       {tab === 'schedules' && <SchedulesPage bot={bot} />}
       {tab === 'memory' && inv && (
         <>
