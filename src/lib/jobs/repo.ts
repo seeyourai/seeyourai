@@ -122,7 +122,9 @@ export async function prepareJobWorktree(o: {
   }
   const cloneDir = repoCloneDir(o.home, vUrl.url)
   const hasRepo = await exists(join(cloneDir, 'HEAD'))
+  let justCloned = false
   if (!hasRepo) {
+    justCloned = true
     await rm(cloneDir, { recursive: true, force: true }).catch(() => {})
     await mkdir(dirname(cloneDir), { recursive: true, mode: 0o700 })
     step(`Fetching ${vUrl.url} (first time: a full clone)`)
@@ -134,11 +136,13 @@ export async function prepareJobWorktree(o: {
     }
     step(`Fetched in ${Math.round((now() - t0) / 1000)} s`)
   }
-  step(`Updating ${vUrl.url}`)
+  // A clone just made is current, so no "Updating" line; the fetch still runs once, since a bare clone keeps branches
+  // under refs/heads and the job's checkout reads them as refs/remotes/origin.
+  if (!justCloned) step(`Updating ${vUrl.url}`)
   const t1 = now()
   const ft = await git(['git', '-C', cloneDir, 'fetch', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
   if (ft.code !== 0) throw gitFail('git fetch', ft)
-  step(`Updated in ${Math.round((now() - t1) / 1000)} s`)
+  if (!justCloned) step(`Updated in ${Math.round((now() - t1) / 1000)} s`)
 
   // What to check out: the --ref (a fetched branch, else a tag or commit), or the default branch's fresh remote copy.
   let target = ''

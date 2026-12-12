@@ -1,0 +1,123 @@
+// What `job status`, `job list` and a live `job run` say about a job's state: who can answer a blocked job, what a queued
+// one waits for, local time with a zone, no doubled or generic reasons, the commits line once. Invented names; the zone is
+// passed in and no test sleeps.
+import { describe, expect, test } from 'bun:test'
+import { aheadOf, blockedLines, durationWords, localTime, resultWithoutCommitsNote, runJobCli, statusLine } from '../src/commands/job-cli.ts'
+import { jobHeader } from '../src/lib/jobs/agent-package.ts'
+import { newJob, type Job } from '../src/lib/jobs/job-store.ts'
+
+const T0 = Date.UTC(2026, 11, 12, 19, 5, 0) // 14:05 in New York
+const TZ = 'America/New_York'
+const job = (o: Partial<Job> = {}): Job => ({ ...newJob({ id: 'j-abc123', worker: 'demo-linux', prompt: 'x' }, T0), ...o })
+const ask = { id: 'q1', text: 'which one?', at: T0 } as unknown as NonNullable<Job['questions']>[number]
+
+describe('status line', () => {
+  test('local time with its zone, how long it took, the first line of the result', () => {
+    expect(localTime(T0, TZ)).toBe('2026-12-12 14:05 EST')
+    expect(durationWords(192_000)).toBe('3m 12s')
+    const l = statusLine(job({ status: 'done', startedAt: T0 + 1000, endedAt: T0 + 193_000, result: '\nAdded the page.\nMore detail.' }), { tz: TZ })
+    expect(l).toContain('j-abc123  done  on demo-linux  2026-12-12 14:05 EST  3m 12s')
+    expect(l).toContain('"Added the page."')
+    expect(l).not.toContain('More detail')
+  })
+  test('a running job counts up to now', () => {
+    expect(statusLine(job({ status: 'running', startedAt: T0 }), { tz: TZ, now: T0 + 65_000 })).toContain('1m 05s')
+  })
+  test('no doubled "cancelled (cancelled)", no "failed (the job failed)"', () => {
+    expect(statusLine(job({ status: 'cancelled', reason: 'cancelled' }), { tz: TZ })).toContain('j-abc123  cancelled  on')
+    const generic = statusLine(job({ status: 'failed', reason: 'the job failed' }), { tz: TZ })
+    expect(generic).not.toContain('the job failed')
+    expect(statusLine(job({ status: 'failed', reason: 'the job failed' }), { tz: TZ, lastError: 'npm test:  3 failed' })).toContain('failed (npm test: 3 failed)')
+    expect(statusLine(job({ status: 'failed', reason: 'timed out after 60s' }), { tz: TZ })).toContain('failed (timed out after 60s)')
+  })
+  test('a queued job says what it waits for', () => {
+    expect(statusLine(job(), { tz: TZ, ahead: 'j-first1' })).toContain('queued (behind j-first1 on demo-linux)')
+    expect(statusLine({ ...job(), workerAway: { lastSeen: null } } as Job, { tz: TZ, ahead: 'j-first1' })).toContain('queued (waiting for demo-linux to connect)')
+    const running = job({ id: 'j-run111', status: 'running' })
+    const second = job({ id: 'j-two222', createdAt: T0 + 5 })
+    expect(aheadOf(second, [running, second])).toBe('j-run111')
+    expect(aheadOf(second, [job(), second])).toBe('j-abc123')
+    expect(aheadOf(job(), [job()])).toBeUndefined()
+  })
+})
+
+describe('a blocked job says how to answer', () => {
+  test('an agent started it: who was told, and the exact command', () => {
+    const l = blockedLines(job({ status: 'running', startedBy: 'helperbot', questions: [ask] }))
+    expect(l).toEqual(['blocked: helperbot started this job and was told. It answers with: seeyourai job answer j-abc123 "…"'])
+  })
+  test('no agent started it: only the owner can answer', () => {
+    const l = blockedLines(job({ status: 'running', startedByOwner: true, questions: [ask] }))[0]!
+    expect(l).toContain('only the owner can answer, from the dashboard or a signed-in terminal')
+    expect(l).toContain('seeyourai job answer j-abc123 "…"')
+  })
+  test('nothing when no question is open or the job ended', () => {
+    expect(blockedLines(job({ status: 'running' }))).toEqual([])
+    expect(blockedLines(job({ status: 'running', questions: [{ ...ask, answer: 'a' } as typeof ask] }))).toEqual([])
+    expect(blockedLines(job({ status: 'done', questions: [ask] }))).toEqual([])
+  })
+})
+
+describe('the CLI', () => {
+  const fakeApi = (routes: Record<string, (u: URL) => unknown>) => async (url: string) => {
+    const u = new URL(url)
+    const r = routes[u.pathname]
+    return r ? Response.json(r(u)) : Response.json({ error: 'no' }, { status: 404 })
+  }
+  const run = async (args: string[], routes: Record<string, (u: URL) => unknown>) => {
+    const out: string[] = []
+    const code = await runJobCli(args, { home: '/h', port: 1, env: {}, cwd: '/', write: s => { out.push(s) }, owner: async () => 'ours' as const, fetch: fakeApi(routes), tz: TZ, now: () => T0, waitS: 0 })
+    return { code, text: out.join('') }
+  }
+
+  test('list is newest first and stops at --limit (default 20)', async () => {
+    const jobs = Array.from({ length: 25 }, (_, i) => job({ id: `j-job${String(i).padStart(3, '0')}`, createdAt: T0 + i * 1000, status: 'done' }))
+    const all = await run(['list'], { '/api/jobs': () => ({ jobs }) })
+    const lines = all.text.trim().split('\n')
+    expect(lines[0]).toStartWith('j-job024')
+    expect(lines.filter(l => l.startsWith('j-')).length).toBe(20)
+    expect(lines.at(-1)).toContain('5 older jobs not shown')
+    const three = await run(['list', '--limit', '3'], { '/api/jobs': () => ({ jobs }) })
+    expect(three.text.split('\n').filter(l => l.startsWith('j-')).length).toBe(3)
+    expect((await run(['list', '--limit', '0'], { '/api/jobs': () => ({ jobs }) })).code).toBe(1)
+  })
+
+  test('status snapshot of a blocked job and of a failed one', async () => {
+    const blocked = job({ status: 'running', startedAt: T0, startedBy: 'helperbot', questions: [ask], asked: [] })
+    const s1 = await run(['status', 'j-abc123'], { '/api/jobs/j-abc123': () => ({ job: blocked }) })
+    expect(s1.text).toContain('BLOCKED on 1 question')
+    expect(s1.text).toContain('  blocked: helperbot started this job and was told. It answers with: seeyourai job answer j-abc123 "…"')
+    const failed = job({ status: 'failed', reason: 'the job failed', startedAt: T0, endedAt: T0 + 5000 })
+    const s2 = await run(['status', 'j-abc123'], { '/api/jobs/j-abc123': () => ({ job: failed }), '/api/jobs/j-abc123/events': () => ({ job: failed, events: [{ type: 'error', text: 'tests failed' }], next: 1 }) })
+    expect(s2.text).toContain('failed (tests failed)')
+  })
+
+  test('a finished repo job says "commits ready" and the failure reason once', async () => {
+    const done = job({ status: 'done', bundle: { bytes: 1, commits: 2, sha256: 'x', branches: [], at: T0 }, result: 'All set.\n\n[2 commits came back with this job: seeyourai job fetch j-abc123]' })
+    expect(resultWithoutCommitsNote(done)).toBe('All set.')
+    const ev = (j: Job) => ({ '/api/jobs/j-abc123/events': () => ({ job: j, events: [], next: 0 }) })
+    const a = await run(['logs', 'j-abc123', '--follow'], ev(done))
+    expect(a.text.match(/2 commits ready/g)?.length).toBe(1)
+    expect(a.text.match(/came back with this job/g)).toBeNull()
+    const bad = job({ status: 'failed', reason: 'claude exited 1: no network', result: 'claude exited 1: no network' })
+    const b = await run(['logs', 'j-abc123', '--follow'], ev(bad))
+    expect(b.text.match(/claude exited 1: no network/g)?.length).toBe(1)
+  })
+
+  test('a live run tells who can answer, once', async () => {
+    const blocked = job({ status: 'running', questions: [ask], startedByOwner: true })
+    let n = 0
+    const ended = job({ status: 'done', questions: [{ ...ask, answer: 'a' } as typeof ask], result: 'ok' })
+    const r = await run(['logs', 'j-abc123', '--follow'], { '/api/jobs/j-abc123/events': () => ({ job: n++ < 2 ? blocked : ended, events: [], next: n }) })
+    expect(r.text.match(/only the owner can answer/g)?.length).toBe(1)
+  })
+})
+
+describe('the header of a repo job', () => {
+  test('says commits on HEAD come back by themselves, even detached', () => {
+    const h = jobHeader('helperbot', { now: T0, repo: true })
+    expect(h).toContain('every commit on its HEAD comes back')
+    expect(h).toContain('detached')
+    expect(jobHeader('helperbot', { now: T0 })).not.toContain('HEAD')
+  })
+})

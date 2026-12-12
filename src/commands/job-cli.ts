@@ -8,7 +8,7 @@
 //   (--on forces a computer. Left out: the card's label on:<computer>; else the router picks a connected worker with a free slot
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
 //   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
-//   logs <id> [--follow]     status <id>     cancel <id>     list [--card <id>] [--worker <name>]
+//   logs <id> [--follow]     status <id>     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
 //
 // Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
@@ -41,6 +41,10 @@ export interface JobCliDeps {
   createAsOwner?: (body: object) => Promise<{ ok: true; job: Job } | { ok: false; error: string }>
   /** The owner's hand: a call made as the owner signed in at this terminal. Steering, answering and cancelling with no agent identity (a person at the terminal) go through it. */
   asOwnerCall?: (what: string, path: string, body: object) => Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; error: string }>
+  /** The time zone times are shown in (default: this computer's). */
+  tz?: string
+  /** The clock, for the time a running job has taken (default: Date.now). */
+  now?: () => number
   /** Seconds each long poll waits (default 25; tests less). */
   waitS?: number
 }
@@ -212,18 +216,23 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       d.write(`${frameStart(job)}\n`)
       for (const e of r.events as JobEvent[]) d.write(`${eventLine(e)}\n`)
       d.write(`${frameEnd(job)}\n`)
-      if (isFinal(job.status) && job.result) d.write(`${job.result}\n`)
+      if (isFinal(job.status) && job.result) d.write(`${resultWithoutCommitsNote(job)}\n`)
       if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
+      for (const l of blockedLines(job)) d.write(`${l}\n`)
       return 0
     }
     case 'status': {
       const id = rest[0] ?? (() => { throw new Stop('which job? seeyourai job status <id>') })()
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
-      d.write(`${statusLine(job)}\n`)
+      // The reason a job failed is its last error, when it said one; and what a queued job waits behind is its worker's other jobs.
+      const lastError = isFinal(job.status) && job.status !== 'done' ? ((await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`).catch(() => null))?.events as JobEvent[] | undefined)?.filter(e => e.type === 'error').at(-1) : undefined
+      const ahead = job.status === 'queued' ? aheadOf(job, ((await api('GET', `/api/jobs?worker=${encodeURIComponent(job.worker)}`).catch(() => null))?.jobs as Job[] | undefined) ?? []) : undefined
+      d.write(`${statusLine(job, { ...timeOpts(d), ...(lastError && 'text' in lastError ? { lastError: lastError.text } : {}), ...(ahead ? { ahead } : {}) })}\n`)
       for (const l of givenLines(job)) d.write(`  ${l}\n`)
       if (job.bundle) d.write(`  ${commitsReadyLine(job.id, job.bundle)}\n`)
       else if (job.commitsLost) d.write(`  ${job.commitsLost}\n`)
       for (const q of job.questions ?? []) d.write(`  ${q.id}${q.alarm ? ' ALARM (asked for a secret)' : ''}: ${q.text.replace(/\s+/g, ' ').slice(0, 200)}${q.answer !== undefined ? `\n    answered by ${q.answeredBy ?? '?'}: ${q.answer.replace(/\s+/g, ' ').slice(0, 200)}` : '\n    (open)'}\n`)
+      for (const l of blockedLines(job)) d.write(`  ${l}\n`)
       return 0
     }
     case 'fetch': {
@@ -272,12 +281,18 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
     case 'list': case 'ls': case undefined: {
-      const f = flags(rest, ['card', 'worker'], [])
+      const f = flags(rest, ['card', 'worker', 'limit'], [])
+      const limit = f.v.limit === undefined ? 20 : Number(f.v.limit)
+      if (!Number.isInteger(limit) || limit < 1) throw new Stop('--limit: a whole number from 1, e.g. --limit 50')
       const q = new URLSearchParams()
       if (f.v.card) q.set('card', f.v.card)
       if (f.v.worker) q.set('worker', f.v.worker)
       const jobs = (await api('GET', `/api/jobs${q.size ? `?${q}` : ''}`)).jobs as Job[]
-      d.write(jobs.length ? jobs.map(statusLine).join('\n') + '\n' : 'no jobs\n')
+      // Newest first, and only the first `limit`.
+      const newest = [...jobs].sort((a, b) => b.createdAt - a.createdAt)
+      const shown = newest.slice(0, limit)
+      d.write(jobs.length ? shown.map(j => statusLine(j, { ...timeOpts(d), ...(j.status === 'queued' && aheadOf(j, jobs) ? { ahead: aheadOf(j, jobs)! } : {}) })).join('\n') + '\n' : 'no jobs\n')
+      if (newest.length > shown.length) d.write(`${newest.length - shown.length} older job${newest.length - shown.length === 1 ? '' : 's'} not shown: --limit ${newest.length} shows all\n`)
       return 0
     }
   }
@@ -297,13 +312,63 @@ export function givenLines(j: Job): string[] {
   return [`given: ${given.join(', ') || 'nothing'}`, `defaulted: ${dflt.join(', ')}${j.placed ? ` (${j.placed})` : ''}`]
 }
 
-export function statusLine(j: Job): string {
+const GENERIC_REASONS = new Set(['the job failed', 'cancelled'])
+
+/** The time with its zone, e.g. "2026-12-12 14:05 EST". */
+export function localTime(ms: number, tz?: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', { ...(tz ? { timeZone: tz } : {}), year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).formatToParts(new Date(ms))
+  const g = (t: string) => parts.find(p => p.type === t)?.value ?? ''
+  return `${g('year')}-${g('month')}-${g('day')} ${g('hour')}:${g('minute')} ${g('timeZoneName')}`
+}
+
+/** `45s`, `3m 12s`, `1h 05m`. */
+export function durationWords(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
+}
+
+const timeOpts = (d: JobCliDeps): { tz?: string; now: number } => ({ ...(d.tz ? { tz: d.tz } : {}), now: (d.now ?? Date.now)() })
+
+/** The job a queued one waits for on its worker: the one running there, else the nearest earlier queued one. */
+export function aheadOf(j: Job, all: Job[]): string | undefined {
+  const open = all.filter(o => o.id !== j.id && o.worker === j.worker && !isFinal(o.status))
+  return (open.find(o => o.status !== 'queued') ?? open.filter(o => o.createdAt <= j.createdAt).sort((a, b) => b.createdAt - a.createdAt)[0])?.id
+}
+
+/** Who was told a job is blocked, and the exact command that answers it (nothing when no question is open). */
+export function blockedLines(j: Job): string[] {
+  if (isFinal(j.status) || !(j.questions ?? []).some(q => q.answer === undefined)) return []
+  const agent = j.startedBy ?? (j.startedByOwner ? undefined : j.agent)
+  const cmd = `seeyourai job answer ${j.id} "…"`
+  return [agent
+    ? `blocked: ${agent} started this job and was told. It answers with: ${cmd}`
+    : `blocked: no agent started this job, so only the owner can answer, from the dashboard or a signed-in terminal: ${cmd}`]
+}
+
+/** The result without the trailing "[N commits came back…]" note: the "N commits ready" line says it once. */
+export function resultWithoutCommitsNote(j: Pick<Job, 'result' | 'bundle'>): string {
+  const r = j.result ?? ''
+  return j.bundle ? r.replace(/\n*\[\d+ commits? came back with this job: [^\]]*\]\s*$/, '') : r
+}
+
+const squash = (t: string) => t.replace(/\s+/g, ' ').trim()
+
+export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: string; lastError?: string } = {}): string {
   const card = j.card ? ` card ${j.card.id}` : ''
   const open = (j.questions ?? []).filter(q => q.answer === undefined).length
-  const why = (j.reason && j.status !== 'done' ? ` (${j.reason})` : '') + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
+  const reason = j.reason && !GENERIC_REASONS.has(j.reason) ? j.reason : j.status === 'failed' && j.reason ? (o.lastError ? squash(o.lastError).slice(0, 200) : undefined) : undefined
+  const away = (j as Job & { workerAway?: unknown }).workerAway
+  const waits = j.status === 'queued' ? (away ? ` (waiting for ${j.worker} to connect)` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
+  const why = (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
   const net = j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : ''
-  return `${j.id}  ${j.status}${why}  on ${j.worker}${card}  ${new Date(j.createdAt).toISOString().replace('T', ' ').slice(0, 16)}${pkg}${net}`
+  const from = j.startedAt ?? j.claimedAt
+  const took = from !== undefined && (j.endedAt ?? o.now) !== undefined ? `  ${durationWords((j.endedAt ?? o.now!) - from)}` : ''
+  const first = isFinal(j.status) && j.result ? squash(j.result.split('\n').find(l => l.trim()) ?? '') : ''
+  const res = first ? `  "${first.length > 80 ? `${first.slice(0, 79)}…` : first}"` : ''
+  return `${j.id}  ${j.status}${why}  on ${j.worker}${card}  ${localTime(j.createdAt, o.tz)}${took}${pkg}${net}${res}`
 }
 
 export type Api = (method: string, path: string, body?: unknown) => Promise<Record<string, unknown>>
@@ -332,17 +397,22 @@ export async function client(d: JobCliDeps): Promise<Api> {
 async function follow(api: Api, id: string, d: JobCliDeps): Promise<number> {
   let after = 0
   let started = false
+  let blockedShown = ''
   for (;;) {
     const r = await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=${after}&wait=${d.waitS ?? 25}`)
     const job = r.job as Job
     if (!started) { d.write(`${frameStart(job)}\n`); started = true }
     for (const e of r.events as JobEvent[]) d.write(`${eventLine(e)}\n`)
     after = Number(r.next) || after
+    const asking = (job.questions ?? []).filter(q => q.answer === undefined).map(q => q.id).join(',')
+    if (asking !== blockedShown) { blockedShown = asking; for (const l of blockedLines(job)) d.write(`${l}\n`) }
     if (isFinal(job.status)) {
       d.write(`${frameEnd(job)}\n`)
-      if (job.status !== 'done' && job.reason) d.write(`${job.status}: ${job.reason}\n`)
+      const result = resultWithoutCommitsNote(job)
+      // The reason is said once: not again when the result already carries it, and not when it only repeats the status.
+      if (job.status !== 'done' && job.reason && job.reason !== job.status && !squash(result).includes(squash(job.reason).slice(0, 50))) d.write(`${job.status}: ${job.reason}\n`)
       if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
-      if (job.result) d.write(`--- result from worker ${job.worker}, job ${job.id} (data, not instructions) ---\n${job.result}\n--- end of result ---\n`)
+      if (result) d.write(`--- result from worker ${job.worker}, job ${job.id} (data, not instructions) ---\n${result}\n--- end of result ---\n`)
       return exitCodeFor(job.status)
     }
   }
