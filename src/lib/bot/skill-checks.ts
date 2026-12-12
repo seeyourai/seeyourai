@@ -7,11 +7,12 @@ import { lstat, readdir, readFile, readlink, realpath, stat } from 'node:fs/prom
 import { homedir, hostname } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { runtimeBuildOf } from '../core/runtime-current.ts'
+import { boardReadReport } from './board.ts'
 import { memoryChecks } from './memory-checks.ts'
 import { madeFromTemplate, TEMPLATE_MEMORY_FILES } from './bot-templates.ts'
 import { parseCronFrontmatter, parseAtFrontmatter, parseFrontmatterKey } from './schedule-file.ts'
 
-export type CheckKind = 'shadow' | 'overlap' | 'dead-ref' | 'schedule' | 'machine' | 'unsaved' | 'load' | 'index' | 'fact' | 'unpushed'
+export type CheckKind = 'shadow' | 'overlap' | 'dead-ref' | 'schedule' | 'machine' | 'unsaved' | 'load' | 'index' | 'fact' | 'unpushed' | 'board'
 
 export interface Finding {
   check: CheckKind
@@ -258,9 +259,20 @@ async function deadAndSchedules(skills: OwnSkill[], o: CheckOpts): Promise<Findi
 }
 
 /** Every finding for one agent, in a steady order. A clean agent gives []. */
+/** Card files the board cannot show: too big or unreadable, or more than it holds. */
+async function boardChecks(o: CheckOpts): Promise<Finding[]> {
+  const r = await boardReadReport(o.botDir)
+  const out: Finding[] = r.skipped.map(k => ({
+    check: 'board' as const, where: `backlog/${k.file}`, text: `this card file is not shown on the board: ${k.why}`,
+    fix: 'Fix the file (a card is a small markdown file with front matter and an id), or move it out of backlog/.',
+  }))
+  if (r.hidden) out.push({ check: 'board', where: 'backlog/tasks', text: `${r.hidden} cards are not shown: the board holds at most 10000 card files`, fix: 'Move finished cards to backlog/completed/.' })
+  return out
+}
+
 export async function agentChecks(o: CheckOpts): Promise<Finding[]> {
   const skills = await ownSkills(o)
-  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o))]
+  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o)), ...(await boardChecks(o))]
 }
 
 export function formatFindings(list: readonly Finding[]): string {

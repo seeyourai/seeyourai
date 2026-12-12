@@ -47,6 +47,10 @@ export interface Board {
   prefixAliases?: string[]
   /** The agents (lower case) this board is restricted to; absent: open to every agent. */
   agents?: string[]
+  /** Card files left out of this view (too big, unreadable, or past the safety bound), one plain line each. Absent: none. */
+  warnings?: string[]
+  /** How many cards past the safety bound are not shown. Absent: none. */
+  hiddenCards?: number
 }
 
 /** One change a person makes on the board: what the page sends, what the daemon applies. */

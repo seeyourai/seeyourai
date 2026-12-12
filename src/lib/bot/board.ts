@@ -25,7 +25,8 @@ import { readFeed, reconcileFeed, type CardSnapshot, type DraftSnapshot, type Fe
 
 export const BOARD_DIR = 'backlog'
 export const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done']
-const MAX_TASKS = 500
+/** A safety bound only, never reached by a real board. When it is hit the board says so (Board.warnings, hiddenCards). */
+const MAX_TASKS = 10_000
 const MAX_FILE_BYTES = 256 * 1024
 const ORDINAL_STEP = 1000
 
@@ -445,8 +446,18 @@ function forgetCard(path: string): void {
 /** For tests: how many card files are kept parsed. */
 export const cardCacheSize = (): number => cardCache.size
 
-async function readTasks(botDir: string, dir = tasksDir(botDir)): Promise<Loaded[]> {
-  const names = (await readdir(dir).catch(() => [] as string[])).filter(n => n.endsWith('.md') && !n.startsWith('.')).sort().slice(0, MAX_TASKS)
+/** What a read left out, so the board can say so instead of silently showing less. */
+export interface ReadReport { skipped: { file: string; why: string }[]; hidden: number }
+
+/** Names in the order of the number in them (sya-9 before sya-10), never the plain string order. */
+function byNameNumber(a: string, b: string): number {
+  return a.localeCompare(b, 'en', { numeric: true })
+}
+
+async function readTasks(botDir: string, dir = tasksDir(botDir), report?: ReadReport): Promise<Loaded[]> {
+  const all = (await readdir(dir).catch(() => [] as string[])).filter(n => n.endsWith('.md') && !n.startsWith('.')).sort(byNameNumber)
+  const names = all.slice(0, MAX_TASKS)
+  if (report) report.hidden += all.length - names.length
   const listed = new Set(names)
   const inDir = dir.endsWith(sep) ? dir : dir + sep
   for (const path of [...cardCache.keys()]) {
@@ -457,7 +468,11 @@ async function readTasks(botDir: string, dir = tasksDir(botDir)): Promise<Loaded
   for (const file of names) {
     const path = join(dir, file)
     const st = await stat(path).catch(() => null)
-    if (!st?.isFile() || st.size > MAX_FILE_BYTES) { forgetCard(path); continue }
+    if (!st?.isFile() || st.size > MAX_FILE_BYTES) {
+      forgetCard(path)
+      if (st?.isFile()) report?.skipped.push({ file: join(basename(dir), file), why: `larger than ${MAX_FILE_BYTES / 1024} KB` })
+      continue
+    }
     const sig = `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`
     const hit = cardCache.get(path)
     if (hit?.sig === sig) {
@@ -467,7 +482,7 @@ async function readTasks(botDir: string, dir = tasksDir(botDir)): Promise<Loaded
     forgetCard(path)
     const raw = await readFile(path, 'utf8').catch(() => '')
     const task = parseTask(raw)
-    if (!task) continue
+    if (!task) { report?.skipped.push({ file: join(basename(dir), file), why: 'not a card it can read (no front matter, or no id)' }); continue }
     if (cardCacheBytes + raw.length <= CARD_CACHE_BYTES) {
       cardCache.set(path, { sig, raw, task })
       cardCacheBytes += raw.length
@@ -506,11 +521,22 @@ export function toBoard(exists: boolean, cfg: BoardConfig, tasks: BoardTask[], i
 
 /** The board of a bot: what is in backlog/, or the empty one when there is none. `bot` (its name) says what prefix a board with no config yet will start with. */
 export async function loadBoard(botDir: string, bot?: string): Promise<Board> {
-  const loaded = await readTasks(botDir)
+  const report: ReadReport = { skipped: [], hidden: 0 }
+  const loaded = await readTasks(botDir, tasksDir(botDir), report)
   const cfg = readConfig(await readConfigFile(botDir), loaded.length === 0 && bot && !inDefaultSpace(botDir) ? defaultPrefix(bot) : undefined)
-  const drafts = await readTasks(botDir, draftsDir(botDir))
+  const drafts = await readTasks(botDir, draftsDir(botDir), report)
   const exists = loaded.length > 0 || !!(await stat(boardDir(botDir)).catch(() => null))
-  return toBoard(exists, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
+  const board = toBoard(exists, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
+  const warnings = [...report.skipped.map(k => `${k.file} is not shown: ${k.why}`), ...(report.hidden ? [`${report.hidden} cards are not shown (more than ${MAX_TASKS} card files): archive done cards`] : [])]
+  return warnings.length ? { ...board, warnings, ...(report.hidden ? { hiddenCards: report.hidden } : {}) } : board
+}
+
+/** The card files a board read leaves out (too big, unreadable) and how many it cannot hold; for brain-check. */
+export async function boardReadReport(botDir: string): Promise<ReadReport> {
+  const report: ReadReport = { skipped: [], hidden: 0 }
+  await readTasks(botDir, tasksDir(botDir), report)
+  await readTasks(botDir, draftsDir(botDir), report)
+  return report
 }
 
 /**

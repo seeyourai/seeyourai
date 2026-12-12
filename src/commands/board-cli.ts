@@ -164,6 +164,7 @@ function listText(board: Board, all: boolean): string {
     out.push(`${s}:`, ...cards.map(t => `  ${t.id}  ${t.title}${tags(t) ? `  ${tags(t)}` : ''}`))
   }
   if (board.ideas?.length) out.push('Ideas:', ...board.ideas.map(t => `  ${t.id}  ${t.title}`))
+  if (board.warnings?.length) out.push('', ...board.warnings.map(w => `warning: ${w}`))
   return out.length ? out.join('\n') : 'No cards.'
 }
 

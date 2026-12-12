@@ -43,6 +43,10 @@ function exampleMachine(root: string, host: string, now: number): void {
   writeFileSync(join(boards, 'bot-spaces.json'), JSON.stringify({ bots: { codebot: 'code' } }, null, 2) + '\n')
   // researchbot is not moved: its own backlog/ folder.
   space(join(root, 'bots', 'researchbot', 'backlog'), 'res', now, [['Compare three label printers', 'In Progress', ['@researchbot']], ['Summarise the warranty terms', 'To Do', ['@researchbot']], ['Find a quieter fan', 'To Do', ['@researchbot']]])
+  // Two card files the board cannot show (one is not a card, one is over 256 KB): researchbot's page names them.
+  const rtasks = join(root, 'bots', 'researchbot', 'backlog', 'tasks')
+  writeFileSync(join(rtasks, 'res-9 - Half written.md'), 'Compare the two quotes, then')
+  writeFileSync(join(rtasks, 'res-10 - Pasted log.md'), 'x'.repeat(300 * 1024))
   const { sh } = standIns(root)
   sh('tmux', 'exit 1')
   sh('ps', 'exit 0')
