@@ -14,6 +14,7 @@ import { readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { releaseTags } from '../lib/core/release-version.ts'
 import { real } from '../lib/system/service-file.ts'
+import { runtimeBuildOf } from '../lib/core/runtime-current.ts'
 import { defaultExec, firstLine, gitIn, short, whyNotClean, type Exec, type UpdatePlan } from './update-plan.ts'
 
 export type Outcome =
@@ -391,11 +392,45 @@ export function botsLines(bots: string[]): string[] {
   ]
 }
 
-export async function botsOnThisHarness(botsDir: string, harnessDir: string, hasSession: (s: string) => Promise<boolean>): Promise<string[]> {
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/**
+ * After an update: which agents run on the old code, and the ask to restart them (SYA-608). Never
+ * throws, and a failure is a printed line, not silence (SYA-634).
+ */
+export async function agentsAfterUpdate(
+  d: { runningBots: () => Promise<string[]>; afterUpdate?: (bots: string[], version: string) => Promise<string[]> },
+  version: string,
+): Promise<string[]> {
+  let running: string[]
+  try {
+    running = await d.runningBots()
+  } catch (e) {
+    return [`Could not tell which agents are running (${why(e)}): restart each onto the new code with: seeyourai agent restart <agent>`]
+  }
+  const lines = botsLines(running)
+  if (!running.length || !d.afterUpdate) return lines
+  try {
+    lines.push(...await d.afterUpdate(running, version))
+  } catch (e) {
+    lines.push(`Could not ask the running agents to prepare for a restart (${why(e)}): restart each when it is idle with: seeyourai agent restart <agent>`)
+  }
+  return lines
+}
+
+/** The declared agents with a session, on this install: no SEEYOURAI_DIR, or one that is this install. */
+export async function botsOnThisHarness(botsDir: string, harnessDir: string, hasSession: (s: string) => Promise<boolean>, o: { home?: string } = {}): Promise<string[]> {
   const mine = real(harnessDir)
+  // A binary runs from <home>/runtime/<build>/, a folder per build: an agent declared on any build's folder
+  // (or on runtime/current, which names the new build once it has run) runs this binary (SYA-634).
+  const inRuntime = (p: string) => !!o.home && (runtimeBuildOf(o.home, p) !== null || runtimeBuildOf(real(o.home), real(p)) !== null)
+  const binaryHere = inRuntime(harnessDir)
   const out: string[] = []
   for (const { name, env } of (await readDeclared(botsDir, { sort: true, unreadable: 'empty' })) ?? []) {
-    if (env.SEEYOURAI_DIR && real(expandTilde(env.SEEYOURAI_DIR)) !== mine) continue
+    if (env.SEEYOURAI_DIR) {
+      const dir = expandTilde(env.SEEYOURAI_DIR)
+      if (real(dir) !== mine && !(binaryHere && inRuntime(dir))) continue
+    }
     if (await hasSession(sessionOf(name, env)).catch(() => false)) out.push(name)
   }
   return out

@@ -9,7 +9,7 @@ import { releaseTag } from '../lib/core/binary-install.ts'
 import { WORKER_CMD_ID_RE } from '../lib/jobs/worker-commands.ts'
 import { runBinaryUpdate } from '../commands/update-binary.ts'
 import { describeAppOffer, offerCheckoutApp, offerReleaseApp, runAppFetch } from '../commands/update-app.ts'
-import { botsOnThisHarness, bunInstall, checkNewCode, updateVendored } from '../commands/update-apply.ts'
+import { bunInstall, checkNewCode, updateVendored } from '../commands/update-apply.ts'
 import { RUN_ID_RE, SHA_RE } from '../commands/update-state.ts'
 import { launchedHow } from '../commands/update-job.ts'
 import { daemonControl } from '../commands/update-daemon.ts'
@@ -115,11 +115,8 @@ async function cmdUpdate(args: string[]): Promise<void> {
   const tag = values.version === undefined ? undefined : releaseTag(values.version) ?? die(`update: --version takes a release, like v2026.12.1 or 2026.12.1 (not '${values.version}'); nothing was changed`)
   if (positionals.length > 1 || [bools.latest, positionals.length > 0, tag !== undefined].filter(Boolean).length > 1) die(usage)
   if (values['run-id'] !== undefined && !RUN_ID_RE.test(values['run-id'])) die('update: bad --run-id')
-  const runningBots = () => botsOnThisHarness(BOTS_DIR, SELF_HARNESS, hasSession)
-  const afterUpdate = async (bots: string[], version: string): Promise<string[]> => {
-    const { askRunningAgents } = await import('../commands/restart-after-update.ts')
-    return askRunningAgents(SEEYOURAI_HOME, BOTS_DIR, bots, version)
-  }
+  const { updateAgentHooks } = await import('../commands/restart-after-update.ts')
+  const { runningBots, afterUpdate } = updateAgentHooks({ home: SEEYOURAI_HOME, botsDir: BOTS_DIR, harnessDir: SELF_HARNESS, hasSession })
   const runId = values['run-id']
   const managed = runId && WORKER_CMD_ID_RE.test(runId)
   const maintenance = managed ? await import('../commands/worker-maintenance.ts') : undefined

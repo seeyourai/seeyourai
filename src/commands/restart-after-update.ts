@@ -1,27 +1,79 @@
 // After a successful `seeyourai update`: ask each running agent to prepare for a restart onto the
 // new code (lib/bot/restart-after-update.ts). The tick does the restart once the agent is idle.
+// Everything it needs is passed in (no cli/context here), so the same wiring runs in the CLI and in tests.
 
-import { resolveBotContext } from '../lib/bot/config.ts'
-import { declaredFiles } from '../lib/bot/bot-roster.ts'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { declaredBotDir } from '../lib/bot/config.ts'
+import { readDeclared } from '../lib/bot/bot-roster.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { askToRestart, restartAfterUpdateOn, RESTART_SETTING_KEY } from '../lib/bot/restart-after-update.ts'
 import { messageBot, registerMailbox } from './mail.ts'
-import { SELF_HARNESS } from '../cli/context.ts'
+import { botsOnThisHarness } from './update-apply.ts'
 
-/** Asks every named running agent; returns the lines to print. Nothing happens when the owner setting is off. */
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/**
+ * Asks every named running agent; returns the lines to print. Nothing happens when the owner setting is off.
+ * An agent that cannot be asked does not stop the rest, and is named with the reason (SYA-634).
+ */
 export async function askRunningAgents(home: string, botsDir: string, bots: string[], version: string, now = Date.now()): Promise<string[]> {
   if (!restartAfterUpdateOn(loadGlobalConfig(home))) return [`${RESTART_SETTING_KEY} is off: agents are not restarted for you.`]
-  const files = await declaredFiles(botsDir, { sort: false })
+  const declared = (await readDeclared(botsDir, { sort: false, unreadable: 'empty' })) ?? []
   const asked: string[] = []
-  for (const name of bots) {
-    const f = files?.find(x => x.name === name)
-    if (!f) continue
-    try {
-      const ctx = await resolveBotContext({ selfHarnessDir: SELF_HARNESS, botEnvPath: f.envPath, botNameOverride: name })
-      await registerMailbox(home, 'seeyourai')
-      const ok = await askToRestart(ctx.stateDir, version, now, async m => { await messageBot(home, botsDir, name, m, { from: 'seeyourai', subject: 'Prepare for a restart' }); return true })
-      if (ok) asked.push(name)
-    } catch { /* one agent that cannot be asked must not stop the rest */ }
+  const failed: string[] = []
+  let mailbox: string | null = null
+  try {
+    await registerMailbox(home, 'seeyourai')
+  } catch (e) {
+    mailbox = why(e)
   }
-  return asked.length ? [`Asked to prepare for a restart (each is restarted when idle): ${asked.join(', ')}.`] : []
+  for (const name of bots) {
+    const f = declared.find(x => x.name === name)
+    if (!f) { failed.push(`${name} (no declaration in ${botsDir})`); continue }
+    try {
+      // The folder the tick reads it from: resolveBotContext's stateDir for a declared agent.
+      const botDir = declaredBotDir(home, name, f.env)
+      if (!existsSync(botDir)) throw new Error(`its folder ${botDir} is not there`)
+      let mailWhy: string | null = mailbox
+      const ok = await askToRestart(join(botDir, '.watchdog'), version, now, async m => {
+        if (mailbox) throw new Error(mailbox)
+        try {
+          await messageBot(home, botsDir, name, m, { from: 'seeyourai', subject: 'Prepare for a restart' })
+        } catch (e) {
+          mailWhy = why(e)
+          throw e
+        }
+        return true
+      })
+      if (ok) asked.push(name)
+      else failed.push(`${name} (recorded, but the mail was not delivered: ${mailWhy ?? 'unknown'}; restarted when idle in 2 hours)`)
+    } catch (e) {
+      failed.push(`${name} (${why(e)})`)
+    }
+  }
+  const lines: string[] = []
+  if (asked.length) lines.push(`Asked to prepare for a restart (each is restarted when idle): ${asked.join(', ')}.`)
+  if (failed.length) lines.push(`Could not ask to prepare for a restart: ${failed.join('; ')}. Restart each when it is idle with: seeyourai agent restart <agent>`)
+  return lines
+}
+
+export interface AgentHookOpts {
+  home: string
+  botsDir: string
+  /** The folder this install runs from (SELF_HARNESS): a checkout, or a binary's <home>/runtime/<build>. */
+  harnessDir: string
+  hasSession: (session: string) => Promise<boolean>
+  now?: () => number
+}
+
+/** `runningBots` and `afterUpdate` for runUpdate / runBinaryUpdate, as `seeyourai update` wires them. */
+export function updateAgentHooks(o: AgentHookOpts): {
+  runningBots: () => Promise<string[]>
+  afterUpdate: (bots: string[], version: string) => Promise<string[]>
+} {
+  return {
+    runningBots: () => botsOnThisHarness(o.botsDir, o.harnessDir, o.hasSession, { home: o.home }),
+    afterUpdate: (bots, version) => askRunningAgents(o.home, o.botsDir, bots, version, o.now?.()),
+  }
 }

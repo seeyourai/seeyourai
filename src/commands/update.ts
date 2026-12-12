@@ -27,7 +27,7 @@
 // updateVendored checks the ref out and prints how to commit the bump.
 
 import { real } from '../lib/system/service-file.ts'
-import { applyUpdate, botsLines, restoreHint, type ApplyDeps } from './update-apply.ts'
+import { agentsAfterUpdate, applyUpdate, restoreHint, type ApplyDeps } from './update-apply.ts'
 import { updateHolder } from './update-lock.ts'
 import { checkCheckout, defaultExec, describePlan, gitIn, planUpdate, short } from './update-plan.ts'
 import { fetchOfficialCommit } from './worker-maintenance.ts'
@@ -143,9 +143,7 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
     if (r.outcome === 'updated') {
       tail.push(`Updated: ${short(r.oldSha)} → ${short(r.newSha)}.`)
       if (r.todo) tail.push(r.todo)
-      const running = await d.runningBots().catch(() => [] as string[])
-      tail.push(...botsLines(running))
-      if (running.length && d.afterUpdate) tail.push(...await d.afterUpdate(running, short(r.newSha)).catch(() => [] as string[]))
+      tail.push(...await agentsAfterUpdate(d, short(r.newSha)))
     } else if (r.outcome === 'rolled-back') {
       tail.push(`UPDATE ROLLED BACK — the checkout is back at ${short(r.oldSha)}. Why: ${r.reason}`)
     } else if (r.outcome === 'rollback-unhealthy') {

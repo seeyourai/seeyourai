@@ -5,9 +5,9 @@
 // for the binary's. Nothing here reaches the network, launchd or a real dashboard.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   compressedAsset, describeBinaryPlan, parseGithubRelease, pickBinaryDownload, planBinaryUpdate, printedVersion, releaseAsset, releaseSource, releaseTag, sha256Of,
 } from '../src/lib/core/binary-install.ts'
@@ -18,6 +18,10 @@ import { EXIT } from '../src/commands/update-run.ts'
 import type { DaemonControl, HealthWant } from '../src/commands/update-apply.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { mkdtempSync } from './tmp'
+import { updateAgentHooks } from '../src/commands/restart-after-update.ts'
+import { RESTART_PENDING_FILE } from '../src/lib/bot/restart-after-update.ts'
+import { resolveBotContext } from '../src/lib/bot/config.ts'
+import { globalConfigPath } from '../src/lib/channels/operator.ts'
 
 describe('the rules', () => {
   test("this machine's release file", () => {
@@ -616,5 +620,89 @@ describe('the GitHub token', () => {
     const out: Exec = async () => ({ code: 1, stdout: '', stderr: 'not logged in' })
     expect(await githubToken({}, out, () => '/usr/bin/gh')).toBeNull()
     expect(await githubToken({}, neverRun, none)).toBeNull()
+  })
+})
+
+// --- the running agents are asked to restart onto the new code (SYA-608, SYA-634) ----------------
+// The deps `seeyourai update` passes (updateAgentHooks, as src/cli/machine.ts wires it), over a temp
+// home with declared agents. tmux is never asked: "running" is a fake hasSession.
+
+describe('seeyourai update, binary install: running agents are asked to prepare for a restart', () => {
+  /** Declares agents in <home>/bots; returns the harness folder this binary runs from. */
+  const declare = (agents: Record<string, Record<string, string>>) => {
+    for (const [name, env] of Object.entries(agents)) {
+      mkdirSync(join(home, 'bots'), { recursive: true })
+      writeFileSync(join(home, 'bots', `${name}.env`), Object.entries(env).map(([k, v]) => `${k}=${v}\n`).join(''))
+    }
+  }
+  const agentDir = (name: string) => { const d = join(root, 'agents', name); mkdirSync(d, { recursive: true }); return d }
+  const pendingOf = (name: string) => join(root, 'agents', name, '.watchdog', RESTART_PENDING_FILE)
+  const hooks = (running: Set<string>, harnessDir: string) => {
+    const asked: string[] = []
+    const h = updateAgentHooks({ home, botsDir: join(home, 'bots'), harnessDir, hasSession: async s => { asked.push(s); return running.has(s) }, now: () => 5000 })
+    return { ...h, asked }
+  }
+
+  test('every running agent on this binary (no SEEYOURAI_DIR, any runtime build, runtime/current) is asked and recorded; a checkout one and a stopped one are not', async () => {
+    const thisBuild = join(home, 'runtime', '2026.12.1-aaaa')
+    const oldBuild = join(home, 'runtime', '2026.11.9-bbbb')
+    for (const d of [thisBuild, oldBuild]) mkdirSync(d, { recursive: true })
+    const newBuild = join(home, 'runtime', '2026.12.2-cccc')
+    mkdirSync(newBuild, { recursive: true })
+    // After the swap the new binary has run once: current names its build, not this one.
+    symlinkSync('2026.12.2-cccc', join(home, 'runtime', 'current'))
+    const checkout = join(root, 'a-checkout')
+    mkdirSync(checkout)
+    declare({
+      helperbot: { BOT_DIR: agentDir('helperbot') },
+      oldbot: { BOT_DIR: agentDir('oldbot'), SEEYOURAI_DIR: oldBuild },
+      currentbot: { BOT_DIR: agentDir('currentbot'), SEEYOURAI_DIR: join(home, 'runtime', 'current'), TMUX_SESSION: 'currentbot-pane' },
+      checkoutbot: { BOT_DIR: agentDir('checkoutbot'), SEEYOURAI_DIR: checkout },
+      stoppedbot: { BOT_DIR: agentDir('stoppedbot') },
+    })
+    const h = hooks(new Set(['helperbot', 'oldbot', 'currentbot-pane', 'checkoutbot']), thisBuild)
+    expect(await run({}, { runningBots: h.runningBots, afterUpdate: h.afterUpdate })).toBe(EXIT.ok)
+    expect(text()).toContain('Updated: 2026.12.1 → 2026.12.2.')
+    expect(text()).toContain('Asked to prepare for a restart (each is restarted when idle): currentbot, helperbot, oldbot.')
+    expect(text()).not.toContain('Could not ask')
+    for (const name of ['helperbot', 'oldbot', 'currentbot']) {
+      expect(JSON.parse(readFileSync(pendingOf(name), 'utf8'))).toEqual({ version: '2026.12.2', askedAt: 5000 })
+      expect(readdirSync(join(home, 'mail', name, 'inbox')).length).toBe(1)
+    }
+    for (const name of ['checkoutbot', 'stoppedbot']) expect(existsSync(pendingOf(name))).toBe(false)
+    // The tick reads the record where resolveBotContext puts the agent's state.
+    const ctx = await resolveBotContext({ selfHarnessDir: thisBuild, botEnvPath: join(home, 'bots', 'helperbot.env'), botNameOverride: 'helperbot', env: { SEEYOURAI_HOME: home } })
+    expect(join(ctx.stateDir, RESTART_PENDING_FILE)).toBe(pendingOf('helperbot'))
+  })
+
+  test('an agent that cannot be asked is a printed line with the reason, and the others are still asked', async () => {
+    const thisBuild = join(home, 'runtime', '2026.12.1-aaaa')
+    mkdirSync(thisBuild, { recursive: true })
+    declare({ helperbot: { BOT_DIR: agentDir('helperbot') }, gonebot: { BOT_DIR: join(root, 'agents', 'not-there') } })
+    const h = hooks(new Set(['helperbot', 'gonebot']), thisBuild)
+    expect(await run({}, { runningBots: h.runningBots, afterUpdate: h.afterUpdate })).toBe(EXIT.ok)
+    expect(text()).toContain('Asked to prepare for a restart (each is restarted when idle): helperbot.')
+    expect(text()).toMatch(/Could not ask to prepare for a restart: gonebot \(its folder .*not-there is not there\)/)
+    expect(existsSync(pendingOf('helperbot'))).toBe(true)
+  })
+
+  test('a failing ask or roster is a line, not silence; the update still succeeds', async () => {
+    expect(await run({}, { runningBots: async () => ['helperbot'], afterUpdate: async () => { throw new Error('boom') } })).toBe(EXIT.ok)
+    expect(text()).toContain('Could not ask the running agents to prepare for a restart (boom)')
+    out.length = 0
+    expect(await run({ force: true }, { runningBots: async () => { throw new Error('no roster') } })).toBe(EXIT.ok)
+    expect(text()).toContain('Could not tell which agents are running (no roster)')
+  })
+
+  test('the owner setting off: said so, nothing recorded', async () => {
+    const thisBuild = join(home, 'runtime', '2026.12.1-aaaa')
+    mkdirSync(thisBuild, { recursive: true })
+    declare({ helperbot: { BOT_DIR: agentDir('helperbot') } })
+    mkdirSync(dirname(globalConfigPath(home)), { recursive: true })
+    writeFileSync(globalConfigPath(home), 'RESTART_AGENTS_AFTER_UPDATE=off\n')
+    const h = hooks(new Set(['helperbot']), thisBuild)
+    expect(await run({}, { runningBots: h.runningBots, afterUpdate: h.afterUpdate })).toBe(EXIT.ok)
+    expect(text()).toContain('RESTART_AGENTS_AFTER_UPDATE is off')
+    expect(existsSync(pendingOf('helperbot'))).toBe(false)
   })
 })

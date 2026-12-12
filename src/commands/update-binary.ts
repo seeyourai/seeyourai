@@ -32,7 +32,7 @@ import {
   releaseAsset, releaseSource, sha256Of, SUMS_ASSET, type ReleaseFile, type ReleaseSource,
 } from '../lib/core/binary-install.ts'
 import { execCapture, type ExecResult } from '../lib/system/proc.ts'
-import { botsLines, type DaemonControl } from './update-apply.ts'
+import { agentsAfterUpdate, type DaemonControl } from './update-apply.ts'
 import { EXIT, withRunFrame, type FrameDeps, type FrameOpts } from './update-run.ts'
 import type { UpdateState } from './update-state.ts'
 
@@ -366,9 +366,7 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
       if (outcome === 'updated') {
         tail.push(plan.kind === 'change' && plan.direction === 'reinstall' ? `Reinstalled: ${target}.` : plan.kind === 'change' && plan.direction === 'downgrade' ? `Downgraded: ${o.current} → ${target}.` : `Updated: ${o.current} → ${target}.`)
         if (todo) tail.push(todo)
-        const running = await d.runningBots().catch(() => [] as string[])
-        tail.push(...botsLines(running))
-        if (running.length && d.afterUpdate) tail.push(...await d.afterUpdate(running, target).catch(() => [] as string[]))
+        tail.push(...await agentsAfterUpdate(d, target))
         tail.push(`The folders older builds wrote in ${join(o.home, 'runtime')}/ can be deleted once nothing runs them.`)
       } else if (outcome === 'rolled-back') {
         tail.push(`UPDATE ROLLED BACK — ${o.binary} is ${o.current} again. Why: ${reason}`)
