@@ -39,6 +39,7 @@ import { frontmatter } from '../bot/inspect.ts'
 import type { BoardTask } from '../bot/board-model.ts'
 import type { JobPackage } from './run-record.ts'
 import { SKILLS_PLUGIN_NAME } from './job-command.ts'
+import type { PackagePart, PackageSkillView, PackageView } from './package-view-types.ts'
 import { badPackagePath, readTarGz, writeTarGz, type TarFile } from './package-tar.ts'
 
 export const PACKAGE_LIMITS = {
@@ -97,7 +98,7 @@ export interface BuiltPackage {
   mcpServers: string[]
 }
 
-export type PackagePart = 'manifest' | 'instructions' | 'skills' | 'memory' | 'card' | 'mcp'
+export type { PackagePart, PackageSkillView, PackageView }
 
 export const sha256 = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex')
 
@@ -528,6 +529,51 @@ export function describePackage(b: BuiltPackage): string {
   const rows = b.parts.map(p => `  ${p.path}  ${kb(p.bytes)}`)
   const warn = b.warnings.map(w => `Warning: ${w}`)
   return `${rows.join('\n')}\n${warn.length ? `${warn.join('\n')}\n` : ''}Package: ${packageWords(b.record)}\n`
+}
+
+/** The key: value lines of a cleaned SKILL.md front matter (the packer writes each as one plain value). */
+function skillFront(text: string): Record<string, string> {
+  const m = /^---\n([\s\S]*?)---\n/.exec(text)
+  const out: Record<string, string> = {}
+  for (const line of (m?.[1] ?? '').split('\n')) {
+    const i = line.indexOf(':')
+    if (i <= 0) continue
+    const v = line.slice(i + 1).trim()
+    let val = v
+    if (v.startsWith('"')) { try { val = String(JSON.parse(v)) } catch { /* keep as written */ } }
+    out[line.slice(0, i)] = val
+  }
+  return out
+}
+
+/**
+ * The package as a view: every file with its part, size and hash, the skills with their cleaned front matter and
+ * the warnings that belong to each (removed keys, a skill left out and why). File contents are those of the real
+ * package (read back from the archive that would be sent), so nothing is shown that would not be sent.
+ * `content: false` leaves the text out (the CLI and the preview route need only the list).
+ */
+export function packageView(b: BuiltPackage, o: { content?: boolean } = {}): PackageView {
+  const byPath = new Map(readTarGz(b.gz, { maxCompressed: PACKAGE_LIMITS.totalBytes + 64 * 1024, maxBytes: PACKAGE_LIMITS.totalBytes + 64 * 1024, maxFiles: PACKAGE_LIMITS.files }).map(f => [f.path, f.data]))
+  const files = b.parts.map(p => {
+    const data = byPath.get(p.path) ?? Buffer.alloc(0)
+    return { path: p.path, part: p.part, bytes: p.bytes, sha256: sha256(data), ...(o.content ? { content: data.toString('utf8') } : {}) }
+  })
+  const skills = new Map<string, PackageSkillView>()
+  for (const f of b.parts.filter(p => p.part === 'skills')) {
+    const name = f.path.split('/')[1] ?? ''
+    const v = skills.get(name) ?? { name, front: {}, files: [], notes: [] }
+    v.files.push(f.path)
+    if (/^skills\/[^/]+\/SKILL\.md$/.test(f.path)) v.front = skillFront((byPath.get(f.path) ?? Buffer.alloc(0)).toString('utf8'))
+    skills.set(name, v)
+  }
+  const leftOut: { name: string; why: string }[] = []
+  for (const w of b.warnings) {
+    const out = /^skill '([^']+)' was left out: (.*)$/.exec(w)
+    if (out) { leftOut.push({ name: out[1]!, why: out[2]! }); continue }
+    const m = /^skills\/([^/]+)\/(.*)$/.exec(w)
+    if (m) skills.get(m[1]!)?.notes.push(`${m[1]}/${m[2]}`)
+  }
+  return { text: describePackage(b), package: b.record, files, skills: [...skills.values()], leftOut, warnings: b.warnings, mcpServers: b.mcpServers, hasSharedIndex: b.parts.some(p => p.path === 'memory/shared-MEMORY.md') }
 }
 
 /** "7 files, 12 KB, 3fa9c1d2e4b5" */

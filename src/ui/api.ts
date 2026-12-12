@@ -1,3 +1,4 @@
+import type { PackageView } from '../lib/jobs/package-view-types.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import type { PreflightResult } from '../lib/harness/preflight-types.ts'
 import type { HarnessSwitchStatus } from '../lib/harness/switch-status.ts'
@@ -1314,6 +1315,9 @@ export const api = {
   },
   skillSources: (bot: string) => getJSON<SkillSourcesReport>(`/api/bot-skill-sources?bot=${encodeURIComponent(bot)}`),
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
+  /** Owner only: what this agent would take to a worker, from the real packer, with each file's text. */
+  agentPackage: (bot: string, sharedIndex = false) =>
+    getJSON<PackageView>(`/api/jobs/package?bot=${encodeURIComponent(bot)}${sharedIndex ? '&memory=shared%3Aindex' : ''}`),
   checks: (bot: string) => getJSON<BotChecks>(`/api/bot/${encodeURIComponent(bot)}/checks`),
   context: (bot: string) => getJSON<BotContextBreakdown>(`/api/bot/${encodeURIComponent(bot)}/context`),
   files: (bot: string, path: string) =>

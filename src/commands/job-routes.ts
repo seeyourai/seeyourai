@@ -39,7 +39,7 @@ import { changeBoard, loadBoard, resolveCardId } from '../lib/bot/board.ts'
 import { HUMAN, isDone, isHuman } from '../lib/bot/board-model.ts'
 import { cardBrief } from '../lib/jobs/job-card.ts'
 import { cardTier, cardWorker, inProgressLane } from '../lib/jobs/card-where.ts'
-import { buildAgentPackage, describePackage, PackageError, parseMemoryList, type BuiltPackage } from '../lib/jobs/agent-package.ts'
+import { buildAgentPackage, packageView, PackageError, parseMemoryList, type BuiltPackage } from '../lib/jobs/agent-package.ts'
 import type { BoardTask } from '../lib/bot/board-model.ts'
 import { loadAllowedHosts, saveAllowedHosts, validateAllowHosts } from '../lib/jobs/allow-hosts.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
@@ -567,8 +567,14 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     return sdkTerms(url, o)
   }
   if (p === '/api/jobs/package') {
-    if (req.method !== 'POST') return no('POST only', 405)
-    return previewPackage(req, o)
+    if (req.method === 'GET') {
+      // The Package view on an agent's page: the same package with every file's text, so only the owner reads it.
+      const refused = requireOwnerSession(ctx)
+      if (refused) return refused
+      return previewPackage({ bot: url.searchParams.get('bot') ?? '', ...(url.searchParams.get('card') ? { card: url.searchParams.get('card')! } : {}), ...(url.searchParams.get('memory') ? { memory: url.searchParams.get('memory')! } : {}) }, o, true)
+    }
+    if (req.method !== 'POST') return no('GET or POST only', 405)
+    return previewPackage(await body(req), o, false)
   }
   const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel|answer|say))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
@@ -1072,8 +1078,7 @@ function memoryOf(raw: unknown): string[] {
 const primaryName = (): string => hostname().replace(/\.local$/i, '')
 
 /** `seeyourai job package`: what would be sent for this agent, card and notes, built the way a job's is, and not sent. */
-async function previewPackage(req: Request, o: JobRouteOpts): Promise<Response> {
-  const b = await body(req)
+async function previewPackage(b: Record<string, unknown> | null | undefined, o: JobRouteOpts, content: boolean): Promise<Response> {
   const bot = typeof b?.bot === 'string' ? b.bot : ''
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(bot)) return no('which agent? send {bot}', 400)
   const ref = await resolveBotRef(bot, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
@@ -1093,5 +1098,5 @@ async function previewPackage(req: Request, o: JobRouteOpts): Promise<Response> 
   } catch (e) {
     return no(e instanceof Error ? e.message : String(e), e instanceof PackageError ? 422 : 500)
   }
-  return Response.json({ text: describePackage(built), package: built.record, files: built.parts }, nostore)
+  return Response.json(packageView(built, { content }), nostore)
 }
