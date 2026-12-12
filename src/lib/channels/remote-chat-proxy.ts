@@ -255,10 +255,10 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
         // `return await`: a rejection must land in THIS try, not escape it.
         if (op === 'send') return await send(peer, addr, tid, req, sender)
         if (op === 'attach') return await attach(peer, addr, tid, req, sender)
-        if (op === 'react') return await react(peer, addr, tid, req)
+        if (op === 'react') return await react(peer, addr, tid, req, sender)
         if (op === 'edit') return await editMsg(peer, addr, tid, req)
         if (op === 'delete') return await deleteMsg(peer, addr, tid, req)
-        if (op === 'answer') return await answer(peer, addr, tid, req)
+        if (op === 'answer') return await answer(peer, addr, tid, req, sender)
         if (op === 'search') {
           if (m !== 'GET') throw new ProxyError(405, 'GET only')
           const q = normalizeQuery(url.searchParams.get('q'))
@@ -345,7 +345,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
   }
 
-  async function react(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request): Promise<Response> {
+  async function react(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request, sender?: Sender): Promise<Response> {
     if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
     const raw = await readCapped(req, 4096)
     let b: { target?: unknown; emoji?: unknown; remove?: unknown }
@@ -357,7 +357,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     const out: { target: string; emoji: string; remove?: boolean } = { target: b.target, emoji: b.emoji }
     if (b.remove !== undefined) out.remove = b.remove
     const res = await call(peer, addr.bot, ['threads', tid, 'react'], {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(out), timeout: writeTimeoutMs,
+      method: 'POST', headers: { 'content-type': 'application/json', ...senderHeader(sender) }, body: JSON.stringify(out), timeout: writeTimeoutMs,
     })
     const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
@@ -391,7 +391,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
   }
 
-  async function answer(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request): Promise<Response> {
+  async function answer(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request, sender?: Sender): Promise<Response> {
     if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
     const raw = await readCapped(req, 4096)
     let b: { card?: unknown; choice?: unknown; surface?: unknown }
@@ -401,7 +401,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     const surface = parseSurface(b.surface)
     // Re-serialised: only these fields cross.
     const res = await call(peer, addr.bot, ['threads', tid, 'answer'], {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ card: b.card, choice: b.choice, ...(surface ? { surface } : {}) }), timeout: writeTimeoutMs,
+      method: 'POST', headers: { 'content-type': 'application/json', ...senderHeader(sender) }, body: JSON.stringify({ card: b.card, choice: b.choice, ...(surface ? { surface } : {}) }), timeout: writeTimeoutMs,
     })
     const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })

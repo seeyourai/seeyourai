@@ -13,7 +13,9 @@ import { cleanDeviceName, newDeviceId, removeDevice, renameDevice } from '../src
 import { createDeviceRequestStore, mintDeviceSession, revokeSessionByHandle, type PublicDeviceRequest } from '../src/lib/access/device-requests.ts'
 import { DEVICE_ID_RE, parseDeviceId, parseSender, readSenderHeader, senderHeader, senderLabel, shortDeviceId, SENDER_HEADER } from '../src/lib/channels/sender.ts'
 import { senderOf } from '../src/lib/channels/sender-request.ts'
-import { readThread } from '../src/commands/chat.ts'
+import { appendThreadLine, readThread } from '../src/commands/chat.ts'
+import { checkDecision, type Decision } from '../src/lib/channels/chat-decision.ts'
+import { reactionDeliveries } from '../channels/web/reactions.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { findPeer, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
 import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
@@ -180,6 +182,53 @@ describe('device_id: the identity of an approved device, not its label', () => {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'hi', device_id: 'dev_aaaaaaaaaaaaaaaaaaaaaaaaaa' }),
     }), { access: 'full', via: 'perimeter', signIn: false })
     expect((await readThread(home, 'helperbot', 'main'))[0]).not.toHaveProperty('device_id')
+  })
+})
+
+describe('card taps and reactions carry the same sender as a typed message', () => {
+  const CARD = (checkDecision({ question: 'Post it now?', choices: ['Yes', 'No'] }) as { decision: Decision }).decision
+  const route = (signIn: boolean) => webRoute({ port: 0, seeyouraiHome: home, hasSession: async () => signIn })
+  const post = (path: string, body: object, headers: Record<string, string>, ctx: object) => route(true)(new Request(`http://h/api/chat/helperbot/threads/main/${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': ANDROID, ...headers }, body: JSON.stringify(body),
+  }), ctx as never)
+  const seed = async () => {
+    await appendThreadLine(home, 'helperbot', 'main', { direction: 'out' as const, text: 'Post it now?', ts: new Date().toISOString(), id: 'c0ffee01', decision: CARD })
+    await appendThreadLine(home, 'helperbot', 'main', { direction: 'out' as const, text: 'hello', ts: new Date().toISOString(), id: 'b0ffee02' })
+  }
+  const fields = (l: Record<string, unknown>) => ({ device: l.device, via: l.via, auth: l.auth, device_id: l.device_id })
+
+  test('an approved device: answer and reaction stamp exactly what a typed message does; page-supplied values are ignored', async () => {
+    const m = await mintDeviceSession(authDir(home), request({ name: 'Demo phone' }), { shortSignIn: false, ttlMs: 60_000, now: Date.now() })
+    const headers = { cookie: `sya_session=${m!.token}` }
+    const ctx = { access: 'full', via: 'session', signIn: true }
+    await seed()
+    const fake = { device: 'Fake', via: 'elsewhere', auth: 'passkey', device_id: 'dev_aaaaaaaaaaaaaaaaaaaaaaaaaa' }
+    expect((await post('answer', { card: 'c0ffee01', choice: 0, ...fake }, headers, ctx))!.status).toBe(200)
+    expect((await post('react', { target: 'b0ffee02', emoji: '👍', ...fake }, headers, ctx))!.status).toBe(200)
+    expect((await post('send', { text: 'hi' }, headers, ctx))!.status).toBe(200)
+    const lines = (await readFile(join(home, 'channels', 'helperbot', 'web', 'threads', 'main.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l))
+    const typed = lines.find(l => l.text === 'hi')!
+    const answer = lines.find(l => l.choice === 0)!
+    const reaction = lines.find(l => l.kind === 'reaction')!
+    expect(typed.device_id).toMatch(DEVICE_ID_RE)
+    expect(fields(answer)).toEqual(fields(typed))
+    expect(fields(reaction)).toEqual(fields(typed))
+    expect(typed.auth).toBe('approved device')
+    // What the channel hands the agent for the reaction carries them too.
+    const [d] = reactionDeliveries(lines, lines.indexOf(reaction))
+    expect(d!.sender).toEqual(fields(typed))
+  })
+  test('no signed-in identity: nothing but the network labels, never a made-up id', async () => {
+    await seed()
+    const ctx = { access: 'full', via: 'perimeter', signIn: false }
+    const fake = { device_id: 'dev_aaaaaaaaaaaaaaaaaaaaaaaaaa', auth: 'passkey' }
+    await post('answer', { card: 'c0ffee01', choice: 1, ...fake }, {}, ctx)
+    await post('react', { target: 'b0ffee02', emoji: '👍', ...fake }, {}, ctx)
+    const lines = (await readFile(join(home, 'channels', 'helperbot', 'web', 'threads', 'main.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l))
+    for (const l of [lines.find(x => x.choice === 1)!, lines.find(x => x.kind === 'reaction')!]) {
+      expect(l).not.toHaveProperty('device_id')
+      expect(l.auth).toBe('trusted network')
+    }
   })
 })
 
@@ -377,7 +426,10 @@ describe('relayed from another computer', () => {
         const addr = { bot: 'helperbot', host: 'demo-host', address: 'helperbot@demo-host' }
         const form = new FormData()
         form.append('file', new File(['x'], 'a.txt', { type: 'text/plain' }))
-        const r = path === 'send'
+        const json = (b: object) => new Request(url.href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+        const r = path === 'answer' ? json({ card: 'c0ffee01', choice: 0, device: 'Fake' })
+          : path === 'react' ? json({ target: 'b0ffee02', emoji: '👍', device: 'Fake' })
+          : path === 'send'
           ? new Request(url.href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'hi', device: 'Owner laptop' }) })
           : new Request(url.href, { method: 'POST', body: form })
         expect((await proxy.handle(r, url, addr, `threads/main/${path}`, sender)).status).toBe(200)
@@ -388,6 +440,13 @@ describe('relayed from another computer', () => {
       const got = await viaProxy({ device: 'Demo phone · Chrome on Android', via: 'this computer', auth: 'passkey' })
       expect(readSenderHeader(new Request('http://x', { headers: { [SENDER_HEADER]: got.header! } }))).toEqual({ device: 'Demo phone · Chrome on Android', auth: 'passkey' })
       expect(JSON.parse(got.body)).toEqual({ text: 'hi' })
+    })
+    test('a relayed card answer and reaction carry it too, and not what the body claims', async () => {
+      for (const path of ['answer', 'react']) {
+        const got = await viaProxy({ device: 'Demo phone', auth: 'passkey' }, path)
+        expect(readSenderHeader(new Request('http://x', { headers: { [SENDER_HEADER]: got.header! } }))).toEqual({ device: 'Demo phone', auth: 'passkey' })
+        expect(got.body).not.toContain('Fake')
+      }
     })
     test('attach carries it too', async () => {
       expect((await viaProxy({ device: 'Safari on macOS', auth: 'password' }, 'attach')).header).not.toBeNull()

@@ -430,7 +430,7 @@ function newInbound(f: string, seen: number): { total: number; items: Inbound[];
   // A human's reaction is delivered as a note at the position of its line.
   // Only when the new lines hold one is the whole file parsed (a note needs
   // the target's text, which can be anywhere above).
-  const notes = new Map<number, { text: string; ts: string; target: string }>()
+  const notes = new Map<number, { text: string; ts: string; target: string; sender: Record<string, unknown> }>()
   if (lines.slice(seen).some(l => l.includes('"reaction"'))) {
     for (const d of reactionDeliveries(parseLines(lines.join('\n')), seen)) notes.set(d.index, d)
   }
@@ -444,7 +444,8 @@ function newInbound(f: string, seen: number): { total: number; items: Inbound[];
     }
     const note = notes.get(i)
     if (note) {
-      items.push({ index: i, content: note.text, meta: { id: `reaction-${note.target}-${i}`, ts: note.ts, thread: tid, kind: 'reaction', reaction_to: note.target } })
+      const rs = parseSender(note.sender)
+      items.push({ index: i, content: note.text, meta: { id: `reaction-${note.target}-${i}`, ts: note.ts, thread: tid, kind: 'reaction', reaction_to: note.target, ...(rs?.device ? { device: rs.device } : {}), ...(rs?.via ? { via: rs.via } : {}), ...(rs?.auth ? { auth: rs.auth } : {}), ...(rs?.device_id ? { device_id: rs.device_id } : {}) } })
       continue
     }
     if (isEdit(rec)) {
