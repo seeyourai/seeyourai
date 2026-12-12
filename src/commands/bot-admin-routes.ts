@@ -42,10 +42,11 @@ import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { trustCodexWorkspace } from '../lib/harness/codex.ts'
 import { trustAgyWorkspace } from '../lib/harness/agy-trust.ts'
-import { clearTrustGrant, writeTrustGrant } from '../lib/harness/trust-grant.ts'
+import { clearSwitchRecord, newSwitchRecord, readSwitchRecord, switchStatusOf, writeSwitchRecord } from './harness-switch-watch.ts'
+import { clearTrustGrant, stateInsideBotDir, writeTrustGrant } from '../lib/harness/trust-grant.ts'
 import { codexModels } from '../lib/harness/codex-models.ts'
 import { sdkAuthFileOf, sdkKeyConfigured } from '../lib/harness/sdk-auth.ts'
-import { claudeImports, HarnessError, PICKS, pickedOf, preflight, readHarnessState, realPreflightDeps, realProbe, switchHarness, type PreflightDeps, type Picked, type HarnessChoice, type HarnessProbe } from './bot-harness.ts'
+import { claudeImports, HarnessError, modelInCmd, PICKS, pickedOf, preflight, readHarnessState, realPreflightDeps, realProbe, switchHarness, type PreflightDeps, type Picked, type HarnessChoice, type HarnessProbe } from './bot-harness.ts'
 import { RestartQueue, useSharedRestartQueue } from './restart-queue.ts'
 import { fleetRequestRoutes } from './fleet-routes.ts'
 import { staleBots } from './stale-bots.ts'
@@ -207,6 +208,15 @@ async function dashboardServiceRoute(req: Request, url: URL, ctx: RouteCtx, o: B
  */
 export function cliCommand(compiled: boolean, harnessDir: string, args: readonly string[]): string[] {
   return compiled ? [process.execPath, ...args] : [...devCliRun(process.execPath, harnessDir), ...args]
+}
+
+/** The restart every "restart this agent" path uses (the button, Switch & restart, and a switch rolled back). */
+export const restartAgentDefault = (o: BotAdminOpts, home: string) => async (b: string): Promise<{ ok: boolean; error?: string }> => {
+  if (!o.givenHarnessDir) return { ok: false, error: 'this dashboard cannot restart it' }
+  const busy = await botBusy(home, b)
+  if (busy) return { ok: false, error: busy }
+  const res = await restartNow(o, b)
+  return { ok: res.code === 0, ...(res.code === 0 ? {} : { error: `restart failed (code ${res.code})` }) }
 }
 
 const restartNow = (o: BotAdminOpts, name: string) =>
@@ -590,6 +600,16 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       return failed(err, 500)
     }
   }
+  const switchPath = /^\/api\/bot\/([A-Za-z0-9._-]+)\/harness\/switch$/.exec(url.pathname)
+  if (switchPath) {
+    // How the last "Switch & restart" is going: starting, working, or switched back and why. Same gate as the other harness routes.
+    if (!hasFullAccess(ctx.access)) return Response.json({ error: 'not allowed from this device' }, { status: 403 })
+    if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
+    const home = homeOf(o)
+    const bot = switchPath[1]!
+    if (!(await Bun.file(botEnvPath(o.botsDir ?? botsDirOf(home), bot)).exists())) return Response.json({ error: `unknown agent: ${bot} (unknown bot)` }, { status: 404 })
+    return Response.json({ bot, ...switchStatusOf(providerStateDir(home, bot)) }, nostore)
+  }
   const harnessPath = /^\/api\/bot\/([A-Za-z0-9._-]+)\/harness$/.exec(url.pathname)
   if (harnessPath) {
     // Which tool the bot runs on: the ones this computer has, and a switch (bot-harness.ts). Full access only.
@@ -629,7 +649,10 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       const before = await readFile(envPath, 'utf8')
       const raw = parseEnvFile(before)
       const was = pickedOf(raw)
+      if (want?.restart === true && stateInsideBotDir(stateDir, declaredBotDir(home, bot, raw))) return Response.json({ error: 'the agent state folder is inside the agent folder' }, { status: 400 })
+      const pending = readSwitchRecord(stateDir) // a switch still being checked: its way back stays the original
       const r = await switchHarness({ envPath, bot, seeyouraiHome: home, harnessDir: o.harnessDir }, body ?? {}, probe)
+      if (r.changed && want?.restart !== true) clearSwitchRecord(stateDir) // a change with no restart is not a switch to check
       if (r.changed) clearTrustGrant(stateDir) // a grant is for the switch that made it, nothing earlier
       // Only for a real move to that tool, and after the switch is saved; if trusting fails the switch is undone.
       if (wantTrust && r.changed && wantTrust !== was) {
@@ -647,15 +670,13 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       let restarted = false
       let restartError: string | undefined
       if (want?.restart === true && r.changed) {
-        const did = await (o.deps?.restartAgent ?? (async b => {
-          if (!o.givenHarnessDir) return { ok: false, error: 'this dashboard cannot restart it' }
-          const busy = await botBusy(home, b)
-          if (busy) return { ok: false, error: busy }
-          const res = await restartNow(o, b)
-          return { ok: res.code === 0, ...(res.code === 0 ? {} : { error: `restart failed (code ${res.code})` }) }
-        }))(bot).catch(e => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+        // Kept so a tick can check the agent came up and switch it back if not (harness-switch-watch.ts).
+        const fromModel = was === 'ollama' ? raw.BOT_PROVIDER_MODEL ?? null : was === 'claude-agent-sdk' ? null : modelInCmd(was, raw.BOT_CMD)
+        writeSwitchRecord(stateDir, newSwitchRecord({ from: pending?.from ?? was, fromModel: pending ? pending.fromModel : fromModel, to: r.current, model: r.model }, (o.clock ?? Date.now)()))
+        const did = await (o.deps?.restartAgent ?? restartAgentDefault(o, home))(bot).catch(e => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
         restarted = did.ok
         restartError = did.error
+        if (!did.ok) clearSwitchRecord(stateDir) // nothing was started: nothing to check
       }
       return Response.json({ ok: true, ...r, restart: r.changed && !restarted, restarted, ...(restartError ? { restartError } : {}) }, nostore)
     } catch (err) {
@@ -684,7 +705,9 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
         const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'change the model provider while the computer skips permission checks')
         if (notOwner) return notOwner
       }
-      return Response.json({ ok: true, ...saveProvider(paths, body ?? {}) }, nostore)
+      const saved = saveProvider(paths, body ?? {})
+      clearSwitchRecord(providerStateDir(home, bot)) // saved with no restart: not a switch to check
+      return Response.json({ ok: true, ...saved }, nostore)
     } catch (err) {
       return failed(err, err instanceof ProviderSaveError ? err.status : 500)
     }

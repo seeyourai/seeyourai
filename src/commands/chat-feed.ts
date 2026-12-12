@@ -44,7 +44,7 @@ import { readTail } from '../lib/claude/transcript.ts'
 import { watchOffThread } from '../lib/core/off-thread-watch.ts'
 import { splitMarkers, stripMarkers } from '../lib/channels/chat-markers.ts'
 import { APP_THREAD } from './app-api.ts'
-import { chatDir, threadsDir } from './chat.ts'
+import { chatDir, HIDDEN_THREADS, threadsDir } from './chat.ts'
 import { PERMISSIONS_FILE } from '../lib/channels/permission-log.ts'
 import { noticeHref, shortPreview, terminalText, type PermissionEventKind } from '../lib/channels/permission-notice.ts'
 import { agentRelays, createPermissionWatch, type PermissionEvent, type PermissionWatch } from './permission-watch.ts'
@@ -106,7 +106,7 @@ export const FEED_HELD_SCAN_MS = 2_000
 export const FEED_RESCAN_MS = 60_000
 export const FEED_IDLE_STOP_MS = 10 * 60_000
 /** Threads whose "out" lines are not for this dashboard's person. */
-export const FEED_SKIP_THREADS: ReadonlySet<string> = new Set([APP_THREAD])
+export const FEED_SKIP_THREADS: ReadonlySet<string> = new Set([APP_THREAD, ...HIDDEN_THREADS])
 
 export interface WatchHandle { close(): void }
 

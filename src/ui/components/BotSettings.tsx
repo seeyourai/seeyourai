@@ -6,6 +6,7 @@ import { api, modelMix, modelNotes, money, relative, shortModel, type BotHarness
 import { agyModel } from '../run-label.ts'
 import { botTerminalHref } from '../bot-tabs.ts'
 import type { PreflightItem, PreflightResult } from '../../lib/harness/preflight-types.ts'
+import { switchStatusLine, type HarnessSwitchStatus } from '../../lib/harness/switch-status.ts'
 import { choicesFor, choicesKey, modelAfterSwitch, received, type Loaded } from '../model-choices-state.ts'
 import { sameOllamaModel } from '../../lib/harness/ollama-models.ts'
 import { usePoll } from '../hooks.ts'
@@ -306,6 +307,16 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const [busy, setBusy] = useState(false)
   const [restartDue, setRestartDue] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // After Switch & restart: is it coming up, or was it switched back (and why)? Asked while it is in progress, once on opening.
+  const [sw, setSw] = useState<HarnessSwitchStatus | null>(null)
+  const [watchSwitch, setWatchSwitch] = useState(false)
+  useEffect(() => {
+    let live = true
+    const read = () => api.botHarnessSwitch(bot).then(r => { if (live) { setSw(r); setWatchSwitch(r.status === 'starting' || r.status === 'working') } }, () => {})
+    void read()
+    const t = watchSwitch ? setInterval(() => { void read() }, 5000) : undefined
+    return () => { live = false; if (t) clearInterval(t) }
+  }, [bot, watchSwitch])
   // Which tools this computer has: only an owner with full access is told (the switch needs it too).
   useEffect(() => {
     let live = true
@@ -378,7 +389,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
         const r = await api.setBotHarness(bot, target, pick, target === 'codex' && (!effort || levels.includes(effort)) ? effort : undefined, { trust: trustMissing && trustBox, restart: true })
         setCurrent(target); setSaved(r.model ?? ''); setPick(r.model ?? '')
         if (r.restartError) setErr(`Switched, but it did not restart: ${r.restartError}`)
-        if (r.restarted) { setRestartDue(false); setSavedEffort(target === 'codex' ? effort : ''); return }
+        if (r.restarted) { setWatchSwitch(true); setSw({ status: 'starting', to: target, deadline: 0 }); setRestartDue(false); setSavedEffort(target === 'codex' ? effort : ''); return }
       } else {
         const r = await api.setBotModel(bot, pick, target === 'codex' && effort !== savedEffort ? effort : undefined); setSaved(r.configured ?? '')
       }
@@ -421,6 +432,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
       {switching && <PreflightList label={label(target)} items={pf?.key === pfKey ? pf.result?.items ?? null : null} error={pfError} />}
       {switching && <div className={`${NOTE} mt-1.5`}>{target === 'ollama' ? 'Web chat and schedules keep working.' : target === 'claude-code' ? 'Every channel works again.' : 'Web chat, Talk, mail and schedules keep working.'} Switching back later restores the model it had here.</div>}
       {err && <ErrorBox error={err} />}
+      {switchStatusLine(sw) && <div data-testid="switch-status" role="status" className={`${sw?.status === 'switched-back' ? 'text-warn' : NOTE} mt-1.5 text-sm`}>{switchStatusLine(sw)}</div>}
       {restartDue && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <span className="text-sm text-warn">⚠️ Saved to disk — restart to apply.</span>
@@ -428,7 +440,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
         </div>
       )}
       <div className={`${NOTE} mt-1.5`}>
-        {loading ? `Asking ${tool.name} which models it has…` : choices?.error && !listed.length ? `${tool.name} could not list its models here (${choices.error}).` : 'Takes effect at the next restart.'}
+        {loading ? `Asking ${tool.name} which models it has…` : choices?.error && !listed.length ? `${tool.name} could not list its models here (${choices.error}).` : switching ? '' : 'Takes effect at the next restart.'}
         {target === 'grok' && ' Third-party models inside Grok Build are billed separately.'}
         {target === 'antigravity' && ' The effort is part of each model.'}
         {target === 'claude-code' && ' Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.'}

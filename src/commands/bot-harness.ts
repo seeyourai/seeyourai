@@ -125,7 +125,7 @@ export function remember(text: string, id: Picked, kept: Record<string, string |
   return `${rest}${rest === '' || rest.endsWith('\n') ? '' : '\n'}${lines.join('\n')}\n`
 }
 
-const modelInCmd = (id: Picked, cmd: string | undefined): string | null => {
+export const modelInCmd = (id: Picked, cmd: string | undefined): string | null => {
   if (!cmd) return null
   const m = id === 'grok' || id === 'codex' ? /(?:^|\s)(?:--model|-m)(?:=|\s+)('[^']*'|"[^"]*"|\S+)/.exec(cmd) : /(?:^|\s)--model(?:=|\s+)('[^']*'|"[^"]*"|\S+)/.exec(cmd)
   return m ? m[1]!.replace(/^['"]|['"]$/g, '') : null
@@ -354,7 +354,7 @@ export const realPreflightDeps = (to: Picked, userHome = homedir()): PreflightDe
   repoRoot: dir => { for (let d = dir; ; d = dirname(d)) { if (existsSync(join(d, '.git'))) return d; if (dirname(d) === d) return null } },
 })
 
-const TOOL_OF: Record<Picked, AiToolId> = { 'claude-code': 'claude-code', 'claude-agent-sdk': 'claude-code', antigravity: 'antigravity', grok: 'grok', codex: 'codex', ollama: 'ollama' }
+export const TOOL_OF: Record<Picked, AiToolId> = { 'claude-code': 'claude-code', 'claude-agent-sdk': 'claude-code', antigravity: 'antigravity', grok: 'grok', codex: 'codex', ollama: 'ollama' }
 
 /** What switching to `to` costs that the agent has today, as the Settings panel always said it. Telegram only counts for an agent that uses it. */
 export function switchGaps(state: HarnessState, to: Picked): Lack[] {

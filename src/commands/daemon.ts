@@ -5,6 +5,9 @@ import { maybeGzip } from './compress.ts'
 import { withFrameGuard } from './frame-guard.ts'
 import { sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import { createSwitchWatch, realSwitchWatchDeps, type SwitchWatch, type SwitchWatchDeps } from './harness-switch-watch.ts'
+import { restartAgentDefault } from './bot-admin-routes.ts'
+import { localAiSetupReader } from './ai-setup.ts'
 import { assets } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit } from '../lib/system/daemon-unit.ts'
@@ -95,6 +98,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   tailnet?: Tailnet
   /** How often open jobs are swept for lost, timed-out and revoked workers (ms; default 15 s). */
   jobSweepMs?: number
+  /** After "Switch & restart": checks the agent came up and switches it back if not (commands/harness-switch-watch.ts). false = none; an object replaces parts of it, for a test. */
+  switchWatch?: false | Partial<SwitchWatchDeps>
   /** Instances you can talk to (commands/instances.ts); default one on this home. */
   instances?: InstanceService
   /** How often their tool calls and mail are served (ms; default 500; 0 = never, tests). */
@@ -278,7 +283,17 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   instanceTimer?.unref?.()
   const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
   let workQueue: WorkQueue | undefined
+  const switchHome = opts.seeyouraiHome ?? defaultHarnessHome()
+  const switchWatch: SwitchWatch | null = opts.switchWatch === false ? null : createSwitchWatch({
+    ...realSwitchWatchDeps({
+      home: switchHome, botsDir: opts.botsDir, harnessDir: opts.harnessDir ?? assets().root(),
+      readAiSetup: localAiSetupReader({ home: switchHome }),
+      restart: restartAgentDefault({ seeyouraiHome: switchHome, harnessDir: opts.harnessDir ?? assets().root(), givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession }, switchHome),
+    }),
+    ...(opts.switchWatch ?? {}),
+  })
   const jobTimer = setInterval(() => {
+    void switchWatch?.tick().catch(e => console.error('daemon: harness switch check failed:', e))
     void jobs.sweepAll().catch(e => console.error('daemon: jobs: sweep failed:', e))
     void workerCommands.sweep().catch(e => console.error('daemon: worker management: sweep failed:', e))
     void workQueue?.tick()
