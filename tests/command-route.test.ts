@@ -61,3 +61,52 @@ test('helpPath names a command the way help does', () => {
   expect(helpPath(['bot', 'nope'])).toEqual(['agent'])
   expect(helpPath(['mail'])).toEqual(['mail'])
 })
+
+describe('help for the nouns whose first word is a verb', () => {
+  test('job, worker, instance and board with help, --help or -h are that noun\'s help', () => {
+    for (const noun of ['job', 'worker', 'instance', 'board']) {
+      for (const h of ['help', '--help', '-h']) expect(routeCommand([noun, h])).toEqual({ kind: 'help', path: [noun], asked: true })
+    }
+  })
+
+  test('--help or -h after a verb is that verb\'s help', () => {
+    expect(routeCommand(['job', 'run', '--help'])).toEqual({ kind: 'help', path: ['job', 'run'], asked: true })
+    expect(routeCommand(['job', 'run', '--on', 'demo-host', '-h'])).toEqual({ kind: 'help', path: ['job', 'run'], asked: true })
+    expect(routeCommand(['worker', 'invite', '--help'])).toEqual({ kind: 'help', path: ['worker', 'invite'], asked: true })
+  })
+
+  test('help as a later word, or inside a prompt, is not help', () => {
+    expect(routeCommand(['job', 'run', 'help me write the docs'])).toMatchObject({ kind: 'run', verb: 'job' })
+    expect(routeCommand(['board', 'add', 'help'])).toMatchObject({ kind: 'run', verb: 'board', args: ['add', 'help'] })
+    expect(routeCommand(['job', 'list'])).toEqual({ kind: 'run', verb: 'job', args: ['list'], path: ['job'] })
+  })
+
+  test('other commands keep their own words', () => {
+    expect(routeCommand(['mail', 'help'])).toEqual({ kind: 'run', verb: 'mail', args: ['help'], path: ['mail'] })
+  })
+})
+
+describe('the CLI prints the usage and exits 0', () => {
+  const cli = (...args: string[]) => Bun.spawnSync([process.execPath, 'run', 'src/cli.ts', ...args], {
+    env: { ...process.env, SEEYOURAI_TEST_SANDBOX: '1', SEEYOURAI_HOME: '/nonexistent-seeyourai-home' },
+  })
+
+  for (const args of [['job', '--help'], ['job', '-h'], ['job', 'help'], ['worker', 'help'], ['instance', 'help'], ['board', 'help']]) {
+    test(args.join(' '), () => {
+      const r = cli(...args)
+      expect(r.exitCode).toBe(0)
+      expect(r.stdout.toString()).toContain(`  seeyourai ${args[0]} `)
+      expect(r.stderr.toString()).not.toContain('unknown')
+    })
+  }
+
+  test('a verb\'s --help prints that verb\'s lines; an unknown verb falls back to the noun', () => {
+    const run = cli('job', 'run', '--help')
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout.toString()).toContain('seeyourai job run')
+    expect(run.stdout.toString()).not.toContain('seeyourai job cancel')
+    const nope = cli('job', 'nope', '--help')
+    expect(nope.exitCode).toBe(0)
+    expect(nope.stdout.toString()).toContain('seeyourai job cancel')
+  })
+})
