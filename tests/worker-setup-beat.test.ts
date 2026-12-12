@@ -37,6 +37,7 @@ function setupRig(o: { cloneResult?: { code: number; stderr: string }; reportAns
   const gitExec: GitExec = async (cmd, opts) => {
     calls.push({ cmd, ...(opts?.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) })
     const sub = cmd[1] === '-C' ? cmd[3] : cmd[1]
+    if (sub === 'clone' && !cmd.includes('--bare')) return { code: 0, stdout: '', stderr: '' } // the job's own checkout
     if (sub === 'clone') {
       cloneStarted()
       const r = await new Promise<{ code: number; stderr: string }>(res => {
@@ -111,6 +112,18 @@ describe('setup beats and speaks', () => {
     expect(await readdir(join(home, 'jobs')).catch(() => [])).toEqual([])
   })
 
+  test('a job allowed a host that resolves to this computer fails before anything is set up', async () => {
+    const r = setupRig()
+    const { done, home } = await r.run({ allowHosts: ['sneaky.example.com'] }, { resolveHost: async () => ['127.0.0.1'] })
+    expect(await done).toBe('ok')
+    const f = r.finished[0] as { status: string; result: string }
+    expect(f.status).toBe('failed')
+    expect(f.result).toContain('sneaky.example.com')
+    expect(f.result).toContain('127.0.0.1')
+    expect(r.calls).toEqual([]) // no git ran
+    expect(await readdir(join(home, 'jobs')).catch(() => [])).toEqual([])
+  })
+
   test('a clone past its own limit fails with a clear message', async () => {
     const r = setupRig({ cloneResult: { code: 124, stderr: 'timed out after 1 min' } })
     const { done } = await r.run({}, { checkoutTimeoutMs: 60_000 })
@@ -128,7 +141,7 @@ describe('setup beats and speaks', () => {
     r.beat()
     expect(await done).toBe('ok')
     expect(r.finished).toEqual([])
-    expect(r.calls.some(c => c.cmd.includes('worktree'))).toBe(false) // nothing further was set up
+    expect(r.calls.some(c => c.cmd.includes('--no-hardlinks'))).toBe(false) // nothing further was set up
     expect(await readdir(join(home, 'jobs')).catch(() => [])).toEqual([])
   })
 })

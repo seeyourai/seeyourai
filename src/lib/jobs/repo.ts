@@ -1,8 +1,8 @@
 // Prepare a job's git worktree outside the sandbox (docs/WORKERS.md).
 //
 // One shared bare clone per repo URL sits under <home>/worker/repos/<hash> and is fetched before
-// each job; the job itself runs in a fresh `git worktree` at <home>/jobs/<id>, which is deleted
-// by workspace.ts when the job ends and pruned from the shared clone. Only http(s) and ssh git
+// each job; the job itself runs in its own self-contained clone at <home>/jobs/<id> (objects copied,
+// every fetched branch present), which is deleted by workspace.ts when the job ends. Only http(s) and ssh git
 // URLs are allowed; file:// and local paths are refused.
 
 import { createHash } from 'node:crypto'
@@ -82,8 +82,8 @@ export function repoCloneDir(home: string, repoUrl: string): string {
 const exists = (p: string) => stat(p).then(() => true, () => false)
 
 /**
- * Ensure `<home>/worker/repos/<hash>` is cloned and fetched, then attach a fresh detached
- * worktree at `jobDir` (`<home>/jobs/<id>`).
+ * Ensure `<home>/worker/repos/<hash>` is cloned and fetched, then make a fresh detached
+ * clone at `jobDir` (`<home>/jobs/<id>`).
  */
 export async function prepareJobWorktree(o: {
   home: string
@@ -140,7 +140,8 @@ export async function prepareJobWorktree(o: {
   if (ft.code !== 0) throw gitFail('git fetch', ft)
   step(`Updated in ${Math.round((now() - t1) / 1000)} s`)
 
-  let target = 'HEAD'
+  // What to check out: the --ref (a fetched branch, else a tag or commit), or the default branch's fresh remote copy.
+  let target = ''
   if (ref) {
     const remote = await git(['git', '-C', cloneDir, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${ref}`])
     if (remote.code === 0) {
@@ -153,15 +154,40 @@ export async function prepareJobWorktree(o: {
   } else {
     const sym = await git(['git', '-C', cloneDir, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])
     if (sym.code === 0 && sym.stdout.trim()) target = sym.stdout.trim()
+    else {
+      // The shared clone's own HEAD names the default branch; its fresh copy is origin/<that>.
+      const own = await git(['git', '-C', cloneDir, 'symbolic-ref', '--quiet', '--short', 'HEAD'])
+      const name = own.code === 0 ? own.stdout.trim() : ''
+      const fresh = name ? await git(['git', '-C', cloneDir, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`]) : null
+      target = fresh && fresh.code === 0 ? `origin/${name}` : 'HEAD'
+    }
   }
 
-  const wt = await git(['git', '-C', cloneDir, 'worktree', 'add', '--detach', o.jobDir, target])
-  if (wt.code !== 0) {
-    throw gitFail('git worktree add', wt)
-  }
+  // The job gets a SELF-CONTAINED clone in its own folder, not a `git worktree`: a worktree's .git file
+  // points into the shared clone, which is one of the worker's private places the job's sandbox cannot
+  // read (so git failed inside the job), and a shared-objects clone would point there too. `--no-hardlinks`
+  // copies the objects: a hardlink would let a job that rewrites an object file damage the shared clone
+  // (and every later job). The job's git then reads and writes only its own folder.
+  const cl = await git(['git', 'clone', '--no-hardlinks', '--no-checkout', '--', cloneDir, o.jobDir], true)
+  if (cl.code !== 0) throw gitFail('git clone (job checkout)', cl)
+  // Every branch the shared clone fetched (so a job can check out a PR branch), and the tags.
+  const fe = await git(['git', '-C', o.jobDir, 'fetch', '--no-write-fetch-head', cloneDir, '+refs/remotes/origin/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
+  if (fe.code !== 0) throw gitFail('git fetch (job checkout)', fe)
+  // `origin` is the real repo (without any password in it), not the worker's private folder.
+  const set = await git(['git', '-C', o.jobDir, 'remote', 'set-url', 'origin', urlWithoutPassword(vUrl.url)])
+  if (set.code !== 0) throw gitFail('git remote set-url', set)
+  const co = await git(['git', '-C', o.jobDir, 'checkout', '--quiet', '--detach', target])
+  if (co.code !== 0) throw gitFail('git checkout', co)
   const head = await git(['git', '-C', o.jobDir, 'rev-parse', '--short', 'HEAD'])
   step(`Checked out ${ref ?? 'the default branch'} at ${head.code === 0 && head.stdout.trim() ? head.stdout.trim().slice(0, 12) : 'its latest commit'}`)
   return { cloneDir }
+}
+
+/** The repo URL as the job's own `origin`: no embedded user:password (the job could read it). */
+export function urlWithoutPassword(url: string): string {
+  if (!/^(https?|ssh):\/\//i.test(url)) return url
+  // ssh keeps its user name (git@host), never a password; http(s) keeps neither.
+  try { const u = new URL(url); if (/^https?:/i.test(url)) u.username = ''; u.password = ''; return u.toString() } catch { return url }
 }
 
 /** Prune stale worktree metadata from the shared clone after removeJobDir deleted the folder. */

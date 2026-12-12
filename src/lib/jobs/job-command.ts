@@ -29,6 +29,8 @@ export function toolServerCommand(o: { runDir: string; argv: readonly string[]; 
 /** The name its tools carry (`mcp__job__ask`). */
 export const JOB_TOOLS_SERVER_NAME = 'job'
 
+export { MAX_ALLOW_HOSTS, validateAllowHosts } from './allow-hosts.ts'
+
 /** The tools a job gets. No WebFetch/WebSearch in step 1 (owner's call to widen). */
 export const JOB_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
 
@@ -104,9 +106,12 @@ const PASS_ENV = [
   'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN',
 ] as const
 
-export function jobEnv(ambient: Record<string, string | undefined>): Record<string, string> {
+/** Only Claude Code (and Ollama's, which drops the token) signs in with these; another tool's job never gets them. */
+const LOGIN_ENV = ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']
+
+export function jobEnv(ambient: Record<string, string | undefined>, o: { claudeLogin?: boolean } = {}): Record<string, string> {
   const env: Record<string, string> = {}
-  for (const k of PASS_ENV) if (ambient[k]) env[k] = ambient[k]!
+  for (const k of PASS_ENV) if (ambient[k] && (o.claudeLogin !== false || !LOGIN_ENV.includes(k))) env[k] = ambient[k]!
   if (!env.USER) {
     try { env.USER = userInfo().username } catch { /* keychain lookup may then fail; reported as such */ }
   }
@@ -115,6 +120,10 @@ export function jobEnv(ambient: Record<string, string | undefined>): Record<stri
     DISABLE_AUTOUPDATER: '1',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+    // git in the job never runs a repo's hooks or file-system monitor program (a job's clone is untrusted input).
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false',
+    GIT_CONFIG_KEY_1: 'core.hooksPath', GIT_CONFIG_VALUE_1: '/dev/null',
   }
 }
 
@@ -135,7 +144,29 @@ export function tmuxSocketDirs(o: { uid: number; platform: string; tmuxTmpdir?: 
  * worker's bots' folders, and the usual secrets in the user's home. Never a folder that holds
  * the job's own (deny wins over allow, so that would lock the job out of its own work).
  */
-export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHome: string; homeEntries: string[]; botDirs: string[]; tmuxDirs?: string[] }): string[] {
+/** What a network-allowed job still needs from the user's home: toolchains and their caches, never settings or logins. */
+const HOME_KEEP = new Set(['.bun', '.nvm', '.volta', '.pyenv', '.rustup', '.deno', '.sdkman', '.asdf', '.rbenv', '.cache', '.npm', 'go'])
+/** Folders of the home that mix tools with secrets: only these children stay readable. */
+const HOME_KEEP_CHILDREN: Record<string, string[]> = { '.local': ['bin'], '.cargo': ['bin', 'registry', 'git'] }
+
+/**
+ * A job that may reach the network could send out what it can read, so its home is closed except toolchains: every entry of the
+ * user's home but those (shell histories, ~/Library, other checkouts, cloud and registry logins, ...), and all of ~/.local and
+ * ~/.cargo but their program and registry folders. `listing` is a directory listing of the home (and of those two folders).
+ * Entries that hold the job's own folder or the package are left to privatePlaces, which drops them.
+ */
+export function homeDenyEntries(o: { userHome: string; entries: readonly string[]; children?: Readonly<Record<string, readonly string[]>> }): string[] {
+  const out: string[] = []
+  for (const e of o.entries) {
+    if (e === '.' || e === '..' || HOME_KEEP.has(e)) continue
+    const keep = HOME_KEEP_CHILDREN[e]
+    if (keep && o.children?.[e]) { for (const c of o.children[e]!) if (!keep.includes(c)) out.push(join(o.userHome, e, c)); continue }
+    out.push(join(o.userHome, e))
+  }
+  return out
+}
+
+export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHome: string; homeEntries: string[]; botDirs: string[]; tmuxDirs?: string[]; otherJobDirs?: string[]; extraDirs?: string[] }): string[] {
   const out = [
     ...o.homeEntries.filter(e => e !== 'jobs' && e !== '.' && e !== '..').map(e => join(o.seeyouraiHome, e)),
     join(o.userHome, '.seeyourai'),
@@ -146,7 +177,18 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
     join(o.userHome, '.gnupg'),
     join(o.userHome, '.grok'),
     join(o.userHome, '.codex'),
+    // Git, npm, Docker and Kubernetes logins live in plain files or folders of the home.
+    join(o.userHome, '.gitconfig'),
+    join(o.userHome, '.git-credentials'),
+    join(o.userHome, '.netrc'),
+    join(o.userHome, '.npmrc'),
+    join(o.userHome, '.docker'),
+    join(o.userHome, '.kube'),
+    // Shell histories and package-registry, cloud and database logins in their usual places.
+    ...['.zsh_history', '.bash_history', '.local/share/fish', '.pypirc', '.cargo/credentials', '.cargo/credentials.toml', '.gem/credentials', '.m2/settings.xml', '.gradle/gradle.properties', '.pgpass', '.vault-token', '.ollama', '.config/gh', '.azure', '.config/gcloud', 'Library/Application Support', 'Library/Keychains'].map(f => join(o.userHome, f)),
     ...(o.tmuxDirs ?? []),
+    ...(o.otherJobDirs ?? []),
+    ...(o.extraDirs ?? []),
     ...o.botDirs,
   ]
   return [...new Set(out)].filter(d => !inside(o.jobDir, d))
@@ -156,7 +198,7 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
  * The job's settings: the Bash sandbox on and required (no running outside it), writes only in
  * the job folder, and the worker's private places (privatePlaces) unreadable by every tool.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageDir?: string; withTools?: boolean }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[] }): Record<string, unknown> {
   const deny = o.privateDirs.flatMap(d => [`Read(${abs(d)})`, `Edit(${abs(d)})`, `Write(${abs(d)})`])
   // The agent package: readable, never writable (permissions and sandbox both say so).
   if (o.packageDir) deny.push(`Edit(${abs(o.packageDir)})`, `Write(${abs(o.packageDir)})`)
@@ -171,6 +213,8 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageD
       failIfUnavailable: true,
       autoAllowBashIfSandboxed: true,
       allowUnsandboxedCommands: false,
+      // No network unless the job was started with --allow-host: then those hosts and nothing else.
+      ...(o.allowHosts?.length ? { network: { allowedDomains: [...o.allowHosts] } } : {}),
       filesystem: {
         allowWrite: [o.jobDir],
         ...(o.packageDir ? { denyWrite: [o.packageDir] } : {}),
@@ -182,7 +226,7 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageD
 }
 
 export function grokJobEnv(ambient: Record<string, string | undefined>, grokHome: string): Record<string, string> {
-  const env = jobEnv(ambient)
+  const env = jobEnv(ambient, { claudeLogin: false })
   // The job's own Grok home (lib/jobs/grok-home.ts), never the worker's: it holds Grok's hooks and config.
   env.GROK_HOME = grokHome
   for (const name of COMPAT_ENV) env[name] = '0'
@@ -241,7 +285,7 @@ export function buildJobCommand(o: {
     case 'antigravity':
       return {
         args: [o.bin, '--dangerously-skip-permissions', '--output-format', 'stream-json', ...(o.model ? ['--model', o.model] : []), `--print=${o.prompt}`],
-        env: { ...jobEnv(o.ambient), AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
+        env: { ...jobEnv(o.ambient, { claudeLogin: false }), AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
       }
     case 'grok':
       if (!o.grok) throw new Error('A Grok job needs its own Grok home and sandbox profile')
@@ -252,7 +296,7 @@ export function buildJobCommand(o: {
     case 'codex':
       return {
         args: [o.bin, 'exec', '--dangerously-bypass-approvals-and-sandbox', '--json', ...(o.model ? ['-m', o.model] : []), '--', o.prompt],
-        env: jobEnv(o.ambient),
+        env: jobEnv(o.ambient, { claudeLogin: false }),
       }
     default:
       throw new Error(`unknown harness: ${String(o.harness)} (${JOB_HARNESSES.join(', ')})`)

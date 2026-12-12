@@ -180,6 +180,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
           id: job.id, prompt: job.prompt, timeoutSec: job.timeoutSec, jobKey,
           ...(job.repo ? { repo: job.repo } : {}),
           ...(job.ref ? { ref: job.ref } : {}),
+          ...(job.allowHosts?.length ? { allowHosts: job.allowHosts } : {}),
           ...(harness ? { harness } : {}),
           ...(job.model ? { model: job.model } : {}),
           ...(job.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(job.maxBudgetUsd ? { maxBudgetUsd: job.maxBudgetUsd } : {}), ...(job.maxTurns ? { maxTurns: job.maxTurns } : {}) } : {}),

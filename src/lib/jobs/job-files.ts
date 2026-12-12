@@ -63,6 +63,7 @@ export interface JobService {
     prompt: string
     repo?: string
     ref?: string
+    allowHosts?: string[]
     harness?: JobHarness
     model?: string
     tier?: string

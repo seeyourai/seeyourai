@@ -40,6 +40,14 @@ describe('holdSeconds', () => {
     expect(holdSeconds('GET', u('/api/workers/demo-linux/info'))).toBeNull()
   })
 
+  test('a job\'s ask-back wait (POST .../tool) and an instance inbox wait outlast the 10 s cut (ECONNRESET on ask)', () => {
+    // The tool call of `ask` waits up to 25 s for the answer with no byte moving; at Bun's default it was reset.
+    expect(holdSeconds('POST', u('/api/worker/jobs/j-abc12345/tool'))).toBe(25 + HOLD_MARGIN_S)
+    expect(holdSeconds('GET', u('/api/worker/jobs/j-abc12345/inbox?after=0&wait=25'))).toBe(25 + HOLD_MARGIN_S)
+    expect(holdSeconds('GET', u('/api/worker/jobs/j-abc12345/inbox?after=0'))).toBeNull()
+    expect(holdSeconds('POST', u('/api/worker/jobs/j-abc12345/events'))).toBeNull()
+  })
+
   test('transcription and speech run longer than 10 s', () => {
     // A clip of 15 minutes takes whisper up to 220 s: the request is held to Bun's ceiling.
     expect(holdSeconds('POST', u('/api/voice/transcribe?bot=helperbot'))).toBe(255)

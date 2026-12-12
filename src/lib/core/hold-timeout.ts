@@ -47,6 +47,13 @@ export function holdSeconds(method: string, url: URL): number | null {
     const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait')) || 0))
     return wait > 0 ? cap(wait + HOLD_MARGIN_S) : null
   }
+  // A job's tool call (`ask` waits up to 25 s for an answer) and a live instance's inbox wait: held with no byte
+  // moving, so Bun's 10 s default cut them (the job saw ECONNRESET on every ask that was not answered at once).
+  if (m === 'POST' && /^\/api\/worker\/jobs\/[^/]+\/tool$/.test(p)) return cap(25 + HOLD_MARGIN_S)
+  if (m === 'GET' && /^\/api\/worker\/jobs\/[^/]+\/inbox$/.test(p)) {
+    const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait')) || 0))
+    return wait > 0 ? cap(wait + HOLD_MARGIN_S) : null
+  }
   // Local speech: whisper and the text-to-speech engines run for tens of seconds.
   if (m === 'POST' && (p === '/api/voice/transcribe' || p === '/api/voice/speak')) return p === '/api/voice/speak' ? SPEAK_HOLD_S : SPEECH_HOLD_S
   return null
