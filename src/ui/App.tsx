@@ -20,6 +20,7 @@ import { BoardsView } from './views/BoardsView.tsx'
 import { SetupView } from './views/SetupView.tsx'
 import { NewBotView } from './views/NewBotView.tsx'
 import { NotificationsView } from './views/NotificationsView.tsx'
+import { UnreadView } from './views/UnreadView.tsx'
 import { AppearanceView } from './views/AppearanceView.tsx'
 import { BotPage } from './views/BotPage.tsx'
 import { TaskPage } from './components/TaskPage.tsx'
@@ -161,6 +162,7 @@ function TabView({ tab }: { tab: PageId }) {
     case 'talk': return <TalkView />
     case 'activity': return <ActivityView />
     case 'schedules': return <SchedulesPage />
+    case 'unread': return <UnreadView />
     case 'notifications': return <NotificationsView />
     case 'appearance': return <AppearanceView />
     case 'machines': return <MachinesView />
