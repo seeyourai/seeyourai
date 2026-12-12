@@ -28,6 +28,8 @@ function fromWarning(w: string): Finding[] | null {
       return pkg(where, `${item} when this skill goes to a worker.`, `Check ${where}.`)
     })
   }
+  const stray = /^skills\/([^/\s]+) is not where skills are loaded from/.exec(w)
+  if (stray) return [pkg(`skills/${stray[1]}`, `skills/${stray[1]} is not where skills are loaded from, so it is not sent to a worker (and no agent loads it).`, `Move it to .claude/skills/${stray[1]}.`)]
   const big = /^skills\/(.+) was left out: (.*)$/.exec(w)
   if (big) return [pkg(`.claude/skills/${big[1]}`, `this file was left out of the worker package: ${big[2]}.`, 'Make the file smaller, or move what it holds out of the skill folder.')]
   const note = /^memory note '([^']+)' was cut: (.*)$/.exec(w)

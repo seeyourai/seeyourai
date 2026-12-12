@@ -946,3 +946,62 @@ describe('the CLI and the record', () => {
     expect(describePackage({ parts: [{ path: 'AGENTS.md', part: 'instructions', bytes: 10 }], record: { sha256: 'ab'.repeat(32), files: 1, bytes: 10 }, warnings: [] } as unknown as BuiltPackage)).toContain('Package: 1 file, 10 bytes')
   })
 })
+
+
+describe('memory by default, skills in the wrong place', () => {
+  async function agentWith(notes: Record<string, string>, index: string, extra: Record<string, string> = {}): Promise<{ agent: PackageAgent; dir: string }> {
+    const root = await temp('mem')
+    const dir = join(root, 'helperbot')
+    await mkdir(join(dir, 'memory'), { recursive: true })
+    await writeFile(join(dir, 'AGENTS.md'), '# helperbot\n')
+    await writeFile(join(dir, 'memory', 'MEMORY.md'), index)
+    for (const [n, body] of Object.entries(notes)) await writeFile(join(dir, 'memory', `${n}.md`), body)
+    for (const [rel, body] of Object.entries(extra)) { await mkdir(join(dir, rel, '..'), { recursive: true }); await writeFile(join(dir, rel), body) }
+    return { agent: { id: 'helperbot', name: 'helperbot', dir }, dir }
+  }
+  const build = (a: PackageAgent, mem: string[] = []) => buildAgentPackage(a, undefined, mem, { jobId: 'j-mem', now: NOW })
+  const paths = (b: BuiltPackage) => b.manifest.files.map(f => f.path)
+
+  test('the notes MEMORY.md links go in with no --memory; private and handoff notes never; --memory none leaves them out', async () => {
+    const { agent } = await agentWith(
+      { 'a-note': note('a', ''), 'b-note': note('b', ''), 'hidden': note('h', 'private: true\n'), 'restart-handoff-1': note('r', ''), 'unlinked': note('u', '') },
+      '- [A](a-note.md) one\n- [B](b-note.md) two\n- [H](hidden.md) x\n- [R](restart-handoff-1.md) y\n- [gone](missing.md) z\n',
+    )
+    const b = await build(agent)
+    expect(paths(b)).toContain('memory/a-note.md')
+    expect(paths(b)).toContain('memory/b-note.md')
+    expect(paths(b).some(p => /hidden|restart-handoff|unlinked|missing/.test(p))).toBe(false)
+    expect(paths(b)).not.toContain('memory/shared-MEMORY.md')
+    const none = await build(agent, ['none'])
+    expect(paths(none).some(p => p.startsWith('memory/'))).toBe(false)
+    expect(parseMemoryList('none')).toEqual(['none'])
+    expect(() => parseMemoryList('none,a-note')).toThrow(PackageError)
+  })
+
+  test('over the memory limit the rest is left out with a warning naming them, never an error', async () => {
+    const notes: Record<string, string> = {}
+    let index = ''
+    for (let i = 0; i < PACKAGE_LIMITS.memoryNotes + 5; i++) { notes[`n-${String(i).padStart(2, '0')}`] = note(`n${i}`, ''); index += `- [n${i}](n-${String(i).padStart(2, '0')}.md)\n` }
+    const { agent } = await agentWith(notes, index)
+    const b = await build(agent)
+    expect(paths(b).filter(p => /^memory\/n-/.test(p)).length).toBe(PACKAGE_LIMITS.memoryNotes)
+    expect(b.warnings.join('\n')).toMatch(/5 memory notes left out to fit the memory limit/)
+  })
+
+  test('a skills/<name>/SKILL.md at the top of the agent folder is a warning (and a brain-check finding), not silently dropped', async () => {
+    const { agent, dir } = await agentWith({}, '', { 'skills/greet/SKILL.md': '---\nname: greet\ndescription: say hi\n---\nHi.\n' })
+    const b = await build(agent)
+    expect(paths(b).some(p => p.startsWith('skills/'))).toBe(false)
+    expect(b.warnings).toContain('skills/greet is not where skills are loaded from; move it to .claude/skills/greet')
+    const { packageChecks } = await import('../src/lib/bot/package-checks.ts')
+    const found = await packageChecks(dir, 'helperbot')
+    expect(found.find(f => f.where === 'skills/greet')).toMatchObject({ check: 'package', fix: 'Move it to .claude/skills/greet.' })
+  })
+
+  test('the job is told to ask through the ask tool', async () => {
+    const { agent } = await agentWith({}, '')
+    const b = await build(agent)
+    const text = readTarGz(b.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 }).find(f => f.path === 'AGENTS.md')!.data.toString('utf8')
+    expect(text).toContain('a question in plain text ends the job unanswered')
+  })
+})

@@ -6,15 +6,16 @@
 //   mcp.json        the agent's .mcp.json with every env/header value and secret-looking argument replaced by <redacted>;
 //                   listed for the job to know, NEVER started in the job
 //   skills/<name>/  the agent's own skills
-//   memory/         only the notes chosen below, and a MEMORY.md listing only those (never the
-//                   agent's whole index: a job gets what it needs, the rest it gets by asking),
+//   memory/         the notes chosen below (by default the ones the agent's MEMORY.md links, as many as fit
+//                   the limits; `--memory none` leaves them out), and a MEMORY.md listing only those,
 //                   plus shared-MEMORY.md: the fleet-shared index, one line per note
 //   card.md         the card: title, description, acceptance, the last 10 notes, links
 //
 // The harness chooses what goes in, by rules, never a model:
 //   1. a note whose front matter says `package: always`
 //   2. a note the card links with [[slug]]
-//   3. a note named when the job is made (`--memory slug,slug`; `shared:slug` for the shared tier)
+//   3. unless `--memory none`: the notes the agent's MEMORY.md links, in its order, while they fit the memory limits
+//   4. a note named when the job is made (`--memory slug,slug`; `shared:slug` for the shared tier)
 // Never in: a restart handoff, a note marked `private: true`, anything outside the agent's folder
 // (the shared tier only when named), a link. Over a cap, or a file that looks like a secret: no
 // package, and the job does not start; the error names the part or file, never the secret.
@@ -103,6 +104,8 @@ export type { PackagePart, PackageSkillView, PackageView }
 export const sha256 = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex')
 
 const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+/** `--memory none`: leave the agent's own memory out of the package. */
+export const NO_MEMORY = 'none'
 const SKILL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const kb = (n: number) => (n < 1024 ? `${n} bytes` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`)
 
@@ -176,6 +179,7 @@ export function jobHeader(agent: string, o: { worker?: string; primary?: string;
   return [
     `> You are a short-lived copy of ${agent}, running a one-off job ${where} for ${agent}${home}. Your files here are a read-only snapshot taken ${new Date(o.now).toISOString()}.`,
     `> If you need anything the snapshot does not have (a fact, a decision, more context), use the \`ask\` tool. Your question goes to ${agent} itself, which answers from its full memory.`,
+    `> If you need an answer from whoever started you, call the \`ask\` tool; a question in plain text ends the job unanswered.`,
     `> This package holds only the notes chosen for this job. If you need something else the agent knows, use ask: the agent decides what to share.`,
     `> Use \`propose\` to suggest memory changes; ${agent} decides what to keep. Finish with \`done\`.`,
   ].join('\n')
@@ -315,6 +319,15 @@ async function walk(dir: string, rel: string, out: TarFile[], depth: number, war
 
 /** The agent's OWN skills: real folders, not the links to the harness's or the library's. */
 async function skillsOf(root: string, warnings: string[]): Promise<TarFile[]> {
+  // A skills/<name>/SKILL.md at the top of the agent folder is not a place any harness loads skills from: say so, never drop it silently.
+  const stray = await realpath(join(root, 'skills')).catch(() => null)
+  if (stray && inside(stray, root)) {
+    for (const name of (await readdir(stray).catch(() => [] as string[])).sort()) {
+      if (!SKILL_RE.test(name)) continue
+      const files = await readdir(join(stray, name)).catch(() => [] as string[])
+      if (files.some(isSkillFile)) warnings.push(`skills/${name} is not where skills are loaded from; move it to .claude/skills/${name}`)
+    }
+  }
   const dir = await realpath(join(root, '.claude', 'skills')).catch(() => null)
   if (!dir || !inside(dir, root)) return []
   const out: TarFile[] = []
@@ -373,6 +386,10 @@ export function linkedSlugs(card: Pick<BoardTask, 'title' | 'description' | 'not
 /** `a,b` or `a b` as a list of names, each once; a name that is not a plain note name (optionally `shared:`) is refused. */
 export function parseMemoryList(raw: string): string[] {
   const names = [...new Set(raw.split(/[\s,]+/).filter(Boolean))]
+  if (names.some(n => n.toLowerCase() === NO_MEMORY)) {
+    if (names.length > 1) throw new PackageError(`'${NO_MEMORY}' leaves the agent's memory out; it cannot be combined with note names`)
+    return [NO_MEMORY]
+  }
   for (const n of names) if (/^(shared:)?MEMORY$/i.test(n)) throw new PackageError(`'${n}' is the index of the agent's notes, not a note; name the notes you want`)
   for (const n of names) if (!SLUG_RE.test(n.replace(/^shared:/, ''))) throw new PackageError(`'${n.slice(0, 60)}' is not a memory note name (letters, digits, dots, dashes; shared:name for the shared tier)`)
   return names
@@ -424,7 +441,9 @@ export async function buildAgentPackage(
   const picked = new Map<string, Note>()
   // `shared:index` asks for the shared INDEX (below), not a note of that name.
   let wantSharedIndex = false
+  const noMemory = memorySlugs.includes(NO_MEMORY)
   for (const n of memorySlugs) {
+    if (n === NO_MEMORY) continue
     if (n === 'shared:index') { wantSharedIndex = true; continue }
     const shared = n.startsWith('shared:')
     const slug = shared ? n.slice(7) : n
@@ -437,7 +456,7 @@ export async function buildAgentPackage(
     if (why) throw new PackageError(`memory note '${n}' cannot go in: ${why}`)
     picked.set(shared ? n : slug, note)
   }
-  if (own) {
+  if (own && !noMemory) {
     const wanted = new Set(linkedSlugs(card))
     for (const f of (await readdir(own)).sort()) {
       const m = /^(.+)\.md$/.exec(f)
@@ -450,6 +469,29 @@ export async function buildAgentPackage(
       if (!note || barred(slug, note.fm)) continue
       if (/^always$/i.test((note.fm.package ?? '').trim()) || wanted.has(slug)) picked.set(slug, note)
     }
+  }
+  // The default: the notes MEMORY.md links, in its order, as many as fit the memory limits (the rest are named in a warning).
+  if (own && !noMemory) {
+    const idx = await readPlain(join(own, 'MEMORY.md'), PACKAGE_LIMITS.importBytes, 'memory/MEMORY.md').catch(() => null)
+    const order: string[] = []
+    for (const line of (idx?.toString('utf8') ?? '').split('\n')) {
+      for (const m of line.matchAll(/\]\(([^)#?\s]+?)\.md\)|\[\[([^\]|#]+)\]\]/g)) {
+        const slug = basename(m[1] ?? m[2] ?? '')
+        if (slug && slug !== 'MEMORY' && SLUG_RE.test(slug) && !/^shared-/i.test(slug) && !order.includes(slug)) order.push(slug)
+      }
+    }
+    let used = [...picked.values()].reduce((a, n) => a + n.text.length, 0)
+    const skipped: string[] = []
+    for (const slug of order) {
+      if (picked.has(slug)) continue
+      const note = await readNote(own, slug).catch(() => null)
+      if (!note || barred(slug, note.fm)) continue
+      // Leave room for the generated index of the notes (about 200 bytes a line).
+      if (picked.size >= PACKAGE_LIMITS.memoryNotes || used + note.text.length + (picked.size + 1) * 200 > PACKAGE_LIMITS.memoryBytes) { skipped.push(slug); continue }
+      picked.set(slug, note)
+      used += note.text.length
+    }
+    if (skipped.length) warnings.push(`${skipped.length} memory note${skipped.length === 1 ? '' : 's'} left out to fit the memory limit (${kb(PACKAGE_LIMITS.memoryBytes)}, ${PACKAGE_LIMITS.memoryNotes} notes): ${skipped.join(', ').slice(0, 200)}; the job can ask for them`)
   }
   const notes = [...picked.entries()].sort(([a], [b]) => a.localeCompare(b))
   const bigNote = (n: Note) => `(cut: only the first ${kb(n.kept!)} of ${kb(n.big!)} is included; the rest stays on the primary)`

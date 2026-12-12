@@ -106,7 +106,7 @@ export function BotPackage({ bot }: { bot: string }) {
           Shared index <Switch checked={shared} onCheckedChange={setShared} aria-label="Include the shared memory index" data-testid="package-shared-index" />
         </label>
       }>
-        {of('memory').length === 0 ? <div className="text-xs text-muted-foreground">No notes go with it. A note goes when it says package: always, or a card links it.</div> : <Files files={of('memory')} />}
+        {of('memory').length === 0 ? <div className="text-xs text-muted-foreground">No notes go with it. The notes memory/MEMORY.md links go by default (unless the job says memory none), and so does any note that says package: always or that a card links.</div> : <Files files={of('memory')} />}
       </Section>
 
       <Section title="MCP servers" note="names only; secrets removed">

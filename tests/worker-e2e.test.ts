@@ -124,6 +124,7 @@ const world: {
   cardNotes: Record<string, string>
   setupError?: string
   answerCode?: number; answerOut?: string
+  bgJob?: string; bgStatus?: string; bgPids?: number[]; bgAlive?: boolean[]; bgBefore?: boolean[]
   steerJob?: string; steerStatus?: string; sayCode?: number; sayOut?: string
 } = { report: {}, packageJob: '', repoJob: '', packageStatus: '', repoStatus: '', packageLogs: '', repoLogs: '', cardNotes: {} }
 
@@ -212,7 +213,7 @@ beforeAll(async () => {
       home: workerHome, tailnet: workerNet, claudeBin, userHome: scratch, botDirs: [],
       env: { PATH: process.env.PATH, HOME: scratch, TELEGRAM_BOT_TOKEN: 'fake-telegram', SEEYOURAI_HOME: '/nowhere', GH_TOKEN: 'fake-gh', ANTHROPIC_API_KEY: 'fake-key', BOT_NAME: 'helperbot' },
       pause: async () => {}, log: () => {}, onState: st => { states.push(`${st.job}:${st.state}`) },
-      maxJobs: 3, waitS: 2, signal: ac.signal,
+      maxJobs: 4, waitS: 2, signal: ac.signal,
     })
     cleanups.push(async () => { ac.abort(); await Promise.race([worker, Bun.sleep(3000)]) })
 
@@ -254,6 +255,20 @@ beforeAll(async () => {
     world.sayOut = out.join('')
     world.steerStatus = await waitFor(world.steerJob, finished, 30_000)
     if (!finished(world.steerStatus)) { await cli(['cancel', world.steerJob]); world.steerStatus = await waitFor(world.steerJob, finished, 20_000) }
+
+    // 4) cancel: background processes the job started must die with it.
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+    world.bgJob = await submit(['--bot', 'helperbot', 'MODE:bg start background processes and wait'])
+    await waitFor(world.bgJob, st => /\srunning\b/.test(st.split('\n')[0] ?? '') || finished(st), 30_000)
+    for (let i = 0; i < 300 && !world.bgPids; i++) {
+      try { world.bgPids = (JSON.parse(await readFile(join(reports, 'bg.json'), 'utf8')) as { pids: number[] }).pids } catch { await Bun.sleep(100) }
+    }
+    world.bgBefore = (world.bgPids ?? []).map(alive)
+    await cli(['cancel', world.bgJob])
+    world.bgStatus = await waitFor(world.bgJob, finished, 20_000)
+    for (let i = 0; i < 50 && (world.bgPids ?? []).some(alive); i++) await Bun.sleep(100)
+    world.bgAlive = (world.bgPids ?? []).map(alive)
+    cleanups.push(() => { for (const p of world.bgPids ?? []) { try { process.kill(p, 'SIGKILL') } catch { /* gone */ } } })
 
     for (const [k, id] of [['package', world.packageJob], ['repo', world.repoJob]] as const) {
       out.length = 0
@@ -408,6 +423,32 @@ describe('4. steering (job say)', () => {
     expect(world.sayCode).toBe(0)
     expect(world.steerStatus).toMatch(/\sdone\b/)
     expect(get<string[]>(world.report.steer, 'turns')).toEqual([expect.stringContaining('MODE:steer'), '[message from helperbot] Also check the gate.'])
+  })
+})
+
+describe('4b. cancel kills the whole process tree', () => {
+  test('background processes the job started are gone after job cancel', () => {
+    expect(world.bgPids?.length).toBe(2)
+    expect(world.bgBefore).toEqual([true, true])
+    expect(world.bgStatus).toMatch(/\scancelled\b/)
+    expect(world.bgAlive).toEqual([false, false])
+  })
+})
+
+describe('6. what the agent gives a job by default', () => {
+  test('memory goes in by default: every note MEMORY.md links, never the private one', () => {
+    const files = pkgFiles()
+    expect(files['memory/always-note.md']).toBeDefined()
+    expect(files['memory/MEMORY.md']).not.toContain('private-note')
+    expect(files['memory/shared-MEMORY.md']).toBeDefined() // asked for: shared:index
+  })
+  test('the repo job, which named no notes, still got the linked notes and not the shared index', () => {
+    const f = (world.report.repo?.packageFiles ?? {}) as Record<string, string>
+    expect(f['memory/named-note.md']).toContain('Basil likes shade')
+    expect(f['memory/shared-MEMORY.md']).toBeUndefined()
+  })
+  test('the job is told to use the ask tool for a question', () => {
+    expect(get<string>(world.report.package, 'instructions')).toContain('a question in plain text ends the job unanswered')
   })
 })
 

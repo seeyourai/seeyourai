@@ -23,7 +23,7 @@ import { dropChange, quarantineChange } from './quarantine.ts'
 import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from './agent-package.ts'
 import {
-  claim, finish, isFinal, JOB_ID_RE, MAX_JOB_EVENT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
+  claim, finish, isFinal, JOB_ID_RE, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
   type Job, type JobBilling, type JobEvent, type JobHarness, type JobRunner, type Step,
 } from './job-store.ts'
 
@@ -690,6 +690,14 @@ export function createJobService(o: JobServiceOpts): JobService {
     finish: (id, worker, jobKey, body) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
+      // A job that ended itself with the done tool has only its summary as the result; the model's final words after it
+      // arrive here, from the worker's stream. Keep them too (up to the cap), once.
+      const tail = typeof body.result === 'string' ? body.result.trim() : ''
+      if (isFinal(job.status) && job.status === 'done' && body.status === 'done' && tail && !(job.result ?? '').includes(tail)) {
+        const merged = { ...job, result: `${job.result ? `${job.result}\n\n` : ''}${tail}`.slice(0, MAX_RESULT_BYTES) }
+        await save(merged)
+        return { ok: true, job: merged }
+      }
       if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
       const step = finish(job, worker, body, now())
       if (!step.ok) return step
@@ -724,7 +732,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     answer: (id, a) => serial(async () => {
       const job0 = await read(id)
       if (!job0) return { ok: false as const, error: 'no such job', status: 404 }
-      if (isFinal(job0.status)) return { ok: false as const, error: `the job has ended (${job0.status}); put the answer on its card`, status: 409 }
+      if (isFinal(job0.status)) return { ok: false as const, error: `the job has ended (${job0.status}) without asking through the ask tool (a question in plain text ends a job unanswered), so there is nothing to answer; start it again with the answer in the task: seeyourai job run`, status: 409 }
       const text = a.text.trim()
       if (!text) return { ok: false as const, error: 'an answer needs text', status: 400 }
       if (Buffer.byteLength(text) > TOOL_LIMITS.questionBytes * 2) return { ok: false as const, error: 'the answer is too long', status: 400 }

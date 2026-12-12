@@ -238,7 +238,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const bot = f.v.bot ?? d.env.BOT_NAME
       const path = INSTANCE_ID_RE.test(id) ? `/api/instances/${encodeURIComponent(id)}/say` : `/api/jobs/${encodeURIComponent(id)}/say`
       const sent = await steerApi('tell a job', 'POST', path, { text, ...(bot ? { bot } : {}) })
-      d.write(sent.queued === true ? `${id} has not started: it will read this when it does, if its worker can read messages\n` : `told ${id}; it reads it at its next turn\n`)
+      d.write(sent.queued === true ? `${id} has not started: it will read this when it does, if its worker can read messages\n` : `told ${id}; it reads it at its next turn, so a single long command finishes first\n`)
       return 0
     }
     case 'cancel': {
@@ -270,8 +270,10 @@ export function givenLines(j: Job): string[] {
   const asked = new Set((j.asked ?? []).map(a => a.replace(/ \(.*\)$/, '')))
   const values: Record<string, string | undefined> = { host: j.worker === LOCAL_WORKER ? 'this computer' : j.worker, tier: j.tier, model: j.model, tool: j.harness ?? 'Claude Code', brain: j.agent }
   const show = (k: string) => (values[k] ? `${k} (${values[k]})` : k)
-  const given = Object.keys(values).filter(k => asked.has(k)).map(show)
-  const dflt = Object.keys(values).filter(k => !asked.has(k)).map(show)
+  // A tier nobody named but a --model fixed is not left to the router: the model decides it.
+  const fromModel = (k: string) => k === 'tier' && !asked.has('tier') && asked.has('model') && !!values.tier
+  const given = Object.keys(values).filter(k => asked.has(k) || fromModel(k)).map(k => (fromModel(k) ? `tier (${values.tier}, from model)` : show(k)))
+  const dflt = Object.keys(values).filter(k => !asked.has(k) && !fromModel(k)).map(show)
   if (!j.asked) return []
   return [`given: ${given.join(', ') || 'nothing'}`, `defaulted: ${dflt.join(', ')}${j.placed ? ` (${j.placed})` : ''}`]
 }

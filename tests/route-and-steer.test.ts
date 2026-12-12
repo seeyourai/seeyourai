@@ -68,6 +68,14 @@ describe('a job with nothing named is routed by the server', () => {
     expect(givenLines(r.body.job)).toEqual([expect.stringContaining('given: brain (helperbot)'), expect.stringContaining('defaulted: host (demo-mac), tier, model, tool (Claude Code)')])
   })
 
+  test('a --model without --tier: the tier follows from the model, so it is not listed as defaulted', () => {
+    const j = { asked: ['model', 'brain'], tier: 'workhorse', model: 'haiku', agent: 'helperbot', worker: 'demo-mac' } as unknown as Parameters<typeof givenLines>[0]
+    const [given, dflt] = givenLines(j)
+    expect(given).toContain('tier (workhorse, from model)')
+    expect(given).toContain('model (haiku)')
+    expect(dflt).not.toContain('tier')
+  })
+
   test('only --tier: routed, the tier kept, defaults listed', async () => {
     const t = await rig()
     const r = await t.call('POST', '/api/jobs', { prompt: 'go', tier: 'small' })
