@@ -1315,7 +1315,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (job.repo && !baseSha && !persistent) {
         // Without the commit it started from, nothing can be counted: say so, never stay silent.
         const made: MadeBundle = { kind: 'failed', why: 'the worker never learned which commit the job started from' }
-        commitsLost = bundleLostWhy(made, null) ?? undefined
+        commitsLost = bundleLostWhy(made, null, [secret]) ?? undefined
         commitsNote = bundleNote(made, null, job.id)
       }
       if (job.repo && baseSha && !persistent) {
@@ -1331,7 +1331,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           } else if (made.kind !== 'none') log(`job ${job.id}: commits not sent: ${made.kind === 'failed' ? made.why : `bundle ${made.bytes} bytes is over the limit`}`)
         } catch (e) { made = { kind: 'failed', why: e instanceof Error ? e.message : String(e) } } finally { await rm(file, { force: true }).catch(() => {}) }
         commitsNote = bundleNote(made, sent, job.id)
-        commitsLost = bundleLostWhy(made, sent) ?? undefined
+        commitsLost = bundleLostWhy(made, sent, [secret]) ?? undefined
       }
       if (commitsLost) { log(`job ${job.id}: ${commitsLost}`); queue.push({ type: 'progress', text: commitsLost.slice(0, 500) }); await flush() }
       const result = redactSecrets((persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' ? failMsg : '')) + commitsNote, [secret])

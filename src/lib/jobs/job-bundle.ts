@@ -16,7 +16,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { execCapture } from '../system/proc.ts'
 import { runSandboxed, sandboxKind } from './job-sandbox.ts'
-import { JOB_ID_RE } from './job-store.ts'
+import { cleanText, JOB_ID_RE } from './job-store.ts'
+import { redactSecrets } from '../harness/sdk.ts'
 
 /** The most a job's bundle may weigh. Over it the commits are not sent and the result says so (the job itself is not lost). */
 export const BUNDLE_MAX_BYTES = 50 * 1024 * 1024
@@ -233,7 +234,11 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
 }
 
 /** Why a repo job's commits did not come back, in one plain sentence, or null when nothing was lost. */
-export function bundleLostWhy(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null): string | null {
+export function bundleLostWhy(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, secrets: string[] = []): string | null {
+  const w = bundleLostRaw(made, sent)
+  return w ? redactSecrets(cleanText(w, 500), secrets) : null
+}
+function bundleLostRaw(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null): string | null {
   if (made.kind === 'failed') return `the worker could not pack the commits: ${made.why}`
   if (made.kind === 'toobig') return `the commits were too big to send (${(made.bytes / 1024 / 1024).toFixed(1)} MB, over the ${BUNDLE_MAX_BYTES / 1024 / 1024} MB limit)`
   if (made.kind === 'ok' && sent && !sent.ok) return `the primary did not take the commits: ${sent.error}`

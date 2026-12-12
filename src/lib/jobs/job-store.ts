@@ -317,6 +317,11 @@ export function cleanReason(v: unknown): string | undefined {
 }
 
 /** The worker reports the end. Asked to stop, anything short of done counts as cancelled. */
+/** Text from a worker or a job, safe to print: C0, DEL and C1 controls (an 8-bit CSI too) become spaces, and the length is capped. */
+export function cleanText(s: string, max = 6000): string {
+  return s.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, max)
+}
+
 export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}`)
@@ -331,7 +336,7 @@ export function finish(job: Job, worker: string, o: { status?: unknown; result?:
   const tokens = cleanTokens(o.tokens)
   const modelUsed = typeof o.modelUsed === 'string' && /^[\w.:/@+-]{1,120}$/.test(o.modelUsed) ? o.modelUsed : undefined
   const limitHit = o.limitHit === 'budget' || o.limitHit === 'turns' ? o.limitHit : undefined
-  const commitsLost = typeof o.commitsLost === 'string' && o.commitsLost.trim() ? o.commitsLost.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 500) : undefined
+  const commitsLost = typeof o.commitsLost === 'string' && o.commitsLost.trim() ? cleanText(o.commitsLost, 500).replace(/ +/g, ' ').trim() : undefined
   const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
