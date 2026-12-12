@@ -24,7 +24,9 @@ not sent, and the package warns (and `agent brain-check` says) to move it to `.c
 to `AGENTS.md` beside it) or a file outside the agent's folder.
 Limits: 1 MB in all, and 200 KB (counted in bytes, notes and their index together) or 40 notes of memory. Notes that are
 included by default (`package: always`, linked by the card or by MEMORY.md) go in by priority until the limit (always and card-linked
-first, each in MEMORY.md order, then user, feedback, project, reference); the rest are left out and named in a warning. A default note over a quarter of the
+first, each in MEMORY.md order, then user, feedback, project, reference). The other notes `MEMORY.md` links are ordered by relevance to the job: one point for each distinct word (lower case, 3 or more letters, not a stop word) that a note's name, description and index line share with the job's brief and the card's title and description, plus a small boost for a `feedback` note (a standing rule); equal scores keep `MEMORY.md` order. The rest are left out and named in a warning.
+
+A skill whose front matter says `package: never` (or `metadata: package: never`) is not sent in a package. A default note over a quarter of the
 memory limit (50 KB) is left out and named with its size, so one huge note cannot starve the rest; name it with `--memory` to include it; a note you name with `--memory` that does not fit is an error. Over a limit, or a file that looks like a secret
 (token patterns), and the job does not start: the error names the part or the file, never the secret.
 
