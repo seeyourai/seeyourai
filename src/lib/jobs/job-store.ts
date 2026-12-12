@@ -143,6 +143,8 @@ export interface Job {
   limitHit?: 'budget' | 'turns'
   /** How it ended; absent while it is open. */
   outcome?: JobOutcome
+  /** It ended with a question written in its reply instead of asked through the ask tool: nobody could answer it. */
+  unansweredQuestion?: boolean
   /** The agent package sent with it (hash, files, bytes); the package itself is deleted when the job ends. */
   package?: JobPackage
   /** What the job asked and proposed through its tools (job-tools.ts); counts are the limits' memory. */

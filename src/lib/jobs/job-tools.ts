@@ -162,3 +162,15 @@ export const openQuestions = (job: Pick<Job, 'questions'>): JobQuestion[] => (jo
 
 /** Can this job use its tools now? A job that ended has no tools. */
 export const toolsOpen = (job: Pick<Job, 'status'>): boolean => !isFinal(job.status)
+
+/** The one line added at the end of a job's task: a question written as text is lost, `ask` is the way. */
+export const ASK_REMINDER = 'If you need anything from me (a choice, a fact, a preference), or this task says to ask, call the mcp__job__ask tool. I cannot see questions written in your reply, and the job ends when you finish.'
+
+/** The task as the job's model gets it: the owner's words, then the reminder (only for a job that has the tool server). */
+export const withToolReminder = (prompt: string): string => `${prompt.trimEnd()}\n\n${ASK_REMINDER}`
+
+/** Marks a result that ended with a question nobody could answer. */
+export const UNANSWERED_NOTE = 'Ended with an unanswered question (it was written in the reply, not asked through the ask tool, so it never reached anyone):'
+
+/** Does this final summary end on a question? A trailing quote, bracket or emphasis mark does not hide it. */
+export const endsWithQuestion = (summary: string): boolean => /\?[\s"'`)\]*_]*$/.test(summary.trimEnd())

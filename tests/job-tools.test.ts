@@ -21,13 +21,13 @@ import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
 import type { Job } from '../src/lib/jobs/job-store.ts'
 import { withRunRecord as withRecord, type RunRecordJob } from '../src/lib/jobs/run-record.ts'
-import { asksForSecret, jobAddress, parseJobAddress, parseToolCall, TOOL_LIMITS } from '../src/lib/jobs/job-tools.ts'
+import { ASK_REMINDER, asksForSecret, endsWithQuestion, jobAddress, parseJobAddress, parseToolCall, TOOL_LIMITS, withToolReminder } from '../src/lib/jobs/job-tools.ts'
 import { bridgeRunner } from '../src/lib/jobs/tool-bridge.ts'
 import { checkInit, noticeNewCommands, MAX_NEW_COMMANDS, MAX_SEEN_NAMES } from '../src/lib/jobs/init-guard.ts'
 import { buildJobCommand, jobSettings, toolServerCommand } from '../src/lib/jobs/job-command.ts'
 import { createJobMail } from '../src/commands/job-mail.ts'
 import { messageBot, readInbox, registerMailbox } from '../src/commands/mail.ts'
-import { createJobToolsServer } from '../src/commands/job-tools-server.ts'
+import { createJobToolsServer, TOOLS } from '../src/commands/job-tools-server.ts'
 import { createLocalJobRunner } from '../src/commands/local-jobs.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { runJobCli, statusLine } from '../src/commands/job-cli.ts'
@@ -395,6 +395,32 @@ describe('done', () => {
     expect(msg).toContain('without asking through the ask tool')
     expect(msg).toContain('seeyourai job run')
     expect(msg).not.toContain('put the answer on its card')
+  })
+
+  test('a summary that ends on a question, with ask never called, is marked unanswered and job answer says so', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await t.tool(j, { tool: 'done', summary: 'Which colour should I use?' })
+    const job = (await t.jobs.get(j.id))!
+    expect(job.unansweredQuestion).toBe(true)
+    expect(job.result).toContain('Ended with an unanswered question')
+    expect(job.result).toContain('Which colour should I use?')
+    const r = await t.jobs.answer(j.id, { text: 'Teal.', by: 'helperbot' })
+    expect((r as { error: string }).error).toContain('with an unanswered question')
+  })
+
+  test('no mark when ask was used, when the summary is a statement, or when it is blocked', async () => {
+    const t = await setup()
+    const a = await t.start()
+    await t.tool(a, { tool: 'ask', question: 'Which colour?' })
+    await t.tool(a, { tool: 'done', summary: 'Used teal. Anything else?' })
+    expect((await t.jobs.get(a.id))!.unansweredQuestion).toBeUndefined()
+    const b = await t.start()
+    await t.tool(b, { tool: 'done', summary: 'Painted the shed teal.' })
+    expect((await t.jobs.get(b.id))!.unansweredQuestion).toBeUndefined()
+    const c = await t.start()
+    await t.tool(c, { tool: 'done', summary: 'Stopped: which colour?', blocked: true })
+    expect((await t.jobs.get(c.id))!.unansweredQuestion).toBeUndefined()
   })
 
   test('blocked=true ends it as blocked, with the open question still on the record', async () => {
@@ -860,5 +886,27 @@ describe('what job text cannot do in mail, and who may answer', () => {
     expect(await t.tool(j, { tool: 'wait', question: 'q1', waitS: 1 })).toMatchObject({ ok: false, status: 429 })
     await t.jobs.answer(j.id, { text: 'main', by: 'helperbot' })
     expect(await first).toMatchObject({ ok: true, answered: true })
+  })
+})
+
+describe('the job is told to use ask, in three places', () => {
+  test('the ask and done descriptions say why, and the server instructions say it', () => {
+    const d = (n: string) => TOOLS.find(t => t.name === n)!.description
+    expect(d('ask')).toContain('cannot see anything you write in your reply')
+    expect(d('ask')).toContain('ONLY way')
+    expect(d('done')).toContain('Never end with a question')
+    expect(d('done')).toContain('call ask instead')
+  })
+
+  test('the task gets one line about ask at its end; a question mark detector ignores trailing marks', () => {
+    const p = withToolReminder('Rename the file.\n')
+    expect(p.startsWith('Rename the file.\n\n')).toBe(true)
+    expect(p.endsWith(ASK_REMINDER)).toBe(true)
+    expect(ASK_REMINDER).toContain('mcp__job__ask')
+    expect(endsWithQuestion('Which colour?')).toBe(true)
+    expect(endsWithQuestion('Which colour? ')).toBe(true)
+    expect(endsWithQuestion('Which colour?"')).toBe(true)
+    expect(endsWithQuestion('Done. Anything else? Painted it.')).toBe(false)
+    expect(endsWithQuestion('Painted it teal.')).toBe(false)
   })
 })
