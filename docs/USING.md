@@ -758,7 +758,8 @@ Send back to ideas. **Links** (under the description on a phone, under the prope
 attached to the card: a GitHub pull request shows as "Pull request #92" with its `owner/repo` under it, an issue or commit
 the same way, anything else by its name or its host; each opens in a new tab. **Add link** takes an address (http or https
 only) and an optional name; **Edit** adds a remove to each. An agent attaches its pull request with
-`seeyourai board link <id> <url> [--label "text"]` (`add` and `done` take `--link <url>` too). The links are the card's
+`seeyourai board link <id> <url> [--label "text"]` (`add` and `done` take `--link <url>` too).
+**A card with a pull request is Done only when that pull request is ready.** When a card has a GitHub pull request link, `seeyourai board done <id>` (and moving the card to Done on the dashboard) first asks GitHub, through the `gh` command, whether the pull request is merged or its checks are green. If not, the card stays where it is and you get a plain reason, such as `PR #12 checks failing: test (ubuntu)`. `seeyourai board done <id> --force` moves it anyway and writes a note on the card that it was forced. If `gh` is not installed or not signed in, or the pull request reports no checks, nothing is blocked: the card goes to Done with a note, such as `PR #12 checks unknown (gh is not installed)`. A card with no pull request link behaves as before. An answer is kept for 60 seconds. The dashboard shows the same reason when it refuses; to override from there, send the move again with `force` (the dashboard's board API takes `force: true`). The links are the card's
 `references:` list in Backlog.md's own format, plain addresses, so other Backlog.md tools read them; a name is kept beside
 them in `link_labels:`. Web addresses in a note are links too. On a wide screen the description and feed sit left and the properties right.
 An old `?task=` address still works and goes to the card's page.

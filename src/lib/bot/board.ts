@@ -20,6 +20,7 @@ import { basename, join, sep } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { boardDir, inDefaultSpace, prefixClash, spacesActive } from './board-spaces.ts'
 import { MAX_LINKS, cleanLabel, linksFrom, normalizeLinkUrl } from './board-links.ts'
+import { checkCardPrs, type PrCheckOpts } from './board-pr-checks.ts'
 import { readFeed, reconcileFeed, type CardSnapshot, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedLimits } from './board-feed.ts'
 
 export const BOARD_DIR = 'backlog'
@@ -582,6 +583,8 @@ export interface ChangeOpts {
   by?: 'bot' | 'person'
   /** The feed file's limits; a test passes small ones. */
   feed?: FeedLimits
+  /** How a card's pull request is checked before Done (gh, the clock, the 60 s cache); a test passes its own. */
+  prChecks?: PrCheckOpts
 }
 
 /**
@@ -705,7 +708,6 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
   let message: string | undefined
   // A reason given with an add, a move or a done: written on the card in the same write, carried by that change's feed line.
   const why = act.action === 'add' || act.action === 'move' || act.action === 'done' ? whyOf(act.why) : ''
-  const whyNote = { author: who, created: stamp(now), body: `Why: ${why}` }
 
   switch (act.action) {
     case 'add': {
@@ -771,6 +773,17 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       const withLinks = act.action === 'done' && act.links?.length ? linksOf(l.task.links ?? [], act.links) : undefined
       if (withLinks) l.raw = patchTaskFile(l.raw, { links: withLinks }, now) // written with the move just below
       const to = known(act.action === 'done' ? board.doneStatus : String(act.status))
+      // A card with a pull request is Done only when that pull request is merged or its checks are green.
+      let gateNote = ''
+      if (to === board.doneStatus && l.task.status !== to) {
+        const v = await checkCardPrs(l.task.links, o.prChecks)
+        if (v.state === 'refuse') {
+          if (!act.force) throw new BoardError(`${v.reason}. Not moved to ${to}; --force (or force in the request) moves it anyway.`, 409)
+          gateNote = `Forced to ${to}: ${v.reason}`
+        } else if (v.state === 'unknown') gateNote = v.note
+      }
+      const noteBody = [why && `Why: ${why}`, gateNote].filter(Boolean).join('\n')
+      const noteOf = { author: who, created: stamp(now), body: noteBody }
       const lane = board.tasks.filter(t => t.status === to && t.id !== l.task.id)
       const want = act.action === 'move' && act.index !== undefined ? Math.floor(Number(act.index)) : lane.length
       const index = Number.isFinite(want) ? Math.min(lane.length, Math.max(0, want)) : lane.length
@@ -784,13 +797,13 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
         : Math.floor((prev + nxt) / 2)
       const flip = to !== l.task.status
       if (fits && mine >= 1) {
-        await write(l.file, patchTaskFile(l.raw, { ...(flip ? { status: to } : {}), ordinal: mine, ...(why ? { comment: whyNote } : {}) }, now))
+        await write(l.file, patchTaskFile(l.raw, { ...(flip ? { status: to } : {}), ordinal: mine, ...(noteBody ? { comment: noteOf } : {}) }, now))
       } else {
         // No room between its neighbours, or a card with no position yet: number the lane again.
         for (const [i, t] of order.entries()) {
           const f = loaded.find(x => x.task.id === t.id)!
           const ordinal = (i + 1) * ORDINAL_STEP
-          if (t.id === l.task.id) await write(f.file, patchTaskFile(f.raw, { ...(flip ? { status: to } : {}), ordinal, ...(why ? { comment: whyNote } : {}) }, now))
+          if (t.id === l.task.id) await write(f.file, patchTaskFile(f.raw, { ...(flip ? { status: to } : {}), ordinal, ...(noteBody ? { comment: noteOf } : {}) }, now))
           else if (t.ordinal !== ordinal) await write(f.file, patchTaskFile(f.raw, { ordinal }, now))
         }
       }

@@ -30,7 +30,7 @@ const board: Command = {
     '  seeyourai board add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L] [--link URL]   [this agent\'s folder] a new card (--link repeats)',
     '  seeyourai board start <id> [--as WORKER]    [this agent\'s folder] move a card to In Progress and assign it to you (or WORKER): only the one you are working on',
     '  seeyourai board note <id> "<text>"          [this agent\'s folder] add a dated note to a card as the work goes',
-    '  seeyourai board done <id> [--link URL]      [this agent\'s folder] move a card to Done',
+    '  seeyourai board done <id> [--link URL] [--force]   [this agent\'s folder] move a card to Done (a card with a pull request needs it merged or its checks green; --force overrides and says so on the card)',
     '  seeyourai board link <id> <url> [--label "text"] [--remove]   [this agent\'s folder] attach a web link (the pull request, a doc) to a card, or take it off; http(s) only',
     '  seeyourai board move <id> "<status>"        [this agent\'s folder] move a card to another status',
     '  seeyourai board queue <id> --top | --after <otherId> | --position <n>   [this agent\'s folder] change its place among the cards with its status',
