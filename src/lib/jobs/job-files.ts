@@ -24,6 +24,7 @@ import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newCha
 import { dropChange, quarantineChange } from './quarantine.ts'
 import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from './agent-package.ts'
+import { jobManifestOf } from './package-manifest.ts'
 import {
   claim, finish, isFinal, JOB_ID_RE, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
   type Job, type JobBilling, type JobEvent, type JobHarness, type JobRunner, type Step,
@@ -550,7 +551,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const agent = c.askedBy ?? c.card?.bot
       const agentDir = agent ? await o.botDir(agent).catch(() => null) : null
       const brainBase = agentDir ? await (o.brainHead ?? (d => brainHead(d)))(agentDir).catch(() => undefined) : undefined
-      const job = newJob({ id, ...rest, ...(built ? { package: built.record } : {}), ...(brainBase ? { brainBase } : {}) }, now())
+      const job = newJob({ id, ...rest, ...(built ? { package: { ...built.record, manifest: jobManifestOf(built) } } : {}), ...(brainBase ? { brainBase } : {}) }, now())
       if (built) {
         await mkdir(dir, { recursive: true, mode: 0o700 })
         await writeFile(pkgFile(id), built.gz, { mode: 0o600 })

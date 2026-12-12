@@ -10,6 +10,8 @@ import { copyText } from '../copy-text.ts'
 import { canSay, commitsWords, eventText, fetchCommandFor, jobEnded, openQuestions } from '../job-detail.ts'
 import { computerLabel, withRunRecord } from '../../lib/jobs/run-record.ts'
 import { awayLine, runDuration, runLine, runState } from '../run-rows.ts'
+import { manifestView } from '../../lib/jobs/package-manifest.ts'
+import { PackageBody } from './BotPackage.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Input } from './ui/input.tsx'
@@ -122,6 +124,15 @@ export function JobDetailView({ job: raw, events, actions, now = Date.now() }: {
               {events.map((e, i) => <div key={i} className={`[overflow-wrap:anywhere] ${e.type === 'error' ? 'text-destructive' : e.type === 'tool' ? 'text-muted-foreground' : ''}`} data-testid="job-event">{eventText(e)}</div>)}
             </div>}
       </Block>
+
+      {job.package && (
+        <Block title="Package it was given" testid="job-package">
+          {(() => {
+            const v = manifestView(job.package)
+            return v ? <PackageBody v={v} title="What this job was given" /> : <p className="m-0 text-sm text-muted-foreground" data-testid="job-package-unrecorded">Package details weren't recorded for this job.</p>
+          })()}
+        </Block>
+      )}
 
       {canSay(job) && (
         <Block title="Say" testid="job-say">

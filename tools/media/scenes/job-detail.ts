@@ -23,8 +23,25 @@ const FAILED = rec('j-fai333', {
   worker: 'demo-mac', status: 'failed', outcome: 'failed', createdAt: NOW - ago('5h'), startedAt: NOW - ago('5h'), endedAt: NOW - ago('4h55m'), reason: 'the worker disconnected', runner: 'codex',
   card: { bot: 'helperbot', id: 'TASK-2', written: 1, noteAt: 0, started: true, closed: true },
 })
-const JOBS = [RUNNING, DONE, FAILED]
+const PACKAGED = rec('j-pkg444', {
+  createdAt: NOW - ago('2h'), startedAt: NOW - ago('2h'), endedAt: NOW - ago('1h40m'), outcome: 'done', result: 'Watered the beds and logged it.',
+  package: {
+    sha256: '3fa9c1d2e4b5a6978c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b', files: 7, bytes: 18432,
+    manifest: {
+      files: [
+        { path: 'manifest.json', part: 'manifest', bytes: 1120 }, { path: 'AGENTS.md', part: 'instructions', bytes: 4096 },
+        { path: 'skills/garden-log/SKILL.md', part: 'skills', bytes: 1536 }, { path: 'skills/garden-log/refs/beds.md', part: 'skills', bytes: 2048 },
+        { path: 'memory/MEMORY.md', part: 'memory', bytes: 900 }, { path: 'memory/tomato-plan.md', part: 'memory', bytes: 3300 }, { path: 'memory/watering-days.md', part: 'memory', bytes: 5432 },
+      ],
+      counts: { instructions: 1, skills: 1, memory: 3, mcp: 1 }, mcpServers: ['weather'],
+      warnings: ["skill 'seed-catalog' was left out: over the size limit", 'memory/watering-days.md was cut to fit'],
+      leftOut: [{ name: 'seed-catalog', why: 'over the size limit' }], bytes: 18432,
+    },
+  },
+})
+const JOBS = [RUNNING, DONE, FAILED, PACKAGED]
 const EVENTS: Record<string, { type: string; text: string }[]> = {
+  'j-pkg444': [{ type: 'text', text: 'Watered the beds' }],
   'j-run111': [
     { type: 'text', text: 'Reading the failing test in login.test.ts' }, { type: 'tool', text: 'Bash: bun test login' }, { type: 'text', text: 'It fails only on the release branch.' },
     { type: 'tool', text: 'Bash: git log release..main --oneline' }, { type: 'progress', text: 'Waiting for an answer about which branch to fix against' },
@@ -42,6 +59,7 @@ const base = { motion: 'reduce', answer, path: '/bot/helperbot/activity' } as co
 const drawn = (id: string) => `!!document.querySelector('[data-testid="run-${id}"]')`
 const open = (id: string) => `document.querySelector('[data-testid="run-${id}"]').click()`
 const shown = `!!document.querySelector('[data-testid="job-detail"]') && document.querySelectorAll('[data-testid="job-event"]').length > 0`
+const shown_pkg = `!!document.querySelector('[data-testid="job-package"]')`
 const PHONE: [number, number] = [390, 940]
 const WIDE: [number, number] = [1440, 900]
 const LIGHT = { 'sya:theme': 'light' }
@@ -59,6 +77,12 @@ export const scenes: Scene[] = [
   }),
   shot('job-detail-commits-desktop', 'A finished repo job (desktop, dark)', 'board', {
     ...base, size: WIDE, ready: drawn('j-don222'), act: open('j-don222'), then: shown, final: `!!document.querySelector('[data-testid="job-fetch-copy"]')`,
+  }),
+  shot('job-detail-package-phone', 'A finished job (phone, light): the package it was given, as a list of files with sizes, the MCP server names, what was cut or left out', 'board', {
+    ...base, size: PHONE, storage: LIGHT, ready: drawn('j-pkg444'), act: open('j-pkg444'), then: shown_pkg, final: `${text('seed-catalog')} && !!document.querySelector('[data-testid="job-package"]')`,
+  }),
+  shot('job-detail-package-desktop', 'A finished job (desktop, dark): the package it was given', 'board', {
+    ...base, size: WIDE, ready: drawn('j-pkg444'), act: open('j-pkg444'), then: shown_pkg, final: `${text('watering-days.md')}`,
   }),
   shot('job-detail-failed-phone', 'A failed job (phone, light): why it failed and its log, no Cancel or Say', 'board', {
     ...base, size: PHONE, storage: LIGHT, ready: drawn('j-fai333'), act: open('j-fai333'), then: shown, final: `${text('the worker disconnected')} && !document.querySelector('[data-testid="job-cancel"]')`,
