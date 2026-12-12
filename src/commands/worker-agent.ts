@@ -39,7 +39,7 @@ import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPa
 import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '../lib/jobs/agent-package.ts'
 import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { semverOrder } from '../lib/core/semver-order.ts'
-import { bundleNote, headOf, makeJobBundle, type MadeBundle } from '../lib/jobs/job-bundle.ts'
+import { bundleLostWhy, bundleNote, headOf, makeJobBundle, type MadeBundle } from '../lib/jobs/job-bundle.ts'
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
 import { GROK_JOB_PROFILE, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
@@ -470,7 +470,7 @@ function oneLine(s: string, max = 140): string {
 export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
   report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
-  finish(body: { status: string; result: string; reason?: string; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
+  finish(body: { status: string; result: string; reason?: string; commitsLost?: string; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** A repo job's commits (a git bundle file, lib/jobs/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
@@ -1311,6 +1311,13 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const limitWhy = limitHit === 'budget' ? `stopped at its spending cap of $${clampBudget(job.maxBudgetUsd)}` : limitHit === 'turns' ? `stopped at its cap of ${clampTurns(job.maxTurns)} turns` : ''
       // A repo job's commits die with its checkout: pack them here (outside the sandbox, the job is over) and send them first, so the result can say where they are.
       let commitsNote = ''
+      let commitsLost: string | undefined
+      if (job.repo && !baseSha && !persistent) {
+        // Without the commit it started from, nothing can be counted: say so, never stay silent.
+        const made: MadeBundle = { kind: 'failed', why: 'the worker never learned which commit the job started from' }
+        commitsLost = bundleLostWhy(made, null) ?? undefined
+        commitsNote = bundleNote(made, null, job.id)
+      }
       if (job.repo && baseSha && !persistent) {
         const file = join(runDir(d.home), `${job.id}.bundle`)
         let made: MadeBundle = { kind: 'none' }
@@ -1324,7 +1331,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           } else if (made.kind !== 'none') log(`job ${job.id}: commits not sent: ${made.kind === 'failed' ? made.why : `bundle ${made.bytes} bytes is over the limit`}`)
         } catch (e) { made = { kind: 'failed', why: e instanceof Error ? e.message : String(e) } } finally { await rm(file, { force: true }).catch(() => {}) }
         commitsNote = bundleNote(made, sent, job.id)
+        commitsLost = bundleLostWhy(made, sent) ?? undefined
       }
+      if (commitsLost) { log(`job ${job.id}: ${commitsLost}`); queue.push({ type: 'progress', text: commitsLost.slice(0, 500) }); await flush() }
       const result = redactSecrets((persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' ? failMsg : '')) + commitsNote, [secret])
       // The reason shown on the run row: only our own words (never what the model wrote), one short line.
       const stderrLine = oneLine(redactSecrets(tail.split('\n').filter(l => l.trim()).at(-1) ?? '', [secret]), 100)
@@ -1339,7 +1348,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : hasOutput ? `${harness} reported that the job failed`
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      await link.finish({ status, result, ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
+      await link.finish({ status, result, ...(commitsLost ? { commitsLost } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
         .catch(e => log(`job ${job.id}: could not report the end (${e instanceof Error ? e.message : String(e)})`))
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }

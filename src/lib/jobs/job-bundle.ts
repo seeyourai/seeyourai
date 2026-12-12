@@ -206,10 +206,13 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
     const badCfg = await untrustedConfig(git, o.jobDir)
     if (badCfg) return { kind: 'failed', why: `refused, ${badCfg}` }
     const g = (args: string[]) => git(args, { cwd: o.jobDir, isolate: true })
-    const head = await headOf(o.jobDir, git)
-    if (!head) return { kind: 'none' }
+    // Only a git that ran and answered "none" means no commits: a git that could not run is a failure, never silence.
+    const hd = await g(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
+    const head = /^[0-9a-f]{40,64}$/.test(hd.stdout.trim()) ? hd.stdout.trim() : ''
+    if (hd.code !== 0 || !head) return { kind: 'failed', why: `git could not read the checkout's HEAD: ${lastLine(hd.stderr || hd.stdout) || `exit ${hd.code}`}` }
     const cnt = await g(['rev-list', '--count', head, '--not', o.baseSha])
-    const commits = cnt.code === 0 ? Number(cnt.stdout.trim()) || 0 : 0
+    if (cnt.code !== 0 || !/^\d+$/.test(cnt.stdout.trim())) return { kind: 'failed', why: `git could not count the new commits: ${lastLine(cnt.stderr || cnt.stdout) || `exit ${cnt.code}`}` }
+    const commits = Number(cnt.stdout.trim())
     if (commits === 0) return { kind: 'none' }
     const name = jobRefName(o.jobId)
     const u = await g(['update-ref', name, head])
@@ -227,6 +230,14 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
     await rename(made, o.outFile)
     return { kind: 'ok', commits, bytes: st.size, file: o.outFile }
   } finally { await rm(outDir, { recursive: true, force: true }).catch(() => {}) }
+}
+
+/** Why a repo job's commits did not come back, in one plain sentence, or null when nothing was lost. */
+export function bundleLostWhy(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null): string | null {
+  if (made.kind === 'failed') return `the worker could not pack the commits: ${made.why}`
+  if (made.kind === 'toobig') return `the commits were too big to send (${(made.bytes / 1024 / 1024).toFixed(1)} MB, over the ${BUNDLE_MAX_BYTES / 1024 / 1024} MB limit)`
+  if (made.kind === 'ok' && sent && !sent.ok) return `the primary did not take the commits: ${sent.error}`
+  return null
 }
 
 /** What the result text says about the commits of a job that had a repo (empty when it added none). */

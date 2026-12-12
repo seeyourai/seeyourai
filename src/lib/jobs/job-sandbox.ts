@@ -11,6 +11,7 @@
 //           hidden behind empty folders, writes only into the folders named.
 
 import { existsSync, realpathSync, statSync } from 'node:fs'
+import { dirname, parse } from 'node:path'
 import { execCapture, type ExecResult } from '../system/proc.ts'
 
 export interface SandboxSpec {
@@ -57,6 +58,13 @@ async function gitExecAllow(): Promise<ExecAllow> {
   return { literals: [...literals], subpaths: [...subpaths] }
 }
 
+/** Every folder above the given ones (`/a/b/c` gives `/a/b`, `/a`, `/`), each once. */
+function ancestorsOf(paths: string[]): string[] {
+  const out = new Set<string>()
+  for (const p of paths) for (let d = dirname(real(p)); ; d = dirname(d)) { out.add(d); if (d === parse(d).root) break }
+  return [...out]
+}
+
 /** The macOS profile. Later rules win: the deny-read list first, then the places that must stay readable and writable. */
 export function seatbeltProfile(spec: SandboxSpec, exec: ExecAllow): string {
   return [
@@ -64,6 +72,9 @@ export function seatbeltProfile(spec: SandboxSpec, exec: ExecAllow): string {
     '(deny file-write*)', '(deny network*)', '(deny process-exec*)',
     `(allow process-exec ${[...exec.literals.map(d => `(literal ${q(d)})`), ...exec.subpaths.map(d => `(subpath ${q(d)})`)].join(' ')})`,
     ...spec.readDeny.map(p => `(deny file-read* (subpath ${q(p)}))`),
+    // A folder the list hides can hold the job's own folder (the worker's home holds its jobs): git must still be able to see
+    // that the folders above its own exist (mkdir, realpath), or it fails. Only the folder itself, never its contents or names.
+    ...ancestorsOf(spec.writeDirs).map(p => `(allow file-read-metadata (literal ${q(p)}))`),
     `(allow file-read* file-write* ${spec.writeDirs.map(p => `(subpath ${q(p)})`).join(' ')})`,
     '(allow file-write* (subpath "/dev"))',
   ].join('\n')

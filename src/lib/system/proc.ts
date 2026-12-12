@@ -55,7 +55,7 @@ export async function execGroup(
   cmd: string[],
   opts: { cwd?: string; env?: Record<string, string | undefined>; timeoutMs: number; signal?: AbortSignal },
 ): Promise<GroupResult> {
-  const spawn = () => Bun.spawn(cmd, { cwd: opts.cwd, env: opts.env ?? process.env, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe', detached: true })
+  const spawn = () => Bun.spawn(cmd, { cwd: opts.cwd, env: opts.env ?? process.env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true })
   let proc: ReturnType<typeof spawn>
   try {
     proc = spawn()
@@ -79,26 +79,30 @@ export async function execGroup(
   const forget = onEnd(kill)
 
   let stderr = ''
+  let stdout = ''
   const reader = proc.stderr.getReader()
-  const read = (async () => {
+  const outReader = proc.stdout.getReader()
+  const drain = (r: typeof reader, add: (t: string) => void) => (async () => {
     const text = new TextDecoder()
     for (;;) {
-      const { done, value } = await reader.read()
+      const { done, value } = await r.read()
       if (done) return
-      stderr += text.decode(value, { stream: true })
+      add(text.decode(value, { stream: true }))
     }
   })().catch(() => {})
+  const read = Promise.all([drain(reader, t => { stderr += t }), drain(outReader, t => { stdout += t.length + stdout.length > 1_000_000 ? '' : t })])
   try {
     const code = await proc.exited
     if (ended) kill() // what was being started just then
     // A helper that stays (a credential cache) can keep the pipe.
     await Promise.race([read, new Promise(r => setTimeout(r, 500))])
-    return { code, stdout: '', stderr: stderr.trim(), ...(ended ? { ended } : {}) }
+    return { code, stdout: stdout.trim(), stderr: stderr.trim(), ...(ended ? { ended } : {}) }
   } finally {
     clearTimeout(timer)
     opts.signal?.removeEventListener('abort', abort)
     forget()
     void reader.cancel().catch(() => {})
+    void outReader.cancel().catch(() => {})
   }
 }
 

@@ -222,6 +222,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       d.write(`${statusLine(job)}\n`)
       for (const l of givenLines(job)) d.write(`  ${l}\n`)
       if (job.bundle) d.write(`  ${commitsReadyLine(job.id, job.bundle)}\n`)
+      else if (job.commitsLost) d.write(`  ${job.commitsLost}\n`)
       for (const q of job.questions ?? []) d.write(`  ${q.id}${q.alarm ? ' ALARM (asked for a secret)' : ''}: ${q.text.replace(/\s+/g, ' ').slice(0, 200)}${q.answer !== undefined ? `\n    answered by ${q.answeredBy ?? '?'}: ${q.answer.replace(/\s+/g, ' ').slice(0, 200)}` : '\n    (open)'}\n`)
       return 0
     }
@@ -231,7 +232,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const f = flags(rest, ['into'], [])
       const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job fetch <id> [--into <dir>]') })()
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
-      if (!job.bundle) throw new Stop(job.bundleExpired ? `${id}: its commits were kept two weeks and have been removed` : isFinal(job.status) ? `${id} came back with no commits${job.repo ? '' : ' (it had no --repo)'}` : `${id} has not ended yet: its commits come back when it does`)
+      if (!job.bundle) throw new Stop(job.bundleExpired ? `${id}: its commits were kept two weeks and have been removed` : isFinal(job.status) && job.commitsLost ? `${id}: ${job.commitsLost}` : isFinal(job.status) ? `${id} came back with no commits${job.repo ? '' : ' (it had no --repo)'}` : `${id} has not ended yet: its commits come back when it does`)
       const r = await fetchJobBundle({ bundleFile: jobBundlePath(d.home, id), jobId: id, repoDir: resolve(d.cwd, f.v.into ?? '.'), ...(f.v.into ? {} : { allowSubdir: true }), ...(f.v.into || !job.repo ? {} : { expectRepo: job.repo }) })
       if (!r.ok) throw new Stop(`${id}: ${r.error}`)
       for (const b of r.branches) d.write(`${b.branch}  ${b.sha.slice(0, 12)}\n`)
