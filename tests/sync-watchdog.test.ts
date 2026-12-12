@@ -1531,3 +1531,104 @@ describe('brain guard follow-ups', () => {
     expect(await currentHeld(ctx)).toEqual([])
   })
 })
+
+describe('autosync pushes commits the agent made itself', () => {
+  async function rig(fn: (r: { origin: string; work: string; ctx: ReturnType<typeof makeTestCtx>; log: (m: string) => Promise<void>; remoteHead: (b?: string) => Promise<string> }) => Promise<void>): Promise<void> {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const work = join(root, 'work')
+      await initBare(origin)
+      await initClone(origin, work)
+      await writeFile(join(work, 'f'), 'one\n')
+      await commitAll(work, 'initial')
+      expect((await git(work, ['push', '--quiet', 'origin', 'HEAD:main'])).code).toBe(0)
+      const ctx = makeTestCtx('own-commits', { botDir: work, gitSync: 'auto' })
+      await mkdir(ctx.stateDir, { recursive: true })
+      const log = async (_m: string) => {}
+      const remoteHead = async (b = 'main') => (await git(origin, ['rev-parse', `refs/heads/${b}`])).stdout
+      await fn({ origin, work, ctx, log, remoteHead })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+
+  test('a clean tree with a local commit is pushed on the next tick', async () => {
+    await rig(async ({ work, ctx, log, remoteHead }) => {
+      await writeFile(join(work, 'g'), 'two\n')
+      await commitAll(work, 'agent commit')
+      expect(await remoteHead()).not.toBe((await git(work, ['rev-parse', 'HEAD'])).stdout)
+      await autosync(ctx, log)
+      expect(await remoteHead()).toBe((await git(work, ['rev-parse', 'HEAD'])).stdout)
+    })
+  })
+
+  test('a dirty tree still commits and pushes', async () => {
+    await rig(async ({ work, ctx, log, remoteHead }) => {
+      await writeFile(join(work, 'f'), 'changed\n')
+      await autosync(ctx, log)
+      expect(await remoteHead()).toBe((await git(work, ['rev-parse', 'HEAD'])).stdout)
+    })
+  })
+
+  test('a differently-cased remote branch does not fool it', async () => {
+    await rig(async ({ origin, work, ctx, log, remoteHead }) => {
+      // A case-insensitive filesystem can make the local origin/main tracking ref point at a commit the real
+      // main never got (a MAIN branch shares its name there). Forge that: origin/main claims to be up to date.
+      await writeFile(join(work, 'g'), 'two\n')
+      await commitAll(work, 'agent commit')
+      expect((await git(work, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])).code).toBe(0)
+      await autosync(ctx, log)
+      expect(await remoteHead('main')).toBe((await git(work, ['rev-parse', 'HEAD'])).stdout)
+      void origin
+    })
+  })
+
+  test('brain-check names unpushed commits, and clears once pushed', async () => {
+    await rig(async ({ work, ctx, log }) => {
+      const { memoryChecks } = await import('../src/lib/bot/memory-checks.ts')
+      const o = { home: ctx.seeyouraiHome, botDir: work, builtIn: [], knows: () => false, userHome: work, gitSync: 'auto' }
+      expect((await memoryChecks(o)).filter(f => f.check === 'unpushed')).toEqual([])
+      await writeFile(join(work, 'g'), 'two\n')
+      await commitAll(work, 'agent commit')
+      const found = (await memoryChecks(o)).filter(f => f.check === 'unpushed')
+      expect(found.length).toBe(1)
+      expect(found[0]!.text).toContain('1 commit')
+      expect((await memoryChecks({ ...o, gitSync: 'off' })).filter(f => f.check === 'unpushed')).toEqual([])
+      await autosync(ctx, log)
+      expect((await memoryChecks(o)).filter(f => f.check === 'unpushed')).toEqual([])
+    })
+  })
+})
+
+describe('dashboard Checks route shows unpushed commits', () => {
+  test('GET /api/bot/<name>/checks lists them, and not when GIT_SYNC is off', async () => {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const home = join(root, 'home')
+      const work = join(root, 'helperbot')
+      await initBare(origin)
+      await initClone(origin, work)
+      await mkdir(join(work, 'schedules'), { recursive: true })
+      await writeFile(join(work, 'AGENTS.md'), 'notes\n')
+      await commitAll(work, 'initial')
+      expect((await git(work, ['push', '--quiet', 'origin', 'HEAD:main'])).code).toBe(0)
+      await writeFile(join(work, 'g'), 'two\n')
+      await commitAll(work, 'agent commit')
+      await mkdir(join(home, 'bots'), { recursive: true })
+      const setEnv = (extra: string) => writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${work}\n${extra}`)
+      const { checksRoutes } = await import('../src/commands/checks-routes.ts')
+      const ask = async () => {
+        const res = await checksRoutes(new Request('http://localhost/api/bot/helperbot/checks'), new URL('http://localhost/api/bot/helperbot/checks'), { access: 'full' }, { seeyouraiHome: home, harnessDir: home, knows: () => false })
+        return ((await res!.json()) as { findings: { check: string }[] }).findings.filter(f => f.check === 'unpushed')
+      }
+      await setEnv('')
+      expect((await ask()).length).toBe(1)
+      await setEnv('GIT_SYNC=off\n')
+      expect(await ask()).toEqual([])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})

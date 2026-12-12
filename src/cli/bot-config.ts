@@ -105,6 +105,7 @@ const brainCheck: Command = {
         botDir: ctx.botDir,
         builtIn: await builtInSkills(await harnessSkillsDir(stableHarnessDir(ctx.seeyouraiHome, ctx.harnessDir))),
         knows: cliKnows,
+        gitSync: ctx.gitSync,
       }))
       process.stdout.write((names.length > 1 ? `${name}\n` : '') + (await syncNote(ctx) ?? formatHeld(await currentHeld(ctx))) + warn + stale + checks)
     }

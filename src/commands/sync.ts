@@ -31,6 +31,7 @@ import {
   rebaseAutostash,
   shortHead,
   topLevel,
+  unpushedCommits,
   verifyRef,
 } from '../lib/system/git.ts'
 import { isDir } from '../lib/core/paths.ts'
@@ -252,7 +253,16 @@ export async function autosync(ctx: BotContext, log: Logger, now: () => number =
   }
 
   const extraPaths = await sharedTierPaths(ctx.botDir)
-  if (!(await hasLocalChanges(ctx.botDir, extraPaths))) return
+  if (!(await hasLocalChanges(ctx.botDir, extraPaths))) {
+    // A clean tree can still hold commits the agent made itself that never reached the remote.
+    const ahead = await unpushedCommits(ctx.botDir)
+    if (!ahead) return
+    await withRepoLock(ctx.botDir, async () => {
+      await log('local commits not on the remote — pushing')
+      await pushWithRebase(ctx, log)
+    }, log)
+    return
+  }
 
   await withRepoLock(
     ctx.botDir,
