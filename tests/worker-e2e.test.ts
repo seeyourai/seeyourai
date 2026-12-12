@@ -126,6 +126,7 @@ const world: {
   answerCode?: number; answerOut?: string
   bgJob?: string; bgStatus?: string; bgPids?: number[]; bgAlive?: boolean[]; bgBefore?: boolean[]; bystander?: number; bystanderAlive?: boolean
   steerJob?: string; steerStatus?: string; sayCode?: number; sayOut?: string
+  doneJob?: string; doneStatus?: string; doneFetch?: { doneCode: number; logs: string; code: number; out: string; sha: string; pushedSha: string; result: string }
   fetch?: { code: number; out: string; again: number; jobSha: string; pushedSha: string; mainBefore: string; mainAfter: string; headBefore: string; headAfter: string; commits: string[]; refs: string; refused: number; refusedOut: string }
 } = { report: {}, packageJob: '', repoJob: '', packageStatus: '', repoStatus: '', packageLogs: '', repoLogs: '', cardNotes: {} }
 
@@ -215,7 +216,7 @@ beforeAll(async () => {
       home: workerHome, tailnet: workerNet, claudeBin, userHome: scratch, botDirs: [],
       env: { PATH: process.env.PATH, HOME: scratch, TELEGRAM_BOT_TOKEN: 'fake-telegram', SEEYOURAI_HOME: '/nowhere', GH_TOKEN: 'fake-gh', ANTHROPIC_API_KEY: 'fake-key', BOT_NAME: 'helperbot' },
       pause: async () => {}, log: () => {}, onState: st => { states.push(`${st.job}:${st.state}`) },
-      maxJobs: 4, waitS: 2, signal: ac.signal,
+      maxJobs: 5, waitS: 2, signal: ac.signal,
     })
     cleanups.push(async () => { ac.abort(); await Promise.race([worker, Bun.sleep(3000)]) })
 
@@ -271,6 +272,28 @@ beforeAll(async () => {
         headBefore, headAfter: (await git(mine, 'symbolic-ref', 'HEAD')).trim(),
         commits: (await git(mine, 'log', '--format=%s', `main..job/${world.repoJob}`)).trim().split('\n'),
         refs: (await git(mine, 'for-each-ref', '--format=%(refname)')).trim(),
+      }
+    }
+
+    // 2c) a repo job that ends through its done tool and THEN exits: the commits must still come back (they used to be refused as late).
+    if (HAS_SANDBOX) {
+      world.doneJob = await submit(['--bot', 'helperbot', '--card', cardRepo, '--repo', `http://127.0.0.1:${gitServer.port}/app.git`, '--ref', 'main', 'MODE:repo CALLDONE run git, then call done'])
+      world.doneStatus = await waitFor(world.doneJob, finished, 60_000)
+      const mine2 = join(root, 'mine2')
+      await git(root, 'clone', join(served, 'app.git'), mine2)
+      out.length = 0
+      const dcode = await cli(['fetch', world.doneJob, '--into', mine2])
+      const dout = out.join('')
+      out.length = 0
+      await cli(['logs', world.doneJob])
+      const dlogs = out.join('')
+      let rep: { done?: { code: number } } = {}
+      try { rep = JSON.parse(await readFile(join(reports, 'repo-done.json'), 'utf8')) } catch { /* asserted below */ }
+      world.doneFetch = {
+        doneCode: rep.done?.code ?? -1, logs: dlogs,
+        code: dcode, out: dout, result: world.doneStatus,
+        sha: dcode === 0 ? (await git(mine2, 'rev-parse', `job/${world.doneJob}`)).trim() : '',
+        pushedSha: (await git(join(served, 'app.git'), 'rev-parse', 'job-branch-done')).trim(),
       }
     }
 
@@ -345,6 +368,16 @@ describe('the job\'s commits come back', () => {
     expect(f.out).toContain('2 commits fetched')
     expect(f.jobSha).toBe(f.pushedSha)
     expect(f.commits).toEqual(['second change', 'demo change'])
+  })
+  test.skipIf(!HAS_SANDBOX)('a job that calls its done tool and then exits still gets its commits back, ended with its summary', () => {
+    const f = world.doneFetch!
+    expect(f.result).toMatch(/\sdone\b/)
+    expect(f.doneCode).toBe(0)
+    expect(f.logs).toContain('Made two commits on the repo.')
+    expect(f.result).toContain('2 commits ready')
+    expect(f.out).toContain('2 commits fetched')
+    expect(f.code).toBe(0)
+    expect(f.sha).toBe(f.pushedSha)
   })
   test.skipIf(!HAS_SANDBOX)('fetching never moves main or the current branch, and writes only refs/heads/job/<id>', () => {
     const f = world.fetch!

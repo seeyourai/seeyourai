@@ -392,6 +392,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       // An ended job has dropped its key: say it has ended (to its own worker) rather than 'wrong key'.
       if (isFinal(job.status)) return { fail: refuse(`the job has ended (${job.status}); its tools are closed`, 409) }
       if (!(await keyOk(job, jobKey))) return { fail: refuse('wrong job key', 403) }
+      if (job.doneCall) return { fail: refuse('the job already called done; its tools are closed', 409) }
       return { job }
     }
     if (!parsed.ok) {
@@ -500,7 +501,16 @@ export function createJobService(o: JobServiceOpts): JobService {
       // done
       // A summary that ends on a question, with ask never called: nobody could answer it. Say so where the result is read.
       const lost = !call.blocked && !(job.questions?.length) && endsWithQuestion(call.summary)
-      const step = finish(job, worker, { status: 'done', result: lost ? `${UNANSWERED_NOTE}\n${call.summary}` : call.summary, exitCode: 0, ...(call.blocked ? { blocked: true } : {}) }, now())
+      const result = lost ? `${UNANSWERED_NOTE}\n${call.summary}` : call.summary
+      // A job a worker (or this computer's runner) runs is ended by that runner's finish, after it has sent the commits: record the call, end nothing.
+      if (!job.instance && job.lifetime !== 'persistent') {
+        const held: Job = { ...job, turnDone: true, doneCall: { summary: result, ...(call.blocked ? { blocked: true as const } : {}), ...(lost ? { lost: true as const } : {}), at: now() } }
+        await save(held)
+        wake()
+        await toCard(held)
+        return { ok: true, ended: true, outcome: call.blocked ? 'blocked' : 'done' }
+      }
+      const step = finish(job, worker, { status: 'done', result, exitCode: 0, ...(call.blocked ? { blocked: true } : {}) }, now())
       if (!step.ok) return refuse(step.error, step.status)
       const ended = lost ? { ...step.job, unansweredQuestion: true } : step.job
       await save(ended)
@@ -686,7 +696,11 @@ export function createJobService(o: JobServiceOpts): JobService {
     putBundle: (id, worker, jobKey, data, commits) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
-      if (isFinal(job.status) || !(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key, or the job has ended', status: 403 }
+      if (isFinal(job.status)) {
+        log(`job ${id}: commits REFUSED, the job already ended (${job.status}${job.endedAt ? ` at ${new Date(job.endedAt).toISOString()}` : ''}); they are lost`)
+        return { ok: false, error: `the job already ended (${job.status}), so its commits were refused`, status: 403 }
+      }
+      if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
       if (!job.repo) return { ok: false, error: 'this job has no repo', status: 409 }
       if (job.bundle) return { ok: false, error: 'this job already sent its commits', status: 409 }
       const size = Buffer.isBuffer(data) ? data.length : (await stat(data.file).catch(() => null))?.size ?? 0
@@ -734,9 +748,13 @@ export function createJobService(o: JobServiceOpts): JobService {
         await save(merged)
         return { ok: true, job: merged }
       }
+      if (isFinal(job.status)) {
+        log(`job ${id}: the worker's end report REFUSED, the job already ended (${job.status})${body.commitsLost ? '; it said commits were lost' : ''}`)
+        return { ok: false, error: `the job already ended (${job.status}): this report was too late and was refused`, status: 409 }
+      }
       if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
       const step = finish(job, worker, body, now())
-      if (!step.ok) return step
+      if (!step.ok) { log(`job ${id}: the worker's end report REFUSED: ${step.error}`); return step }
       await save(step.job)
       wake()
       return { ok: true, job: await planNotice(await toCard(step.job)) }
