@@ -21,7 +21,7 @@ import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
-import { buildAgentPackage } from '../lib/jobs/agent-package.ts'
+import { buildAgentPackage, JOB_TOOL_NAMES } from '../lib/jobs/agent-package.ts'
 import { isFinal, type Job } from '../lib/jobs/job-store.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
@@ -222,7 +222,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       const made = await jobs.create({
         worker: on, prompt: instanceHeader(inst, undefined, on), askedBy: agent, startedBy: agent, instance: id,
         ...(a.outside ? { outside: a.outside } : {}),
-        buildPackage: jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, '') }),
+        buildPackage: jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES }),
       })
       if (!made.ok) throw new Error(made.error)
       jobId = made.job.id

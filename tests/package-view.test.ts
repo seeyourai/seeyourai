@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'
-import { buildAgentPackage, describePackage, packageView, sha256 } from '../src/lib/jobs/agent-package.ts'
+import { buildAgentPackage, JOB_TOOL_NAMES, describePackage, packageView, sha256 } from '../src/lib/jobs/agent-package.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 
@@ -57,7 +57,7 @@ describe('GET /api/jobs/package', () => {
 
   test('the same as the packer: the CLI text, the sizes and the hashes; file text comes from the archive', async () => {
     const t = await setup()
-    const built = await buildAgentPackage({ id: 'helperbot', name: 'helperbot', dir: t.dir }, undefined, [], { jobId: 'j-preview', now: NOW, sharedMemoryDir: join(t.home, 'agents', 'shared', 'memory') })
+    const built = await buildAgentPackage({ id: 'helperbot', name: 'helperbot', dir: t.dir }, undefined, [], { jobId: 'j-preview', now: NOW, sharedMemoryDir: join(t.home, 'agents', 'shared', 'memory'), tools: JOB_TOOL_NAMES })
     const body = JSON.parse((await t.get('bot=helperbot', owner)).text)
     expect(body.text).toBe(describePackage(built))
     expect(body.package).toEqual(built.record)

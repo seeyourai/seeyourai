@@ -25,6 +25,11 @@ graders:
     target: trace
     # A line only the skill file has (the package prompt lists the skill's name and path, not its body).
     pattern: 'Do not add a title line'
+  - name: opened-the-skill-file
+    type: regex
+    target: trace
+    # The job's own Read call (file_path) or Skill call (skill name), as recorded in the trace: the package prompt only lists the path in prose.
+    pattern: '"file_path"\s*:\s*"[^"]*skills/release-notes/SKILL\.md"|"skill"\s*:\s*"(?:[\w-]+:)?release-notes"'
   - name: headings-in-skill-order
     type: regex
     target: trace

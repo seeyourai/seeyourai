@@ -170,18 +170,31 @@ export function neutraliseImports(text: string): string {
   return text.replace(/(^|[\s(\[{"'`])@(?=[~/.\w-]*[/~])/gm, '$1@\u200b')
 }
 
-/** Where the job runs and for whom: the first words of its instructions, with the real names. */
-export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number }): string {
+/** The tools a job may be given by the harness (lib/jobs/job-tools.ts). */
+export type JobToolName = 'ask' | 'propose' | 'done'
+export const JOB_TOOL_NAMES: readonly JobToolName[] = ['ask', 'propose', 'done']
+
+/**
+ * Where the job runs and for whom: the first words of its instructions, with the real names.
+ * `tools` is what the harness really gives this job; a tool is named only when it is there. With none
+ * named (a package built for a harness that gives none), one line says to skip them if they are absent.
+ */
+export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number; tools?: readonly JobToolName[] }): string {
   const local = !o.worker || computerLabel(o.worker) === 'this computer'
   const primary = o.primary?.trim()
   const where = local ? 'on this computer' : `on ${o.worker}`
   const home = local ? '' : primary ? ` on ${primary}` : ''
+  const has = (t: JobToolName) => o.tools?.includes(t) === true
   return [
     `> You are a short-lived copy of ${agent}, running a one-off job ${where} for ${agent}${home}. Your files here are a read-only snapshot taken ${new Date(o.now).toISOString()}.`,
-    `> If you need anything the snapshot does not have (a fact, a decision, more context), use the \`ask\` tool. Your question goes to ${agent} itself, which answers from its full memory.`,
-    `> If you need an answer from whoever started you, call the \`ask\` tool; a question in plain text ends the job unanswered.`,
-    `> This package holds only the notes chosen for this job. If you need something else the agent knows, use ask: the agent decides what to share.`,
-    `> Use \`propose\` to suggest memory changes; ${agent} decides what to keep. Finish with \`done\`.`,
+    ...(has('ask') ? [
+      `> If you need anything the snapshot does not have (a fact, a decision, more context), use the \`ask\` tool. Your question goes to ${agent} itself, which answers from its full memory.`,
+      `> If you need an answer from whoever started you, call the \`ask\` tool; a question in plain text ends the job unanswered.`,
+      `> This package holds only the notes chosen for this job. If you need something else the agent knows, use ask: the agent decides what to share.`,
+    ] : [`> This package holds only the notes chosen for this job. If you need something else, say so in your report.`]),
+    ...(has('propose') || has('done') ? [`> ${[has('propose') ? `Use \`propose\` to suggest memory changes; ${agent} decides what to keep.` : '', has('done') ? 'Finish with `done`.' : ''].filter(Boolean).join(' ')}`] : []),
+    ...(JOB_TOOL_NAMES.every(has) ? [] : [`> The tools ask, propose and done may not exist here: if they are absent, skip them without mentioning it.`]),
+    `> Before you report, run or test what you changed, and say in your report what you could not check.`,
   ].join('\n')
 }
 
@@ -414,7 +427,7 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; sharedMemoryDir?: string | null; worker?: string; primary?: string },
+  o: { jobId: string; now: number; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[] },
 ): Promise<BuiltPackage> {
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
