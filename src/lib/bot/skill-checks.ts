@@ -7,10 +7,11 @@ import { lstat, readdir, readFile, readlink, realpath, stat } from 'node:fs/prom
 import { homedir, hostname } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { runtimeBuildOf } from '../core/runtime-current.ts'
+import { memoryChecks } from './memory-checks.ts'
 import { madeFromTemplate, TEMPLATE_MEMORY_FILES } from './bot-templates.ts'
 import { parseCronFrontmatter, parseAtFrontmatter, parseFrontmatterKey } from './schedule-file.ts'
 
-export type CheckKind = 'shadow' | 'overlap' | 'dead-ref' | 'schedule' | 'machine' | 'unsaved'
+export type CheckKind = 'shadow' | 'overlap' | 'dead-ref' | 'schedule' | 'machine' | 'unsaved' | 'load' | 'index' | 'fact'
 
 export interface Finding {
   check: CheckKind
@@ -257,7 +258,7 @@ async function deadAndSchedules(skills: OwnSkill[], o: CheckOpts): Promise<Findi
 /** Every finding for one agent, in a steady order. A clean agent gives []. */
 export async function agentChecks(o: CheckOpts): Promise<Finding[]> {
   const skills = await ownSkills(o)
-  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o))]
+  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o))]
 }
 
 export function formatFindings(list: readonly Finding[]): string {
