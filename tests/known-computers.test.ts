@@ -17,6 +17,7 @@ import { createRemoteServices, type PeersResult } from '../src/commands/remote-s
 import { discover, formatDiscoverText, withRemembered, type DiscoverResult, type PeerRecord } from '../src/commands/discover.ts'
 import { routeMessage } from '../src/commands/mail.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
+import type { HostVerifier } from '../src/lib/access/host-credential.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { computerState } from '../src/ui/format.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
@@ -102,7 +103,13 @@ describe('the store', () => {
 function dashboard(home: string, find: () => Promise<PeerRecord[]>, clock: { t: number }) {
   const voice = { availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, voices: [] } }), pending: 0, close: async () => {} } as unknown as VoiceService
   const remote = createRemoteServices({ port: 4300, seeyouraiHome: home, findComputers: find, now: () => clock.t, remotePeers: async () => [] })
-  const web = webRoute({ port: 0, seeyouraiHome: home, hasSession: async () => false, voice, remote })
+  // The computers this one trusts for mail (lib/access/mail-trust): demo-mac and demo-linux.
+  const trusted: Record<string, string> = { '100.64.0.2': 'demo-mac', '100.64.0.3': 'demo-linux' }
+  const verifyHost: HostVerifier = async ip => {
+    const name = trusted[(ip ?? '').replace(/^::ffff:/, '')]
+    return name ? { kind: 'listed', name, aliases: [name, ip!], chat: false } : { kind: 'unknown' }
+  }
+  const web = webRoute({ port: 0, seeyouraiHome: home, hasSession: async () => false, voice, remote, verifyHost, mailTrustMigration: async () => {} } as Parameters<typeof webRoute>[0])
   const post = (path: string, body: unknown, method = 'POST', ctx?: RouteCtx) =>
     web(new Request(`http://h${path}`, method === 'POST' ? { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } } : { method }), ctx)
   return {

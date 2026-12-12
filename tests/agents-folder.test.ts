@@ -268,7 +268,7 @@ describe('a running agent', () => {
   })
 
   test('the migration is in the list, after 002', () => {
-    expect(MIGRATIONS.map(m => m.id).slice(-2)).toEqual(['002-bot-ids', '003-agents-folder'])
+    expect(MIGRATIONS.map(m => m.id).slice(1, 3)).toEqual(['002-bot-ids', '003-agents-folder'])
   })
 })
 

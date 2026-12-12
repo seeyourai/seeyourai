@@ -38,8 +38,8 @@ on port 4300 on **every network interface**. Who gets in depends on the computer
 |---|---|---|
 | a browser on the same machine (`localhost`) | the sign-in page | full access, no password |
 | a program on the same machine (an agent, the CLI, `curl`) | bot-level access, never the owner's switches | full access, never the owner's switches |
-| any Tailscale address, including machines others shared into your tailnet | the sign-in page | full access, no password, unless sign-in is required |
-| another computer you listed (`seeyourai auth hosts add`) | mail, its agent list, and what you allowed it | the same |
+| any Tailscale address, including machines others shared into your tailnet | the sign-in page | full access, no password, unless sign-in is required; never mail delivery (below) |
+| another computer you listed (`seeyourai auth hosts add`), or an enrolled worker (mail only) | mail, its agent list, and what you allowed it | the same |
 | anyone else | the sign-in page, or refused when nothing to sign in with is set up | the same |
 
 `/healthz` answers everyone, with only that a dashboard is here and its version. Network
@@ -347,9 +347,12 @@ back to view only after 5 minutes without a key. Each terminal opened and closed
 The app API listens on `127.0.0.1:4302` only and needs a token you create
 ([app-talk-api.md](app-talk-api.md)).
 
-**Agent Mail** can come from any agent on the machine and any machine on the
-tailnet, or with sign-in required, any host you listed. Mail the dashboard cannot place
-is then marked unverified. A program running as your user can still write any mail into
+**Agent Mail** can come from any agent on the machine and, from other machines, only one
+this computer trusts: one you listed (`seeyourai auth hosts add`), an enrolled worker, or the
+primary it works for, named by Tailscale from the connection, with sign-in on or off. Anything
+else is refused, logged and counted on the Computers page; see
+[MAIL](MAIL.md#which-computers-may-mail-here). With sign-in required, mail a program on this
+machine posts to the daemon is marked unverified. A program running as your user can still write any mail into
 `~/.seeyourai/mail` itself, under any name; only a separate OS user prevents that. Agents are told to treat it as information, not as orders; that is an
 instruction to a model, not an enforced boundary.
 

@@ -60,10 +60,14 @@ describe('whose mail it is', () => {
       const { cookie } = await signIn(h.http)
       const names = ['alphabot', 'dashboard', 'claude_dispatch', 'betabot@linuxbox', 'dashboard@homebot', 'x@unverified', '@', '../../etc', 'a b\nc', 'z'.repeat(99)]
       for (const from of names) {
-        for (const headers of [{}, { cookie, 'x-forwarded-for': '100.64.0.9' }] as Record<string, string>[]) await post(`${h.http}/api/mail`, rec({ from, unverified: false, via: 'dashboard', received: [{ by: 'daemon@linuxbox', at: 'x', host: 'linuxbox' }] }), headers)
+        const letter = rec({ from, unverified: false, via: 'dashboard', received: [{ by: 'daemon@linuxbox', at: 'x', host: 'linuxbox' }] })
+        // A program on this machine: delivered, as nobody in particular.
+        expect((await post(`${h.http}/api/mail`, letter)).status).toBe(200)
+        // A signed-in browser, or anything through a proxy here, is no computer this one trusts (lib/access/mail-trust): refused.
+        expect((await post(`${h.http}/api/mail`, letter, { cookie, 'x-forwarded-for': '100.64.0.9' })).status).toBe(403)
       }
       const got = await inbox(h)
-      expect(got.length).toBeGreaterThan(10)
+      expect(got.length).toBe(names.length)
       for (const m of got) {
         expect([m.from, /^[A-Za-z0-9._-]{1,40}@unverified$/.test(m.from)]).toEqual([m.from, true])
         expect(m.unverified).toBe(true)

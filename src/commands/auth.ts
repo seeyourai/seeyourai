@@ -405,7 +405,7 @@ export async function authRequire(want: 'on' | 'off' | 'watch', deps: AuthCliDep
     ...warnings,
     state.hosts.length
       ? `Other hosts let in: ${state.hosts.map(h => `${h.name} (${grants(h)})`).join(', ')}`
-      : 'Other seeyourai hosts are refused until listed: seeyourai auth hosts add <name>',
+      : 'Mail from other computers is refused until they are listed (enrolled workers excepted): seeyourai auth hosts add <name>',
   ].join('\n') + '\n'
 }
 
@@ -429,8 +429,8 @@ function whyNotRequire(s: AuthState): string {
 const grants = (h: ListedHost) => (h.chat ? 'mail and chat' : 'mail')
 
 function hostLines(state: AuthState): string[] {
-  if (!state.hosts.length) return ['Other hosts let in when sign-in is required: none (seeyourai auth hosts add <name>)']
-  return ['Other hosts let in when sign-in is required:', ...state.hosts.map(h => `  · ${h.name} — ${grants(h)}, since ${when(h.addedAt)}`)]
+  if (!state.hosts.length) return ['Other computers trusted here (their mail is taken; with sign-in required they are let in for it): none (seeyourai auth hosts add <name>)']
+  return ['Other computers trusted here (their mail is taken; with sign-in required they are let in for it):', ...state.hosts.map(h => `  · ${h.name} — ${grants(h)}, since ${when(h.addedAt)}`)]
 }
 
 /** `seeyourai auth hosts [add NAME [--chat] | remove NAME]` (lib/access/host-credential). */

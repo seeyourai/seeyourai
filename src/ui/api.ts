@@ -267,6 +267,9 @@ export interface Peer {
 /** A computer hidden here: kept on the list, never contacted, until it is un-hidden. */
 export interface HiddenComputer { name: string; ip: string; os?: string; lastSeen: string }
 
+/** A computer whose mail this one refused lately (not on its list of trusted computers; lib/access/mail-trust). */
+export interface RefusedMailSender { name: string; ip: string; count: number; firstAt: number; lastAt: number; lastTo: string }
+
 export interface Activity {
   generatedAt: string
   events: ActivityEvent[]
@@ -1251,7 +1254,7 @@ export const api = {
   botHarnessSwitch: (bot: string) => getJSON<HarnessSwitchStatus>(`/api/bot/${encodeURIComponent(bot)}/harness/switch`),
   botPreflight: (bot: string, to: RunsOnId, model: string) => getJSON<PreflightResult>(`/api/bot/${encodeURIComponent(bot)}/harness/preflight?to=${to}&model=${encodeURIComponent(model)}`),
   setBotHarness: (bot: string, harness: RunsOnId, model: string, effort?: string, then: { trust?: boolean; restart?: boolean } = {}) => postJSON<{ ok: true; changed: boolean; current: RunsOnId; model: string | null; notes: string[]; restart: boolean; restarted?: boolean; restartError?: string }>(`/api/bot/${encodeURIComponent(bot)}/harness`, { harness, model, effort, ...then }),
-  peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
+  peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[]; mailRefused?: RefusedMailSender[] }>('/api/peers').then(p => {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
     return p
   }),

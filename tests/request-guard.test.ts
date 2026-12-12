@@ -133,7 +133,11 @@ const fromTailnet = (host: string): Record<string, string> => ({ host, ...FROM_T
 describe('sign-in off: everything that talks to it today keeps working', () => {
   test('callers with no Origin: mail delivery, phone, CLI, MCP client, sockets', async () => {
     await withDaemon({}, async h => {
-      expect(await raw(h.port, { method: 'POST', path: '/api/mail', headers: fromTailnet('100.101.102.103:4300'), body: MAIL })).toBe(200)
+      // A state-changing POST from a phone or CLI through a proxy here (the dashboard's send).
+      expect(await raw(h.port, { method: 'POST', path: '/api/mailgraph/send', headers: fromTailnet('100.101.102.103:4300'), body: MAIL })).toBe(200)
+      expect((await inbox(h)).length).toBe(1)
+      // Mail delivery itself is another daemon's call, made directly: through a proxy it is no computer this one trusts (lib/access/mail-trust).
+      expect(await raw(h.port, { method: 'POST', path: '/api/mail', headers: fromTailnet('100.101.102.103:4300'), body: MAIL })).toBe(403)
       expect((await inbox(h)).length).toBe(1)
       expect(await raw(h.tlsPort, { method: 'POST', path: '/api/applog', tls: true, body: JSON.stringify({ level: 'info', msg: 'hi' }) })).not.toBe(403)
       expect(await ws(h.port, '/ws/chat/homebot/main')).toBe(101)
@@ -165,9 +169,9 @@ describe('sign-in off: everything that talks to it today keeps working', () => {
     await withDaemon({ hosts: 'dash.example.com' }, async h => {
       for (const host of names(h.port)) {
         expect([host, await raw(h.port, { path: '/api/schedules', headers: fromTailnet(host) })]).toEqual([host, 200])
-        expect([host, await raw(h.port, { method: 'POST', path: '/api/mail', headers: { ...fromTailnet(host), origin: `http://${host}` }, body: MAIL })]).toEqual([host, 200])
+        expect([host, await raw(h.port, { method: 'POST', path: '/api/mailgraph/send', headers: { ...fromTailnet(host), origin: `http://${host}` }, body: MAIL })]).toEqual([host, 200])
         expect([host, await ws(h.port, '/ws/chat/homebot/main', { ...fromTailnet(host), origin: `http://${host}` })]).toEqual([host, 101])
-        expect([host, await raw(h.tlsPort, { method: 'POST', path: '/api/mail', headers: { ...fromTailnet(host), origin: `https://${host}` }, body: MAIL, tls: true })]).toEqual([host, 200])
+        expect([host, await raw(h.tlsPort, { method: 'POST', path: '/api/mailgraph/send', headers: { ...fromTailnet(host), origin: `https://${host}` }, body: MAIL, tls: true })]).toEqual([host, 200])
         expect([host, await ws(h.tlsPort, '/ws/chat/homebot/main', { ...fromTailnet(host), origin: `https://${host}` }, true)]).toEqual([host, 101])
       }
       // No page of ours is on plain http at the TLS port.
@@ -178,7 +182,7 @@ describe('sign-in off: everything that talks to it today keeps working', () => {
 
   test('behind a local proxy: tailscale serve (Host kept or rewritten, forwarded host), and a declared name a proxy rewrote', async () => {
     await withDaemon({ hosts: 'dash.example.com' }, async h => {
-      const post = (headers: Record<string, string>) => raw(h.port, { method: 'POST', path: '/api/mail', headers: { ...FROM_TAILNET, ...headers }, body: MAIL })
+      const post = (headers: Record<string, string>) => raw(h.port, { method: 'POST', path: '/api/mailgraph/send', headers: { ...FROM_TAILNET, ...headers }, body: MAIL })
       const ts = 'host.tail1234.ts.net'
       expect(await post({ host: ts, origin: `https://${ts}`, 'x-forwarded-host': ts, 'x-forwarded-proto': 'https' })).toBe(200)
       expect(await post({ origin: `https://${ts}`, 'x-forwarded-host': ts, 'x-forwarded-proto': 'https' })).toBe(200)

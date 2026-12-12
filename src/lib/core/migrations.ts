@@ -3,7 +3,7 @@
 // update run overwrites). A migration is applied once, in id order; one that throws stops the run
 // and is not recorded, so the next run tries it again. Migrations copy and verify, never delete.
 
-import { readFile } from 'node:fs/promises'
+import { open, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from './atomic-write.ts'
 
@@ -68,13 +68,65 @@ export function checkMigrations(list: readonly Migration[]): void {
   }
 }
 
+export const migrationLockFile = (home: string): string => join(home, 'brain.lock')
+/** A lock older than this is from a run that died: taken over. */
+const STALE_LOCK_MS = 10 * 60 * 1000
+
+const alive = (pid: number): boolean => {
+  try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
+}
+
+/**
+ * One migration run at a time per home, across processes (the daemon at start, the mail route's retry,
+ * `seeyourai migrate`): an exclusive lock file holding the pid. A lock whose process is gone, or that is
+ * older than ten minutes, is from a run that died and is taken over. Waits up to `waitMs` for another run.
+ */
+export async function withMigrationLock<T>(home: string, fn: () => Promise<T>, o: { waitMs?: number; pause?: (ms: number) => Promise<void>; now?: () => number } = {}): Promise<T> {
+  const file = migrationLockFile(home)
+  const now = o.now ?? Date.now
+  const pause = o.pause ?? (ms => new Promise<void>(r => setTimeout(r, ms)))
+  const until = now() + (o.waitMs ?? 60_000)
+  for (;;) {
+    try {
+      const h = await open(file, 'wx')
+      await h.writeFile(String(process.pid))
+      await h.close()
+      break
+    } catch (e) {
+      // No home yet: nothing on disk for two runs to fight over.
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return fn()
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    }
+    const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim())
+    const age = now() - ((await stat(file).catch(() => null))?.mtimeMs ?? 0)
+    if (!(pid > 0) || !alive(pid) || age > STALE_LOCK_MS) {
+      await rm(file, { force: true })
+      continue
+    }
+    if (now() >= until) throw new Error(`another migration run is in progress (pid ${pid}, lock ${file}); try again when it is done`)
+    await pause(200)
+  }
+  try {
+    return await fn()
+  } finally {
+    await rm(file, { force: true })
+  }
+}
+
 /** Apply every migration not yet recorded, in order; with `dry`, only report. Stops at the first failure. */
 export async function runMigrations(
   list: readonly Migration[],
   ctx: MigrationContext,
-  o: { dry?: boolean; now?: () => Date } = {},
+  o: { dry?: boolean; now?: () => Date; lock?: Parameters<typeof withMigrationLock>[2] } = {},
 ): Promise<MigrationResult[]> {
   checkMigrations(list)
+  // A dry run changes nothing, so it needs no lock.
+  if (o.dry) return applyMigrations(list, ctx, o)
+  return withMigrationLock(ctx.home, () => applyMigrations(list, ctx, o), o.lock)
+}
+
+async function applyMigrations(list: readonly Migration[], ctx: MigrationContext, o: { dry?: boolean; now?: () => Date }): Promise<MigrationResult[]> {
+  // Read after the lock is held: a run that just finished elsewhere is seen, and nothing is applied twice.
   const brain = await readBrain(ctx.home)
   const done = new Set(brain.applied.map(a => a.id))
   const results: MigrationResult[] = []

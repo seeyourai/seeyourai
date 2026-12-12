@@ -86,6 +86,7 @@ import { planLimits } from '../lib/claude/plan-limits.ts'
 import type { WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { accessRoutes } from './access-routes.ts'
 import type { PeerAccessOpts } from '../lib/access/peer-access.ts'
+import type { HostVerifier } from '../lib/access/host-credential.ts'
 import { scopeAllows, scopeDeniedResponse } from '../lib/access/scope-policy.ts'
 
 export interface DashboardOpts {
@@ -124,6 +125,8 @@ export interface DashboardOpts {
   peerPort?: number
   /** Remote bots, prebuilt (the daemon shares one with its chat socket); default built from the options below. */
   remote?: RemoteServices
+  /** Which other computer an address is (lib/access/host-credential), shared with the daemon's gate: mail is taken only from trusted ones. */
+  verifyHost?: HostVerifier
   /** The discovered peer list; injectable so tests never touch the tailnet. */
   remotePeers?: () => Promise<RemotePeer[]>
   /** The computers that answer right now, this one marked `self` (remote-services.ts); injectable so tests never touch the tailnet. */

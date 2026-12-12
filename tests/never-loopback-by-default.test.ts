@@ -76,28 +76,32 @@ describe('mail ingest: who a POST came from', () => {
   const botsDir = join(home, 'bots')
   mkdirSync(botsDir, { recursive: true })
   writeFileSync(join(botsDir, 'helperbot.env'), '')
-  const route = webRoute({ port: 0, seeyouraiHome: home, botsDir, hasSession: async () => false, remotePeers: async () => [] })
-  const post = async (ctx: Record<string, unknown>, headers: Record<string, string> = {}) => {
-    const res = (await route(new Request('http://127.0.0.1/api/mail', {
+  // Tailscale knows nobody here: no computer is trusted for mail (lib/access/mail-trust).
+  const route = webRoute({ port: 0, seeyouraiHome: home, botsDir, hasSession: async () => false, remotePeers: async () => [], verifyHost: async () => ({ kind: 'unknown' }), mailTrustMigration: async () => {} } as Parameters<typeof webRoute>[0])
+  const send = (ctx: Record<string, unknown>, headers: Record<string, string> = {}) =>
+    route(new Request('http://127.0.0.1/api/mail', {
       method: 'POST', headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify({ from: 'otherbot@demo-peer', to: 'helperbot', body: 'hi', id: `m${Math.random().toString(16).slice(2, 8)}` }),
-    }), ctx))!
+    }), ctx)
+  const refused = async (ctx: Record<string, unknown>, headers: Record<string, string> = {}) => {
+    const res = (await send(ctx, headers))!
+    expect(res.status).toBe(403)
+    expect(((await res.json()) as { reason: string }).reason).toBe('mail-untrusted-computer')
+  }
+  const post = async (ctx: Record<string, unknown>, headers: Record<string, string> = {}) => {
+    const res = (await send(ctx, headers))!
     expect(res.status).toBe(200)
     const out = (await res.json()) as { delivered: { from: string; unverified?: boolean } }
     return out.delivered
   }
-  test('no peer address (sign-in off): stored unverified, the claimed host is not trusted', async () => {
-    const m = await post({})
-    expect(m.unverified).toBe(true)
-    expect(m.from).toBe('otherbot@unverified')
+  test('no peer address (sign-in off): refused, not a computer anyone can name', async () => {
+    await refused({})
   })
-  test('a forwarded loopback caller (Serve path) is unverified, not the daemon itself', async () => {
-    const m = await post({ peerIp: '127.0.0.1' }, { 'x-forwarded-for': '203.0.113.9', host: 'demo-host.example' })
-    expect(m.unverified).toBe(true)
+  test('a forwarded loopback caller (Serve path) is refused, not the daemon itself', async () => {
+    await refused({ peerIp: '127.0.0.1' }, { 'x-forwarded-for': '203.0.113.9', host: 'demo-host.example' })
   })
-  test('a tailnet IP that is no known peer: unverified', async () => {
-    const m = await post({ peerIp: '100.101.102.3' })
-    expect(m.unverified).toBe(true)
+  test('a tailnet IP that is no trusted computer: refused', async () => {
+    await refused({ peerIp: '100.101.102.3' })
   })
   test('a direct loopback call is the daemon\'s own channel: not marked unverified', async () => {
     const m = await post({ peerIp: '127.0.0.1' })
