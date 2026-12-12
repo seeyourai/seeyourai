@@ -15,6 +15,8 @@ pushes its folder, and runs its schedules. Read the reference that fits the requ
   config, free context): `references/restart.md`
 - **Write and patch your own skills** (only when a nightly "Skill pass" schedule exists, or
   your owner asks): `references/skill-writing.md`
+- **You were handed a piece of work** (a job, a copy of an agent, a sub-session, a schedule tick):
+  `references/worker.md`
 
 ## Where you make changes
 
