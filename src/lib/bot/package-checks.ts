@@ -4,7 +4,7 @@
 
 import { lstat, readdir, readFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { buildAgentPackage, PACKAGE_LIMITS, packageView } from '../jobs/agent-package.ts'
+import { buildAgentPackage, PACKAGE_LIMITS, packageView, SKILL_DATA_LIMITS } from '../jobs/agent-package.ts'
 import type { PackageView } from '../jobs/package-view-types.ts'
 import type { Finding } from './skill-checks.ts'
 
@@ -19,14 +19,25 @@ function fromWarning(w: string): Finding[] | null {
   const key = /^skills\/([^/]+)\/([^:]+): (.*)$/.exec(w)
   if (key) {
     const [, name, file, what] = key as unknown as [string, string, string, string]
-    return what.split('; ').map(item => {
-      const k = /^front matter key '([^']*)' removed$/.exec(item)
-      const where = `.claude/skills/${name}/${file}`
-      if (k?.[1] === 'hooks') return pkg(where, "front matter key 'hooks' is removed when this skill goes to a worker. Workers never run hooks.", `Nothing breaks, but the skill must not depend on its hooks. Move what a hook does into the skill's steps in ${where}, or ignore this.`)
-      if (k) return pkg(where, `front matter key '${k[1]}' is removed when this skill goes to a worker. A worker keeps only name, description and the other descriptive keys.`, `Do not rely on '${k[1]}' for work a worker does; say what is needed in the text of ${where}, or ignore this.`)
-      if (/^inline shell/.test(item)) return pkg(where, `${item} when this skill goes to a worker, because a worker never runs it.`, `Write the command as a plain step in ${where} instead of inline shell.`)
-      return pkg(where, `${item} when this skill goes to a worker.`, `Check ${where}.`)
-    })
+    const where = `.claude/skills/${name}/${file}`
+    const out: Finding[] = []
+    // Every front matter key the package drops, listed in ONE check for the skill.
+    const keys: string[] = []
+    for (const item of what.split('; ')) {
+      const k = /^front matter key '([^']*)' removed(?:: (.*))?$/.exec(item)
+      if (k) { keys.push(k[1]!); continue }
+      if (/^inline shell/.test(item)) out.push(pkg(where, `${item} when this skill goes to a worker, because a worker never runs it.`, `Write the command as a plain step in ${where} instead of inline shell.`))
+      else out.push(pkg(where, `${item} when this skill goes to a worker.`, `Check ${where}.`))
+    }
+    if (keys.length) {
+      const list = keys.map(k => `'${k}'`).join(', ')
+      const why = [
+        keys.some(k => k !== 'metadata') ? `A worker keeps only name, description, metadata and the other descriptive keys; the rest change how the skill runs.${keys.includes('hooks') ? ' Workers never run hooks.' : ''}` : '',
+        keys.includes('metadata') ? `Its metadata is not plain data (a map of text, numbers and lists, ${SKILL_DATA_LIMITS.depth} levels deep and ${SKILL_DATA_LIMITS.bytes / 1024} KB at most).` : '',
+      ].filter(Boolean).join(' ')
+      out.unshift(pkg(where, `the worker package drops ${keys.length === 1 ? 'the front matter key' : 'these front matter keys'} ${list} from this skill. ${why}`, `Nothing breaks, but do not rely on ${list} for work a worker does: say what is needed in the text of ${where}${keys.includes('hooks') ? ' (move what a hook does into the skill\'s steps)' : ''}, or ignore this.`))
+    }
+    return out
   }
   const stray = /^skills\/([^/\s]+) is not where skills are loaded from/.exec(w)
   if (stray) return [pkg(`skills/${stray[1]}`, `skills/${stray[1]} is not where skills are loaded from, so it is not sent to a worker (and no agent loads it).`, `Move it to .claude/skills/${stray[1]}.`)]

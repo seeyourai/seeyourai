@@ -40,6 +40,27 @@ describe('package checks', () => {
     expect(found).toHaveLength(2)
   })
 
+  test('a skill lists every front matter key the package drops in one check; plain metadata is kept and not flagged', async () => {
+    const dir = await agent({
+      'garden-log': '---\nname: garden-log\ndescription: log the garden\nmetadata:\n  type: reference\nallowed-tools: Bash(*)\nmodel: demo-model\nhooks:\n  A: b\n---\nWrite a line.\n',
+      'seed-list': '---\nname: seed-list\ndescription: list seeds\nmetadata:\n  owner: helperbot\n  tags: [demo]\n---\nList them.\n',
+    })
+    const found = await packageChecks(dir, 'helperbot')
+    expect(found).toHaveLength(1)
+    expect(found[0]!.where).toBe('.claude/skills/garden-log/SKILL.md')
+    expect(found[0]!.text).toContain("drops these front matter keys 'allowed-tools', 'model', 'hooks'")
+    expect(found[0]!.text).toContain('Workers never run hooks')
+    expect(found[0]!.text).not.toContain("'metadata'")
+  })
+
+  test('metadata that is not plain data is named, with why', async () => {
+    const dir = await agent({ 'garden-log': '---\nname: garden-log\ndescription: log the garden\nmetadata: just text\n---\nWrite a line.\n' })
+    const found = await packageChecks(dir, 'helperbot')
+    expect(found).toHaveLength(1)
+    expect(found[0]!.text).toContain("drops the front matter key 'metadata'")
+    expect(found[0]!.text).toContain('not plain data')
+  })
+
   test('a clean agent has none', async () => {
     const dir = await agent({ 'garden-log': '---\nname: garden-log\ndescription: log the garden\n---\nWrite a line.\n' })
     expect(await packageChecks(dir, 'helperbot')).toEqual([])

@@ -852,6 +852,25 @@ describe('a skill file cannot smuggle hooks or shell past the cleaning', () => {
       expect(c.removed.length).toBeGreaterThan(0)
     })
   }
+  test('metadata is plain data: kept as one line of JSON that reads back the same, with no warning', () => {
+    const c = sanitizeSkillMd(wrap('name: x\ndescription: d\nmetadata:\n  type: reference\n  source: demo\n  tags: [garden, "café"]\n  level: 2\n  extra:\n    done: true'))
+    expect(c.removed).toEqual([])
+    const back = Bun.YAML.parse(c.text.split('---')[1]!) as Record<string, unknown>
+    expect(back.metadata).toEqual({ type: 'reference', source: 'demo', tags: ['garden', 'café'], level: 2, extra: { done: true } })
+    expect(c.text).toMatch(/^metadata: \{[^\n]*\}$/m)
+    expect(sanitizeSkillMd(wrap('name: x\nmetadata:')).removed).toEqual([])
+  })
+  test('metadata that is not plain data, too deep or too big is removed with a plain reason, never refused', () => {
+    const big = `name: x\nmetadata:\n  note: "${'a'.repeat(5000)}"`
+    for (const fm of ['name: x\nmetadata: just text', 'name: x\nmetadata: [a, b]', 'name: x\nmetadata:\n  a:\n    b:\n      c:\n        d: deep', 'name: x\nmetadata:\n  "bad key!": 1', big]) {
+      const c = sanitizeSkillMd(wrap(fm))
+      expect(c.removed).toEqual([expect.stringMatching(/^front matter key 'metadata' removed: it is not plain data/)])
+      expect(c.text.split('---')[1]).not.toContain('metadata')
+    }
+  })
+  test('a removed key says why in plain words', () => {
+    expect(sanitizeSkillMd(wrap('name: x\nallowed-tools: Bash(*)')).removed).toEqual(["front matter key 'allowed-tools' removed: it changes how the skill runs, and a worker runs only its text"])
+  })
   test('a front matter that does not parse, or an allowed key that is not a plain value, refuses the skill', () => {
     expect(() => sanitizeSkillMd(wrap('name: [unclosed\n  : :'))).toThrow(SkillRefused)
     expect(() => sanitizeSkillMd(wrap('name: x\ndescription:\n  - a\n  - b'))).toThrow(SkillRefused)
