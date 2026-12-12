@@ -25,6 +25,7 @@ import { type Tailnet, type TailnetNode } from '../src/lib/access/host-credentia
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
 import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
+import { JOB_TMP_NAME } from '../src/lib/jobs/job-command.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import { authSetPassword } from '../src/commands/auth.ts'
 import { runJobCli } from '../src/commands/job-cli.ts'
@@ -472,7 +473,8 @@ describe('1b. a job WITH a repo gets the package too, outside the checkout', () 
     const cwd = get<string>(world.report.repo, 'cwd')!
     const pkg = get<string>(world.report.repo, 'packageDir')!
     expect(pkg.startsWith(`${cwd}/`)).toBe(false)
-    expect(get<string[]>(world.report.repo, 'cwdFiles')!.sort()).toEqual(['latch.txt'])
+    // The job's own temp folder (JOB_TMP_NAME) is in the job folder by design and git-ignored; nothing of the package is.
+    expect(get<string[]>(world.report.repo, 'cwdFiles')!.filter(f => !f.startsWith(`${JOB_TMP_NAME}/`)).sort()).toEqual(['latch.txt'])
     expect(get<string[]>(world.report.repo, 'loadFlags')).toContain('--plugin-dir')
     expect(world.repoLogs).toMatch(/outside the repo checkout/)
   })
