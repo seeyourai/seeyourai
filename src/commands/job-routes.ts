@@ -597,7 +597,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   if (!m[2]) {
     if (req.method !== 'GET') return no('GET only', 405)
     const j = await o.jobs.get(id)
-    return j ? Response.json({ job: jobView(j) }, nostore) : no('no such job', 404)
+    return j ? Response.json({ job: (await withWorkerAway([jobView(j)], o))[0] }, nostore) : no('no such job', 404)
   }
   if (m[2] === 'events') {
     if (req.method !== 'GET') return no('GET only', 405)
@@ -725,6 +725,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   if (!b) return no('expected a JSON body', 400)
   const extra = typeof b.prompt === 'string' ? b.prompt : ''
   const timeoutSec = typeof b.timeoutSec === 'number' ? b.timeoutSec : DEFAULT_TIMEOUT_S
+  const queueTimeoutSec = typeof b.queueTimeoutSec === 'number' && Number.isFinite(b.queueTimeoutSec) ? b.queueTimeoutSec : undefined
   const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
   // Who started it, apart from whose brain it carries (`bot`): the owner's session, or the agent that asked (self-declared, over
   // loopback, like `job answer`; an older caller names only `bot`, which then counts as both).
@@ -915,6 +916,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   }
   const r = await o.jobs.create({
     worker, prompt, timeoutSec,
+    ...(queueTimeoutSec !== undefined ? { queueTimeoutSec } : {}),
     ...(buildPackage ? { buildPackage } : {}),
     ...(billing ? { billing } : {}),
     ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
@@ -937,7 +939,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(parsed && card && cardBot ? { afterCreate: () => startCard(cardBot, card, ctx, o) } : {}),
   })
   if (!r.ok) return no(r.error, r.status)
-  return Response.json({ job: jobView(r.job) }, { status: 201, ...nostore })
+  return Response.json({ job: (await withWorkerAway([jobView(r.job)], o))[0] }, { status: 201, ...nostore })
 }
 
 /** The owner's tier routes (install-wide, in the global config), or the defaults. */

@@ -7,7 +7,7 @@
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
 import { billingOfRunner, cleanTokens } from './job-runner.ts'
-import { runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
+import { endsWithQuestion, PACKAGE_TTL_MS, runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 
 export type JobStatus = 'queued' | 'claimed' | 'running' | 'done' | 'failed' | 'cancelled'
@@ -24,6 +24,27 @@ export const CANCEL_GRACE_MS = 60_000
 export const MAX_JOB_EVENT_BYTES = 1024 * 1024
 /** A queued instance expires after this (well before its agent package does). */
 export const QUEUED_INSTANCE_MS = 2 * 60 * 60 * 1000
+/** How long a queued job waits for a worker before it ends failed: the agent package's life. `job run --queue-timeout` may only shorten it. */
+export const QUEUE_TTL_MS = PACKAGE_TTL_MS
+/** The shortest queue wait a caller may ask for. */
+export const MIN_QUEUE_TIMEOUT_S = 10
+
+/** "3h", "90m", "45s": a span said the way it was typed. */
+export function spanWords(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  return s % 3600 === 0 && s >= 3600 ? `${s / 3600}h` : s % 60 === 0 && s >= 60 ? `${s / 60}m` : `${s}s`
+}
+
+/** "2h 10m ago", "5m ago", "under a minute ago": when a worker was last heard from. */
+export function seenWords(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60_000))
+  return m < 1 ? 'under a minute ago' : m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''} ago`
+}
+
+/** The line a job that no worker took ends with, and a submit warns with: "demo-linux last seen 2h 10m ago" or "no worker connected". */
+export const seenLine = (worker: string, lastSeen: number | null | undefined, now: number): string =>
+  typeof lastSeen === 'number' && lastSeen > 0 ? `${worker} last seen ${seenWords(now - lastSeen)}` : 'no worker connected'
+
 /** One event (bytes of JSON). */
 export const MAX_EVENT_BYTES = 8 * 1024
 export const MAX_PROMPT_BYTES = 64 * 1024
@@ -103,6 +124,8 @@ export interface Job {
   /** Last time the worker was heard from about this job. */
   beatAt?: number
   timeoutSec: number
+  /** How long it may wait queued for a worker (seconds); absent = QUEUE_TTL_MS. Never more than that. */
+  queueTimeoutSec?: number
   /** SHA-256 of the per-job key the worker presents on its events; dropped when the job ends. */
   jobKeyHash?: string
   /** The highest event batch number taken; a batch at or below it is a repeat. */
@@ -194,6 +217,7 @@ export function newJob(
     startedBy?: string
     startedByOwner?: boolean
     timeoutSec?: number
+    queueTimeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
     runner?: JobRunner
@@ -215,6 +239,7 @@ export function newJob(
     id: o.id, worker: o.worker, prompt: o.prompt, status: 'queued', createdAt: now,
     timeoutSec: Math.min(MAX_TIMEOUT_S, Math.max(10, Number.isFinite(t) ? t : DEFAULT_TIMEOUT_S)),
     seq: 0, events: 0, eventBytes: 0,
+    ...(typeof o.queueTimeoutSec === 'number' && Number.isFinite(o.queueTimeoutSec) ? { queueTimeoutSec: Math.min(QUEUE_TTL_MS / 1000, Math.max(MIN_QUEUE_TIMEOUT_S, Math.round(o.queueTimeoutSec))) } : {}),
     ...(o.repo ? { repo: o.repo } : {}),
     ...(o.ref ? { ref: o.ref } : {}),
     ...(o.allowHosts?.length ? { allowHosts: o.allowHosts } : {}),
@@ -355,7 +380,9 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   const modelUsed = typeof o.modelUsed === 'string' && /^[\w.:/@+-]{1,120}$/.test(o.modelUsed) ? o.modelUsed : undefined
   const limitHit = o.limitHit === 'budget' || o.limitHit === 'turns' ? o.limitHit : undefined
   const commitsLost = typeof o.commitsLost === 'string' && o.commitsLost.trim() ? cleanText(o.commitsLost, 500).replace(/ +/g, ' ').trim() : undefined
-  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost ? { unansweredQuestion: true } : {}) }
+  // No done tool, and the plain result ends on a question with nothing asked through the ask tool: nobody could answer it.
+  const plainQuestion = status === 'done' && !dc && o.blocked !== true && !job.questions?.length && endsWithQuestion(result)
+  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 
@@ -364,8 +391,8 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
  * past its timeout (cancelled, and failed if the worker does not report within a minute); asked
  * to stop and silent about it for a minute (ended anyway).
  */
-export function sweep(job: Job, now: number, workerEnrolled: boolean): Job {
-  const out = sweepInner(job, now, workerEnrolled)
+export function sweep(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null): Job {
+  const out = sweepInner(job, now, workerEnrolled, workerSeen)
   // A job that called done and then lost its worker (or ran out of time) still ends done, with its summary.
   const dc = job.doneCall
   if (dc && !isFinal(job.status) && isFinal(out.status) && out.status !== 'done') {
@@ -374,12 +401,16 @@ export function sweep(job: Job, now: number, workerEnrolled: boolean): Job {
   return out
 }
 
-function sweepInner(job: Job, now: number, workerEnrolled: boolean): Job {
+function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null): Job {
   if (isFinal(job.status)) return job
   if (!workerEnrolled) return end(job, 'failed', now, 'worker revoked')
   // A copy nobody took in time never starts later on a stale package (it is good for 3 hours): it ends, saying why.
   if (job.status === 'queued' && job.lifetime === 'persistent' && now - job.createdAt > QUEUED_INSTANCE_MS) return end(job, 'failed', now, 'no worker took the instance in time: start it again')
-  if (job.status === 'queued') return job
+  if (job.status === 'queued') {
+    // No worker took it in time: it ends failed, saying who was last seen, instead of waiting for ever on a stale package.
+    const wait = Math.min(QUEUE_TTL_MS, (job.queueTimeoutSec ?? QUEUE_TTL_MS / 1000) * 1000)
+    return now - job.createdAt > wait ? end(job, 'failed', now, `no worker took it in ${spanWords(wait)}: ${seenLine(job.worker, workerSeen, now)}`) : job
+  }
   if (now - (job.beatAt ?? job.claimedAt ?? now) > HEARTBEAT_LOST_MS) return end(job, 'failed', now, 'the worker disconnected')
   // Asked to stop and it has not said it did: end it anyway.
   if (job.cancelRequested && job.cancelAt !== undefined && now - job.cancelAt > CANCEL_GRACE_MS) {

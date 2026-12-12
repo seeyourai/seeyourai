@@ -945,7 +945,7 @@ async function withPair(fn: (h: E2E) => Promise<void>, extra: (home: string) => 
   const claudeBin = await fakeClaude(scratch)
   const h: E2E = {
     url: `http://127.0.0.1:${s.port}`, port: s.port, workerPort: s.workerPort!, home, workerHome, botDir, cardId, scratch, jobs, out,
-    job: args => runJobCli(args, { home, port: s.port, env: {}, cwd: home, write: x => { out.push(x) }, owner: async () => 'ours', waitS: 2 }),
+    job: args => runJobCli(args, { home, port: s.port, env: {}, cwd: home, write: x => { out.push(x) }, writeErr: () => {}, owner: async () => 'ours', waitS: 2 }),
     worker: args => runWorkerCli(args, { port: s.port, workerPort: s.workerPort, terminal: { isTTY: true, ask: async () => 'correct horse battery' }, home: args[0] === 'join' || args[0] === 'leave' || args[0] === 'run' ? workerHome : home, tailnet: args[0] === 'join' || args[0] === 'run' ? workerNet : daemonNet, ownerCheck: async () => null, write: x => { out.push(x) } }),
     start: (o = {}) => {
       let beatFn: () => void = () => {}

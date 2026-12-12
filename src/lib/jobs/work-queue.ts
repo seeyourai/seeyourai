@@ -11,6 +11,7 @@ import { byPosition, isDone, isHuman, isWaitingOnYou, type BoardTask } from '../
 import { minutesWords, oneLine } from './job-notice.ts'
 import type { Job, JobEvent } from './job-store.ts'
 import { isFinal } from './job-store.ts'
+import { displayStatus } from './run-record.ts'
 
 export * from './work-queue-defaults.ts'
 import type { QueueOptions, QueueJobRef, QueueRun, QueueWindow, StopReason } from './work-queue-defaults.ts'
@@ -183,8 +184,9 @@ export function summaryText(run: QueueRun, jobs: readonly SummaryJob[], o: { spe
     if (!job) { lines.push(`- ${head}: no record of the job`); continue }
     const took = minutesWords((job.endedAt ?? job.createdAt) - (job.startedAt ?? job.claimedAt ?? job.createdAt))
     if (!isFinal(job.status)) { lines.push(`- ${head}: ${job.questions?.some(q => !q.answer) ? `still running, waiting for your answer (job ${job.id})` : 'still running'}`); continue }
-    if (job.status === 'cancelled' && !job.reason?.startsWith('timed out')) { stopped++; lines.push(`- ${head}: stopped`); continue }
-    if (job.status === 'failed' || job.status === 'cancelled') { failed++; lines.push(`- ${head}: failed (${took}). "${oneLine(job.reason ?? job.result ?? 'it did not finish', 160)}"`); continue }
+    const shown = displayStatus(job)
+    if (shown === 'cancelled') { stopped++; lines.push(`- ${head}: stopped`); continue }
+    if (shown === 'failed') { failed++; lines.push(`- ${head}: failed (${took}). "${oneLine(job.reason ?? job.result ?? 'it did not finish', 160)}"`); continue }
     if (job.outcome === 'blocked') { blocked++; lines.push(`- ${head}: blocked, it needs an answer (job ${job.id}). "${oneLine(job.result ?? '', 200)}"`); continue }
     done++
     lines.push(`- ${head}: done, ready for you to check (${took})`)

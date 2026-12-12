@@ -65,6 +65,7 @@ export const OUTCOME_TONE: Record<JobOutcome, Tone> = { done: 'ok', blocked: 'wa
 
 /** The state to show: the outcome once it has ended, else where it is. */
 export function runState(j: Job): { text: string; tone: Tone } {
+  if (j.outcome === 'done' && j.unansweredQuestion) return { text: 'Done, ended asking a question', tone: 'warn' }
   if (j.outcome) return { text: OUTCOME_WORDS[j.outcome], tone: OUTCOME_TONE[j.outcome] }
   return { text: j.status === 'queued' ? 'Queued' : 'Running', tone: j.status === 'queued' ? 'outline' : 'brand' }
 }
