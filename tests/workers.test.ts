@@ -898,7 +898,7 @@ interface E2E {
   start: (o?: Partial<RunDeps>) => { done: Promise<Awaited<ReturnType<typeof runWorker>>>; beat: () => void; until: (state: string) => Promise<void>; states: string[] }
 }
 
-async function withPair(fn: (h: E2E) => Promise<void>) {
+async function withPair(fn: (h: E2E) => Promise<void>, extra: (home: string) => Partial<DaemonOpts> = () => ({})) {
   const home = await temp('primary')
   const workerHome = await temp('worker')
   const scratch = await temp('scratch')
@@ -924,7 +924,7 @@ async function withPair(fn: (h: E2E) => Promise<void>) {
     port: 0, hostname: '::', botsDir: join(home, 'bots'), seeyouraiHome: home, hasSession: async () => false, version: 'test',
     tlsAutoRenew: false, voice: fakeVoice, appApiPort: null, ownerName: null, remotePeers: async () => [],
     deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) },
-    tailnet: daemonNet, jobs, jobSweepMs: 3_600_000, workerPort: 0,
+    tailnet: daemonNet, jobs, jobSweepMs: 3_600_000, workerPort: 0, ...extra(home),
   } as DaemonOpts)
   const out: string[] = []
   const claudeBin = await fakeClaude(scratch)
@@ -1026,7 +1026,7 @@ describe('the primary instance manages its worker instances', () => {
       const ac = new AbortController()
       const worker = h.start({ signal: ac.signal, now: () => managementInfo.collectedAt, maxJobs: undefined, manage: {
         collectInfo: async () => managementInfo,
-        runUpdate: async () => { actions.push('update'); return { ok: true, oldVersion: '2026.12.1', newVersion: '2026.12.2', updated: true } },
+        runUpdate: async version => { actions.push(version ? `update ${version}` : 'update'); return { ok: true, oldVersion: '2026.12.1', newVersion: '2026.12.2', updated: true } },
         restartService: async () => { actions.push('restart'); return { ok: true } },
         controlAgent: async (agent, action) => { actions.push(`${action} ${agent}`); return { ok: true, did: [] } },
       } })
@@ -1035,7 +1035,8 @@ describe('the primary instance manages its worker instances', () => {
         expect(info.status).toBe(200)
         expect(await info.json()).toMatchObject({ info: managementInfo })
         for (const [route, body, result] of [
-          ['update', { url: 'https://example.invalid/release' }, { oldVersion: '2026.12.1', newVersion: '2026.12.2', updated: true }],
+          // The owner's Update takes no version or address from the request: the newest official release.
+          ['update', { url: 'https://example.invalid/release', version: '2026.12.2', source: 'https://example.invalid' }, { oldVersion: '2026.12.1', newVersion: '2026.12.2', updated: true }],
           ['restart', {}, { restarted: true }],
           ['agent', { agent: 'gardenbot', action: 'stop' }, { agent: 'gardenbot', action: 'stop' }],
           ['agent', { agent: 'gardenbot', action: 'start' }, { agent: 'gardenbot', action: 'start' }],
@@ -1189,6 +1190,46 @@ describe('the primary instance manages its worker instances', () => {
         await writeFile(cache, JSON.stringify({ enrollment, savedAt: now, info: { ...managementInfo, agents: [null] } }))
         expect(await svc.cachedInfo('worker-box', enrollment)).toEqual({ info: null, lastSeen: null, connected: false })
       } finally { svc.close() }
+    })
+  })
+
+  test('a pinned update (worker auto-update): refuses an older release and another source, waits out a running job, else updates to exactly that release', async () => {
+    let svc: ReturnType<typeof createWorkerCommandService> | undefined
+    await withPair(async h => {
+      await enrolPair(h)
+      const updates: (string | undefined)[] = []
+      const ac = new AbortController()
+      const worker = h.start({ signal: ac.signal, maxJobs: undefined, now: () => managementInfo.collectedAt, manage: {
+        version: '2026.12.5',
+        collectInfo: async () => ({ ...managementInfo, version: '2026.12.5' }),
+        runUpdate: async version => { updates.push(version); return { ok: true, oldVersion: '2026.12.5', newVersion: version ?? '?', updated: true } },
+      } })
+      const ask = async (spec: { version: string; source?: string }) => {
+        const enq = await svc!.enqueue({ worker: 'worker-box', kind: 'update', ...spec })
+        if (!enq.ok) throw new Error(enq.error)
+        return svc!.get(enq.command.id, 10_000)
+      }
+      try {
+        expect(await ask({ version: '2026.12.4', source: 'official' })).toMatchObject({ status: 'failed', error: 'downgrade_refused' })
+        expect(await ask({ version: '2026.12.6', source: 'https://mirror.example.com/releases' })).toMatchObject({ status: 'failed', error: 'foreign_release_source' })
+        expect(await ask({ version: '2026.12.5', source: 'official' })).toMatchObject({ status: 'done', result: { updated: false, newVersion: '2026.12.5' } })
+        expect(updates).toEqual([])
+        // A job holds this machine: not now (the primary asks again later), and the job goes on.
+        const release = tryMachineLock(workerJobLockPath(h.workerHome))!
+        try {
+          expect(await ask({ version: '2026.12.6', source: 'official' })).toMatchObject({ status: 'failed', error: WORKER_BUSY })
+        } finally { release() }
+        expect(updates).toEqual([])
+        expect(await ask({ version: '2026.12.6', source: 'official' })).toMatchObject({ status: 'done', result: { oldVersion: '2026.12.5', newVersion: '2026.12.6', updated: true } })
+        expect(updates).toEqual(['2026.12.6'])
+        expect(await readFile(workerManageLogPath(h.workerHome), 'utf8')).toContain('action=update to v2026.12.6 status=done')
+      } finally {
+        ac.abort()
+        await worker.done
+      }
+    }, home => {
+      svc = createWorkerCommandService({ home, authDirPath: authDir(home) })
+      return { workerCommands: svc, workerAutoUpdateMs: 0 }
     })
   })
 
@@ -1486,7 +1527,9 @@ describe('the primary instance manages its worker instances', () => {
     try {
       // Another computer on the tailnet that was never enrolled: no command, no queue entry.
       expect(await svc.enqueue({ worker: 'demo-peer', kind: 'update' })).toMatchObject({ ok: false, status: 404 })
-      const smuggled = { worker: 'worker-box', kind: 'update', version: 'v1.0.0', url: 'https://example.invalid/x', expect: 'a'.repeat(40) } as never
+      // A pin is only ever a plain release (worker auto-update sends this computer's own); anything else is refused whole.
+      expect(await svc.enqueue({ worker: 'worker-box', kind: 'update', version: 'v1.0.0' } as never)).toMatchObject({ ok: false, status: 400 })
+      const smuggled = { worker: 'worker-box', kind: 'update', url: 'https://example.invalid/x', expect: 'a'.repeat(40) } as never
       const queued = await svc.enqueue(smuggled)
       if (!queued.ok) throw new Error(queued.error)
       expect(queued.command).not.toHaveProperty('version')

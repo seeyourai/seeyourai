@@ -71,6 +71,7 @@ const worker: Command = {
     '  seeyourai worker list | revoke NAME   the workers of this computer / stop one taking jobs from here',
     '  seeyourai worker info NAME            show a worker instance\'s version, OS, hardware, harnesses, and agents (owner at terminal)',
     '  seeyourai worker update NAME          update a worker instance to the newest official release (owner at terminal)',
+    '  seeyourai worker auto-update [on|off] workers follow this computer\'s release on their own, once idle (on by default; changing it: owner at terminal)',
     '  seeyourai worker restart NAME         restart a worker instance\'s dashboard service (owner at terminal)',
     '  seeyourai worker agent NAME stop|start AGENT   stop or start an agent on a worker instance (owner at terminal)',
     "  seeyourai worker join 'LINK'          on the worker computer: accept jobs from the primary the link names (pinned https) and start the service",

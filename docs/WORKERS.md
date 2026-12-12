@@ -486,10 +486,21 @@ seeyourai worker agent demo-linux start helperbot
   connect within 10 minutes, the command fails with "did not connect", and nothing runs.
 - If the primary dashboard restarts, issue any pending management command again. The primary keeps
   live authorizations in memory and writes the command IDs and outcomes to its audit log.
-- `update` always runs the worker's own `seeyourai update` to the newest official release with its
+- `update` always runs the worker's own `seeyourai update` to the newest official release (auto-update: to the primary's own release) with its
   existing release checks. The primary instance cannot supply a URL, file, or ref. If the worker's
   harness is a submodule of an agent repo, commit the submodule bump in that repo to persist the pin.
 - Home shows each enrolled worker that runs an older release than the newest known ("Update available: 2026.12.10 → 2026.12.15", with What's new and its count), and the owner's Update button there sends this same command. A computer that is not an enrolled worker only gets a link to its own dashboard.
+- **Auto-update (on by default).** Once the primary instance runs a newer release than an enrolled
+  worker, it asks that worker to update to the same release, with no step from you. The primary
+  checks about once a minute, so this also happens right after its own update restarts it. A
+  worker with a job running is left alone and asked again once the job is done; no job is ever
+  stopped for an update. The worker takes the update only from the official releases and never to
+  an older release than it runs; the same checks as `seeyourai update` apply. If the primary runs a
+  test build, nothing is asked. `seeyourai worker list` and the worker's card on the **Computers**
+  page show where each one stands ("updated to v…", "waiting for its job to finish", or the reason it
+  failed). A failed update is tried again an hour later, three times at most per release. Turn it off
+  for the whole install with `seeyourai worker auto-update off` (owner at terminal) or the switch
+  on the **Computers** page. Computers that are not enrolled workers are never asked.
 - Every management action is logged on both sides (`<home>/worker-commands/audit.log` on the primary
   instance, `<home>/worker/manage.log` on the worker instance).
 

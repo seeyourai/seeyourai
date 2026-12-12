@@ -65,7 +65,8 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
 
 export type WorkerCommandSpec =
   | { kind: 'info' }
-  | { kind: 'update' }
+  /** `version`: update to exactly that release (the primary's own, sent by worker auto-update); absent = the newest official one. `source`: where the primary got it. */
+  | { kind: 'update'; version?: string; source?: string }
   | { kind: 'restart' }
   | { kind: 'agent'; agent: string; action: 'start' | 'stop' }
 
@@ -76,6 +77,9 @@ export interface WorkerCommand {
   kind: WorkerCommandKind
   agent?: string
   action?: 'start' | 'stop'
+  /** An update to this exact release (worker auto-update), from this release source. */
+  version?: string
+  source?: string
   status: WorkerCommandStatus
   createdAt: number
   startedAt?: number
@@ -102,10 +106,16 @@ const infoDir = (home: string): string => join(commandsDir(home), 'info')
 export const commandAuditPath = (home: string): string => join(commandsDir(home), 'audit.log')
 export const newCommandId = (): string => `c-${randomBytes(5).toString('hex')}`
 
-export function describeCommand(c: Pick<WorkerCommand, 'kind' | 'agent' | 'action'>): string {
+export function describeCommand(c: Pick<WorkerCommand, 'kind' | 'agent' | 'action' | 'version'>): string {
   if (c.kind === 'agent') return `agent ${c.action ?? ''} ${c.agent ?? ''}`.trim()
+  if (c.kind === 'update' && c.version) return `update to v${c.version}`
   return c.kind
 }
+
+/** A release an update may be pinned to: a plain release version, no pre-release or build part. */
+export const RELEASE_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
+/** The release source a worker updates from: always the official releases (worker-maintenance.ts drops any mirror). */
+export const OFFICIAL_RELEASE_SOURCE = 'official'
 
 export function isCommandFinal(s: WorkerCommandStatus): boolean {
   return s === 'done' || s === 'failed'
@@ -113,7 +123,7 @@ export function isCommandFinal(s: WorkerCommandStatus): boolean {
 
 export type WorkerCommandClaim = { id: string } & WorkerCommandSpec
 export const WORKER_BUSY = 'busy, a job is running'
-const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', WORKER_BUSY] as const
+const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled'] as const
 export type WorkerCommandError = typeof commandErrors[number]
 
 export function workerCommandError(value: unknown): WorkerCommandError {
@@ -127,7 +137,15 @@ export function parseCommandSpec(value: unknown): WorkerCommandSpec | null {
     return typeof agent === 'string' && BOT_NAME_RE.test(agent) && (action === 'start' || action === 'stop')
       ? { kind, agent, action } : null
   }
-  if ((kind === 'info' || kind === 'update' || kind === 'restart') && agent === undefined && action === undefined) return { kind }
+  if (agent !== undefined || action !== undefined) return null
+  if (kind === 'update') {
+    const { version, source } = value as Record<string, unknown>
+    if (version === undefined) return source === undefined ? { kind } : null
+    if (typeof version !== 'string' || !RELEASE_VERSION_RE.test(version)) return null
+    if (source !== undefined && (typeof source !== 'string' || !source || source.length > 512)) return null
+    return { kind, version, ...(typeof source === 'string' ? { source } : {}) }
+  }
+  if (kind === 'info' || kind === 'restart') return { kind }
   return null
 }
 
@@ -139,7 +157,7 @@ export function parseCommandClaim(value: unknown): WorkerCommandClaim | null {
 
 export function commandProof(enrollment: string, nonce: string, claim: WorkerCommandClaim, deliveryNonce: string): string {
   return createHmac('sha256', enrollment).update(JSON.stringify(['worker-command-v2', nonce, deliveryNonce, claim.id, claim.kind,
-    claim.kind === 'agent' ? [claim.agent, claim.action] : []])).digest('base64url')
+    claim.kind === 'agent' ? [claim.agent, claim.action] : claim.kind === 'update' && claim.version ? [claim.version, claim.source ?? ''] : []])).digest('base64url')
 }
 
 export function publicWorkerCommand({ enrollment: _, deliveryNonce: _nonce, ...command }: WorkerCommand): Omit<WorkerCommand, 'enrollment' | 'deliveryNonce'> {
@@ -157,6 +175,8 @@ export interface WorkerCommandService {
   touchWorker: (enrollment: string) => void
   pollerEnter: (enrollment: string) => void
   pollerLeave: (enrollment: string) => void
+  /** Withdraw a command its worker has not taken yet (no authorization). False once it runs or is final. */
+  cancel: (id: string) => Promise<boolean>
   sweep: () => Promise<void>
   close: () => void
 }
@@ -292,6 +312,8 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       const c = read(claim.id)
       if (!c || c.worker !== worker || c.enrollment !== enrollment || c.deliveryNonce !== deliveryNonce ||
           c.kind !== claim.kind || (claim.kind === 'agent' && (c.agent !== claim.agent || c.action !== claim.action)) ||
+          // A pinned update must come back as sent. An older worker reads no version and takes the newest official release.
+          (claim.kind === 'update' && claim.version !== undefined && (c.version !== claim.version || c.source !== claim.source)) ||
           isCommandFinal(c.status) || now() - (c.startedAt ?? c.createdAt) >= COMMAND_TIMEOUT_MS ||
           !(await enrolledNow()).has(enrollment)) return false
       if (c.status === 'queued') {
@@ -341,6 +363,12 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
     touchWorker: enrollment => { lastSeen.set(enrollment, now()) },
     pollerEnter: enrollment => { lastSeen.set(enrollment, now()); pollers.set(enrollment, (pollers.get(enrollment) ?? 0) + 1) },
     pollerLeave: enrollment => { const n = (pollers.get(enrollment) ?? 1) - 1; if (n <= 0) pollers.delete(enrollment); else pollers.set(enrollment, n) },
+    cancel: id => serial(async () => {
+      const c = read(id)
+      if (!c || c.status !== 'queued') return false
+      await recordResult({ ...c, status: 'failed', finishedAt: now(), error: 'command_cancelled' })
+      return true
+    }),
     sweep: () => serial(async () => {
       const enrolled = await enrolledNow()
       const ts = now()

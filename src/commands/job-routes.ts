@@ -18,6 +18,7 @@
 //   programs and a limited device must not grant trust):
 //   POST /api/workers/invite {name} → {link, command, expiresAt}
 //   POST /api/workers/<name>/cancel-invite                 POST /api/workers/<name>/revoke
+//   GET|POST /api/workers/auto-update {enabled}           do enrolled workers follow this computer's release (lib/jobs/worker-auto-update.ts)
 // On a computer that is (or becomes) a worker, the owner's session only:
 //   POST /api/worker-service/join {link}                   (the link from the primary's Add worker)
 
@@ -49,6 +50,8 @@ import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecor
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { hostname } from 'node:os'
 import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
+import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
+import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
 import { callerIsJob, isOwnAddress } from '../lib/jobs/job-caller.ts'
@@ -238,6 +241,8 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
           kind: cmd.kind,
           ...(cmd.agent ? { agent: cmd.agent } : {}),
           ...(cmd.action ? { action: cmd.action } : {}),
+          ...(cmd.version ? { version: cmd.version } : {}),
+          ...(cmd.source ? { source: cmd.source } : {}),
         },
       }, nostore)
     } finally {
@@ -304,7 +309,9 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'GET') return no('GET only', 405)
     const f = await loadWorkers(aDir)
     const open = await o.jobs.list()
+    const auto = await readAutoUpdateState(homeOf(o))
     const workers = await Promise.all(f.workers.map(async w => {
+      const a = auto[w.name]?.enrollment === w.tokenHash ? auto[w.name] : undefined
       const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
       return {
         name: w.name,
@@ -313,10 +320,13 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
         connected: cached.connected,
         lastSeen: cached.lastSeen,
         info: isOwnerSession(ctx) ? cached.info : null,
+        // Owner only: it names releases, as info does.
+        autoUpdate: a && isOwnerSession(ctx) ? { status: a.status, target: a.target, at: a.at, text: autoUpdateWords(a, e => commandErrorWords(e, w.name)) } : null,
       }
     }))
     return Response.json({
       isOwner: isOwnerSession(ctx),
+      autoUpdate: workerAutoUpdateOn(loadGlobalConfig(homeOf(o))),
       legacyWorkers: await countLegacyWorkers(aDir),
       workers,
       invites: f.invites.filter(i => i.expiresAt > (o.now ?? Date.now)()).map(i => ({ name: i.name, expiresAt: i.expiresAt })),
@@ -332,6 +342,17 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (!r.ok) return no(r.error, 409, r.reason ? { reason: r.reason } : undefined)
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER INVITE for '${r.name}' made by the owner from ${ctx.peerIp ?? 'this computer'}, until ${new Date(r.expiresAt).toISOString()}`)
     return Response.json({ ...r, version: assets().build()?.version ?? repoVersion(assets().root()).version }, nostore)
+  }
+  if (p === '/api/workers/auto-update') {
+    // Install-wide: do enrolled workers follow this computer's release? Changed by the owner's session.
+    if (req.method === 'POST') {
+      const owner = requireOwnerSession(ctx)
+      if (owner) return owner
+      const b = await body(req)
+      if (typeof b?.enabled !== 'boolean') return no('send {enabled: true | false}', 400)
+      await setWorkerAutoUpdate(homeOf(o), b.enabled)
+    } else if (req.method !== 'GET') return no('GET or POST only', 405)
+    return Response.json({ enabled: workerAutoUpdateOn(loadGlobalConfig(homeOf(o))) }, nostore)
   }
   const ci = /^\/api\/workers\/([^/]+)\/cancel-invite$/.exec(p)
   if (ci) {

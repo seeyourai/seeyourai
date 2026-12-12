@@ -1599,6 +1599,8 @@ export const api = {
   queueStop: () => postJSON<{ ok: true }>('/api/queue/stop', {}),
   workerInfo: (name: string) => postJSON<{ worker: string; info: WorkerInstanceInfo; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/info?wait=25`, {}),
   workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
+  /** Install-wide: workers follow this computer's release on their own. Changing it is the owner's. */
+  setWorkerAutoUpdate: (enabled: boolean) => postJSON<{ enabled: boolean }>('/api/workers/auto-update', { enabled }),
   workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),
   workerAgent: (name: string, agent: string, action: 'start' | 'stop') =>
     postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/agent`, { agent, action }),
@@ -1681,6 +1683,8 @@ export interface WorkerInstance {
   connected: boolean
   lastSeen: number | null
   info: WorkerInstanceInfo | null
+  /** Where its auto-update to this computer's release stands (absent from an older computer). */
+  autoUpdate?: { status: 'queued' | 'waiting' | 'done' | 'failed' | 'held'; target: string; at: number; text: string | null } | null
 }
 
 export interface WorkerManageCommand {
@@ -1702,6 +1706,8 @@ export interface WorkersResponse {
   isOwner?: boolean
   /** Workers enrolled before join links, no longer accepted. */
   legacyWorkers?: number
+  /** Do workers follow this computer's release on their own (install-wide; absent from an older computer)? */
+  autoUpdate?: boolean
   workers: WorkerInstance[]
   invites: { name: string; expiresAt: number }[]
 }

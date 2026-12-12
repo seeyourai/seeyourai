@@ -256,6 +256,11 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { work
             </div>
           )
         })()}
+        {worker.autoUpdate?.text && (
+          <div className={`small mt-1.5 ${worker.autoUpdate.status === 'failed' || worker.autoUpdate.status === 'held' ? 'text-err' : 'muted'}`} data-testid="worker-auto-update">
+            Auto-update: {worker.autoUpdate.text}
+          </div>
+        )}
         <div className="small muted mt-1.5">
           {worker.connected ? 'Connected' : worker.lastSeen ? `Last seen ${relative(new Date(worker.lastSeen).toISOString())}` : 'Waiting for worker'}
           {worker.job && <> · running job <span className="mono-sm">{worker.job}</span></>}
@@ -396,6 +401,32 @@ export function LocalJobsPanel() {
   )
 }
 
+/** Install-wide: do the workers follow this computer's release on their own? The owner changes it. */
+function WorkerAutoUpdateRow({ enabled, isOwner, onChanged }: { enabled: boolean; isOwner: boolean; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const change = async (on: boolean) => {
+    setBusy(true)
+    setError(null)
+    try { await api.setWorkerAutoUpdate(on); onChanged() }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  return (
+    <div data-testid="worker-auto-update-setting">
+      <div className="row between gap-3">
+        <div className="small muted">
+          Update workers with this computer: when it moves to a newer release, each worker is updated to the same one once no job is running there.
+          {!isOwner && ' Only the owner can change this.'}
+        </div>
+        <Switch checked={enabled} disabled={busy || !isOwner} aria-label="Update workers with this computer" data-testid="worker-auto-update-switch"
+          onCheckedChange={on => void change(on)} />
+      </div>
+      {error && <div role="status" className="tiny mt-2 text-err">{error}</div>}
+    </div>
+  )
+}
+
 /** A join link not used yet: who it is for, until when, and Revoke. */
 function InviteRow({ invite, onChanged }: { invite: { name: string; expiresAt: number }; onChanged: () => void }) {
   const { busy, error, run } = useComputerAction(onChanged)
@@ -523,6 +554,9 @@ export function MachinesView() {
           action={<Button variant="outline" size="sm" onClick={() => setAdding(true)}>Add worker</Button>}
           testid="worker-instances"
         >
+          {workers.data?.autoUpdate !== undefined && workerList.length > 0 && (
+            <WorkerAutoUpdateRow enabled={workers.data.autoUpdate} isOwner={isOwner} onChanged={workers.reload} />
+          )}
           {(workers.data?.legacyWorkers ?? 0) > 0 && <div className="small text-warn" data-testid="legacy-workers">Some workers joined before join links and are no longer accepted: revoke each and add it again.</div>}
           {workerList.length > 0 ? (
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,380px),1fr))] gap-3">

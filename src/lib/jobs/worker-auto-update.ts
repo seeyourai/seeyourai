@@ -1,0 +1,230 @@
+// Worker auto-update (docs/WORKERS.md): once this computer runs a newer release than an enrolled
+// worker, it asks that worker to update to the same release, over the worker's own outbound
+// commands loop (worker-commands.ts). An enrolled worker is this computer's to manage, as a CI
+// runner is its server's; nothing here reaches any other computer. On by default, install-wide:
+// WORKER_AUTO_UPDATE=off in the install config turns it off.
+//
+// The daemon calls tick() on a timer, so it runs after this computer's own update too (the update
+// restarts the daemon, and the new one starts ticking). A worker with a job running is left alone
+// and asked again once it is done; one that refuses or fails is told on its card and in
+// `seeyourai worker list`, and asked again later, a few times at most per release.
+
+import { chmod, mkdir, readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { writeFileAtomic } from '../core/atomic-write.ts'
+import { setLiveEnvLine } from '../bot/env-file.ts'
+import { globalConfigPath } from '../channels/operator.ts'
+import { semverOrder } from '../core/semver-order.ts'
+import { loadWorkers } from './worker-tokens.ts'
+import { commandsDir, isCommandFinal, OFFICIAL_RELEASE_SOURCE, RELEASE_VERSION_RE, WORKER_BUSY, type WorkerCommandService } from './worker-commands.ts'
+
+/** The install config key; any of off/0/false/no turns auto-update off. */
+export const WORKER_AUTO_UPDATE_KEY = 'WORKER_AUTO_UPDATE'
+
+export function workerAutoUpdateOn(config: Readonly<Record<string, string | undefined>>): boolean {
+  const v = (config[WORKER_AUTO_UPDATE_KEY] ?? '').trim().toLowerCase()
+  return !['off', '0', 'false', 'no'].includes(v)
+}
+
+/** Turn auto-update on (the default: the line is removed) or off, in the install config. */
+export async function setWorkerAutoUpdate(home: string, on: boolean): Promise<void> {
+  const p = globalConfigPath(home)
+  const text = await readFile(p, 'utf8').catch(() => '')
+  await mkdir(dirname(p), { recursive: true })
+  await writeFileAtomic(p, setLiveEnvLine(text, WORKER_AUTO_UPDATE_KEY, on ? null : 'off'), { mode: 0o600 })
+  await chmod(p, 0o600).catch(() => {})
+}
+
+export type AutoUpdateStatus = 'queued' | 'waiting' | 'done' | 'failed' | 'held'
+
+/** Where one worker's auto-update stands, as the owner reads it. */
+export interface AutoUpdateRecord {
+  enrollment: string
+  /** The release this computer asked for (its own). */
+  target: string
+  /** The worker's version when it was asked. */
+  from?: string
+  status: AutoUpdateStatus
+  /** The release the worker reported after its update, when that differs from target (an older worker takes the newest official one). */
+  reached?: string
+  /** Why it waits, failed or is held (a worker command error, or words). */
+  reason?: string
+  commandId?: string
+  /** When this record last changed (ms). */
+  at: number
+  /** Failed tries for this target. */
+  attempts: number
+  /** Not asked again before this (ms). */
+  nextAt?: number
+}
+
+export type AutoUpdateState = Record<string, AutoUpdateRecord>
+
+export const autoUpdatePath = (home: string): string => join(commandsDir(home), 'auto-update.json')
+
+/** Wait this long after a worker said it was busy with a job. */
+export const BUSY_RETRY_MS = 2 * 60_000
+/** Wait this long after any other failure, and stop after MAX_ATTEMPTS for one release. */
+export const FAIL_RETRY_MS = 60 * 60_000
+export const MAX_ATTEMPTS = 3
+
+export async function readAutoUpdateState(home: string): Promise<AutoUpdateState> {
+  const text = await readFile(autoUpdatePath(home), 'utf8').catch(() => null)
+  if (!text) return {}
+  try {
+    const parsed = JSON.parse(text) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as AutoUpdateState : {}
+  } catch { return {} }
+}
+
+/** One line for the owner: where a worker's auto-update stands. */
+export function autoUpdateWords(r: AutoUpdateRecord | undefined, words: (error: string) => string = e => e): string | null {
+  if (!r) return null
+  switch (r.status) {
+    case 'queued': return `updating to v${r.target}…`
+    case 'waiting': return `will update to v${r.target}: ${r.reason === WORKER_BUSY ? 'waiting for its job to finish' : r.reason === 'worker_not_connected' ? 'waiting for it to connect' : 'waiting'}`
+    case 'done': return `updated to v${r.reached ?? r.target}${r.from ? ` (from v${r.from})` : ''}`
+    case 'held': return `not updated to v${r.target}: ${r.reason ?? 'held'}`
+    case 'failed': return `update to v${r.target} failed: ${words(r.reason ?? 'command_failed')}${r.attempts >= MAX_ATTEMPTS ? ' (gave up for this release; update it by hand)' : ''}`
+  }
+}
+
+export interface WorkerAutoUpdaterOpts {
+  home: string
+  authDirPath: string
+  service: WorkerCommandService
+  /** The release this computer runs. */
+  version: () => string
+  /** Where this computer's release came from: 'official', or a mirror's URL. */
+  source: () => string
+  /** The install-wide setting, read each tick (no restart to change it). */
+  enabled: () => boolean
+  /** Is a job of this computer's running on that worker now? Then it is not asked yet. */
+  busy?: (worker: string) => Promise<boolean>
+  now?: () => number
+  log?: (line: string) => void
+}
+
+export interface WorkerAutoUpdater {
+  tick: () => Promise<void>
+}
+
+export function createWorkerAutoUpdater(o: WorkerAutoUpdaterOpts): WorkerAutoUpdater {
+  const now = o.now ?? Date.now
+  const log = o.log ?? ((l: string) => process.stderr.write(`daemon: worker auto-update: ${l}\n`))
+  let running: Promise<void> | null = null
+
+  const save = async (state: AutoUpdateState) => {
+    await mkdir(commandsDir(o.home), { recursive: true, mode: 0o700 })
+    await writeFileAtomic(autoUpdatePath(o.home), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 })
+  }
+
+  const once = async () => {
+    const before = await readAutoUpdateState(o.home)
+    const state: AutoUpdateState = {}
+    const ts = now()
+    const enrolled = (await loadWorkers(o.authDirPath)).workers
+    // Only enrolled workers, by their current enrollment: a revoked or re-enrolled one starts over.
+    for (const w of enrolled) {
+      const r = before[w.name]
+      if (r && r.enrollment === w.tokenHash) state[w.name] = r
+    }
+
+    // What the commands asked last time came to.
+    for (const [name, r] of Object.entries(state)) {
+      if (r.status !== 'queued' || !r.commandId) continue
+      const cmd = await o.service.get(r.commandId)
+      if (cmd && !isCommandFinal(cmd.status)) continue
+      if (!cmd) {
+        // Lost with a restart of this daemon: ask again.
+        state[name] = { ...r, status: 'waiting', reason: 'lost', at: ts, nextAt: ts }
+        continue
+      }
+      if (cmd.status === 'done') {
+        const res = (cmd.result ?? {}) as { newVersion?: unknown }
+        const reached = typeof res.newVersion === 'string' ? res.newVersion : undefined
+        // A worker from before auto-update ignores the pinned version and takes the newest official
+        // release. Below the target, that is a failed try (a few per release), not done.
+        if (reached !== undefined && semverOrder(reached, r.target) < 0) {
+          const attempts = r.attempts + 1
+          state[name] = { ...r, status: 'failed', reached, reason: `it updated to v${reached} only; update seeyourai on it by hand once`, at: ts, attempts, nextAt: attempts < MAX_ATTEMPTS ? ts + FAIL_RETRY_MS : undefined }
+          log(`${name}: asked for v${r.target}, reached v${reached}`)
+          continue
+        }
+        state[name] = { ...r, status: 'done', at: ts, reason: undefined, nextAt: undefined, ...(reached !== undefined && reached !== r.target ? { reached } : {}) }
+        log(`${name}: updated to v${reached ?? r.target}`)
+        continue
+      }
+      const error = cmd.error ?? 'command_failed'
+      if (error === WORKER_BUSY || error === 'worker_not_connected') {
+        state[name] = { ...r, status: 'waiting', reason: error, at: ts, nextAt: ts + (error === WORKER_BUSY ? BUSY_RETRY_MS : 0) }
+        continue
+      }
+      const attempts = r.attempts + 1
+      state[name] = { ...r, status: 'failed', reason: error, at: ts, attempts, ...(attempts < MAX_ATTEMPTS ? { nextAt: ts + FAIL_RETRY_MS } : { nextAt: undefined }) }
+      log(`${name}: update to v${r.target} failed: ${error}`)
+    }
+
+    if (!o.enabled()) {
+      // Switched off: withdraw what the workers have not taken yet.
+      for (const [name, r] of Object.entries(state)) {
+        if (r.status !== 'queued' || !r.commandId) continue
+        if (await o.service.cancel(r.commandId)) {
+          state[name] = { ...r, status: 'held', reason: 'auto-update is off', commandId: undefined, nextAt: undefined, at: ts }
+          log(`${name}: auto-update is off, update to v${r.target} withdrawn`)
+        }
+      }
+    } else {
+      const own = o.version()
+      // A development run has no version to compare with: nothing is asked.
+      for (const w of /^\d+\.\d+\.\d+/.test(own) ? enrolled : []) {
+        const r = state[w.name]
+        if (r?.status === 'queued') continue
+        const cached = await o.service.cachedInfo(w.name, w.tokenHash)
+        const theirs = cached.info?.version
+        // Not known yet: it reports its version when it connects.
+        if (!theirs) continue
+        if (semverOrder(theirs, own) >= 0) {
+          if (r && r.status !== 'done' && semverOrder(theirs, r.target) >= 0) state[w.name] = { ...r, status: 'done', reason: undefined, nextAt: undefined, at: ts }
+          continue
+        }
+        const same = r?.target === own
+        // A test build here is no release the worker can fetch: say so, ask nothing.
+        if (!RELEASE_VERSION_RE.test(own)) {
+          if (!same || r?.status !== 'held' || r.reason !== 'this computer runs a test build, not a release') state[w.name] = { enrollment: w.tokenHash, target: own, from: theirs, status: 'held', reason: 'this computer runs a test build, not a release', at: ts, attempts: 0 }
+          continue
+        }
+        // A mirror is no source the worker takes (it updates from the official releases only): say so, ask nothing.
+        if (o.source() !== OFFICIAL_RELEASE_SOURCE) {
+          if (!same || r?.status !== 'held' || r.reason !== 'this computer got its release from a mirror (SEEYOURAI_RELEASE_URL), not the official releases') state[w.name] = { enrollment: w.tokenHash, target: own, from: theirs, status: 'held', reason: 'this computer got its release from a mirror (SEEYOURAI_RELEASE_URL), not the official releases', at: ts, attempts: 0 }
+          continue
+        }
+        // Done (its new version shows once it reports in again after the restart), or given up for this release.
+        if (same && r && (r.status === 'done' || (r.nextAt === undefined && r.status === 'failed'))) continue
+        if (same && r?.nextAt !== undefined && ts < r.nextAt) continue
+        if (!cached.connected) {
+          if (!same || r?.status !== 'waiting' || r.reason !== 'worker_not_connected') state[w.name] = { enrollment: w.tokenHash, target: own, from: theirs, status: 'waiting', reason: 'worker_not_connected', at: ts, attempts: same ? r!.attempts : 0 }
+          continue
+        }
+        if (await o.busy?.(w.name)) {
+          state[w.name] = { enrollment: w.tokenHash, target: own, from: theirs, status: 'waiting', reason: WORKER_BUSY, at: ts, attempts: same ? r!.attempts : 0 }
+          continue
+        }
+        const enq = await o.service.enqueue({ worker: w.name, kind: 'update', version: own, source: o.source() })
+        if (!enq.ok) { log(`${w.name}: could not ask for an update: ${enq.error}`); continue }
+        state[w.name] = { enrollment: w.tokenHash, target: own, from: theirs, status: 'queued', commandId: enq.command.id, at: ts, attempts: same ? r!.attempts : 0 }
+        log(`${w.name}: asked to update v${theirs} → v${own}`)
+      }
+    }
+
+    if (JSON.stringify(state) !== JSON.stringify(before)) await save(state)
+  }
+
+  return {
+    // One at a time: a slow tick is never overlapped by the next.
+    tick: () => {
+      running ??= once().finally(() => { running = null })
+      return running
+    },
+  }
+}
