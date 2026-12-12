@@ -17,6 +17,7 @@ import { JOB_ID_RE } from '../lib/jobs/job-store.ts'
 import { loadLocalJobs, LOCAL_HARNESSES, LOCAL_WORKER, localRunRoot, MAX_LOCAL_JOBS, saveLocalJobs, type LocalJobsConfig } from '../lib/jobs/local-jobs.ts'
 import { runJob, type JobLink, type RunDeps } from './worker-agent.ts'
 import { defaultBotDirs } from './worker-service.ts'
+import { setupGrantFor } from '../lib/jobs/setup-phase.ts'
 
 export interface LocalJobsStatus extends LocalJobsConfig {
   /** The jobs running here now. */
@@ -182,6 +183,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
           ...(job.repo ? { repo: job.repo } : {}),
           ...(job.ref ? { ref: job.ref } : {}),
           ...(job.allowHosts?.length ? { allowHosts: job.allowHosts } : {}),
+          ...(job.repo ? { setup: await setupGrantFor(o.home, job) } : {}),
           ...(harness ? { harness } : {}),
           ...(job.model ? { model: job.model } : {}),
           ...(job.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(job.maxBudgetUsd ? { maxBudgetUsd: job.maxBudgetUsd } : {}), ...(job.maxTurns ? { maxTurns: job.maxTurns } : {}) } : {}),

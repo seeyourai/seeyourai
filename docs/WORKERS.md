@@ -277,7 +277,7 @@ seeyourai job list [--card SYA-12]
   `~/Library` and other checkouts are unreadable. This lists what exists when the job starts. The
   worker's ssh keys, tokens and git/npm/docker/kube settings are unreadable to every job, so a private
   repo is fetched by the worker before the job starts.
-- **Repos trusted to install, and `.seeyourai/job.json`** (groundwork; nothing runs a setup command yet). The
+- **Repos trusted to install, and `.seeyourai/job.json`** (the setup step below uses them). The
   install-wide list of repos trusted to install works like the allowed-hosts list: any agent reads it
   (`GET /api/jobs/trusted-repos`, or `seeyourai job repos list`), and only the owner's signed-in session changes
   it (`POST /api/jobs/trusted-repos {"repos": ["https://github.com/owner/repo"]}`, `seeyourai job repos allow URL`
@@ -289,6 +289,66 @@ seeyourai job list [--card SYA-12]
   The file is at most 8 KB and an unknown key is refused. `run` is one non-empty line under 1000 characters;
   cache `key` and `paths` are relative paths with no `..`; `hosts` follow the allowed-hosts rules above;
   `timeout` is like `90s`, `10m` (default 15 minutes, at most 30).
+- **Setup before the agent.** A repo job can install its dependencies before the agent starts. Setup runs only
+  when all of these hold: the job has `--repo`, fetched over https or ssh (a plain `http://` URL never gets one); the
+  repo is on the list of repos trusted to install on the computer that queued the job (checked when a worker takes
+  the job); the worker is a Mac; and either the repo's `.seeyourai/job.json` at the job's
+  ref parses, or the owner gave `job run --repo URL --setup "CMD"`. `--setup` is the owner's alone, like a host off
+  the allowed list: an agent asking for it is refused, a repo not on the trusted list is refused, and the owner's
+  command replaces the file's `run`. Anything else gets no setup, exactly as before. A repo that is not trusted but
+  has a `job.json` gets one line in the job log, "Setup skipped: repo not on the trusted list", and the job goes on.
+  The worker reads the file as data, before anything runs: a link (the file or the `.seeyourai` folder), anything that
+  is not a plain file, a file over 8 KB, bad JSON or an unknown key is refused with the reason, and the job fails.
+  What setup can reach:
+  - **Network:** only the `hosts` in `job.json`, plus the job's `--allow-host` hosts, each also on the allowed-hosts
+    list (a `job.json` host off the list fails the job; an `--allow-host` host off the list is left out of setup,
+    with a note). HTTPS only, port 443. The setup sandbox may open one connection: to a proxy the worker runs on
+    loopback for that job (`HTTPS_PROXY` points at it, with a token for that job; a request without it is turned
+    away). The proxy holds its port on both 127.0.0.1 and ::1, and accepts `CONNECT` to a listed name only (never an
+    address), resolves it, refuses it if any address is loopback, private, link-local, shared or unique-local (the
+    same checks as `--allow-host`), and then connects to the address it checked. Everything else, including other
+    loopback ports and the local network, is closed by the sandbox. Any refused connection fails the setup, even if
+    the command then succeeds.
+  - **Secrets:** none. `HOME` and the temp folder are fresh folders inside the checkout (`.seeyourai-setup/`, ignored
+    by git), the environment is only `PATH` (absolute entries only), those folders, the proxy and a few plain
+    settings (no tokens, no `SSH_AUTH_SOCK`, no git config or credential helper, `HUSKY=0`). Unreadable: the rest of
+    the worker user's home except toolchain folders (as for a job given hosts), the whole seeyourai home and jobs
+    folder (every other job's checkout, including one made while setup runs; only its own checkout is open), and
+    also `~/.cache`, nvm's global `npmrc` folders, Go's module cache, `/private/tmp`, `/private/var/folders` and
+    `/Volumes`.
+  - **No way out through the system:** setup may look up only a few system services (user names, logging,
+    certificate checks, network settings). Launch Services (`open`, `.command` files), Apple events (`osascript`),
+    the pasteboard, preferences (`defaults`), the keychain, launchd jobs and DNS are closed, as are other terminals
+    (`/dev/ttys*`: a bot's tmux pane, the owner's shell), device drivers, registering services and shared memory,
+    and it cannot look at or signal the user's other processes. It may have at most 512 more processes than the
+    user had when it started, and each process at most the time limit in CPU seconds; it cannot raise either.
+  - **Writes:** only the job's checkout, and never its `.git` (a filter or hook planted there would run outside any
+    sandbox later). After setup the worker checks `.git` again (no links, no redirects, no config that runs a
+    program) and fails the job if it finds one. Any program it can read may run.
+  - **Time:** the file's `timeout` (15 minutes by default, 30 at most), apart from the job's own. At the limit, or
+    when the job is cancelled, setup and everything it started is killed.
+
+  Setup output streams into `job logs` (lines start `setup |`, up to 300 lines), and all of it, capped at 2 MB, is in
+  `.seeyourai-setup/setup.log` in the checkout, where the agent can read it. When setup exits non-zero, times out or
+  was refused a host, the job ends **failed** before the agent starts: the reason is one line ("setup exited 1",
+  "setup timed out after 900s", "setup tried to reach evil.example.com ..."), and the result has the last 40 lines
+  of the log. When it succeeds, the agent runs as before, with no network beyond its own `--allow-host`, and what
+  setup installed (for example `node_modules`) is in the checkout. The job log, `job status` and the jobs API say
+  "owner command" rather than repeating the owner's `--setup` text (it is kept with the job on the computer that
+  queued it, and sent to the worker). The sandbox is macOS's `sandbox-exec`. On
+  Linux, setup is refused for now (the job fails with that reason): the Linux sandbox does not yet close the Unix
+  sockets (the user's D-Bus, docker) a setup command could use to run things outside it. Nothing is cached between
+  jobs yet: each job installs again.
+
+  What setup leaves behind: when it ends, its process group is killed, then any process that left the group, and
+  then every running process of the worker user, started since setup began, whose own sandbox may still write the
+  checkout. A small compiled helper lists the processes, asks macOS (`sandbox_check`) and kills in one step, pass
+  after pass, until two whole passes in a row find nothing, so a process that keeps forking a new copy of itself is
+  still caught; if it cannot settle, or cannot run, the job fails. The agent package is unpacked only after that,
+  and the agent's own sweep at the end of the job counts from when setup began. Known limits: setup runs as the
+  worker user, not a user of its own; a file it opened for writing before it ended stays writable through that open
+  file until it is killed; and another sandboxed program of the same user that happens to be allowed to write the
+  checkout and starts during setup would be killed too.
 - `--harness claude|antigravity|grok|codex|ollama [--model M]` picks the agent tool for the job (default
   `claude`). If that harness is not installed on the worker, the job fails at the start.
 - Grok jobs use `--always-approve` with the job folder as the working directory, and their own Grok
@@ -507,6 +567,10 @@ A job **cannot**:
 - load `CLAUDE.md` or skills of the worker or its agents, or any plugins, hooks or MCP servers other than its own job tools (only the
   agent's own package, above, as text). That means no Telegram, no mail and no dashboard tools,
 - ask anyone for permission (anything not allowed is refused), use the web tools (WebFetch, WebSearch), or keep a session.
+
+A repo job's setup step (above, "Setup before the agent") has network to its listed hosts and runs the repo's own
+install scripts as the worker user. Its known limits are listed there: it runs as the worker user, files it opened for
+writing before it ended, and setup on Mac workers only.
 
 When a job ends, its folder is deleted, and only that exact folder. The worker refuses to delete
 a symlink, anything outside `<home>/jobs`, or anything that is or holds an agent's folder.

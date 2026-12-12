@@ -45,6 +45,8 @@ import { buildAgentPackage, JOB_TOOL_NAMES, packageView, PackageError, parseMemo
 import type { BoardTask } from '../lib/bot/board-model.ts'
 import { loadAllowedHosts, saveAllowedHosts, validateAllowHosts } from '../lib/jobs/allow-hosts.ts'
 import { loadTrustedRepos, saveTrustedRepos, validateTrustedRepos } from '../lib/jobs/trusted-repos.ts'
+import { setupRunProblem } from '../lib/jobs/job-setup.ts'
+import { setupGrantFor, trustedForSetup } from '../lib/jobs/setup-phase.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
 import { parseTier, readTierRoutes, resolveTier, TIER_ROUTES, type TierRoutes } from '../lib/jobs/model-tiers.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
@@ -136,9 +138,10 @@ export const MAX_WAIT_S = 25
 const waitOf = (url: URL) => Math.max(0, Math.min(MAX_WAIT_S, Number(url.searchParams.get('wait')) || 0)) * 1000
 
 /** A job as this computer's own callers see it (no key hash). */
-export function jobView(j: Job): Omit<Job, 'jobKeyHash'> {
-  const { jobKeyHash: _k, ...rest } = withRunRecord(j)
-  return rest
+export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun'> & { setup?: 'owner command' } {
+  // The owner's setup command goes to the worker only: whoever reads the job (agents too) sees that there is one, not its text.
+  const { jobKeyHash: _k, setupRun, ...rest } = withRunRecord(j)
+  return { ...rest, ...(setupRun ? { setup: 'owner command' as const } : {}) }
 }
 
 /**
@@ -234,6 +237,8 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.repo ? { repo: got.job.repo } : {}),
         ...(got.job.ref ? { ref: got.job.ref } : {}),
         ...(got.job.allowHosts?.length ? { allowHosts: got.job.allowHosts } : {}),
+        // Decided here and now, from this computer's lists: is the repo trusted to run a setup step, and which hosts may setup ask for.
+        ...(got.job.repo ? { setup: await setupGrantFor(homeOf(o), got.job) } : {}),
         ...(got.job.harness ? { harness: got.job.harness } : {}),
         ...(got.job.model ? { model: got.job.model } : {}),
         ...(got.job.runner === 'agent-sdk' ? { runner: 'agent-sdk', ...(got.job.maxBudgetUsd ? { maxBudgetUsd: got.job.maxBudgetUsd } : {}), ...(got.job.maxTurns ? { maxTurns: got.job.maxTurns } : {}) } : {}),
@@ -924,6 +929,18 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     const extra = allowHosts.filter(x => !listed.includes(x))
     if (extra.length && ownerSessionRefusal(ctx) !== null) return no(`only the owner's signed-in session may allow ${extra.join(', ')} (on the owner's allowed list: ${listed.length ? listed.join(', ') : 'none'}). Ask the owner to add it to the allowed hosts list in the signed-in dashboard, or to run the job themselves`, 403, { reason: 'owner-only' })
   }
+  // A setup command (`--setup`) runs on the worker with network, before the agent: the owner's signed-in session only, for a
+  // repo on the list of repos trusted to install (lib/jobs/setup-phase.ts). A repo's own .seeyourai/job.json needs no flag.
+  let setupRun: string | undefined
+  if (b.setup !== undefined) {
+    const why = setupRunProblem(b.setup)
+    if (why) return no(`setup ${why}`, 400)
+    if (!repo) return no('--setup needs --repo: setup runs in the repo checkout', 400)
+    if (label) return no('a job on outside input (an outside label) cannot be given a setup command', 403)
+    if (ownerSessionRefusal(ctx) !== null) return no('only the owner\'s signed-in session may give a job a setup command (--setup): it runs on the worker with network. Ask the owner to run the job, or put the command in the repo\'s .seeyourai/job.json', 403, { reason: 'owner-only' })
+    if (!trustedForSetup(await loadTrustedRepos(homeOf(o)), repo)) return no(`${repo} is not on the list of repos trusted to install (over https or ssh), so no setup runs for it. Add it first: seeyourai job repos allow <url> (or Computers, "Repos trusted to install", signed in)`, 409, { reason: 'not-trusted' })
+    setupRun = b.setup as string
+  }
   // A tool named (or implied) with no credit left on the computer it would run on: fail now with the meter's reason, not after a start.
   if (harness && !placed) {
     const c = (await placementCandidates(o)).find(x => x.computer === worker)
@@ -979,6 +996,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(repo ? { repo } : {}),
     ...(ref ? { ref } : {}),
     ...(allowHosts.length ? { allowHosts } : {}),
+    ...(setupRun ? { setupRun } : {}),
     ...(harness ? { harness } : {}),
     ...(model ? { model } : {}),
     ...(tier ? { tier } : {}),

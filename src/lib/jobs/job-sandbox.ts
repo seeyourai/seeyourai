@@ -7,11 +7,12 @@
 // NOT run: never a fallback to running unsandboxed.
 //
 //   macOS : sandbox-exec with a generated profile (deny file-write*, deny network*, deny process-exec* but git, deny-read of the list)
+//           A job's setup step (setup-phase.ts) uses the same profile with any program allowed to run and one loopback port open: its proxy.
 //   Linux : bwrap --unshare-all --die-with-parent (new pid, net, ipc, uts namespaces), the whole disk read-only, the deny-read list
 //           hidden behind empty folders, writes only into the folders named.
 
-import { existsSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join, parse } from 'node:path'
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
+import { basename, dirname, join, parse } from 'node:path'
 import { CONTAINER_DIRS } from '../bot/app-guard.ts'
 import { execCapture, type ExecResult } from '../system/proc.ts'
 
@@ -24,6 +25,12 @@ export interface SandboxSpec {
   /** The whole environment of the command (nothing is inherited). */
   env: Record<string, string>
   timeoutMs?: number
+  /** Any program it can read may run (a job's setup step: a package manager and what it starts). Default: git only. */
+  execAny?: boolean
+  /** The one network connection it may open: to this port on loopback (the job's setup proxy, egress-proxy.ts). macOS only for now. */
+  loopbackPort?: number
+  /** Places inside `writeDirs` it may read but never write (a setup step and the checkout's `.git`). */
+  writeDeny?: string[]
 }
 
 export type SandboxKind = 'seatbelt' | 'bwrap'
@@ -36,7 +43,21 @@ export function sandboxKind(): SandboxKind | null {
   return null
 }
 
-const real = (p: string): string => { try { return realpathSync(p) } catch { return p } }
+/**
+ * The real path, resolving only the links on the way: each folder above is resolved first, and the place itself only when it
+ * is a link. Never realpath() a place that is not a link: on macOS that opens it, and opening a protected folder of the home
+ * (Desktop, Documents, Downloads...), which the deny-read list names, asks the owner for permission and waits.
+ */
+const real = (p: string): string => {
+  if (!p.startsWith('/')) { try { return realpathSync(p) } catch { return p } }
+  const up = dirname(p)
+  if (up === p) return p
+  const here = join(real(up), basename(p))
+  let link = false
+  try { link = lstatSync(here).isSymbolicLink() } catch { return here }
+  if (!link) return here
+  try { return realpathSync(here) } catch { return here }
+}
 const isDir = (p: string): boolean => { try { return statSync(p).isDirectory() } catch { return false } }
 const q = (p: string): string => JSON.stringify(real(p))
 
@@ -66,18 +87,46 @@ function ancestorsOf(paths: string[]): string[] {
   return [...out]
 }
 
+/**
+ * The only system services a step that may run anything (setup) may look up: user and group names, logging,
+ * certificate checks and the system's network settings. Everything else is closed, so it cannot ask another program to act for
+ * it outside the sandbox: Launch Services (`open`, a `.command` file), Apple events (`osascript`), the pasteboard, the Dock,
+ * the window server, preferences (cfprefsd), the keychain, DNS (mDNSResponder) and the rest.
+ */
+export const SETUP_MACH_ALLOW = [
+  'com.apple.system.opendirectoryd.libinfo', 'com.apple.system.opendirectoryd.membership',
+  'com.apple.system.logger', 'com.apple.logd', 'com.apple.diagnosticd', 'com.apple.trustd', 'com.apple.trustd.agent',
+  'com.apple.SystemConfiguration.configd',
+]
+
 /** The macOS profile. Later rules win: the deny-read list first, then the places that must stay readable and writable. */
 export function seatbeltProfile(spec: SandboxSpec, exec: ExecAllow): string {
   return [
     '(version 1)', '(allow default)',
-    '(deny file-write*)', '(deny network*)', '(deny process-exec*)',
-    `(allow process-exec ${[...exec.literals.map(d => `(literal ${q(d)})`), ...exec.subpaths.map(d => `(subpath ${q(d)})`)].join(' ')})`,
+    '(deny file-write*)', '(deny network*)',
+    ...(Number.isInteger(spec.loopbackPort) && spec.loopbackPort! > 0 && spec.loopbackPort! < 65536 ? [`(allow network-outbound (remote ip "localhost:${spec.loopbackPort}"))`] : []),
+    // A step that may run anything (setup) gets no keychain: the login keychain's folder is closed by the deny-read list, and the
+    // services that hand out keychain items are closed here.
+    // A step that may run anything (setup) gets no way to have something else act for it: no system services but the few above,
+    // no preferences (read or write), no opening apps or documents, no Apple events, no launchd jobs, and no looking at or
+    // signalling the user's other processes (whose environment holds their tokens).
+    ...(spec.execAny ? [
+      '(deny mach-lookup)', `(allow mach-lookup ${SETUP_MACH_ALLOW.map(n => `(global-name ${JSON.stringify(n)})`).join(' ')})`,
+      '(deny user-preference-read user-preference-write)', '(deny lsopen)', '(deny appleevent-send)', '(deny job-creation)',
+      '(deny process-info* (target others))', '(deny signal (target others))',
+      '(deny iokit-open)', '(deny mach-register)', '(deny ipc-posix-shm*)', '(deny ipc-sysv*)',
+    ] : []),
+    ...(spec.execAny ? [] : ['(deny process-exec*)', `(allow process-exec ${[...exec.literals.map(d => `(literal ${q(d)})`), ...exec.subpaths.map(d => `(subpath ${q(d)})`)].join(' ')})`]),
     ...spec.readDeny.map(p => `(deny file-read* (subpath ${q(p)}))`),
     // A folder the list hides can hold the job's own folder (the worker's home holds its jobs): git must still be able to see
     // that the folders above its own exist (mkdir, realpath), or it fails. Only the folder itself, never its contents or names.
     ...ancestorsOf(spec.writeDirs).map(p => `(allow file-read-metadata (literal ${q(p)}))`),
     `(allow file-read* file-write* ${spec.writeDirs.map(p => `(subpath ${q(p)})`).join(' ')})`,
-    '(allow file-write* (subpath "/dev"))',
+    ...(spec.writeDeny ?? []).map(p => `(deny file-write* (subpath ${q(p)}))`),
+    // Writes under /dev: the null and zero devices, its own standard streams and new pseudo-terminals only; never another
+    // program's terminal (a bot's tmux pane, the owner's shell), which a step that may run anything may not even open.
+    '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (literal "/dev/ptmx") (subpath "/dev/fd"))',
+    ...(spec.execAny ? ['(deny file-read* file-write* (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/tty[p-w][0-9a-f]$"))'] : []),
   ].join('\n')
 }
 
@@ -90,6 +139,7 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
     else a.push('--ro-bind', '/dev/null', real(p))
   }
   for (const p of spec.writeDirs) a.push('--bind', real(p), real(p))
+  for (const p of spec.writeDeny ?? []) if (existsSync(p)) a.push('--ro-bind', real(p), real(p))
   a.push('--chdir', real(spec.cwd), '--clearenv')
   for (const [k, v] of Object.entries(spec.env)) a.push('--setenv', k, v)
   a.push('--')
@@ -98,16 +148,23 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
 
 export type SandboxResult = (ExecResult & { ran: true }) | { ran: false; error: string }
 
+/** The command line and environment that run `cmd` in this computer's sandbox, or why it cannot be (then it must NOT be run). */
+export async function sandboxedCommand(cmd: string[], spec: SandboxSpec): Promise<{ ok: true; argv: string[]; env: Record<string, string | undefined> } | { ok: false; error: string }> {
+  const kind = sandboxKind()
+  if (!kind) return { ok: false, error: 'this computer has no sandbox for it (sandbox-exec on macOS, bwrap on Linux)' }
+  if (kind === 'seatbelt') return { ok: true, argv: [SANDBOX_EXEC, '-p', seatbeltProfile(spec, spec.execAny ? { literals: [], subpaths: [] } : await gitExecAllow()), ...cmd], env: spec.env }
+  // bwrap cuts the whole network (--unshare-all): a loopback port on the host is out of its reach, so a step that needs one is refused, never run looser.
+  // A step that may run anything is not run in bwrap yet: the user's D-Bus and other Unix sockets (systemd-run, docker) stay
+  // reachable through the shared /run and /tmp, which would be a way out. Refused, never run looser.
+  if (spec.execAny || spec.loopbackPort) return { ok: false, error: 'a setup step runs only on macOS workers for now (the Linux sandbox does not yet close the Unix sockets a setup command could use to run things outside it)' }
+  return { ok: true, argv: ['bwrap', ...bwrapArgs(spec), ...cmd], env: { PATH: process.env.PATH } }
+}
+
 /** Run `cmd` in the sandbox. `ran: false` when there is no sandbox (the command was NOT run). */
 export async function runSandboxed(cmd: string[], spec: SandboxSpec): Promise<SandboxResult> {
-  const kind = sandboxKind()
-  if (!kind) return { ran: false, error: 'this computer has no sandbox for it (sandbox-exec on macOS, bwrap on Linux)' }
-  const opts = { cwd: spec.cwd, env: spec.env as Record<string, string | undefined>, ...(spec.timeoutMs ? { timeoutMs: spec.timeoutMs } : {}) }
-  if (kind === 'seatbelt') {
-    const r = await execCapture([SANDBOX_EXEC, '-p', seatbeltProfile(spec, await gitExecAllow()), ...cmd], opts)
-    return { ran: true, ...r }
-  }
-  const r = await execCapture(['bwrap', ...bwrapArgs(spec), ...cmd], { ...opts, env: { PATH: process.env.PATH } })
+  const c = await sandboxedCommand(cmd, spec)
+  if (!c.ok) return { ran: false, error: c.error }
+  const r = await execCapture(c.argv, { cwd: spec.cwd, env: c.env, ...(spec.timeoutMs ? { timeoutMs: spec.timeoutMs } : {}) })
   return { ran: true, ...r }
 }
 

@@ -26,6 +26,8 @@ import { providerUrl } from '../lib/bot/provider.ts'
 import { parseOllamaTags, runOllamaTags, sameOllamaModel } from '../lib/harness/ollama-models.ts'
 import { buildJobCommand, findHarnessBin, withJobTmp, homeDenyEntries, validateAllowHosts, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { refusedHosts, type HostResolver } from '../lib/jobs/allow-hosts.ts'
+import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras, setupGrantOf, type SetupGrant } from '../lib/jobs/setup-phase.ts'
+import type { Dial } from '../lib/jobs/egress-proxy.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { checkInit, noticeNewCommands, localExtensionNames, localScanPlaces } from '../lib/jobs/init-guard.ts'
@@ -410,6 +412,12 @@ export interface RunDeps {
   jobsRoot?: string
   /** How hosts a job is allowed to reach are resolved before it starts (tests give their own). */
   resolveHost?: HostResolver
+  /** How the setup step's proxy connects to an address it checked (tests point it at a local stand-in). */
+  setupDial?: Dial
+  /** The shared places setup may not read beyond the job's own list (default: setupDenyExtras). A test whose folders live in the shared temp folder leaves those out, to see the rest of the list at work. */
+  setupDenyExtras?: (userHome: string) => Promise<string[]>
+  /** The setup step's time limit: call `fn` once after `ms`; returns how to cancel. Tests fire it by hand. */
+  setupTimer?: (ms: number, fn: () => void) => () => void
   /** More places the job may not read (the local runner: the job store and the other slots' folders). */
   extraPrivate?: string[]
   /** Only these harnesses may run (the local runner: claude and ollama); any other fails the job. */
@@ -526,6 +534,8 @@ export interface WorkerJobPayload {
   ref?: string
   /** Hosts the job's sandbox may reach; none when absent. */
   allowHosts?: string[]
+  /** A repo job: whether the computer that queued it trusts the repo to run a setup step, and with what (lib/jobs/setup-phase.ts). */
+  setup?: SetupGrant
   harness?: JobHarness
   model?: string
   /** The runner the card or agent chose; absent = Claude Code (`claude -p`). */
@@ -647,7 +657,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; setup?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -687,6 +697,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           ...(typeof j.repo === 'string' ? { repo: j.repo } : {}),
           ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
           ...(allowHostsOf(j.allowHosts).length ? { allowHosts: allowHostsOf(j.allowHosts) } : {}),
+          ...(typeof j.repo === 'string' && setupGrantOf(j.setup) ? { setup: setupGrantOf(j.setup)! } : {}),
           ...(harness ? { harness } : {}),
           ...(typeof j.model === 'string' ? { model: j.model } : {}),
           ...(j.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(typeof j.maxBudgetUsd === 'number' ? { maxBudgetUsd: j.maxBudgetUsd } : {}), ...(typeof j.maxTurns === 'number' ? { maxTurns: j.maxTurns } : {}) } : {}),
@@ -944,6 +955,30 @@ function startSetup(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: s
   return st
 }
 
+/**
+ * The places a job (or its setup step) may not read: the worker's private places, other jobs' folders and packages, and with
+ * `net` the rest of the user's home but toolchains (homeDenyEntries). Real paths, as the sandboxes match them.
+ */
+async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: string, net: boolean): Promise<{ privateDirs: string[]; otherJobSet: Set<string> }> {
+  // The run folder exists before the places a job may not read are listed from the home, so it is always among them.
+  await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
+  const real = async (p: string) => realpath(p).catch(() => p)
+  // Other jobs' folders (their checkouts) are private to them: a job reads only its own.
+  const jobsRootReal = await real(d.jobsRoot ?? workerJobsRoot(d.home))
+  const otherJobs = (await readdir(jobsRootReal).catch(() => [] as string[])).filter(n => !n.startsWith('.') && !n.startsWith(jobId))
+  // Other jobs' agent packages too (this job's own is read through its own folder name).
+  const pkgRootReal = await real(pkgRoot)
+  const otherPackages = (await readdir(pkgRootReal).catch(() => [] as string[])).filter(n => n !== jobId)
+  const otherJobPaths = [...otherJobs.map(n => join(jobsRootReal, n)), ...otherPackages.map(n => join(pkgRootReal, n))]
+  const userReal = await real(d.userHome)
+  const homeLs = net ? await readdir(userReal).catch(() => [] as string[]) : []
+  const homeKids: Record<string, string[]> = {}
+  if (net) for (const k of ['.local', '.cargo']) if (homeLs.includes(k)) homeKids[k] = await readdir(join(userReal, k)).catch(() => [] as string[])
+  const privateDirs = privatePlaces({ jobDir: dir, otherJobDirs: otherJobPaths, ...(net ? { extraDirs: homeDenyEntries({ userHome: userReal, entries: homeLs, children: homeKids }) } : {}), userHome: userReal, seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')], tmuxDirs: await Promise.all(tmuxSocketDirs({ uid: process.getuid?.() ?? 0, platform: process.platform, tmuxTmpdir: d.env.TMUX_TMPDIR }).map(real)) })
+  await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
+  return { privateDirs, otherJobSet: new Set(otherJobPaths) }
+}
+
 export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
   const setup = startSetup(job, link, d, log)
   try { return await runJobInner(job, link, d, log, setup) } finally { await setup.stop() }
@@ -1030,6 +1065,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   }
 
   let cloneDir: string | null = null
+  /** When a setup step began (wall clock): the agent's own sweep counts the job's processes from there. */
+  let setupStartedAt: number | undefined
   /** The commit a repo job was given: what its own commits are counted from. */
   let baseSha: string | null = null
   let revoked = false
@@ -1054,6 +1091,45 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (setup.stopped) return await stoppedInSetup()
         await failEarly(msg, msg)
         return 'ok'
+      }
+      if (setup.stopped) return await stoppedInSetup()
+      // The repo's setup step (lib/jobs/setup-phase.ts): only for a repo the computer that queued the job trusts, before
+      // anything else is given to the job. A failed setup ends the job here: the agent never starts on a half-installed tree.
+      const plan = planSetup({ grant: job.setup, jobJson: await readJobJson(dir), allowHosts: allowHostsOf(job.allowHosts) })
+      if (plan.kind === 'skip') setup.step(plan.note)
+      else if (plan.kind === 'fail') {
+        await failEarly(plan.reason, plan.reason)
+        return 'ok'
+      } else if (plan.kind === 'run') {
+        for (const n of plan.notes) setup.step(n)
+        // The owner's own command is not repeated where agents read the log; the repo's is the repo's.
+        setup.step(`Setup: ${plan.from === 'owner' ? 'the owner\'s command (--setup)' : `${plan.run.slice(0, 300)} (${JOB_JSON_PATH})`}; network: ${plan.hosts.length ? plan.hosts.join(', ') : 'none'}; limit ${Math.round(plan.timeoutSec / 60) || 1} min`)
+        // Its read limits: the job's, the whole home but toolchains, shared temp folders and volumes, and every agent package
+        // (this job's is unpacked only after setup and its leftovers are gone).
+        const { privateDirs: jobDeny } = await jobOffLimits(d, dir, job.id, pkgRoot, true)
+        // The job list drops any place that holds the checkout (Claude Code's deny would win over the job's own folder). The setup
+        // sandbox re-opens the checkout itself after its deny list, so it gets those whole: the seeyourai home and the jobs root,
+        // which also covers every other job's checkout, including one made after this list is.
+        const holders = await Promise.all([d.home, d.jobsRoot ?? workerJobsRoot(d.home), join(d.userHome, '.seeyourai')].map(p => realpath(p).catch(() => p)))
+        const setupDeny = [...new Set([...jobDeny, ...holders, ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
+        let shown = 0
+        const out = await runSetupStep({
+          jobId: job.id, jobDir: dir, run: plan.run, hosts: plan.hosts, timeoutSec: plan.timeoutSec, readDeny: setupDeny,
+          path: d.env.PATH ?? '/usr/bin:/bin', signal: setup.signal, now, log,
+          ...(d.resolveHost ? { resolve: d.resolveHost } : {}), ...(d.setupDial ? { dial: d.setupDial } : {}), ...(d.setupTimer ? { timer: d.setupTimer } : {}),
+          onLine: l => {
+            if (shown < MAX_SETUP_EVENT_LINES) setup.step(`setup | ${l}`)
+            else if (shown === MAX_SETUP_EVENT_LINES) setup.step(`setup | (more output in ${SETUP_DIR_NAME}/${SETUP_LOG_NAME} in the checkout)`)
+            shown++
+          },
+        })
+        if (!out.ok) {
+          if (out.stopped || setup.stopped) return await stoppedInSetup()
+          await failEarly(`${out.reason}. The agent did not start.\n\nLast lines of the setup log:\n${out.tail.join('\n')}`, out.reason)
+          return 'ok'
+        }
+        setupStartedAt = out.startedAt
+        setup.step(`Setup done in ${out.seconds}s; its log is ${SETUP_DIR_NAME}/${SETUP_LOG_NAME} in the checkout`)
       }
       if (setup.stopped) return await stoppedInSetup()
     }
@@ -1106,25 +1182,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       bridge = bridgeRunner(bdir, call => link.tool!(call))
     }
 
-    // The run folder exists before the places a job may not read are listed from the home, so it is always among them.
-    await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
     const real = async (p: string) => realpath(p).catch(() => p)
-    // Other jobs' folders (their checkouts) are private to them: a job reads only its own.
-    const jobsRootReal = await real(d.jobsRoot ?? workerJobsRoot(d.home))
-    const otherJobs = (await readdir(jobsRootReal).catch(() => [] as string[])).filter(n => !n.startsWith('.') && !n.startsWith(job.id))
-    // Other jobs' agent packages too (this job's own is read through its own folder name).
-    const pkgRootReal = await real(pkgRoot)
-    const otherPackages = (await readdir(pkgRootReal).catch(() => [] as string[])).filter(n => n !== job.id)
-    const otherJobPaths = [...otherJobs.map(n => join(jobsRootReal, n)), ...otherPackages.map(n => join(pkgRootReal, n))]
-    const otherJobSet = new Set(otherJobPaths)
     // A job that may reach the network gets the rest of the user's home closed too (homeDenyEntries).
-    const wantNet = allowHostsOf(job.allowHosts).length > 0
-    const userReal = await real(d.userHome)
-    const homeLs = wantNet ? await readdir(userReal).catch(() => [] as string[]) : []
-    const homeKids: Record<string, string[]> = {}
-    if (wantNet) for (const k of ['.local', '.cargo']) if (homeLs.includes(k)) homeKids[k] = await readdir(join(userReal, k)).catch(() => [] as string[])
-    const privateDirs = privatePlaces({ jobDir: dir, otherJobDirs: otherJobPaths, ...(wantNet ? { extraDirs: homeDenyEntries({ userHome: userReal, entries: homeLs, children: homeKids }) } : {}), userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')], tmuxDirs: await Promise.all(tmuxSocketDirs({ uid: process.getuid?.() ?? 0, platform: process.platform, tmuxTmpdir: d.env.TMUX_TMPDIR }).map(real)) })
-    await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
+    const { privateDirs, otherJobSet } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHostsOf(job.allowHosts).length > 0)
     const allowHosts = allowHostsOf(job.allowHosts)
     if (allowHosts.length) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
     const settings = jobSettings({ jobDir: dir, privateDirs, ...(allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}) })
@@ -1186,7 +1246,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const namesBefore = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots)
     const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: sdk ? runDir(d.home) : dir, env: { ...cmd.env, [JOB_TAG_ENV]: job.id }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
     // Everything that stands in the job's folder or came from the harness is found again at the end: a process that left the group (setsid) is killed too.
-    const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log }) : null
+    const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log, ...(setupStartedAt !== undefined ? { since: setupStartedAt } : {}) }) : null
     // When the child exits, anything it left running in its group goes too; then the pipes close.
     const closed = new Promise<void>(r => { child.on('close', () => r()); child.on('error', () => r()) })
     const exited = new Promise<number | null>(r => { child.on('exit', code => r(code)); child.on('error', () => r(null)) })
