@@ -1,0 +1,84 @@
+// A stand-in for `claude -p` for the one-machine worker test (tests/worker-e2e.test.ts). It spends no plan.
+// It reads the job's prompt, settings and agent package the way Claude Code would be given them, runs
+// scripted steps, and writes what it saw to $FAKE_REPORT_DIR/<mode>.json for the test to judge. Its stdout
+// is the same stream-json a worker reads from the real thing.
+//
+// Mode comes from the prompt: "MODE:package" checks the package and asks a question; "MODE:repo" runs git
+// in the job's checkout INSIDE a seatbelt sandbox built from the job's own settings file (macOS only: the
+// stand-in for Claude Code's Bash sandbox, which denies reads of `denyRead` and writes outside `allowWrite`).
+
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+
+const reportDir = process.env.FAKE_REPORT_DIR!
+const prompt = await Bun.stdin.text()
+const argv = process.argv.slice(2)
+const after = (flag: string) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined }
+const say = (o: unknown) => console.log(JSON.stringify(o))
+const mode = /MODE:(\w+)/.exec(prompt)?.[1] ?? 'unknown'
+const cwd = realpathSync(process.cwd())
+
+say({ type: 'system', subtype: 'init', mcp_servers: [{ name: 'job', status: 'connected' }], plugins: [], tools: ['Bash', 'mcp__job__ask'], skills: [], slash_commands: [], agents: [], sandbox_enabled: true, permissionMode: 'dontAsk', apiKeySource: 'none', claude_code_version: '2.1.341' })
+say({ type: 'assistant', message: { content: [{ type: 'text', text: `Fake harness, mode ${mode}` }] } })
+
+function walk(dir: string, out: Record<string, string> = {}, base = dir): Record<string, string> {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name)
+    const st = statSync(p)
+    if (st.isDirectory()) walk(p, out, base)
+    else if (st.size < 40_000) out[relative(base, p)] = readFileSync(p, 'utf8')
+  }
+  return out
+}
+
+const report: Record<string, unknown> = { mode, cwd, args: argv }
+
+if (mode === 'package') {
+  const sys = after('--append-system-prompt-file')
+  report.systemPromptFile = sys ?? null
+  report.instructions = sys && existsSync(sys) ? readFileSync(sys, 'utf8') : null
+  report.packageFiles = sys ? walk(dirname(sys)) : {}
+  // What a harness would LOAD by itself: skills in a .claude/skills folder it reads, plugin or add-dir flags, the agent's MCP servers.
+  report.liveSkillFolder = existsSync(join(cwd, '.claude', 'skills'))
+  report.loadFlags = argv.filter(a => ['--plugin-dir', '--add-dir', '--agents'].includes(a))
+  const mcp = JSON.parse(after('--mcp-config') ?? '{}') as { mcpServers?: Record<string, { command: string; args: string[] }> }
+  report.mcpServers = Object.keys(mcp.mcpServers ?? {})
+  report.mcpConfigText = after('--mcp-config') ?? ''
+  report.cwdFiles = Object.keys(walk(cwd))
+  // ask-back: the job's own tool server, called the way its `ask` tool would (a question over the bridge to the primary).
+  const srv = mcp.mcpServers?.job
+  if (srv) {
+    const args = srv.args.map(a => (a === 'job-tools' ? 'job-call' : a))
+    const p = Bun.spawn([srv.command, ...args], { stdin: new TextEncoder().encode(JSON.stringify({ tool: 'ask', question: 'Which tomato bed should I water first?' })), stdout: 'pipe', stderr: 'pipe' })
+    // The tool waits up to ~20 minutes for an answer; a test cannot, so it gives up after 40 s and says so.
+    const timer = setTimeout(() => p.kill(), 40_000)
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
+    clearTimeout(timer)
+    report.ask = { code, out: out.trim(), err: err.trim().slice(-400) }
+  } else report.ask = { code: -1, out: '', err: 'no job tool server was given' }
+} else if (mode === 'repo') {
+  const settings = JSON.parse(readFileSync(after('--settings')!, 'utf8')) as { sandbox?: { filesystem?: { allowWrite?: string[]; denyRead?: string[] } } }
+  const fsx = settings.sandbox?.filesystem ?? {}
+  const real = (p: string) => { try { return realpathSync(p) } catch { return p } }
+  const q = (p: string) => JSON.stringify(real(p))
+  const profile = [
+    '(version 1)', '(allow default)', '(deny file-write*)',
+    `(allow file-write* ${(fsx.allowWrite ?? []).map(p => `(subpath ${q(p)})`).join(' ')} (subpath "/dev"))`,
+    ...(fsx.denyRead ?? []).map(p => `(deny file-read* (subpath ${q(p)}))`),
+  ].join('\n')
+  report.sandbox = process.platform === 'darwin' ? 'seatbelt from the job settings' : 'unavailable'
+  report.allowWrite = fsx.allowWrite ?? []
+  report.denyRead = fsx.denyRead ?? []
+  const steps: { cmd: string; code: number; out: string }[] = []
+  if (process.platform === 'darwin') {
+    for (const cmd of ['git log --oneline -3', 'git checkout feature-x', 'echo more > more.txt && git add more.txt && git -c user.name=Demo -c user.email=demo@example.com commit -q -m "demo change" && git log --oneline -1']) {
+      const p = Bun.spawn(['/usr/bin/sandbox-exec', '-p', profile, '/bin/sh', '-c', cmd], { cwd, stdout: 'pipe', stderr: 'pipe', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? cwd, GIT_TERMINAL_PROMPT: '0' } })
+      const [o, e, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
+      steps.push({ cmd, code, out: (o + e).trim().slice(0, 400) })
+    }
+  }
+  report.steps = steps
+}
+
+writeFileSync(join(reportDir, `${mode}.json`), JSON.stringify(report, null, 2))
+say({ type: 'result', subtype: 'success', is_error: false, result: `Done. Checked the ${mode} job and wrote the report.` })
