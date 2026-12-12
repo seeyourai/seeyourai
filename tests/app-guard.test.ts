@@ -4,7 +4,7 @@ import { readdirSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeF
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decideToolCall, runAppGuard, type GuardEnv } from '../src/lib/bot/app-guard.ts'
-import { noticeGuardBlock, GUARD_NOTICE_COOLDOWN_MS } from '../src/lib/bot/app-guard-notice.ts'
+import { noticeGuardBlock, guardOwnerNoticesOn, GUARD_NOTICE_COOLDOWN_MS } from '../src/lib/bot/app-guard-notice.ts'
 import { guardedCheckArgv } from '../src/lib/jobs/job-sandbox.ts'
 import { provisionHooks, provisionSafetyRule } from '../src/commands/bot-folder.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
@@ -224,8 +224,8 @@ describe('lint: only the guard names containers or mdfind', () => {
   })
 })
 
-describe('the owner notice', () => {
-  test('hook asks for it only on read blocks; one send per agent per day (injected clock)', async () => {
+describe('the guard notice', () => {
+  test('hook asks for it only on read blocks', async () => {
     const seen: string[] = []
     const hook = (cmd: string) => runAppGuard(JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd } }), async () => {}, env, 'helperbot', async t => { seen.push(t) })
     await hook(`rm -rf ${A()}/Foo.app`)
@@ -233,17 +233,39 @@ describe('the owner notice', () => {
     await hook('du -sh ~/Library')
     expect(seen).toEqual(['du -sh ~/Library'])
   })
-  test('throttled per agent per day, state in the agent folder', async () => {
+  test('goes to the agent, not the owner, by default; throttled per agent per day (injected clock)', async () => {
     let t = 1_000_000
-    const sent: string[] = []
-    const mk = (dir: string) => ({ stateDir: join(root, dir), now: () => t, send: async (m: string) => { sent.push(m); return true } })
+    const agent: string[] = []
+    const owner: string[] = []
+    const mk = (dir: string, ownerNotices?: boolean) => ({ stateDir: join(root, dir), now: () => t, sendAgent: async (m: string) => { agent.push(m); return true }, sendOwner: async (m: string) => { owner.push(m); return true }, ...(ownerNotices !== undefined ? { ownerNotices } : {}) })
     expect(await noticeGuardBlock('helperbot', 'du -sh ~/Library', mk('a'))).toBe(true)
-    expect(sent[0]).toBe("helperbot tried to read another app's folder (or walk the home folder); seeyourai blocked it: du -sh ~/Library")
+    expect(agent[0]).toContain('read guard blocked a command of yours: du -sh ~/Library')
+    expect(owner).toEqual([])
     t += 60_000
     expect(await noticeGuardBlock('helperbot', 'find ~', mk('a'))).toBe(false)
     expect(await noticeGuardBlock('otherbot', 'find ~', mk('b'))).toBe(true)
     t += GUARD_NOTICE_COOLDOWN_MS
     expect(await noticeGuardBlock('helperbot', 'find ~', mk('a'))).toBe(true)
-    expect(sent.length).toBe(3)
+    expect(agent.length).toBe(3)
+    expect(owner).toEqual([])
+  })
+  test('the owner hears too only when the setting is on', async () => {
+    const owner: string[] = []
+    const d = { stateDir: join(root, 'c'), now: () => 5_000_000, sendAgent: async () => true, sendOwner: async (m: string) => { owner.push(m); return true }, ownerNotices: true }
+    expect(await noticeGuardBlock('helperbot', 'find ~', d)).toBe(true)
+    expect(owner).toEqual(["helperbot tried to read another app's folder (or walk the home folder); seeyourai blocked it: find ~"])
+    expect(guardOwnerNoticesOn({})).toBe(false)
+    expect(guardOwnerNoticesOn({ GUARD_OWNER_NOTICES: '1' })).toBe(true)
+    expect(guardOwnerNoticesOn({ GUARD_OWNER_NOTICES: 'off' })).toBe(false)
+  })
+})
+
+describe('a one-level look at the home folder', () => {
+  const bash = (command: string) => decideToolCall({ tool_name: 'Bash', tool_input: { command } }, env)
+  test.each(['find ~ -maxdepth 1', 'find ~ -maxdepth 1 -type d', 'find ~ -maxdepth 0', 'find ~ -maxdepth 1 -name ".*"', 'find $HOME -maxdepth 1 -type f', 'ls ~', 'ls -la ~', 'stat ~'])('allows %s', c => {
+    expect(bash(c).block).toBe(false)
+  })
+  test.each(['find ~', 'find ~ -name x', 'find ~ -maxdepth 2', 'find ~ -maxdepth 1 -maxdepth 3', 'find ~ -maxdepth 1 -exec du -s {} +', 'find ~ -maxdepth x', 'find ~/Library', 'find ~/Library -name x', 'ls -R ~', 'ls -laR ~', 'du ~', 'du -sh ~', 'find ~/Library/Containers -maxdepth 1', 'ls ~/Library/Containers'])('blocks %s', c => {
+    expect(bash(c).block).toBe(true)
   })
 })
