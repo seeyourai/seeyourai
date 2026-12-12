@@ -7,6 +7,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gitRootOf } from '../channels/mcp-project-allowlist.ts'
 import type { CheckOpts, Finding } from './skill-checks.ts'
+import { isInsideWorkTree, unpushedCommits } from '../system/git.ts'
 
 /** Start-of-session load above this many bytes is a warning. */
 export const LOAD_WARN_BYTES = 50 * 1024
@@ -131,5 +132,13 @@ async function indexAndFacts(o: CheckOpts, imported: Set<string>): Promise<Findi
 /** The memory findings for one agent: start-of-session load, index shape, index links, fact files. */
 export async function memoryChecks(o: CheckOpts): Promise<Finding[]> {
   const { parts, imported } = await startLoad(o, o.userHome ?? homedir())
-  return [...(await loadFinding(parts)), ...(await indexAndFacts(o, imported))]
+  return [...(await loadFinding(parts)), ...(await indexAndFacts(o, imported)), ...(await unpushedFinding(o))]
+}
+
+/** Commits made here that the remote does not have. Quiet when sync is off, there is no remote, or the remote cannot be reached. */
+async function unpushedFinding(o: CheckOpts): Promise<Finding[]> {
+  if (!o.gitSync || o.gitSync === 'off' || !(await isInsideWorkTree(o.botDir))) return []
+  const n = await unpushedCommits(o.botDir)
+  if (!n) return []
+  return [{ check: 'unpushed', where: 'git', text: `${n} commit${n === 1 ? '' : 's'} made here ${n === 1 ? 'is' : 'are'} not pushed.`, fix: 'The next sync tick pushes them. To push now, run: git push origin HEAD (in this agent\'s folder).' }]
 }

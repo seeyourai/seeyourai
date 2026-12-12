@@ -117,6 +117,32 @@ export async function pushQuiet(dir: string, remote?: string, branch?: string): 
   return r.code === 0
 }
 
+/**
+ * How many commits on HEAD the REAL remote branch does not have. Asked of the remote itself (`ls-remote` on the
+ * exact ref), never of `origin/<branch>`: a repo can also hold a differently-cased branch (MAIN), which a
+ * case-insensitive filesystem confuses with the tracking ref. null = could not be asked (offline, timed out,
+ * no remote). A branch the remote lacks counts every commit. Never hangs: each call is cut off after `timeoutMs`.
+ */
+export async function unpushedCommits(dir: string, remote = 'origin', timeoutMs = 10_000): Promise<number | null> {
+  const branch = await currentBranch(dir)
+  if (!branch || branch === 'HEAD') return null
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes -o ConnectTimeout=5' }
+  const run = (args: string[]) => execCapture(['git', '-C', dir, '-c', 'core.fsmonitor=false', ...args], { env, timeoutMs })
+  const ls = await run(['ls-remote', remote, `refs/heads/${branch}`])
+  if (ls.code !== 0) return null
+  const remoteSha = ls.stdout.split('\n').map(l => l.split(/\s+/)).find(f => f[1] === `refs/heads/${branch}`)?.[0]
+  const count = async (range: string): Promise<number | null> => {
+    const r = await run(['rev-list', '--count', range])
+    const n = Number(r.stdout)
+    return r.code === 0 && Number.isFinite(n) ? n : null
+  }
+  if (!remoteSha) return count('HEAD')
+  if ((await run(['cat-file', '-e', `${remoteSha}^{commit}`])).code !== 0) {
+    if ((await run(['fetch', '--quiet', remote, `refs/heads/${branch}`])).code !== 0) return null
+  }
+  return count(`${remoteSha}..HEAD`)
+}
+
 export async function fetchTags(dir: string, remote = 'origin'): Promise<boolean> {
   const r = await git(dir, ['fetch', '--quiet', '--tags', remote])
   return r.code === 0
