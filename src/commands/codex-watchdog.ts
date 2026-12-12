@@ -4,6 +4,8 @@
 // its `.codex/` (notify command, channel servers, hooks, skills), none of the Claude Code launch
 // guards run, and while it runs a small loop wakes it when messages wait and it is idle.
 
+import { launchCommand, readOwnResponsibility } from '../lib/bot/own-responsibility.ts'
+import { SELF_RUN } from '../cli/context.ts'
 import { lstat, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
@@ -130,7 +132,9 @@ export async function runCodexOnce(ctx: BotContext, log: Logger, fastExits = 0, 
   const now = o.now ?? Date.now
   const launchedAt = now()
   // A positional prompt opens a fresh session in the bot's cwd. With no prompt, Codex can open the command center.
-  const cmd = `${ctx.botCmd} ${shellQuote(START_LINE)}`
+  const launch = launchCommand(ctx.botCmd, { raw: ctx.raw, computerOn: readOwnResponsibility(ctx.seeyouraiHome), ...o.disclaim, selfRun: o.disclaim?.selfRun ?? SELF_RUN })
+  if (launch.note) await log(launch.note)
+  const cmd = `${launch.cmd} ${shellQuote(START_LINE)}`
   const child = o.spawn ? o.spawn(cmd) : Bun.spawn(['sh', '-c', cmd], { cwd: ctx.botDir, env: ctx.childEnv, stdio: ['inherit', 'inherit', 'inherit'] })
   let running = true
   void child.exited.then(() => {

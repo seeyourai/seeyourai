@@ -371,6 +371,19 @@ describe('launch, delivery, and idle signal with fake codex', () => {
     expect(ctx.childEnv.BOT_CHANNEL_DELIVERY).toBe('hook')
   })
 
+  test('runCodexOnce starts through exec-disclaimed on macOS, with the prompt after the program', async () => {
+    const stateDir = join(dir, '.watchdog')
+    mkdirSync(stateDir, { recursive: true })
+    const ctx = makeTestCtx('helperbot', { botDir: dir, stateDir, botCmd: 'codex --no-alt-screen', harnessDir: process.cwd(), logFile: join(stateDir, 'harness.log') })
+    let cmd = ''
+    await runCodexOnce(ctx, async () => {}, 0, {
+      now: () => 1000, sleep: async () => {}, wake: async () => {}, paneNow: async () => '› Ask Codex anything', screen: async () => null,
+      spawn: c => { cmd = c; return { exited: Promise.resolve(0) } },
+      disclaim: { computerOn: true, platform: 'darwin', selfRun: ['/opt/demo/bun', '/opt/demo/cli.ts'], exists: () => true },
+    })
+    expect(cmd).toBe(`exec '/opt/demo/bun' '/opt/demo/cli.ts' internal exec-disclaimed codex --no-alt-screen ${shellQuote(START_LINE)}`)
+  })
+
   test('runCodexOnce passes a single initial prompt and preserves flags and cwd', async () => {
     const botDir = join(dir, 'demo project')
     mkdirSync(botDir)

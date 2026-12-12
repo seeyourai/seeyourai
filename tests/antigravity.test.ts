@@ -9,7 +9,7 @@ import { CLAUDE_CODE, harnessOf } from '../src/lib/harness/harness.ts'
 import { AGENT_INBOX, AGY_STATE, agyLinksNeeded, PLUGIN_DIR, WAKE_EVERY_MS, BUSY_BELIEVED_MS, START_AFTER_MS, START_LINE, START_RETRY_MS, START_TRIES, WAKE_LINE, agyScreenOf, agyWorking, applyAgyEnv, decideAgyHook, decideStart, decideWake, envelope, parseAgyState, renderAgyPlugin, type AgyState, type Pending } from '../src/lib/harness/antigravity.ts'
 import { agentInboxOf, dropForAgent, pushToAgent } from '../channels/agent-inbox.ts'
 import { readPending, runAgyHook } from '../src/commands/agy-hook.ts'
-import { WAKE_FALLBACK_POLL_MS, provisionAgyFolder, runWakeLoop } from '../src/commands/agy-watchdog.ts'
+import { WAKE_FALLBACK_POLL_MS, provisionAgyFolder, runAgyOnce, runWakeLoop } from '../src/commands/agy-watchdog.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { agyModel, runLabel, runParts } from '../src/ui/run-label.ts'
 import { gatherFleet } from '../src/commands/fleet.ts'
@@ -593,6 +593,24 @@ describe('fake agy plays the hook protocol', () => {
     const st = parseAgyState(readFileSync(join(dir, '.watchdog', AGY_STATE), 'utf8'))
     expect([st?.state, st?.model, st?.conversationId]).toEqual(['idle', 'fake-model-low', 'conv-1'])
     expect(readPending(inbox)).toEqual([])
+  })
+})
+
+describe('launch wrapping', () => {
+  test('on macOS the launch goes through exec-disclaimed; elsewhere it is the plain command', async () => {
+    const run = async (platform: NodeJS.Platform) => {
+      const ctx = makeTestCtx('agybot', { botDir: dir, harnessDir: process.cwd(), stateDir: join(dir, '.watchdog'), botCmd: 'agy --demo-flag', seeyouraiHome: dir })
+      mkdirSync(join(dir, '.watchdog'), { recursive: true })
+      let cmd = ''
+      await runAgyOnce(ctx, async () => {}, 0, {
+        staggerMs: 0, wake: async () => {}, paneNow: async () => null, screen: async () => null,
+        spawn: c => { cmd = c; return { exited: Promise.resolve(0) } },
+        disclaim: { computerOn: true, platform, selfRun: ['/opt/demo/bun', '/opt/demo/cli.ts'], exists: () => true },
+      })
+      return cmd
+    }
+    expect(await run('darwin')).toBe("exec '/opt/demo/bun' '/opt/demo/cli.ts' internal exec-disclaimed agy --demo-flag")
+    expect(await run('linux')).toBe('agy --demo-flag')
   })
 })
 

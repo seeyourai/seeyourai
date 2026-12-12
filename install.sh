@@ -76,6 +76,8 @@ abspath() {
 [ -z "${SEEYOURAI_HOME:-}" ] || { SEEYOURAI_HOME="$(abspath "$SEEYOURAI_HOME")"; export SEEYOURAI_HOME; }
 
 BINDIR="${SEEYOURAI_BINDIR:-${SEEYOURAI_HOME:-$HOME/.seeyourai}/bin}"
+# A home with no agents yet is a new install (it gets "agents answer for themselves" on, below); an existing one keeps its setting.
+[ -d "${SEEYOURAI_HOME:-$HOME/.seeyourai}/bots" ] && NEW_INSTALL=0 || NEW_INSTALL=1
 MODE=""
 DO_TICK=""
 DO_DAEMON=""
@@ -586,6 +588,11 @@ fi
 LINGER=""
 if [ "$(uname -s)" = Linux ] && [ "$DO_DAEMON" = 1 ] && [ "$NO_USER_SYSTEMD" = 0 ] && [ "${SEEYOURAI_NO_LOAD:-}" != 1 ] && command -v loginctl >/dev/null 2>&1; then
   LINGER="$(loginctl show-user "${USER:-$(id -un)}" -p Linger 2>/dev/null)" || LINGER=""
+fi
+
+# New macOS install: agents answer for themselves in privacy warnings (seeyourai responsibility).
+if [ "$NEW_INSTALL" = 1 ] && [ "$(uname -s)" = Darwin ] && [ -x "$BINDIR/seeyourai" ]; then
+  "$BINDIR/seeyourai" responsibility on >/dev/null 2>&1 || true
 fi
 
 # The summary: what is here, what is still missing, and the next step, whatever happened above.

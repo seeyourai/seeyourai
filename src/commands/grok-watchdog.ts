@@ -9,6 +9,8 @@
 // is read with the launch's own environment, and a launch that would start anything but the bot's
 // own servers is refused: the bot does not start, and the log says what grok would have started.
 
+import { launchCommand, readOwnResponsibility } from '../lib/bot/own-responsibility.ts'
+import { SELF_RUN } from '../cli/context.ts'
 import { answerGrantedTrust } from './bot-screen.ts'
 import { lstat, mkdir, readFile, realpath, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -143,8 +145,11 @@ export async function runGrokOnce(ctx: BotContext, log: Logger, fastExits = 0, o
   await awaitLaunchSlot(ctx.seeyouraiHome, log, o.staggerMs)
   if (process.stdout.isTTY) process.stdout.write(`${'\n'.repeat(process.stdout.rows || 50)}\x1b[H\x1b[J`)
 
-  const cmd = grokLaunchCmd(ctx.botCmd, ctx.stateDir)
-  await log(`launching (Grok Build, experimental): ${cmd}  (cwd=${ctx.botDir})`)
+  const plain = grokLaunchCmd(ctx.botCmd, ctx.stateDir)
+  const launch = launchCommand(ctx.botCmd, { raw: ctx.raw, computerOn: readOwnResponsibility(ctx.seeyouraiHome), ...o.disclaim, selfRun: o.disclaim?.selfRun ?? SELF_RUN })
+  const cmd = launch.cmd === ctx.botCmd ? plain : grokLaunchCmd(launch.cmd, ctx.stateDir)
+  await log(`launching (Grok Build, experimental): ${plain}  (cwd=${ctx.botDir})`)
+  if (launch.note) await log(launch.note)
   noteRunning(ctx)
   const launchedAt = Date.now()
   const child = o.spawn ? o.spawn(cmd) : Bun.spawn(['sh', '-c', cmd], { cwd: ctx.botDir, env: ctx.childEnv, stdio: ['inherit', 'inherit', 'inherit'] })

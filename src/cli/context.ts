@@ -12,6 +12,8 @@ import { isCompiledPath, resolveHarnessRoot } from '../lib/core/harness-root.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botsDirOf } from '../lib/bot/bot-roster.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
+import { setServerPrefixProvider } from '../lib/system/tmux.ts'
+import { readOwnResponsibility, serverStartPrefix } from '../lib/bot/own-responsibility.ts'
 import { checkoutQuiet, fetchTags } from '../lib/system/git.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
 import { assets } from '../lib/core/assets.ts'
@@ -34,6 +36,8 @@ export const ALIAS_RUN = !isCompiledPath(SELF_SCRIPT) && existsSync(LAUNCHER) ? 
 export const SELF_SHELL = SELF_RUN.join(' ')
 
 export const SEEYOURAI_HOME = expandTilde(process.env.SEEYOURAI_HOME || defaultHarnessHome())
+// A tmux server started by seeyourai answers for itself in macOS warnings (own-responsibility.ts); read at each start.
+setServerPrefixProvider(() => process.env.SEEYOURAI_TEST_SANDBOX === '1' ? [] : serverStartPrefix({ computerOn: readOwnResponsibility(SEEYOURAI_HOME), selfRun: SELF_RUN }))
 export const BOTS_DIR = botsDirOf(SEEYOURAI_HOME)
 
 export const SELF_HARNESS = await resolveHarnessRoot({

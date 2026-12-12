@@ -4,9 +4,11 @@ import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { classifyRoute } from '../src/lib/access/scope-policy.ts'
-import { launchCommand, ownResponsibilityFor, readOwnResponsibility, wrapForDisclaim, writeOwnResponsibility } from '../src/lib/bot/own-responsibility.ts'
+import { serverStartPrefix, launchCommand, ownResponsibilityFor, readOwnResponsibility, wrapForDisclaim, writeOwnResponsibility } from '../src/lib/bot/own-responsibility.ts'
 import { runExecDisclaimed, type ExecBackend } from '../src/commands/exec-disclaimed.ts'
 import { mkdtemp } from './tmp.ts'
+import { keepsEnvironment } from '../src/binary.ts'
+import { newSession } from '../src/lib/system/tmux.ts'
 
 const SELF = ['/opt/demo/bun', '/opt/demo/cli.ts']
 const wrapped = (cmd: string) => { const d = wrapForDisclaim(cmd, SELF); if (!d.wrap) throw new Error(d.why); return d.cmd }
@@ -30,11 +32,18 @@ test('compound shell, shells and builtins are left as written, with a reason', (
   expect(wrapped('claude --dir $HOME/demo')).toContain('$HOME/demo')
 })
 
-test('the setting: computer-wide, off by default, an agent may override, other systems never wrap', async () => {
+test('the setting: computer-wide, off until turned on, an agent may override, other systems never wrap', async () => {
   const home = await mkdtemp('/tmp/sya-resp-')
+  expect(readOwnResponsibility(home)).toBe(false) // no file: off for now (a new install writes true)
+  writeOwnResponsibility(home, true)
+  expect(readOwnResponsibility(home)).toBe(true)
+  await Bun.write(join(home, 'computer-settings.json'), '{"other":1}\n') // file without the key: off
   expect(readOwnResponsibility(home)).toBe(false)
   writeOwnResponsibility(home, true)
   expect(readOwnResponsibility(home)).toBe(true)
+  writeOwnResponsibility(home, false)
+  expect(readOwnResponsibility(home)).toBe(false)
+  writeOwnResponsibility(home, true)
   expect(ownResponsibilityFor({}, true)).toBe(true)
   expect(ownResponsibilityFor({}, false)).toBe(false)
   expect(ownResponsibilityFor({ BOT_OWN_RESPONSIBILITY: 'off' }, true)).toBe(false)
@@ -110,7 +119,7 @@ test('an Owner turns it on and it is saved for the computer', async () => {
   expect((await call(owner, { enabled: 'yes' })).status).toBe(400)
   expect(await call(owner, { enabled: true })).toEqual({ status: 200, body: { enabled: true, supported: true, isOwner: true } })
   expect(readOwnResponsibility(seeyouraiHome)).toBe(true)
-})
+  })
 
 test('elsewhere than macOS it reports unsupported and refuses a change', async () => {
   const { call, seeyouraiHome } = await route('linux')
@@ -138,4 +147,79 @@ test('the agent-level setting cannot be changed through the config route by a no
   const post = async (ctx: RouteCtx) => (await r(new Request('http://demo-host:45123/api/bot/helperbot/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'BOT_OWN_RESPONSIBILITY', value: 'on' }) }), ctx))?.status
   for (const ctx of [{ ...owner, scope: 'full' }, { access: 'full', via: 'loopback' }, { access: 'full', via: 'host' }] satisfies RouteCtx[]) expect(await post(ctx)).toBe(403)
   expect(await post({ ...owner, signIn: true })).toBe(200)
+})
+
+test('the tmux server starts through exec-disclaimed on macOS when on, plainly when off, elsewhere or without the program', () => {
+  const o = { computerOn: true, selfRun: SELF, exists: () => true }
+  expect(serverStartPrefix({ ...o, platform: 'darwin' })).toEqual([...SELF, 'internal', 'exec-disclaimed'])
+  expect(serverStartPrefix({ ...o, platform: 'linux' })).toEqual([])
+  expect(serverStartPrefix({ ...o, computerOn: false, platform: 'darwin' })).toEqual([])
+  expect(serverStartPrefix({ ...o, exists: () => false, platform: 'darwin' })).toEqual([])
+})
+
+test('newSession puts the prefix in front of tmux and nothing when there is none (own socket, never the live server)', async () => {
+  const tmp = await mkdtemp('/tmp/sya-resp-')
+  const saved = { TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE, TMUX_TMPDIR: process.env.TMUX_TMPDIR }
+  delete process.env.TMUX
+  delete process.env.TMUX_PANE
+  process.env.TMUX_TMPDIR = tmp
+  const seen: string[][] = []
+  const spawn = Bun.spawn
+  // @ts-expect-error record the argv instead of running it: nothing is started or killed
+  Bun.spawn = (argv: string[]) => { seen.push(argv); return spawn(['true']) }
+  try {
+    await newSession('demo', { cwd: tmp, command: ['sleep', '1'], prefix: [...SELF, 'internal', 'exec-disclaimed'] })
+    await newSession('demo', { cwd: tmp, command: ['sleep', '1'], prefix: [] })
+  } finally {
+    Bun.spawn = spawn
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+  }
+  expect(seen.map(a => a.slice(0, 6)).filter(a => a.includes('new-session'))).toEqual([[...SELF, 'internal', 'exec-disclaimed', 'tmux', 'new-session'], ['tmux', 'new-session', '-d', '-s', 'demo', '-c']])
+})
+
+test('newSession retries without the prefix when the prefixed start fails, and skips it when a server is running', async () => {
+  const tmp = await mkdtemp('/tmp/sya-resp-')
+  const saved = { TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE, TMUX_TMPDIR: process.env.TMUX_TMPDIR }
+  delete process.env.TMUX
+  delete process.env.TMUX_PANE
+  process.env.TMUX_TMPDIR = tmp
+  const seen: string[][] = []
+  let serverRuns = false
+  const spawn = Bun.spawn
+  // @ts-expect-error record the argv instead of running it: nothing is started or killed
+  Bun.spawn = (argv: string[]) => {
+    seen.push(argv)
+    if (argv[1] === 'show-environment') return spawn(serverRuns ? ['echo', 'PATH=/usr/bin'] : ['false'])
+    if (argv[0] !== 'tmux' && argv.includes('new-session')) return spawn(['false']) // the prefixed start fails
+    return spawn(['true'])
+  }
+  try {
+    const prefix = [...SELF, 'internal', 'exec-disclaimed']
+    expect(await newSession('demo', { cwd: tmp, command: ['sleep', '1'], prefix })).toBe(true)
+    serverRuns = true
+    seen.length = 0
+    expect(await newSession('demo', { cwd: tmp, command: ['sleep', '1'], prefix })).toBe(true)
+  } finally {
+    Bun.spawn = spawn
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+  }
+  expect(seen.filter(a => a.includes('new-session')).every(a => a[0] === 'tmux')).toBe(true)
+})
+
+test('a failing probe leaves the launch and the tmux server plain', () => {
+  const o = { computerOn: true, selfRun: SELF, exists: () => true, platform: 'darwin' as const, probe: () => false }
+  expect(serverStartPrefix(o)).toEqual([])
+  expect(launchCommand('claude', { raw: {}, ...o })).toEqual({ cmd: 'claude', note: expect.stringContaining('does not run here') })
+})
+
+test('exec-disclaimed keeps the environment it is given: the compiled entry skips the tool path for that verb only', async () => {
+  expect(keepsEnvironment(['internal', 'exec-disclaimed', 'claude'])).toBe(true)
+  expect(keepsEnvironment(['internal', 'watchdog'])).toBe(false)
+  expect(keepsEnvironment(['agent', 'list'])).toBe(false)
+  const env = { PATH: '/pin:/usr/bin:/bin', SEEYOURAI_SHELL_PATH: '/pin:/usr/bin:/bin' }
+  const seen: Array<Record<string, string | undefined>> = []
+  const b = { ...backend(), disclaimExec: (_a: string[], e: Record<string, string | undefined>) => { seen.push({ ...e }); return -1 } }
+  await runExecDisclaimed(['claude'], b, env)
+  expect(seen[0]!.PATH).toBe('/pin:/usr/bin:/bin')
+  expect(seen[0]!.SEEYOURAI_SHELL_PATH).toBe('/pin:/usr/bin:/bin')
 })
