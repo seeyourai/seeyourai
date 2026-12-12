@@ -26,6 +26,7 @@ import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { aboutRoutes } from './about-routes.ts'
 import { dataFolderRoutes } from './data-folder-routes.ts'
 import { contextRoutes } from './context-routes.ts'
+import { checksRoutes } from './checks-routes.ts'
 import { androidRoutes } from './android-routes.ts'
 import { avatarRoutes } from './avatar-routes.ts'
 import { botLeadRoutes } from './bot-lead.ts'
@@ -332,6 +333,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await aboutRoutes(req, url, ctx, opts)) ??
       (await dataFolderRoutes(req, url, ctx, opts)) ??
       (await contextRoutes(req, url, ctx, opts)) ??
+      (await checksRoutes(req, url, ctx, { ...opts, harnessDir })) ??
       (await botNameRoutes(req, url, ctx, opts)) ??
       (await botLeadRoutes(req, url, ctx, opts)) ??
       (await botGroupsRoutes(req, url, ctx, opts)) ??

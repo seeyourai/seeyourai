@@ -132,6 +132,17 @@ function usage(path: readonly string[] = []): void {
   process.stdout.write(usageOf(usageText(), path) || shortText())
 }
 
+/** Does the CLI have `seeyourai <noun> [verb]`? Conservative: a verb is refused only when the noun's help lists plain-word verbs and this is not one. */
+export function cliKnows(noun: string, verb: string | null): boolean {
+  if (noun === 'agent' || noun === 'bot') return verb === null || BOT_VERBS.includes(verb)
+  const cmd = commandFor(noun)
+  if (!cmd) return false
+  if (verb === null) return true
+  const lines = (cmd.help ?? []).map(l => l.trim().split(/\s+/)).filter(w => w[0] === 'seeyourai' && (w[1] === cmd.name || cmd.aliases?.includes(w[1]!)))
+  if (!lines.some(w => /^[a-z][a-z-]*$/.test(w[2] ?? ''))) return true
+  return (cmd.help ?? []).some(l => l.split(/[^a-z-]+/).includes(verb))
+}
+
 /** Does running `verb args` first start the dashboard service when it is down? An unknown verb does not: it is a typo, not a command. */
 export function healsDaemon(verb: string, args: readonly string[]): boolean {
   const cmd = commandFor(verb)

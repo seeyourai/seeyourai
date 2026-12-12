@@ -329,6 +329,10 @@ export interface BotContextPart {
   pct: number
 }
 
+/** What `seeyourai agent brain-check` finds (lib/bot/skill-checks.ts). */
+export interface BotCheckFinding { check: 'shadow' | 'overlap' | 'dead-ref' | 'schedule'; where: string; text: string; fix: string }
+export interface BotChecks { agent: string; findings: BotCheckFinding[] }
+
 export interface BotContextBreakdown {
   bot: string
   harness: string
@@ -1301,6 +1305,7 @@ export const api = {
   },
   skillSources: (bot: string) => getJSON<SkillSourcesReport>(`/api/bot-skill-sources?bot=${encodeURIComponent(bot)}`),
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
+  checks: (bot: string) => getJSON<BotChecks>(`/api/bot/${encodeURIComponent(bot)}/checks`),
   context: (bot: string) => getJSON<BotContextBreakdown>(`/api/bot/${encodeURIComponent(bot)}/context`),
   files: (bot: string, path: string) =>
     getJSON<Browse>(`/api/bot-files?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(path)}`),
