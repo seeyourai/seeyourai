@@ -1,0 +1,110 @@
+// CLONES ON JOB RAILS, slice 4 (docs/design/clones-on-job-rails.md): a clone on this computer is a job in the job
+// store (`<home>/jobs/<j-id>.json`) with the dials interactive, lifetime 'open' and trust 'brain', and a `clone`
+// part. This file has the pure mapping between that record and the `Instance` the instance code, its routes and the
+// dashboard speak, and a small reader that finds the clone jobs in the job store without re-reading every job each tick.
+//
+// The job service (job-files.ts) never claims, times out or heartbeats a clone job: the instance tick
+// (commands/instances.ts) is what ends it. Old `<home>/instances/<id>.json` records are still read beside these.
+
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { isFinal, newJob, type Job, type JobClone, type JobStatus } from './job-store.ts'
+import type { Instance } from './instance.ts'
+import type { InstanceTool } from './instance-tool.ts'
+import { LOCAL_WORKER } from './run-record.ts'
+
+/** The job store's folder (job-files.ts `jobsDir`, said again here so this file stays light for job-caller.ts). */
+const jobsFolder = (home: string): string => join(home, 'jobs')
+export const cloneJobFile = (home: string, jobId: string): string => join(jobsFolder(home), `${jobId}.json`)
+
+/** Why a clone placed here is here (the job's `placed`). */
+export const CLONE_PLACED = 'a clone works in the agent\'s own folder, which is on this computer'
+
+/** A new clone job, running from the start: it is launched before it is saved, so there is no queued step. */
+export function newCloneJob(o: { jobId: string; inst: Instance; prompt: string }, now: number): Job {
+  const i = o.inst
+  const base = newJob({
+    id: o.jobId, worker: LOCAL_WORKER, prompt: o.prompt, askedBy: i.agent, placed: CLONE_PLACED,
+    ...(i.tier ? { tier: i.tier } : {}), ...(i.model ? { model: i.model } : {}),
+    ...(/^[0-9a-f]{7,64}$/.test(i.base) ? { brainBase: i.base } : {}),
+    interactive: true, trust: 'brain', lifetime: 'open',
+  }, now)
+  const clone: JobClone = {
+    id: i.id, task: i.task, session: i.session, address: i.address, thread: i.thread,
+    ...(i.tool ? { tool: i.tool } : {}), ...(i.forkSession ? { forkSession: i.forkSession } : {}),
+    questions: i.questions.map(q => ({ ...q })), ...(i.card ? { card: { ...i.card } } : {}),
+  }
+  // newJob writes the dials only when asked; a clone always says all three.
+  return { ...base, interactive: true, trust: 'brain', lifetime: 'open', status: 'running', claimedAt: now, startedAt: now, beatAt: now, clone }
+}
+
+/** The clone as the instance code sees it, or null for a job that is not a clone. */
+export function instanceOfJob(j: Job): Instance | null {
+  const c = j.clone
+  if (!c || !j.agent) return null
+  return {
+    id: c.id, agent: j.agent, task: c.task, base: j.brainBase ?? 'unknown', created: j.createdAt,
+    state: isFinal(j.status) ? 'ended' : 'running', lifetime: 'persistent',
+    session: c.session, address: c.address, thread: c.thread,
+    ...(c.forkSession ? { forkSession: c.forkSession } : {}),
+    ...(c.tool ? { tool: c.tool as InstanceTool } : {}),
+    ...(j.tier ? { tier: j.tier } : {}), ...(j.model ? { model: j.model } : {}),
+    ...(c.card ? { card: { ...c.card } } : {}),
+    questions: c.questions.map(q => ({ ...q })),
+    ...(isFinal(j.status) ? { ended: j.endedAt ?? j.createdAt, endReason: j.reason ?? (j.outcome === 'blocked' ? 'done (blocked)' : j.status) } : {}),
+    job: j.id,
+  }
+}
+
+/** How a clone's end reason reads as a job status: its done call is done; a stall or a lost session failed; anything else was ended (cancelled). */
+export function cloneEndStatus(reason: string): { status: JobStatus; blocked: boolean } {
+  if (/^done\b/.test(reason)) return { status: 'done', blocked: /blocked/.test(reason) }
+  if (/^stalled on\b|session is gone/.test(reason)) return { status: 'failed', blocked: false }
+  return { status: 'cancelled', blocked: false }
+}
+
+/**
+ * The job record after the instance code changed its clone: the parts the instance code owns (questions, card, the
+ * end) are written over the record as it is on disk now, so a cancel the job service wrote meanwhile is kept.
+ */
+export function withInstance(cur: Job, i: Instance): Job {
+  const c = cur.clone!
+  let next: Job = { ...cur, clone: { ...c, questions: i.questions.map(q => ({ ...q })), ...(i.card ? { card: { ...i.card } } : {}) } }
+  if (i.state === 'ended' && !isFinal(cur.status)) {
+    const reason = i.endReason ?? 'ended'
+    const { status, blocked } = cloneEndStatus(reason)
+    const { jobKeyHash: _k, ...rest } = next
+    next = { ...rest, status, endedAt: i.ended ?? cur.createdAt, reason, outcome: status === 'done' ? (blocked ? 'blocked' : 'done') : status === 'failed' ? 'failed' : 'interrupted' }
+  }
+  return next
+}
+
+/**
+ * Finds the clone jobs in the job store. A job never becomes a clone after it is written, so each other job file is
+ * read once and remembered; a finished clone's file is too; a running clone's file is read every time (it changes).
+ */
+export function cloneJobReader(home: string): () => Promise<Job[]> {
+  const notClone = new Set<string>()
+  // A finished clone's file no longer changes: it is kept as read.
+  const finished = new Map<string, Job>()
+  return async () => {
+    const out: Job[] = []
+    const names = await readdir(jobsFolder(home)).catch(() => [] as string[])
+    const present = new Set<string>()
+    for (const n of names) {
+      const m = /^(j-[a-z0-9]{6,32})\.json$/.exec(n)
+      if (!m) continue
+      present.add(m[1]!)
+      if (notClone.has(m[1]!)) continue
+      const fin = finished.get(m[1]!)
+      if (fin) { out.push(fin); continue }
+      const j = await readFile(join(jobsFolder(home), n), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
+      if (!j) continue
+      if (j.clone && typeof j.clone.id === 'string') { out.push(j); if (isFinal(j.status)) finished.set(m[1]!, j) }
+      else notClone.add(m[1]!)
+    }
+    for (const id of notClone) if (!present.has(id)) notClone.delete(id)
+    for (const id of finished.keys()) if (!present.has(id)) finished.delete(id)
+    return out
+  }
+}

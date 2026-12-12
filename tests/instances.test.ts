@@ -73,7 +73,10 @@ describe('start', () => {
     const i = r.instance
     expect(i).toMatchObject({ id: 'i-00000001', agent: 'helperbot', task: 'sort the tomato notes', base: '3b18e42c0ffee', state: 'running', lifetime: 'persistent', address: 'helperbot+i-00000001', thread: 'i-00000001', session: 'helperbot--i-00000001' })
     expect(INSTANCE_ID_RE.test(i.id)).toBe(true)
-    expect(JSON.parse(await readFile(join(f.home, 'instances', `${i.id}.json`), 'utf8')).state).toBe('running')
+    // Its record is a clone job in the job store (clones on job rails, slice 4), not a file in instances/.
+    expect(i.job).toMatch(/^j-[a-z0-9]+$/)
+    expect(JSON.parse(await readFile(join(f.home, 'jobs', `${i.job}.json`), 'utf8'))).toMatchObject({ status: 'running', interactive: true, lifetime: 'open', trust: 'brain', clone: { id: i.id } })
+    expect(await readFile(join(f.home, 'instances', `${i.id}.json`), 'utf8').catch(() => null)).toBeNull()
     // The card is on the agent's own board, with a note naming the instance.
     const board = await loadBoard(f.agentDir, 'helperbot')
     const card = board.tasks.find(t => t.id === i.card?.id)
@@ -104,7 +107,11 @@ describe('start', () => {
     const f = await fixture({ tmux: fakeTmux(true) })
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
     expect(r.ok).toBe(false)
-    expect(await f.svc.list({ all: true })).toEqual([])
+    // The record is written before the session starts, so it is marked failed (never left running).
+    expect(await f.svc.list({})).toEqual([])
+    const all = await f.svc.list({ all: true })
+    expect(all.length).toBe(1)
+    expect(all[0]).toMatchObject({ state: 'ended', endReason: expect.stringContaining('session is gone') })
   })
 })
 
@@ -228,6 +235,7 @@ describe('talking to it', () => {
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
     if (!r.ok) throw new Error('start failed')
     f.tmux.sessions.clear()
+    f.advance(31_000) // past the start grace of a new clone
     await f.svc.tick()
     expect((await f.svc.get(r.instance.id))?.state).toBe('ended')
   })
@@ -388,15 +396,18 @@ describe('review fixes', () => {
     expect((await f.svc.start({ agent: 'helperbot', task: 'one too many' })).ok).toBe(false)
   })
 
-  test('ended records are looked at once, then removed after 24 hours', async () => {
+  test('an ended clone is looked at once; after 24 hours its run files go and it leaves the list, its job record stays', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
     if (!r.ok) throw new Error('start failed')
     await f.svc.end(r.instance.id)
     await f.svc.tick()
+    expect((await f.svc.list({ all: true })).map(i => i.id)).toEqual([r.instance.id])
     f.advance(25 * 3600 * 1000)
     await f.svc.tick()
-    expect(await f.svc.get(r.instance.id)).toBeNull()
+    expect(await f.svc.list({ all: true })).toEqual([])
+    expect(await readFile(join(f.home, 'instances', `${r.instance.id}.header.md`), 'utf8').catch(() => null)).toBeNull()
+    expect(JSON.parse(await readFile(join(f.home, 'jobs', `${r.instance.job}.json`), 'utf8'))).toMatchObject({ status: 'cancelled', reason: 'ended' })
   })
 
   test('mail to an instance address is refused unless it comes from this machine', async () => {

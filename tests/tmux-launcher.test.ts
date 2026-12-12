@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTmuxLauncher, tmuxCompletion, type LauncherTmux } from '../src/lib/jobs/launcher.ts'
-import { checkStall, classifyPane, stallTick, STALL_GRACE_MS } from '../src/lib/jobs/stall-watchdog.ts'
+import { ANSWERABLE_GRACE_MS, checkStall, classifyPane, stallTick, STALL_GRACE_MS } from '../src/lib/jobs/stall-watchdog.ts'
 
 const TRUST = 'Do you trust the files in this folder?\n Is this a project you created or one you trust?\n ❯ 1. Yes, proceed\n 2. No\n Enter to confirm · Esc to cancel'
 const PERM = 'Bash command\n  rm -rf build\nDo you want to proceed?\n ❯ 1. Yes\n   2. No\nEsc to cancel'
@@ -91,10 +91,15 @@ describe('stall watchdog', () => {
   test('a wait fails only after the grace period; a login fails at once', () => {
     const a = checkStall(PERM, null, 1000)
     expect(a).toMatchObject({ state: 'waiting', kind: 'tool-permission', since: 1000 })
-    const b = checkStall(PERM, a.next, 1000 + STALL_GRACE_MS - 1)
+    // A permission prompt is one the owner can answer from the terminal page: it waits the longer grace.
+    const b = checkStall(PERM, a.next, 1000 + ANSWERABLE_GRACE_MS - 1)
     expect(b.state).toBe('waiting')
-    const c = checkStall(PERM, b.next, 1000 + STALL_GRACE_MS)
+    const c = checkStall(PERM, b.next, 1000 + ANSWERABLE_GRACE_MS)
     expect(c).toMatchObject({ state: 'fail', reason: 'stalled on tool-permission', since: 1000 })
+    // A folder-trust dialog is not: it fails after the short grace.
+    const t = checkStall(TRUST, null, 1000)
+    expect(checkStall(TRUST, t.next, 1000 + STALL_GRACE_MS - 1).state).toBe('waiting')
+    expect(checkStall(TRUST, t.next, 1000 + STALL_GRACE_MS)).toMatchObject({ state: 'fail', reason: 'stalled on folder-trust' })
     expect(checkStall(LOGIN, null, 5)).toMatchObject({ state: 'fail', reason: 'stalled on login' })
   })
 
@@ -102,14 +107,14 @@ describe('stall watchdog', () => {
     const a = checkStall(PERM, null, 0)
     expect(checkStall(IDLE, a.next, 30_000)).toEqual({ state: 'running', next: null })
     expect(checkStall(TRUST, a.next, 50_000)).toMatchObject({ state: 'waiting', kind: 'folder-trust', since: 50_000 })
-    expect(checkStall(PERM, null, 0, 10).state).toBe('waiting')
-    expect(checkStall(PERM, { kind: 'tool-permission', since: 0 }, 10, 10).state).toBe('fail')
+    expect(checkStall(TRUST, null, 0, 10).state).toBe('waiting')
+    expect(checkStall(TRUST, { kind: 'folder-trust', since: 0 }, 10, 10).state).toBe('fail')
   })
 
   test('tick reads the pane through a read-only reader on an injected clock', async () => {
     let t = 0
     const reads: string[] = []
-    let pane: string | null = PERM
+    let pane: string | null = TRUST
     const reader = { capture: async (s: string) => { reads.push(s); return pane } }
     let v = await stallTick(reader, 'helperbot--i-3f9a0c21', null, () => t)
     expect(v.state).toBe('waiting')
@@ -117,9 +122,9 @@ describe('stall watchdog', () => {
     t = 90_000
     v = await stallTick(reader, 'helperbot--i-3f9a0c21', v.next, () => t)
     expect(v.state).toBe('waiting')
-    pane = PERM
+    pane = TRUST
     v = await stallTick(reader, 'helperbot--i-3f9a0c21', v.next, () => t)
-    expect(v).toMatchObject({ state: 'fail', reason: 'stalled on tool-permission' })
+    expect(v).toMatchObject({ state: 'fail', reason: 'stalled on folder-trust' })
     expect(reads).toHaveLength(3)
   })
 })

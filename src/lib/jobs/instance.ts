@@ -7,10 +7,10 @@
 // has (mcp__job__ask, propose, note, link, done). Nothing here enforces the "no writes" rule: there
 // is no sandbox in this first step (docs/WORKERS.md, "Instances you can talk to").
 //
-// Record choice: a record of its own (`<home>/instances/<id>.json`), not a job in the job store. A job is
-// queued, claimed by a worker and run headless with a key; an instance is started here, by hand, in a
-// pane a person can read and type into. The card notes (lib/jobs/job-card.ts) and mail address
-// (`<agent>+<id>`, lib/jobs/job-tools.ts jobAddress) are the shared parts.
+// Record: a clone started on this computer is a job in the job store, with the dials interactive, lifetime 'open'
+// and trust 'brain' and a `clone` part (lib/jobs/clone-jobs.ts; docs/design/clones-on-job-rails.md, slice 4).
+// `Instance` is how that record reads to the instance code. Old records of their own
+// (`<home>/instances/<id>.json`) are still read and run until they end.
 
 import { words } from '../bot/provider.ts'
 export { instanceAge } from './instance-age.ts'
@@ -56,6 +56,8 @@ export interface Instance {
   questions: InstanceQuestion[]
   ended?: number
   endReason?: string
+  /** The clone job that is its record (lib/jobs/clone-jobs.ts); absent = an old `<home>/instances/<id>.json` record. */
+  job?: string
 }
 
 export const instanceSession = (agent: string, id: string): string => `${agent}--${id}`

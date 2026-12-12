@@ -1,9 +1,11 @@
 // INSTANCES YOU CAN TALK TO (lib/jobs/instance.ts has the words): `seeyourai instance start <agent> --task "…"`
 // makes a record, a card, a mail address and a thread, and starts a copy of the agent in its own tmux
 // session. The daemon's tick (`tick()`) then answers the copy's tool calls (ask, propose, note, link,
-// done), hands it the mail its address gets, and ends it when its session is gone.
+// done), hands it the mail its address gets, watches its pane for a prompt nobody can see, and ends it
+// when its session is gone.
 //
-//   <home>/instances/<id>.json     the record
+//   <home>/jobs/<j-id>.json          the record of a clone started here: a job with the clone dials (lib/jobs/clone-jobs.ts)
+//   <home>/instances/<id>.json       the record of an older one, still read and run until it ends
 //   <home>/instances/<id>.header.md  what the copy is told it is (appended to its system prompt)
 //   <home>/instances/<id>.bridge/    its tool server's folder (lib/jobs/tool-bridge.ts)
 //
@@ -19,7 +21,7 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
-import { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
+import { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../lib/jobs/agent-package.ts'
 import { isFinal, type Job } from '../lib/jobs/job-store.ts'
@@ -48,6 +50,10 @@ import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { NOTE_EVERY_MS } from '../lib/jobs/job-card.ts'
 import { paneFree } from '../lib/bot/pane-free.ts'
 import { createJobMail, type JobMail } from './job-mail.ts'
+import { cloneJobFile, cloneJobReader, instanceOfJob, newCloneJob, withInstance } from '../lib/jobs/clone-jobs.ts'
+import { createTmuxLauncher } from '../lib/jobs/launcher.ts'
+import { graceFor, STALL_GRACE_MS, stallTick, type StallState } from '../lib/jobs/stall-watchdog.ts'
+import { newJobId } from '../lib/jobs/job-files.ts'
 import { bodyOf, readInbox, registerMailbox, subjectOf } from './mail.ts'
 
 /** The few tmux calls an instance needs; tests pass a fake or point the real ones at a private socket. */
@@ -59,6 +65,8 @@ export interface InstanceTmux {
   type(session: string, text: string): Promise<boolean>
   /** True when the pane is at an idle prompt (not working, not in a dialog), so typing cannot answer anything. Missing = free. */
   free?(session: string): Promise<boolean>
+  /** The pane's text, for the stall watchdog (lib/jobs/stall-watchdog.ts); null = it cannot be read. Missing = no watchdog. */
+  capture?(session: string): Promise<string | null>
 }
 
 export const realInstanceTmux: InstanceTmux = {
@@ -67,6 +75,7 @@ export const realInstanceTmux: InstanceTmux = {
   kill: s => realTmux.killSession(s),
   type: async (s, text) => (await realTmux.pasteBlock(s, text)) && (await realTmux.sendEnter(s)),
   free: async s => paneFree(await realTmux.capturePane(s)) === 'free',
+  capture: s => realTmux.capturePane(s),
 }
 
 /** What an instance on a worker computer needs of the job service: its job is the carrier (sandbox, package, tools, events, change queue). */
@@ -102,6 +111,8 @@ export interface InstanceDeps {
   exclusive?: <T>(fn: () => Promise<T>) => Promise<T>
   /** Git for the brain-change notices (tests inject one). */
   git?: Git
+  /** How long a clone's pane may wait on a prompt before it fails (default STALL_GRACE_MS). */
+  stallGraceMs?: number
   log?: (line: string) => void
 }
 
@@ -153,23 +164,65 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     return { dir: ref.dir, ...(env.BOT_CMD ? { botCmd: env.BOT_CMD } : {}), restricted: isRestrictedBot(env, env.BOT_CMD ?? ''), declared: env as Record<string, string> }
   })
 
-  const read = async (id: string): Promise<Instance | null> => {
-    if (!INSTANCE_ID_RE.test(id)) return null
+  // Two kinds of record: a clone job in the job store (every clone started here now), and an older record of its own
+  // in <home>/instances (still read and run until it ends). An old record wins over a job with the same id.
+  const cloneJobs = cloneJobReader(o.home)
+  /** How long a new clone job's record may be without its session: another process may be starting it. */
+  const START_GRACE_MS = 30_000
+  /** Clones whose start is under way: their record exists before their session does, so the tick leaves them be. */
+  const starting = new Set<string>()
+  /** Writes to a clone job go in the job service's one-at-a-time chain when there is one (the daemon), so they never cross its own. */
+  const inJobs = <T,>(fn: () => Promise<T>): Promise<T> => (o.exclusive ?? (<U,>(f: () => Promise<U>) => f()))(fn)
+  const readJob = async (jobId: string): Promise<Job | null> => {
+    try { const j = JSON.parse(await readFile(cloneJobFile(o.home, jobId), 'utf8')) as Job; return j.clone ? j : null } catch { return null }
+  }
+  const writeJob = async (j: Job): Promise<void> => {
+    await mkdir(dirname(cloneJobFile(o.home, j.id)), { recursive: true, mode: 0o700 })
+    await writeFileAtomic(cloneJobFile(o.home, j.id), `${JSON.stringify(j, null, 2)}\n`, { mode: 0o600 })
+  }
+  const readOld = async (id: string): Promise<Instance | null> => {
     try { return JSON.parse(await readFile(file(id), 'utf8')) as Instance } catch { return null }
   }
+  const read = async (id: string): Promise<Instance | null> => {
+    if (!INSTANCE_ID_RE.test(id)) return null
+    const old = await readOld(id)
+    if (old) return old
+    const j = (await cloneJobs()).find(x => x.clone?.id === id)
+    return j ? instanceOfJob(j) : null
+  }
   const save = async (i: Instance): Promise<void> => {
+    if (i.job) {
+      const jobId = i.job
+      await inJobs(async () => {
+        const cur = await readJob(jobId)
+        if (!cur) {
+          const msg = `clone ${i.id}: its job file ${jobId} cannot be read, so this change (a question, an answer or its end) was NOT saved`
+          log(`ERROR ${msg}`)
+          throw new Error(msg)
+        }
+        await writeJob(withInstance(cur, i))
+      })
+      return
+    }
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await writeFileAtomic(file(i.id), `${JSON.stringify(i, null, 2)}\n`, { mode: 0o600 })
   }
   const all = async (): Promise<Instance[]> => {
     const names = await readdir(dir).catch(() => [] as string[])
     const out: Instance[] = []
+    const seen = new Set<string>()
     for (const n of names) {
       const m = /^(i-[a-f0-9]{8})\.json$/.exec(n)
-      if (m) { const i = await read(m[1]!); if (i) out.push(i) }
+      if (m) { const i = await readOld(m[1]!); if (i) { out.push(i); seen.add(i.id) } }
+    }
+    for (const j of await cloneJobs()) {
+      const i = instanceOfJob(j)
+      if (i && INSTANCE_ID_RE.test(i.id) && !seen.has(i.id)) { out.push(i); seen.add(i.id) }
     }
     return out.sort((a, b) => b.created - a.created)
   }
+  /** The clone job of a clone (for its cancel mark), or null for an old record. */
+  const jobOf = async (i: Instance): Promise<Job | null> => (i.job ? readJob(i.job) : null)
 
   const author = (i: Instance) => `instance ${i.id}`
   const cardAct = async (i: Instance, act: Parameters<typeof changeBoard>[1]) => {
@@ -336,20 +389,36 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       : otherToolArgs({ tool, bin: o.bins?.[tool] ?? findHarnessBin(tool === 'antigravity' ? 'agy' : tool, (o.env ?? process.env).PATH) ?? (tool === 'antigravity' ? 'agy' : tool), model, prompt: await readFile(headerFile, 'utf8') })
     const env = instanceEnv(o.env ?? process.env, info.declared ?? {}, { home: o.home, ...(process.env.SEEYOURAI_PORT ? { port: process.env.SEEYOURAI_PORT } : {}), agentDir: info.dir, agent })
     Object.assign(env, otherToolEnv(tool))
-    // The environment goes in a 0600 file the copy's shell sources and deletes: not in argv, where ps could read it.
-    const envFile = join(dir, `${id}.env`)
-    await writeFile(envFile, instanceEnvFile(env), { mode: 0o600 })
-    const command = instanceCommand(args, envFile)
-    const ok = await tmux.start(session, { cwd: info.dir, command })
-    // Whatever the shell has not removed yet goes now (it has read it by the time start returns; a failed start never will).
-    if (!ok) await rm(envFile, { force: true })
-    if (!ok) {
-      await cardNote(inst, `Instance ${id} could not start: its tmux session did not start.`)
-      return { ok: false as const, error: `could not start tmux session ${session} (is tmux installed?)` }
-    }
-    // Saved only now: the tick never sees a running record whose session is not up yet.
-    await save(inst)
-    await cardNote(inst, `Started instance ${id} on ${INSTANCE_TOOL_LABEL[tool]}${tierName ? ` (${tierName} tier${model ? `, model ${model}` : ''})` : ''}${a.forkSession ? ` (forked from session ${a.forkSession})` : ''} on brain ${base.slice(0, 12)}. Talk to it: ${inst.address}, or its thread in the dashboard. It must not write the brain.`)
+    // The tmux launcher (lib/jobs/launcher.ts): the environment goes in a 0600 file the copy's shell sources and
+    // deletes, not in argv, where ps could read it.
+    // The clone's job record is written BEFORE its session starts, so there is no moment when its process exists
+    // without a record the job-caller guard counts. The tick leaves it alone until the start has finished.
+    let command: string[] = []
+    starting.add(id)
+    try {
+      try {
+        await inJobs(async () => {
+          let jobId = newJobId()
+          while (await readFile(cloneJobFile(o.home, jobId)).then(() => true, () => false)) jobId = newJobId()
+          inst.job = jobId
+          await writeJob(newCloneJob({ jobId, inst, prompt: await readFile(headerFile, 'utf8') }, now()))
+        })
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e)
+        await cardNote(inst, `Instance ${id} could not start: its record could not be saved (${why}).`)
+        return { ok: false as const, error: `could not save the clone's record: ${why}` }
+      }
+      const started = await createTmuxLauncher(tmux).start({ agent, id, argv: args, cwd: info.dir, env, dir })
+      if (!started.ok) {
+        // The record is already there: it is marked failed, so it never stays running without a session.
+        inst.state = 'ended'; inst.ended = now(); inst.endReason = 'session is gone: tmux did not start it'
+        await save(inst).catch(e => log(`${id}: could not mark its record failed: ${e instanceof Error ? e.message : String(e)}`))
+        await cardNote(inst, `Instance ${id} could not start: its tmux session did not start.`)
+        return { ok: false as const, error: started.error }
+      }
+      command = started.command
+    } finally { starting.delete(id) }
+    await cardNote(inst, `Started instance ${id} (job ${inst.job}) on ${INSTANCE_TOOL_LABEL[tool]}${tierName ? ` (${tierName} tier${model ? `, model ${model}` : ''})` : ''}${a.forkSession ? ` (forked from session ${a.forkSession})` : ''} on brain ${base.slice(0, 12)}. Talk to it: ${inst.address}, or its thread in the dashboard. It must not write the brain.`)
     return { ok: true as const, instance: inst, command }
   }
 
@@ -379,7 +448,15 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
 
   // ---- the tool calls of the copy (the same tools a job has) ----
   const alarmNoteText = 'A question that looks like a request for a secret was not sent.'
+  /** A tool call of the copy; a record that cannot be saved is an error back to the copy, never a silent loss. */
   async function handleTool(inst: Instance, raw: unknown): Promise<ToolResult> {
+    try { return await handleToolInner(inst, raw) } catch (e) {
+      const why = e instanceof Error ? e.message : String(e)
+      log(`${inst.id}: tool call failed: ${why}`)
+      return { ok: false, error: `could not be saved: ${why}`, status: 500 }
+    }
+  }
+  async function handleToolInner(inst: Instance, raw: unknown): Promise<ToolResult> {
     const p = parseToolCall(raw)
     if (!p.ok) return { ok: false, error: p.error, status: 400 }
     const c = p.call
@@ -533,10 +610,45 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
 
   /** Ended instances whose pane has been looked at once in this run: not asked about again. */
   const reaped = new Set<string>()
+  /** Ended clone jobs whose run files are gone (the job record stays in the job store). */
+  const cleaned = new Set<string>()
+  /** What each clone's pane was last seen waiting on, and the wait already said out loud (one message per wait). */
+  const stalls = new Map<string, StallState>()
+  const stallSaid = new Map<string, string>()
+  const graceMs = o.stallGraceMs ?? STALL_GRACE_MS
+  /** Said loudly, three ways: a note on the card, a line in the thread, mail to the original. */
+  async function stallSay(inst: Instance, subject: string, text: string): Promise<void> {
+    await cardNote(inst, text)
+    await say1(inst, text)
+    await mail.send({ agent: inst.agent, jobId: inst.id, subject, body: text }).catch(e => log(`${inst.id}: mail: ${e instanceof Error ? e.message : String(e)}`))
+  }
+  /** The stall watchdog (lib/jobs/stall-watchdog.ts) for a clone job's pane. It only reads the pane, never answers a prompt. True = the clone failed. */
+  async function watchStall(inst: Instance): Promise<boolean> {
+    if (!inst.job || !tmux.capture) return false
+    const capture = tmux.capture
+    const v = await stallTick({ capture: s => capture(s) }, inst.session, stalls.get(inst.id) ?? null, now, graceMs)
+    if (!v.next) { stalls.delete(inst.id); stallSaid.delete(inst.id); return false }
+    stalls.set(inst.id, v.next)
+    if (v.state === 'running') return false
+    if (v.state === 'fail') {
+      stalls.delete(inst.id); stallSaid.delete(inst.id)
+      await stallSay(inst, `Clone ${inst.id} ${v.reason}`, `Clone ${inst.id} failed: ${v.reason}. Its screen waited on a ${v.kind === 'login' ? 'login screen' : `${v.kind} prompt`} that nobody watching could answer, so it was ended (nothing was typed into it). Start it again once that is fixed.`)
+      await end(inst.id, { reason: v.reason })
+      return true
+    }
+    const key = `${v.kind}@${v.since}`
+    if (stallSaid.get(inst.id) !== key) {
+      stallSaid.set(inst.id, key)
+      await stallSay(inst, `Clone ${inst.id} is waiting on a ${v.kind} prompt`, `Clone ${inst.id} is waiting on a ${v.kind} prompt on its screen. Nothing answers it for the clone; if it is still waiting in ${Math.round(graceFor(v.kind, graceMs) / 1000)}s, the clone fails with "stalled on ${v.kind}".`)
+    }
+    return false
+  }
   async function tick() {
     for (const inst of await all()) {
       if (inst.state === 'ended') {
         bridges.delete(inst.id)
+        stalls.delete(inst.id); stallSaid.delete(inst.id)
+        if (cleaned.has(inst.id)) continue
         if (!reaped.has(inst.id)) {
           reaped.add(inst.id)
           // Ended by `done`: its pane goes after it has read the answer. (One on a worker has no pane here: its job was cancelled.)
@@ -544,11 +656,26 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           // Belt and braces: an ended record never leaves its job running on the worker.
           if (inst.remote && o.jobs) await o.jobs.cancel(inst.remote.job, inst.endReason ?? 'ended').catch(() => {})
         }
-        if (now() - (inst.ended ?? inst.created) > KEEP_ENDED_MS) { await removeInstanceFiles(o.home, inst.id); reaped.delete(inst.id) }
+        if (now() - (inst.ended ?? inst.created) > KEEP_ENDED_MS) {
+          await removeInstanceFiles(o.home, inst.id)
+          reaped.delete(inst.id)
+          // A clone job's record stays in the job store as its history; only its run files go, once.
+          if (inst.job) cleaned.add(inst.id)
+        }
         continue
       }
       if (inst.remote) { await tickRemote(inst); continue }
-      if (!(await tmux.has(inst.session))) { await end(inst.id, { reason: 'its session is gone' }); continue }
+      // A clone job cancelled through the job service (seeyourai job cancel) ends here: its session is killed.
+      const job = await jobOf(inst)
+      if (job?.cancelRequested) { await end(inst.id, { reason: job.reason && job.reason !== 'cancelled' ? `cancelled (${job.reason})` : 'cancelled' }); continue }
+      if (starting.has(inst.id)) continue
+      if (!(await tmux.has(inst.session))) {
+        // A clone job's record is written just before its session starts, maybe by another process (the CLI), which
+        // this one's `starting` cannot see: a young record without a session yet is left for a while.
+        if (inst.job && now() - inst.created < START_GRACE_MS) continue
+        await end(inst.id, { reason: 'its session is gone' }); continue
+      }
+      if (await watchStall(inst)) continue
       let b = bridges.get(inst.id)
       if (!b) { b = bridgeRunner(join(dir, `${inst.id}.bridge`), call => handleTool(inst, call)); bridges.set(inst.id, b) }
       await b.tick()
@@ -582,7 +709,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         open.answer = text.slice(0, 8000)
         await save(cur)
         return open.id
-      })
+      }).catch(async e => { log(`${inst.id}: ERROR the answer could not be saved: ${e instanceof Error ? e.message : String(e)}`); return null })
       if (answered) await cardNote(inst, `${answered} answered.`)
       else await hold(inst.id, typedMessage(m.from, text))
     }
@@ -669,7 +796,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
 
   return {
     start,
-    list: async f => (await all()).filter(i => (!f?.agent || i.agent === f.agent) && (f?.all || i.state === 'running')),
+    // An ended clone job is listed for as long as an old record was kept (a day); its job record stays in the job store.
+    list: async f => (await all()).filter(i => (!f?.agent || i.agent === f.agent) && (f?.all || i.state === 'running') && !(i.job && i.state === 'ended' && now() - (i.ended ?? i.created) > KEEP_ENDED_MS)),
     get: read,
     end,
     say: async (id, from, text) => {
