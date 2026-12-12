@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type HarnessUpdateInfo } from '../api.ts'
-import { comparable, peerUpdateLine, selfUpdateLine, workerUpdateLine, workerUpdateResult, type UpdatePhase, type WorkerFacts } from '../update-home.ts'
+import { comparable, peerUpdateLine, selfUpdateLine, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, type UpdatePhase, type WorkerFacts } from '../update-home.ts'
 import { Button } from './ui/button.tsx'
 import { WhatsNew } from './WhatsNew.tsx'
 import type { PeerAddr } from '../work-links.ts'
@@ -146,7 +146,7 @@ export function WorkerUpdate({ worker, newest, isOwner, onChanged }: { worker: W
         <>
           {line.canUpdate
             ? <Button size="sm" onClick={() => (phase === 'confirming' ? void run() : setPhase('confirming'))}>{phase === 'confirming' ? 'Update now?' : 'Update'}</Button>
-            : <span className="faint">{worker.connected ? 'the owner can update it' : 'not connected'}</span>}
+            : <span className="faint" data-testid="worker-update-why">{workerUpdateHiddenReason(isOwner, worker.connected)}</span>}
           <WhatsNew from={line.from} to={line.to} />
         </>
       )}

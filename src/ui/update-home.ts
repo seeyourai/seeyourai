@@ -107,6 +107,20 @@ export function workerUpdateLine(worker: WorkerFacts, newest: string | null, isO
   return { text: `Update available: ${from} → ${newest}`, canUpdate: isOwner && worker.connected, from, to: newest }
 }
 
+/** The line shown where a worker's Update button would be when this session cannot use it. */
+export const WORKER_UPDATE_NEEDS_OWNER = 'Updating a worker needs an owner sign-in.'
+
+/**
+ * Why a worker's Update button is not there; null = it is (or nothing explains it). The owner flag
+ * is GET /api/workers' `isOwner` (the server's isOwnerSession): a session below Owner sees this line
+ * in place of the button rather than a silent gap. A worker that is not connected cannot be told.
+ */
+export function workerUpdateHiddenReason(isOwner: boolean, connected = true): string | null {
+  if (!isOwner) return WORKER_UPDATE_NEEDS_OWNER
+  if (!connected) return 'not connected'
+  return null
+}
+
 /** What a finished worker update command says. */
 export function workerUpdateResult(cmd: { status: string; error?: string; result?: unknown }): { tone: 'ok' | 'err'; text: string } {
   if (cmd.status === 'failed') return { tone: 'err', text: cmd.error ?? 'Update failed' }

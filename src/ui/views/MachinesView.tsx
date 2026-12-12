@@ -15,7 +15,7 @@
 import { useState } from 'react'
 import { mergeWorkers, workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerInstance } from '../api.ts'
-import { newestKnown, workerUpdateLine, workerUpdateResult } from '../update-home.ts'
+import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult } from '../update-home.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
 import { WhatsNew } from '../components/WhatsNew.tsx'
@@ -359,6 +359,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
             </Button>
           </div>
         )}
+        {!isOwner && <div className="tiny faint mt-3" data-testid="worker-update-why">{workerUpdateHiddenReason(isOwner)}</div>}
         {waitWords?.startsWith('Waiting') && (
           <div role="status" className="tiny mt-2 text-warn" data-testid="worker-command-waiting">
             {waitWords} The command runs when it does, or fails after {COMMAND_TIMEOUT_MS / 60_000} minutes.
