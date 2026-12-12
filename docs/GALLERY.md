@@ -169,6 +169,22 @@ An agent's own Activity tab is the same list, filtered to it.
 
 ![A tool call that failed, on a phone](media/activity-tool-failed-phone.webp)
 
+## History
+
+An agent's History tab is everything it said and heard, in one read-only timeline, newest last:
+its web chat threads, Telegram, mail, schedules, and its Claude Code work sessions, including
+sessions carried over from another computer or an older folder. Each line has a chip for where it
+happened. A work session shows the person's and the agent's words and the names of the tools it
+called, never what went into a tool or came out of it. Load older pages back. The search box
+searches the whole history on the computer, including lines not loaded yet. Only a device with
+Full access on the agent's own computer can read it (`GET /api/bot/<name>/history`). Session
+folders the agent's paths do not name can be listed in its `.env` as `TRANSCRIPT_DIRS`: folder
+names under Claude Code's projects folder, separated by `:`.
+
+![An agent's History tab on a phone: web chat, Telegram, mail, a schedule and a work session, a chip on each line](media/history-phone.webp)
+
+![An agent's History tab on a desktop](media/history-desktop.webp)
+
 ## Usage
 
 Tokens per day and per agent, with what they would cost on the API.

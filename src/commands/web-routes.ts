@@ -54,6 +54,7 @@ import { botEnvPath, botRefs, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
 import { insightRoutes } from './insight-routes.ts'
+import { historyRoutes } from './history-routes.ts'
 import { loginPage } from './login-page.ts'
 import { mailRoutes } from './mail-routes.ts'
 import { createRemoteServices, refuseHiddenCaller, type RemoteServices, type RemoteServicesOpts } from './remote-services.ts'
@@ -317,6 +318,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await aiSetupRoutes(req, url, ctx, { read: readAiSetup, computers: remote.computers, fetch: opts.remoteFetch })) ??
       (await computerInsightsRoutes(req, url, ctx, { cache: insights, computers: remote.computers, fetch: opts.remoteFetch })) ??
       (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
+      (await historyRoutes(req, url, ctx, opts)) ??
       (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
       (await permissionRoutes(req, url, ctx)) ??
       (await boardRoutes(req, url, ctx, { ...opts, remote })) ??
