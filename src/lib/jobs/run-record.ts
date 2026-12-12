@@ -91,6 +91,21 @@ export interface RunRecordJob {
   workerAway?: { lastSeen: number | null }
 }
 
+/** A job as GET /api/jobs/<id> sends it: the run record and what the detail view shows (lib/jobs/job-store.ts has the whole record). */
+export interface JobFull extends RunRecordJob {
+  prompt?: string
+  repo?: string
+  result?: string
+  steerable?: true
+  turnDone?: true
+  instance?: string
+  bundle?: { bytes: number; commits: number; branches: string[]; at: number }
+  commitsLost?: string
+  bundleExpired?: true
+}
+/** One line of a job's event log. */
+export type JobEventView = { type: 'text' | 'tool' | 'progress' | 'note' | 'error'; text: string } | { type: 'link'; url: string; label?: string }
+
 /** The record's runner label for a harness setting (none = Claude Code, the default); a harness it does not know is undefined, never guessed. */
 export const runnerOf = (h?: string): JobRunner | undefined => (!h || h === 'claude' ? 'claude-code' : ((JOB_RUNNERS as readonly string[]).includes(h) ? (h as JobRunner) : undefined))
 
