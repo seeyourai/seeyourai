@@ -800,10 +800,11 @@ describe('provisionHooks (real temp dir JSON merge)', () => {
       const settingsPath = join(root, '.claude', 'settings.local.json')
       const settings = JSON.parse(await readFile(settingsPath, 'utf8'))
       // One block per harness-managed hook, however many launches happen.
-      expect(settings.hooks.SessionStart).toHaveLength(3)
+      expect(settings.hooks.SessionStart).toHaveLength(4)
       const commands = settings.hooks.SessionStart.flatMap((b: any) => b.hooks.map((h: any) => h.command as string))
       expect(commands.filter((c: string) => c.includes('notify-restart'))).toHaveLength(1)
       expect(commands.filter((c: string) => c.includes('limits-context'))).toHaveLength(1)
+      expect(commands.filter((c: string) => c.includes('schedules-context'))).toHaveLength(1)
 
       const giti = await readFile(join(root, '.claude', '.gitignore'), 'utf8')
       expect(giti.split('\n').filter((l: string) => l === '/settings.local.json')).toHaveLength(1)

@@ -8,6 +8,7 @@
 import { readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
+import { recordFired } from '../lib/bot/schedule-glance.ts'
 import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { cronMatches } from '../lib/bot/cron.ts'
@@ -283,6 +284,7 @@ export async function tickOne(
   const ran = await Promise.allSettled(due.map(d => runFn(ctx, d.name, log)))
   for (const [i, r] of ran.entries()) {
     const d = due[i]!
+    if (r.status === 'fulfilled') recordFired(ctx.seeyouraiHome, ctx.botName, d.name, now.getTime())
     if (r.status === 'rejected') {
       await log(`schedule ${d.name} FAILED: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`)
       if (d.oneTime) await alertFn(`⚠️ ${ctx.botName}: one-time schedule "${d.name}" failed to run and will not run again`)
