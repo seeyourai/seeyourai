@@ -1104,7 +1104,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The Agent SDK child starts in the run folder, which the job cannot write: a repo's own bunfig.toml or .env never meets it. Claude Code itself gets the job's folder as its working folder (--cwd).
     // Scanned before the child starts and again when its report arrives; a file made in between counts, and either scan failing stops the job.
     const scanPlaces = localScanPlaces({ jobDir: dir, userHome: d.userHome, ...(cmd.env.HOME ? { ambientHome: cmd.env.HOME } : {}), ...(cmd.env.CLAUDE_CONFIG_DIR ? { configDir: cmd.env.CLAUDE_CONFIG_DIR } : {}) })
-    const namesBefore = localExtensionNames(scanPlaces.roots, scanPlaces.direct)
+    const syncedNames = new Set<string>()
+    const syncRoots = new Set([join(d.userHome, '.claude', 'skills'), ...(cmd.env.HOME ? [join(cmd.env.HOME, '.claude', 'skills')] : []), ...(cmd.env.CLAUDE_CONFIG_DIR ? [join(cmd.env.CLAUDE_CONFIG_DIR, 'skills')] : [])])
+    const namesBefore = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots)
     const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: sdk ? runDir(d.home) : dir, env: { ...cmd.env, [JOB_TAG_ENV]: job.id }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
     // Everything that stands in the job's folder or came from the harness is found again at the end: a process that left the group (setsid) is killed too.
     const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log }) : null
@@ -1185,10 +1187,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           if (o.type === 'system' && o.subtype === 'init') {
             initSeen = true
             // Scanned now, when the report arrives (after start-up), so a file made since the job began is seen; an unreadable folder gives undefined and stops the job.
-            const namesNow = localExtensionNames(scanPlaces.roots, scanPlaces.direct)
+            const namesNow = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots)
             const localNames = namesBefore && namesNow ? [...new Set([...namesBefore, ...namesNow])] : undefined
             if (!localNames) { guardStop('a skill, agent or command folder could not be read, so user files could not be ruled out'); return false }
-            const c = checkInit(o, { withTools: !!toolServer, localNames, ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}) })
+            const c = checkInit(o, { withTools: !!toolServer, localNames, syncedNames: [...syncedNames], ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}) })
             if (typeof o.model === 'string') modelUsed = o.model.slice(0, 120)
             if (typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
             if (!c.ok) { guardStop(c.why); return false }
