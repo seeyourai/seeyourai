@@ -290,7 +290,7 @@ describe('fetch does not trust the checkout\'s own config, and never creates or 
   test('a folder that does not exist is not created; a subfolder of a checkout is refused unless the caller is its own cwd', async () => {
     const w = await world()
     await commit(w.jobDir, 'b.txt', 'second')
-    await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })
+    expect(await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })).toMatchObject({ kind: 'ok' })
     const nope = join(w.root, 'not-yet')
     const r = await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: nope })
     expect(r.ok).toBe(false)
@@ -429,5 +429,30 @@ describe('the bundle step runs in a sandbox (C1, T1)', () => {
     const w = await world()
     await commit(w.jobDir, 'b.txt', 'second')
     expect((await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })).kind).toBe('failed')
+  })
+  test('a config that slips past a text match is still refused: include.path, and a key on its section\'s own line', async () => {
+    if (!sandboxKind()) return
+    const w = await world()
+    await commit(w.jobDir, 'b.txt', 'second')
+    const marker = join(w.root, 'ran')
+    const inc = join(w.root, 'more.cfg')
+    await writeFile(inc, `[core]\n\tfsmonitor = touch ${marker}\n`)
+    await git(w.jobDir, 'config', 'include.path', inc)
+    expect(await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })).toMatchObject({ kind: 'failed' })
+    await git(w.jobDir, 'config', '--unset', 'include.path')
+    const cfg = join(w.jobDir, '.git', 'config')
+    await writeFile(cfg, (await readFile(cfg, 'utf8')) + `[remote "o"] promisor = true\n`)
+    expect(await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })).toMatchObject({ kind: 'failed' })
+    expect(await readFile(marker, 'utf8').catch(() => 'never')).toBe('never')
+  })
+  test('the sandbox runs git and nothing else: perl, node and sh are refused', async () => {
+    if (sandboxKind() !== 'seatbelt') return
+    const w = await world()
+    const spec = { cwd: w.jobDir, readDeny: [], writeDirs: [w.jobDir], env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } }
+    expect((await runSandboxed(['git', '--version'], spec)).ran && (await runSandboxed(['git', '--version'], spec) as { code: number }).code).toBe(0)
+    for (const cmd of [['/usr/bin/perl', '-e', '1'], [Bun.which('node') ?? '/usr/bin/node', '-e', '1'], ['/bin/sh', '-c', 'true'], [process.execPath, '-e', '1']]) {
+      const r = await runSandboxed(cmd, spec)
+      expect([cmd[0], r.ran && r.code === 0]).toEqual([cmd[0], false])
+    }
   })
 })

@@ -11,7 +11,6 @@
 //           hidden behind empty folders, writes only into the folders named.
 
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { dirname } from 'node:path'
 import { execCapture, type ExecResult } from '../system/proc.ts'
 
 export interface SandboxSpec {
@@ -39,24 +38,31 @@ const real = (p: string): string => { try { return realpathSync(p) } catch { ret
 const isDir = (p: string): boolean => { try { return statSync(p).isDirectory() } catch { return false } }
 const q = (p: string): string => JSON.stringify(real(p))
 
-/** Where `git` and the programs it starts live: the only places the sandbox lets anything be executed from. */
-async function gitExecDirs(): Promise<string[]> {
-  const dirs = new Set<string>()
+/** What the sandbox may execute: the exact git binaries (never their whole folder) and git's own helper programs in its exec path. */
+export interface ExecAllow { literals: string[]; subpaths: string[] }
+
+async function gitExecAllow(): Promise<ExecAllow> {
+  const literals = new Set<string>()
+  const subpaths = new Set<string>()
   const bin = Bun.which('git')
-  if (bin) { dirs.add(real(bin)); dirs.add(bin); dirs.add(dirname(real(bin))) }
+  if (bin) { literals.add(bin); literals.add(real(bin)) }
+  // macOS: /usr/bin/git is a shim that starts the real one; ask which it is, once.
+  if (process.platform === 'darwin') {
+    literals.add('/usr/bin/git')
+    const x = await execCapture(['/usr/bin/xcrun', '--find', 'git'], { timeoutMs: 10_000 })
+    if (x.code === 0 && x.stdout.trim()) { literals.add(x.stdout.trim()); literals.add(real(x.stdout.trim())) }
+  }
   const ep = await execCapture(['git', '--exec-path'], { timeoutMs: 10_000 })
-  if (ep.code === 0 && ep.stdout.trim()) dirs.add(real(ep.stdout.trim()))
-  // macOS: /usr/bin/git is a shim that starts the real one from the developer tools.
-  if (process.platform === 'darwin') for (const d of ['/usr/bin/git', '/Library/Developer/CommandLineTools/usr', '/Applications/Xcode.app/Contents/Developer/usr', '/usr/libexec/git-core', '/opt/homebrew', '/usr/local']) dirs.add(d)
-  return [...dirs]
+  if (ep.code === 0 && ep.stdout.trim()) subpaths.add(real(ep.stdout.trim()))
+  return { literals: [...literals], subpaths: [...subpaths] }
 }
 
 /** The macOS profile. Later rules win: the deny-read list first, then the places that must stay readable and writable. */
-export function seatbeltProfile(spec: SandboxSpec, execDirs: string[]): string {
+export function seatbeltProfile(spec: SandboxSpec, exec: ExecAllow): string {
   return [
     '(version 1)', '(allow default)',
     '(deny file-write*)', '(deny network*)', '(deny process-exec*)',
-    `(allow process-exec ${execDirs.map(d => `(subpath ${q(d)})`).join(' ')})`,
+    `(allow process-exec ${[...exec.literals.map(d => `(literal ${q(d)})`), ...exec.subpaths.map(d => `(subpath ${q(d)})`)].join(' ')})`,
     ...spec.readDeny.map(p => `(deny file-read* (subpath ${q(p)}))`),
     `(allow file-read* file-write* ${spec.writeDirs.map(p => `(subpath ${q(p)})`).join(' ')})`,
     '(allow file-write* (subpath "/dev"))',
@@ -86,7 +92,7 @@ export async function runSandboxed(cmd: string[], spec: SandboxSpec): Promise<Sa
   if (!kind) return { ran: false, error: 'this computer has no sandbox for it (sandbox-exec on macOS, bwrap on Linux)' }
   const opts = { cwd: spec.cwd, env: spec.env as Record<string, string | undefined>, ...(spec.timeoutMs ? { timeoutMs: spec.timeoutMs } : {}) }
   if (kind === 'seatbelt') {
-    const r = await execCapture([SANDBOX_EXEC, '-p', seatbeltProfile(spec, await gitExecDirs()), ...cmd], opts)
+    const r = await execCapture([SANDBOX_EXEC, '-p', seatbeltProfile(spec, await gitExecAllow()), ...cmd], opts)
     return { ran: true, ...r }
   }
   const r = await execCapture(['bwrap', ...bwrapArgs(spec), ...cmd], { ...opts, env: { PATH: process.env.PATH } })
@@ -96,6 +102,6 @@ export async function runSandboxed(cmd: string[], spec: SandboxSpec): Promise<Sa
 /** Does a sandbox actually work here (a real run of `true`)? On some Linux hosts bwrap is installed but user namespaces are refused. */
 export async function sandboxWorks(): Promise<boolean> {
   const dir = real(process.cwd())
-  const r = await runSandboxed(['/usr/bin/true'], { cwd: dir, readDeny: [], writeDirs: [], env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, timeoutMs: 15_000 })
+  const r = await runSandboxed(['git', '--version'], { cwd: dir, readDeny: [], writeDirs: [], env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, timeoutMs: 15_000 })
   return r.ran && r.code === 0
 }

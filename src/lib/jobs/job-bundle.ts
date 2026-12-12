@@ -11,7 +11,7 @@
 //   primary : checkBundleRefs() / listBundleRefs() on arrival (nothing else about the bundle is trusted)
 //   starter : fetchJobBundle()  <bundle>  ->  refs/heads/job/<id>[-<branch>] in its own checkout; never main, never the current branch
 
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { execCapture } from '../system/proc.ts'
@@ -160,12 +160,27 @@ export async function untrustedGitDir(gitDir: string): Promise<string | null> {
     }
     return null
   }
-  const why = await walk(gitDir, '')
-  if (why) return why
-  // Config that makes git run a program or fetch from somewhere on its own (a lazy-fetch remote, a command it names).
-  const cfg = await readFile(join(gitDir, 'config'), 'utf8').catch(() => '')
-  const bad = /^\s*(partialclone|promisor|uploadpack|receivepack|fsmonitor|sshcommand|gitProxy)\b|\bpartialclonefilter\b/im.exec(cfg)
-  if (bad) return `its config sets ${JSON.stringify(bad[0].trim().slice(0, 40))}`
+  return walk(gitDir, '')
+}
+
+/** Config keys that make git run a program, fetch from somewhere, or read more config. None belongs in a job's plain clone. */
+const BAD_CONFIG_KEY = /(^|\.)(include|includeif)\.|promisor|partialclone|uploadpack|receivepack|fsmonitor|sshcommand|gitproxy|hookspath|askpass|editor|pager|textconv|\.command$|\.program$|^filter\.|^credential|^url\.|^alias\.|^core\.(worktree|attributesfile|excludesfile|gitdir)|^extensions\.(?!objectformat$|worktreeconfig$|refstorage$)/i
+
+/** Why a job's repository config cannot be trusted, or null. Read by git itself, INSIDE the sandbox, includes followed; a key that cannot be read refuses. */
+export async function untrustedConfig(git: BundleGit, dir: string): Promise<string | null> {
+  const r = await git(['config', '--list', '--includes', '--show-scope', '-z'], { cwd: dir, isolate: true })
+  if (r.code !== 0) return `its config could not be read (${lastLine(r.stderr) || `exit ${r.code}`})`
+  // `-z --show-scope` prints `scope NUL key NL value NUL`, one pair per entry.
+  const parts = r.stdout.split('\0')
+  if (parts.length && parts.at(-1) === '') parts.pop()
+  if (parts.length % 2) return 'its config has an entry that could not be read'
+  for (let i = 0; i < parts.length; i += 2) {
+    const scope = parts[i]!
+    const key = parts[i + 1]!.split('\n')[0]!
+    if (!/^[a-z]+$/.test(scope) || !key) return 'its config has an entry that could not be read'
+    if (scope === 'command') continue // our own -c settings
+    if (BAD_CONFIG_KEY.test(key)) return `its config sets ${JSON.stringify(key.slice(0, 40))}`
+  }
   return null
 }
 
@@ -188,6 +203,8 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
   const outDir = await mkdtemp(join(dirname(o.outFile), '.pack-'))
   try {
     const git = o.git ?? sandboxedGit({ jobDir: o.jobDir, outDir, readDeny: o.readDeny ?? [] })
+    const badCfg = await untrustedConfig(git, o.jobDir)
+    if (badCfg) return { kind: 'failed', why: `refused, ${badCfg}` }
     const g = (args: string[]) => git(args, { cwd: o.jobDir, isolate: true })
     const head = await headOf(o.jobDir, git)
     if (!head) return { kind: 'none' }
