@@ -10,8 +10,9 @@ import { join } from 'node:path'
 import { authDir, digest } from '../src/lib/access/auth-store.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { BUNDLE_MAX_REFS, untrustedGitDir, bundleNote, checkBundleRefs, commitsReadyLine, fetchJobBundle, headOf, inspectBundle, jobRefName, makeJobBundle, repoKey, sandboxedGit } from '../src/lib/jobs/job-bundle.ts'
+import { BUNDLE_MAX_REFS, untrustedGitDir, bundleNote, checkBundleRefs, commitsReadyLine, fetchJobBundle, headOf, inspectBundle, jobRefName, bundleLostWhy, makeJobBundle, repoKey, sandboxedGit } from '../src/lib/jobs/job-bundle.ts'
 import { runSandboxed, sandboxKind } from '../src/lib/jobs/job-sandbox.ts'
+import { prepareJobWorktree } from '../src/lib/jobs/repo.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { mkdtemp } from './tmp.ts'
 
@@ -454,5 +455,48 @@ describe('the bundle step runs in a sandbox (C1, T1)', () => {
       const r = await runSandboxed(cmd, spec)
       expect([cmd[0], r.ran && r.code === 0]).toEqual([cmd[0], false])
     }
+  })
+})
+
+describe('a lost bundle is said plainly, never "no commits"', () => {
+  test('the real case: a job checkout made the way the worker makes it, inside a home the sandbox hides, still packs its two commits', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'syai-real-'))
+    const origin = join(root, 'origin')
+    await mkdir(origin)
+    await git(origin, 'init')
+    await commit(origin, 'a.txt', 'first')
+    const home = join(root, 'home')
+    const jobDir = join(home, 'jobs', ID)
+    await mkdir(jobDir, { recursive: true })
+    const steps: string[] = []
+    // A signal makes the worker's git run through execGroup: the step line must still carry the short hash.
+    await prepareJobWorktree({ home, jobDir, repo: origin, ref: 'main', allowLocal: true, signal: new AbortController().signal, onStep: t => steps.push(t) })
+    expect(steps.some(t => /^Checked out main at [0-9a-f]{7,}$/.test(t))).toBe(true)
+    const base = (await headOf(jobDir))!
+    expect(base).toMatch(/^[0-9a-f]{40}$/)
+    await commit(jobDir, 'b.txt', 'second')
+    await commit(jobDir, 'c.txt', 'third')
+    // The worker's private places include the folder that holds the jobs (the home); the job's own folder is allowed back in.
+    const made = await makeJobBundle({ jobDir, jobId: ID, baseSha: base, outFile: join(home, 'run', 'x.bundle'), readDeny: [home, join(home, 'worker')] })
+    expect(made).toMatchObject({ kind: 'ok', commits: 2 })
+  })
+  test('a git that cannot run is "failed" with a reason, never "none"', async () => {
+    const w = await world()
+    await commit(w.jobDir, 'b.txt', 'second')
+    const broken = async () => ({ code: 128, stdout: '', stderr: 'fatal: not allowed here' })
+    const made = await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out, git: broken })
+    expect(made.kind).toBe('failed')
+    expect(made.kind === 'failed' && made.why).toContain('not allowed here')
+    const unreadable = async (args: string[]) => args[0] === 'rev-parse' ? { code: 0, stdout: w.base, stderr: '' } : { code: 128, stdout: '', stderr: 'fatal: bad object' }
+    const m2 = await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out, git: unreadable })
+    expect(m2.kind).toBe('failed')
+  })
+  test('no new commits is still "none"; the words name the cause', async () => {
+    const w = await world()
+    expect((await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })).kind).toBe('none')
+    expect(bundleLostWhy({ kind: 'failed', why: 'x' }, null)).toBe('the worker could not pack the commits: x')
+    expect(bundleLostWhy({ kind: 'none' }, null)).toBeNull()
+    expect(bundleLostWhy({ kind: 'ok', commits: 1, bytes: 1, file: 'f' }, { ok: true })).toBeNull()
+    expect(bundleLostWhy({ kind: 'ok', commits: 1, bytes: 1, file: 'f' }, { ok: false, error: 'boom' })).toContain('boom')
   })
 })

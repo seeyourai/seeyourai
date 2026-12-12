@@ -111,7 +111,7 @@ export interface JobService {
   /** The job's kept bundle, or null. */
   getBundle(id: string): Promise<Buffer | null>
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown }): Promise<Step>
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown }): Promise<Step>
   /** A job's tool call (lib/jobs/job-tools.ts): only with the job's own key, only about that job. */
   tool(id: string, worker: string, jobKey: string | null, call: unknown): Promise<ToolResult>
   /** The agent or owner answers a question (the oldest open one when none is named). */

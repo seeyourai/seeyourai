@@ -121,6 +121,8 @@ export interface Job {
   exitCode?: number | null
   /** The commits a `--repo` job made, packed by its worker and kept here (lib/jobs/job-bundle.ts): `seeyourai job fetch <id>` lands them as branch `job/<id>`. */
   bundle?: { bytes: number; commits: number; sha256: string; branches: string[]; at: number }
+  /** Why a repo job's commits did not come back (one plain sentence from the worker), shown by `job fetch` and `job status`. */
+  commitsLost?: string
   /** The bundle was removed after its keeping time. */
   bundleExpired?: true
   /** The bot that asked, if a bot did. */
@@ -315,7 +317,7 @@ export function cleanReason(v: unknown): string | undefined {
 }
 
 /** The worker reports the end. Asked to stop, anything short of done counts as cancelled. */
-export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -329,7 +331,8 @@ export function finish(job: Job, worker: string, o: { status?: unknown; result?:
   const tokens = cleanTokens(o.tokens)
   const modelUsed = typeof o.modelUsed === 'string' && /^[\w.:/@+-]{1,120}$/.test(o.modelUsed) ? o.modelUsed : undefined
   const limitHit = o.limitHit === 'budget' || o.limitHit === 'turns' ? o.limitHit : undefined
-  const more: Partial<Job> = { result, exitCode, ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}) }
+  const commitsLost = typeof o.commitsLost === 'string' && o.commitsLost.trim() ? o.commitsLost.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 500) : undefined
+  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 
