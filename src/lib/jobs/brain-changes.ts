@@ -128,13 +128,13 @@ export async function listChanges(home: string, agent: string, now?: number): Pr
 /** A new record from a job's proposal. The source and worker come from the job record the caller passes. */
 export function makeChange(o: {
   id: string; agent: string; kind: ChangeKind; name: string; op: ChangeOp; content: string
-  job: { id: string; worker: string; brainBase?: string; card?: { id: string }; outside?: string }
+  job: { id: string; worker: string; brainBase?: string; card?: { id: string }; outside?: string; instance?: string }
   now: number
 }): ChangeRecord {
   const untrusted = !!o.job.outside
   return {
     id: o.id, agent: o.agent, kind: o.kind, name: o.name, op: o.op, content: o.content,
-    base: o.job.brainBase ?? 'unknown', source: `job:${o.job.id}`, worker: o.job.worker,
+    base: o.job.brainBase ?? 'unknown', source: o.job.instance ? `instance:${o.job.instance}` : `job:${o.job.id}`, worker: o.job.worker,
     ...(o.job.card ? { card: o.job.card.id } : {}),
     createdAt: o.now, state: untrusted ? 'quarantined' : 'queued',
     trust: untrusted ? 'untrusted' : 'trusted',

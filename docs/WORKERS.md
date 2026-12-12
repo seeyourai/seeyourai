@@ -250,6 +250,22 @@ is an instruction it is given, not a wall: it works in the agent's real, live wo
 is the brain's commit then. Use it for work you would trust the agent itself with. The changes it proposes reach the agent
 as mail to consider; nothing a copy proposes is saved for it.
 
+### An instance on a worker computer
+
+```
+seeyourai instance start helperbot --task "sort the tomato notes" --on demo-worker
+```
+
+`--on` runs the copy on an enrolled worker instead of this computer. It is the same instance (a record, a card, a mail address `helperbot+i-…` and a chat thread, and `instance list` and `instance end` work as before), but it runs as a long-lived job:
+
+- **Claude Code only.** The copy runs `claude` on the worker with its own sign-in, as a job does, in the job sandbox. It gets the agent package (a read-only snapshot of the agent's instructions, skills and notes), never the brain folder and never the owner's credentials. `--tool`/`--tier` other than Claude Code, `--fork-session` are refused with a reason.
+- **Only a worker that says it runs instances gets one.** A worker on an older version is refused when you start it (`update it`) and, if one slips through, the job is failed with that reason and never handed over. Each worker runs up to three instances at once, beside its one job at a time.
+- **What it proposes goes through the change queue** as `instance:<id>`, held when the copy worked on outside input. Its notes and links go on the instance's card; its words show in the instance's thread. Typed messages and the agent's answers reach it through its inbox, a long poll the worker makes with the job's key (the same checks as the other worker routes, and only that job's messages).
+- **Ending.** `instance end` (or End in the dashboard) cancels the job; the worker sees it on its next poll (at most about 25 seconds) and stops the copy. There is no timeout: an instance runs until ended.
+- **No zombies.** If the worker restarts or is stopped, the copy is ended first and the instance says `the worker stopped, so the instance ended`. If the worker loses the primary for 90 seconds it ends the copy itself (`lost its connection`); if the primary loses the worker for a minute the instance ends with `the worker disconnected`. A worker killed hard closes the copy's input, so it exits.
+
+Starting and ending an instance on a worker go through this computer's dashboard service, so run `seeyourai daemon` first and sign in at the terminal when asked; they are owner actions.
+
 ## What an agent sends with a job (the agent package)
 
 A job asked for by an agent (`--bot`, or from a card) goes with a small package of that agent: one `.tar.gz`

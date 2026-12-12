@@ -1184,7 +1184,7 @@ import type { AccessInfo } from './access-banner.ts'
 export type { AccessInfo }
 export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean }
 
-export interface InstanceBrief { id: string; agent: string; task: string; state: 'running' | 'ended'; created: number; ended?: number; address: string; thread: string; card?: string }
+export interface InstanceBrief { id: string; agent: string; task: string; state: 'running' | 'ended'; created: number; ended?: number; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string }
 
 export const api = {
   /** The running instances (copies you can talk to) of an agent. */

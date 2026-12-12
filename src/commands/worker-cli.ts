@@ -381,7 +381,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         `Joined to: ${primary.url} as '${primary.name}'`,
         `Service: ${svc?.stuck ? `STUCK, NOT taking jobs (${svc.stuck}; it restarts itself)` : state}`,
         ...lastPoll,
-        `Current job: ${svc?.currentJob ?? 'none'}`,
+        `Current job: ${svc?.currentJob ?? 'none'}${svc?.instances ? ` (and ${svc.instances} live instance${svc.instances === 1 ? '' : 's'})` : ''}`,
         '',
       ].join('\n'))
       return 0

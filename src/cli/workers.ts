@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../lib/access/auth-store.ts'
 import type { Job } from '../lib/jobs/job-store.ts'
+import type { Instance } from '../lib/jobs/instance.ts'
 import { daemonOwner } from '../lib/access/daemon-proof.ts'
 import { localTailnet } from '../lib/access/host-credential.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
@@ -185,11 +186,22 @@ const instance: Command = {
   name: 'instance',
   startsDaemon: false,
   help: [
-    '  seeyourai instance start [AGENT] --task "TEXT" [--tool claude|codex|grok|antigravity | --tier TIER] [--fork-session ID]   start a copy of an agent you can talk to, in its own tmux session (own folder when AGENT is left out; its own tool unless told)',
+    '  seeyourai instance start [AGENT] --task "TEXT" [--tool claude|codex|grok|antigravity | --tier TIER] [--fork-session ID] [--on WORKER]   start a copy of an agent you can talk to, in its own tmux session (own folder when AGENT is left out; its own tool unless told); --on runs it on a worker computer (Claude Code, a snapshot of the agent, the worker\'s own sign-in)',
     '  seeyourai instance list [--agent A] [--all] | end ID   the running copies / stop one',
   ],
   run: async args => {
-    const code = await runInstanceCli(args, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), service: createInstanceService({ home: SEEYOURAI_HOME }) })
+    const terminal = { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden }
+    // An instance on a worker is started and ended through this computer's dashboard service (it holds the jobs), as the owner signed in here.
+    const viaDaemon = <T,>(what: string, path: string, body: object, pick: (b: Record<string, unknown>) => T) => asOwner<{ ok: true; value: T } | { ok: false; error: string }>({ home: SEEYOURAI_HOME, port: DAEMON_PORT, tailnet: localTailnet, write: s => process.stdout.write(s), terminal }, authDir(SEEYOURAI_HOME), what, async call => {
+      const res = await call(path, body)
+      const b = await res.json().catch(() => null) as Record<string, unknown> | null
+      return res.ok && b ? { ok: true as const, value: pick(b) } : { ok: false as const, error: typeof b?.error === 'string' ? b.error : `the dashboard answered ${res.status}` }
+    })
+    const code = await runInstanceCli(args, {
+      home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), service: createInstanceService({ home: SEEYOURAI_HOME }),
+      startRemoteAsOwner: async body => { const r = await viaDaemon('start an instance on a worker', '/api/instances', body, b => b.instance as Instance); return r.ok ? (r.value.ok ? { ok: true as const, instance: r.value.value } : r.value) : r },
+      endRemoteAsOwner: async id => { const r = await viaDaemon('end an instance', `/api/instances/${encodeURIComponent(id)}/end`, {}, () => true); return r.ok ? (r.value.ok ? { ok: true as const } : r.value) : r },
+    })
     if (code) process.exitCode = code
   },
 }
