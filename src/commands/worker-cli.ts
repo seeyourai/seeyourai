@@ -1,6 +1,6 @@
 // `seeyourai worker <verb>` (docs/WORKERS.md). Two sides:
 //
-//   on the primary, by the owner:  invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent>
+//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent>
 //   on the worker computer:        join [<primary> <code> | '<link>'] | status | start | stop | run | leave
 //
 // Management uses a signed-in dashboard session obtained at the local terminal.
@@ -17,6 +17,7 @@ import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WOR
 import { LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
 import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
 import { SESSION_COOKIE } from './auth-routes.ts'
+import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
 import type { WorkerServiceStatus } from './job-routes.ts'
 import { hasLegacyPrimary, isWorkerPaused, LEGACY_PRIMARY_NOTE, joinPrimary, joinPrimaryWithCode, leavePrimary, loadPrimary, runWorker, setWorkerPaused, type RunDeps } from './worker-agent.ts'
 
@@ -159,8 +160,15 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const ai = rest.indexOf('--address')
       const address = ai >= 0 ? rest[ai + 1] : undefined
       const pos = rest.filter((_, k) => ai < 0 || (k !== ai && k !== ai + 1))
-      const name = pos[0]
-      if (!name || pos.length > 1 || (ai >= 0 && !address)) { d.write(USAGE); return 1 }
+      if (pos.length > 1 || (ai >= 0 && !address)) { d.write(USAGE); return 1 }
+      let name = pos[0]
+      if (!name) {
+        // No name given: the computer's own tailnet name, when exactly one of the owner's computers is not a worker yet.
+        const names = suggestWorkerNames(await d.tailnet.status().catch(() => null), (await loadWorkers(aDir)).workers)
+        if (names.length !== 1) { d.write(USAGE + (names.length ? `Your computers that are not workers yet: ${names.join(', ')} (name one, as in: seeyourai worker invite ${names[0]})\n` : '')); return 1 }
+        name = names[0]!
+        d.write(`Naming the worker after its computer: ${name} (to use another name: seeyourai worker invite <name>)\n`)
+      }
       const why = d.ownerCheck ? await d.ownerCheck(`create a join link for the worker "${name.slice(0, 60)}"`) : 'the owner must run this at a terminal'
       if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
       const base = workerEndpoint({ authDirPath: aDir, tailnet: d.tailnet, port: d.workerPort ?? workerPortFromEnv(env), address })

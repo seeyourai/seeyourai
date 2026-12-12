@@ -94,7 +94,29 @@ const defaults: Omit<Shot, 'size'> = {
   clip: '[data-testid="install-defaults"]',
 }
 
+// The same machine listed as a computer and as a worker (named laptop-worker): one card when its node id is known, two when not.
+const oneMachine = (clip: string): Omit<Shot, 'size'> => ({
+  ...still,
+  path: '/machines',
+  init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+  ready: `!!document.querySelector('[data-testid="worker-card-laptop-worker"]') && document.body.innerText.includes('researchbot')`,
+  clip,
+})
+// Add worker offering the computer's own name.
+const ownName: Omit<Shot, 'size'> = {
+  ...workers,
+  ready: `!!document.querySelector('[data-testid="worker-instances"]')`,
+  answer: { '**/api/workers/candidates': { names: ['demo-linux'] } },
+  act: async page => { await page.getByRole('button', { name: 'Add worker', exact: true }).click() },
+  then: `!!document.querySelector('#worker-name') && document.querySelector('#worker-name').value === 'demo-linux'`,
+  clip: undefined,
+}
+
 export const scenes: Scene[] = [
+  shot('machines-one-machine-phone', 'Computers on a phone: a computer that is also a worker is ONE card, its worker details in a section, the worker name as an alias', 'one-machine', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
+  shot('machines-two-cards-phone', 'Computers on a phone, a computer that gives no machine id: the same machine shows as a computer card and, apart, as a worker (how it looked before the merge)', 'two-cards', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
+  shot('machines-two-cards-workers-phone', 'Worker instances on a phone, for a computer that gives no machine id: the worker card listed apart', 'two-cards', { ...oneMachine('[data-testid="worker-instances"]'), size: [390, 844] }),
+  shot('machines-add-worker-own-name-phone', 'Add worker on a phone: the name starts as the computer\'s own tailnet name', 'one-machine', { ...ownName, size: [390, 844] }),
   shot('machines-defaults-phone', 'Computers: Defaults for every agent (model, effort, permission checks, Remote Control, start at login), on a phone', 'local-jobs', { ...defaults, size: [390, 844] }),
   shot('machines-defaults-desktop', 'Computers: Defaults for every agent, on desktop', 'local-jobs', { ...defaults, size: [1280, 880] }),
   shot('machines-insights-phone', 'Computers: this computer\'s specs, disk, and the space See Your AI uses per agent, on a phone', 'insights', {

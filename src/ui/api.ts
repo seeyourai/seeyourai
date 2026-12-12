@@ -245,6 +245,8 @@ export interface Peer {
   name: string // the host's short name — the `@host` half of a bot's identity
   /** Its permanent computer ID: never changes when the computer is renamed. Absent on an older daemon. */
   computerId?: string
+  /** Its Tailscale node id: the same machine under any name (a worker enrolled from it carries the same one). */
+  nodeId?: string
   ip: string
   os: string
   online: boolean
@@ -1551,6 +1553,7 @@ export const api = {
   /** Set or change the PIN: the first one at the computer itself, otherwise the owner with the current PIN or a fresh sign-in. */
   setPin: (pin: string, current?: string) => postJSON<AccessInfo & { ok: true }>('/api/access/pin', current ? { pin, current } : { pin }),
   /** Other computers let in (owner + a fresh sign-in): the owner's tailnet computers not listed yet, add one, take one off. */
+  workerNameSuggestions: () => getJSON<{ names: string[] }>('/api/workers/candidates'),
   hostCandidates: () => getJSON<{ hosts: string[] }>('/api/access/hosts/candidates'),
   hostAdd: (name: string, chat: boolean) => postJSON<{ ok: true; host: { name: string; chat: boolean } }>('/api/access/hosts', { name, chat }),
   hostRemove: (name: string) => requestJSON<{ ok: true }>(`/api/access/hosts/${encodeURIComponent(name)}`, { method: 'DELETE', action: 'take a computer off the list' }),
@@ -1694,6 +1697,8 @@ export interface WorkerInstanceInfo {
 
 export interface WorkerInstance {
   name: string
+  /** The machine's Tailscale node id (owner sessions only). */
+  nodeId?: string
   createdAt: number
   job: string | null
   connected: boolean

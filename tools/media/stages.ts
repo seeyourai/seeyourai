@@ -64,6 +64,8 @@ export const STAGES = {
   'ai-setup': { module: 'computers', arg: 'ai-setup', host: 'demo-host', port: 4392, about: 'the Computers page with example AI tool inventory and plan usage' },
   insights: { module: 'computers', arg: 'insights', host: 'demo-host', port: 4393, about: 'the Computers page with example specs, disk and the space seeyourai uses per agent' },
   'worker-management': { module: 'computers', arg: 'workers', host: 'demo-host', port: 4392, about: 'the Computers page with an enrolled worker instance' },
+  'one-machine': { module: 'computers', arg: 'one-machine', host: 'demo-host', port: 4392, about: 'a computer that is also a worker (named laptop-worker): one card, the machine known by its node id' },
+  'two-cards': { module: 'computers', arg: 'two-cards', host: 'demo-host', port: 4392, about: 'the same machine from a computer that gives no machine id: a computer card and a worker card apart' },
   'worker-busy': { module: 'computers', arg: 'worker-busy', host: 'demo-host', port: 4392, about: 'an example worker refusing maintenance while running a job' },
   'worker-signin-off': { module: 'computers', arg: 'worker-signin-off', host: 'demo-host', port: 4392, about: 'sign-in is not required here, a PIN is set and the example owner is signed in: Add worker asks to require it' },
   'worker-no-pin': { module: 'computers', arg: 'worker-no-pin', host: 'demo-host', port: 4392, about: 'sign-in is not required here and nothing to sign in with is set up: Add worker shows the terminal command for a PIN' },
