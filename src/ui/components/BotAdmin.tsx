@@ -11,6 +11,7 @@ import { OLD_VERSION_TEXT, UpdateReadyTag } from './bot-badges.tsx'
 import { usePoll } from '../hooks.ts'
 import { usePeers } from '../useBotList.ts'
 import { oldVersionFor } from '../../lib/bot/started-from.ts'
+import { shortenHomePath } from '../../lib/core/home-path.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { cn } from 'cn'
@@ -96,7 +97,7 @@ export function WakeButton({ bot, reload, size }: { bot: string; reload: () => u
   )
 }
 
-export function BotAdmin({ bot, live }: { bot: string; live: LiveBot }) {
+export function BotAdmin({ bot, live, userHome }: { bot: string; live: LiveBot; userHome?: string }) {
   const { state: s, reload } = live
   const [ask, setAsk] = useState<'stop' | 'restart' | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -184,7 +185,7 @@ export function BotAdmin({ bot, live }: { bot: string; live: LiveBot }) {
         <div className="mt-3 flex flex-wrap items-center gap-2.5" data-testid="update-ready-card">
           <UpdateReadyTag bot={mine} />
           <span className="small muted" data-testid="old-version">{oldText ?? OLD_VERSION_TEXT}</span>
-          {mine.startedPath && <span className="small faint mono-sm break-all" data-testid="started-from">Started from the {mine.startedKind === 'binary' ? 'installed program' : 'source checkout'} at {mine.startedPath}</span>}
+          {mine.startedPath && <span className="small faint mono-sm break-all" data-testid="started-from">Started from the {mine.startedKind === 'binary' ? 'installed program' : 'source checkout'} at {shortenHomePath(mine.startedPath, userHome)}</span>}
           {mine.restartWhenIdle === 'waiting'
             ? <Button variant="outline" size="sm" onClick={() => queue(true)}>Cancel</Button>
             : !mine.restartWhenIdle && <Button size="sm" onClick={() => queue(false)}>Restart when idle</Button>}
@@ -196,7 +197,7 @@ export function BotAdmin({ bot, live }: { bot: string; live: LiveBot }) {
       )}
       {ask === 'stop' && s && (
         <Ask text={`Stop ${bot}? What it is doing is interrupted.`} action="Stop it" onYes={() => act('stop')} onNo={() => setAsk(null)} busy={!!busy}>
-          {s.service && <p className="small muted wrap">Its {s.service.manager} service ({s.service.id}) is unloaded too, so nothing starts it again now. At your next login it starts again, unless you delete {s.service.file}.</p>}
+          {s.service && <p className="small muted wrap">Its {s.service.manager} service ({s.service.id}) is unloaded too, so nothing starts it again now. At your next login it starts again, unless you delete {shortenHomePath(s.service.file, userHome)}.</p>}
         </Ask>
       )}
       {err && <div className="mt-3"><ErrorBox error={err} /></div>}
@@ -207,7 +208,7 @@ export function BotAdmin({ bot, live }: { bot: string; live: LiveBot }) {
 }
 
 /** The last thing on a bot's Settings: taking the bot off this machine. Asks first, and names the bot. */
-export function BotRemove({ bot, live, onRemoved }: { bot: string; live: LiveBot; onRemoved: (did: string[]) => void }) {
+export function BotRemove({ bot, live, userHome, onRemoved }: { bot: string; live: LiveBot; userHome?: string; onRemoved: (did: string[]) => void }) {
   const { state: s, reload } = live
   const [asking, setAsking] = useState(false)
   const [typed, setTyped] = useState('')
@@ -231,9 +232,9 @@ export function BotRemove({ bot, live, onRemoved }: { bot: string; live: LiveBot
       {asking && (
         <Ask text={`Remove ${bot}? Its folder stays on disk.`} action="Remove it" onYes={() => void remove()} onNo={() => setAsking(false)} busy={busy} disabled={typed !== bot} danger>
           <p className="small muted wrap">
-            {bot} is stopped, and its declaration{s?.envPath ? ` (${s.envPath})` : ''} is deleted. Its folder, memory and files are not touched; they stay at:
-            <Command>{s?.dir ?? ''}</Command>
-            {s?.service && <>Its service file stays too: {s.service.file}</>}
+            {bot} is stopped, and its declaration{s?.envPath ? ` (${shortenHomePath(s.envPath, userHome)})` : ''} is deleted. Its folder, memory and files are not touched; they stay at:
+            <Command>{shortenHomePath(s?.dir ?? '', userHome)}</Command>
+            {s?.service && <>Its service file stays too: {shortenHomePath(s.service.file, userHome)}</>}
           </p>
           <Label htmlFor="ba-name" className="mb-1.5">Type <b>{bot}</b> to remove it</Label>
           <Input id="ba-name" value={typed} autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" onChange={e => setTyped(e.target.value)} />

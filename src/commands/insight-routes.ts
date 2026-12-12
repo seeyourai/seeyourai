@@ -194,8 +194,9 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       const ref = await resolveBotRef(name, bots)
       if (!ref) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
-      const inv = await inventoryBot(ref.name, ref.dir, homedir(), homeOf(o))
-      return Response.json(inv, nostore)
+      const userHome = homedir()
+      const inv = await inventoryBot(ref.name, ref.dir, userHome, homeOf(o))
+      return Response.json({ ...inv, userHome }, nostore)
     } catch (err) {
       return failed(err)
     }

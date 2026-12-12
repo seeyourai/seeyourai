@@ -21,3 +21,10 @@ test('leaks() lets the invented home through and flags a real one', async () => 
   expect(leaks('cd /home/demo/x', [])).toEqual([])
   expect(leaks('cd /home/someone/x', [])).toEqual(['home path /home/someone'])
 })
+
+test('seeyourai\'s own install folder under ~ may show; other home paths may not', () => {
+  expect(pathLeaks('saved in ~/.seeyourai/channels/helperbot/telegram/access.json', [])).toEqual([])
+  expect(pathLeaks('see ~/.seeyourai', [])).toEqual([])
+  expect(pathLeaks('see ~/.seeyourai-old/x', [])).toEqual(['home path ~/.seeyourai-old/x'])
+  expect(pathLeaks('see ~/Development/x', [])).toEqual(['home path ~/Development/x'])
+})

@@ -13,6 +13,7 @@ import { sameOllamaModel } from '../../lib/harness/ollama-models.ts'
 import { usePoll } from '../hooks.ts'
 import { bytes as sizeText } from '../format.ts'
 import { friendlyModel } from '../../lib/claude/model-name.ts'
+import { expandHomePath, shortenHomePath } from '../../lib/core/home-path.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { ChannelChips, LinksSection } from './bot-badges.tsx'
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, parseBotCmd } from '../botcmd.ts'
@@ -42,15 +43,24 @@ const NOTE = 'text-[11px] text-faint'
 const TOUCH = 'max-desk:min-h-11 pointer-coarse:min-h-11'
 
 // One row of a bot's .env. A masked secret can't be edited until it is revealed.
-function ConfigRow({ entry, busy, onSave, onRemove }: {
+export function ConfigRow({ entry, userHome, busy, onSave, onRemove }: {
   entry: ConfigEntry
+  userHome?: string
   busy: boolean
   onSave: (value: string) => void
   onRemove: () => void
 }) {
-  const [val, setVal] = useState(entry.value)
+  const displayValue = mapConfigPaths(entry.key, entry.value, path => shortenHomePath(path, userHome))
+  const [val, setVal] = useState(displayValue)
   const [edited, setEdited] = useState(false)
-  useEffect(() => { setVal(entry.value); setEdited(false) }, [entry.value, entry.masked])
+  useEffect(() => { setVal(displayValue); setEdited(false) }, [displayValue, entry.value, entry.masked])
+  const save = () => {
+    // Keep the stored spelling when a path was shortened just for this input.
+    const originalPaths = entry.key === 'EXTRA_PATH' ? entry.value.split(':') : [entry.value]
+    onSave(userHome && displayValue !== entry.value
+      ? mapConfigPaths(entry.key, val, path => originalPaths.includes(path) ? path : expandHomePath(path, userHome))
+      : val)
+  }
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5">
       <div className={`${MONO} flex min-w-0 items-center gap-1.5 break-all max-desk:basis-full desk:w-56 desk:flex-none`}>
@@ -64,10 +74,14 @@ function ConfigRow({ entry, busy, onSave, onRemove }: {
         disabled={entry.masked}
         onChange={e => { setVal(e.target.value); setEdited(true) }}
       />
-      <Button disabled={!edited || busy || entry.masked} onClick={() => onSave(val)}>{busy ? '…' : 'Save'}</Button>
+      <Button disabled={!edited || busy || entry.masked} onClick={save}>{busy ? '…' : 'Save'}</Button>
       <Button variant="outline" disabled={busy} onClick={onRemove} title="remove key" aria-label={`Remove ${entry.key}`}>✕</Button>
     </div>
   )
+}
+
+function mapConfigPaths(key: string, value: string, map: (path: string) => string): string {
+  return key === 'EXTRA_PATH' ? value.split(':').map(map).join(':') : map(value)
 }
 
 // BOT_CMD as controls: an effort dropdown (the model has its own, ModelPanel), switches for known flags, and an "advanced" field
@@ -458,7 +472,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
 // on restart, so the panel says so.
 // Skills: the library in the brain, one switch each for this bot, and what the bot has of its own
 // or from the install, read-only. A change applies when the bot next starts.
-export function BotSkillsPanel({ bot }: { bot: string }) {
+export function BotSkillsPanel({ bot, userHome }: { bot: string; userHome?: string }) {
   const lib = usePoll(() => api.botSkills(bot), 0, [bot])
   const inv = usePoll(() => api.inventory(bot), 0, [bot])
   const [busy, setBusy] = useState<string | null>(null)
@@ -478,7 +492,7 @@ export function BotSkillsPanel({ bot }: { bot: string }) {
       <div className="mb-1 text-sm font-semibold">Skills</div>
       {lib.error && <ErrorBox error={lib.error} />}
       {err && <ErrorBox error={err} />}
-      {lib.data && !library.length && <div className={NOTE}>No skills in your library yet. Add one as <span className={MONO}>{lib.data.dir}/&lt;name&gt;/SKILL.md</span>, then switch it on here.</div>}
+      {lib.data && !library.length && <div className={NOTE}>No skills in your library yet. Add one as <span className={MONO}>{shortenHomePath(lib.data.dir, userHome)}/&lt;name&gt;/SKILL.md</span>, then switch it on here.</div>}
       {library.map(s => (
         <div key={s.name} className="flex min-h-11 items-start gap-2 py-1">
           <Switch id={`skill-${s.name}`} checked={s.on} disabled={busy === s.name} onCheckedChange={on => void flip(s.name, on)} className="mt-1" />
@@ -558,7 +572,7 @@ export function DataFolderLine({ bot }: { bot: string }) {
   )
 }
 
-export function BotConfigPanel({ bot, sdk }: { bot: string; sdk?: boolean }) {
+export function BotConfigPanel({ bot, sdk, userHome }: { bot: string; sdk?: boolean; userHome?: string }) {
   const [entries, setEntries] = useState<ConfigEntry[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [reveal, setReveal] = useState(false)
@@ -654,7 +668,7 @@ export function BotConfigPanel({ bot, sdk }: { bot: string; sdk?: boolean }) {
                   </div>
                 )}
                 {telegram && (
-                  <TelegramPanel bot={bot} token={g.items.find(e => e.key === TELEGRAM_TOKEN)} edits={edits}
+                  <TelegramPanel bot={bot} userHome={userHome} token={g.items.find(e => e.key === TELEGRAM_TOKEN)} edits={edits}
                     onSaveToken={saveToken} onRemoveToken={removeToken} onChanged={() => void changed()} />
                 )}
                 {g.title === 'Launch command' && <PermissionModePanel bot={bot} edits={edits} onChanged={() => void changed()} />}
@@ -662,7 +676,7 @@ export function BotConfigPanel({ bot, sdk }: { bot: string; sdk?: boolean }) {
                   <BotCmdEditor key={e.key} value={e.value} ollama={entries.some(x => x.key === 'BOT_PROVIDER' && x.value !== '')} agy={otherToolIn(entries)} busy={busy === e.key} onSave={v => save(e.key, v)} />
                 ))}
                 {rows.map(e => (
-                  <ConfigRow key={e.key} entry={e} busy={busy === e.key}
+                  <ConfigRow key={e.key} entry={e} userHome={userHome} busy={busy === e.key}
                     onSave={v => save(e.key, v)} onRemove={() => remove(e.key)} />
                 ))}
               </div>

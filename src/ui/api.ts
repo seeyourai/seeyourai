@@ -356,6 +356,8 @@ export interface BotContextBreakdown {
 export interface Inventory {
   bot: string
   dir: string
+  /** Home on the daemon's computer, for displaying paths. */
+  userHome?: string
   skills: Skill[]
   commands: Command[]
   mcpServers: McpServer[]

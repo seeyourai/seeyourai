@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from 'react'
 import { api, type ConfigEntry, type DmPolicy, type TelegramState, type TelegramTest } from '../api.ts'
+import { shortenHomePath } from '../../lib/core/home-path.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -24,8 +25,9 @@ const POLICIES: { value: DmPolicy; label: string }[] = [
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, onChanged }: {
+export function TelegramPanel({ bot, userHome, token, edits, onSaveToken, onRemoveToken, onChanged }: {
   bot: string
+  userHome?: string
   /** The config's TELEGRAM_BOT_TOKEN entry, if it has one (masked unless revealed). */
   token?: ConfigEntry
   /** Bumped when the config changes elsewhere, so this re-reads. */
@@ -162,7 +164,7 @@ export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, o
         </div>
       )}
       <div className="text-xs text-faint mt-1.5">
-        A numeric id, not a @username. Saved to <code className="break-all">{st.access.file}</code>; the channel reads it as each message arrives, so no restart is needed.
+        A numeric id, not a @username. Saved to <code className="break-all">{shortenHomePath(st.access.file, userHome)}</code>; the channel reads it as each message arrives, so no restart is needed.
       </div>
     </Card>
   )

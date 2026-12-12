@@ -6,7 +6,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { hostname, tmpdir } from 'node:os'
+import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { buildManifest, shortHost } from '../src/commands/static-routes.ts'
@@ -76,6 +76,9 @@ describe('insight routes', () => {
     const r = await call('/api/bot-inventory?bot=alpha')
     expect(r.status).toBe(200)
     expect(r.nostore).toBe(true)
+    const inv = json(r.body)
+    expect(inv.dir).toBe(join(home, 'brains', 'alpha'))
+    expect(inv.userHome).toBe(homedir())
   })
 
   test('links: every bot in name order, or one', async () => {

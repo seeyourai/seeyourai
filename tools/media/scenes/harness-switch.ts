@@ -8,6 +8,8 @@ const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Lookingâ
 async function runsOn(env: SceneEnv, pickLabel?: string, bot = 'helperbot', waitFor = 'Takes effect at the next restart'): Promise<Uint8Array> {
   const page = await env.page({ url: `${env.url}/bot/${bot}/settings`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
   await until(page, `${drawn} && !!document.querySelector('[data-testid=runs-on]') && document.body.innerText.includes('${waitFor}')`, false, 'Runs on')
+  await until(page, `document.querySelector('input[aria-label="BOT_DIR"]')?.value === '~/demo/bots/${bot}'
+    && document.body.innerText.includes('~/.seeyourai/channels/${bot}/telegram/access.json')`, false, 'home-relative Settings paths')
   if (pickLabel) {
     await page.getByRole('combobox', { name: 'Runs on' }).click()
     await page.getByRole('option', { name: new RegExp(`^${pickLabel} Â· `) }).first().click()
@@ -16,7 +18,7 @@ async function runsOn(env: SceneEnv, pickLabel?: string, bot = 'helperbot', wait
   const card = page.locator('[data-testid=runs-on]').locator('xpath=ancestor::div[@data-slot="card"][1]')
   await card.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 70))
   await env.settle(page, { network: false })
-  // Just the Model panel: the cards under it name the throwaway folder of the example machine.
+  // Keep the picture focused on the Model panel.
   const box = (await card.boundingBox())!
   return await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: 390, height: Math.ceil(box.y + box.height) + 12 } })
 }
