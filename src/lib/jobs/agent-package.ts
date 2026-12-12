@@ -32,6 +32,7 @@
 // runs it) the same read-only folder is also given with --plugin-dir, so each skill is LIVE as
 // /agent-skills:<name> (verified on Claude Code 2.1.346 with --setting-sources ''). Another harness reads the text. A package is good for 3 hours (PACKAGE_TTL_MS) from the moment it is built.
 
+import { indexLinks } from '../bot/memory-index-links.ts'
 import { createHash } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath } from 'node:fs/promises'
@@ -705,17 +706,17 @@ export async function buildAgentPackage(
   if (own && !noMemory) {
     const idx = await readPlain(join(own, 'MEMORY.md'), PACKAGE_LIMITS.importBytes, 'memory/MEMORY.md').catch(() => null)
     const order: string[] = []
-    for (const line of (idx?.toString('utf8') ?? '').split('\n')) {
-      for (const m of line.matchAll(/\]\(([^)#?\s]+?)\.md\)|\[\[([^\]|#]+)\]\]/g)) {
-        const slug = basename(m[1] ?? m[2] ?? '')
-        if (slug && slug !== 'MEMORY' && SLUG_RE.test(slug) && !/^shared-/i.test(slug) && !order.includes(slug)) order.push(slug)
-      }
+    const retiredSlugs = new Set<string>()
+    for (const { slug, retired } of indexLinks(idx?.toString('utf8') ?? '')) {
+      if (slug !== 'MEMORY' && SLUG_RE.test(slug) && !/^shared-/i.test(slug) && !order.includes(slug)) { order.push(slug); if (retired) retiredSlugs.add(slug) }
     }
     // Priority: the always/card-linked notes first (MEMORY.md order, notes it does not list after, then user > feedback > project > reference), then the other linked notes.
     const typeRank = (n: Note) => { const i = ['user', 'feedback', 'project', 'reference'].indexOf((n.fm.type ?? '').trim().toLowerCase()); return i < 0 ? 4 : i }
     const pos = (slug: string) => { const i = order.indexOf(slug); return i < 0 ? order.length : i }
     const firstOnes = [...wantedNotes.entries()].sort(([a, x], [b, y]) => pos(a) - pos(b) || typeRank(x) - typeRank(y) || a.localeCompare(b)).map(([k]) => k)
-    const queue = [...firstOnes, ...order.filter(x => !wantedNotes.has(x))]
+    // A note the index marks retired or historical takes no default slot (one named with --memory, or wanted by the card or `package: always`, still goes in).
+    const retiredLeft = order.filter(x => retiredSlugs.has(x) && !wantedNotes.has(x) && !picked.has(x))
+    const queue = [...firstOnes, ...order.filter(x => !wantedNotes.has(x) && !retiredLeft.includes(x))]
     // Sized in bytes, the way the final check counts: each note, its real index line, the index header and the shared index.
     let used = memoryBytesOf([...picked.entries()], sharedIndex)
     const skipped: string[] = []
@@ -731,6 +732,7 @@ export async function buildAgentPackage(
       picked.set(slug, note)
       used += add1
     }
+    if (retiredLeft.length) warnings.push(`${retiredLeft.length} memory note${retiredLeft.length === 1 ? '' : 's'} skipped as retired (the index marks ${retiredLeft.length === 1 ? 'it' : 'them'} retired or historical): ${retiredLeft.join(', ').slice(0, 200)}; name ${retiredLeft.length === 1 ? 'it' : 'them'} with --memory to include ${retiredLeft.length === 1 ? 'it' : 'them'}`)
     if (tooBig.length) warnings.push(`${tooBig.join(', ').slice(0, 300)} left out: one note may use at most ${PACKAGE_LIMITS.defaultNoteShare * 100}% of the memory limit (${kb(PACKAGE_LIMITS.memoryBytes * PACKAGE_LIMITS.defaultNoteShare)}); name ${tooBig.length === 1 ? 'it' : 'them'} with --memory to include ${tooBig.length === 1 ? 'it' : 'them'}`)
     if (queue.length && skipped.includes(queue[0]!)) warnings.push(`the highest-priority memory note '${queue[0]}' does not fit the memory limit even on its own (${kb(PACKAGE_LIMITS.memoryBytes)}); name what the job needs with --memory`)
     if (skipped.length) warnings.push(`${skipped.length} memory note${skipped.length === 1 ? '' : 's'} left out to fit the memory limit (${kb(PACKAGE_LIMITS.memoryBytes)}, ${PACKAGE_LIMITS.memoryNotes} notes): ${skipped.join(', ').slice(0, 200)}; the job can ask for them`)
