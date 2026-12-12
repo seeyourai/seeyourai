@@ -43,9 +43,9 @@ async function rig(o: { connected?: Record<string, boolean>; localOn?: boolean }
     await writeFile(join(botDir, 'CLAUDE.md'), `# ${a}\n`)
     await writeFile(join(home, 'bots', `${a}.env`), `BOT_DIR=${botDir}\nBOT_CMD=true\n`)
   }
-  await saveLocalJobs(home, { enabled: !!o.localOn, max: 1 })
+  await saveLocalJobs(home, { enabled: !!o.localOn })
   const jobs = createJobService({ home, authDirPath: dir, botDir: async b => join(home, 'brains', b), localEnabled: async () => !!o.localOn })
-  const localJobs = { status: async () => ({ enabled: !!o.localOn, max: 1, running: [] as string[] }), active: () => !!o.localOn } as never
+  const localJobs = { status: async () => ({ enabled: !!o.localOn, room: 1, running: [] as string[] }), active: () => !!o.localOn } as never
   const workerCommands = { cachedInfo: async (name: string) => ({ info: null, lastSeen: 1, connected: connected[name] === true }) } as never
   const call = async (method: string, path: string, body: object | undefined, ctx: object = loopback, extra: object = {}) => {
     const req = new Request(`http://x${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) })

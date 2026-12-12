@@ -45,6 +45,7 @@ import { buildAgentPackage, JOB_TOOL_NAMES, packageView, PackageError, parseMemo
 import type { BoardTask } from '../lib/bot/board-model.ts'
 import { loadAllowedHosts, saveAllowedHosts, validateAllowHosts } from '../lib/jobs/allow-hosts.ts'
 import { loadTrustedRepos, saveTrustedRepos, validateTrustedRepos } from '../lib/jobs/trusted-repos.ts'
+import { computerTrustedFor, forgetTrustedComputer, jobTrustedComputer, OWNER_AGENT_OUTSIDE, saveTrustedComputers, trustedComputersNow, validateTrustedComputers } from '../lib/jobs/trusted-computers.ts'
 import { setupRunProblem } from '../lib/jobs/job-setup.ts'
 import { setupGrantFor, trustedForSetup } from '../lib/jobs/setup-phase.ts'
 import { normalizeJobHarness, repoHarnessRefusal, REPO_HARNESSES, validateJobModel } from '../lib/jobs/job-command.ts'
@@ -69,7 +70,7 @@ import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
 import { callerIsInstance, callerIsJob, isOwnAddress } from '../lib/jobs/job-caller.ts'
-import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
+import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
 import { cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { BUNDLE_MAX_BYTES, fetchJobBundle, jobBundlePath } from '../lib/jobs/job-bundle.ts'
@@ -149,7 +150,12 @@ export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun'> & { setup?
  * the job (and when it was last seen), so the run row explains why nothing happens: it runs once
  * the worker is back. This computer's own runner is never away.
  */
-async function withWorkerAway<T extends { worker: string; status: string }>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome'>): Promise<(T & { workerAway?: { lastSeen: number | null } })[]> {
+async function withWorkerAway<T extends { worker: string; status: string }>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome' | 'localJobs'>): Promise<(T & { workerAway?: { lastSeen: number | null }; waiting?: string })[]> {
+  // A job waiting on this computer says why it has not started (Auto: no room yet).
+  if (o.localJobs && jobs.some(j => j.status === 'queued' && j.worker === LOCAL_WORKER)) {
+    const why = (await o.localJobs.status().catch(() => null))?.waiting
+    if (why) jobs = jobs.map(j => (j.status === 'queued' && j.worker === LOCAL_WORKER ? { ...j, waiting: why } : j))
+  }
   const queued = new Set(jobs.filter(j => j.status === 'queued' && j.worker !== LOCAL_WORKER).map(j => j.worker))
   if (!queued.size || !o.workerCommands) return jobs
   const enrolled = (await loadWorkers(authDir(homeOf(o)))).workers
@@ -238,7 +244,10 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.ref ? { ref: got.job.ref } : {}),
         ...(got.job.allowHosts?.length ? { allowHosts: got.job.allowHosts } : {}),
         // Decided here and now, from this computer's lists: is the repo trusted to run a setup step, and which hosts may setup ask for.
-        ...(got.job.repo ? { setup: await setupGrantFor(homeOf(o), got.job) } : {}),
+        // A mark counts only for the enrollment it was made for (a name enrolled again is not trusted) and never for a job on outside input.
+        ...(got.job.repo ? { setup: await setupGrantFor(homeOf(o), got.job, enrollment) } : {}),
+        // The owner marked this computer trusted (decided here, never by the worker): its agent gets normal network.
+        ...(await jobTrustedComputer(homeOf(o), got.job, enrollment) ? { trustedComputer: true } : {}),
         ...(got.job.harness ? { harness: got.job.harness } : {}),
         ...(got.job.model ? { model: got.job.model } : {}),
         ...(got.job.runner === 'agent-sdk' ? { runner: 'agent-sdk', ...(got.job.maxBudgetUsd ? { maxBudgetUsd: got.job.maxBudgetUsd } : {}), ...(got.job.maxTurns ? { maxTurns: got.job.maxTurns } : {}) } : {}),
@@ -439,6 +448,9 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     const name = decodeURIComponent(rv[1]!)
     if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
     const gone = await revokeWorker(aDir, name)
+    // Its trusted mark goes with it: a computer enrolled again under this name is a new one, strict until the owner marks it.
+    const unmarked = await forgetTrustedComputer(homeOf(o), name)
+    if (unmarked) (o.log ?? ((l: string) => console.error(l)))(`daemon: TRUSTED COMPUTERS: '${name}' unmarked (revoked)`)
     await o.jobs.sweepAll()
     await o.workerCommands?.sweep()
     return gone ? Response.json({ ok: true }, nostore) : no(`no worker called '${name}'`, 404)
@@ -537,18 +549,19 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
 
   if (p === '/api/local-jobs') {
     if (!o.localJobs) return no('jobs on this computer are not available here', 404)
-    if (req.method === 'GET') return Response.json({ isOwner: isOwnerSession(ctx), worker: LOCAL_WORKER, maxAllowed: MAX_LOCAL_JOBS, ...(await o.localJobs.status()) }, nostore)
+    if (req.method === 'GET') return Response.json({ isOwner: isOwnerSession(ctx), worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), ...(await o.localJobs.status()) }, nostore)
     if (req.method !== 'POST') return no('GET or POST', 405)
     // Letting jobs run on this computer is the owner's own hand, never a bot's or a limited device's.
     const owner = await requireOwnerTerminal(req, ctx, o)
     if (owner) return owner
     const b = await body(req)
-    if (!b || (b.enabled !== undefined && typeof b.enabled !== 'boolean') || (b.max !== undefined && (typeof b.max !== 'number' || !Number.isInteger(b.max) || b.max < 1 || b.max > MAX_LOCAL_JOBS))) {
-      return no(`send {enabled?: true|false, max?: 1-${MAX_LOCAL_JOBS}}`, 400)
+    const share = (v: unknown) => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= MIN_SHARE_PCT && v <= MAX_SHARE_PCT)
+    if (!b || (b.enabled !== undefined && typeof b.enabled !== 'boolean') || !share(b.memoryPct) || !share(b.cpuPct) || b.max !== undefined) {
+      return no(`send {enabled?: true|false, memoryPct?: ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}, cpuPct?: ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}} (a count at once is not a setting: jobs start while there is room)`, 400)
     }
-    const st = await o.localJobs.configure({ ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), ...(b.max !== undefined ? { max: b.max as number } : {}) })
-    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: LOCAL JOBS ${st.enabled ? `ON (up to ${st.max} at once)` : 'OFF'} set by the owner from ${ctx.peerIp ?? 'this computer'}`)
-    return Response.json({ isOwner: true, worker: LOCAL_WORKER, maxAllowed: MAX_LOCAL_JOBS, ...st }, nostore)
+    const st = await o.localJobs.configure({ ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), ...(b.memoryPct !== undefined ? { memoryPct: b.memoryPct as number } : {}), ...(b.cpuPct !== undefined ? { cpuPct: b.cpuPct as number } : {}) })
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: LOCAL JOBS ${st.enabled ? `ON (Auto: up to ${st.memoryPct}% memory, ${st.cpuPct}% CPU)` : 'OFF'} set by the owner from ${ctx.peerIp ?? 'this computer'}`)
+    return Response.json({ isOwner: true, worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), ...st }, nostore)
   }
   if (p === '/api/worker-service') {
     if (req.method !== 'GET') return no('GET only', 405)
@@ -631,6 +644,31 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (!v.ok) return no(v.error, 400)
     await saveTrustedRepos(homeOf(o), v.repos)
     return Response.json({ repos: v.repos }, nostore)
+  }
+  if (p === '/api/jobs/trusted-computers') {
+    // The computers the owner trusts (normal network for their jobs, trusted-computers.ts); any agent reads, only the owner's signed-in session changes it.
+    if (req.method === 'GET') return Response.json({ computers: await trustedComputersNow(homeOf(o), aDir) }, nostore)
+    if (req.method !== 'POST') return no('GET or POST only', 405)
+    const refused = requireOwnerSession(ctx)
+    if (refused) return refused
+    const v = validateTrustedComputers((await body(req))?.computers)
+    if (!v.ok) return no(v.error, 400)
+    // Each worker is marked with the enrollment it has now (the owner sends the list the page shows, trustedComputersNow), so a
+    // computer revoked and enrolled again under its name is not trusted until marked again. A name that is not an enrolled
+    // worker cannot be marked.
+    const enrolled = new Map((await loadWorkers(aDir)).workers.map(w => [w.name, w.tokenHash]))
+    const enrollments: Record<string, string> = {}
+    for (const c of v.computers) {
+      if (c === LOCAL_WORKER) continue
+      const now = enrolled.get(c)
+      if (!now) return no(`'${c}' is not an enrolled worker here (seeyourai worker list): add it first, then mark it`, 400)
+      enrollments[c] = now
+    }
+    await saveTrustedComputers(homeOf(o), v.computers, enrollments)
+    // This computer's jobs are on by default when it is trusted: the runner follows (unless the owner set it themselves).
+    await o.localJobs?.configure({}).catch(() => {})
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: TRUSTED COMPUTERS set by the owner: ${v.computers.length ? v.computers.join(', ') : 'none'}`)
+    return Response.json({ computers: v.computers }, nostore)
   }
   if (p === '/api/jobs/credit') {
     // Which tool is out of credit on which computer (from the meters already read): the pickers grey those out.
@@ -777,7 +815,7 @@ export async function startQueuedJob(o: JobRouteOpts, bot: string, card: string,
 
 /** Is a new job working on outside input? Its own label if given; else yes ('agent') unless the owner's signed-in session or an owner-started queue run made it. */
 export const outsideOf = (ctx: RouteCtx, queueRun: boolean, label?: string): string | undefined =>
-  label ?? (queueRun || ownerSessionRefusal(ctx) === null ? undefined : 'agent')
+  label ?? (queueRun || ownerSessionRefusal(ctx) === null ? undefined : OWNER_AGENT_OUTSIDE)
 
 async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: Record<string, unknown>, grant?: QueueGrant): Promise<Response> {
   // A queue run's grant stands in for the owner's session it was started from (only for the API key, which asks for it).
@@ -851,9 +889,17 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   // A job on this computer is a shell here, with the owner's own git credentials: the owner's hand
   // only. A bot on loopback, a no-terminal or limited device are refused (the network alone, sign-in off, is not a session and is refused here too);
   // jobs for other workers keep the full-access rule above.
+  // On a computer the owner marked trusted, the owner's own agents may start jobs here too (a full-access caller on this
+  // computer: an agent on loopback). A limited or No Terminal device is still refused, and the Terminal switch still applies.
   if (worker === LOCAL_WORKER && !grant) {
-    const owner = await requireOwnerTerminal(req, ctx, o)
-    if (owner) return owner
+    const trustedHere = await computerTrustedFor(homeOf(o), LOCAL_WORKER)
+    const agentHere = trustedHere && ctx.access === 'full' && ctx.via === 'loopback'
+    if (agentHere) {
+      if (!terminalOn(await loadAuth(authDir(homeOf(o))))) return terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
+    } else {
+      const owner = await requireOwnerTerminal(req, ctx, o)
+      if (owner) return owner
+    }
   }
   // A queue run stands in for the owner's session, but not for the Terminal switch of the whole computer: off is off.
   if (worker === LOCAL_WORKER && grant && !terminalOn(await loadAuth(authDir(homeOf(o))))) return terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
@@ -940,7 +986,8 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     if (!repo) return no('--setup needs --repo: setup runs in the repo checkout', 400)
     if (label) return no('a job on outside input (an outside label) cannot be given a setup command', 403)
     if (ownerSessionRefusal(ctx) !== null) return no('only the owner\'s signed-in session may give a job a setup command (--setup): it runs on the worker with network. Ask the owner to run the job, or put the command in the repo\'s .seeyourai/job.json', 403, { reason: 'owner-only' })
-    if (!trustedForSetup(await loadTrustedRepos(homeOf(o)), repo)) return no(`${repo} is not on the list of repos trusted to install (over https or ssh), so no setup runs for it. Add it first: seeyourai job repos allow <url> (or Computers, "Repos trusted to install", signed in)`, 409, { reason: 'not-trusted' })
+    // (A job on outside input never reaches here: refused above.)
+    if (!await jobTrustedComputer(homeOf(o), { worker, ...(outside ? { outside } : {}) }) && !trustedForSetup(await loadTrustedRepos(homeOf(o)), repo)) return no(`${repo} is not on the list of repos trusted to install (over https or ssh), so no setup runs for it. Add it first: seeyourai job repos allow <url> (or Computers, "Repos trusted to install", signed in)`, 409, { reason: 'not-trusted' })
     setupRun = b.setup as string
   }
   // A tool named (or implied) with no credit left on the computer it would run on: fail now with the meter's reason, not after a start.
@@ -1085,11 +1132,12 @@ export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCan
     out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true }, localCredit, localSetup))
   } else {
     const st = await o.localJobs.status()
-    const free = st.running.length < st.max
+    // Auto: room on the machine now (null: it could not be read, so one job at a time).
+    const free = st.room === null || st.room === undefined ? st.running.length === 0 : st.room > 0
     out.push(withCredit({
       computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length,
       available: st.enabled && free,
-      ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: 'has no free slot' } : {}),
+      ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: 'has no room now (memory or CPU)' } : {}),
     }, localCredit, localSetup))
   }
   const aDir = authDir(o.seeyouraiHome)

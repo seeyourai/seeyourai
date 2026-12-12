@@ -351,6 +351,35 @@ describe('the setup sandbox', () => {
     } finally { r.stop(); local.stop(true) }
   })
 
+  test('a trusted computer (open): any public host through its own proxy, but still no loopback, no Unix socket, no LAN; its group is told at once', async () => {
+    if (!seatbelt) return
+    const local = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('the dashboard on this computer\n') })
+    const sockDir = await temp('sock')
+    const sockPath = join(sockDir, 's')
+    const unix = Bun.listen({ unix: sockPath, socket: { data(s) { s.end('UNIX REACHED\n') } } })
+    const r = await rig()
+    const started: number[] = []
+    try {
+      const probe = (url: string) => `/usr/bin/curl --noproxy '*' -sS --max-time 5 -o /dev/null ${url} && echo REACHED ${url} || echo BLOCKED ${url}`
+      const out = await r.run([
+        // Any host name, no list: through the proxy (it resolves and dials the stand-in upstream).
+        '/usr/bin/curl -sS -k --max-time 10 https://anything.example.com/pkg',
+        probe(`http://127.0.0.1:${local.port}/`), probe(`http://[::1]:${local.port}/`), probe('http://169.254.169.254/'), probe('http://10.0.0.1/'),
+        `/usr/bin/nc -U ${sockPath} </dev/null 2>/dev/null | grep -q 'UNIX REACHED' && echo REACHED unix || echo BLOCKED unix`,
+      ].join('; '), { open: true, resolve: async () => [PUBLIC], onStarted: pid => { started.push(pid) } })
+      expect(out.ok).toBe(true)
+      expect(r.lines).toContain('package index for /pkg')
+      expect(r.lines.filter(l => l.startsWith('REACHED'))).toEqual([])
+      expect(r.lines.filter(l => l.startsWith('BLOCKED'))).toHaveLength(5)
+      expect(started).toHaveLength(1)
+      expect(started[0]).toBeGreaterThan(1)
+      // Through the proxy, a name inside this computer or its network is refused, and fails the setup.
+      const inside = await r.run('/usr/bin/curl -sS -k --max-time 10 https://inside.example.com/; exit 0', { open: true, resolve: async h => (h === 'inside.example.com' ? ['127.0.0.1'] : [PUBLIC]) })
+      expect(inside.ok).toBe(false)
+      expect((inside as { reason: string }).reason).toContain('setup tried to reach inside.example.com')
+    } finally { r.stop(); local.stop(true); unix.stop(true) }
+  })
+
   test('no tokens: a fresh HOME in the job folder, nothing of the worker\'s env, a planted key unreadable', async () => {
     if (!seatbelt) return
     const fakeHome = await temp('userhome')

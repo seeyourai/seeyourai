@@ -8,6 +8,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { panePids } from '../system/tmux.ts'
+import { addressKey } from './allow-hosts.ts'
 
 /** One connection to the daemon, as its listener saw it: the caller's address and source port, and the daemon's own port. */
 export interface PeerConn { port: number; ip?: string; local?: number }
@@ -37,11 +38,13 @@ export async function runningJobGroups(seeyouraiHome: string): Promise<Set<numbe
 }
 
 /** Is this address one of this machine's own (loopback, or any of its interfaces: LAN, tailnet)? A job can dial any of them. */
-export function isOwnAddress(ip: string | undefined): boolean {
+export function isOwnAddress(ip: string | undefined, interfaces: () => ReturnType<typeof networkInterfaces> = networkInterfaces): boolean {
   if (!ip) return false
-  const a = ip.replace(/^::ffff:/, '')
+  const a = ip.replace(/^::ffff:/i, '')
   if (a === '::1' || a.startsWith('127.')) return true
-  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) if (i.address === a) return true
+  // Compared in one spelling (case, zeros and an IPv6 zone do not matter): a resolver and the interface list may write one address two ways.
+  const key = addressKey(a)
+  for (const list of Object.values(interfaces())) for (const i of list ?? []) if (i.address === a || (key !== null && addressKey(i.address) === key)) return true
   return false
 }
 

@@ -167,9 +167,9 @@ describe('the route and the CLI', () => {
     await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\n`)
     await changeBoard(botDir, { action: 'add', title: 'Fix the call button' }, new Date())
     const card = (await loadBoard(botDir, 'helperbot')).tasks[0]!.id
-    await saveLocalJobs(home, { enabled: opts.localOn, max: 1 })
+    await saveLocalJobs(home, { enabled: opts.localOn })
     const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async b => (b === 'helperbot' ? botDir : null), localEnabled: async () => opts.localOn })
-    const localJobs = { status: async () => ({ enabled: opts.localOn, max: 1, running: [] as string[] }), active: () => opts.localOn } as never
+    const localJobs = { status: async () => ({ enabled: opts.localOn, room: 1, running: [] as string[] }), active: () => opts.localOn } as never
     const call = async (path: string, body: object) => {
       const req = new Request(`http://x${path}`, { method: 'POST', body: JSON.stringify(body) })
       const r = (await jobRoutes(req, new URL(req.url), owner, { seeyouraiHome: home, jobs, identify: async () => null, localJobs }))!

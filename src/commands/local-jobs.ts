@@ -1,33 +1,40 @@
 // This computer's own job runner (lib/jobs/local-jobs.ts): the daemon takes jobs "on this-computer"
 // the way a worker takes jobs from a primary, with no second computer. Same sandbox, same events,
 // timeout, cancel and run record: it is worker-agent.ts's runJob, linked straight to the job
-// service instead of over the worker port. Off until the owner turns it on; `max` at once.
+// service instead of over the worker port. Off until the owner turns it on (on by default when the owner
+// trusts this computer). How many at once: Auto, a share of the machine (lib/jobs/local-jobs.ts autoRoom),
+// checked each time a job would start; a job waiting for room says why (status().waiting).
 
 import { unlockForRemoval } from '../lib/jobs/agent-package.ts'
 import { execFile } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { cpus, homedir, loadavg, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { localTailnet } from '../lib/access/host-credential.ts'
 import { normalizeJobHarness } from '../lib/jobs/job-command.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { removeJobDir } from '../lib/jobs/workspace.ts'
 import { JOB_ID_RE } from '../lib/jobs/job-store.ts'
-import { loadLocalJobs, LOCAL_HARNESSES, LOCAL_WORKER, localRunRoot, MAX_LOCAL_JOBS, saveLocalJobs, type LocalJobsConfig } from '../lib/jobs/local-jobs.ts'
+import { autoRoom, availableFromMeminfo, availableFromVmStat, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample } from '../lib/jobs/local-jobs.ts'
 import { runJob, type JobLink, type RunDeps } from './worker-agent.ts'
 import { defaultBotDirs } from './worker-service.ts'
 import { setupGrantFor } from '../lib/jobs/setup-phase.ts'
+import { jobTrustedComputer } from '../lib/jobs/trusted-computers.ts'
 
 export interface LocalJobsStatus extends LocalJobsConfig {
   /** The jobs running here now. */
   running: string[]
+  /** How many more could start now (Auto), or null when the machine could not be read. */
+  room: number | null
+  /** Why a waiting job is not started yet (no room), when that is so. */
+  waiting?: string
 }
 
 export interface LocalJobRunner {
   status(): Promise<LocalJobsStatus>
   /** Change the setting (saved), and start or stop the runner to match. */
-  configure(patch: { enabled?: boolean; max?: number }): Promise<LocalJobsStatus>
+  configure(patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number }): Promise<LocalJobsStatus>
   /** Start the runner if the saved setting is on. */
   startIfReady(): Promise<void>
   stop(): Promise<void>
@@ -45,7 +52,7 @@ export interface LocalJobRunnerOpts {
   /** The rest of what a job needs (the harness binaries, the environment...); tests pass fakes. */
   deps?: Partial<Omit<RunDeps, 'home' | 'signal' | 'botDirs'>>
   botDirs?: () => Promise<string[]>
-  /** Long-poll seconds (default 25; tests 0). */
+  /** Long-poll seconds (default 5, so the room it was given is at most that old; tests 0). */
   waitS?: number
   /** Wait this long before asking again when a short poll found nothing (default a real 20 ms; tests yield instead of sleeping). */
   pause?: (ms: number) => Promise<void>
@@ -54,6 +61,23 @@ export interface LocalJobRunnerOpts {
   groupMembers?: (pgid: number) => Promise<{ pid: number; cwd: string | null }[]>
   /** Kill a whole process group (default process.kill(-pid); tests pass a fake). */
   killGroup?: (pgid: number) => void
+  /** The machine now (default: readMachine); null when it cannot be read. Tests pass fake numbers. */
+  machine?: () => Promise<MachineSample | null>
+  /** How long to wait before looking for room again (default 5 s; tests resolve it by hand). */
+  roomWait?: (signal: AbortSignal) => Promise<void>
+  now?: () => number
+}
+
+/** A started job counts at its estimated cost for this long, before the machine's numbers show it. */
+const STARTING_MS = 60_000
+
+/** This computer's memory and load now: vm_stat on macOS, /proc/meminfo on Linux; null when neither answers. */
+export async function readMachine(): Promise<MachineSample | null> {
+  const available = process.platform === 'darwin'
+    ? availableFromVmStat(await run('/usr/bin/vm_stat', []))
+    : process.platform === 'linux' ? availableFromMeminfo(await readFile('/proc/meminfo', 'utf8').catch(() => '')) : null
+  if (available === null) return null
+  return { totalMemBytes: totalmem(), availableMemBytes: available, cores: Math.max(1, cpus().length), load1: loadavg()[0] ?? 0 }
 }
 
 const run = (cmd: string, args: string[]): Promise<string> => new Promise(res => {
@@ -79,9 +103,23 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   let ac: AbortController | null = null
   let loops: Promise<void>[] = []
   const running = new Set<string>()
-  /** How many may run at once, read afresh by every slot, so a change of the cap never ends a job that is running. */
-  const cap = { max: 1 }
+  /** The folder slots in use (one per running job). */
   const active = new Set<number>()
+  /** When each recent job started: counted at its estimated cost until the machine's numbers show it. */
+  let starts: number[] = []
+  let waiting: string | undefined
+  const nowMs = o.now ?? Date.now
+
+  /** Room for more jobs now (Auto): how many (null when the machine cannot be read: then one at a time), and why not when none. */
+  const roomNow = async (c: LocalJobsConfig): Promise<{ room: number | null; start: boolean; why: string | null }> => {
+    const t = nowMs()
+    starts = starts.filter(x => t - x < STARTING_MS)
+    const m = await (o.machine ?? readMachine)().catch(() => null)
+    // The machine cannot be read: one job at a time, never a guess.
+    if (!m) return running.size === 0 ? { room: null, start: true, why: null } : { room: null, start: false, why: 'waiting for the job running here to end (this computer\'s memory and load could not be read, so one job at a time)' }
+    const r = autoRoom(m, c, { starting: starts.length, running: running.size })
+    return { room: r.room, start: r.room > 0, why: r.why }
+  }
 
   /** The job's side of the wire: this computer's own job service, as the worker's calls would reach it. */
   const linkFor = (id: string, jobKey: string): JobLink => ({
@@ -107,7 +145,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   }
 
   const sweepLeftovers = async () => {
-    const allRoots = Array.from({ length: MAX_LOCAL_JOBS }, (_, i) => localRunRoot(o.home, i))
+    const allRoots = Array.from({ length: LOCAL_SLOTS }, (_, i) => localRunRoot(o.home, i))
     // A root that is a link is not ours to sweep, nor is where it points: skip it.
     const roots: string[] = []
     for (const r of allRoots) {
@@ -151,17 +189,80 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
 
   const extraPrivateFor = async (index: number): Promise<string[]> => {
     const h = await realpath(o.home).catch(() => o.home)
-    return [join(h, 'jobs'), ...Array.from({ length: MAX_LOCAL_JOBS }, (_, i) => i).filter(i => i !== index).map(i => join(h, 'local-jobs', `run-${i}`))]
+    return [join(h, 'jobs'), ...Array.from({ length: LOCAL_SLOTS }, (_, i) => i).filter(i => i !== index).map(i => join(h, 'local-jobs', `run-${i}`))]
   }
 
-  const slot = async (signal: AbortSignal, index: number) => {
-    // A slot beyond the cap finishes what it has, then goes.
-    while (!signal.aborted && index < cap.max) {
+  /** One claimed job, run in its own folder slot. */
+  const runOne = async (signal: AbortSignal, index: number, got: NonNullable<Awaited<ReturnType<JobService['claimNext']>>>) => {
+    const { job, jobKey } = got
+    const link = linkFor(job.id, jobKey)
+    running.add(job.id)
+    try {
+      const harness = typeof job.harness === 'string' ? normalizeJobHarness(job.harness) ?? undefined : undefined
+      await (o.runJob ?? runJob)({
+        id: job.id, prompt: job.prompt, timeoutSec: job.timeoutSec, jobKey,
+        ...(job.repo ? { repo: job.repo } : {}),
+        ...(job.ref ? { ref: job.ref } : {}),
+        ...(job.allowHosts?.length ? { allowHosts: job.allowHosts } : {}),
+        // This computer's trust, for a job the owner or the owner's agents started (never one on outside input).
+        ...(job.repo ? { setup: await setupGrantFor(o.home, job) } : {}),
+        ...(await jobTrustedComputer(o.home, { worker: LOCAL_WORKER, ...(job.outside ? { outside: job.outside } : {}) }) ? { trustedComputer: true as const } : {}),
+        ...(harness ? { harness } : {}),
+        ...(job.model ? { model: job.model } : {}),
+        ...(job.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(job.maxBudgetUsd ? { maxBudgetUsd: job.maxBudgetUsd } : {}), ...(job.maxTurns ? { maxTurns: job.maxTurns } : {}) } : {}),
+        ...(job.agent ? { agent: job.agent } : {}),
+        ...(job.package ? { package: { sha256: job.package.sha256, files: job.package.files, bytes: job.package.bytes } } : {}),
+      }, link, {
+        tailnet: localTailnet, env: process.env, userHome: homedir(), localJobs: true,
+        ...o.deps, home: o.home, signal, botDirs: await (o.botDirs ?? (() => defaultBotDirs(o.home)))(),
+        // Its own folder root per slot; the job store and the other slots' folders are off limits to it.
+        jobsRoot: localRunRoot(o.home, index),
+        // Real paths (the sandbox matches those): the home resolved once, so slot roots not made yet resolve too.
+        extraPrivate: await extraPrivateFor(index),
+        onlyHarnesses: LOCAL_HARNESSES,
+        onState: st => {
+          // The setup step's group, then the agent's (setup is over and its group gone by then): each recorded as it starts.
+          if ((st.state === 'setup-started' || st.state === 'started') && st.pid) writePid(job.id, st.pid)
+          else if (st.state === 'cleaned') void rm(pidFile(job.id), { force: true }).catch(() => {})
+          o.deps?.onState?.(st)
+        },
+      }, log)
+    } catch (e) {
+      log(`job ${job.id}: ${e instanceof Error ? e.message : String(e)}`)
+      await link.finish({ status: 'failed', result: 'the runner on this computer failed before the job could run', exitCode: null }).catch(() => {})
+    } finally {
+      running.delete(job.id)
+      active.delete(index)
+      wakeUp()
+    }
+  }
+
+  /** Wake the dispatcher early (a job ended: there may be room now). */
+  let wake: (() => void) | null = null
+  const wakeUp = () => { const w = wake; wake = null; w?.() }
+  const defaultRoomWait = (signal: AbortSignal) => new Promise<void>(r => {
+    const t = setTimeout(r, 5_000)
+    wake = () => { clearTimeout(t); r() }
+    signal.addEventListener('abort', () => { clearTimeout(t); r() }, { once: true })
+  })
+
+  /** Takes a job when there is a free folder and room on the machine (Auto), checked at the moment it would start. */
+  const dispatch = async (signal: AbortSignal) => {
+    while (!signal.aborted) {
+      const c = await loadLocalJobs(o.home)
+      const free = Array.from({ length: LOCAL_SLOTS }, (_, i) => i).find(i => !active.has(i))
+      const r = await roomNow(c)
+      if (free === undefined || !r.start) {
+        waiting = free === undefined ? `waiting for one of the ${LOCAL_SLOTS} jobs running here to end` : r.why ?? undefined
+        await (o.roomWait ?? defaultRoomWait)(signal)
+        continue
+      }
+      waiting = undefined
       let got: Awaited<ReturnType<JobService['claimNext']>>
       try {
         // Stopping must not wait out a long poll: a claim that lands after it is ended, not run.
-        const claim = o.jobs.claimNext(LOCAL_WORKER, (o.waitS ?? 25) * 1000, cap.max)
-        const stopped = new Promise<null>(r => signal.addEventListener('abort', () => r(null), { once: true }))
+        const claim = o.jobs.claimNext(LOCAL_WORKER, (o.waitS ?? 5) * 1000, running.size + 1)
+        const stopped = new Promise<null>(res => signal.addEventListener('abort', () => res(null), { once: true }))
         got = await Promise.race([claim, stopped])
         if (signal.aborted) {
           void claim.then(g => g && o.jobs.finish(g.job.id, LOCAL_WORKER, g.jobKey, { status: 'failed', result: 'this computer stopped running jobs before it started', exitCode: null })).catch(() => {})
@@ -169,46 +270,13 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         }
       } catch (e) {
         log(`could not ask for work: ${e instanceof Error ? e.message : String(e)}`)
-        await new Promise(r => setTimeout(r, 5_000))
+        await new Promise(res => setTimeout(res, 5_000))
         continue
       }
-      if (!got) { if (o.waitS === 0) await (o.pause ?? (ms => new Promise<void>(r => setTimeout(r, ms))))(20); continue }
-      const { job, jobKey } = got
-      const link = linkFor(job.id, jobKey)
-      running.add(job.id)
-      try {
-        const harness = typeof job.harness === 'string' ? normalizeJobHarness(job.harness) ?? undefined : undefined
-        await (o.runJob ?? runJob)({
-          id: job.id, prompt: job.prompt, timeoutSec: job.timeoutSec, jobKey,
-          ...(job.repo ? { repo: job.repo } : {}),
-          ...(job.ref ? { ref: job.ref } : {}),
-          ...(job.allowHosts?.length ? { allowHosts: job.allowHosts } : {}),
-          ...(job.repo ? { setup: await setupGrantFor(o.home, job) } : {}),
-          ...(harness ? { harness } : {}),
-          ...(job.model ? { model: job.model } : {}),
-          ...(job.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(job.maxBudgetUsd ? { maxBudgetUsd: job.maxBudgetUsd } : {}), ...(job.maxTurns ? { maxTurns: job.maxTurns } : {}) } : {}),
-          ...(job.agent ? { agent: job.agent } : {}),
-          ...(job.package ? { package: { sha256: job.package.sha256, files: job.package.files, bytes: job.package.bytes } } : {}),
-        }, link, {
-          tailnet: localTailnet, env: process.env, userHome: homedir(), localJobs: true,
-          ...o.deps, home: o.home, signal, botDirs: await (o.botDirs ?? (() => defaultBotDirs(o.home)))(),
-          // Its own folder root per slot; the job store and the other slots' folders are off limits to it.
-          jobsRoot: localRunRoot(o.home, index),
-          // Real paths (the sandbox matches those): the home resolved once, so slot roots not made yet resolve too.
-          extraPrivate: await extraPrivateFor(index),
-          onlyHarnesses: LOCAL_HARNESSES,
-          onState: st => {
-            if (st.state === 'started' && st.pid) writePid(job.id, st.pid)
-            else if (st.state === 'cleaned') void rm(pidFile(job.id), { force: true }).catch(() => {})
-            o.deps?.onState?.(st)
-          },
-        }, log)
-      } catch (e) {
-        log(`job ${job.id}: ${e instanceof Error ? e.message : String(e)}`)
-        await link.finish({ status: 'failed', result: 'the runner on this computer failed before the job could run', exitCode: null }).catch(() => {})
-      } finally {
-        running.delete(job.id)
-      }
+      if (!got) { if (o.waitS === 0) await (o.pause ?? (ms => new Promise<void>(res => setTimeout(res, ms))))(20); continue }
+      active.add(free)
+      starts.push(nowMs())
+      loops.push(runOne(signal, free, got))
     }
   }
 
@@ -216,27 +284,28 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     const was = ac
     ac = null
     was?.abort()
+    wakeUp()
     await Promise.all(loops)
     loops = []
     active.clear()
+    waiting = undefined
   }
 
   const reconcile = async (): Promise<LocalJobsConfig> => {
     const c = await loadLocalJobs(o.home)
     if (!c.enabled) { await halt(); return c }
-    cap.max = c.max
-    if (!ac) ac = new AbortController()
-    const signal = ac.signal
-    // New slots up to the cap; slots above it retire on their own, after their job.
-    for (let i = 0; i < c.max; i++) {
-      if (active.has(i)) continue
-      active.add(i)
-      loops.push(slot(signal, i).catch(e => log(`runner stopped: ${e instanceof Error ? e.message : String(e)}`)).finally(() => active.delete(i)))
-    }
+    if (!ac) {
+      ac = new AbortController()
+      loops.push(dispatch(ac.signal).catch(e => log(`runner stopped: ${e instanceof Error ? e.message : String(e)}`)))
+    } else wakeUp() // a new share takes effect at the next look
     return c
   }
 
-  const status = async (): Promise<LocalJobsStatus> => ({ ...(await loadLocalJobs(o.home)), running: [...running] })
+  const status = async (): Promise<LocalJobsStatus> => {
+    const c = await loadLocalJobs(o.home)
+    const r = c.enabled ? await roomNow(c) : { room: null }
+    return { ...c, running: [...running], room: r.room, ...(c.enabled && waiting ? { waiting } : {}) }
+  }
 
   return {
     status,

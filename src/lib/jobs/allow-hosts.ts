@@ -79,6 +79,16 @@ function v6Bytes(raw: string): number[] | null {
   return out
 }
 
+/** One spelling for an address, so two spellings of it compare equal (IPv4-mapped IPv6 as its IPv4); null when it is not one. */
+export function addressKey(addr: string): string | null {
+  const v4 = v4Bytes(addr)
+  if (v4) return v4.join('.')
+  const b = v6Bytes(addr)
+  if (!b) return null
+  if (b.slice(0, 10).every(x => x === 0) && b[10] === 255 && b[11] === 255) return b.slice(12).join('.')
+  return b.map(x => x.toString(16).padStart(2, '0')).join('')
+}
+
 const internalV4 = ([a, b, c]: number[]): boolean =>
   a === 0 || a === 10 || a === 127 || (a === 100 && b! >= 64 && b! <= 127) || (a === 169 && b === 254) || (a === 172 && b! >= 16 && b! <= 31) ||
   (a === 192 && b === 168) || (a === 192 && b === 0 && c === 0) || (a === 198 && (b === 18 || b === 19)) || a! >= 224

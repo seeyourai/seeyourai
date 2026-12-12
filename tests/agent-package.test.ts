@@ -520,11 +520,11 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     const now = NOW
     const jobs = createJobService({ home, authDirPath: authDir(home), now: () => now, botDir: async b => (b === 'helperbot' ? agent.dir : null), localEnabled: async () => (await loadLocalJobs(home)).enabled })
     const states: string[] = []
-    const runner = createLocalJobRunner({
+    const runner = createLocalJobRunner({ machine: async () => null,
       home, jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [agent.dir],
       deps: { claudeBin: await fakeClaude(scratch), userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, now: () => now, beat: () => () => {}, onState: s => { states.push(`${s.job}:${s.state}`) } },
     })
-    await saveLocalJobs(home, { enabled: true, max: 1 })
+    await saveLocalJobs(home, { enabled: true })
     return { home, scratch, agent, cardId, jobs, runner, states, now }
   }
 

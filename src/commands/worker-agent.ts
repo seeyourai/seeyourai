@@ -26,6 +26,8 @@ import { providerUrl } from '../lib/bot/provider.ts'
 import { parseOllamaTags, runOllamaTags, sameOllamaModel } from '../lib/harness/ollama-models.ts'
 import { buildJobCommand, findHarnessBin, withJobTmp, homeDenyEntries, validateAllowHosts, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, claudeSharedTmp, jobSettings, REPO_HARNESSES, repoHarnessRefusal, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { refusedHosts, type HostResolver } from '../lib/jobs/allow-hosts.ts'
+import { trustedComputerOf } from '../lib/jobs/trusted-computers.ts'
+import { startEgressProxy, type EgressProxy } from '../lib/jobs/egress-proxy.ts'
 import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras, setupGrantOf, type SetupGrant } from '../lib/jobs/setup-phase.ts'
 import type { Dial } from '../lib/jobs/egress-proxy.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
@@ -431,7 +433,7 @@ export interface RunDeps {
   pause?: (ms: number) => Promise<void>
   log?: (line: string) => void
   /** Told as a job moves along (tests wait on it instead of a clock). */
-  onState?: (s: { job: string; state: 'started' | 'reported' | 'killed' | 'finished' | 'cleaned'; pid?: number; detail?: string; /** A live instance, not the machine's one job. */ instance?: boolean }) => void
+  onState?: (s: { job: string; /** setup-started: the repo's setup step was spawned (its pid is its process group). */ state: 'setup-started' | 'started' | 'reported' | 'killed' | 'finished' | 'cleaned'; pid?: number; detail?: string; /** A live instance, not the machine's one job. */ instance?: boolean }) => void
   /** Told each time the primary answers a poll (it is reachable and accepts this worker). */
   onConnected?: () => void
   /**
@@ -536,6 +538,8 @@ export interface WorkerJobPayload {
   allowHosts?: string[]
   /** A repo job: whether the computer that queued it trusts the repo to run a setup step, and with what (lib/jobs/setup-phase.ts). */
   setup?: SetupGrant
+  /** The primary says the owner marked this computer trusted (lib/jobs/trusted-computers.ts): the agent gets normal network. Never decided here. */
+  trustedComputer?: true
   harness?: JobHarness
   model?: string
   /** The runner the card or agent chose; absent = Claude Code (`claude -p`). */
@@ -657,7 +661,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; setup?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -698,6 +702,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
           ...(allowHostsOf(j.allowHosts).length ? { allowHosts: allowHostsOf(j.allowHosts) } : {}),
           ...(typeof j.repo === 'string' && setupGrantOf(j.setup) ? { setup: setupGrantOf(j.setup)! } : {}),
+          ...(trustedComputerOf(j.trustedComputer) ? { trustedComputer: true as const } : {}),
           ...(harness ? { harness } : {}),
           ...(typeof j.model === 'string' ? { model: j.model } : {}),
           ...(j.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(typeof j.maxBudgetUsd === 'number' ? { maxBudgetUsd: j.maxBudgetUsd } : {}), ...(typeof j.maxTurns === 'number' ? { maxTurns: j.maxTurns } : {}) } : {}),
@@ -1090,6 +1095,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   // Where an agent package is unpacked: read-only, beside the jobs' folders and never inside one.
   const pkgRoot = packageRoot(d)
   let pkgDir: string | null = null
+  /** A trusted computer's agent network: the worker's own any-host proxy, for the job's life. */
+  let openProxy: EgressProxy | null = null
   try {
     if (job.repo) {
       try {
@@ -1113,7 +1120,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       } else if (plan.kind === 'run') {
         for (const n of plan.notes) setup.step(n)
         // The owner's own command is not repeated where agents read the log; the repo's is the repo's.
-        setup.step(`Setup: ${plan.from === 'owner' ? 'the owner\'s command (--setup)' : `${plan.run.slice(0, 300)} (${JOB_JSON_PATH})`}; network: ${plan.hosts.length ? plan.hosts.join(', ') : 'none'}; limit ${Math.round(plan.timeoutSec / 60) || 1} min`)
+        setup.step(`Setup: ${plan.from === 'owner' ? 'the owner\'s command (--setup)' : `${plan.run.slice(0, 300)} (${JOB_JSON_PATH})`}; network: ${plan.open ? 'any public host over HTTPS (trusted computer)' : plan.hosts.length ? plan.hosts.join(', ') : 'none'}; limit ${Math.round(plan.timeoutSec / 60) || 1} min`)
         // Its read limits: the job's, the whole home but toolchains, shared temp folders and volumes, and every agent package
         // (this job's is unpacked only after setup and its leftovers are gone).
         const { privateDirs: jobDeny } = await jobOffLimits(d, dir, job.id, pkgRoot, true)
@@ -1124,8 +1131,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         const setupDeny = [...new Set([...jobDeny, ...holders, ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
         let shown = 0
         const out = await runSetupStep({
-          jobId: job.id, jobDir: dir, run: plan.run, hosts: plan.hosts, timeoutSec: plan.timeoutSec, readDeny: setupDeny,
+          jobId: job.id, jobDir: dir, run: plan.run, hosts: plan.hosts, ...(plan.open ? { open: true } : {}), timeoutSec: plan.timeoutSec, readDeny: setupDeny,
           path: d.env.PATH ?? '/usr/bin:/bin', signal: setup.signal, now, log,
+          // Its process group is recorded as a job's, as the agent's is (local jobs: the daemon refuses a call from inside a job).
+          onStarted: pid => d.onState?.({ job: job.id, state: 'setup-started', pid }),
           ...(d.resolveHost ? { resolve: d.resolveHost } : {}), ...(d.setupDial ? { dial: d.setupDial } : {}), ...(d.setupTimer ? { timer: d.setupTimer } : {}),
           onLine: l => {
             if (shown < MAX_SETUP_EVENT_LINES) setup.step(`setup | ${l}`)
@@ -1193,11 +1202,20 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     }
 
     const real = async (p: string) => realpath(p).catch(() => p)
+    // A trusted computer (the primary's word, sent with the job): normal network for the agent, through the worker's own proxy
+    // (any public host over HTTPS, never this computer or its network). Only Claude Code's sandbox (Claude Code, Ollama) is
+    // pointed at it; other tools keep their own closed network.
+    if (job.trustedComputer === true && (harness === 'claude' || harness === 'ollama')) {
+      // No proxy, no network: never a looser run than asked for.
+      openProxy = await startEgressProxy({ hosts: [], anyHost: true, ...(d.resolveHost ? { resolve: d.resolveHost } : {}), ...(d.setupDial ? { dial: d.setupDial } : {}) })
+        .catch((e: unknown) => { setup.step(`Trusted computer, but its network proxy could not start (${e instanceof Error ? e.message : String(e)}): this job has no network`); return null })
+      if (openProxy) setup.step('Network: normal for this job (trusted computer): any public host over HTTPS, nothing on this computer or its network')
+    } else if (job.trustedComputer === true) setup.step(`Trusted computer, but ${harness} jobs keep a closed network (only Claude Code's sandbox can be opened)`)
     // A job that may reach the network gets the rest of the user's home closed too (homeDenyEntries).
-    const { privateDirs, otherJobSet, closedRoots, denyGlobs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHostsOf(job.allowHosts).length > 0)
     const allowHosts = allowHostsOf(job.allowHosts)
-    if (allowHosts.length) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
-    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}) })
+    const { privateDirs, otherJobSet, closedRoots, denyGlobs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null)
+    if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
+    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}) })
     // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
     if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
     await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile) : settings, null, 2), { mode: 0o600 })
@@ -1519,6 +1537,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }
   } finally {
+    await openProxy?.close().catch(() => {})
     await rm(settingsFile, { force: true }).catch(() => {})
     if (sdk) await rm(keyFile, { force: true }).catch(() => {})
     await rm(join(runDir(d.home), `${job.id}.bridge`), { recursive: true, force: true }).catch(() => {})

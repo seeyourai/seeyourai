@@ -297,6 +297,8 @@ seeyourai job list [--card SYA-12]
   the allowed list: an agent asking for it is refused, a repo not on the trusted list is refused, and the owner's
   command replaces the file's `run`. Anything else gets no setup, exactly as before. A repo that is not trusted but
   has a `job.json` gets one line in the job log, "Setup skipped: repo not on the trusted list", and the job goes on.
+  On a computer the owner marked trusted, the repo list and the host lists do not apply to jobs you or your agents
+  start (see "Trusted computers"); a job on outside input keeps them.
   The worker reads the file as data, before anything runs: a link (the file or the `.seeyourai` folder), anything that
   is not a plain file, a file over 8 KB, bad JSON or an unknown key is refused with the reason, and the job fails.
   What setup can reach:
@@ -386,26 +388,104 @@ status or assignee, and the worker never touches the board.
 The primary can also run jobs itself. It is **off until you turn it on**, and only the owner can: a signed-in
 dashboard session, or `seeyourai worker local` / `seeyourai job run --on this-computer` at a terminal where you sign
 in. An agent, a limited ("No Terminal") device, the network alone and another computer are all refused, because a job
-here is a shell on this computer, and a repo checkout uses your own git credentials. It runs claude (or a local
+here is a shell on this computer, and a repo checkout uses your own git credentials. On a computer you marked
+**trusted** (see "Trusted computers"), it is on unless you turn it off, and your own agents on this computer may
+start jobs here too. In practice that means **any program on this computer** that can reach the dashboard on
+loopback can start a job here, the same as anything that can open the Terminal. A limited device, the network alone, a
+job (or its setup step) and the Terminal switch turned off are still refused. It runs claude (or a local
 Ollama model) the way a worker does: its own folder per job, no setting source, short environment, timeout, cancel,
 events, repo checkout and run record. **Codex, Grok and Antigravity jobs require a worker.**
 The computer is named `this-computer` (or `local`, `this`) and shows as "this
 computer" in runs; those three names cannot be enrolled as workers.
 
 ```sh
-seeyourai worker local on [--max 2]     # up to 2 jobs at once (default 1, at most 4)
-seeyourai worker local                  # status
+seeyourai worker local on [--memory 80] [--cpu 80]   # Auto: use up to 80% of memory and of CPU (10-95)
+seeyourai worker local                               # status: "Auto: up to 80% memory, 80% CPU"
 seeyourai worker local off
 seeyourai job run --on this-computer "run the test suite in ./app"
 ```
 
-The same switch and cap are on the Machines page, under "Jobs on this computer".
+**How many at once: Auto.** There is no count to set. Each time a job could start, the runner reads the machine:
+memory in use (`vm_stat` on macOS, `/proc/meminfo` on Linux) and the 1-minute load average against the cores. A job
+starts only if, with one more job's estimated cost added (about 2 GB of memory and one core), both stay under your
+shares: 80% of memory and 80% of CPU unless you change them. A job started in the last minute counts at that cost
+until the numbers show it. A job that waits for room says why in `job status` and on its run ("waiting for room on
+this computer (memory: 13.1 GB of 16.0 GB in use, ...)"), and starts when there is room. When no job is running, one
+may always start, so a small machine (one core at 80% is less than one job's cost) or one busy with other work still
+runs jobs, one at a time. Never more than 16 run at once, however much room there is: a safety net, not a setting. If
+the machine cannot be read, one job runs at a time. A saved count from an older release is ignored.
+
+The same switch, the shares and the room now ("Auto: up to 80% memory, 80% CPU (room for 3 now)") are on the
+Computers page, under "Jobs on this computer", with the computer's Trusted switch.
 
 ![Jobs on this computer](media/machines-local-jobs-phone.webp)
 
 A job there runs as the same user as the dashboard service, so its only walls are the job's own limits
-(below). Its folder is under `<home>/local-jobs/` (one per slot), apart from the job store, and it cannot read
+(below). Its folder is under `<home>/local-jobs/` (one per running job), apart from the job store, and it cannot read
 the job store or another running job's folder. Turning it off stops the runner, ends the job running now, and fails jobs still waiting.
+
+## Trusted computers
+
+The rules above are written for code you have not read, on a computer that may not be yours. On your own
+computers, signed in to your own accounts, they mostly get in the way. You can mark a computer **trusted** once,
+and its jobs run with normal network:
+
+```sh
+seeyourai worker trust demo-mac              # an enrolled worker
+seeyourai worker trust --this-computer       # this computer's own jobs
+seeyourai worker untrust demo-mac
+seeyourai worker trusted                     # the list (anyone may read it)
+```
+
+The same mark is the **Trusted** switch on each worker's card and under "Jobs on this computer" on the Computers
+page. Only the owner can change it: a signed-in session, or the CLI at your terminal (it asks for your PIN). An agent
+is refused. The list is kept on the primary (`<home>/job-trusted-computers.json`, `GET /api/jobs/trusted-computers`,
+owner-only `POST {"computers": ["demo-mac", "this-computer"]}`). Only an enrolled worker (or this computer) can be
+marked, and each mark is tied to that worker's enrollment: **revoking a worker removes its mark**, and a computer
+enrolled again under the same name is strict until you mark it again. A list saved before marks carried their
+enrollment is still read, by name, until you next change it.
+
+The trust is for jobs **you or your own agents** start. A job its starter labels as outside input (`--outside`, or
+`outside: mail` and the like) keeps the strict rules on a trusted computer too: no setup unless its repo is on the trusted list
+(and then with the allowed-hosts list), and a closed network for its agent.
+
+The label is set by whoever starts the job: an agent-started job with no label counts as your agent's and gets the trust,
+even if the agent was reading outside input when it started it. Mark only computers whose agents you trust that far.
+
+What changes on a trusted computer:
+
+- **Setup** runs for any repo, whether or not it is on the list of repos trusted to install, with no allowed-hosts
+  check for `job.json`'s `hosts` or `--allow-host`: it may reach any public host over HTTPS, through the same kind of
+  proxy the agent gets (below), which also asks for the job's own credentials. The sandbox still closes every other
+  connection: this computer's loopback (the dashboard), Unix sockets (tmux and others), the LAN, the tailnet and
+  link-local addresses. Its process group is recorded as a job's while it runs, so it cannot start jobs either. A repo with no
+  `.seeyourai/job.json` still gets no setup unless the owner gives `--setup`. Everything else about setup stays the
+  same: the sandbox (writes only in the checkout, never `.git`), a fresh `HOME`, a scrubbed environment with no
+  credentials, the closed system services, the process and time limits, and the sweep of what it leaves running.
+  Setup is still macOS-only.
+- **The agent** gets network: any public host over HTTPS. The worker runs a proxy on loopback for the job's
+  lifetime, and Claude Code's sandbox is pointed at it (`sandbox.network.httpProxyPort`). The proxy accepts
+  `CONNECT` to any host name on port 443, but not an address. It refuses a name that resolves to this computer (its
+  loopback or any of its own interface addresses, a public IPv6 address included) or its private network, as the
+  setup proxy does. It keeps a record of the first 200 refusals. Plain HTTP, SOCKS and other ports (git over ssh, for example) are
+  not carried. As with `--allow-host`, the rest of your home folder is closed to the job except toolchain folders.
+  Everything else stays the same: writes only in the job's folder, the private places and other jobs' folders
+  unreadable, no hooks. Only Claude Code and Ollama jobs are opened. Grok, Codex and Antigravity jobs keep their
+  own sandbox's network as before. If the proxy cannot start, the job runs with no network and says so in its log.
+  **Checked on macOS only, and not yet in a live job:** a probe ran Claude Code's sandbox with these settings and a
+  stand-in model. Its HTTPS went through the proxy, and loopback (straight or through the proxy), Unix sockets and
+  Claude Code's own SOCKS port stayed closed. Linux workers are not checked yet.
+- **Jobs on this computer** (`this-computer` trusted) are on by default, and your agents may start them there.
+
+How it travels: the primary decides when it hands out the job (the mark, and the enrollment taking the job, are read
+then) and sends `trustedComputer: true` with the job, along with an open setup grant. A worker keeps no list of its own, so it cannot mark itself.
+A primary on an older release sends nothing, and the job runs with the strict rules. A computer you have not
+marked runs exactly as described above.
+
+**The risk, plainly:** an agent with network can be steered by what it reads (a README, an issue, a web page, a
+package's install script) into sending your code, or anything else the job can read, to somewhere you did not
+intend. On a trusted computer, nothing stands between the job and the internet except the files it cannot read.
+Only mark computers you own, and run jobs there only on repos you own or would run yourself.
 
 ## Instances you can talk to
 
