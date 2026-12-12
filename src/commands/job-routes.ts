@@ -460,6 +460,32 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (done.status === 'failed') return no((done.error ?? 'info failed') + warning, 502)
     return Response.json({ worker: name, info: done.result, command: publicWorkerCommand(done) }, nostore)
   }
+  const ins = /^\/api\/workers\/([^/]+)\/inspect$/.exec(p)
+  if (ins) {
+    // Read-only, and as strict as info: the owner's signed-in session. The request carries nothing: no body is read.
+    const owner = requireOwner(ctx)
+    if (owner) return owner
+    if (req.method !== 'POST') return no('POST only', 405)
+    const name = decodeURIComponent(ins[1]!).trim().toLowerCase()
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    if (!o.workerCommands) return no('worker management is not available', 404)
+    // Refused at once for a worker whose last report does not list `inspect` (an older release): it is told to update.
+    const enq = await o.workerCommands.enqueue({ worker: name, kind: 'inspect' })
+    if (!enq.ok) return no(enq.error, enq.status)
+    const done = await o.workerCommands.get(enq.command.id, waitOf(url) || 15_000)
+    const warning = (done ?? enq.command).auditWriteFailed ? ' (audit write failed)' : ''
+    if (!done || !isCommandFinal(done.status)) {
+      // Never left waiting: withdrawn if the worker has not taken it, so it cannot hold up the commands behind it.
+      const offered = done?.status === 'queued' && done.deliveryNonce !== undefined
+      const { connected } = await o.workerCommands.cachedInfo(name, enq.command.enrollment)
+      await o.workerCommands.cancel(enq.command.id)
+      return no(offered
+        ? `${name} was sent the inspect but did not take it up: it is probably on an older release. Update it: seeyourai worker update ${name}${warning}`
+        : connected ? `${name} did not answer in time${warning}` : `${name} is not connected, so it cannot be inspected now${warning}`, 504)
+    }
+    if (done.status === 'failed') return no(commandErrorWords(done.error, name) + warning, 502)
+    return Response.json({ worker: name, inspect: done.result, command: publicWorkerCommand(done) }, nostore)
+  }
   const wm = /^\/api\/workers\/([^/]+)\/(update|restart|agent|resume)$/.exec(p)
   if (wm) {
     if (req.method !== 'POST') return no('POST only', 405)
