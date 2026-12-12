@@ -126,6 +126,14 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    page link), Sign out is `Button variant="outline" size="sm"`. The `.menu`, `.menu-btn`, `.menu-panel`, `.menu-i`, `.menu-label`,
    `.menu-badge` and `.menu-scrim` rules are gone; those names stay as marker class names the tests and media scenes look for.
    Not touched: Home's layout, the chat, Talk and Call.
+9. ✅ **Bot panels and the Terminal page** (done: `BotMemory.tsx`, `BotGroups.tsx`, `BotInstances.tsx`, `CommandInput.tsx`,
+   `views/TerminalView.tsx`): the file browser's breadcrumbs, a group's label and its options button, and the instances line
+   are ghost `Button`s (same text, `aria-expanded` and test ids); the Terminal's spawn form is `Input` and `Button`, Send and
+   Spawn default, Cancel outline, Kill (x) a ghost `icon-xs`; the sessions list, the "Terminal is off" panel and the
+   autocomplete list are `Card`; the command box is `Input`, with its own keys (arrows, Tab, Enter, Escape) unchanged. The
+   `.pinstar` rule is gone. Not moved: `TerminalRenderer` and the terminal canvas, the session rows (a clickable row, not a
+   button), and the "Create the folder" checkbox in `BrainFolderPanel.tsx` (no checkbox in the base set yet; its path box was
+   already `Input`).
 
 ## Learned on the Board and More
 

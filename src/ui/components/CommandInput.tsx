@@ -4,6 +4,8 @@
 import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { Command } from '../api.ts'
 import { MODEL_CHOICES } from '../botcmd.ts'
+import { Card } from './ui/card.tsx'
+import { Input } from './ui/input.tsx'
 
 export interface Completion { value: string; hint?: string }
 
@@ -107,9 +109,9 @@ export function CommandInput({ text, onChange, onSubmit, commands, disabled, pla
 
   return (
     <div className="relative flex-1 min-w-0">
-      <input
+      <Input
         ref={inputRef}
-        className={`${className ?? 'mono-sm'} w-full`}
+        className={className ?? 'font-mono text-xs'}
         placeholder={placeholder}
         value={text}
         disabled={disabled}
@@ -121,8 +123,8 @@ export function CommandInput({ text, onChange, onSubmit, commands, disabled, pla
         onKeyDown={onKeyDown}
       />
       {open && completing && shown.length > 0 && (
-        <div
-          className="card absolute top-full left-0 right-0 z-20 mt-1 p-1 max-h-65 overflow-y-auto"
+        <Card
+          className="absolute top-full left-0 right-0 z-20 mt-1 max-h-65 gap-0 overflow-y-auto p-1"
         >
           {shown.map((c, i) => (
             <div
@@ -135,7 +137,7 @@ export function CommandInput({ text, onChange, onSubmit, commands, disabled, pla
               {c.hint && <span className="tiny faint ml-2">{c.hint}</span>}
             </div>
           ))}
-        </div>
+        </Card>
       )}
     </div>
   )

@@ -142,17 +142,17 @@ export function FileBrowser({ bot, initialPath }: { bot: string; initialPath: st
   }
 
   const segs = path ? path.split('/') : []
-  const crumb = 'cursor-pointer border-0 bg-transparent p-0 font-mono text-[12px] text-muted-foreground hover:text-foreground hover:underline'
+  const crumb = 'h-auto min-h-8 rounded-sm p-0 font-mono text-[12px] font-normal text-muted-foreground hover:bg-transparent hover:underline'
 
   return (
     <Section title="Files" className="mt-5">
       <Card className="gap-2.5 p-4">
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[12px] text-muted-foreground">
-          <button type="button" className={`${crumb} min-h-8`} onClick={() => openDir('')}>{bot}</button>
+          <Button type="button" variant="ghost" className={crumb} onClick={() => openDir('')}>{bot}</Button>
           {segs.map((s, i) => (
             <span key={i}>
               <span className="text-faint"> / </span>
-              <button type="button" className={`${crumb} min-h-8`} onClick={() => openDir(segs.slice(0, i + 1).join('/'))}>{s}</button>
+              <Button type="button" variant="ghost" className={crumb} onClick={() => openDir(segs.slice(0, i + 1).join('/'))}>{s}</Button>
             </span>
           ))}
         </div>

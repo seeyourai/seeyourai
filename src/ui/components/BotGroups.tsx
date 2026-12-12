@@ -8,6 +8,7 @@ import { addGroup, type BotGroup, deleteGroup, renameGroup, toggleGroup } from '
 import { useSharedPoll, pollStore } from '../shared-poll.ts'
 import { SidebarGroupAction } from './ui/sidebar.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
+import { Button } from './ui/button.tsx'
 import { Input } from './ui/input.tsx'
 
 const KEY = 'bot-groups'
@@ -67,17 +68,17 @@ export function GroupLabel({ group, g, count, collapsed }: { group: BotGroup; g:
   const Chevron = collapsed ? ChevronRightIcon : ChevronDownIcon
   return (
     <div className="flex h-9 items-center pr-1 pl-1" data-testid="group-label" data-group={group.id}>
-      <button type="button" aria-expanded={!collapsed} onClick={() => g.change(c => toggleGroup(c, group.id))}
-        className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-1 text-left text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:text-fg">
+      <Button type="button" variant="ghost" aria-expanded={!collapsed} onClick={() => g.change(c => toggleGroup(c, group.id))}
+        className="h-auto min-h-9 min-w-0 flex-1 justify-start gap-1.5 rounded-md px-1 text-left text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:bg-transparent hover:text-fg">
         <Chevron className="size-3.5 flex-none" aria-hidden />
         <span className="truncate" data-testid="group-name">{group.name}</span>
         <span className="flex-none tracking-normal normal-case">{count}</span>
-      </button>
+      </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" aria-label={`${group.name} options`} className="flex size-8 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-dim hover:bg-sidebar-accent hover:text-fg">
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={`${group.name} options`} className="flex-none rounded-md text-dim hover:bg-sidebar-accent hover:text-fg">
             <EllipsisIcon className="size-4" aria-hidden />
-          </button>
+          </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={() => { setName(group.name); setEditing(true) }}>Rename</DropdownMenuItem>

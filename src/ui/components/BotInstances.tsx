@@ -52,10 +52,10 @@ export function BotInstances({ bot }: { bot: string }) {
   // One line while closed, so the chat is not pushed down on a phone; the rows open on a tap.
   return (
     <Card size="sm" className="mb-3 gap-2 px-4 py-2" data-testid="bot-instances">
-      <button type="button" className="flex w-full items-center justify-between gap-2 rounded-sm border-0 bg-transparent p-0 text-left text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={open} onClick={() => setOpen(v => !v)} data-testid="instances-toggle">
+      <Button type="button" variant="ghost" className="h-auto w-full justify-between gap-2 p-0 text-left text-sm font-normal text-foreground hover:bg-transparent" aria-expanded={open} onClick={() => setOpen(v => !v)} data-testid="instances-toggle">
         <span className="min-w-0 truncate"><span className="font-medium">{list.length} {list.length === 1 ? 'instance' : 'instances'} running</span> <span className="text-xs text-muted-foreground">{list.map(i => i.id).join(', ')}</span></span>
         <span className="shrink-0 text-xs text-muted-foreground">{open ? 'Hide' : 'Show'}</span>
-      </button>
+      </Button>
       {open && (
         <ul className="m-0 flex list-none flex-col p-0">
           {list.map(i => <Row key={i.id} bot={bot} i={i} now={q.data!.now} isOwner={q.data!.isOwner} onChanged={q.reload} />)}

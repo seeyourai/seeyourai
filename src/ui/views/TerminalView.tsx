@@ -9,6 +9,8 @@ import { TerminalRenderer } from '../components/TerminalRenderer.tsx'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { AttachHint } from '../components/AttachHint.tsx'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { TERMINAL_KEYS } from '../../lib/system/terminal-keys.ts'
 import { CommandInput } from '../components/CommandInput.tsx'
 import { TerminalModes } from '../components/FullTerminal.tsx'
@@ -43,12 +45,12 @@ function SpawnForm({ onSpawned }: { onSpawned: (session: string) => void }) {
   }
   return (
     <div className="mt-3 flex flex-col gap-1.5">
-      <input className="field" placeholder="name (optional)" value={name} onChange={e => setName(e.target.value)} disabled={busy} />
-      <input className="field" placeholder="working dir (default: home)" value={cwd} onChange={e => setCwd(e.target.value)} disabled={busy} />
-      <input className="field" placeholder="command (default: a plain shell)" value={cmd} onChange={e => setCmd(e.target.value)} disabled={busy} />
+      <Input className="font-mono text-[13px]" placeholder="name (optional)" value={name} onChange={e => setName(e.target.value)} disabled={busy} />
+      <Input className="font-mono text-[13px]" placeholder="working dir (default: home)" value={cwd} onChange={e => setCwd(e.target.value)} disabled={busy} />
+      <Input className="font-mono text-[13px]" placeholder="command (default: a plain shell)" value={cmd} onChange={e => setCmd(e.target.value)} disabled={busy} />
       <div className="row gap-1.5">
-        <button className="btn" disabled={busy} onClick={() => void spawn()}>{busy ? 'spawning…' : 'Spawn'}</button>
-        <button className="btn ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+        <Button disabled={busy} onClick={() => void spawn()}>{busy ? 'spawning…' : 'Spawn'}</Button>
+        <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
       </div>
       {err && <ErrorBox error={err} />}
     </div>
@@ -76,24 +78,26 @@ function SessionList({ sessions, active, onPick, onSpawned, onKill }: {
         <span className="row gap-1.5 flex-none">
           <span className="tag">adhoc</span>
           {/* Kill is adhoc-only (the server refuses to kill a bot session). */}
-          <button
-            className="pinstar"
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="text-faint"
             aria-label={`Kill ${name}`}
             title="Kill this ad-hoc session"
             onClick={e => { e.stopPropagation(); if (confirm(`Kill ad-hoc session ${name}?`)) onKill(name) }}
-          >✕</button>
+          >✕</Button>
         </span>
       )}
     </div>
   )
   return (
-    <div className="card split-list">
+    <Card className="split-list gap-0 p-4">
       <div className="tiny faint uppercase tracking-[.08em] mb-2">Sessions</div>
       {sessions.bots.map(b => row(b.name, b.running, false))}
       {sessions.adhoc.length > 0 && <div className="tiny faint mt-2.5 mb-1">ad-hoc</div>}
       {sessions.adhoc.map(a => row(a.name, a.running ?? true, true))}
       <SpawnForm onSpawned={onSpawned} />
-    </div>
+    </Card>
   )
 }
 
@@ -134,13 +138,13 @@ function TerminalOffPanel({ owner, onOn }: { owner: boolean; onOn: () => void })
     try { await api.setTerminal(true); onOn() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
   return (
-    <div className="card flex flex-col items-start gap-2" data-testid="terminal-off-panel">
+    <Card className="flex-col items-start gap-2 p-4" data-testid="terminal-off-panel">
       <div className="font-semibold">{view.title}</div>
       <div className="small faint">{view.body}</div>
       {view.canTurnOn && <Button disabled={busy} onClick={() => void turnOn()} data-testid="terminal-turn-on">{busy ? 'Turning on…' : 'Turn on'}</Button>}
       {err && <ErrorBox error={err} />}
       {view.canTurnOn && <a className="tiny underline" href={TERMINAL_SWITCH_HREF} data-testid="terminal-off-link">Access settings</a>}
-    </div>
+    </Card>
   )
 }
 
@@ -238,7 +242,7 @@ function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
 
       <div className="row gap-2 mt-2.5 items-start">
         <CommandInput
-          className="field"
+          className="font-mono text-[13px]"
           text={draft}
           onChange={setDraft}
           onSubmit={() => void send()}
@@ -247,9 +251,9 @@ function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
           placeholder={running ? 'type a line, Enter to send — / completes commands…' : 'session not running'}
           requireSlash
         />
-        <button className="btn" disabled={!running || sending || !draft.trim()} onClick={() => void send()}>
+        <Button disabled={!running || sending || !draft.trim()} onClick={() => void send()}>
           {sending ? 'sending…' : 'Send'}
-        </button>
+        </Button>
       </div>
       {/* Bare keys, for a picker or prompt that wants Enter, Esc or an arrow and no text. */}
       <KeyButtons disabled={!running || sending} onKey={key => void sendKey(key)} />
