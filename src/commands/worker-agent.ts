@@ -24,7 +24,7 @@ import { newWorkerKeys, parseJoinLink, peekCert, pinFingerprint, pinnedTls, prob
 import { normalizeShortCode } from '../lib/jobs/worker-tokens.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
 import { parseOllamaTags, runOllamaTags, sameOllamaModel } from '../lib/harness/ollama-models.ts'
-import { buildJobCommand, findHarnessBin, homeDenyEntries, validateAllowHosts, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
+import { buildJobCommand, findHarnessBin, withJobTmp, homeDenyEntries, validateAllowHosts, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { refusedHosts, type HostResolver } from '../lib/jobs/allow-hosts.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
@@ -44,7 +44,7 @@ import { bundleLostWhy, bundleNote, headOf, makeJobBundle, type MadeBundle } fro
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
 import { GROK_JOB_PROFILE, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
-import { makeJobDir, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
+import { makeJobDir, makeJobTmpDir, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
 import { trackJob, JOB_TAG_ENV } from '../lib/jobs/job-sweep.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { machineLockHeld, tryMachineLock, withMachineLock } from '../lib/system/machine-lock.ts'
@@ -1121,10 +1121,13 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
     const taskText = toolServer && !persistent ? withToolReminder(job.prompt) : job.prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
+    // The job's own temp folder, inside its folder (the only place its sandbox writes): TMPDIR, TMP and TEMP point there, so a
+    // repo's own tests can make temp files. Made after the checkout, which needs an empty folder.
+    const tmpDir = await makeJobTmpDir(dir)
     const cmd = sdk
       ? {
           args: sdkJobArgs({ selfRun: d.jobSdk ?? defaultSelfRun(d), claudeBin: resolved.bin, settingsFile, cwd: dir, maxBudgetUsd: clampBudget(job.maxBudgetUsd), maxTurns: clampTurns(job.maxTurns), model: job.model, promptFile, toolServer }),
-          env: sdkJobEnv(d.env),
+          env: withJobTmp(sdkJobEnv(d.env), tmpDir),
           stdin: taskText,
         }
       : buildJobCommand({
@@ -1139,6 +1142,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           ...(persistent || steer ? { streamInput: true } : {}),
           ...(toolServer ? { toolServer } : {}),
           ...(grok ? { grok } : {}),
+          tmpDir,
           ollama: resolved.ollama ? { url: resolved.ollama.url, configDir: ollamaConfigDir } : undefined,
         })
     // The Agent SDK child starts in the run folder, which the job cannot write: a repo's own bunfig.toml or .env never meets it. Claude Code itself gets the job's folder as its working folder (--cwd).

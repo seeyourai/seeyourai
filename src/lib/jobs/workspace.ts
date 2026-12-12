@@ -4,9 +4,10 @@
 // (not a symlink) whose real path sits directly in the real jobs root, and is not, holds or sits
 // inside a bot's folder or a folder with a bot's state in it. No globs, no `rm -rf` on a variable.
 
-import { lstat, mkdir, realpath, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { JOB_ID_RE } from './job-store.ts'
+import { jobTmpDir } from './job-command.ts'
 
 export const workerJobsRoot = (home: string): string => join(home, 'jobs')
 
@@ -21,6 +22,19 @@ export async function makeJobDir(home: string, id: string, rootDir?: string): Pr
   await mkdir(dir, { mode: 0o700 }) // fails if it is there already: a job never reuses a folder
   // Its real path: the sandbox and the permission rules match real paths (/tmp is /private/tmp on macOS).
   return realpath(dir)
+}
+
+/**
+ * Make the job's own temp folder (`<job folder>/.seeyourai-tmp`) after its checkout, and return its path. Whatever the repo put at
+ * that name is removed first (rm removes a link itself, never what it points to), so a link in a hostile repo can never lead the
+ * worker's writes out of the job folder. Its `.gitignore` of `*` keeps it, and itself, out of the job's commits.
+ */
+export async function makeJobTmpDir(jobDir: string): Promise<string> {
+  const dir = jobTmpDir(jobDir)
+  await rm(dir, { recursive: true, force: true })
+  await mkdir(dir, { mode: 0o700 })
+  await writeFile(join(dir, '.gitignore'), '*\n', { flag: 'wx', mode: 0o600 })
+  return dir
 }
 
 const exists = (p: string) => stat(p).then(() => true, () => false)

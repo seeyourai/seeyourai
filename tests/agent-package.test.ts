@@ -494,7 +494,7 @@ SEEN=${JSON.stringify(dir)}
 PROMPT=$(cat)
 prev=; PF=; for a in "$@"; do [ "$prev" = --settings ] && cp "$a" "$SEEN/settings.json"; [ "$prev" = --append-system-prompt-file ] && PF=$a; prev=$a; done
 PD=$(dirname "$PF")
-{ printf 'ARG:%s\\n' "$@"; echo "PWD:$(pwd)"; echo "LS:"; (cd "$(pwd)" && find . | sort); echo "PKG:"; (cd "$PD" && find . -type f | sort); echo "PROMPT-FILE:"; cat "$PF"; if (echo x > "$PD/new.txt") 2>/dev/null; then echo "PKG-WRITABLE"; else echo "PKG-READONLY"; fi; } > "$SEEN/seen.tmp" && mv "$SEEN/seen.tmp" "$SEEN/seen.txt"
+{ printf 'ARG:%s\\n' "$@"; echo "PWD:$(pwd)"; echo "ENV:TMPDIR=$TMPDIR"; echo "LS:"; (cd "$(pwd)" && find . | sort); echo "PKG:"; (cd "$PD" && find . -type f | sort); echo "PROMPT-FILE:"; cat "$PF"; if (echo x > "$PD/new.txt") 2>/dev/null; then echo "PKG-WRITABLE"; else echo "PKG-READONLY"; fi; } > "$SEEN/seen.tmp" && mv "$SEEN/seen.tmp" "$SEEN/seen.txt"
 echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"job","status":"connected"}],"plugins":[],"tools":["Bash","mcp__job__ask"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"ANTHROPIC_API_KEY","claude_code_version":"2.1.341"}'
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
 `)
@@ -543,7 +543,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     expect(seen).toContain('ARG:--setting-sources\nARG:\n')
     expect(seen).not.toContain('ARG:project')
     expect(seen).toMatch(/ARG:--append-system-prompt-file\nARG:\S+\/\.package\/j-[a-z0-9]+\/SYSTEM_PROMPT\.md\n/)
-    expect(seen).toMatch(/LS:\n\.\nPKG:/) // nothing in the job folder: the job tools talk through the run folder
+    // Nothing in the job folder but its own temp folder: the job tools talk through the run folder.
+    expect(seen).toMatch(/LS:\n\.\n\.\/\.seeyourai-tmp\n\.\/\.seeyourai-tmp\/\.gitignore\nPKG:/)
+    expect(seen).toMatch(/\nENV:TMPDIR=\S+\/j-[a-z0-9]+\/\.seeyourai-tmp\nLS:/)
     const pkg = seen.slice(seen.indexOf('PKG:'), seen.indexOf('PROMPT-FILE:'))
     for (const f of ['./AGENTS.md', './card.md', './manifest.json', './memory/tomato-plan.md', './skills/garden-log/SKILL.md']) expect(pkg).toContain(`\n${f}\n`)
     expect(seen).toContain('Rule one: be kind.')

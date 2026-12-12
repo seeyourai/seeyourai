@@ -48,7 +48,9 @@ process.env.SEEYOURAI_APP_PORT = 'off'
 // this list while the flag is set — a no-op in production (only tests set it).
 process.env.SEEYOURAI_TEST_SANDBOX = '1'
 // Where "no home given" goes (lib/core/harness-home), here and in any child that inherits this env.
-const preloadHome = mkdtempSync('/tmp/bhh-')
+// Short /tmp paths first (unix socket paths have a length limit); a sandboxed job cannot write /tmp, so then its own TMPDIR.
+const shortTemp = (prefix: string): string => { try { return mkdtempSync(`/tmp/${prefix}`) } catch { return mkdtempSync(join(tmpdir(), prefix)) } }
+const preloadHome = shortTemp('bhh-')
 process.env.SEEYOURAI_TEST_HOME = preloadHome
 // Refuse to run at all if that is not a throwaway folder outside the operator's home.
 {
@@ -70,7 +72,7 @@ process.env.SEEYOURAI_FORBIDDEN_MAIL = JSON.stringify([...forbidden])
 // to set one still can't reach the real server.
 delete process.env.TMUX
 delete process.env.TMUX_PANE
-const preloadTmuxDir = mkdtempSync('/tmp/bht-')
+const preloadTmuxDir = shortTemp('bht-')
 process.env.TMUX_TMPDIR = preloadTmuxDir
 
 // Bun.spawn and Bun.spawnSync without an `env` give the child the environment this process

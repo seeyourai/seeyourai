@@ -368,6 +368,13 @@ folder: settings, hooks, `.mcp.json`, CLAUDE.md, AGENTS.md, skills, agents, comm
 A worker older than this feature (it does not send `x-worker-features: job-tools`) is not given a job for an agent: the
 job ends at once with the reason.
 
+A job gets its own temp folder, `.seeyourai-tmp` inside its job folder, and `TMPDIR`, `TMP` and `TEMP` point there, so a
+repo's own tests that make temp files still run. The folder is inside the job folder, which the sandbox already lets the job
+write, so no new place is opened. It holds a `.gitignore` of `*`, so nothing in it is committed, and it goes when the job
+folder does. One exception: on macOS, Claude Code sets its own `TMPDIR` (`/tmp/claude-<uid>`) for the commands it runs in
+its Bash sandbox, so there `TMP` and `TEMP` reach the job but `TMPDIR` and `os.tmpdir()` do not. Codex, Grok, Antigravity
+and Claude Code on Linux use the job's folder.
+
 The tool server holds no key and no address: it writes request files in a folder in the worker's own run folder
 (`<home>/worker/run/<job>.bridge`), which the job's sandbox cannot write, and the worker sends them to the primary
 with the job's own key, which opens only that job. So the job cannot forge a request or an answer, or play tricks
