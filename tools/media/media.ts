@@ -7,7 +7,7 @@
 // demo), in headless Chrome, with the clock fixed. A new picture replaces the old only when it
 // looks different (lib/compare.ts); otherwise the old file is left as it is.
 
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import { checkChurn } from './lib/churn.ts'
@@ -41,21 +41,24 @@ if (unknown.length) {
 }
 const chosen = args.length ? scenes.filter(s => args.some(a => pick(a).includes(s))) : scenes
 
-const { leaks } = await import('../../examples/demo/kit/check.ts')
+const { leaks, pathLeaks } = await import('../../examples/demo/kit/check.ts')
 const { launch, openPage, settle } = await import('./lib/browser.ts')
 const { NOW } = await import('./lib/clock.ts')
 const { serveDocs } = await import('./lib/docs-server.ts')
 const { cwebp, encodeWebp } = await import('./lib/encode.ts')
-const { startStage } = await import('./lib/stage.ts')
+const { MEDIA_DIR, startStage } = await import('./lib/stage.ts')
 cwebp() // fail before anything starts
 dwebp()
 
 /** What a picture must not show: anything of this machine, or a temp path. The example tailnet
  *  addresses (100.64.0.x) are made up. */
 async function check(page: Page, name: string): Promise<void> {
-  const text = await page.evaluate(() => document.documentElement.outerHTML).catch(() => '')
+  // The markup and the whole rendered text (a terminal line may only be in one of them).
+  const html = await page.evaluate(() => document.documentElement.outerHTML).catch(() => '')
+  const shown = await page.evaluate(() => document.body.innerText).catch(() => '')
+  const text = `${html}\n${shown}`
   const bad = leaks(text).filter(l => !/^private address 100\.64\.0\.\d+$/.test(l))
-  for (const m of text.match(/\/(private\/)?var\/folders\/[\w/.-]+/g) ?? []) bad.push(`temp path ${m}`)
+  bad.push(...pathLeaks(text, [MEDIA_DIR, (() => { try { return realpathSync(MEDIA_DIR) } catch { return MEDIA_DIR } })()]))
   if (bad.length) throw new Error(`${name}: the page shows private data:\n  ${[...new Set(bad)].join('\n  ')}`)
 }
 
@@ -133,7 +136,7 @@ try {
             // front proxy saw. Say it is a tailnet peer, as Tailscale Serve would, or the dashboard refuses it.
             if (hostUrl && o.url.startsWith(hostUrl)) await p.context().setExtraHTTPHeaders({ 'x-forwarded-for': '100.64.0.7' })
             for (const glob of o.hold ?? []) await p.route(glob, () => {}) // never answered
-            for (const [glob, body] of Object.entries(o.answer ?? {})) await p.route(glob, r => { const e = body as { __status?: number; body?: unknown } | null; return e && typeof e.__status === 'number' ? r.fulfill({ status: e.__status, json: e.body }) : r.fulfill({ json: body }) })
+            for (const [glob, body] of Object.entries(o.answer ?? {})) await p.route(glob, async r => { if (typeof body === 'function') { const real = await r.fetch(); return r.fulfill({ response: real, json: body(await real.json()) }) } const e = body as { __status?: number; body?: unknown } | null; return e && typeof e.__status === 'number' ? r.fulfill({ status: e.__status, json: e.body }) : r.fulfill({ json: body }) })
             if (o.url !== 'about:blank') await p.goto(o.url)
             return p
           },
