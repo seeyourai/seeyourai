@@ -65,6 +65,28 @@ const busy: Omit<Shot, 'size'> = {
   final: text(WORKER_BUSY),
 }
 
+// Inspect on a worker card: its facts and the tail of its manage log (the answer stands in for the worker's reply).
+const inspect: Omit<Shot, 'size'> = {
+  ...workers,
+  answer: { '**/api/brain-folder': { path: '~/demo', source: 'config', exists: true, isGitRepo: true, remote: null, contents: { bots: 2, boards: 1, skills: 2 }, homes: [{ path: '~/demo', count: 2, isGitRepo: true, agents: ['helperbot', 'gardenbot'] }], canChange: true },
+    '**/api/workers/demo-linux/inspect*': {
+    worker: 'demo-linux',
+    inspect: {
+      version: '2026.12.40',
+      selfCheck: { status: 'passed', version: '2026.12.40' },
+      disk: { totalBytes: 500 * 1024 ** 3, freeBytes: 312 * 1024 ** 3 },
+      jobRunning: false, paused: false, uptimeSec: 3 * 86400 + 4 * 3600,
+      agents: [{ name: 'helperbot', status: 'RUNNING' }, { name: 'gardenbot', status: 'STOPPED' }],
+      log: ['[14:31:02] manage: info ok', '[14:41:07] manage: info ok', '[14:48:19] job j-0000000001 finished', '[14:52:40] self-check passed (v2026.12.40)'],
+      collectedAt: NOW - 20_000,
+    },
+    command: { id: 'c-example', worker: 'demo-linux', kind: 'inspect', status: 'done', createdAt: NOW - 25_000 },
+  } },
+  act: async page => { await page.getByTestId('worker-card-demo-linux').getByRole('button', { name: 'Inspect', exact: true }).click() },
+  then: text('self-check passed'),
+  clip: '[data-testid="worker-card-demo-linux"]',
+}
+
 // Jobs on this computer itself: on, two at once, one run done and one running.
 const localJobs = {
   ...still,
@@ -162,6 +184,8 @@ export const scenes: Scene[] = [
   shot('machines-local-jobs-desktop', 'Jobs on this computer itself, on desktop', 'local-jobs', { ...localJobs, size: [1280, 880] }),
   shot('machines-worker-phone', 'Computers with an enrolled worker instance on a phone', 'worker-management', { ...workers, size: [390, 844] }),
   shot('machines-worker-desktop', 'Computers with an enrolled worker instance on desktop', 'worker-management', { ...workers, size: [1280, 880] }),
+  shot('machines-worker-inspect-phone', 'A worker card with Inspect open on a phone: version, self-check, disk, uptime, agents and its log tail', 'worker-management', { ...inspect, size: [390, 844] }),
+  shot('machines-worker-inspect-desktop', 'A worker card with Inspect open on desktop', 'worker-management', { ...inspect, size: [1280, 880] }),
   shot('machines-add-worker-phone', 'Add worker on a phone: one join link to copy to the new worker', 'worker-management', { ...addWorker, size: [390, 844] }),
   shot('machines-add-worker-desktop', 'Add worker on desktop: one join link to copy to the new worker', 'worker-management', { ...addWorker, size: [1280, 880] }),
   shot('machines-add-worker-require-phone', 'Add worker while sign-in is off, on a phone: why it must be on, and Require sign-in', 'worker-signin-off', { ...signInStep('require', OWNER), size: [390, 844] }),

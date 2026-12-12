@@ -24,6 +24,7 @@ import { createJobService, type JobService } from '../src/lib/jobs/job-files.ts'
 import { NOTE_EVERY_MS } from '../src/lib/jobs/job-card.ts'
 import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, urlWithoutPassword, validateRepoRef, validateRepoUrl } from '../src/lib/jobs/repo.ts'
 import { commandAuditPath, commandProof, commandsDir, COMMAND_TIMEOUT_MS, createWorkerCommandService, WORKER_BUSY, type WorkerCommand, type WorkerCommandClaim, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
+import type { WorkerInspect } from '../src/lib/jobs/worker-inspect.ts'
 import { createWorkerVerifier } from '../src/lib/jobs/worker-auth.ts'
 import { inviteWorker, workerBindHost, workerEndpoint, type WorkerEndpoint } from '../src/lib/jobs/worker-invite.ts'
 import { cancelInvite, consumeInvite, countLegacyWorkers, createInvite, INVITE_TTL_MS, loadWorkers, revokeWorker, verifyWorkerToken, WORKER_TOKEN_PREFIX } from '../src/lib/jobs/worker-tokens.ts'
@@ -1212,6 +1213,57 @@ describe('the primary instance manages its worker instances', () => {
         expect(await isWorkerPaused(h.workerHome)).toBe(false)
         expect(await readSelfCheck(h.workerHome)).toBeNull()
       } finally { ac.abort(); await worker.done }
+    })
+  })
+
+  test('inspect: the real worker answers read-only, redacted, under a pause; the CLI prints it; an older worker is told to update', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+      const base = h.url + '/api/workers/worker-box'
+      // The worker's own manage log, with a secret in it that must never leave the worker.
+      const secret = `sk-ant-api03-${'e'.repeat(40)}`
+      await mkdir(join(h.workerHome, 'worker'), { recursive: true })
+      await writeFile(workerManageLogPath(h.workerHome), `${Array.from({ length: 80 }, (_, k) => `2026-12-01T00:00:00.000Z old line ${k}`).join('\n')}\n2026-12-01T00:00:01.000Z leaked ${secret}\n`)
+      // Paused: inspect still answers (it is read-only), like info.
+      await setWorkerPaused(h.workerHome, true)
+      const ac = new AbortController()
+      const worker = h.start({ signal: ac.signal, now: () => managementInfo.collectedAt, maxJobs: undefined, manage: { version: managementInfo.version, collectInfo: async () => managementInfo } })
+      try {
+        // A fresh report, so the primary knows this worker's commands.
+        expect((await fetch(base + '/info?wait=5', { method: 'POST', headers: { cookie } })).status).toBe(200)
+        const res = await fetch(base + '/inspect?wait=5', { method: 'POST', headers: { cookie } })
+        expect(res.status).toBe(200)
+        const { inspect } = await res.json() as { inspect: WorkerInspect }
+        expect(inspect).toMatchObject({ version: managementInfo.version, paused: true, jobRunning: false, agents: managementInfo.agents, collectedAt: managementInfo.collectedAt })
+        expect(inspect.log).toHaveLength(50)
+        expect(inspect.log.some(l => l.includes('leaked [redacted'))).toBe(true)
+        expect(inspect.log.at(-1)).toMatch(/action=inspect status=started/)
+        expect(JSON.stringify(inspect)).not.toContain(secret)
+        expect(await readFile(workerManageLogPath(h.workerHome), 'utf8')).toMatch(/action=inspect status=done/)
+
+        h.out.length = 0
+        expect(await h.worker(['inspect', 'worker-box'])).toBe(0)
+        const printed = h.out.join('')
+        expect(printed).toContain('Worker: worker-box')
+        expect(printed).toContain(`Version: v${managementInfo.version}`)
+        expect(printed).toContain('(paused: takes no jobs)')
+        expect(printed).toContain('gardenbot (running)')
+        expect(printed).not.toContain(secret)
+        h.out.length = 0
+        expect(await h.worker(['inspect', 'worker-box', '/etc'])).toBe(1)
+        expect(h.out.join('')).toContain('usage: seeyourai worker inspect <name>')
+      } finally { ac.abort(); await worker.done }
+
+      // The same computer on an older release: its report lists no inspect.
+      const ac2 = new AbortController()
+      const old = h.start({ signal: ac2.signal, maxJobs: undefined, manage: { collectInfo: async () => ({ ...managementInfo, commands: [] }) } })
+      try {
+        expect((await fetch(base + '/info?wait=5', { method: 'POST', headers: { cookie } })).status).toBe(200)
+        h.out.length = 0
+        expect(await h.worker(['inspect', 'worker-box'])).toBe(1)
+        expect(h.out.join('')).toContain(`worker-box is on an older release (v${managementInfo.version}) that cannot be inspected. Update it first: seeyourai worker update worker-box`)
+      } finally { ac2.abort(); await old.done }
     })
   })
 

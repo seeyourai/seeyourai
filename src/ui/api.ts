@@ -1637,6 +1637,8 @@ export const api = {
   queueWork: (body: Record<string, string>) => postJSON<{ ok: true; run: QueueRun }>('/api/queue/work', body),
   queueStop: () => postJSON<{ ok: true }>('/api/queue/stop', {}),
   workerInfo: (name: string) => postJSON<{ worker: string; info: WorkerInstanceInfo; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/info?wait=25`, {}),
+  /** Read-only health of a worker; refused (with the reason) for a worker on a release without it. */
+  workerInspect: (name: string) => postJSON<{ worker: string; inspect: WorkerInspectResult; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/inspect?wait=25`, {}),
   workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
   /** Install-wide: workers follow this computer's release on their own. Changing it is the owner's. */
   setWorkerAutoUpdate: (enabled: boolean) => postJSON<{ enabled: boolean }>('/api/workers/auto-update', { enabled }),
@@ -1732,10 +1734,24 @@ export interface WorkerInstance {
   autoUpdate?: { status: 'queued' | 'waiting' | 'done' | 'failed' | 'held'; target: string; at: number; text: string | null } | null
 }
 
+/** A worker's read-only health (lib/jobs/worker-inspect.ts WorkerInspect): redacted and capped by both computers. */
+export interface WorkerInspectResult {
+  version: string
+  selfCheck?: { status: 'running' | 'passed' | 'failed'; version: string; reason?: string }
+  disk: { totalBytes: number; freeBytes: number } | null
+  jobRunning: boolean
+  paused: boolean
+  uptimeSec: number
+  agents: { name: string; status: string }[]
+  log: string[]
+  truncated?: true
+  collectedAt: number
+}
+
 export interface WorkerManageCommand {
   id: string
   worker: string
-  kind: 'info' | 'update' | 'restart' | 'agent' | 'resume'
+  kind: 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect'
   agent?: string
   action?: 'start' | 'stop'
   status: 'queued' | 'running' | 'done' | 'failed'

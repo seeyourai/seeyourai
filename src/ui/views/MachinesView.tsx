@@ -14,7 +14,7 @@
 
 import { useState } from 'react'
 import { mergeWorkers, workerAlias } from '../computer-merge.ts'
-import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerInstance } from '../api.ts'
+import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerInspectResult, type WorkerInstance } from '../api.ts'
 import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
@@ -190,6 +190,33 @@ function formatUptime(sec: number): string {
   return `${m}m`
 }
 
+/** What Inspect brought back: the facts in one line, then the log tail as plain text (never markup). */
+function InspectPanel({ inspect: i, onClose }: { inspect: WorkerInspectResult; onClose: () => void }) {
+  const check = i.selfCheck ? `self-check ${i.selfCheck.status} on v${i.selfCheck.version}` : 'no self-check yet'
+  return (
+    <div className="mt-2.5 rounded-md border border-line p-2.5 text-xs" data-testid="worker-inspect-result">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <b>Inspect</b>
+        <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+      </div>
+      <div className="mono-sm mt-1 flex flex-wrap gap-x-3 gap-y-1 text-dim">
+        <span>v{i.version}</span>
+        <span>{check}</span>
+        <span>{i.disk ? `${formatGiB(i.disk.freeBytes)} / ${formatGiB(i.disk.totalBytes)} disk free` : 'Disk free unavailable'}</span>
+        <span>{i.jobRunning ? 'A job is running' : 'No job running'}{i.paused ? ' · paused' : ''}</span>
+        <span>Up {formatUptime(i.uptimeSec)}</span>
+        <span>Checked {relative(new Date(i.collectedAt).toISOString())}</span>
+      </div>
+      {i.selfCheck?.reason && <div className="mt-1 text-err">{i.selfCheck.reason}</div>}
+      <div className="mt-1 text-dim">
+        Agents: {i.agents.length ? i.agents.map(a => `${a.name} (${a.status.toLowerCase()})`).join(', ') : 'none'}
+      </div>
+      <div className="tiny faint mt-1.5">Last {i.log.length} lines of its manage log, secrets redacted{i.truncated ? ', shortened to fit' : ''}</div>
+      <pre className="mono-sm mt-1 max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere">{i.log.length ? i.log.join('\n') : '(empty)'}</pre>
+    </div>
+  )
+}
+
 /**
  * A worker. On its own it is a card; `embedded` (the same machine is listed as a computer) it is the
  * Worker section of that computer's card, and `alias` is the name the owner gave it when it differs.
@@ -202,6 +229,23 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
   // While a command waits: "Waiting for <worker> to connect…" until it is taken, then "Updating…" and so on.
   const [waitWords, setWaitWords] = useState<string | null>(null)
   const info = worker.info
+  const [inspected, setInspected] = useState<WorkerInspectResult | null>(null)
+
+  // Read-only: no confirmation. A worker on an older release is refused with "update it first" by the computer.
+  const inspect = async () => {
+    setBusy('inspect')
+    setNote(null)
+    setAuditWarning(false)
+    try {
+      const { inspect, command } = await api.workerInspect(worker.name)
+      setAuditWarning(command.auditWriteFailed === true)
+      setInspected(inspect)
+    } catch (e) {
+      setNote({ tone: 'err', text: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setBusy(null)
+    }
+  }
 
   const refresh = async () => {
     setBusy('info')
@@ -351,6 +395,9 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
             <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void refresh()}>
               {busy === 'info' ? 'Refreshing…' : 'Refresh'}
             </Button>
+            <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void inspect()} data-testid="worker-inspect">
+              {busy === 'inspect' ? 'Inspecting…' : 'Inspect'}
+            </Button>
             <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => setConfirmKind('update')}>
               {busy === 'update' ? (waitWords ?? 'Updating…') : 'Update'}
             </Button>
@@ -365,6 +412,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
             {waitWords} The command runs when it does, or fails after {COMMAND_TIMEOUT_MS / 60_000} minutes.
           </div>
         )}
+        {inspected && <InspectPanel inspect={inspected} onClose={() => setInspected(null)} />}
         {auditWarning && <div role="status" className="tiny mt-2 text-warn">Worker command audit write failed.</div>}
         {note && (
           <div role="status" className={`tiny mt-2 ${note.tone === 'err' ? 'text-err' : 'text-ok'}`}>

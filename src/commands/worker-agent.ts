@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { appendFile, mkdir, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
+import { appendFile, mkdir, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
 import { arch, cpus, freemem, platform, release, totalmem, uptime } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -38,7 +38,8 @@ import { withToolReminder, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPackage } from '../lib/jobs/job-store.ts'
 import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '../lib/jobs/agent-package.ts'
 import { clearSelfCheck, ensureSelfCheck, readSelfCheck, type SelfCheckRun } from '../lib/jobs/worker-self-check.ts'
-import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
+import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, WORKER_EXTRA_COMMANDS, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
+import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, type WorkerInspect } from '../lib/jobs/worker-inspect.ts'
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { bundleLostWhy, bundleNote, headOf, makeJobBundle, type MadeBundle } from '../lib/jobs/job-bundle.ts'
 import type { DiffStat } from '../lib/jobs/diff-stat.ts'
@@ -227,8 +228,8 @@ export async function authorizeWorkerCommand(
     if (!current || current.token !== primary.token || current.url !== primary.url || current.primaryNodeId !== primary.primaryNodeId || current.pin !== primary.pin) {
       throw new Error('worker enrollment changed')
     }
-    // A paused worker still hears `resume` (its way out) and `info` (so the card shows why).
-    if (claim.kind !== 'resume' && claim.kind !== 'info' && await isWorkerPaused(home)) throw new Error('worker is paused')
+    // A paused worker still hears `resume` (its way out), and `info` and `inspect` (read-only, so the owner sees why).
+    if (claim.kind !== 'resume' && claim.kind !== 'info' && claim.kind !== 'inspect' && await isWorkerPaused(home)) throw new Error('worker is paused')
     d.signal?.throwIfAborted()
   }
   await checkLocal()
@@ -1502,7 +1503,8 @@ function workerToolBin(d: RunDeps, id: AiToolId): string | null {
 }
 
 export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
-  if (d.manage?.collectInfo) return d.manage.collectInfo()
+  // The commands this release knows beyond the first set, so the primary sends only what it can answer (a test may say otherwise).
+  if (d.manage?.collectInfo) { const info = await d.manage.collectInfo(); return { ...info, commands: info.commands ?? [...WORKER_EXTRA_COMMANDS] } }
   const now = d.now ?? Date.now
   const readerKey = d.manage ?? d
   let readAiSetup = d.manage?.readAiSetup ?? workerAiSetupReaders.get(readerKey)
@@ -1546,7 +1548,50 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
     uptimeSec: Math.floor(uptime()),
     collectedAt: now(),
     ...await readSelfCheck(d.home).then(r => r ? { selfCheck: { status: r.status, version: r.version, ...(r.reason ? { reason: r.reason } : {}) } } : {}),
+    commands: [...WORKER_EXTRA_COMMANDS],
   }
+}
+
+/** The last lines of one known log file, reading at most INSPECT_LOG_READ_BYTES from its end. None when it is missing. */
+async function tailOfLog(path: string, lines: number): Promise<string[]> {
+  const fh = await open(path, 'r').catch(() => null)
+  if (!fh) return []
+  try {
+    const { size } = await fh.stat()
+    const length = Math.min(size, INSPECT_LOG_READ_BYTES)
+    const buf = Buffer.alloc(length)
+    await fh.read(buf, 0, length, size - length)
+    return lastLines(buf.toString('utf8'), lines, length < size)
+  } finally { await fh.close() }
+}
+
+/**
+ * The read-only `inspect` answer (lib/jobs/worker-inspect.ts): a fixed set of facts about this worker, its
+ * own manage log's tail redacted, capped at INSPECT_MAX_BYTES. It reads named files and the home volume's
+ * free space only: no path comes from the request and no folder is walked.
+ */
+export async function collectWorkerInspect(d: RunDeps): Promise<WorkerInspect> {
+  const now = d.now ?? Date.now
+  const [disk, log, paused, check, bots] = await Promise.all([
+    statfs(d.home).then(s => ({ totalBytes: Number(s.bsize) * Number(s.blocks), freeBytes: Number(s.bsize) * Number(s.bavail) })).catch(() => null),
+    tailOfLog(workerManageLogPath(d.home), INSPECT_LOG_LINES).catch(() => []),
+    isWorkerPaused(d.home),
+    readSelfCheck(d.home).catch(() => null),
+    d.manage?.collectInfo
+      ? d.manage.collectInfo().then(i => i.agents).catch(() => [])
+      : listBots(d.manage?.botsDir ?? join(d.home, 'bots'), d.home, d.manage?.hasSession ?? hasSession).then(b => b.map(x => ({ name: x.name, status: x.status }))).catch(() => []),
+  ])
+  return boundInspect({
+    version: currentHarnessVersion(d),
+    ...(check ? { selfCheck: { status: check.status, version: check.version, ...(check.reason ? { reason: check.reason } : {}) } } : {}),
+    disk,
+    jobRunning: machineLockHeld(workerJobLockPath(d.home)),
+    paused,
+    uptimeSec: Math.floor(uptime()),
+    agents: bots,
+    log,
+    collectedAt: now(),
+  })
 }
 
 export async function finishManagement(
@@ -1640,6 +1685,9 @@ async function runManagementCommand(
     switch (cmd.kind) {
       case 'info':
         return finish({ ok: true, result: await collectWorkerInfo(d) })
+      case 'inspect':
+        // Read-only: answered under a running job and while paused.
+        return finish({ ok: true, result: await collectWorkerInspect(d) })
       case 'update':
       case 'restart': {
         if (cmd.kind === 'update') {

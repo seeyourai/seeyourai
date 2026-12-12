@@ -11,8 +11,16 @@ import type { AiSetup, WorkerHarnessInfo } from '../ai-setup/types.ts'
 import { parseAiSetup } from '../ai-setup/validate.ts'
 import { BOT_NAME_RE } from '../bot/bot-name.ts'
 import { loadWorkers, WORKER_NAME_RE } from './worker-tokens.ts'
+import { inspectRefusal, parseWorkerInspect } from './worker-inspect.ts'
 
-export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume'
+export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect'
+
+/**
+ * The commands a worker says it knows beyond the first set (info, update, restart, agent, resume), in its info
+ * report. The primary sends one of these only to a worker that listed it: an older worker would not
+ * read the offer at all, so it is told to update instead of left waiting.
+ */
+export const WORKER_EXTRA_COMMANDS = ['inspect'] as const
 export type WorkerCommandStatus = 'queued' | 'running' | 'done' | 'failed'
 
 export interface WorkerAgentInfo {
@@ -33,6 +41,8 @@ export interface WorkerInfo {
   collectedAt: number
   /** The worker's check of the release it runs (worker-self-check.ts); absent from an older worker. */
   selfCheck?: { status: 'running' | 'passed' | 'failed'; version: string; reason?: string }
+  /** The commands it knows beyond the first set (WORKER_EXTRA_COMMANDS); absent from an older worker. */
+  commands?: string[]
 }
 
 /** The wire report comes from another machine. Validate it before rendering or caching it. */
@@ -44,7 +54,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -66,8 +76,12 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
   const check = ['running', 'passed', 'failed'].includes(sc.status as string) && text(sc.version)
     ? { status: sc.status as 'running' | 'passed' | 'failed', version: sc.version, ...(typeof sc.reason === 'string' ? { reason: sc.reason.slice(0, 200) } : {}) }
     : undefined
+  // Lenient too: a list that is not short plain names is left out (the worker is then taken as knowing none).
+  const known = Array.isArray(commands) && commands.length <= 32 && commands.every(c => typeof c === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(c))
+    ? commands as string[] : undefined
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
-    harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}) }
+    harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
+    ...(known ? { commands: known } : {}) }
 }
 
 export type WorkerCommandSpec =
@@ -78,6 +92,8 @@ export type WorkerCommandSpec =
   /** Take the worker out of its pause and run its self-check again: what `worker start` does (worker-self-check.ts). */
   | { kind: 'resume' }
   | { kind: 'agent'; agent: string; action: 'start' | 'stop' }
+  /** Read-only health (worker-inspect.ts). No arguments: the worker answers with a fixed set of facts. */
+  | { kind: 'inspect' }
 
 export interface WorkerCommand {
   id: string
@@ -167,7 +183,7 @@ export function parseCommandSpec(value: unknown): WorkerCommandSpec | null {
     if (source !== undefined && (typeof source !== 'string' || !source || source.length > 512)) return null
     return { kind, version, ...(typeof source === 'string' ? { source } : {}) }
   }
-  if (kind === 'info' || kind === 'restart' || kind === 'resume') return { kind }
+  if (kind === 'info' || kind === 'restart' || kind === 'resume' || kind === 'inspect') return { kind }
   return null
 }
 
@@ -314,6 +330,10 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       if (!spec) return { ok: false, error: 'invalid worker command', status: 400 }
       const enrolled = (await loadWorkers(o.authDirPath)).workers.find(w => w.name === worker)
       if (!enrolled) return { ok: false, error: `no worker called '${worker}' (seeyourai worker list)`, status: 404 }
+      if (spec.kind === 'inspect') {
+        const refused = inspectRefusal(worker, (await loadCachedInfo(worker, enrolled.tokenHash))?.info ?? null)
+        if (refused) return { ok: false, error: refused, status: 409 }
+      }
       let id = newCommandId()
       while (commands.has(id)) id = newCommandId()
       const command: WorkerCommand = { id, worker, enrollment: enrolled.tokenHash, ...spec, status: 'queued', createdAt: now() }
@@ -376,12 +396,14 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
         return { ok: false, error: 'command has not been claimed', status: 409 }
       }
       const info = c.kind === 'info' && body.ok === true ? parseWorkerInfo(body.result) : null
-      const ok = body.ok === true && (c.kind !== 'info' || info !== null)
+      // Checked, redacted and capped again here: what is kept and shown is never more than the cap.
+      const inspected = c.kind === 'inspect' && body.ok === true ? parseWorkerInspect(body.result) : null
+      const ok = body.ok === true && (c.kind !== 'info' || info !== null) && (c.kind !== 'inspect' || inspected !== null)
       const err = ok ? undefined : body.ok === true ? 'invalid_info' : workerCommandError(body.error)
       const ts = now()
       const next: WorkerCommand = {
         ...c, status: ok ? 'done' : 'failed', finishedAt: ts,
-        ...(ok && body.result !== undefined ? { result: info ?? body.result } : {}),
+        ...(ok && body.result !== undefined ? { result: info ?? inspected ?? body.result } : {}),
         ...(err ? { error: err } : {}),
         ...(body.auditWriteFailed === true ? { auditWriteFailed: true } : {}),
       }

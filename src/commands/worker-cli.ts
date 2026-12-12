@@ -1,6 +1,6 @@
 // `seeyourai worker <verb>` (docs/WORKERS.md). Two sides:
 //
-//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent>
+//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
 //   on the worker computer:        join [<primary> <code> | '<link>'] | status | start | stop | run | leave
 //
 // Management uses a signed-in dashboard session obtained at the local terminal.
@@ -11,6 +11,7 @@ import type { Tailnet } from '../lib/access/host-credential.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { COMMAND_TIMEOUT_MS, commandErrorWords, isCommandFinal, type WorkerCommand, type WorkerCommandSpec, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
+import { inspectLines, parseWorkerInspect } from '../lib/jobs/worker-inspect.ts'
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
@@ -53,7 +54,7 @@ export interface WorkerCliDeps {
   peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
 }
 
-const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -114,7 +115,7 @@ async function runPrimaryCommand(
 ): Promise<{ ok: true; command: WorkerCommand } | { ok: false; error: string }> {
   const r = await asOwner<{ ok: true; command: WorkerCommand } | { ok: false; error: string }>(d, aDir, 'manage workers', async call => {
     const path = `/api/workers/${encodeURIComponent(worker)}`
-    const reply = await call(`${path}/${spec.kind}`, spec, spec.kind === 'info' ? 20_000 : 10_000)
+    const reply = await call(`${path}/${spec.kind}`, spec, spec.kind === 'info' || spec.kind === 'inspect' ? 20_000 : 10_000)
     const queued = await reply.json().catch(() => null) as { command?: WorkerCommand; error?: string; connected?: boolean } | null
     if (!reply.ok || !queued?.command) return { ok: false, error: queued?.error ?? 'could not queue worker command' }
     const deadline = now() + COMMAND_TIMEOUT_MS
@@ -301,6 +302,20 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         `Agents: ${agents.length ? agents.join(', ') : 'none'}`,
         '',
       ].join('\n'))
+      return 0
+    }
+    case 'inspect': {
+      // Read-only health, the same owner sign-in as info. No path or option: the worker answers with a fixed set of facts.
+      const raw = rest[0]
+      if (!raw || rest.length > 1) { d.write('usage: seeyourai worker inspect <name>\n'); return 1 }
+      const name = raw.trim().toLowerCase()
+      if (!WORKER_NAME_RE.test(name)) { d.write(`seeyourai: bad worker name '${raw}'\n`); return 1 }
+      const r = await runPrimaryCommand(d, aDir, now, name, { kind: 'inspect' })
+      if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      if (r.command.status === 'failed') { d.write(`seeyourai: ${commandErrorWords(r.command.error, name)}\n`); return 1 }
+      const i = parseWorkerInspect(r.command.result)
+      if (!i) { d.write(`seeyourai: ${commandErrorWords('invalid_info', name)}\n`); return 1 }
+      d.write(`${inspectLines(name, i).join('\n')}\n`)
       return 0
     }
     case 'update': {

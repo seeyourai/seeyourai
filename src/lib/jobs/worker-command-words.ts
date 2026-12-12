@@ -24,5 +24,5 @@ export function commandErrorWords(error: string | undefined, worker: string): st
 /** What the Update / Restart button says while the owner waits: the worker is not there yet, or it is working on it. */
 export function commandWaitWords(kind: string, status: string, connected: boolean | undefined, worker: string): string {
   if (status === 'queued' && connected === false) return `Waiting for ${worker} to connect…`
-  return kind === 'update' ? 'Updating…' : kind === 'restart' ? 'Restarting…' : kind === 'resume' ? 'Resuming…' : 'Working…'
+  return kind === 'update' ? 'Updating…' : kind === 'restart' ? 'Restarting…' : kind === 'resume' ? 'Resuming…' : kind === 'inspect' ? 'Inspecting…' : 'Working…'
 }

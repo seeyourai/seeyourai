@@ -505,6 +505,7 @@ arbitrary shell or file transfer is allowed):
 
 ```sh
 seeyourai worker info demo-linux                 # version, OS, CPU/RAM/disk, harnesses, agents, uptime
+seeyourai worker inspect demo-linux              # read-only health: version, self-check, disk, job, agents, log tail
 seeyourai worker update demo-linux               # run worker's own `seeyourai update` (owner at terminal)
 seeyourai worker restart demo-linux              # restart the worker's dashboard service (owner at terminal)
 seeyourai worker agent demo-linux stop helperbot # stop an agent on the worker (owner at terminal)
@@ -517,6 +518,12 @@ seeyourai worker agent demo-linux start helperbot
 - A command sent while the worker is not connected waits for it: the Update or Restart button says
   "Waiting for <worker> to connect…", and the worker gets it when it connects again. If it does not
   connect within 10 minutes, the command fails with "did not connect", and nothing runs.
+- `inspect` is read-only and takes no path or option. The worker answers with its version and last
+  self-check, free disk on its home volume, whether a job is running, its uptime, its agents (up or
+  down), and the last 50 lines of its own manage log with secrets redacted. The answer is capped at
+  16 KB, and the primary checks and redacts it again. It works while the worker is paused or busy.
+  A worker on a release older than `inspect` is not sent it: the command says to update it first.
+  The Computers page has an **Inspect** button on each worker.
 - If the primary dashboard restarts, issue any pending management command again. The primary keeps
   live authorizations in memory and writes the command IDs and outcomes to its audit log.
 - `update` always runs the worker's own `seeyourai update` to the newest official release (auto-update: to the primary's own release) with its
