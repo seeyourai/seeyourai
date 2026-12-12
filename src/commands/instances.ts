@@ -42,6 +42,8 @@ import { appendMessage, createThread } from './chat.ts'
 import { noticeFor, partOf, takeDueNotices, queueNotice, wasAnnounced } from '../lib/jobs/brain-notice.ts'
 import { CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, readChange, realGit, saveChange, type Git } from '../lib/jobs/brain-changes.ts'
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
+import { isRunnerChoice, jobLimits, RUNNER_CHOICES } from '../lib/jobs/job-runner.ts'
+import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { NOTE_EVERY_MS } from '../lib/jobs/job-card.ts'
 import { paneFree } from '../lib/bot/pane-free.ts'
@@ -104,7 +106,7 @@ export interface InstanceDeps {
 }
 
 export interface InstanceService {
-  start(o: { agent: string; task: string; forkSession?: string; tool?: string; tier?: string; on?: string; outside?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
+  start(o: { agent: string; task: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
   list(o?: { agent?: string; all?: boolean }): Promise<Instance[]>
   get(id: string): Promise<Instance | null>
   end(id: string, o?: { reason?: string; by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
@@ -116,7 +118,7 @@ export interface InstanceService {
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; forkSession?: string; tool?: string; tier?: string; on?: string; outside?: string }
+interface StartArgs { agent: string; task: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string }
 const TASK_MAX = 2000
 /** Ended records are kept this long, then removed. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
@@ -202,13 +204,15 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   }
 
   /** An instance on a worker: its job is the carrier. Nothing of the brain folder or the owner's credentials goes: the worker gets the agent package and uses its own sign-in. */
-  async function startRemote(a: StartArgs, agent: string, task: string, info: { dir: string }) {
+  async function startRemote(a: StartArgs, agent: string, task: string, info: { dir: string; declared?: Record<string, string> }) {
     const jobs = o.jobs
     if (!jobs) return { ok: false as const, error: 'an instance on a worker needs the dashboard service: start it from the dashboard, or with this computer\'s daemon running' }
     const on = (a.on ?? '').trim().toLowerCase()
     if (!WORKER_NAME_RE.test(on)) return { ok: false as const, error: `'${a.on}' is not a worker name (seeyourai worker list)` }
     if (a.tier !== undefined || a.forkSession !== undefined) return { ok: false as const, error: 'an instance on another computer takes neither --tier nor --fork-session yet' }
     if (a.tool !== undefined && parseInstanceTool(a.tool) !== 'claude') return { ok: false as const, error: 'an instance on another computer runs on Claude Code' }
+    const runner = a.runner === 'agent-sdk' ? ('agent-sdk' as const) : undefined
+    const limits = runner === 'agent-sdk' ? jobLimits({ decl: info.declared, owner: await readOwnerLimits(o.home) }) : undefined
     const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const inst: Instance = { id, agent, task, base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, tool: 'claude', remote: { worker: on, job: '', after: 0 }, questions: [] }
@@ -221,6 +225,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       await save(inst)
       const made = await jobs.create({
         worker: on, prompt: instanceHeader(inst, undefined, on), askedBy: agent, startedBy: agent, instance: id,
+        ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
         ...(a.outside ? { outside: a.outside } : {}),
         buildPackage: jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES }),
       })
@@ -285,7 +290,9 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!info) return { ok: false as const, error: `no agent '${agent}' on this computer` }
     if (info.restricted) return { ok: false as const, error: `${agent} is a restricted agent: a copy of it would not be restricted. Instances are not made of restricted agents.` }
     if ((await all()).filter(i => i.agent === agent && i.state === 'running').length >= MAX_RUNNING_PER_AGENT) return { ok: false as const, error: `${agent} already has ${MAX_RUNNING_PER_AGENT} instances running: end one first` }
+    if (a.runner !== undefined && !isRunnerChoice(a.runner)) return { ok: false as const, error: `runner must be one of ${RUNNER_CHOICES.join(', ')}` }
     if (a.on !== undefined) return startRemote(a, agent, task, info)
+    if (a.runner === 'agent-sdk') return startRemote({ ...a, on: LOCAL_WORKER }, agent, task, info)
     // The tool: named (--tool), or by tier (--tier: the tier's route, skipping a tool with no plan left), or the agent's own.
     if (a.tool !== undefined && a.tier !== undefined) return { ok: false as const, error: 'name a tool (--tool) or a tier (--tier), not both' }
     let tool: InstanceTool

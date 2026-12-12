@@ -518,16 +518,16 @@ MCP server other than the job's own, a plugin that is not built in, a tool outsi
 or agent that does not ship with Claude Code, no sandbox, a permission mode other than `dontAsk`, or a key from a helper program.
 The check also stops a job whose first event is not that report, or whose report does not arrive within 45 seconds. It detects after Claude Code has started, so a hook or key helper would already have run: the real protection is `--setting-sources ''` plus `--strict-mcp-config`, and this check is a second net that makes a failure of that visible. (`bot` on the answer route is self-declared: it prevents mistakes, not a hostile local caller.) (A new Claude Code release that adds a bundled skill or command may need `src/lib/jobs/init-guard.ts` updated.)
 
-## Which runner a job uses, and what it is billed to
+## Which harness a job uses, and what it is billed to
 
-A job runs on one of two runners, both Claude. The record of every job (the Runs lists and the card's job box) says which, what it was billed to, and what it cost, in small text.
+A Claude job runs on one of two harnesses: **Claude Code — your plan** (`runner: 'claude-code'`, default) or **Claude Agent SDK — API key, billed per token, up to $N** (`runner: 'agent-sdk'`). Every harness/tool picker in the dashboard (Run now, Work the queue, the agent's Runs on setting, and Start a copy) lists them as two separate options, and picking the Claude Agent SDK maps onto `runner: 'agent-sdk'` on the wire. The record of every job (Run rows, job notices, and cards) always says which harness ran and what paid for it (for example, `Claude Agent SDK · API key · $0.42` vs `Claude Code · plan`).
 
-| Runner | Billed to | Notes |
+| Harness (`runner`) | Billed to | Notes |
 |---|---|---|
 | `claude-code` (default) | Whatever the computer is logged in with (usually its plan; shown as unknown until set) | `claude -p`. A cost shown beside a plan is the list price of what it used, not a charge. |
-| `agent-sdk` | An Anthropic API key | The Claude Agent SDK. Use it when a plan is near its limit, or when you want a job paid by key. |
+| `agent-sdk` | An Anthropic API key | The Claude Agent SDK. It uses an Anthropic API key and its credit, not your plan. Use it when a plan is near its limit, or when you want a job paid by key. |
 
-The runner is chosen in this order: `--runner` on `seeyourai job run`, else a label on the card (`runner:agent-sdk` or `runner:claude-code`), else the agent's own "Runs on" setting (an agent that runs on the Agent SDK sends its jobs there), else `claude-code`. A label that names no runner is refused, not guessed. Codex, Antigravity and Grok jobs keep their `--harness` setting and have no runner choice.
+The harness/runner is chosen in this order: `--runner` on `seeyourai job run` (or the dashboard picker), else a label on the card (`runner:agent-sdk` or `runner:claude-code`), else the agent's own "Runs on" setting (an agent that runs on the Claude Agent SDK sends its jobs there), else `claude-code`. A label that names no runner is refused, not guessed. Codex, Antigravity and Grok jobs keep their `--harness` setting and have no runner choice.
 
 An Agent SDK job has exactly the limits of a Claude Code job: the same tools, only the job's own tool server, no user, project or local settings, plugins, hooks, MCP servers or memory (a `CLAUDE.md`, `.mcp.json` or `.claude/settings.json` planted in the job's folder does not load), its own folder as the working folder, the same deny rules and Bash sandbox, the same environment allowlist, and the same time limit. The worker checks the real start-up report of Claude Code before the job does anything, and stops the job if more was loaded than asked for, or if the key did not come from the job's key file. If a limit cannot be held, the job is refused with the reason, never run looser.
 

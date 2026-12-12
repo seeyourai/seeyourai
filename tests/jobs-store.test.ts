@@ -216,7 +216,7 @@ describe('the card', () => {
     const ev: JobEvent[] = [{ type: 'progress', text: 'Reading the code' }, { type: 'tool', text: 'Bash' }]
     let r = apply(j, ev, T0 + NOTE_EVERY_MS)
     expect(r.actions).toEqual([
-      { action: 'note', id: 'TASK-7', text: 'Started on worker-box, job j-abc123.' },
+      { action: 'note', id: 'TASK-7', text: 'Started on worker-box, job j-abc123. (Claude Code · billing unknown)' },
       { action: 'note', id: 'TASK-7', text: 'Reading the code' },
     ])
     j = r.job
@@ -246,7 +246,7 @@ describe('the card', () => {
   test('cancelled before a worker took it: no "started" note, one closing note', () => {
     const c = withCard(requestCancel(queued(), T0 + 5))
     const r = apply(c, [], T0 + 6)
-    expect(r.actions).toEqual([{ action: 'note', id: 'TASK-7', text: 'Job j-abc123 on worker-box was cancelled.\n\nFull log: seeyourai job logs j-abc123' }])
+    expect(r.actions).toEqual([{ action: 'note', id: 'TASK-7', text: 'Job j-abc123 on worker-box was cancelled. (Claude Code · billing unknown)\n\nFull log: seeyourai job logs j-abc123' }])
   })
   test('failed: the reason is on the closing note', () => {
     const f = withCard(sweep(running(), T0 + 5000, false))

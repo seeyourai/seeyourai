@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usernameFromName } from '../../lib/bot/display-name.ts'
+import { AGENT_SDK_HINT, agentSdkOptionLabel, CLAUDE_CODE_OPTION_LABEL } from '../harness-choices.ts'
 import { api, ApiError, type BotModelInfo, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn, type RunsOnId } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
@@ -181,14 +182,15 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
 
         <Section title="Runs on" className="mt-4">
           <div role="radiogroup" aria-label="Runs on">
-            {availableHarnesses.flatMap(h => (h.id === 'claude-agent-sdk' ? [] : [{ ...h, id: h.id }])).map(h => (
-              <Pick key={h.id} name="nb-on" checked={runsOn === h.id} onChange={() => set({
+            {availableHarnesses.map(h => (
+              <Pick key={h.id} name="nb-on" hint={h.id === 'claude-agent-sdk' ? AGENT_SDK_HINT : undefined} checked={runsOn === h.id} onChange={() => set({
                 provider: h.id === 'ollama' ? 'ollama' : 'claude',
-                harness: h.id === 'claude-code' || h.id === 'ollama' ? undefined : h.id,
+                harness: h.id === 'claude-code' || h.id === 'ollama' || h.id === 'claude-agent-sdk' ? undefined : h.id,
                 consent: false,
                 ...(h.id !== runsOn && (h.id === 'codex' || codex) ? { model: '', effort: '' } : {}),
               })}>
-                {h.label} <span className="text-[11px] text-faint">{RUNS_ON_HINT[h.id]}</span>
+                {h.id === 'claude-code' ? CLAUDE_CODE_OPTION_LABEL : h.id === 'claude-agent-sdk' ? agentSdkOptionLabel() : h.label}
+                {h.id !== 'claude-code' && h.id !== 'claude-agent-sdk' && <>{' '}<span className="text-[11px] text-faint">{RUNS_ON_HINT[h.id]}</span></>}
               </Pick>
             ))}
           </div>

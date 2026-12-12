@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { DEFAULT_FORM, queueRequest, readyWords, SLOT_CHOICES, WINDOW_CHOICES, type QueueForm } from '../work-queue.ts'
+import { AGENT_SDK_HINT, claudeHarnessOptions } from '../harness-choices.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card as UiCard } from '@/components/ui/card'
@@ -42,6 +43,16 @@ export function WorkQueueBox({ bot }: { bot: string }) {
       <div className="text-sm [overflow-wrap:anywhere]" data-testid="work-queue-status">{mine ? s.words : `The queue is being worked for ${run!.options.bot}.`}</div>
       {!active && (
         <div className="flex flex-col gap-3" data-testid="work-queue-form">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="wq-runner">Harness</Label>
+            <Select value={form.runner || 'claude-code'} onValueChange={v => set({ runner: v as QueueForm['runner'] })}>
+              <SelectTrigger id="wq-runner" className="w-full max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11"><SelectValue /></SelectTrigger>
+              <SelectContent position="popper" align="start">
+                {claudeHarnessOptions({ maxBudgetUsd: Number(form.maxUsd) || undefined }).map(c => <SelectItem key={c.value} value={c.value} className="max-desk:min-h-11 pointer-coarse:min-h-11">{c.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {(form.runner || 'claude-code') === 'agent-sdk' && <div className="text-xs text-muted-foreground" data-testid="wq-sdk-hint">{AGENT_SDK_HINT}</div>}
+          </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="wq-window">When</Label>
             <Select value={form.window} onValueChange={v => set({ window: v as QueueForm['window'] })}>

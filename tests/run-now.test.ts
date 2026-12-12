@@ -240,11 +240,11 @@ describe('the notice text', () => {
 
   test('each outcome stands alone: what, which card, where, how long', () => {
     const say = (j: Job, ev: JobEvent[] = []) => { const kind = noticeKind(j, ev); return kind && noticeText({ job: j, kind, title: 'Fix the call button', events: ev }) }
-    expect(say(job(), [pr])).toBe('Job notice: SYA-12 *Fix the call button*: PR #340 ready (job on demo-linux, 14 min). https://github.com/example-org/demo/pull/340')
-    expect(say(job())).toBe('Job notice: SYA-12 *Fix the call button*: done, ready for you to check (job on demo-linux, 14 min).')
-    expect(say(job({ outcome: 'blocked', result: 'Which\nlanguage\nfor the labels?' }))).toBe('Job notice: SYA-12 *Fix the call button*: blocked, it needs an answer (job on demo-linux, 14 min). Question from the job: "Which language for the labels?"')
-    expect(say(job({ status: 'failed', reason: 'the worker disconnected' }))).toBe('Job notice: SYA-12 *Fix the call button*: failed (job on demo-linux, 14 min). Reason given: "the worker disconnected"')
-    expect(say(job({ worker: LOCAL_WORKER, endedAt: 20_000 }))).toBe('Job notice: SYA-12 *Fix the call button*: done, ready for you to check (job on this computer, under a minute).')
+    expect(say(job(), [pr])).toBe('Job notice: SYA-12 *Fix the call button*: PR #340 ready (job on demo-linux, Claude Code · billing unknown, 14 min). https://github.com/example-org/demo/pull/340')
+    expect(say(job())).toBe('Job notice: SYA-12 *Fix the call button*: done, ready for you to check (job on demo-linux, Claude Code · billing unknown, 14 min).')
+    expect(say(job({ outcome: 'blocked', result: 'Which\nlanguage\nfor the labels?' }))).toBe('Job notice: SYA-12 *Fix the call button*: blocked, it needs an answer (job on demo-linux, Claude Code · billing unknown, 14 min). Question from the job: "Which language for the labels?"')
+    expect(say(job({ status: 'failed', reason: 'the worker disconnected' }))).toBe('Job notice: SYA-12 *Fix the call button*: failed (job on demo-linux, Claude Code · billing unknown, 14 min). Reason given: "the worker disconnected"')
+    expect(say(job({ worker: LOCAL_WORKER, endedAt: 20_000 }))).toBe('Job notice: SYA-12 *Fix the call button*: done, ready for you to check (job on this computer, Claude Code · billing unknown, under a minute).')
   })
   test('stopped by the owner: no notice; stopped by the clock: a failure; open: none', () => {
     expect(noticeKind(job({ status: 'cancelled', reason: 'cancelled' }), [])).toBeNull()
@@ -316,7 +316,7 @@ describe('told once, at the end, by the harness', () => {
     expect(t.told).toEqual([])
     await t.runToEnd(t.jobs, job.id, { status: 'done', links: ['https://github.com/example-org/demo/pull/340'] })
     // This job has no repo of its own, so a pull request link it reports is not taken for one: done, no link.
-    expect(t.told).toEqual([{ agent: 'helperbot', text: `Job notice: ${t.cardId} *Fix the call button*: done, ready for you to check (job on this computer, 14 min).` }])
+    expect(t.told).toEqual([{ agent: 'helperbot', text: `Job notice: ${t.cardId} *Fix the call button*: done, ready for you to check (job on this computer, Claude Code · billing unknown, 14 min).` }])
     expect(t.mailed.map(m => [m.agent, m.job])).toEqual([['helperbot', job.id]])
     // More sweeps, reads and a repeated finish change nothing.
     await t.jobs.sweepAll()
@@ -333,7 +333,7 @@ describe('told once, at the end, by the harness', () => {
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'x', repo: 'https://github.com/example-org/demo.git', askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId } })
     if (!made.ok) throw new Error(made.error)
     await t.runToEnd(t.jobs, made.job.id, { status: 'done', links: ['https://evil.example/example-org/demo/pull/9', 'https://github.com/example-org/demo/pull/340'] })
-    expect(t.told.map(x => x.text)).toEqual([`Job notice: ${t.cardId} *Fix the call button*: PR #340 ready (job on this computer, 14 min). https://github.com/example-org/demo/pull/340`])
+    expect(t.told.map(x => x.text)).toEqual([`Job notice: ${t.cardId} *Fix the call button*: PR #340 ready (job on this computer, Claude Code · billing unknown, 14 min). https://github.com/example-org/demo/pull/340`])
   })
 
   test('Run now refuses a Done card and a card assigned to the person, and nothing is queued', async () => {
@@ -582,5 +582,15 @@ describe('an API-key job (the Agent SDK runner)', () => {
     const j = (await r.json()) as { problem?: string; keyFrom?: string }
     expect(j.problem).toContain('BOT_JOBS_FROM=* is not accepted')
     expect(billedWords({ billed: true, maxBudgetUsd: 5, maxTurns: 100, keyFrom: 'none', ...(j.problem ? { problem: j.problem } : {}) })).toContain('BOT_JOBS_FROM=* is not accepted')
+  })
+
+  test('Run now and terms accept an explicit runner choice (agent-sdk or claude-code)', async () => {
+    const t = await setup()
+    const termsReq = new Request(`http://x/api/jobs/terms?bot=helperbot&card=${t.cardId}&runner=agent-sdk`)
+    const termsRes = (await jobRoutes(termsReq, new URL(termsReq.url), owner, { seeyouraiHome: t.home, botsDir: join(t.home, 'bots'), jobs: t.jobs, identify: async () => null }))!
+    expect(await termsRes.json()).toMatchObject({ billed: true, maxBudgetUsd: 5, maxTurns: 100 })
+    const runRes = await t.post('/api/jobs/run-now', { bot: 'helperbot', card: t.cardId, runner: 'agent-sdk', maxBudgetUsd: 5, maxTurns: 100 })
+    expect(runRes.status).toBe(201)
+    expect((await runRes.json() as { job: Job }).job).toMatchObject({ runner: 'agent-sdk', billing: 'api-key' })
   })
 })

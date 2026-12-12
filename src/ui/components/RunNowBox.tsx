@@ -8,6 +8,7 @@ import { placedWords } from '../../lib/jobs/run-record.ts'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { billedWords, jobOfCard, jobWords, isOpenJob, placementWords } from '../run-now.ts'
+import { AGENT_SDK_HINT, claudeHarnessOptions } from '../harness-choices.ts'
 import { runLine } from '../run-rows.ts'
 import { runState } from '../run-rows.ts'
 import { isHuman, type BoardTask } from '../../lib/bot/board-model.ts'
@@ -19,7 +20,9 @@ import { MODEL_CHOICES } from '../botcmd.ts'
 
 export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
   const poll = usePoll(() => api.jobs({ agent: bot, card: task.id }), 8_000, [bot, task.id])
-  const terms = usePoll(() => api.jobTerms(bot, task.id).catch(() => null), 60_000, [bot, task.id, task.labels.join('|')])
+  // Harness: '' = follow the card's label or the agent's Runs on, else 'claude-code' | 'agent-sdk'.
+  const [runner, setRunner] = useState<'' | 'claude-code' | 'agent-sdk'>('')
+  const terms = usePoll(() => api.jobTerms(bot, task.id, runner || undefined).catch(() => null), 60_000, [bot, task.id, task.labels.join('|'), runner])
   const tiers = usePoll(() => api.modelTiers().catch(() => null), 120_000, [])
   // Run with: '' = the usual, `tier:<id>`, or `model:<id>`.
   const [runWith, setRunWith] = useState('')
@@ -50,7 +53,7 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
     try {
       const [kind, value] = runWith.split(':') as [string, string]
       const asked = kind === 'tier' ? { tier: value } : kind === 'model' ? { model: value } : {}
-      await api.runNow(bot, task.id, { ...(terms.data?.billed ? { ...(terms.data.maxBudgetUsd !== undefined ? { maxBudgetUsd: terms.data.maxBudgetUsd } : {}), ...(terms.data.maxTurns !== undefined ? { maxTurns: terms.data.maxTurns } : {}) } : {}), ...asked, ...(where ? { on: where } : {}) })
+      await api.runNow(bot, task.id, { ...(terms.data?.billed ? { ...(terms.data.maxBudgetUsd !== undefined ? { maxBudgetUsd: terms.data.maxBudgetUsd } : {}), ...(terms.data.maxTurns !== undefined ? { maxTurns: terms.data.maxTurns } : {}) } : {}), ...asked, ...(where ? { on: where } : {}), ...(runner ? { runner } : {}) })
       poll.reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -97,8 +100,19 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
       return d ? { value: c, label: `${label} (${d.reason})`, disabled: true } : { value: c, label }
     }),
   ]
+  const selectedRunner = runner || (terms.data?.billed ? 'agent-sdk' : 'claude-code')
+  const harnessOptions = claudeHarnessOptions({
+    maxBudgetUsd: terms.data?.maxBudgetUsd,
+    claudeDisabled: allDry ? claudeDry[0]!.reason : undefined,
+  }).map(o => (o.disabled && o.reason ? { ...o, label: `${o.label} (${o.reason})` } : o))
   return (
     <div className="flex flex-col gap-2" data-testid="run-now">
+      {!open && canRun && (
+        <div className="flex flex-col gap-1">
+          <Choice label="Harness" value={selectedRunner} options={harnessOptions} onChange={v => setRunner(v as 'claude-code' | 'agent-sdk')} />
+          {selectedRunner === 'agent-sdk' && <div className="text-xs text-muted-foreground" data-testid="run-now-sdk-hint">{AGENT_SDK_HINT}</div>}
+        </div>
+      )}
       {!open && canRun && <Choice label="Run with" value={runWith} options={runWithOptions} onChange={setRunWith} />}
       {!open && canRun && <Choice label="Where" value={where} options={whereOptions} onChange={setWhere} />}
       <div className="flex flex-wrap items-center gap-3">

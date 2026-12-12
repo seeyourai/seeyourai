@@ -86,10 +86,10 @@ describe('shown where the owner looks', () => {
   test('the notice says the counts, never a file name', () => {
     const j = job()
     const text = noticeText({ job: j, kind: noticeKind(j, [])!, title: 'Fix the call button', events: [] })
-    expect(text).toBe('Job notice: SYA-12 *Fix the call button*: done, ready for you to check (job on demo-linux, 14 min). Commits: 3 files changed, +120 -14.')
+    expect(text).toBe('Job notice: SYA-12 *Fix the call button*: done, ready for you to check (job on demo-linux, Claude Code · billing unknown, 14 min). Commits: 3 files changed, +120 -14.')
     expect(text).not.toContain('src/app.ts')
     const failed = job({ status: 'failed', reason: 'the worker disconnected' })
-    expect(noticeText({ job: failed, kind: 'failed', events: [] })).toContain('failed (job on demo-linux, 14 min). Commits: 3 files changed, +120 -14. Reason given:')
+    expect(noticeText({ job: failed, kind: 'failed', events: [] })).toContain('failed (job on demo-linux, Claude Code · billing unknown, 14 min). Commits: 3 files changed, +120 -14. Reason given:')
     const none = job({ diffStat: undefined })
     expect(noticeText({ job: none, kind: 'done', events: [] })).not.toContain('Commits:')
   })

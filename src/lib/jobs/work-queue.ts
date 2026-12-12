@@ -9,6 +9,7 @@
 
 import { byPosition, isDone, isHuman, isWaitingOnYou, type BoardTask } from '../bot/board-model.ts'
 import { minutesWords, oneLine } from './job-notice.ts'
+import { isRunnerChoice, RUNNER_CHOICES, type RunnerChoice } from './job-runner.ts'
 import type { Job, JobEvent } from './job-store.ts'
 import { isFinal } from './job-store.ts'
 import { displayStatus } from './run-record.ts'
@@ -57,7 +58,12 @@ export function parseQueueOptions(raw: Record<string, unknown>, bot: string): { 
   if (maxUsd === undefined || !(maxUsd >= 0) || maxUsd > CAP_MAX_USD) return { ok: false, error: `max USD: from 0 to ${CAP_MAX_USD} (what API-key jobs may spend in all)` }
   const stopAtPlan = raw.stopAtPlan === undefined ? DEFAULT_STOP_AT_PLAN : num(raw.stopAtPlan)
   if (stopAtPlan === undefined || !(stopAtPlan >= 1 && stopAtPlan <= 100)) return { ok: false, error: 'stop at plan: a percent from 1 to 100' }
-  return { ok: true, options: { bot, slots, window: win, maxJobs, maxHours, maxUsd: Math.round(maxUsd * 100) / 100, stopAtPlan } }
+  let runner: RunnerChoice | undefined
+  if (raw.runner !== undefined && raw.runner !== '') {
+    if (!isRunnerChoice(raw.runner)) return { ok: false, error: `runner must be one of ${RUNNER_CHOICES.join(', ')}` }
+    runner = raw.runner
+  }
+  return { ok: true, options: { bot, slots, window: win, maxJobs, maxHours, maxUsd: Math.round(maxUsd * 100) / 100, stopAtPlan, ...(runner ? { runner } : {}) } }
 }
 
 // ---------------------------------------------------------------- the window (local time)

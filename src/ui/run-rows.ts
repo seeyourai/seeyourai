@@ -4,12 +4,9 @@
 
 import { TIER_NAMES, type Tier } from '../lib/jobs/model-tiers.ts'
 import { tokenWords } from '../lib/jobs/job-runner.ts'
-import { computerLabel, withRunRecord, type JobOutcome, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
+import { BILLING_NAMES, computerLabel, RUNNER_NAMES, withRunRecord, type JobOutcome, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
 
-export const RUNNER_NAMES: Record<string, string> = {
-  'claude-code': 'Claude Code', 'agent-sdk': 'Agent SDK', antigravity: 'Antigravity', grok: 'Grok', codex: 'Codex', ollama: 'Ollama',
-}
-const BILLING_NAMES: Record<string, string> = { plan: 'plan', 'api-key': 'API key' }
+export { RUNNER_NAMES }
 
 /** Newest first, each with its record filled in as far as the data allows. */
 export const runsOf = (jobs: Job[]): Job[] => jobs.map(withRunRecord).sort((a, b) => b.createdAt - a.createdAt)

@@ -275,6 +275,16 @@ describe('the dashboard', () => {
   const loopback = { access: 'full' as const, via: 'loopback' as const, signIn: true }
   const post = (id: string) => new Request(`http://x/api/instances/${id}/end`, { method: 'POST' })
 
+  test('a clone billed to an API key (Agent SDK) is the owner\'s to start, never an agent\'s', async () => {
+    const f = await fixture()
+    const req = () => new Request('http://x/api/instances', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'helperbot', bot: 'helperbot', task: 'x', on: 'demo-worker', runner: 'agent-sdk' }) })
+    // The agent's own start for its own clone (it names itself, from this computer, not from inside a job): allowed in general, but not billed to a key.
+    const refused = await instanceRoutes(req(), new URL('http://x/api/instances'), loopback, { instances: f.svc, log: () => {}, fromInside: async () => false } as never)
+    expect(((await refused!.clone().json()) as { error: string }).error).toContain('API key')
+    expect(refused?.status).toBe(403)
+    expect(await f.svc.list({ agent: 'helperbot' })).toEqual([])
+  })
+
   test('End needs the owner; the list is open to any admitted caller', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })

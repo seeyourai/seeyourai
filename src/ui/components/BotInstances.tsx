@@ -13,6 +13,7 @@ import { Textarea } from './ui/textarea.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select.tsx'
 import { COPY_TIER_CHOICES, EMPTY_COPY_FORM, copyFormProblem, copyPlaces, copyRequest, type CopyForm } from '../start-copy.ts'
+import { AGENT_SDK_HINT, claudeHarnessOptions } from '../harness-choices.ts'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 
@@ -76,13 +77,20 @@ function StartCopy({ bot, onStarted }: { bot: string; onStarted: (id: string) =>
             <DialogDescription>A copy works on one task. When it starts, talk to it in the Instances panel.</DialogDescription>
           </DialogHeader>
           <Textarea value={form.task} onChange={e => setForm({ ...form, task: e.target.value })} placeholder="What should it do?" aria-label="Task" rows={3} />
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">Harness
+            <Select value={form.harness || 'claude-code'} onValueChange={v => setForm({ ...form, harness: v as CopyForm['harness'] })}>
+              <SelectTrigger aria-label="Harness" data-testid="start-copy-harness"><SelectValue /></SelectTrigger>
+              <SelectContent>{claudeHarnessOptions().map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
+            </Select>
+          </label>
+          {form.harness === 'agent-sdk' && <p className="m-0 text-xs text-muted-foreground" data-testid="start-copy-sdk-hint">{AGENT_SDK_HINT}</p>}
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">Where
             <Select value={form.where || NONE} onValueChange={v => setForm({ ...form, where: v === NONE ? '' : v })}>
               <SelectTrigger aria-label="Where" data-testid="start-copy-where"><SelectValue /></SelectTrigger>
               <SelectContent>{places.map(p => <SelectItem key={p.value || NONE} value={p.value || NONE}>{p.label}</SelectItem>)}</SelectContent>
             </Select>
           </label>
-          {!form.where && (
+          {!form.where && form.harness !== 'agent-sdk' && (
             <label className="flex flex-col gap-1 text-xs text-muted-foreground">Model tier
               <Select value={form.tier || NONE} onValueChange={v => setForm({ ...form, tier: v === NONE ? '' : v })}>
                 <SelectTrigger aria-label="Model tier" data-testid="start-copy-tier"><SelectValue /></SelectTrigger>

@@ -74,7 +74,7 @@ describe('the record: runner, billing, cost, tokens', () => {
   })
   test('the Runs line shows runner, billing, cost and tokens in small text', () => {
     const line = runLine({ id: 'j-1', worker: 'demo-linux', status: 'done', createdAt: 0, runner: 'agent-sdk', billing: 'api-key', costUsd: 0.04, tokens: { input: 900, output: 300 }, modelUsed: 'claude-example-1' })
-    expect(line).toBe('Agent SDK · API key · $0.04 · 1.2k tokens · claude-example-1')
+    expect(line).toBe('Claude Agent SDK · API key · $0.04 · 1.2k tokens · claude-example-1')
     expect(runLine({ id: 'j-2', worker: 'demo-linux', status: 'done', createdAt: 0, runner: 'claude-code', billing: 'plan' })).toBe('Claude Code · plan · cost unknown')
     expect(runLine({ id: 'j-3', worker: 'demo-linux', status: 'done', createdAt: 0, runner: 'claude-code', billing: 'plan', costUsd: 1.5 })).toBe('Claude Code · plan · $1.50 list price')
   })

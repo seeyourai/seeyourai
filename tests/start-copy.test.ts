@@ -14,6 +14,8 @@ describe('Start a copy form', () => {
     expect(copyRequest('helperbot', { task: ' go ', where: '', tier: 'small' })).toEqual({ agent: 'helperbot', task: 'go', tier: 'small' })
     expect(copyRequest('helperbot', { task: 'go', where: 'demo-linux', tier: 'small' })).toEqual({ agent: 'helperbot', task: 'go', on: 'demo-linux' })
     expect(copyRequest('helperbot', { task: 'go', where: '', tier: '' })).toEqual({ agent: 'helperbot', task: 'go' })
+    expect(copyRequest('helperbot', { task: 'go', where: '', tier: 'small', harness: 'agent-sdk' })).toEqual({ agent: 'helperbot', task: 'go', runner: 'agent-sdk' })
+    expect(copyRequest('helperbot', { task: 'go', where: '', tier: 'small', harness: 'claude-code' })).toEqual({ agent: 'helperbot', task: 'go', tier: 'small', runner: 'claude-code' })
   })
   test('tier choices lead with the agent\'s own', () => { expect(COPY_TIER_CHOICES[0]!.value).toBe('') })
 })
