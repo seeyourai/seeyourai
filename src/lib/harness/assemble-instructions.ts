@@ -83,6 +83,38 @@ export async function ensureIgnored(botDir: string, name: string): Promise<boole
   return true
 }
 
+async function gitOut(cwd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
+  try {
+    const p = Bun.spawn(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } })
+    const out = await new Response(p.stdout).text()
+    return { ok: (await p.exited) === 0, out }
+  } catch { return { ok: false, out: '' } }
+}
+
+/** Generated files (marker on top) that git still tracks in the agent's folder: a brain that committed one before it was ignored keeps tracking it, and it changes at every launch. */
+export async function trackedGenerated(botDir: string): Promise<string[]> {
+  const found: string[] = []
+  for (const name of ['AGENTS.md', 'AGENTS.override.md']) {
+    const info = await lstat(join(botDir, name)).catch(() => null)
+    if (!info || info.isSymbolicLink()) continue
+    if (!(await readFile(join(botDir, name), 'utf8').catch(() => '')).startsWith(GENERATED_HEADER)) continue
+    if ((await gitOut(botDir, ['ls-files', '--error-unmatch', '--', name])).ok) found.push(name)
+  }
+  return found
+}
+
+/** Stop git tracking generated files (`git rm --cached`; the file on disk stays). Idempotent; a hand-written file has no marker and is never touched. Returns what was untracked. */
+export async function untrackGenerated(botDir: string, log: (line: string) => void | Promise<void>): Promise<string[]> {
+  const done: string[] = []
+  for (const name of await trackedGenerated(botDir)) {
+    if (!(await gitOut(botDir, ['rm', '--cached', '-q', '--', name])).ok) continue
+    await ensureIgnored(botDir, name)
+    await log(`stopped git tracking ${name} (generated at each launch; the file is kept and ignored)`)
+    done.push(name)
+  }
+  return done
+}
+
 /** 'agents-imports-only': AGENTS.md holding just the imported text, for a tool that reads CLAUDE.md itself (Grok). */
 export type InstructionsTarget = 'agents-override' | 'agents' | 'agents-imports-only'
 
@@ -115,9 +147,14 @@ export async function provisionAssembledInstructions(botDir: string, target: Ins
     }
     if (info.isSymbolicLink()) await rm(path)
   }
-  if (!info?.isSymbolicLink() && (await readFile(path, 'utf8').catch(() => null)) === text) return null
+  if (!info?.isSymbolicLink() && (await readFile(path, 'utf8').catch(() => null)) === text) {
+    await ensureIgnored(botDir, name)
+    await untrackGenerated(botDir, log)
+    return null
+  }
   await writeFile(path, text)
   await ensureIgnored(botDir, name)
+  await untrackGenerated(botDir, log)
   await log(`wrote ${name} from CLAUDE.md with its @imports filled in (generated, git-ignored; edit CLAUDE.md)`)
   return name
 }

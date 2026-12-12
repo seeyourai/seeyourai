@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assembleInstructions, expandImports, GENERATED_HEADER, MAX_IMPORT_DEPTH, provisionAssembledInstructions } from '../src/lib/harness/assemble-instructions.ts'
+import { assembleInstructions, expandImports, GENERATED_HEADER, MAX_IMPORT_DEPTH, provisionAssembledInstructions, trackedGenerated } from '../src/lib/harness/assemble-instructions.ts'
 import { provisionAgyFolder } from '../src/commands/agy-watchdog.ts'
 import { provisionCodexFolder } from '../src/commands/codex-watchdog.ts'
 import { provisionGrokFolder } from '../src/commands/grok-watchdog.ts'
@@ -185,5 +185,39 @@ describe('each tool is provisioned with the filled-in instructions', () => {
     put('AGENTS.md', 'my own words\n')
     expect(await provisionAssembledInstructions(dir, 'agents-imports-only', log)).toBeNull()
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe('my own words\n')
+  })
+})
+
+describe('a generated AGENTS.md already committed', () => {
+  const lines: string[] = []
+  const log = (l: string) => { lines.push(l) }
+  const git = (...a: string[]) => Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir })
+  const tracked = () => new TextDecoder().decode(git('ls-files').stdout).split('\n')
+  beforeEach(() => { lines.length = 0; git('init', '-q') })
+
+  test('is untracked and kept; running again changes nothing', async () => {
+    put('CLAUDE.md', '# helperbot\n@memory/MEMORY.md\n'); put('memory/MEMORY.md', 'remember the milk')
+    put('AGENTS.md', `${GENERATED_HEADER}\n\nold copy\n`)
+    git('add', '.'); git('commit', '-q', '-m', 'x')
+    expect(tracked()).toContain('AGENTS.md')
+    expect(await trackedGenerated(dir)).toEqual(['AGENTS.md'])
+    await provisionAssembledInstructions(dir, 'agents', log)
+    expect(tracked()).not.toContain('AGENTS.md')
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('remember the milk')
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('AGENTS.md\n')
+    expect(lines.filter(l => l.includes('stopped git tracking'))).toHaveLength(1)
+    await provisionAssembledInstructions(dir, 'agents', log)
+    expect(lines.filter(l => l.includes('stopped git tracking'))).toHaveLength(1)
+    expect(await trackedGenerated(dir)).toEqual([])
+  })
+
+  test('a hand-written tracked AGENTS.md is left tracked and untouched', async () => {
+    put('CLAUDE.md', '# helperbot\n@memory/MEMORY.md\n'); put('memory/MEMORY.md', 'x')
+    put('AGENTS.md', 'my own words\n')
+    git('add', '.'); git('commit', '-q', '-m', 'x')
+    await provisionAssembledInstructions(dir, 'agents', log)
+    expect(tracked()).toContain('AGENTS.md')
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe('my own words\n')
+    expect(await trackedGenerated(dir)).toEqual([])
   })
 })
