@@ -231,7 +231,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       for (const l of givenLines(job)) d.write(`  ${l}\n`)
       if (job.bundle) d.write(`  ${commitsReadyLine(job.id, job.bundle)}\n`)
       else if (job.commitsLost) d.write(`  ${job.commitsLost}\n`)
-      for (const q of job.questions ?? []) d.write(`  ${q.id}${q.alarm ? ' ALARM (asked for a secret)' : ''}: ${q.text.replace(/\s+/g, ' ').slice(0, 200)}${q.answer !== undefined ? `\n    answered by ${q.answeredBy ?? '?'}: ${q.answer.replace(/\s+/g, ' ').slice(0, 200)}` : '\n    (open)'}\n`)
+      for (const l of questionLines(job)) d.write(`${l}\n`)
       for (const l of blockedLines(job)) d.write(`  ${l}\n`)
       return 0
     }
@@ -391,6 +391,16 @@ export async function client(d: JobCliDeps): Promise<Api> {
     if (!res.ok || !b) throw new Stop(String(b?.error ?? `the dashboard answered ${res.status}`))
     return b
   }
+}
+
+/** The questions a job asked, one block each. A question nobody answered before the job ended is closed, not "open". */
+export function questionLines(job: Pick<Job, 'status' | 'questions'>): string[] {
+  const out: string[] = []
+  for (const q of job.questions ?? []) {
+    out.push(`  ${q.id}${q.alarm ? ' ALARM (asked for a secret)' : ''}: ${q.text.replace(/\s+/g, ' ').slice(0, 200)}`)
+    out.push(q.answer !== undefined ? `    answered by ${q.answeredBy ?? '?'}: ${q.answer.replace(/\s+/g, ' ').slice(0, 200)}` : isFinal(job.status) ? '    (unanswered, job ended)' : '    (open)')
+  }
+  return out
 }
 
 /** Print the job's events as they come, then its result; the exit code says how it ended. */
