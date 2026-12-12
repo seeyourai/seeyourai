@@ -5,10 +5,11 @@
 
 import { hookTelegramToken } from '../lib/harness/hook-telegram.ts'
 import { appendFile, lstat, mkdir, readFile, readdir, readlink, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
+import { stableHarnessDir } from '../lib/core/runtime-current.ts'
 import { ensureBotSkillsDir, harnessSkillsDir } from '../lib/bot/skills-dir.ts'
 import { librarySkillsDir, parseSkillList, SKILLS_KEY } from '../lib/bot/library-skills.ts'
 import { hasChannelFlag, isChannelServerSpec, mergeMcpServer, removeMcpServer, telegramServerSpec } from '../lib/channels/channel-setup.ts'
@@ -34,7 +35,10 @@ async function ensureGitignoreLine(path: string, line: string): Promise<void> {
 // bot's `.claude/skills`, which in a newer bot is itself a link to its `.agents/skills/`
 // (lib/bot/skills-dir.ts).
 export async function provisionSkills(ctx: BotContext): Promise<void> {
-  const src = await harnessSkillsDir(ctx.harnessDir)
+  // A binary's skills live in <home>/runtime/<build>/; the links go through <home>/runtime/current so an update moves them.
+  const stable = stableHarnessDir(ctx.seeyouraiHome, ctx.harnessDir)
+  const src = await harnessSkillsDir(stable)
+  const owned = [resolve(ctx.seeyouraiHome, 'runtime'), ctx.harnessDir, stable, librarySkillsDir(ctx.seeyouraiHome)]
   const harnessNames = src ? await skillFolders(src) : []
   const lib = librarySkillsDir(ctx.seeyouraiHome)
   const libNames = new Set(await skillFolders(lib))
@@ -47,8 +51,8 @@ export async function provisionSkills(ctx: BotContext): Promise<void> {
   // Links from the library that are no longer switched on (or whose skill is gone).
   await pruneLibraryLinks(lib, new Set(wanted), destRoot, giti)
 
-  if (src) for (const name of harnessNames) await linkSkill(join(src, name), destRoot, name, giti)
-  for (const name of wanted) await linkSkill(join(lib, name), destRoot, name, giti)
+  if (src) for (const name of harnessNames) await linkSkill(join(src, name), destRoot, name, giti, owned)
+  for (const name of wanted) await linkSkill(join(lib, name), destRoot, name, giti, owned)
   if (src) await pruneRetiredSkillLinks(ctx.harnessDir, destRoot, giti)
 
   if (await Bun.file(giti).exists()) {
@@ -73,11 +77,19 @@ async function skillFolders(dir: string): Promise<string[]> {
   }
 }
 
-async function linkSkill(target: string, destRoot: string, name: string, giti: string): Promise<void> {
+async function linkSkill(target: string, destRoot: string, name: string, giti: string, owned: string[]): Promise<void> {
   const dest = join(destRoot, name)
   const st = await lstat(dest).catch(() => null)
   if (st && !st.isSymbolicLink()) return // bot's own skill wins
-  if (st) await unlink(dest).catch(() => {})
+  if (st) {
+    // Only a link into the runtime, the harness or the library is ours to move; one pointing elsewhere is the user's.
+    const cur = await readlink(dest).catch(() => '')
+    const roots = new Set(owned.flatMap(r => [r, r]))
+    for (const r of [...roots]) roots.add(await realpath(r).catch(() => r))
+    if (cur !== target && ![...roots].some(r => cur === r || cur.startsWith(r.replace(/\/+$/, '') + '/'))) return
+    if (cur === target) { await ensureGitignoreLine(giti, `/${name}`); return }
+    await unlink(dest).catch(() => {})
+  }
   await symlink(target, dest).catch((err: unknown) => {
     if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err
   })

@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto'
 import { defaultHarnessHome } from './harness-home.ts'
 import { isCompiledPath } from './harness-root.ts'
 import { expandTilde } from './paths.ts'
+import { markCurrent } from './runtime-current.ts'
 
 /** What a compiled binary carries: written by scripts/build.ts into the binary's entry point. */
 export interface EmbeddedAssets {
@@ -140,7 +141,10 @@ export function createAssets(o: AssetOpts): Assets {
 export function writeOut(e: EmbeddedAssets, home: string): string {
   const dir = join(home, 'runtime', e.build)
   const done = join(dir, '.complete')
-  if (existsSync(done)) return dir
+  if (existsSync(done)) {
+    markCurrent(home, e.build)
+    return dir
+  }
   const tmp = `${dir}.part-${process.pid}-${randomBytes(4).toString('hex')}`
   try {
     for (const [rel, at] of Object.entries(e.files)) {
@@ -160,6 +164,7 @@ export function writeOut(e: EmbeddedAssets, home: string): string {
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
+  markCurrent(home, e.build)
   return dir
 }
 
