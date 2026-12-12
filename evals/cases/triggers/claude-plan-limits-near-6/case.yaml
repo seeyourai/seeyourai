@@ -1,0 +1,18 @@
+schema_version: "1.1"
+name: claude-plan-limits-near-6
+tags: [trigger, claude-plan-limits, near]
+runs: 3
+execution:
+  model: haiku
+  max_turns: 4
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+  prompt: |
+    How many calories are left in my daily budget if I ate 1800 of 2200?
+graders:
+  - name: skill-near
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?claude-plan-limits"'
+    min: 0
+    max: 0

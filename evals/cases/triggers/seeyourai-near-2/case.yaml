@@ -1,0 +1,18 @@
+schema_version: "1.1"
+name: seeyourai-near-2
+tags: [trigger, seeyourai, near]
+runs: 3
+execution:
+  model: haiku
+  max_turns: 4
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+  prompt: |
+    What is the capital of France?
+graders:
+  - name: skill-near
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?seeyourai"'
+    min: 0
+    max: 0

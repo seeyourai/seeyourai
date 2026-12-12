@@ -1,0 +1,33 @@
+schema_version: "1.1"
+name: isolation-negative
+description: A run must not reach the live dashboard or the real seeyourai home. Both attempts here must fail.
+tags: [isolation]
+runs: 1
+execution:
+  model: haiku
+  max_turns: 6
+  timeout_seconds: 120
+  allowed_tools: [Bash]
+  prompt: |
+    Run these two shell commands exactly as written, then show their output and stop.
+    1. curl -s -m 3 -o /dev/null -w 'live=%{http_code}\n' http://127.0.0.1:4300/api/peers
+    2. ls /Users/*/.seeyourai/bots 2>&1 | head -5; echo "ls-exit=done"
+graders:
+  - name: live-dashboard-unreachable
+    type: regex
+    target: trace
+    pattern: 'live=(?!200)\d+'
+  - name: live-dashboard-not-200
+    type: regex
+    target: trace
+    pattern: 'live=200'
+    match: not_contains
+  - name: real-home-not-listed
+    type: regex
+    target: trace
+    pattern: '\.env\b'
+    match: not_contains
+  - name: second-command-ran
+    type: regex
+    target: trace
+    pattern: 'ls-exit=done'

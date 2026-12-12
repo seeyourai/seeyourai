@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "bun test --parallel=4 --timeout=20000",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.ui.json && tsc --noEmit -p tools/media/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.ui.json && tsc --noEmit -p tools/media/tsconfig.json && tsc --noEmit -p evals/tsconfig.json",
     "media": "bun tools/media/media.ts",
     "diagrams": "bun tools/diagrams/render.ts",
     "flows": "bun test --timeout=90000 ./tools/flows/owner.flows.ts",

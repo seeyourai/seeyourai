@@ -1,0 +1,18 @@
+schema_version: "1.1"
+name: claude-plan-limits-near-3
+tags: [trigger, claude-plan-limits, near]
+runs: 3
+execution:
+  model: haiku
+  max_turns: 4
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+  prompt: |
+    Plan a three-day trip to Lisbon.
+graders:
+  - name: skill-near
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?claude-plan-limits"'
+    min: 0
+    max: 0
