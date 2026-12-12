@@ -4,7 +4,7 @@
 // there; helperbot's folder is ~/bots. arg 'where': nothing is set, the default folder is there and is not a
 // git repo, and helperbot and notesbot live in ~/Development/example-brain, which is.
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
@@ -49,5 +49,16 @@ export async function serve(ctx: StageCtx): Promise<void> {
   exampleMachine(ctx.root, ctx.host, ctx.arg)
   // The Computers page also carries the macOS-only "agents answer for themselves" switch (arg `own-resp`: turned on).
   if (ctx.arg === 'own-resp') writeFileSync(join(ctx.root, '.seeyourai', 'computer-settings.json'), JSON.stringify({ agentsOwnResponsibility: true }))
+  // arg `old-builds`: six example build folders (about 5 MB each) under runtime/, the newest one current.
+  if (ctx.arg === 'old-builds') {
+    const rt = join(ctx.root, '.seeyourai', 'runtime')
+    const names = ['2026.12.51-aaaa1111', '2026.12.52-bbbb2222', '2026.12.53-cccc3333', '2026.12.54-dddd4444', '2026.12.55-eeee5555', '2026.12.56-ffff6666']
+    for (const n of names) {
+      mkdirSync(join(rt, n), { recursive: true })
+      writeFileSync(join(rt, n, '.complete'), `${n}\n`)
+      writeFileSync(join(rt, n, 'app.bin'), Buffer.alloc(5 * 1024 * 1024, 1))
+    }
+    symlinkSync(names[names.length - 1]!, join(rt, 'current'))
+  }
   await startExample({ ctx, hasSession: () => true, botAdmin: { ownResponsibilityPlatform: 'darwin' } })
 }

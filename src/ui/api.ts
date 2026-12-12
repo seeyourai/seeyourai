@@ -1421,6 +1421,8 @@ export const api = {
   setChannelsDelivery: (delivery: 'auto' | 'channels' | 'typed') => postJSON<unknown>('/api/channels-check', { delivery }),
   installDefaults: () => getJSON<import('../lib/bot/install-defaults-types.ts').InstallDefaultsState>('/api/install-defaults'),
   /** The five model tiers, each with its one-line note (GET), and the notes changed (PUT; null puts a default back). */
+  oldBuilds: () => getJSON<{ isOwner: boolean; total: number; count: number; bytes: number; keeping: { build: string; why: string }[] }>('/api/runtime/old-builds'),
+  removeOldBuilds: () => postJSON<{ removed: number; bytes: number; words: string }>('/api/runtime/old-builds', { confirm: true }),
   modelTiers: () => getJSON<{ tiers: import('../lib/jobs/model-tiers.ts').TierInfo[] }>('/api/model-tiers'),
   setModelTiers: (patch: Partial<Record<import('../lib/jobs/model-tiers.ts').Tier, string | null>> & { routes?: Partial<Record<import('../lib/jobs/model-tiers.ts').Tier, string | null>> }) => requestJSON<{ tiers: import('../lib/jobs/model-tiers.ts').TierInfo[] }>('/api/model-tiers', { method: 'PUT', json: patch }),
   setInstallDefaults: (patch: Partial<import('../lib/bot/install-defaults-types.ts').InstallDefaults>) => requestJSON<import('../lib/bot/install-defaults-types.ts').InstallDefaultsState>('/api/install-defaults', { method: 'PUT', json: patch }),

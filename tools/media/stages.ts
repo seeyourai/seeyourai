@@ -113,6 +113,7 @@ export const STAGES = {
   boards: { host: 'demo-host', port: 4389, about: 'the shared default board (HOME, helperbot), a board "code" (CODE) that codebot works on, and researchbot still on its own old backlog/ (RES)' },
   'brain-folder': { host: 'demo-host', port: 4389, about: 'helperbot, and a brain folder ~/demo-brain from config: a git repo with an example remote, 2 agents, 1 board, 2 skills' },
   'own-responsibility': { module: 'brain-folder', arg: 'own-resp', host: 'demo-host', port: 4389, about: 'helperbot on an example Mac, with the "agents answer for themselves in macOS warnings" switch turned on' },
+  'old-builds': { module: 'brain-folder', arg: 'old-builds', host: 'demo-host', port: 4389, about: 'helperbot on an example computer with six old builds (5 MB each) in the runtime folder; the newest is current' },
   'brain-folder-missing': { module: 'brain-folder', arg: 'missing', host: 'demo-host', port: 4389, about: 'helperbot, and no brain folder set: the default one, which is not there' },
   'brain-where': { module: 'brain-folder', arg: 'where', host: 'demo-host', port: 4389, about: 'helperbot and notesbot live in ~/Development/example-brain, a git repo; the brain folder is not set, so new agents go to ~/.seeyourai/brain, which is not a git repo' },
   'lead-bot': { host: 'demo-host', port: 4389, about: 'gardenbot is the lead agent, helperbot is shown as "Garden helper" (letters GH), tripbot is plain' },
