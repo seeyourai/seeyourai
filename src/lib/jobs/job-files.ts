@@ -7,12 +7,14 @@
 // and turns events into notes on the job's card (job-card.ts) with the board code that already
 // exists (lib/bot/board.ts changeBoard), signed as the job.
 
-import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { appendFile, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { digest, randomToken, timingSafeEqual } from '../access/auth-store.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { changeBoard, loadBoard } from '../bot/board.ts'
+import { BUNDLE_MAX_BYTES, inspectBundle, jobBundlePath } from './job-bundle.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { planCard, jobAuthor } from './job-card.ts'
@@ -104,6 +106,10 @@ export interface JobService {
   inbox(id: string, worker: string, jobKey: string | null, after: number, waitMs?: number, turnDone?: boolean): Promise<Step<{ messages: { n: number; text: string }[]; ended: boolean }>>
   /** The package of a job, for the worker it is on and only with the job's key; null when there is none (any more). */
   getPackage(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
+  /** A repo job's commits (lib/jobs/job-bundle.ts), sent by its worker with the job's key before it ends. The header is checked; the bundle is kept with the record. */
+  putBundle(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number): Promise<Step>
+  /** The job's kept bundle, or null. */
+  getBundle(id: string): Promise<Buffer | null>
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
   finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown }): Promise<Step>
   /** A job's tool call (lib/jobs/job-tools.ts): only with the job's own key, only about that job. */
@@ -123,6 +129,10 @@ export interface JobService {
   flushNotices(): Promise<void>
 }
 
+/** How long a job's commits are kept for `job fetch`. */
+export const BUNDLE_KEEP_MS = 14 * 24 * 3600_000
+/** The SHA-256 of a file, read as a stream (a bundle is never held whole in memory by the service). */
+const sha256OfFile = (file: string): Promise<string> => new Promise((resolve, reject) => { const h = createHash('sha256'); createReadStream(file).on('data', c => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject) })
 export const jobsDir = (home: string): string => join(home, 'jobs')
 /** Live instances one worker runs at once (they are apart from its one job at a time). */
 export const MAX_INSTANCES_PER_WORKER = 3
@@ -673,6 +683,29 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!job || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return null
       return readFile(pkgFile(id)).catch(() => null)
     }),
+    putBundle: (id, worker, jobKey, data, commits) => serial(async () => {
+      const job = await read(id)
+      if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
+      if (isFinal(job.status) || !(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key, or the job has ended', status: 403 }
+      if (!job.repo) return { ok: false, error: 'this job has no repo', status: 409 }
+      if (job.bundle) return { ok: false, error: 'this job already sent its commits', status: 409 }
+      const size = Buffer.isBuffer(data) ? data.length : (await stat(data.file).catch(() => null))?.size ?? 0
+      if (size === 0 || size > BUNDLE_MAX_BYTES) return { ok: false, error: `a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, status: 413 }
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      const tmp = `${jobBundlePath(o.home, id)}.part`
+      // A file on this computer (the local runner) is copied, never read into the daemon's memory.
+      if (Buffer.isBuffer(data)) await writeFile(tmp, data, { mode: 0o600 })
+      else await copyFile(data.file, tmp)
+      const seen = await inspectBundle(tmp, id)
+      if (!seen.ok) { await rm(tmp, { force: true }).catch(() => {}); return { ok: false, error: seen.error, status: 422 } }
+      const sha256 = await sha256OfFile(tmp)
+      await rename(tmp, jobBundlePath(o.home, id))
+      const n = Number.isInteger(commits) && commits > 0 && commits <= 100_000 ? commits : 1
+      const next: Job = { ...job, bundle: { bytes: size, commits: n, sha256, branches: seen.refs.map(r => r.ref.replace(/^refs\/heads\//, '')), at: now() } }
+      await save(next)
+      return { ok: true, job: next }
+    }),
+    getBundle: id => serial(async () => (JOB_ID_RE.test(id) ? readFile(jobBundlePath(o.home, id)).catch(() => null) : null)),
     report: (id, worker, jobKey, seq, events) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
@@ -750,6 +783,14 @@ export function createJobService(o: JobServiceOpts): JobService {
     }),
     sweepAll: () => serial(async () => {
       const enrolled = await enrolledNow()
+      // A kept bundle goes after two weeks (the owner has had time to fetch it).
+      for (const j of await all()) {
+        if (j.bundle && j.endedAt !== undefined && now() - j.endedAt > BUNDLE_KEEP_MS) {
+          await rm(jobBundlePath(o.home, j.id), { force: true }).catch(() => {})
+          const { bundle: _b, ...rest } = j
+          await save({ ...rest, bundleExpired: true })
+        }
+      }
       for (const j of await all()) if (!isFinal(j.status) || (j.card && !j.card.closed) || j.notice?.state === 'due') await settle(j, enrolled)
       await releaseHeld(await all())
     }),

@@ -119,6 +119,10 @@ export interface Job {
   reason?: string
   result?: string
   exitCode?: number | null
+  /** The commits a `--repo` job made, packed by its worker and kept here (lib/jobs/job-bundle.ts): `seeyourai job fetch <id>` lands them as branch `job/<id>`. */
+  bundle?: { bytes: number; commits: number; sha256: string; branches: string[]; at: number }
+  /** The bundle was removed after its keeping time. */
+  bundleExpired?: true
   /** The bot that asked, if a bot did. */
   askedBy?: string
   card?: JobCard

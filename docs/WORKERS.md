@@ -167,6 +167,14 @@ seeyourai job list [--card SYA-12]
   is the real repo URL, but the job has no credentials and no network by default, so it cannot
   fetch or push on its own; anything it needs from the remote is fetched before it starts. Only
   `http(s)` and `ssh` URLs are allowed; `file://` and local paths are refused.
+  **Its commits come back.** The checkout is deleted when the job ends, so the worker (outside the sandbox) first
+  packs what the job added on top of the commit it was given (its HEAD; other branches it made are not sent) into a `git bundle`, after checking that the job left no link, redirect or program-naming config in its `.git`, and running git inside a sandbox (it reads only what the job could read, writes only the job's folder and one output folder, has no network; with no sandbox available the commits are not packed) and sends
+  it to the primary with the result (at most 50 MB: a bigger change is not sent, and the result says so). The primary
+  checks that the bundle holds only this job's own branches and keeps it with the job for two weeks. `job status <id>`
+  then says "N commits ready: seeyourai job fetch <id>". Run that in your own checkout of the repo (or add
+  `--into <dir>`, the top folder of a checkout): it writes the commits as branch `job/<id>` with hooks off,
+  and never touches your current branch or `main`. Review the branch and push it with your own credentials, as you
+  would your own work. The dashboard's owner session can do the same with `POST /api/jobs/<id>/fetch {into}`.
   The setup steps show in `job logs` ("Fetching git@github.com:org/app.git (first time: a full
   clone)", "Fetched in 48 s", "Checked out main at abc1234"), and the job keeps its heartbeat
   through them, so a slow first clone is not reported as a disconnected worker. The fetch uses the

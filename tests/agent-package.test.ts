@@ -417,6 +417,10 @@ describe('how the job loads it', () => {
     // No hook runs in a job, whatever its source (a skill's own `hooks:` would run on the worker outside the sandbox).
     expect(st.disableAllHooks).toBe(true)
     expect((jobSettings({ jobDir: '/w/j', privateDirs: [] }) as { disableAllHooks?: boolean }).disableAllHooks).toBe(true)
+    // No AI trailer on the job's commits or PRs.
+    const attr = jobSettings({ jobDir: '/w/j', privateDirs: [] }) as { attribution?: { commit?: string; pr?: string }; includeCoAuthoredBy?: boolean }
+    expect(attr.attribution).toEqual({ commit: '', pr: '' })
+    expect(attr.includeCoAuthoredBy).toBe(false)
     expect(st.permissions.allow).not.toContain('Skill(agent-skills:*)')
     expect((jobSettings({ jobDir: '/w/j', privateDirs: [], skills: true }) as { permissions: { allow: string[] } }).permissions.allow).toContain('Skill(agent-skills:*)')
     const none = jobSettings({ jobDir: '/w/jobs/j-1', privateDirs: [] }) as { sandbox: { filesystem: object } }

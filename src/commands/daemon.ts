@@ -67,6 +67,7 @@ import { probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { ensureWorkerCert, probeCert } from '../lib/jobs/worker-trust.ts'
 import { RESERVED_WORKER_NAMES } from '../lib/jobs/local-jobs.ts'
 import { notePeerPort } from '../lib/jobs/job-caller.ts'
+import { BUNDLE_MAX_BYTES } from '../lib/jobs/job-bundle.ts'
 import { loopbackRisks } from '../lib/access/loopback-risks.ts'
 import { createInstanceService, type InstanceService } from './instances.ts'
 import { createLocalJobRunner, type LocalJobRunner } from './local-jobs.ts'
@@ -718,6 +719,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         port: wantWorkerPort,
         hostname: host,
         tls: { cert: c.cert, key: c.key },
+        // Nothing a worker sends is bigger than a bundle (BUNDLE_MAX_BYTES plus a little); the server drops a larger body before the handler reads it.
+        maxRequestBodySize: BUNDLE_MAX_BYTES + 2 * 1024 * 1024,
         ...(opts.idleTimeoutS !== undefined ? { idleTimeout: opts.idleTimeoutS } : {}),
         ...quietErrors,
         fetch: workerFetch,

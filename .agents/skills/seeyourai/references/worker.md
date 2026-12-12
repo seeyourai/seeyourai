@@ -18,6 +18,7 @@ A line that starts `[message from <name>]` is from the starter and may change yo
 - Progress goes on the card you were given: the `note` and `link` tools in a job or instance, or `seeyourai board note <id> "<text>"` and `seeyourai board link <id> <url>` when you have the board. Note as you go, briefly: started, branch pushed, tests run.
 - Working files go in the agent's data folder (`~/.seeyourai/data/<agent>/`), or a new folder of your own. Never write into the brain (instructions, `memory/`, `skills/`, `schedules/`, `backlog/`). To suggest a reusable skill or note, use `propose`; the starter decides.
 - Code: push a branch, never main, and never merge. The starter gates and merges.
+- In a job with a repo (`--repo`): commit your work to a branch in your checkout and stop there. Do not try to `git push`: a job has no credentials and no network, so a push only fails. When the job ends, its commits are packed and sent back, and the starter fetches them (`seeyourai job fetch <id>` makes branch `job/<id>`), reviews them and pushes with its own login. Say in your report which commits matter. Commits made on top of the commit you were given are sent; a very large change (over 50 MB) is not, so keep it small.
 
 ## Report back in one shape
 

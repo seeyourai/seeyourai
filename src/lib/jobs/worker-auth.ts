@@ -8,6 +8,7 @@
 import { parseBearer } from '../access/app-tokens.ts'
 import type { NodeIdentifier } from '../access/host-credential.ts'
 import { loadWorkers, verifyWorkerToken, type Worker } from './worker-tokens.ts'
+import { BUNDLE_MAX_BYTES } from './job-bundle.ts'
 import { createNonceCache, verifyWorkerSignature } from './worker-trust.ts'
 
 /** The worker routes: everything under it is for a worker token only, and a worker token opens nothing else. */
@@ -23,6 +24,12 @@ export const isEnrollCall = (method: string, pathname: string): boolean => metho
  * A token from any other machine is null too: nothing there is worth retrying. Both are refused; only
  * null tells the worker it was revoked, so a passing refusal never stops it for good.
  */
+/** The most a worker's call may carry, checked from its content-length BEFORE any of it is read: a bundle may be big, everything else is small. */
+export const WORKER_BODY_MAX = 8 * 1024 * 1024
+export const workerBodyLimit = (pathname: string): number => (/^\/api\/worker\/jobs\/[^/]+\/bundle$/.test(pathname) ? BUNDLE_MAX_BYTES + 1024 * 1024 : WORKER_BODY_MAX)
+/** A bundle call's body, read once for the signature and left here for the route (so it is held once, not twice). */
+export const verifiedBodies = new WeakMap<Request, Uint8Array>()
+
 export type WorkerVerifier = (req: Request, peer: string | null | undefined) => Promise<Worker | { refused: 'unverified' } | null>
 
 export function createWorkerVerifier(authDirPath: string, identify: NodeIdentifier, o: { now?: () => number; log?: (line: string) => void } = {}): WorkerVerifier {
@@ -38,7 +45,20 @@ export function createWorkerVerifier(authDirPath: string, identify: NodeIdentifi
     // Tailscale named a machine, and it is not this worker's (another node, or the primary itself): not a worker's call at all.
     if (who.node.nodeId !== worker.nodeId || who.node.nodeId === who.me.nodeId) return null
     const url = new URL(req.url)
-    const body = new Uint8Array(await req.clone().arrayBuffer())
+    const len = req.headers.get('content-length')
+    if (len !== null && Number(len) > workerBodyLimit(url.pathname)) {
+      o.log?.(`daemon: WORKER REFUSED '${worker.name}' -> ${req.method} ${url.pathname}: body of ${len} bytes is over the limit`)
+      return { refused: 'unverified' }
+    }
+    // A body of no declared length (chunked) cannot be checked before it is read: refused.
+    if (len === null && req.body !== null && !['GET', 'HEAD'].includes(req.method)) {
+      o.log?.(`daemon: WORKER REFUSED '${worker.name}' -> ${req.method} ${url.pathname}: body with no content-length`)
+      return { refused: 'unverified' }
+    }
+    // The bundle route takes the bytes from here; every other route reads its own (small) body from a clone.
+    const isBundle = /\/bundle$/.test(url.pathname)
+    const body = isBundle ? new Uint8Array(await req.arrayBuffer()) : new Uint8Array(await req.clone().arrayBuffer())
+    if (isBundle) verifiedBodies.set(req, body)
     const sig = verifyWorkerSignature(worker.publicKey, { method: req.method, target: url.pathname + url.search, headers: req.headers, body }, now(), seen)
     if (sig !== 'ok') {
       o.log?.(`daemon: WORKER REFUSED '${worker.name}' -> ${req.method} ${url.pathname}: signature ${sig}`)

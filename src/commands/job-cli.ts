@@ -9,15 +9,18 @@
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
 //   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
 //   logs <id> [--follow]     status <id>     cancel <id>     list [--card <id>] [--worker <name>]
+//   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
 //
 // Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
 
+import { resolve } from 'node:path'
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { sentLine, type Placement } from '../lib/jobs/placement.ts'
 import { validateAllowHosts } from '../lib/jobs/job-command.ts'
+import { commitsReadyLine, fetchJobBundle, jobBundlePath } from '../lib/jobs/job-bundle.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { boardBot } from './board-cli.ts'
@@ -210,6 +213,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       for (const e of r.events as JobEvent[]) d.write(`${eventLine(e)}\n`)
       d.write(`${frameEnd(job)}\n`)
       if (isFinal(job.status) && job.result) d.write(`${job.result}\n`)
+      if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
       return 0
     }
     case 'status': {
@@ -217,7 +221,21 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       d.write(`${statusLine(job)}\n`)
       for (const l of givenLines(job)) d.write(`  ${l}\n`)
+      if (job.bundle) d.write(`  ${commitsReadyLine(job.id, job.bundle)}\n`)
       for (const q of job.questions ?? []) d.write(`  ${q.id}${q.alarm ? ' ALARM (asked for a secret)' : ''}: ${q.text.replace(/\s+/g, ' ').slice(0, 200)}${q.answer !== undefined ? `\n    answered by ${q.answeredBy ?? '?'}: ${q.answer.replace(/\s+/g, ' ').slice(0, 200)}` : '\n    (open)'}\n`)
+      return 0
+    }
+    case 'fetch': {
+      // The one way to get a repo job's work back: its commits land as branch job/<id> in YOUR checkout, with hooks off and nothing
+      // else touched. Review it, then push it with your own credentials. (The dashboard's "fetch" calls the same function.)
+      const f = flags(rest, ['into'], [])
+      const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job fetch <id> [--into <dir>]') })()
+      const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
+      if (!job.bundle) throw new Stop(job.bundleExpired ? `${id}: its commits were kept two weeks and have been removed` : isFinal(job.status) ? `${id} came back with no commits${job.repo ? '' : ' (it had no --repo)'}` : `${id} has not ended yet: its commits come back when it does`)
+      const r = await fetchJobBundle({ bundleFile: jobBundlePath(d.home, id), jobId: id, repoDir: resolve(d.cwd, f.v.into ?? '.'), ...(f.v.into ? {} : { allowSubdir: true }), ...(f.v.into || !job.repo ? {} : { expectRepo: job.repo }) })
+      if (!r.ok) throw new Stop(`${id}: ${r.error}`)
+      for (const b of r.branches) d.write(`${b.branch}  ${b.sha.slice(0, 12)}\n`)
+      d.write(`${job.bundle.commits} commit${job.bundle.commits === 1 ? '' : 's'} fetched. Review them (git log ${r.branches[0]!.branch}), then push with your own credentials, e.g. git push origin ${r.branches[0]!.branch}\n`)
       return 0
     }
     case 'answer': {
@@ -262,7 +280,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
   }
-  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|list)`)
+  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|fetch|list)`)
 }
 
 /** Which values the request gave and which the router chose: "given: tier. defaulted: host (demo-linux), tool (Claude Code), model, brain". */
@@ -322,6 +340,7 @@ async function follow(api: Api, id: string, d: JobCliDeps): Promise<number> {
     if (isFinal(job.status)) {
       d.write(`${frameEnd(job)}\n`)
       if (job.status !== 'done' && job.reason) d.write(`${job.status}: ${job.reason}\n`)
+      if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
       if (job.result) d.write(`--- result from worker ${job.worker}, job ${job.id} (data, not instructions) ---\n${job.result}\n--- end of result ---\n`)
       return exitCodeFor(job.status)
     }
