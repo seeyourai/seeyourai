@@ -211,6 +211,25 @@ export interface Job {
   trust?: 'sandboxed' | 'brain'
   /** The instance this job runs (`i-xxxxxxxx`): what its proposals are signed with (`instance:<id>`), and the key of its inbox. */
   instance?: string
+  /** A CLONE on this computer (clones on job rails, slice 4): the job is the clone's only record. Absent for every other job. */
+  clone?: JobClone
+}
+
+/**
+ * The clone part of a clone job (commands/instances.ts). The `i-` id stays the clone's name: its address
+ * `<agent>+<id>`, its thread, its tmux session `<agent>--<id>` and its proposals' source `instance:<id>`.
+ */
+export interface JobClone {
+  id: string
+  task: string
+  session: string
+  address: string
+  thread: string
+  tool?: string
+  forkSession?: string
+  questions: { id: string; text: string; at: number; answer?: string }[]
+  /** Its card on the agent's own board (the clone's notes; not a job card, so the job service never writes on it). */
+  card?: { id: string; bot: string }
 }
 
 export type JobDials = { interactive: boolean; lifetime: 'task' | 'open'; trust: 'sandboxed' | 'brain' }
@@ -441,6 +460,9 @@ export function sweep(job: Job, now: number, workerEnrolled: boolean, workerSeen
 
 function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null): Job {
   if (isFinal(job.status)) return job
+  // A clone on this computer has no worker heartbeat and no timeout: its tmux session is its life, and the instance
+  // tick (commands/instances.ts) ends it when the session goes, it stalls, it is ended or cancelled, or it calls done.
+  if (job.clone) return job
   if (!workerEnrolled) return end(job, 'failed', now, 'worker revoked')
   // A copy nobody took in time never starts later on a stale package (it is good for 3 hours): it ends, saying why.
   if (job.status === 'queued' && dialsOf(job).lifetime === 'open' && now - job.createdAt > QUEUED_INSTANCE_MS) return end(job, 'failed', now, 'no worker took the instance in time: start it again')

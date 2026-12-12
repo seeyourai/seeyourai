@@ -9,6 +9,8 @@ import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { panePids } from '../system/tmux.ts'
 import { addressKey } from './allow-hosts.ts'
+import { cloneJobReader } from './clone-jobs.ts'
+import { isFinal, type Job } from './job-store.ts'
 
 /** One connection to the daemon, as its listener saw it: the caller's address and source port, and the daemon's own port. */
 export interface PeerConn { port: number; ip?: string; local?: number }
@@ -130,20 +132,32 @@ export async function callerIsJob(req: Request, home: string | undefined, d: Job
   return (await callerKind(req, home, d)) !== 'no'
 }
 
+/** One clone-job reader per home, so each job file that is not a clone is read once (lib/jobs/clone-jobs.ts). */
+const cloneReaders = new Map<string, () => Promise<Job[]>>()
+
 /**
  * The root process of each running instance of an agent (commands/instances.ts): its tmux pane, whose tree is the copy.
+ * Both kinds of record count: a clone job in the job store (every clone started here now) and an old record in
+ * <home>/instances. Missing the first would let a new clone start clones.
  * null = a running instance whose pane could not be read (tmux failed, or it is ending): unknown, never "none".
  */
 export async function runningInstanceRoots(seeyouraiHome: string, pids: (session: string) => Promise<number[]> = panePids, unreadable?: (session: string) => void): Promise<Set<number> | null> {
   const dir = join(seeyouraiHome, 'instances')
-  const out = new Set<number>()
-  let unknown = false
+  const sessions = new Set<string>()
   for (const f of await readdir(dir).catch(() => [] as string[])) {
     if (!/^i-[0-9a-f]{8}\.json$/.test(f)) continue
     const rec = await readFile(join(dir, f), 'utf8').then(t => JSON.parse(t) as { state?: unknown; session?: unknown }).catch(() => null)
     if (!rec || rec.state !== 'running' || typeof rec.session !== 'string') continue
-    const got = await pids(rec.session)
-    if (!got.length) { unknown = true; unreadable?.(rec.session) }
+    sessions.add(rec.session)
+  }
+  let reader = cloneReaders.get(seeyouraiHome)
+  if (!reader) { reader = cloneJobReader(seeyouraiHome); cloneReaders.set(seeyouraiHome, reader) }
+  for (const j of await reader()) if (!isFinal(j.status) && typeof j.clone?.session === 'string') sessions.add(j.clone.session)
+  const out = new Set<number>()
+  let unknown = false
+  for (const session of sessions) {
+    const got = await pids(session)
+    if (!got.length) { unknown = true; unreadable?.(session) }
     for (const p of got) out.add(p)
   }
   return unknown ? null : out

@@ -1,0 +1,327 @@
+// CLONES ON JOB RAILS, slice 4 (docs/design/clones-on-job-rails.md): a clone started on this computer is a job.
+// What the tests prove, with a fake tmux, an injected clock and temp homes (never the live tmux server):
+//   - `instance start` without --on makes a clone job (interactive, lifetime open, trust brain, the clone part) on this
+//     computer, launched by the tmux launcher, and keeps the i- id, address, thread and clone header;
+//   - an old <home>/instances/<id>.json record is still read, listed beside it, and run until it ends;
+//   - the job service never hands a clone to the runner, never counts it in the one-shot slots, never times it out;
+//   - a cancel through the job service ends the clone; the stall watchdog says a wait out loud and fails it loudly;
+//   - runningInstanceRoots finds clone jobs, so a process inside a clone still cannot start a clone;
+//   - the dashboard list shows both kinds.
+// `bun test` from the repo root only.
+
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInstanceService, type InstanceTmux } from '../src/commands/instances.ts'
+import { instanceRoutes } from '../src/commands/instance-routes.ts'
+import { readThread } from '../src/commands/chat.ts'
+import type { JobMail } from '../src/commands/job-mail.ts'
+import { createJobService } from '../src/lib/jobs/job-files.ts'
+import { callerIsInstance, notePeerPort, runningInstanceRoots } from '../src/lib/jobs/job-caller.ts'
+import { dialsOf, HEARTBEAT_LOST_MS, MAX_TIMEOUT_S, type Job } from '../src/lib/jobs/job-store.ts'
+import { LOCAL_WORKER } from '../src/lib/jobs/run-record.ts'
+import { checkStall } from '../src/lib/jobs/stall-watchdog.ts'
+import { cloneEndStatus, cloneJobReader, instanceOfJob } from '../src/lib/jobs/clone-jobs.ts'
+
+const dirs: string[] = []
+afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }) })
+const temp = async () => { const d = await mkdtemp(join(tmpdir(), 'clone-jobs-')); dirs.push(d); return d }
+
+const BOT_CMD = 'claude --model opus --dangerously-skip-permissions --channels server:mail'
+const PERM = 'Bash command\n  rm -rf build\nDo you want to proceed?\n ❯ 1. Yes\n   2. No\nEsc to cancel'
+const LOGIN = 'Welcome to Claude Code\nSelect login method:\n ❯ 1. Claude account'
+const IDLE = '> \n  ? for shortcuts'
+
+interface Fake extends InstanceTmux { sessions: Map<string, { cwd: string; command: string[] }>; panes: Map<string, string>; typed: string[] }
+const fakeTmux = (): Fake => {
+  const sessions = new Map<string, { cwd: string; command: string[] }>()
+  const panes = new Map<string, string>()
+  const typed: string[] = []
+  return {
+    sessions, panes, typed,
+    has: async s => sessions.has(s),
+    start: async (s, o) => { sessions.set(s, o); return true },
+    kill: async s => sessions.delete(s),
+    type: async (s, text) => { typed.push(text); return sessions.has(s) },
+    capture: async s => (sessions.has(s) ? panes.get(s) ?? IDLE : null),
+  }
+}
+
+async function fixture() {
+  const home = await temp()
+  const agentDir = join(home, 'agents', 'helperbot')
+  await mkdir(join(agentDir, 'backlog'), { recursive: true })
+  await writeFile(join(agentDir, 'AGENTS.md'), '# helperbot\n')
+  let clock = Date.parse('2026-12-12T12:00:00Z')
+  let n = 0
+  const sent: { agent: string; subject: string; body: string }[] = []
+  const mail: JobMail = { send: async m => { sent.push(m) }, replies: async () => [] }
+  const tmux = fakeTmux()
+  const now = () => clock
+  const jobs = createJobService({ home, authDirPath: join(home, 'auth'), botDir: async b => (b === 'helperbot' ? agentDir : null), localEnabled: async () => true, now, log: () => {} })
+  const svc = createInstanceService({
+    home, tmux, mail, now, claudeBin: 'claude', selfRun: ['seeyourai'], waitS: 0, log: () => {}, exclusive: jobs.exclusive,
+    newId: () => `i-${(++n).toString(16).padStart(8, '0')}`,
+    botInfo: async a => (a === 'helperbot' ? { dir: agentDir, botCmd: BOT_CMD } : null),
+    brainHead: async () => '3b18e42c0ffee',
+    stallGraceMs: 60_000,
+  })
+  const jobFile = async (id: string) => JSON.parse(await readFile(join(home, 'jobs', `${id}.json`), 'utf8')) as Job
+  return { home, agentDir, svc, jobs, tmux, sent, jobFile, advance: (ms: number) => { clock += ms } }
+}
+
+/** An old record, as a clone started before slice 4 left it in <home>/instances. */
+async function oldRecord(home: string, id: string, tmux: Fake) {
+  await mkdir(join(home, 'instances'), { recursive: true })
+  const session = `helperbot--${id}`
+  await writeFile(join(home, 'instances', `${id}.json`), JSON.stringify({ id, agent: 'helperbot', task: 'an older clone', base: 'abc1234', created: Date.parse('2026-12-12T11:00:00Z'), state: 'running', lifetime: 'persistent', session, address: `helperbot+${id}`, thread: id, tool: 'claude', questions: [] }))
+  tmux.sessions.set(session, { cwd: '/x', command: ['claude'] })
+}
+
+describe('a local clone is a job', () => {
+  test('instance start without --on makes a clone job on this computer, with the dials and the clone part', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    const j = await f.jobFile(r.instance.job!)
+    expect(j).toMatchObject({ worker: LOCAL_WORKER, status: 'running', agent: 'helperbot', brainBase: '3b18e42c0ffee', clone: { id: 'i-00000001', task: 'sort the tomato notes', session: 'helperbot--i-00000001', address: 'helperbot+i-00000001', thread: 'i-00000001', tool: 'claude', questions: [] } })
+    expect(dialsOf(j)).toEqual({ interactive: true, lifetime: 'open', trust: 'brain' })
+    expect(j.instance).toBeUndefined()
+    // Its prompt is the clone header: a clone, the original in charge.
+    expect(j.prompt).toContain('You are a CLONE of helperbot')
+    expect(j.prompt).toContain('helperbot, the original, is in charge')
+    // Launched by the tmux launcher: an empty environment and a self-removing env file, in the agent's folder.
+    const s = f.tmux.sessions.get('helperbot--i-00000001')!
+    expect(s.cwd).toBe(f.agentDir)
+    expect(s.command.slice(0, 2)).toEqual(['/usr/bin/env', '-i'])
+    // The instance view reads back the same.
+    expect(await f.svc.get('i-00000001')).toMatchObject({ id: 'i-00000001', state: 'running', job: j.id, card: r.instance.card })
+  })
+
+  test('the job service never hands a clone to the runner, keeps it out of the slots, and never times it out', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error(r.error)
+    const made = await f.jobs.create({ worker: LOCAL_WORKER, prompt: 'a one-shot job', askedBy: 'helperbot' })
+    if (!made.ok) throw new Error(made.error)
+    // One slot: the running clone does not fill it.
+    const got = await f.jobs.claimNext(LOCAL_WORKER, 0, 1)
+    expect(got?.job.id).toBe(made.job.id)
+    expect(await f.jobs.claimNext(LOCAL_WORKER, 0, 4)).toBeNull()
+    f.advance(MAX_TIMEOUT_S * 1000 + HEARTBEAT_LOST_MS * 10)
+    await f.jobs.sweepAll()
+    expect((await f.jobFile(r.instance.job!)).status).toBe('running')
+    expect((await f.jobs.get(made.job.id))?.status).toBe('failed')
+  })
+
+  test('done ends the clone job as done; end and a job cancel end it as cancelled and kill its session', async () => {
+    const f = await fixture()
+    const a = await f.svc.start({ agent: 'helperbot', task: 'a' })
+    const b = await f.svc.start({ agent: 'helperbot', task: 'b' })
+    if (!a.ok || !b.ok) throw new Error('start failed')
+    await f.svc.end(a.instance.id, { by: 'the owner', reason: 'ended from the dashboard' })
+    expect(await f.jobFile(a.instance.job!)).toMatchObject({ status: 'cancelled', reason: 'ended from the dashboard', outcome: 'interrupted' })
+    expect(f.tmux.sessions.has(a.instance.session)).toBe(false)
+    // seeyourai job cancel <j-id>: the job service marks it; the next tick ends the clone.
+    await f.jobs.cancel(b.instance.job!, 'not needed')
+    await f.svc.tick()
+    expect(await f.jobFile(b.instance.job!)).toMatchObject({ status: 'cancelled', reason: 'cancelled (not needed)' })
+    expect(f.tmux.sessions.has(b.instance.session)).toBe(false)
+    expect(cloneEndStatus('done (blocked)')).toEqual({ status: 'done', blocked: true })
+  })
+
+  test('a lost session ends the clone job failed', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error(r.error)
+    f.tmux.sessions.delete(r.instance.session)
+    f.advance(31_000) // past the start grace
+    await f.svc.tick()
+    expect(await f.jobFile(r.instance.job!)).toMatchObject({ status: 'failed', reason: 'its session is gone' })
+  })
+})
+
+describe('old records', () => {
+  test('an old instances/ record is still read, listed beside a clone job, and run until it ends', async () => {
+    const f = await fixture()
+    await oldRecord(f.home, 'i-0000000a', f.tmux)
+    const r = await f.svc.start({ agent: 'helperbot', task: 'new' })
+    if (!r.ok) throw new Error(r.error)
+    expect((await f.svc.list()).map(i => i.id).sort()).toEqual(['i-00000001', 'i-0000000a'])
+    // The dashboard list shows both, the new one with its job.
+    const res = await instanceRoutes(new Request('http://x/api/instances?agent=helperbot'), new URL('http://x/api/instances?agent=helperbot'), { access: 'full', via: 'loopback' } as never, { instances: f.svc })
+    const body = (await res!.json()) as { instances: { id: string; job?: string; thread: string }[] }
+    expect(body.instances.find(i => i.id === 'i-00000001')).toMatchObject({ job: r.instance.job, thread: 'i-00000001' })
+    expect(body.instances.find(i => i.id === 'i-0000000a')?.job).toBeUndefined()
+    // It runs as before: its session goes, its own record ends (no job is made for it).
+    f.tmux.sessions.delete('helperbot--i-0000000a')
+    await f.svc.tick()
+    expect(JSON.parse(await readFile(join(f.home, 'instances', 'i-0000000a.json'), 'utf8'))).toMatchObject({ state: 'ended', endReason: 'its session is gone' })
+    expect((await f.svc.get('i-00000001'))?.state).toBe('running')
+  })
+})
+
+describe('the stall watchdog on each tick', () => {
+  test('a permission prompt is said once (card, thread, mail), waits the longer grace (the owner can answer it), then fails the clone loudly; nothing is typed', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error(r.error)
+    f.tmux.panes.set(r.instance.session, PERM)
+    await f.svc.tick()
+    await f.svc.tick()
+    const waits = f.sent.filter(m => /is waiting on a/.test(m.subject))
+    expect(waits.length).toBe(1)
+    expect((await f.svc.get(r.instance.id))?.state).toBe('running')
+    // The owner can answer a permission prompt from the terminal page, so the short grace does not end it.
+    f.advance(61_000)
+    await f.svc.tick()
+    expect((await f.svc.get(r.instance.id))?.state).toBe('running')
+    f.advance(15 * 60_000)
+    await f.svc.tick()
+    const j = await f.jobFile(r.instance.job!)
+    expect(j.status).toBe('failed')
+    expect(j.reason).toMatch(/^stalled on /)
+    expect(f.tmux.sessions.has(r.instance.session)).toBe(false)
+    expect(f.sent.some(m => /stalled on/.test(m.subject) && m.agent === 'helperbot')).toBe(true)
+    const thread = (await readThread(f.home, 'helperbot', r.instance.thread)).map(m => m.text).join('\n')
+    expect(thread).toContain('is waiting on a')
+    expect(thread).toContain('failed: stalled on')
+    expect(f.tmux.typed).toEqual([])
+  })
+
+  test('a young clone record without its session yet (started by another process) is left alone, then ended', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error(r.error)
+    // As if the CLI wrote the record and its tmux start has not happened yet, seen by the daemon's tick.
+    f.tmux.sessions.delete(r.instance.session)
+    await f.svc.tick()
+    expect((await f.svc.get(r.instance.id))?.state).toBe('running')
+    f.advance(31_000)
+    await f.svc.tick()
+    expect((await f.svc.get(r.instance.id))?.state).toBe('ended')
+  })
+
+  test('a login screen fails at once; a wait that clears is forgotten', async () => {
+    const f = await fixture()
+    const a = await f.svc.start({ agent: 'helperbot', task: 'a' })
+    const b = await f.svc.start({ agent: 'helperbot', task: 'b' })
+    if (!a.ok || !b.ok) throw new Error('start failed')
+    f.tmux.panes.set(a.instance.session, LOGIN)
+    f.tmux.panes.set(b.instance.session, PERM)
+    await f.svc.tick()
+    expect(await f.jobFile(a.instance.job!)).toMatchObject({ status: 'failed', reason: 'stalled on login' })
+    f.advance(30_000)
+    f.tmux.panes.set(b.instance.session, IDLE)
+    await f.svc.tick()
+    f.advance(40_000)
+    f.tmux.panes.set(b.instance.session, PERM)
+    await f.svc.tick()
+    expect((await f.svc.get(b.instance.id))?.state).toBe('running')
+  })
+
+  test('an old record has no watchdog (it runs as before)', async () => {
+    const f = await fixture()
+    await oldRecord(f.home, 'i-0000000a', f.tmux)
+    f.tmux.panes.set('helperbot--i-0000000a', LOGIN)
+    await f.svc.tick()
+    expect((await f.svc.get('i-0000000a'))?.state).toBe('running')
+  })
+})
+
+describe('a clone cannot start a clone', () => {
+  test('runningInstanceRoots finds a clone job\'s pane, so a process inside it is an instance caller and the start is refused', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error(r.error)
+    // No old instances/ record at all: only the clone job.
+    expect(await readFile(join(f.home, 'instances', `${r.instance.id}.json`), 'utf8').catch(() => null)).toBeNull()
+    const pids = async (s: string) => (s === r.instance.session ? [900] : [])
+    expect(await runningInstanceRoots(f.home, pids)).toEqual(new Set([900]))
+    // pid 960 runs under the clone's pane (900); 550 under the agent's own (500).
+    const tree: Record<number, { ppid: number; pgid: number }> = { 960: { ppid: 900, pgid: 900 }, 900: { ppid: 10, pgid: 900 }, 550: { ppid: 500, pgid: 500 }, 500: { ppid: 10, pgid: 500 }, 10: { ppid: 1, pgid: 10 } }
+    const fromPid = (pid: number) => async (req: Request) => callerIsInstance(req, f.home, { roots: h => runningInstanceRoots(h, pids), pidOfPort: async () => pid, procInfo: async p => tree[p] ?? null })
+    const start = () => { const q = new Request('http://127.0.0.1:4300/api/instances', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'helperbot', bot: 'helperbot', task: 'a clone of a clone', on: 'demo-host' }) }); notePeerPort(q, 41000, { ip: '127.0.0.1', local: 4300 }); return q }
+    const inside = await instanceRoutes(start(), new URL('http://127.0.0.1:4300/api/instances'), { access: 'full', via: 'loopback' } as never, { instances: f.svc, home: f.home, log: () => {}, fromInside: fromPid(960) })
+    expect(inside?.status).toBe(403)
+    expect(await fromPid(550)(start())).toBe(false)
+    // The same request from the agent's own pane gets past that check (it then fails for want of a worker service here).
+    const own = await instanceRoutes(start(), new URL('http://127.0.0.1:4300/api/instances'), { access: 'full', via: 'loopback' } as never, { instances: f.svc, home: f.home, log: () => {}, fromInside: fromPid(550) })
+    expect(own?.status).not.toBe(403)
+    // Once it has ended, its pane no longer counts.
+    await f.svc.end(r.instance.id)
+    expect(await runningInstanceRoots(f.home, pids)).toEqual(new Set())
+  })
+
+  test('instanceOfJob reads only clone jobs', () => {
+    expect(instanceOfJob({ id: 'j-abcdef', worker: LOCAL_WORKER, prompt: 'p', status: 'running', createdAt: 0, timeoutSec: 60, seq: 0, events: 0, eventBytes: 0, agent: 'helperbot' })).toBeNull()
+  })
+})
+
+const RULE = '─'.repeat(40)
+const IDLE_BOX = `${RULE}\n❯ \n${RULE}\n  ? for shortcuts`
+const stallOf = (pane: string) => checkStall(pane, null, 0)
+
+describe('the stall watchdog reads only the bottom of the screen', () => {
+  test('login words in the scrollback or a printed file above a normal idle screen are running', () => {
+    const scroll = `Not logged in\nPlease run /login\nSelect login method:\n${Array.from({ length: 40 }, (_, k) => `line ${k}`).join('\n')}\n⏺ Done.\n${IDLE_BOX}`
+    expect(stallOf(scroll)).toMatchObject({ state: 'running' })
+    // Far above a busy screen with no input box too: only the last 12 lines count.
+    const busy = `Invalid API key in the sample file\n${Array.from({ length: 30 }, (_, k) => `output ${k}`).join('\n')}\n✻ Working…`
+    expect(stallOf(busy)).toMatchObject({ state: 'running' })
+  })
+  test('a real login screen at the bottom, with no idle input box, fails at once', () => {
+    expect(stallOf(`old output\n${LOGIN}`)).toMatchObject({ state: 'fail', reason: 'stalled on login' })
+    expect(stallOf('Paste code here if prompted > ')).toMatchObject({ state: 'fail', kind: 'login' })
+  })
+  test('a reply ending "Do you want to proceed?" above the idle input box is the clone talking: running', () => {
+    expect(stallOf(`⏺ I can start the cleanup now.\n  Do you want to proceed?\n\n${IDLE_BOX}`)).toMatchObject({ state: 'running' })
+  })
+  test('the feedback survey is never a stall', () => {
+    expect(stallOf('● How is Claude doing this session? (optional)\n  1: Bad    2: Fine   3: Good   0: Dismiss')).toMatchObject({ state: 'running' })
+  })
+  test('a real permission dialog at the bottom is waiting', () => {
+    expect(stallOf(`⏺ Running the build.\n${RULE}\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel`)).toMatchObject({ state: 'waiting', kind: 'tool-permission' })
+  })
+})
+
+describe('finished clones are remembered; the start leaves no unrecorded process', () => {
+  test('a finished clone job is not read again, a running one is', async () => {
+    const f = await fixture()
+    const a = await f.svc.start({ agent: 'helperbot', task: 'a' })
+    const b = await f.svc.start({ agent: 'helperbot', task: 'b' })
+    if (!a.ok || !b.ok) throw new Error('start failed')
+    const read = cloneJobReader(f.home)
+    await f.svc.end(a.instance.id, { reason: 'done' })
+    expect((await read()).map(j => j.status).sort()).toEqual(['done', 'running'])
+    // The ended file is changed on disk behind the reader: a remembered finished clone does not show it; a running one does.
+    const fa = join(f.home, 'jobs', `${a.instance.job}.json`)
+    const fb = join(f.home, 'jobs', `${b.instance.job}.json`)
+    await writeFile(fa, JSON.stringify({ ...(await f.jobFile(a.instance.job!)), task: 'changed' }))
+    const jb = await f.jobFile(b.instance.job!)
+    await writeFile(fb, JSON.stringify({ ...jb, clone: { ...jb.clone!, task: 'b changed' } }))
+    const again = await read()
+    expect(again.find(j => j.id === a.instance.job)?.clone?.task).toBe('a')
+    expect(again.find(j => j.id === b.instance.job)?.clone?.task).toBe('b changed')
+  })
+
+  test('the record exists before the session starts, and a session that fails to start leaves it failed', async () => {
+    const f = await fixture()
+    let seen: Job | null = null
+    const realStart = f.tmux.start
+    f.tmux.start = async (s, o) => {
+      const names = (await readdir(join(f.home, 'jobs'))).filter(n => n.endsWith('.json'))
+      seen = names.length ? JSON.parse(await readFile(join(f.home, 'jobs', names[0]!), 'utf8')) as Job : null
+      return realStart(s, o)
+    }
+    const ok = await f.svc.start({ agent: 'helperbot', task: 'a' })
+    expect(ok.ok).toBe(true)
+    expect(seen).toMatchObject({ status: 'running', clone: { session: 'helperbot--i-00000001' } })
+    f.tmux.start = async () => false
+    const bad = await f.svc.start({ agent: 'helperbot', task: 'b' })
+    expect(bad.ok).toBe(false)
+    const jobs = await Promise.all((await readdir(join(f.home, 'jobs'))).filter(n => n.endsWith('.json')).map(async n => JSON.parse(await readFile(join(f.home, 'jobs', n), 'utf8')) as Job))
+    expect(jobs.find(j => j.clone?.task === 'b')).toMatchObject({ status: 'failed' })
+  })
+})

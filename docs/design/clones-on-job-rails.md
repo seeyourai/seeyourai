@@ -1,6 +1,6 @@
 # Clones on job rails
 
-Status: design (SYA-642). Nothing here is built yet.
+Status: design (SYA-642). Slices 1 to 4 are built (SYA-648, SYA-649, SYA-650): a clone started on this computer is a job; the rest is not built yet.
 
 Today a **clone** (the code calls it an *instance*: `seeyourai instance`, `i-<hex>`) and a **job** are two code
 paths. A clone has its own record (`<home>/instances/<id>.json`), its own tool handling, mail, card and tick

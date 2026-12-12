@@ -605,10 +605,11 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!enrolled.has(worker)) return null
       lastFeatures.set(worker, { instance: features.instance === true })
       lastPoll.set(worker, now())
-      const open = (await all()).filter(j => j.worker === worker && !isFinal(j.status))
+      // A clone on this computer is never handed to a runner and takes none of its slots: it runs in its own tmux session.
+      const open = (await all()).filter(j => j.worker === worker && !isFinal(j.status) && !j.clone)
       // One job at a time per worker (this computer's own runner may be allowed more); live instances are counted apart.
       for (const j of open) await settle(j, enrolled)
-      const still = (await all()).filter(j => j.worker === worker && !isFinal(j.status))
+      const still = (await all()).filter(j => j.worker === worker && !isFinal(j.status) && !j.clone)
       const busy = still.filter(j => j.status !== 'queued')
       const jobsFull = busy.filter(j => !j.instance).length >= Math.max(1, cap)
       const instancesFull = busy.filter(j => j.instance).length >= MAX_INSTANCES_PER_WORKER
