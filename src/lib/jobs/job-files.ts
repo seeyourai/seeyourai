@@ -19,6 +19,7 @@ import { planCard, jobAuthor } from './job-card.ts'
 import { asksForSecret, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange } from './brain-changes.ts'
+import { dropChange, quarantineChange } from './quarantine.ts'
 import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from './agent-package.ts'
 import {
@@ -75,6 +76,8 @@ export interface JobService {
     maxTurns?: number
     /** The queue run starting it (lib/jobs/work-queue.ts): no notice of its own. */
     queue?: string
+    /** The job works on input from outside the owner (a label such as 'mail'): what it proposes is quarantined. */
+    outside?: string
     /** Makes the agent package for the job once its id is known; an error refuses the job (nothing is saved). */
     buildPackage?: (jobId: string) => Promise<BuiltPackage>
     /** Runs inside the jobs chain right after the job is saved (the card moves here, so nothing can end the job between). Must not throw. */
@@ -409,17 +412,27 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (call.tool === 'propose') {
         if (secretKinds(call.content).length) return refuse('the content looks like it holds a secret (a token, key or password); it was not sent. Take it out and propose again.', 422)
         if (!o.mail || !job.agent) return refuse('this job has no agent to send a proposal to', 409)
-        const waiting = (await listChanges(o.home, job.agent, now())).filter(r => r.state === 'queued' || r.state === 'stale')
-        if (waiting.length >= CHANGE_LIMITS.queued) return refuse(`the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`, 429)
+        const all = await listChanges(o.home, job.agent, now())
+        const waiting = all.filter(r => r.state === 'queued' || r.state === 'stale' || r.state === 'quarantined')
+        if (waiting.filter(r => r.state !== 'quarantined').length >= CHANGE_LIMITS.queued) return refuse(`the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`, 429)
         if (waiting.filter(r => r.source === `job:${job.id}`).length >= CHANGE_LIMITS.perJob) return refuse(`this job already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`, 429)
         const change = newChangeId()
         // The record first, then the mail that names it: a mail never points at nothing. A mail that fails takes the record back.
         // Its source and worker come from this job's record, never from what the job wrote.
-        await saveChange(o.home, makeChange({ id: change, agent: job.agent, kind: call.kind, name: call.name, op: call.op, content: call.content, job, now: now() }))
-        try { await o.mail.send({ agent: job.agent, jobId: job.id, ...proposalMail(job, { ...call, change }) }) }
-        catch (e) { await deleteChange(o.home, job.agent, change); return refuse(`the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, 502) }
+        const made = makeChange({ id: change, agent: job.agent, kind: call.kind, name: call.name, op: call.op, content: call.content, job, now: now() })
+        if (made.trust === 'untrusted') {
+          // Outside input: kept in the agent's quarantine folder, never queued for accept, never loaded.
+          if (all.filter(r => r.state === 'quarantined').length >= CHANGE_LIMITS.quarantined) return refuse(`the agent already has ${CHANGE_LIMITS.quarantined} held changes from outside input: it must promote or drop some first`, 429)
+          const q = await quarantineChange(made, { home: o.home })
+          if (!q.ok) return refuse(q.error, q.status)
+        } else await saveChange(o.home, made)
+        try { await o.mail.send({ agent: job.agent, jobId: job.id, ...proposalMail(job, { ...call, change }, made.trust === 'untrusted') }) }
+        catch (e) {
+          if (made.trust === 'untrusted') await dropChange({ ...made, state: 'quarantined' }, { home: o.home, now: now() }).catch(() => {})
+          await deleteChange(o.home, job.agent, change); return refuse(`the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, 502) }
         job = { ...job, proposals: [...(job.proposals ?? []), { kind: call.kind, name: call.name, bytes: Buffer.byteLength(call.content), at: now(), change }] }
-        job = await addEvent(job, { type: 'note', text: `Proposed ${call.op === 'add' ? '' : `${call.op} of `}${call.kind} '${call.name}' as change ${change}. It waits for the agent to accept or decline; nothing is saved until it accepts.` })
+        const held = made.trust === 'untrusted'
+        job = await addEvent(job, { type: 'note', text: `Proposed ${call.op === 'add' ? '' : `${call.op} of `}${call.kind} '${call.name}' as change ${change}. ${held ? 'It came from outside input, so it is held in quarantine: nothing is loaded unless the agent promotes it.' : 'It waits for the agent to accept or decline; nothing is saved until it accepts.'}` })
         await save(job)
         await toCard(job)
         return { ok: true, change }

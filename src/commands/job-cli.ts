@@ -2,7 +2,7 @@
 // computer's OWN daemon on loopback (commands/job-routes.ts). It never starts or restarts a
 // daemon, and it only talks to the daemon of its own home (lib/access/daemon-proof.ts).
 //
-//   run [--on <worker>] [--card <id>] [--memory a,b] [--bot <name>] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
+//   run [--on <worker>] [--card <id>] [--memory a,b] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
 //   (--on forces a computer. Left out: the card's label on:<computer>; else, if --tier/--model/--harness name something this
 //    computer cannot run (or jobs here are off), the computer that fits is picked and said; else this computer)
 //   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
@@ -87,7 +87,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   const api = await client(d)
   switch (verb) {
     case 'run': {
-      const f = flags(rest, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner'], ['detach'])
+      const f = flags(rest, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner'], ['detach', 'outside'])
       const needs = !!(f.v.tier || f.v.model || f.v.harness)
       if (!f.v.on && !f.v.card && !needs) throw new Stop('which worker? --on <name> (seeyourai worker list), or say what it needs: --tier, --model or --harness')
       const prompt = f.pos.join(' ')
@@ -122,6 +122,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.card ? { card: f.v.card } : {}),
         ...(f.v.memory ? { memory: f.v.memory } : {}),
         ...(bot ? { bot } : {}),
+        ...(f.b.has('outside') ? { outside: 'cli' } : {}),
         ...(f.v.timeout ? { timeoutSec: parseTimeout(f.v.timeout) } : {}),
         ...(f.v.repo ? { repo: f.v.repo } : {}),
         ...(f.v.ref ? { ref: f.v.ref } : {}),
