@@ -13,6 +13,7 @@
 // replaced with dangerouslySetInnerHTML for formatting's sake.
 
 import { useState } from 'react'
+import { mergeWorkers, workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerInstance } from '../api.ts'
 import { newestKnown, workerUpdateLine, workerUpdateResult } from '../update-home.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
@@ -88,7 +89,7 @@ const HIDE_ASK = (name: string) =>
 
 // One computer: online, or offline with when it was last seen and its last-known bots
 // greyed. Any other computer can be hidden; an offline one can also be forgotten.
-function ComputerCard({ peer, localSetup, onChanged }: { peer: Peer; localSetup: Async<AiSetup>; onChanged: () => void }) {
+function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = false, newest = null, onWorkerChanged }: { peer: Peer; localSetup: Async<AiSetup>; onChanged: () => void; worker?: WorkerInstance; isOwner?: boolean; newest?: string | null; onWorkerChanged?: () => void }) {
   const { busy, error, run } = useComputerAction(onChanged)
   return (
     <Card data-testid={peer.self ? "local-computer-card" : undefined}>
@@ -120,6 +121,7 @@ function ComputerCard({ peer, localSetup, onChanged }: { peer: Peer; localSetup:
         {peer.self ? <AiSetupSection setup={localSetup.data} pending={localSetup.loading} tiers />
           : peer.reachable ? <PeerAiSetup computer={peer.name} />
           : <AiSetupSection />}
+        {worker && <WorkerCard worker={worker} isOwner={isOwner} newest={newest} onChanged={onWorkerChanged ?? onChanged} embedded alias={workerAlias(peer, worker)} />}
         {!peer.self && (
           <div className="row mt-3 gap-2 flex-wrap">
             {!peer.reachable && (
@@ -186,7 +188,11 @@ function formatUptime(sec: number): string {
   return `${m}m`
 }
 
-export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { worker: WorkerInstance; isOwner: boolean; newest?: string | null; onChanged: () => void }) {
+/**
+ * A worker. On its own it is a card; `embedded` (the same machine is listed as a computer) it is the
+ * Worker section of that computer's card, and `alias` is the name the owner gave it when it differs.
+ */
+export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded = false, alias = null }: { worker: WorkerInstance; isOwner: boolean; newest?: string | null; onChanged: () => void; embedded?: boolean; alias?: string | null }) {
   const [confirmKind, setConfirmKind] = useState<'update' | 'restart' | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [auditWarning, setAuditWarning] = useState(false)
@@ -252,17 +258,21 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { work
     }
   }
 
+  // Stable element types (never components made per render, which would remount the card's contents).
+  const Wrap = embedded ? 'div' : Card
+  const Body = embedded ? 'div' : CardContent
   return (
-    <Card data-testid={`worker-card-${worker.name}`}>
-      <CardContent>
+    <Wrap data-testid={`worker-card-${worker.name}`} className={embedded ? 'mt-3 border-t border-line pt-3' : undefined}>
+      <Body>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
             <span className={`dot ${worker.connected ? 'ok' : 'err'}`} />
-            <b>{worker.name}</b>
+            {embedded ? <b>Worker</b> : <b>{worker.name}</b>}
+            {embedded && alias && <span className="tiny faint" data-testid="worker-alias">worker name: {alias}</span>}
             {info && <span className="tiny faint mono-sm">v{info.version}</span>}
           </div>
           {info ? (
-            <Badge variant="outline" className="whitespace-normal">{info.os.platform} {info.os.release}</Badge>
+            embedded ? null : <Badge variant="outline" className="whitespace-normal">{info.os.platform} {info.os.release}</Badge>
           ) : (
             <Badge variant="dashed">worker</Badge>
           )}
@@ -347,7 +357,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { work
           </div>
         )}
         <div className="mt-3"><RunsList filter={{ worker: worker.name }} hide="computer" testid={`computer-runs-${worker.name}`} /></div>
-      </CardContent>
+      </Body>
 
       <Dialog open={confirmKind !== null} onOpenChange={open => { if (!open) setConfirmKind(null) }}>
         <DialogContent>
@@ -368,7 +378,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged }: { work
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </Card>
+    </Wrap>
   )
 }
 
@@ -506,6 +516,8 @@ export function MachinesView() {
   const invites = workers.data?.invites ?? []
   const isOwner = workers.data?.isOwner === true
   const [adding, setAdding] = useState(false)
+  // A worker that is a computer listed above is part of that computer's card, not a second one.
+  const merged = mergeWorkers(peers.data?.peers ?? [], workerList)
 
   return (
     <SectionStack>
@@ -541,9 +553,9 @@ export function MachinesView() {
                 <Empty>No seeyourai computers found on the tailnet.</Empty>
               ) : (
                 <div className="grid cols3">
-                  {[...p.peers]
-                    .sort((a, b) => Number(b.self) - Number(a.self) || Number(b.reachable) - Number(a.reachable) || a.name.localeCompare(b.name))
-                    .map(peer => <ComputerCard key={`${peer.name}-${peer.ip}`} peer={peer} localSetup={localSetup} onChanged={peers.reload} />)}
+                  {[...merged.computers]
+                    .sort((a, b) => Number(b.peer.self) - Number(a.peer.self) || Number(b.peer.reachable) - Number(a.peer.reachable) || a.peer.name.localeCompare(b.peer.name))
+                    .map(({ peer, worker }) => <ComputerCard key={`${peer.name}-${peer.ip}`} peer={peer} localSetup={localSetup} onChanged={peers.reload} worker={worker} isOwner={isOwner} newest={newest} onWorkerChanged={workers.reload} />)}
                 </div>
               )}
               {!!p.mailRefused?.length && <RefusedMail senders={p.mailRefused} />}
@@ -579,13 +591,16 @@ export function MachinesView() {
             <WorkerAutoUpdateRow enabled={workers.data.autoUpdate} isOwner={isOwner} onChanged={workers.reload} />
           )}
           {(workers.data?.legacyWorkers ?? 0) > 0 && <div className="small text-warn" data-testid="legacy-workers">Some workers joined before join links and are no longer accepted: revoke each and add it again.</div>}
-          {workerList.length > 0 ? (
+          {workerList.length > merged.loose.length && (
+            <div className="tiny faint" data-testid="workers-on-computers">{workerList.length - merged.loose.length === 1 ? 'One worker is' : `${workerList.length - merged.loose.length} workers are`} shown on its computer's card above.</div>
+          )}
+          {merged.loose.length > 0 ? (
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,380px),1fr))] gap-3">
-              {[...workerList]
+              {[...merged.loose]
                 .sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name))
                 .map(w => <WorkerCard key={w.name} worker={w} isOwner={isOwner} newest={newest} onChanged={workers.reload} />)}
             </div>
-          ) : (
+          ) : workerList.length > 0 ? null : (
             <Empty>No workers yet. A worker is another of your computers that runs jobs for this one.</Empty>
           )}
           {invites.length > 0 && (

@@ -27,7 +27,8 @@ import { dirname, join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
 import { authDir, loadAuth, terminalOn } from '../lib/access/auth-store.ts'
-import type { NodeIdentifier } from '../lib/access/host-credential.ts'
+import { localTailnet, type NodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
+import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
 import { botEnvPath, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { readFile } from 'node:fs/promises'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
@@ -104,6 +105,8 @@ export interface JobRouteOpts {
   workerCommands?: WorkerCommandService
   /** Where workers reach this computer and the certificate pin, for a join link; absent = no worker port here. */
   workerEndpoint?: WorkerEndpoint
+  /** Tailscale, for the names Add worker suggests; tests pass a fake. */
+  tailnet?: Tailnet
   log?: (line: string) => void
   now?: () => number
   /** Is this request made from inside a job (lib/jobs/job-caller.ts)? Tests pass a fake. */
@@ -325,6 +328,8 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
       return {
         name: w.name,
+        // Owner only: the machine's stable tailnet id, how the Computers page knows a worker is a computer it already lists.
+        ...(isOwnerSession(ctx) ? { nodeId: w.nodeId } : {}),
         createdAt: w.createdAt,
         job: open.find(j => j.worker === w.name && (j.status === 'claimed' || j.status === 'running'))?.id ?? null,
         connected: cached.connected,
@@ -341,6 +346,14 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       workers,
       invites: f.invites.filter(i => i.expiresAt > (o.now ?? Date.now)()).map(i => ({ name: i.name, expiresAt: i.expiresAt })),
     }, nostore)
+  }
+  if (p === '/api/workers/candidates') {
+    // The owner's own tailnet computers that are not workers yet, by the name Tailscale gives them: what Add worker offers as the name.
+    if (req.method !== 'GET') return no('GET only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const st = await (o.tailnet ?? localTailnet).status().catch(() => null)
+    return Response.json({ names: suggestWorkerNames(st, (await loadWorkers(aDir)).workers) }, nostore)
   }
   if (p === '/api/workers/invite') {
     if (req.method !== 'POST') return no('POST only', 405)

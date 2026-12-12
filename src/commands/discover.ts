@@ -30,6 +30,8 @@ export interface PeerNode {
   os: string
   /** Its full tailnet (MagicDNS) name from Tailscale, lower case, no trailing dot; absent when Tailscale gave none. */
   dns?: string
+  /** Tailscale's stable node id: the same machine under any name, so a worker enrolled from it can be told from another computer of the same name. */
+  nodeId?: string
   /** Tailscale's own view of whether the node is up (unknown for LAN scan). */
   online?: boolean
 }
@@ -70,11 +72,11 @@ export function parseTailscaleStatus(raw: unknown): PeerNode[] {
   const nodes: PeerNode[] = []
   for (const n of rawNodes) {
     if (!n || typeof n !== 'object') continue
-    const node = n as { HostName?: string; DNSName?: string; TailscaleIPs?: unknown; OS?: string; Online?: boolean }
+    const node = n as { ID?: string; HostName?: string; DNSName?: string; TailscaleIPs?: unknown; OS?: string; Online?: boolean }
     const ip = firstV4(node.TailscaleIPs)
     if (!ip) continue
     const dns = (node.DNSName ?? '').toLowerCase().replace(/\.$/, '')
-    nodes.push({ name: shortName(node), ip, os: node.OS ?? '?', ...(dns ? { dns } : {}), online: node.Online })
+    nodes.push({ name: shortName(node), ip, os: node.OS ?? '?', ...(dns ? { dns } : {}), ...(typeof node.ID === 'string' && node.ID ? { nodeId: node.ID } : {}), online: node.Online })
   }
   return nodes
 }

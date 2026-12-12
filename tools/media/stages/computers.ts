@@ -75,10 +75,15 @@ export async function serve(ctx: StageCtx): Promise<void> {
   exampleMachine(ctx.root, ctx.host, ctx.now)
   const host = ctx.host
   // Discovery, stubbed: this computer and demo-mac answer; demo-linux does not.
+  // The same machine: demo-mac is also a worker the owner named laptop-worker. 'one-machine' knows the machine by its node id
+  // (one card); 'two-cards' is what a computer that gives no id shows (the worker is listed apart).
+  const sameMachine = ctx.arg === 'one-machine' || ctx.arg === 'two-cards'
+  const MAC_NODE = 'n-demo-mac'
   const findComputers = async () => [
     { name: host, hostname: host, ip: IP.host, os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: 'example', rttMs: 1,
       bots: [{ name: 'helperbot', status: 'RUNNING' }, { name: 'notesbot', status: 'RUNNING' }] },
     { name: 'demo-mac', hostname: 'demo-mac', ip: IP.mac, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
+      ...(ctx.arg === 'one-machine' ? { nodeId: MAC_NODE } : {}),
       bots: [{ name: 'researchbot', status: 'RUNNING' }] },
   ]
   // The harness this page reports on: a folder of the example machine, not this checkout.
@@ -86,6 +91,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   mkdirSync(harnessDir, { recursive: true })
   const home = join(ctx.root, '.seeyourai')
   const worker = ctx.arg === 'workers' || ctx.arg === 'worker-busy' ? await exampleWorker(home, ctx.now, ctx.arg === 'worker-busy')
+    : sameMachine ? await exampleWorker(home, ctx.now, false, { name: 'laptop-worker', nodeId: MAC_NODE })
     : ctx.arg === 'worker-signin-off' || ctx.arg === 'worker-no-pin' ? await exampleSignInOff(home, ctx.now, ctx.arg === 'worker-signin-off')
     : ctx.arg === 'local-jobs' ? await exampleLocalJobs(home, ctx.now) : {}
   await startExample({
@@ -153,23 +159,23 @@ async function exampleLocalJobs(home: string, now: number) {
   return { jobs: createJobService({ home, authDirPath: dir, botDir: async () => null, now: () => now, localEnabled: async () => true }) }
 }
 
-async function exampleWorker(home: string, now: number, busy: boolean) {
+async function exampleWorker(home: string, now: number, busy: boolean, as: { name: string; nodeId: string } = { name: 'demo-linux', nodeId: 'example-node' }) {
   const dir = authDir(home)
   const username = await digest('example-media-owner')
   // Sign-in is required (Add worker asks for it), and the example owner is signed in.
   await saveAuth(dir, { ...await loadAuth(dir), enforce: true, pinHash: await digest('example-pin'), sessions: {
     [username]: { label: 'Example owner', createdAt: now, expiresAt: now + 3650 * 24 * 60 * MIN },
   } })
-  const invite = await createInvite(dir, 'demo-linux', now)
+  const invite = await createInvite(dir, as.name, now)
   if (!invite.ok) throw new Error(invite.error)
-  const joined = await consumeInvite(dir, invite.token, { nodeId: 'example-node', publicKey: newWorkerKeys().publicKey }, now)
+  const joined = await consumeInvite(dir, invite.token, { nodeId: as.nodeId, publicKey: newWorkerKeys().publicKey }, now)
   if (!joined.ok) throw new Error(joined.error)
   // A join link made twenty minutes ago and not used yet: listed under the workers, with Revoke.
   const pending = await createInvite(dir, 'demo-spare', now - 20 * MIN)
   if (!pending.ok) throw new Error(pending.error)
   const commands = createWorkerCommandService({ home, authDirPath: dir, now: () => now })
   const GiB = 1024 ** 3
-  await commands.reportInfo('demo-linux', {
+  await commands.reportInfo(as.name, {
     version: '2026.12.1',
     os: { platform: 'Ubuntu', release: '24.04', arch: 'x64' },
     cpuCores: 8,

@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, type WorkerInviteResult } from '../api.ts'
 import { copyText } from '../copy-text.ts'
+import { defaultWorkerName } from '../computer-merge.ts'
 import { addWorkerStep, workerInstallCommand, workerJoinCommand, type AddWorkerStep } from '../add-worker.ts'
 import { askOwnerSignIn, pageIsLocal, refusalFromAccess } from '../owner-signin.ts'
 import type { AccessInfo } from '../access-banner.ts'
@@ -116,14 +117,26 @@ export function AddWorkerDialog({ open, onOpenChange, onMade }: { open: boolean;
   const [access, setAccess] = useState<AccessInfo | null>(null)
   const [joined, setJoined] = useState(false)
   const [expired, setExpired] = useState(false)
+  // The owner's own computers that are not workers yet, by their own names: the name starts as the computer's.
+  const [suggested, setSuggested] = useState<string[]>([])
 
   const check = useCallback(async () => {
     setBusy(true); setError(null)
     try { setAccess(await api.access()) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }, [])
   useEffect(() => {
+    if (!open) return
+    let alive = true
+    api.workerNameSuggestions().then(r => {
+      if (!alive) return
+      setSuggested(r.names)
+      setName(n => n || defaultWorkerName(r.names))
+    }, () => { /* an older computer or no Tailscale: the box starts empty */ })
+    return () => { alive = false }
+  }, [open])
+  useEffect(() => {
     if (open) void check()
-    else { setName(''); setError(null); setNoTailscale(false); setMade(null); setAccess(null); setJoined(false); setExpired(false) }
+    else { setSuggested([]); setName(''); setError(null); setNoTailscale(false); setMade(null); setAccess(null); setJoined(false); setExpired(false) }
   }, [open, check])
 
   // After the link is made, watch the workers list until this one appears.
@@ -201,7 +214,15 @@ export function AddWorkerDialog({ open, onOpenChange, onMade }: { open: boolean;
             <Label htmlFor="worker-name">Worker name</Label>
             <Input id="worker-name" value={name} placeholder="demo-linux" autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false}
               onChange={e => setName(e.target.value)} />
-            <div className="tiny faint">Letters, digits and '-'. It is how this computer will list the worker.</div>
+            {suggested.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5" data-testid="add-worker-suggestions">
+                <span className="tiny faint">Your computers:</span>
+                {suggested.map(n => (
+                  <Button key={n} type="button" size="sm" variant={name === n ? 'default' : 'outline'} onClick={() => setName(n)}>{n}</Button>
+                ))}
+              </div>
+            )}
+            <div className="tiny faint">Letters, digits and '-'. Start from the computer's own name so it is one machine in the list, or choose another: it is how this computer will list the worker.</div>
             {error && <div role="alert" className="tiny text-err" data-testid={noTailscale ? 'add-worker-no-tailscale' : undefined}>{error}</div>}
             <DialogFooter>
               <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
