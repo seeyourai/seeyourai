@@ -129,9 +129,9 @@ Every command, with ${hidden.join(', ')}: seeyourai --help all
 ${FOOT}`
 }
 
-/** The short help, or one command's part when there is such a command (`path`: e.g. ['bot', 'restart']). */
+/** The short help, or one command's part when there is such a command (`path`: e.g. ['bot', 'restart']); a verb help does not list falls back to its noun's part. */
 function usage(path: readonly string[] = []): void {
-  process.stdout.write(usageOf(usageText(), path) || shortText())
+  process.stdout.write(usageOf(usageText(), path) || usageOf(usageText(), path.slice(0, 1)) || shortText())
 }
 
 /** Does the CLI have `seeyourai <noun> [verb]`? Conservative: a verb is refused only when the noun's help lists plain-word verbs and this is not one. */

@@ -5,6 +5,10 @@
 
 const HELP = new Set(['-h', '--help', 'help'])
 
+/** Nouns whose first word is always a verb, so the word help there is never a real argument. That word first, or
+ * --help or -h anywhere after the noun (even after a verb), prints the noun's (or that verb's) part of the help. */
+export const VERB_NOUNS: ReadonlySet<string> = new Set(['job', 'worker', 'instance', 'board'])
+
 export type Route =
   /** Run `verb` with `args`. `path` is how help names it, e.g. ['bot', 'restart']. */
   | { kind: 'run'; verb: string; args: string[]; path: string[] }
@@ -22,6 +26,10 @@ export function routeCommand(argv: readonly string[], botVerbs: readonly string[
     if (HELP.has(verb)) return { kind: 'help', path: ['agent'], asked: true }
     if (!botVerbs.includes(verb)) return { kind: 'unknown', noun: first, verb }
     return { kind: 'run', verb, args, path: ['agent', verb] }
+  }
+  if (VERB_NOUNS.has(first) && (rest[0] === 'help' || rest.some(a => a === '--help' || a === '-h'))) {
+    const verb = rest[0]
+    return { kind: 'help', path: verb && !HELP.has(verb) && !verb.startsWith('-') ? [first, verb] : [first], asked: true }
   }
   // A flat bot verb: the same command, and its help is under the noun.
   if (botVerbs.includes(first)) return { kind: 'run', verb: first, args: rest, path: ['agent', first] }
