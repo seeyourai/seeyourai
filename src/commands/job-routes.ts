@@ -721,7 +721,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     // The card must be on a board the asking bot may write: its own.
     if (!askedBy) return no('a job from a card needs the asking agent: send {bot}', 400)
     const ref = await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
-    if (!ref) return no(`no agent called '${askedBy}' on this computer`, 404)
+    if (!ref) return no(`no agent called '${askedBy}' on this computer; add one with: seeyourai agent add`, 404)
     const board = await loadBoard(ref.dir, ref.name)
     const pick = resolveCardId(board.tasks, board.ideas ?? [], b.card, board.prefix, board.prefixAliases)
     if ('error' in pick) return no(pick.error, 404)
@@ -1010,7 +1010,7 @@ async function previewPlacement(req: Request, o: JobRouteOpts): Promise<Response
   // A card's own label is where it runs: that is not a choice to make.
   if (askedBy && typeof b.card === 'string' && b.card) {
     const ref = await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
-    if (!ref) return no(`no agent called '${askedBy}' on this computer`, 404)
+    if (!ref) return no(`no agent called '${askedBy}' on this computer; add one with: seeyourai agent add`, 404)
     const board = await loadBoard(ref.dir, ref.name)
     const pick = resolveCardId(board.tasks, board.ideas ?? [], b.card, board.prefix, board.prefixAliases)
     if ('error' in pick) return no(pick.error, 404)
@@ -1030,7 +1030,7 @@ async function sdkTerms(url: URL, o: JobRouteOpts): Promise<Response> {
   const bot = url.searchParams.get('bot') ?? ''
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(bot)) return no('which agent? send ?bot=', 400)
   const ref = await resolveBotRef(bot, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
-  if (!ref) return no(`no agent called '${bot}' on this computer`, 404)
+  if (!ref) return no(`no agent called '${bot}' on this computer; add one with: seeyourai agent add`, 404)
   let cardTask: BoardTask | undefined
   const cardId = url.searchParams.get('card')
   if (cardId) {
@@ -1082,7 +1082,7 @@ async function previewPackage(b: Record<string, unknown> | null | undefined, o: 
   const bot = typeof b?.bot === 'string' ? b.bot : ''
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(bot)) return no('which agent? send {bot}', 400)
   const ref = await resolveBotRef(bot, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
-  if (!ref) return no(`no agent called '${bot}' on this computer`, 404)
+  if (!ref) return no(`no agent called '${bot}' on this computer; add one with: seeyourai agent add`, 404)
   let cardTask: BoardTask | undefined
   if (b?.card !== undefined) {
     if (typeof b.card !== 'string' || !b.card.trim()) return no('card must be a card id', 400)

@@ -71,7 +71,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   const owner = ownerSessionRefusal(ctx) === null
   // The agent's own hand or the owner's; `bot` names the agent whose queue it is, so the two are the same name here.
   const ref = await resolveBotRef(named, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
-  if (!ref) return no(`no agent called '${named}' on this computer`, 404)
+  if (!ref) return no(`no agent called '${named}' on this computer; add one with: seeyourai agent add`, 404)
   if (id === 'held') {
     // Held memory is untrusted and the agent is the party an injection aims at, so the dashboard reads it with the OWNER's
     // session, never fromThisComputer. The LIST is metadata only (no text): the owner whose sign-in is off still sees that

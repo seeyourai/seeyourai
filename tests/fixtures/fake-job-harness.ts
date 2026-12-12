@@ -64,6 +64,14 @@ if (mode === 'steer') {
   report.turns = turns
 }
 
+if (mode === 'bg') {
+  // Starts background processes the way a job's Bash would (`sleep 300 &`, and one started by a shell), reports their pids, then waits to be cancelled.
+  const direct = Bun.spawn(['sleep', '300'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+  const viaShell = Bun.spawnSync(['/bin/sh', '-c', 'sleep 300 >/dev/null 2>&1 & echo $!'])
+  writeFileSync(join(reportDir, 'bg.json'), JSON.stringify({ mode, pids: [direct.pid, Number(viaShell.stdout.toString().trim())] }))
+  await Bun.sleep(120_000)
+}
+
 // What any job was given of the agent (a repo job too): the files, the flags that load things.
 if (mode !== 'steer') {
   const sys = after('--append-system-prompt-file')

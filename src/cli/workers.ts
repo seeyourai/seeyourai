@@ -110,9 +110,9 @@ const job: Command = {
   name: 'job',
   startsDaemon: false,
   help: [
-    '  seeyourai job run [--on WORKER] [--card ID] [--bot NAME] [--repo URL [--ref REF]] [--harness claude|antigravity|grok|codex|ollama] [--model M | --tier frontier|flagship|workhorse|small|local] [--runner claude-code|agent-sdk] [--memory a,b] [--timeout 30m] [--detach] ["PROMPT"]  [whole computer]',
+    '  seeyourai job run [--on WORKER] [--card ID] [--bot NAME] [--repo URL [--ref REF]] [--harness claude|antigravity|grok|codex|ollama] [--model M | --tier frontier|flagship|workhorse|small|local] [--runner claude-code|agent-sdk] [--memory a,b|none] [--timeout 30m] [--detach] ["PROMPT"]  [whole computer]',
     '    Everything is optional: leave out --on and the router picks a connected worker (least busy, has the tool), else this computer, and says why. Name a model level (--tier), an exact --model, a tool (--harness), a computer (--on) or whose brain to carry (--bot, default: you) independently; what you leave out is chosen for you. `job status ID` shows which were given and which defaulted.',
-    '  seeyourai job say ID "TEXT"   steer a running copy (or answer a question a job waits on), at its next turn; only the agent that started it, or the owner',
+    '  seeyourai job say ID "TEXT"   steer a running copy (or answer a question a job waits on); it lands at the next turn of the job, so a single long command finishes first; only the agent that started it, or the owner',
     '  seeyourai job answer ID "TEXT" [--question q1]   answer a blocked job\'s question (the job carries on)',
     '  seeyourai job package AGENT [--card ID] [--memory a,b]   list what a job would be sent of the agent (instructions, skills, card, chosen notes), without sending it',
     '  seeyourai job logs ID [--follow] | status ID | cancel ID | list [--card ID]   follow, check, stop or list jobs',

@@ -223,7 +223,7 @@ export function createWorkQueue(d: WorkQueueDeps): WorkQueue {
           await saveRun(d.home, cur)
         }
         if (isOpenRun(cur)) return { ok: false as const, error: `the queue is already being worked (for ${cur.options.bot}): stop it first (seeyourai queue stop)`, status: 409 }
-        if (!(await d.botDir(options.bot))) return { ok: false as const, error: `no agent called '${options.bot}' on this computer`, status: 404 }
+        if (!(await d.botDir(options.bot))) return { ok: false as const, error: `no agent called '${options.bot}' on this computer; add one with: seeyourai agent add`, status: 404 }
         const access = d.snapshot ? await d.snapshot().catch(() => undefined) : undefined
         if (!access) return { ok: false as const, error: 'could not read the sign-in settings, so the run was not started', status: 500 }
         const run: QueueRun = { id: `q-${now().toString(36)}`, options, apiKey: o.apiKey, startedAt: now(), state: 'waiting', access, jobs: [], skipped: [], summary: 'none' }

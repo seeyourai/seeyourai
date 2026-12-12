@@ -350,9 +350,12 @@ shown on the run as "Package: 7 files, 12 KB, 3fa9c1d2e4b5". A package is good f
 clears any folder an earlier run left behind when it starts. A worker too old to read packages is not handed the job:
 it ends with a message to update it.
 
-Which notes go in is decided by rules, not a model: a note with `package: always` in its front matter, a note the
-card links as `[[slug]]`, and notes named with `--memory slug,slug` (`shared:slug` for the shared tier; not the
-`MEMORY` index). Never a restart handoff, never a note marked `private: true`, never a link (`CLAUDE.md` may be a link
+Which notes go in is decided by rules, not a model: by default the agent's memory (`MEMORY.md` as a list of the notes it
+links, in its order, as many as fit the limits below; the ones left out are named in a warning), a note with
+`package: always` in its front matter, a note the card links as `[[slug]]`, and notes named with
+`--memory slug,slug` (`shared:slug` for the shared tier; not the `MEMORY` index). `--memory none` leaves the agent's
+memory out. A `skills/<name>/SKILL.md` at the top of the agent folder is not a place skills are loaded from: it is
+not sent, and the package warns (and `agent brain-check` says) to move it to `.claude/skills/<name>`. Never a restart handoff, never a note marked `private: true`, never a link (`CLAUDE.md` may be a link
 to `AGENTS.md` beside it) or a file outside the agent's folder.
 Limits: 1 MB in all, and 200 KB or 40 notes of memory. Over a limit, or a file that looks like a secret
 (token patterns), and the job does not start: the error names the part or the file, never the secret.
@@ -366,8 +369,9 @@ The instructions the job reads first open with a short header: it is a short-liv
 job on which worker (or "on this computer"), for which agent, on which computer the agent lives; its files are a read-only
 snapshot taken at a stated time; for anything the snapshot lacks it uses `ask` (the question goes to the agent itself,
 which answers from its full memory), `propose` for memory changes, and `done` to finish. The names come from the job
-record. The package never carries the agent's whole memory index: a job gets only the few notes chosen above, and the header
-says so (anything else the agent knows, the job gets by asking; the agent decides what to share).
+record. The package carries the agent's notes by the rules above, and the header says so (anything else the agent knows, the
+job gets by asking; the agent decides what to share). A job that needs an answer must call the `ask` tool: a question
+written as plain text ends the job unanswered.
 
 How it loads: the job runs exactly as any other (no settings source and strict MCP: nothing in its own folder counts as
 settings, hooks, agents or instructions, so it cannot change how it is loaded), plus the agent's instructions as extra

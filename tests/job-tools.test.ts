@@ -374,6 +374,29 @@ describe('done', () => {
     expect(card).toContain('proposes this card is done')
   })
 
+  test('the model\'s final words after done are kept with the summary, once, up to the cap', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await t.tool(j, { tool: 'done', summary: 'Checked the garden.' })
+    const fin = { status: 'done', result: 'All watered.\nPINEAPPLE', exitCode: 0 }
+    expect(await t.jobs.finish(j.id, LOCAL_WORKER, j.key, fin)).toMatchObject({ ok: true })
+    expect((await t.jobs.get(j.id))!.result).toBe('Checked the garden.\n\nAll watered.\nPINEAPPLE')
+    await t.jobs.finish(j.id, LOCAL_WORKER, j.key, fin)
+    expect((await t.jobs.get(j.id))!.result).toBe('Checked the garden.\n\nAll watered.\nPINEAPPLE')
+  })
+
+  test('job answer on an ended job says it ended without asking through the ask tool, and how to run it again', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await t.tool(j, { tool: 'done', summary: 'finished' })
+    const r = await t.jobs.answer(j.id, { text: 'Bed two.', by: 'helperbot' })
+    expect(r).toMatchObject({ ok: false, status: 409 })
+    const msg = (r as { error: string }).error
+    expect(msg).toContain('without asking through the ask tool')
+    expect(msg).toContain('seeyourai job run')
+    expect(msg).not.toContain('put the answer on its card')
+  })
+
   test('blocked=true ends it as blocked, with the open question still on the record', async () => {
     const t = await setup()
     const j = await t.start()
