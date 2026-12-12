@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: claude-plan-limits-fire-4
+tags: [trigger, claude-plan-limits, fire]
+runs: 3
+execution:
+  model: haiku
+  max_turns: 4
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+  prompt: |
+    How much have we used so far on the weekly cap?
+graders:
+  - name: skill-fire
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?claude-plan-limits"'
+    min: 1

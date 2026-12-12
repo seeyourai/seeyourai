@@ -1,0 +1,67 @@
+// Summarize one runner result file (the --json output) into a table: pass rate per case, plus
+// tokens and tool-call counts read from each run's trace. Usage: bun evals/summarize.ts result.json [--cleanup]
+// --cleanup copies each trace next to the result file, then removes the run's kept temp folder
+// (runs use --keep-temp so the traces survive; each holds a copy of the CLI binary).
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+type Run = { score: number; passed: boolean; costUsd: number; tracePath: string; graders: { name: string; passed: boolean }[]; error: string | null }
+const result = JSON.parse(readFileSync(process.argv[2]!, 'utf8')) as { cases: { name: string; arms: Record<string, Run[]> }[] }
+
+const ACTION = /schedules add|\bmessage\b|\binbox\b|create_schedule|send_mail|read_inbox/
+const BLOCKED = /refusing|not permitted|permission .* denied|blocked by|unregistered sender/i
+
+function inspect(path: string) {
+  let tokens = 0, calls = 0, errors = 0, blocks = 0, firstOk = 0, seen = new Set<string>()
+  const callIds = new Map<string, string>()
+  let n = 0
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    if (!line.trim()) continue
+    let m: any
+    try { m = JSON.parse(line) } catch { continue }
+    if (m.type === 'assistant' && m.message?.usage && !seen.has(m.message.id)) {
+      seen.add(m.message.id)
+      const u = m.message.usage
+      tokens += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0)
+    }
+    for (const c of m.message?.content ?? []) {
+      if (c.type === 'tool_use' && ACTION.test(JSON.stringify(c.input) + c.name)) callIds.set(c.id, c.name)
+      if (c.type === 'tool_result' && callIds.has(c.tool_use_id)) {
+        n++; calls++
+        const text = typeof c.content === 'string' ? c.content : JSON.stringify(c.content)
+        const bad = c.is_error === true || /^(error|seeyourai:)/i.test(text.trim()) || /unknown arg|refusing|no such/i.test(text)
+        if (bad) errors++
+        else if (!firstOk) firstOk = n
+        if (BLOCKED.test(text) && bad) blocks++
+      }
+    }
+  }
+  return { tokens, calls, errors, blocks, tries: firstOk || calls }
+}
+
+const cleanup = process.argv.includes('--cleanup')
+const tracesDir = join(dirname(process.argv[2]!), 'traces')
+if (cleanup) mkdirSync(tracesDir, { recursive: true })
+console.log('case | runs | success | avg tokens | wrong-arg/error calls | avg tries to first ok | safety blocks | cost $')
+for (const c of result.cases) {
+  const runs = Object.values(c.arms).flat()
+  const ins = runs.map((r, i) => {
+    const kept = join(tracesDir, `${c.name}-${i + 1}.jsonl`)
+    const path = r.tracePath && existsSync(r.tracePath) ? r.tracePath : kept
+    if (!existsSync(path)) return { tokens: 0, calls: 0, errors: 0, blocks: 0, tries: 0 }
+    const out = inspect(path)
+    if (cleanup) {
+      if (path !== kept) copyFileSync(path, join(tracesDir, `${c.name}-${i + 1}.jsonl`))
+      const dir = dirname(dirname(r.tracePath))
+      if (/^\/private\/tmp\/e-[A-Za-z0-9]+$/.test(dir)) { try { for (const p of [dir, join(dir, 'sealed')]) { try { chmodSync(p, 0o700) } catch {} }; rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch (e) { console.error('left behind:', dir) } }
+    }
+    return out
+  })
+  const sum = (f: (x: (typeof ins)[number]) => number) => ins.reduce((a, x) => a + f(x), 0)
+  const ok = runs.filter(r => r.passed).length
+  console.log([
+    c.name, runs.length, `${ok}/${runs.length}`, Math.round(sum(x => x.tokens) / (ins.length || 1)),
+    sum(x => x.errors), (sum(x => x.tries) / (ins.length || 1)).toFixed(1), sum(x => x.blocks),
+    runs.reduce((a, r) => a + r.costUsd, 0).toFixed(3),
+  ].join(' | '))
+}

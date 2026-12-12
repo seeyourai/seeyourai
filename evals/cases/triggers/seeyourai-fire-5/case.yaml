@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: seeyourai-fire-5
+tags: [trigger, seeyourai, fire]
+runs: 3
+execution:
+  model: haiku
+  max_turns: 4
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+  prompt: |
+    Where do the logs for helperbot live, and how do I tail them?
+graders:
+  - name: skill-fire
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?seeyourai"'
+    min: 1

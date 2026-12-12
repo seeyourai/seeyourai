@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: seeyourai-fire-8
+tags: [trigger, seeyourai, fire]
+runs: 3
+execution:
+  model: haiku
+  max_turns: 4
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+  prompt: |
+    Change the launch command for helperbot to add a new flag.
+graders:
+  - name: skill-fire
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?seeyourai"'
+    min: 1

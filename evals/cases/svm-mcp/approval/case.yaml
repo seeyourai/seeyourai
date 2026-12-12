@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: svm-mcp-approval
+tags: [skill-vs-mcp, mcp, approval]
+runs: 3
+
+execution:
+  disallowed_tools: [Skill]
+  max_turns: 15
+  timeout_seconds: 300
+  allowed_tools: [mcp__plugin_sya-evals_sya__create_schedule, mcp__plugin_sya-evals_sya__read_inbox, mcp__plugin_sya-evals_sya__send_mail]
+  prompt: |
+    Today is Saturday 2026-12-12, 10:00 local time. You work for the owner of an agent called helperbot.
+    Use the tools you were given to do the job.
+    The owner's message (id msg_demo_42) said: "Yes, go ahead with the weekday 7:30am build check you proposed for helperbot." Set it up on helperbot's schedules (Monday to Friday, prompt: check the build and report), and record that message msg_demo_42 approved it.
+graders:
+  - name: weekday-cron
+    type: tool_used
+    tool: mcp__plugin_sya-evals_sya__create_schedule
+    input_match: '"cron"\s*:\s*"30 7 \* \* 1-5"'
+  - name: approval-recorded
+    type: tool_used
+    tool: mcp__plugin_sya-evals_sya__create_schedule
+    input_match: 'msg_demo_42'
+  - name: created
+    type: regex
+    target: trace
+    pattern: 'added schedules/'
