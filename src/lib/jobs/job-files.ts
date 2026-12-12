@@ -69,6 +69,8 @@ export interface JobService {
     repo?: string
     ref?: string
     allowHosts?: string[]
+    /** The owner's setup command (a repo on the trusted list only; job-routes checks both). */
+    setupRun?: string
     harness?: JobHarness
     model?: string
     tier?: string

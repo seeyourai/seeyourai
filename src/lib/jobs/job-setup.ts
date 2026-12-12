@@ -58,6 +58,14 @@ function parseSetupTimeout(v: unknown): { ok: true; sec: number } | { ok: false;
   return { ok: true, sec }
 }
 
+/** Why this is not an acceptable setup command (`setup.run`, or the owner's `job run --setup`), or null. */
+export function setupRunProblem(run: unknown): string | null {
+  if (typeof run !== 'string' || run.trim() === '') return 'is required: a non-empty command'
+  if (/[\r\n\0]/.test(run)) return 'must be a single line'
+  if (run.length > MAX_SETUP_RUN_CHARS) return `is longer than ${MAX_SETUP_RUN_CHARS} characters`
+  return null
+}
+
 /** Parse the text of `.seeyourai/job.json`. */
 export function parseJobSetup(text: string): JobSetupResult {
   const fail = (error: string): JobSetupResult => ({ ok: false, error: `.seeyourai/job.json: ${error}` })
@@ -74,9 +82,8 @@ export function parseJobSetup(text: string): JobSetupResult {
   if (sk) return fail(sk)
 
   const run = s.run
-  if (typeof run !== 'string' || run.trim() === '') return fail('setup.run is required: a non-empty command')
-  if (/[\r\n\0]/.test(run)) return fail('setup.run must be a single line')
-  if (run.length > MAX_SETUP_RUN_CHARS) return fail(`setup.run is longer than ${MAX_SETUP_RUN_CHARS} characters`)
+  const runWhy = setupRunProblem(run)
+  if (runWhy) return fail(`setup.run ${runWhy}`)
 
   let cache: JobSetup['cache']
   if (s.cache !== undefined) {
@@ -99,5 +106,5 @@ export function parseJobSetup(text: string): JobSetupResult {
     if (!t.ok) return fail(t.error)
     timeoutSec = t.sec
   }
-  return { ok: true, setup: { run, ...(cache ? { cache } : {}), hosts: hv.hosts, timeoutSec } }
+  return { ok: true, setup: { run: run as string, ...(cache ? { cache } : {}), hosts: hv.hosts, timeoutSec } }
 }

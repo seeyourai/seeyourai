@@ -116,9 +116,15 @@ const PASS_ENV = [
 /** Only Claude Code (and Ollama's, which drops the token) signs in with these; another tool's job never gets them. */
 const LOGIN_ENV = ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']
 
+/** A PATH with only absolute entries: an empty or relative one would find programs in the job's checkout (a repo's own `git`). */
+export function absolutePath(path: string): string {
+  return path.split(':').filter(p => p.startsWith('/')).join(':')
+}
+
 export function jobEnv(ambient: Record<string, string | undefined>, o: { claudeLogin?: boolean } = {}): Record<string, string> {
   const env: Record<string, string> = {}
   for (const k of PASS_ENV) if (ambient[k] && (o.claudeLogin !== false || !LOGIN_ENV.includes(k))) env[k] = ambient[k]!
+  if (env.PATH) env.PATH = absolutePath(env.PATH)
   if (!env.USER) {
     try { env.USER = userInfo().username } catch { /* keychain lookup may then fail; reported as such */ }
   }

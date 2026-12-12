@@ -100,6 +100,8 @@ export interface Job {
   ref?: string
   /** Hosts the job's sandbox may reach (none by default). */
   allowHosts?: string[]
+  /** The owner's `job run --setup` command for a repo on the trusted list (lib/jobs/setup-phase.ts). */
+  setupRun?: string
   harness?: JobHarness
   model?: string
   /** The model tier it was asked for (lib/jobs/model-tiers.ts); `model` is what that meant for this tool. Absent when a model (or nothing) was asked for. */
@@ -212,6 +214,7 @@ export function newJob(
     repo?: string
     ref?: string
     allowHosts?: string[]
+    setupRun?: string
     harness?: JobHarness
     model?: string
     tier?: string
@@ -246,6 +249,7 @@ export function newJob(
     ...(o.repo ? { repo: o.repo } : {}),
     ...(o.ref ? { ref: o.ref } : {}),
     ...(o.allowHosts?.length ? { allowHosts: o.allowHosts } : {}),
+    ...(o.repo && o.setupRun ? { setupRun: o.setupRun } : {}),
     ...(o.harness ? { harness: o.harness } : {}),
     ...(o.model ? { model: o.model } : {}),
     ...(o.tier ? { tier: o.tier } : {}),

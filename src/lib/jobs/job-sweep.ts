@@ -98,11 +98,12 @@ export interface JobSweeper {
   sweep(): Promise<number>
 }
 
-export function trackJob(o: { rootPid: number; dir: string; id: string; pollMs?: number; log?: (line: string) => void; kill?: (pid: number) => void }): JobSweeper {
+export function trackJob(o: { rootPid: number; dir: string; id: string; /** Count the job's processes from this time (ms) instead: when its setup step began. */ since?: number; pollMs?: number; log?: (line: string) => void; kill?: (pid: number) => void }): JobSweeper {
   const kill = o.kill ?? ((pid: number) => { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } })
   const seen = new Map<number, string>([]) // pid -> key, for every descendant seen of the job's first process
   // Nothing that began before the job's first process is the job's. Until it is seen in the table: a second before this moment (the job was started just now).
-  let rootStart = Math.floor(Date.now() / 1000) * 1000 - 1000
+  const sinceFloor = o.since !== undefined ? Math.floor(o.since / 1000) * 1000 - 1000 : undefined
+  let rootStart = sinceFloor ?? Math.floor(Date.now() / 1000) * 1000 - 1000
   let rootKey: string | null = null
   let warned = false
   const note = (table: Proc[]) => {
@@ -113,7 +114,7 @@ export function trackJob(o: { rootPid: number; dir: string; id: string; pollMs?:
     for (const [pid, key] of [...seen]) if (live.get(pid) !== key) seen.delete(pid)
     if (!rootKey) {
       const r = table.find(p => p.pid === o.rootPid)
-      if (r) { rootKey = r.key; if (Number.isFinite(r.started)) rootStart = r.started }
+      if (r) { rootKey = r.key; if (Number.isFinite(r.started)) rootStart = sinceFloor !== undefined ? Math.min(sinceFloor, r.started) : r.started }
     }
     const family = new Set<number>([...(rootKey && live.get(o.rootPid) === rootKey ? [o.rootPid] : []), ...seen.keys()])
     // Repeat so a chain seen in one snapshot (child, grandchild) is all taken.
