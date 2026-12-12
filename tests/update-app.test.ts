@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ANDROID_APK_ASSET, androidVersionCode } from '../src/lib/core/android-version.ts'
 import { androidBuild } from '../src/commands/android-routes.ts'
-import { describeAppOffer, offerReleaseApp, offeredApkFile, runAppFetch } from '../src/commands/update-app.ts'
+import { describeAppOffer, offerCheckoutApp, offerReleaseApp, offeredApkFile, runAppFetch } from '../src/commands/update-app.ts'
 import { findRelease, runBinaryUpdate, type BinaryUpdateDeps, type FoundRelease } from '../src/commands/update-binary.ts'
 import { releaseSource } from '../src/lib/core/binary-install.ts'
 import { EXIT } from '../src/commands/update-run.ts'
@@ -145,10 +145,10 @@ describe('offerReleaseApp', () => {
     expect(await androidBuild(home)).toMatchObject({ build: { versionCode: 7, file: mine } })
   })
 
-  test('an older offer is replaced, and its APK removed; the same one again downloads nothing', async () => {
-    offerExisting(7, '0.4.1')
+  test('an older offer is replaced and its APK kept; the same one again downloads nothing', async () => {
+    const old = offerExisting(7, '0.4.1')
     expect((await offerReleaseApp(folderRel(), '2026.12.2', home, { fetch: http })).kind).toBe('offered')
-    expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', 'seeyourai-2026.12.2.apk'])
+    expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', old, 'seeyourai-2026.12.2.apk'].sort())
     seen = []
     const again = await offerReleaseApp(folderRel(), '2026.12.2', home, { fetch: http })
     expect(again.kind).toBe('current')
@@ -156,7 +156,38 @@ describe('offerReleaseApp', () => {
     // The next release replaces it.
     release('2026.12.3')
     expect((await offerReleaseApp(folderRel(), '2026.12.3', home, { fetch: http })).kind).toBe('offered')
-    expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', 'seeyourai-2026.12.3.apk'])
+    // The previous release's APK stays; the one before it (a release APK, by its exact name) goes; a build of your own stays.
+    expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', old, 'seeyourai-2026.12.2.apk', 'seeyourai-2026.12.3.apk'].sort())
+    release('2026.12.4')
+    writeFileSync(join(androidDir(), 'seeyourai-notes.apk'), 'mine')
+    expect((await offerReleaseApp(folderRel(), '2026.12.4', home, { fetch: http })).kind).toBe('offered')
+    expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', old, 'seeyourai-2026.12.3.apk', 'seeyourai-2026.12.4.apk', 'seeyourai-notes.apk'].sort())
+  })
+
+  test('the versionCode mapping the offer writes is the build scheme', async () => {
+    expect(androidVersionCode('2026.12.91')).toBe(26129199)
+    release('2026.12.91')
+    const r = await offerReleaseApp(folderRel(), '2026.12.91', home, { fetch: http })
+    expect(r).toMatchObject({ kind: 'offered', build: { versionCode: 26129199, versionName: '2026.12.91' } })
+    expect(JSON.parse(readFileSync(join(androidDir(), 'latest.json'), 'utf8'))).toMatchObject({ versionCode: 26129199, versionName: '2026.12.91', file: 'seeyourai-2026.12.91.apk' })
+  })
+
+  test('a checkout on a release tag offers that release app; off a release, nothing is fetched', async () => {
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    const g = (...a: string[]) => Bun.spawnSync(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a])
+    g('init', '-q'); g('commit', '-q', '--allow-empty', '-m', 'x'); g('tag', 'v2026.12.2')
+    const line = await offerCheckoutApp(repo, home, { api: api(), fetch: http, token: async () => null })
+    expect(line).toContain('2026.12.2')
+    expect(line).toContain('on offer')
+    expect(await androidBuild(home)).toMatchObject({ build: { versionName: '2026.12.2', versionCode: 26120299 } })
+    g('commit', '-q', '--allow-empty', '-m', 'y')
+    seen = []
+    expect(await offerCheckoutApp(repo, home, { api: api(), fetch: http })).toContain('not on a release')
+    expect(seen).toEqual([])
+    // A failure is a line, not a throw.
+    g('tag', 'v2026.12.9')
+    expect(await offerCheckoutApp(repo, home, { api: api(), fetch: http, token: async () => null })).toContain('was not fetched')
   })
 
   test('a newer offer is kept without a download, unless asked to replace it', async () => {
@@ -167,7 +198,7 @@ describe('offerReleaseApp', () => {
     expect(seen).toEqual([])
     expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', mine])
     expect(await offerReleaseApp(folderRel(), '2026.12.2', home, { replaceNewer: true, fetch: http })).toMatchObject({ kind: 'offered' })
-    expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', 'seeyourai-2026.12.2.apk'])
+    expect(readdirSync(androidDir()).sort()).toEqual(['latest.json', mine, 'seeyourai-2026.12.2.apk'].sort())
   })
 
   test('not a release (a dev build): nothing to name, nothing asked of the network', async () => {

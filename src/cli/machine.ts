@@ -8,7 +8,7 @@ import { compiledBinary } from '../lib/core/assets.ts'
 import { releaseTag } from '../lib/core/binary-install.ts'
 import { WORKER_CMD_ID_RE } from '../lib/jobs/worker-commands.ts'
 import { runBinaryUpdate } from '../commands/update-binary.ts'
-import { describeAppOffer, offerReleaseApp, runAppFetch } from '../commands/update-app.ts'
+import { describeAppOffer, offerCheckoutApp, offerReleaseApp, runAppFetch } from '../commands/update-app.ts'
 import { botsOnThisHarness, bunInstall, checkNewCode, updateVendored } from '../commands/update-apply.ts'
 import { RUN_ID_RE, SHA_RE } from '../commands/update-state.ts'
 import { launchedHow } from '../commands/update-job.ts'
@@ -150,6 +150,7 @@ async function cmdUpdate(args: string[]): Promise<void> {
       check: dir => checkNewCode(dir),
       daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS }),
       runningBots,
+      app: () => offerCheckoutApp(SELF_HARNESS, SEEYOURAI_HOME),
       vendored: (dir, r, superproject) => updateVendored(dir, r, superproject),
       out,
       log: out,

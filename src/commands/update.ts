@@ -49,6 +49,8 @@ export interface RunOpts extends FrameOpts {
 export interface RunDeps extends ApplyDeps, FrameDeps {
   /** Running bots on this checkout. */
   runningBots: () => Promise<string[]>
+  /** After an update (or when already current): offer the release app of the checkout's release; the line is printed. It cannot fail the update. */
+  app?: () => Promise<string>
   /** The checkout-and-print-instructions update of a harness vendored in a bot repo (updateVendored). */
   vendored: (dir: string, ref: string | undefined, superproject: string) => Promise<string[]>
 }
@@ -103,6 +105,7 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
       return EXIT.error
     }
     const p = planned.plan
+    const appLine = async () => { if (!d.app) return; try { say(await d.app()) } catch (e) { say(`app: the Android app was not fetched (${e instanceof Error ? e.message : String(e)}).`) } }
     for (const l of describePlan(p)) say(l)
     if (o.expect && ((!officialCommit && p.upToDate) || !p.newSha.startsWith(o.expect))) {
       return refuse(`the update offered was ${short(o.expect)}, but it would now ${p.upToDate ? 'change nothing' : `install ${short(p.newSha)}`}. Look again before updating.`, { oldSha: p.oldSha, target: p.target })
@@ -111,6 +114,7 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
       if (officialCommit) {
         try { await d.authorize?.() } catch { return refuse('worker update authorization failed') }
       }
+      await appLine()
       await record({ outcome: 'up-to-date', oldSha: p.oldSha, newSha: p.newSha, target: p.target })
       return EXIT.ok
     }
@@ -147,6 +151,7 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
       tail.push(`Not updated — still on ${short(r.oldSha)}: ${r.reason}`)
     }
     for (const l of tail) say(l)
+    if (r.outcome === 'updated') await appLine()
     await record({ outcome: r.outcome, oldSha: r.oldSha, newSha: r.newSha, target: p.target, reason: r.reason, restored: r.restored, todo: r.todo })
     return r.outcome === 'updated' ? EXIT.ok : r.outcome === 'rolled-back' ? EXIT.rolledBack : r.outcome === 'rollback-unhealthy' ? EXIT.rollbackUnhealthy : EXIT.error
   })
