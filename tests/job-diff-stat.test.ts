@@ -133,7 +133,7 @@ describe('shown where the owner looks', () => {
 
 describe('worked out on the worker from the commits it packs', () => {
   async function git(cwd: string, ...args: string[]): Promise<string> {
-    const r = await execCapture(['git', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', ...args], { cwd })
+    const r = await execCapture(['git', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { cwd })
     if (r.code !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)
     return r.stdout
   }
