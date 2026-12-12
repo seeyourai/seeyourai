@@ -1059,6 +1059,38 @@ describe('memory by default, skills in the wrong place', () => {
     expect(b.warnings.join('\n')).toMatch(/5 memory notes left out to fit the memory limit/)
   })
 
+  test('notes the index marks retired or historical take no default slot; --memory still includes one', async () => {
+    const names = ['cur', 'a', 'b', 'c', 'd', 'e', 'f', 'g']
+    const notes: Record<string, string> = {}
+    for (const n of names) notes[n] = note(n, '')
+    const index = [
+      '- [Current](cur.md) - live',
+      '- [Old](a.md) 🗄️ closed',
+      '- [Stop](b.md) — DEAD, stopped',
+      '- [~~Struck~~](c.md) - gone',
+      '- [Sup](d.md) - SUPERSEDED by cur',
+      '- [Ret](e.md) - RETIRED',
+      '- [Hist](f.md) (Historical)',
+      '## Old Archive',
+      '- [Under](g.md) - in the archive section',
+    ].join('\n') + '\n'
+    const { agent } = await agentWith(notes, index)
+    const b = await build(agent)
+    expect(paths(b).filter(p => /^memory\/[a-g]|^memory\/cur/.test(p))).toEqual(['memory/cur.md'])
+    expect(b.warnings.join('\n')).toMatch(/7 memory notes skipped as retired/)
+    const named = await build(agent, ['a'])
+    expect(paths(named)).toContain('memory/a.md')
+    expect(named.warnings.join('\n')).toMatch(/6 memory notes skipped as retired/)
+  })
+
+  test('a current note that only mentions something retired, or carries a warning sign, keeps its slot', async () => {
+    const notes: Record<string, string> = { roster: note('roster', ''), rule: note('rule', '') }
+    const index = ['- [Roster](roster.md) - one per agent; demo-old retired 11-30', '- [🛑 Old model era over](rule.md) - current rule'].join('\n') + '\n'
+    const { agent } = await agentWith(notes, index)
+    const b = await build(agent)
+    expect(paths(b).filter(p => /^memory\/(roster|rule)/.test(p)).sort()).toEqual(['memory/roster.md', 'memory/rule.md'])
+  })
+
   // Sized in bytes: 3-byte characters make a note small by characters and big by bytes.
   const sizedNotes = (count: number, bodyChars: number, ch: string) => {
     const notes: Record<string, string> = {}
