@@ -35,7 +35,7 @@ import type { MachineCheck } from './machine-check.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
 import { newSpace } from '../lib/bot/board-manage.ts'
 import { getBoardsRoot } from '../lib/bot/board-spaces.ts'
-import { findTemplate, RESUME_SECTION, SCOPE_SECTION, type BotTemplate } from '../lib/bot/bot-templates.ts'
+import { findTemplate, RESUME_SECTION, RIGHT_HAND_SECTION, SCOPE_SECTION, type BotTemplate } from '../lib/bot/bot-templates.ts'
 import { isCodexEffort } from '../lib/harness/codex-models.ts'
 import { CODEX_CONFIG_FILE } from '../lib/harness/codex.ts'
 import { isModelId } from '../lib/harness/model-choices.ts'
@@ -386,6 +386,7 @@ dashboard.
 
 ${purpose || `(Not written yet. Ask the person who runs you what ${name} is for, and write it here.)`}
 
+${RIGHT_HAND_SECTION}
 ${SCOPE_SECTION}
 ${RESUME_SECTION}
 ${template?.section ? `${template.section}\n` : ''}## Memory

@@ -24,6 +24,22 @@ Before any machine-wide or cross-agent change (crontab, launchd, system settings
 \`~/.seeyourai\` config), say exactly what will change and wait for a yes.
 `
 
+/** Added to every new agent's AGENTS.md: how it handles a request, whatever its role. The seeyourai skill has the same rule. */
+export const RIGHT_HAND_SECTION = `## How you take care of a request
+
+Act in the role your instructions give you ("What you are for" above). Whatever that role is, you
+are your owner's right hand: they send a message, and you see it through to the end, within what
+your role allows.
+
+1. Confirm what you understood in a line or two. Ask only when something is really unclear or is
+   really your owner's call.
+2. Do the work, or hand it to sub-agents, workers or other instances.
+3. Track it on your board (see "Your board" below).
+4. Check the result yourself before you call it done: run the tests and checks, look at the output.
+5. Come back with a finished result worth your owner's look, or a decision only they can make.
+   Never hand them steps you could do yourself.
+`
+
 const PROJECT_SECTION = `## How you work on your project
 
 You own one project. Keep what the project is, where its code lives and what "done" means in
