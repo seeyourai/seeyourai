@@ -6,6 +6,7 @@
 
 import { makeSkeletonBuddy } from '../../../../examples/buddies/skeleton/make.ts';
 import { makeEyebot } from '../../../../examples/buddies/eyebot/make.ts';
+import { makeBoxPup } from '../../../../examples/buddies/boxpup/make.ts';
 
 export interface SampleModel {
   id: string;
@@ -21,6 +22,7 @@ export interface SampleModel {
 export const SAMPLE_MODELS: readonly SampleModel[] = [
   { id: 'skeleton', label: 'Skeleton (the standard)', about: 'The 19 bones of the standard, a stick each, and a face made of the VRM presets.', make: makeSkeletonBuddy },
   { id: 'eyebot', label: 'Eye-bot (sample)', about: 'A sample buddy built from primitives, with a NameTag on its shirt.', make: makeEyebot },
+  { id: 'boxpup', label: 'Box Pup (four legs)', about: 'The quadruped profile: the same 19 bones on four paws (front legs on the arm bones, hind legs on the leg bones). It walks with quadrupedWalk.', make: makeBoxPup },
 ];
 
 export const DEFAULT_MODEL = 'skeleton';

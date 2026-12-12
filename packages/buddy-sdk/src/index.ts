@@ -6,6 +6,8 @@
 //   state.ts     the state machine: events in, BuddyUpdates out
 //   talk.ts      follow a talk SDK conversation (types only from the talk SDK)
 //   color.ts     turn a colour's hue and keep how light it looks (OKLCH), for a model in a bot's colour
+//   quadruped.ts the quadruped profile: four legs on the same 19 bones, and checkQuadruped for a file
+//   quadruped-walk.ts  a four-beat walk for one, as a pure function of time
 //
 // No DOM, no three.js, no dependencies: it runs in a browser, a worker, a server or a test.
 
@@ -16,3 +18,5 @@ export * from './state.ts';
 export * from './talk.ts';
 export * from './color.ts';
 export * from './loop.ts';
+export * from './quadruped.ts';
+export * from './quadruped-walk.ts';

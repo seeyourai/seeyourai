@@ -57,3 +57,6 @@ and the names are in
 [`src/standard.ts`](https://github.com/seeyourai/seeyourai/blob/main/packages/buddy-sdk/src/standard.ts).
 The VRM extensions it builds on (spring bones, MToon, constraints, `.vrma` animation) are listed
 in [Related VRM specs](https://github.com/seeyourai/seeyourai/blob/main/packages/buddy-sdk/README.md#related-vrm-specs).
+
+A buddy can also stand on four legs: [the quadruped profile](quadruped.md) puts a four-legged creature on the same 19
+bones, with a check for a file and a walk. Pick **Box Pup** above to see it.

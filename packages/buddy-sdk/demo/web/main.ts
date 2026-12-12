@@ -6,6 +6,7 @@
 
 import {
   EMOTE_NAMES, FEELINGS, PHASE_NAMES, POSTURE_NAMES, VISEME_NAMES, createBuddyState,
+  markedQuadruped, quadrupedWalk, readGlbJson,
   type BuddyUpdate, type FeelingName, type Phase, type SpeechEnvelope, type Viseme,
 } from '../../src/index.ts';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -263,7 +264,21 @@ function main(root: HTMLElement) {
       buddy = next;
       const d = createJointDrag(next, fresh);
       drag = d;
-      next.onPose = (dt) => d.frame(dt); // after the renderer's own pose, so a head turn sits on top of it
+      // A four-legged model (one marked with the quadruped profile, docs/quadruped.md) walks on the spot: the legs and
+      // hips from quadrupedWalk; spine, chest, neck and head stay the renderer's. The file is read again to see the
+      // marker (from the browser's cache, or the sample's own bytes).
+      let quad = false, walkT = 0;
+      void fetch(url).then((r) => r.arrayBuffer()).then((b) => { quad = markedQuadruped(readGlbJson(new Uint8Array(b))); if (quad) wake(); }).catch(() => {});
+      next.onPose = (dt) => { // after the renderer's own pose, so a head turn sits on top of it
+        const moving = d.frame(dt);
+        if (!quad) return moving;
+        walkT += dt / 1000;
+        for (const [bone, q] of Object.entries(quadrupedWalk(walkT).rotations)) {
+          if (bone === 'spine' || bone === 'chest' || bone === 'neck' || bone === 'head') continue;
+          next.bone(bone as Parameters<typeof next.bone>[0])?.quaternion.set(...q);
+        }
+        return true;
+      };
       orbit?.dispose();
       orbit = new OrbitControls(next.camera, fresh);
       orbit.target.copy(next.target);
