@@ -135,3 +135,32 @@ export function installView(canInstall: boolean, phase: InstallPhase, versionNam
     default: return { button: 'Update', disabled: false, line: versionName }
   }
 }
+
+/** The lasting row beside the release info: what it says and which action it has. Pure; the page supplies the facts. */
+export interface AppRowView {
+  installed: string | null
+  latest: string | null
+  /** `install` = start the in-app install, `link` = the APK link, `offered` = the app will offer it itself, `none` = up to date / nothing to do. */
+  action: 'install' | 'link' | 'offered' | 'none'
+  label: string | null
+}
+
+/** What the lasting "Android app" row shows; null when there is nothing to say (a browser, no build on offer). */
+export function appRow(i: { app: AppFacts; update: AppUpdateInfo | null; latest: AndroidLink | null }): AppRowView | null {
+  const { app, update } = i
+  if (!app.inApp) {
+    return i.latest ? { installed: null, latest: i.latest.versionName, action: 'link', label: 'Get the Android app' } : null
+  }
+  if (!app.canCheck) {
+    // An older app that cannot say: show what the dashboard has, with the APK link.
+    return i.latest ? { installed: app.installed, latest: i.latest.versionName, action: 'link', label: 'Get the Android app' } : null
+  }
+  if (update?.available && update.versionName) {
+    return { installed: app.installed, latest: update.versionName, action: app.canInstall ? 'install' : 'offered', label: app.canInstall ? 'Update the app' : null }
+  }
+  if (update && !update.available) return { installed: app.installed, latest: app.installed, action: 'none', label: null }
+  // Not answered yet: fall back to comparing with the dashboard's build.
+  const latest = i.latest?.versionName ?? null
+  if (app.installed && latest && app.installed !== latest) return { installed: app.installed, latest, action: app.canInstall ? 'install' : 'offered', label: app.canInstall ? 'Update the app' : null }
+  return { installed: app.installed, latest: latest ?? app.installed, action: 'none', label: null }
+}

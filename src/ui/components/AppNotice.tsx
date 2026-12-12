@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ANDROID_LATEST_URL, androidLink, type AndroidLink } from '../android-app.ts'
-import { appNotice, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readInstallEvent, readUpdateInfo, type InstallPhase, type AppFacts, type AppNotice as Notice, type AppUpdateInfo } from '../app-notice.ts'
+import { appNotice, appRow, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readInstallEvent, readUpdateInfo, type InstallPhase, type AppFacts, type AppNotice as Notice, type AppUpdateInfo } from '../app-notice.ts'
 
 const DISMISS_KEY = 'sya:app-notice-dismissed'
 const read = (): string | null => { try { return localStorage.getItem(DISMISS_KEY) } catch { return null } }
@@ -56,7 +56,7 @@ export function useAppNotice() {
     b.call('app.install', {}).then(r => done(r), e => done(undefined, e ?? {}))
   }
   const n = appNotice({ app, update, latest, androidUa: isAndroidUa(typeof navigator === 'undefined' ? '' : navigator.userAgent), dismissed })
-  return { ...n, canInstall: app.canInstall, phase, installMessage, install, dismiss: (x: Notice) => { write(noticeKey(x)); setDismissed(noticeKey(x)) } }
+  return { ...n, app, update, latest, canInstall: app.canInstall, phase, installMessage, install, dismiss: (x: Notice) => { write(noticeKey(x)); setDismissed(noticeKey(x)) } }
 }
 
 /** Home: one slim row, with a × that hides it until a newer version. */
@@ -111,5 +111,27 @@ export function MoreAppNotice() {
           </Item>
         )}
     </Card>
+  )
+}
+
+/** Beside the release info (Machines, "This harness"): a lasting Android app row with installed vs latest and the one action. */
+export function AndroidAppRow() {
+  const { app, update, latest, canInstall, phase, installMessage, install } = useAppNotice()
+  const row = appRow({ app, update, latest })
+  if (!row) return null
+  const v = installView(canInstall, phase, row.latest ?? '', installMessage)
+  const installing = row.action === 'install' && phase !== 'idle' && phase !== 'failed'
+  return (
+    <div className="mt-2.5 flex flex-wrap items-center gap-2 small" data-testid="android-app-row" data-action={row.action}>
+      <span aria-hidden>📱</span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        Android app{row.installed ? `: installed ${row.installed}` : ''}{row.latest ? `${row.installed ? ', ' : ': '}latest ${row.latest}` : ''}
+        {row.action === 'none' && <span className="muted"> · Up to date</span>}
+        {row.action === 'offered' && <span className="muted"> · the app will offer to install it</span>}
+        {row.action === 'install' && (phase !== 'idle') && <span className="muted block text-[11.5px]" role="status">{v.line}</span>}
+      </span>
+      {row.action === 'link' && latest && <Button asChild variant="outline" size="sm"><a href={latest.href} download={latest.download} data-testid="android-app-get">{row.label}</a></Button>}
+      {row.action === 'install' && <Button variant="outline" size="sm" disabled={installing} onClick={install} data-testid="app-install">{installing ? v.line : row.label}</Button>}
+    </div>
   )
 }

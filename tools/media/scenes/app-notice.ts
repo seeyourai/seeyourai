@@ -112,3 +112,24 @@ scenes.push(
     then: `!!document.querySelector('.ctl.computers') && document.getAnimations().every(a => a.playState !== 'running')`,
   }),
 )
+
+// Computers, "This harness": the lasting Android app row beside the release info, in an Android browser
+// (a build on offer, "Get the Android app") and in the app (a newer build, "Update the app"). The
+// harness answer and the brain folder are stood in for, so no real path or checkout shows.
+const harness = {
+  '**/api/harness/update*': { dir: '~/demo/seeyourai', version: '2026.12.40', sha: 'abc1234', branch: 'main', run: null, checkedAt: new Date(Date.UTC(2026, 11, 2, 14, 30)).toISOString(), target: 'main', available: false, blocked: null },
+  '**/api/brain-folder': { path: '~/demo', source: 'config', exists: true, isGitRepo: true, remote: null, contents: { bots: 2, boards: 1, skills: 2 }, homes: [{ path: '~/demo', count: 2, isGitRepo: true, agents: ['helperbot', 'gardenbot'] }], canChange: true },
+}
+const harnessShot = (act: (page: Page) => Promise<void>, row: string) => ({
+  ...base, answer: { ...answer, ...harness }, path: '/machines', act,
+  init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+  ready: `!!document.querySelector('[data-testid=harness-update]')`,
+  then: `!!document.querySelector('[data-testid=android-app-row][data-action=${row}]')`,
+  clip: '[data-testid=harness-update]',
+})
+
+scenes.push(
+  shot('machines-android-app-get-phone', 'Computers, This harness, in an Android browser: the Android app row with the latest version and a "Get the Android app" button (phone)', 'computers', harnessShot(androidBrowser, 'link')),
+  shot('machines-android-app-update-phone', 'Computers, This harness, in the Android app: the Android app row with installed and latest versions and an "Update the app" button (phone)', 'computers',
+    harnessShot(inApp({ available: true, versionName: '2026.12.17', versionCode: 26121799 }, 2), 'install')),
+)
