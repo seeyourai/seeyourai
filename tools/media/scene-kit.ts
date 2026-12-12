@@ -35,7 +35,7 @@ export interface PageOpts {
   motion?: 'reduce'
   /** Requests (URL globs) left unanswered: what is still coming when the picture is taken. */
   hold?: string[]
-  /** Requests (URL globs) answered with this JSON instead of the dashboard. `{ __status, body }` answers with that HTTP status. */
+  /** Requests (URL globs) answered with this JSON instead of the dashboard. `{ __status, body }` answers with that HTTP status. A function gets the dashboard's real JSON and returns what the page sees instead. */
   answer?: Record<string, unknown>
   /** A script run in the page before its own: a stand-in for what the native app around the page offers (APP_BRIDGE). */
   init?: string
