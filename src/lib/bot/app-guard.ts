@@ -58,6 +58,24 @@ function commandIndex(words: string[]): number {
 const PATTERN_FIRST = new Set(['rg', 'grep', 'egrep', 'fgrep', 'fd', 'fdfind', 'ag', 'ack'])
 const GLOB_CHARS = /[*?[\]{]/
 
+/** A `find` that looks one level only (`-maxdepth 0` or `1`, no `-exec`/`-delete`): it lists a folder's own entries and never
+ * descends, so it raises no macOS privacy prompt. Anything else (no -maxdepth, 2 or more, a value we cannot read) is a walk. */
+function shallowFind(rest: string[]): boolean {
+  let depth = Infinity
+  let seen = false
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i]!
+    if (/^-(exec|execdir|ok|okdir|delete|fprint\w*|fls)$/.test(w)) return false
+    if (w === '-maxdepth') {
+      const v = rest[i + 1] ?? ''
+      if (!/^\d+$/.test(v)) return false
+      depth = seen ? Math.max(depth, Number(v)) : Number(v)
+      seen = true
+    }
+  }
+  return depth <= 1
+}
+
 /** Does a glob component match a name? Bun's glob, so `Con*` and `C?ntainers` are caught. */
 function globMatches(pattern: string, name: string): boolean {
   try { return new Bun.Glob(pattern).match(name) } catch { return true }
@@ -124,7 +142,7 @@ function readGuard(words: string[], cwd: string, env: GuardEnv): string | null {
     const rest = words.slice(at + 1)
     const plain = rest.filter(x => !isFlag(x) && !/^&?>>?\|?$/.test(x))
     const flags = rest.filter(isFlag)
-    const recursive = walker !== 'ls' && walker !== 'grep' && walker !== 'egrep' && walker !== 'fgrep'
+    const recursive = walker === 'find' ? !shallowFind(rest) : walker !== 'ls' && walker !== 'grep' && walker !== 'egrep' && walker !== 'fgrep'
       || (walker === 'ls' && flags.some(f => /^-[a-zA-Z]*R/.test(f) || f === '--recursive'))
       || (walker.endsWith('grep') && flags.some(f => /^-[a-zA-Z]*[rR]/.test(f) || f === '--recursive' || f === '--dereference-recursive'))
     if (recursive) {
