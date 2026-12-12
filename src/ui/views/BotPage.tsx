@@ -41,6 +41,7 @@ import { useChatChannels } from '../components/ChatChannels.tsx'
 import { useBotChatSearch } from '../components/ChatSearchBar.tsx'
 import { useBotChatShared } from '../components/ChatSharedSheet.tsx'
 import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
+import { BotPackage } from '../components/BotPackage.tsx'
 import { BotChecks } from '../components/BotChecks.tsx'
 import { HeldMemory, heldCount, useHeldMemory } from '../components/HeldMemory.tsx'
 import { BotContextSection } from '../components/BotContext.tsx'
@@ -126,6 +127,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           <FileBrowser bot={bot} initialPath={initialPath} />
         </>
       )}
+      {tab === 'package' && <BotPackage bot={bot} />}
       {tab === 'about' && <BotAbout key={`about-${bot}`} bot={bot} live={live} />}
       {tab === 'settings' && inv && (
         <>

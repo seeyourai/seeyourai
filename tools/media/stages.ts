@@ -103,6 +103,7 @@ export const STAGES = {
   'chat-wide-content': { module: 'chat-markdown', arg: 'wide', host: 'demo-host', port: 4388, about: 'one agent with wide messages and a long mail subject' },
   'call-speed': { host: 'demo-host', port: 4388, about: 'one agent with a short spoken chat, and how fast this computer heard each answer: its last turns on two versions' },
   'talk-caption': { module: 'home', arg: 'long-caption', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's last reply is a long summary of a sample run, so a call on the chat can show the whole of it" },
+  package: { host: 'demo-host', port: 4388, about: 'one agent with instructions, two skills of its own (one loses front matter keys, one is left out), a memory note, an MCP server with a token in its settings, and a shared tier; the owner signed in' },
   skills: { host: 'demo-host', port: 4388, about: "one agent with a skills library in the brain: one skill on for it, two off, and a skill of its own" },
   'chat-history': { host: 'demo-host', port: 4388, about: 'one agent whose chat is 148 messages over five days, to scroll back through' },
   capacity: {
