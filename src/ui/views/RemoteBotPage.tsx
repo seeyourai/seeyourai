@@ -24,7 +24,7 @@ import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { remoteParts, remoteReachNote, remoteTabNote, type BotTab } from '../bot-tabs.ts'
 import { oldVersionFor } from '../../lib/bot/started-from.ts'
 import { isEmbed } from '../embed.ts'
-import { ReadOnlyNote } from '../components/basics.tsx'
+import { ReadOnlyNote, RemoteNote } from '../components/basics.tsx'
 
 export function RemoteBotPage({ bot, tab }: { bot: string; tab: BotTab }) {
   // The list this computer already keeps (other computers' bots come from its own calls to them).
@@ -77,9 +77,9 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
           {!down && tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} />}
         </>
       )}
-      {oldText && <div className="small muted mb-3" data-testid="old-version">{oldText}</div>}
-      {down ? <div className="note small muted" data-testid="remote-note">{down}</div>
-        : elsewhere ? <div className="note small muted" data-testid="remote-note">{elsewhere}</div>
+      {oldText && <p className="m-0 mb-3 text-xs text-muted-foreground" data-testid="old-version">{oldText}</p>}
+      {down ? <RemoteNote>{down}</RemoteNote>
+        : elsewhere ? <RemoteNote>{elsewhere}</RemoteNote>
         : chat ? <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} fill={!embed} />
         : shown ? (
           // Board, Activity and Schedules, read from that computer: said once, above the tab, so it

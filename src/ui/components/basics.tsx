@@ -41,7 +41,7 @@ export function ReadError({ error, remote = false }: { error: string; remote?: b
 
 /** One plain line about a bot on another computer: why something is not shown, or that it is read-only here. */
 export function RemoteNote({ children, testid = 'remote-note' }: { children: ReactNode; testid?: string }) {
-  return <div className="note small muted" role="status" data-testid={testid}>{children}</div>
+  return <p className="note m-0 text-xs text-muted-foreground" role="status" data-testid={testid}>{children}</p>
 }
 
 /** The line over a tab of a bot on another computer: it can be looked at here, and changed only there. */

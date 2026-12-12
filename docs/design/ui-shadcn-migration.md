@@ -70,6 +70,13 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    `Card`, a schedule's facts a `PropertyList`, the headings `Section`s. The `.sd-*`, `.run-*` rules, `.row-link`, `.item`,
    `.sched-*` and `.view-switch` are gone; `sd`, `run-row`, `run-name`, `run-mark`, `run-ok`/`run-warn`/`run-err`,
    `row-link` and `go` stay as marker class names the tests and media scenes look for.
+   ✅ **The small pages** (done: `LinksView.tsx`, `NotificationsView.tsx`, `AppearanceView.tsx`, `NotifyRow.tsx`, `ThemeRow.tsx`,
+   `PushRow.tsx`, the notes on `RemoteBotPage.tsx`): the page titles are plain `h1`s (no `.ph` row with a margin hack), the
+   Turn on / Turn off / Allow / Turn on notifications buttons are `Button variant="quiet"`, the × on Home's offer rows and the
+   theme toggle are ghost icon `Button`s, the four theme choices are `Button`s (`role="radio"`, the chosen one `outline`), Home's two
+   offer rows are `Card size="sm"`, the "another computer" notes (`RemoteNote`, the old-version line) are Tailwind text. Not
+   touched: the rows these pages show that were already `Card` + `Item` (reply sound, call speed, per-agent notify, About, the
+   app notice). `.ph`, `.grid.cols2`, `.small`, `.muted` and `.btn` stay: Home, Capacity, Usage and the chat still use them.
 4. ✅ **Home** (done: `HomeView.tsx`, `WorkSections.tsx`, `HomeUpdate.tsx`, `Disclosure.tsx`, and `PermissionNotice.tsx`, which shared the
    banner): every button is a `Button` (links as `Button asChild`), the broken mark a `Badge`, the "Needs you", "can update" and
    "skips all permission checks" banners one `AttentionCard` (a `Card` edged in the tone's colour, `components/AttentionCard.tsx`),

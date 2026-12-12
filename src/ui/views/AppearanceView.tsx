@@ -9,7 +9,7 @@ import { ThemeRow } from '../components/ThemeRow.tsx'
 export function AppearanceView() {
   return (
     <SectionStack className="max-w-[640px]" data-testid="appearance">
-      <div className="ph mb-0!"><h1>Appearance</h1></div>
+      <h1 className="m-0 text-[21px] font-semibold tracking-[-0.01em]">Appearance</h1>
       <ThemeRow />
       <CallSpeedRow />
       <AboutRow />
