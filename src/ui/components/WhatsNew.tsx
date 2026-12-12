@@ -10,6 +10,7 @@ import { whatsNewLabel } from '../update-home.ts'
 import { useIsMobile } from '../hooks/use-mobile.ts'
 import { Markdown } from './Markdown.tsx'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Button } from '@/components/ui/button'
 
 const dateText = (iso: string | null): string => {
   if (!iso) return ''
@@ -33,7 +34,7 @@ export function WhatsNew({ from, to }: { from: string; to: string }) {
   return (
     <Sheet>
       <SheetTrigger asChild>
-        <button type="button" className="btn slim ghost" data-testid="whats-new">{whatsNewLabel(n)}</button>
+        <Button type="button" variant="outline" size="sm" data-testid="whats-new">{whatsNewLabel(n)}</Button>
       </SheetTrigger>
       <SheetContent side={mobile ? 'bottom' : 'right'} className={mobile ? 'max-h-[85dvh]' : 'sm:max-w-md'} data-testid="whats-new-sheet">
         <SheetHeader>

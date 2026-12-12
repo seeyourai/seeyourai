@@ -34,8 +34,8 @@ export function AccessBanner({ access, onChanged, dismissible = true }: { access
       <span className="flex-1 min-w-0 text-fg [overflow-wrap:anywhere]">{line}</span>
       <Button size="sm" className="flex-none" onClick={() => setOpen(true)} data-testid="lock-it-down">Lock it down</Button>
       {dismissible && (
-        <button type="button" className="flex-none w-11 min-h-11 border-0 bg-[transparent] cursor-pointer text-dim text-[16px]" aria-label="Hide this" title="Hide this"
-          onClick={() => { try { localStorage.setItem(BANNER_DISMISS_KEY, '1') } catch { /* not remembered */ } setDismissed(true) }}>×</button>
+        <Button type="button" variant="ghost" size="icon-lg" className="flex-none text-base" aria-label="Hide this" title="Hide this"
+          onClick={() => { try { localStorage.setItem(BANNER_DISMISS_KEY, '1') } catch { /* not remembered */ } setDismissed(true) }}>×</Button>
       )}
       <LockConfirm access={access} open={open} onOpenChange={setOpen} onLocked={a => { setOpen(false); onChanged(a) }} onSignedIn={onChanged} />
     </div>

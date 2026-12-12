@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { chatDrafts } from '../chat-drafts.ts'
 import { onResume } from '../resume.ts'
 import { canAutoReload, healthVersion, noVersionYet, seeVersion, updatedLine, type VersionState } from '../page-heal.ts'
+import { Button } from '@/components/ui/button'
 
 const CHECK_MS = 30_000
 
@@ -57,7 +58,7 @@ export function UpdateBanner() {
   return (
     <div className="flex items-center gap-2 min-h-11 mx-3 mt-2 mb-2 py-1.5 pl-3 pr-1.5 rounded-card border border-line-soft bg-surface text-[13px]" role="status" data-testid="update-banner">
       <span className="flex-1 min-w-0 text-fg [overflow-wrap:anywhere]">{updatedLine(state.updatedTo)}</span>
-      <button type="button" className="btn quiet flex-none" onClick={() => window.location.reload()} data-testid="update-reload">Reload</button>
+      <Button type="button" variant="quiet" className="flex-none" onClick={() => window.location.reload()} data-testid="update-reload">Reload</Button>
     </div>
   )
 }

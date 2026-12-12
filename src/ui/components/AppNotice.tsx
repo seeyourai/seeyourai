@@ -73,8 +73,8 @@ export function HomeAppNotice() {
           ? (<><a className="text-fg" href={home.link.href} download={home.link.download}>Get the Android app</a><span> · {home.link.versionName}</span></>)
           : (<><b className="font-semibold text-fg">App update available</b><span className="block text-[11.5px] text-faint" role="status">{v.line}</span></>)}
       </span>
-      {!get && v.button && <button type="button" className="btn quiet flex-none" disabled={v.disabled} onClick={install} data-testid="app-install">{v.button}</button>}
-      <button type="button" className="flex-none w-11 min-h-11 border-0 bg-[transparent] cursor-pointer text-dim text-[16px]" aria-label="Hide this" title="Hide this" onClick={() => dismiss(home)}>×</button>
+      {!get && v.button && <Button type="button" variant="quiet" className="flex-none" disabled={v.disabled} onClick={install} data-testid="app-install">{v.button}</Button>}
+      <Button type="button" variant="ghost" size="icon-lg" className="flex-none text-base" aria-label="Hide this" title="Hide this" onClick={() => dismiss(home)}>×</Button>
     </div>
   )
 }

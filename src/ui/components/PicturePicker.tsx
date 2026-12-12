@@ -159,37 +159,37 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
             <div role="radiogroup" aria-label="Avatars" data-testid="avatar-grid" className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-2">
               {avatarTiles({ bot, own, avatarChosen: way === 'avatar' && face !== 'image' }).filter(t => t.id !== 'add').map(t => (
                 <div key={t.id} className="flex flex-col gap-1">
-                  <button type="button" role="radio" aria-checked={t.selected} data-testid={`avatar-${t.id}`} disabled={busy}
+                  <Button type="button" variant="outline" role="radio" aria-checked={t.selected} data-testid={`avatar-${t.id}`} disabled={busy}
                     onClick={() => { setFace('character'); if (t.id === 'eyebot' && own) void removeOwn(); else setWay('avatar') }}
-                    className={`flex min-h-32 flex-col items-center justify-center gap-1 rounded-lg border bg-transparent p-3 text-center outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${t.selected ? 'border-foreground ring-1 ring-foreground' : 'border-line'}`}>
+                    className={`h-auto min-h-32 flex-col justify-center gap-1 rounded-lg bg-transparent p-3 text-center font-normal whitespace-normal ${t.selected ? 'border-foreground ring-1 ring-foreground' : 'border-line'}`}>
                     <BotPicture bot={bot} size="lg" picture="avatar" still={t.id === 'eyebot' || photo ? null : undefined} emoji="" />
                     <span className="text-sm font-medium">{t.label}</span>
                     <span className="text-xs text-muted-foreground">{t.note}</span>
-                  </button>
+                  </Button>
                   {t.id === 'own' && <Button type="button" variant="ghost" size="sm" className="h-auto whitespace-normal py-1.5 text-xs text-muted-foreground" disabled={busy} data-testid="avatar-remove-own" onClick={() => void removeOwn()}>Remove your own model</Button>}
                 </div>
               ))}
               {hasImage && (
-                <button type="button" role="radio" aria-checked={way === 'avatar' && face === 'image'} data-testid="picture-image" disabled={busy}
+                <Button type="button" variant="outline" role="radio" aria-checked={way === 'avatar' && face === 'image'} data-testid="picture-image" disabled={busy}
                   onClick={() => { setWay('avatar'); setFace('image') }}
-                  className={`flex min-h-32 flex-col items-center justify-center gap-1 rounded-lg border bg-transparent p-3 text-center outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${way === 'avatar' && face === 'image' ? 'border-foreground ring-1 ring-foreground' : 'border-line'}`}>
+                  className={`h-auto min-h-32 flex-col justify-center gap-1 rounded-lg bg-transparent p-3 text-center font-normal whitespace-normal ${way === 'avatar' && face === 'image' ? 'border-foreground ring-1 ring-foreground' : 'border-line'}`}>
                   <BotPicture bot={bot} size="lg" picture="image" still={null} emoji="" imageSrc={imagePreview} />
                   <span className="text-sm font-medium">Your image</span>
                   <span className="text-xs text-muted-foreground">A still picture</span>
-                </button>
+                </Button>
               )}
-              <button type="button" data-testid="avatar-add" disabled={busy} onClick={() => input.current?.click()}
-                className="flex min-h-32 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-line bg-transparent p-3 text-center outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50">
+              <Button type="button" variant="outline" data-testid="avatar-add" disabled={busy} onClick={() => input.current?.click()}
+                className="h-auto min-h-32 flex-col justify-center gap-1 rounded-lg bg-transparent p-3 text-center font-normal whitespace-normal border-dashed border-line hover:bg-muted/40">
                 <span className="grid size-16 place-items-center rounded-full border border-dashed border-line text-2xl text-muted-foreground" aria-hidden>+</span>
                 <span className="text-sm font-medium">{busy ? 'Working…' : 'Add your own (.vrm)'}</span>
                 <span className="text-xs text-muted-foreground">{own ? 'Replace your model' : 'Upload a model'}</span>
-              </button>
-              <button type="button" data-testid="picture-image-add" disabled={busy} onClick={() => imageInput.current?.click()}
-                className="flex min-h-32 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-line bg-transparent p-3 text-center outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50">
+              </Button>
+              <Button type="button" variant="outline" data-testid="picture-image-add" disabled={busy} onClick={() => imageInput.current?.click()}
+                className="h-auto min-h-32 flex-col justify-center gap-1 rounded-lg bg-transparent p-3 text-center font-normal whitespace-normal border-dashed border-line hover:bg-muted/40">
                 <span className="grid size-16 place-items-center rounded-full border border-dashed border-line text-2xl text-muted-foreground" aria-hidden>+</span>
                 <span className="text-sm font-medium">{busy ? 'Working…' : 'Add an image'}</span>
                 <span className="text-xs text-muted-foreground">{hasImage ? 'Replace the picture' : 'JPG, PNG or WebP'}</span>
-              </button>
+              </Button>
             </div>
             <input ref={input} type="file" accept=".vrm,model/gltf-binary" hidden data-testid="avatar-file"
               onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(f) }} />
