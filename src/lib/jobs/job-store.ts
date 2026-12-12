@@ -204,9 +204,24 @@ export interface Job {
   declines?: { change: string; reason: string; at: number; told?: true }[]
   toolUse?: { ask: number; propose: number; note: number; link: number; total: number }
   /** An INSTANCE job (commands/instances.ts): a live copy of an agent on a worker. It has no timeout; it lives until it is ended, its worker is lost, or it says done. */
-  lifetime?: 'persistent'
+  lifetime?: 'open' | 'persistent'
+  /** A person can talk to it live (a clone in tmux); default false. */
+  interactive?: boolean
+  /** 'brain' = it works with the agent's brain; 'sandboxed' (default) = it does not. */
+  trust?: 'sandboxed' | 'brain'
   /** The instance this job runs (`i-xxxxxxxx`): what its proposals are signed with (`instance:<id>`), and the key of its inbox. */
   instance?: string
+}
+
+export type JobDials = { interactive: boolean; lifetime: 'task' | 'open'; trust: 'sandboxed' | 'brain' }
+
+/** The job's dials with their defaults. A record that says lifetime 'persistent' (the old word) reads as 'open'. */
+export function dialsOf(job: Pick<Job, 'interactive' | 'trust' | 'lifetime'>): JobDials {
+  return {
+    interactive: job.interactive === true,
+    lifetime: job.lifetime === 'open' || job.lifetime === 'persistent' ? 'open' : 'task',
+    trust: job.trust === 'brain' ? 'brain' : 'sandboxed',
+  }
 }
 
 export type Step<T = Job> = { ok: true; job: T } | { ok: false; error: string; status: number }
@@ -244,7 +259,9 @@ export function newJob(
     queue?: string
     brainBase?: string
     outside?: string
-    lifetime?: 'persistent'
+    lifetime?: 'open'
+    interactive?: boolean
+    trust?: 'sandboxed' | 'brain'
     instance?: string
   },
   now: number,
@@ -278,7 +295,7 @@ export function newJob(
     ...(o.package ? { package: o.package } : {}),
     ...(o.brainBase ? { brainBase: o.brainBase } : {}),
     ...(o.outside ? { outside: o.outside } : {}),
-    ...(o.instance ? { lifetime: 'persistent' as const, instance: o.instance } : {}),
+    ...(o.instance ? { lifetime: 'open' as const, instance: o.instance } : {}),
     ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false }, notice: { state: o.queue ? ('skipped' as const) : ('due' as const) } } : {}),
     ...(o.queue ? { queue: o.queue } : {}),
   }
@@ -426,7 +443,7 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
   if (isFinal(job.status)) return job
   if (!workerEnrolled) return end(job, 'failed', now, 'worker revoked')
   // A copy nobody took in time never starts later on a stale package (it is good for 3 hours): it ends, saying why.
-  if (job.status === 'queued' && job.lifetime === 'persistent' && now - job.createdAt > QUEUED_INSTANCE_MS) return end(job, 'failed', now, 'no worker took the instance in time: start it again')
+  if (job.status === 'queued' && dialsOf(job).lifetime === 'open' && now - job.createdAt > QUEUED_INSTANCE_MS) return end(job, 'failed', now, 'no worker took the instance in time: start it again')
   if (job.status === 'queued') {
     // No worker took it in time: it ends failed, saying who was last seen, instead of waiting for ever on a stale package.
     const wait = Math.min(QUEUE_TTL_MS, (job.queueTimeoutSec ?? QUEUE_TTL_MS / 1000) * 1000)
@@ -438,7 +455,7 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
     return end(job, job.timedOut ? 'failed' : 'cancelled', now, job.reason ?? 'cancelled', job.timedOut ? { exitCode: 1 } : {})
   }
   // An instance has no timeout: it ends when it is ended.
-  if (job.lifetime === 'persistent') return job
+  if (dialsOf(job).lifetime === 'open') return job
   const started = job.claimedAt ?? job.createdAt
   if (now - started > job.timeoutSec * 1000) return requestCancel(job, now, `timed out after ${job.timeoutSec}s`, { timedOut: true })
   return job

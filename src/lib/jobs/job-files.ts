@@ -26,7 +26,7 @@ import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.
 import type { BuiltPackage } from './agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import {
-  claim, finish, isFinal, JOB_ID_RE, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
+  claim, dialsOf, finish, isFinal, JOB_ID_RE, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
   type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type Step,
 } from './job-store.ts'
 
@@ -517,7 +517,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const lost = !call.blocked && !(job.questions?.length) && endsWithQuestion(call.summary)
       const result = lost ? `${UNANSWERED_NOTE}\n${call.summary}` : call.summary
       // A job a worker (or this computer's runner) runs is ended by that runner's finish, after it has sent the commits: record the call, end nothing.
-      if (!job.instance && job.lifetime !== 'persistent') {
+      if (!job.instance && dialsOf(job).lifetime !== 'open') {
         const held: Job = { ...job, turnDone: true, doneCall: { summary: result, ...(call.blocked ? { blocked: true as const } : {}), ...(lost ? { lost: true as const } : {}), at: now() } }
         await save(held)
         wake()

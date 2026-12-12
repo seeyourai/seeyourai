@@ -55,7 +55,7 @@ describe('the job service', () => {
     const made = await f.mk('worker-box')
     expect(made.ok).toBe(true)
     const fresh = await f.jobs.claimNext('worker-box', 0, 1, NEW)
-    expect(fresh?.job).toMatchObject({ instance: 'i-00000001', lifetime: 'persistent', status: 'claimed' })
+    expect(fresh?.job).toMatchObject({ instance: 'i-00000001', lifetime: 'open', status: 'claimed' })
   })
 
   test('a claim without the feature fails the job with a reason and never hands it over', async () => {
@@ -163,7 +163,7 @@ describe('instance start --on', () => {
     if (!r.ok) throw new Error(r.error)
     expect(r.instance.remote).toMatchObject({ worker: 'worker-box' })
     const job = await p.jobs.get(r.instance.remote!.job)
-    expect(job).toMatchObject({ instance: 'i-00000001', lifetime: 'persistent', worker: 'worker-box' })
+    expect(job).toMatchObject({ instance: 'i-00000001', lifetime: 'open', worker: 'worker-box' })
     expect(job?.package).toBeDefined()
   })
 
