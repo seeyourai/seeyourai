@@ -86,8 +86,9 @@ grok reads `CLAUDE.md` and `AGENTS.md`, but skills only from `.agents/skills/`. 
 `.claude/skills/` folder and no `.agents/skills` gets `.agents/skills` as a link to it.
 
 grok does not follow the `@file` imports in `CLAUDE.md`. At each start seeyourai writes a generated,
-git-ignored `AGENTS.md` with those files filled in (unless the agent has its own hand-written one,
-which is left alone). `CLAUDE.md` is never changed.
+git-ignored `AGENTS.md` holding just the text of those imported files (unless the agent has its own
+hand-written one, which is left alone). grok always reads `CLAUDE.md` as well, and no setting turns that
+off, so the rest of the instructions come from `CLAUDE.md` and are not repeated. `CLAUDE.md` is never changed.
 
 ## How a message reaches it
 

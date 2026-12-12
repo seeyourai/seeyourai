@@ -8,9 +8,12 @@
 // Where the copy goes (all generated, all git-ignored in the agent's folder):
 //   - Codex: AGENTS.override.md. Codex reads it instead of AGENTS.md in the same folder, so
 //     nothing of the agent's is replaced.
-//   - Antigravity and Grok: no override exists, so AGENTS.md itself, but only when it is absent
+//   - Antigravity: no override exists, so AGENTS.md itself, but only when it is absent
 //     or our own link to CLAUDE.md (what provisionAgyLinks makes), or already our generated file
 //     (it starts with GENERATED_HEADER). A hand-written AGENTS.md is never replaced.
+//   - Grok: also AGENTS.md, but with ONLY the imported files' text. Grok always reads CLAUDE.md
+//     as well (no setting turns that off: its Claude cells do not cover a top-level CLAUDE.md, and a
+//     folder with both files loads both), so a full copy would put the instructions in twice.
 
 import { lstat, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -30,7 +33,7 @@ const IMPORT_RE = /^@(\S+)/
  * file becomes a one-line note; a file already being expanded (a cycle) or past the depth cap
  * likewise. Lines inside code fences are left alone. `root` is how paths are shown in the markers.
  */
-export async function expandImports(file: string, root: string = dirname(file), chain: string[] = []): Promise<string> {
+export async function expandImports(file: string, root: string = dirname(file), chain: string[] = [], onlyImports = false): Promise<string> {
   const text = await readFile(file, 'utf8')
   const here = [...chain, file]
   const out: string[] = []
@@ -44,7 +47,7 @@ export async function expandImports(file: string, root: string = dirname(file), 
       else if (fence === marker) fence = null
     }
     const m = fence || fm ? null : IMPORT_RE.exec(trimmed)
-    if (!m) { out.push(line); continue }
+    if (!m) { if (!(onlyImports && chain.length === 0)) out.push(line); continue }
     const target = m[1]!
     const shown = relative(root, resolve(dirname(file), target)).replaceAll('\\', '/')
     if (target.startsWith('/') || target.startsWith('~')) { out.push(`<!-- seeyourai: ${target} skipped (not a path inside the agent's brain) -->`); continue }
@@ -62,11 +65,12 @@ export async function expandImports(file: string, root: string = dirname(file), 
 }
 
 /** The agent's instructions with imports filled in, or null when there is nothing to fill in: no CLAUDE.md (an AGENTS.md alone is the agent's own and is read as is), or no import lines in it (the AGENTS.md link already says it all). */
-export async function assembleInstructions(botDir: string): Promise<string | null> {
+export async function assembleInstructions(botDir: string, onlyImports = false): Promise<string | null> {
   const source = join(botDir, 'CLAUDE.md')
   if (!(await lstat(source).catch(() => null))) return null
-  const body = await expandImports(source, botDir)
+  const body = await expandImports(source, botDir, [], onlyImports)
   if (body === (await readFile(source, 'utf8'))) return null
+  if (onlyImports && body.trim() === '') return null
   return `${GENERATED_HEADER}\n\n${body.replace(/\n+$/, '')}\n`
 }
 
@@ -79,7 +83,8 @@ export async function ensureIgnored(botDir: string, name: string): Promise<boole
   return true
 }
 
-export type InstructionsTarget = 'agents-override' | 'agents'
+/** 'agents-imports-only': AGENTS.md holding just the imported text, for a tool that reads CLAUDE.md itself (Grok). */
+export type InstructionsTarget = 'agents-override' | 'agents' | 'agents-imports-only'
 
 /**
  * Write the assembled instructions where the tool reads them; returns what was written (relative to
@@ -87,12 +92,20 @@ export type InstructionsTarget = 'agents-override' | 'agents'
  * `log` is told what happened, in a line.
  */
 export async function provisionAssembledInstructions(botDir: string, target: InstructionsTarget, log: (line: string) => void | Promise<void>): Promise<string | null> {
-  const text = await assembleInstructions(botDir)
-  if (text === null) return null
+  const importsOnly = target === 'agents-imports-only'
   const name = target === 'agents-override' ? 'AGENTS.override.md' : 'AGENTS.md'
   const path = join(botDir, name)
+  const text = await assembleInstructions(botDir, importsOnly)
+  if (text === null) {
+    // Nothing to fill in. Our own link AGENTS.md -> CLAUDE.md would show the tool the same file twice: drop it.
+    if (importsOnly && (await lstat(path).catch(() => null))?.isSymbolicLink() && (await readlink(path).catch(() => '')) === 'CLAUDE.md') {
+      await rm(path)
+      await log(`removed the AGENTS.md link to CLAUDE.md (this tool reads CLAUDE.md itself, so it would see the same instructions twice)`)
+    }
+    return null
+  }
   const info = await lstat(path).catch(() => null)
-  if (target === 'agents' && info) {
+  if (target !== 'agents-override' && info) {
     const ours = info.isSymbolicLink()
       ? (await readlink(path).catch(() => '')) === 'CLAUDE.md'
       : (await readFile(path, 'utf8').catch(() => '')).startsWith(GENERATED_HEADER)

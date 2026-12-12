@@ -96,7 +96,7 @@ export async function provisionGrokFolder(ctx: BotContext, log: Logger, o: { lau
   }
   if (changed.length) await log(`grok: wrote ${changed.join(', ')}`)
   await provisionGrokLinks(ctx.botDir, log)
-  const wrote = await provisionAssembledInstructions(ctx.botDir, 'agents', line => log(`grok: ${line}`))
+  const wrote = await provisionAssembledInstructions(ctx.botDir, 'agents-imports-only', line => log(`grok: ${line}`))
   if (wrote) changed.push(wrote)
   return changed
 }
