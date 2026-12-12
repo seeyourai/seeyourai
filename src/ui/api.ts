@@ -1641,6 +1641,8 @@ export const api = {
   /** Install-wide: workers follow this computer's release on their own. Changing it is the owner's. */
   setWorkerAutoUpdate: (enabled: boolean) => postJSON<{ enabled: boolean }>('/api/workers/auto-update', { enabled }),
   workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),
+  /** Take a worker paused by a failed self-check out of its pause; it checks again. */
+  workerResume: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/resume`, {}),
   workerAgent: (name: string, agent: string, action: 'start' | 'stop') =>
     postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/agent`, { agent, action }),
   workerCommand: (name: string, id: string, wait = 15) =>
@@ -1725,13 +1727,15 @@ export interface WorkerInstance {
   lastSeen: number | null
   info: WorkerInstanceInfo | null
   /** Where its auto-update to this computer's release stands (absent from an older computer). */
+  /** Whether the release it runs passed a tiny real job on that machine (absent from an older computer). */
+  selfCheck?: { status: 'running' | 'passed' | 'failed'; text: string | null } | null
   autoUpdate?: { status: 'queued' | 'waiting' | 'done' | 'failed' | 'held'; target: string; at: number; text: string | null } | null
 }
 
 export interface WorkerManageCommand {
   id: string
   worker: string
-  kind: 'info' | 'update' | 'restart' | 'agent'
+  kind: 'info' | 'update' | 'restart' | 'agent' | 'resume'
   agent?: string
   action?: 'start' | 'stop'
   status: 'queued' | 'running' | 'done' | 'failed'

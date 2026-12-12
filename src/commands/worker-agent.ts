@@ -37,6 +37,7 @@ import { redactSecrets } from '../lib/harness/sdk.ts'
 import { withToolReminder, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPackage } from '../lib/jobs/job-store.ts'
 import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '../lib/jobs/agent-package.ts'
+import { clearSelfCheck, ensureSelfCheck, readSelfCheck, type SelfCheckRun } from '../lib/jobs/worker-self-check.ts'
 import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { bundleLostWhy, bundleNote, headOf, makeJobBundle, type MadeBundle } from '../lib/jobs/job-bundle.ts'
@@ -89,6 +90,8 @@ export async function isWorkerPaused(home: string): Promise<boolean> {
 export async function setWorkerPaused(home: string, paused: boolean): Promise<void> {
   if (!paused) {
     await rm(workerPausedPath(home), { force: true })
+    // Resuming is the owner's word to try again: a failed self-check is forgotten and runs anew.
+    await clearSelfCheck(home).catch(() => {})
     return
   }
   await mkdir(join(home, 'worker'), { recursive: true, mode: 0o700 })
@@ -200,7 +203,8 @@ export async function authorizeWorkerCommand(
     if (!current || current.token !== primary.token || current.url !== primary.url || current.primaryNodeId !== primary.primaryNodeId || current.pin !== primary.pin) {
       throw new Error('worker enrollment changed')
     }
-    if (await isWorkerPaused(home)) throw new Error('worker is paused')
+    // A paused worker still hears `resume` (its way out) and `info` (so the card shows why).
+    if (claim.kind !== 'resume' && claim.kind !== 'info' && await isWorkerPaused(home)) throw new Error('worker is paused')
     d.signal?.throwIfAborted()
   }
   await checkLocal()
@@ -401,7 +405,7 @@ export interface RunDeps {
    * Told how the job loop is doing: a poll sent, answered (any reply at all) or failed (no reply), and
    * a claimed job begun and ended. The worker service watches it to tell a live loop from a stuck one.
    */
-  onJobLoop?: (e: 'sent' | 'answered' | 'failed' | 'job-start' | 'job-end' | 'instance-start' | 'instance-end') => void
+  onJobLoop?: (e: 'sent' | 'answered' | 'failed' | 'job-start' | 'job-end' | 'instance-start' | 'instance-end' | 'held') => void
   /**
    * A signal that fires once a poll has gone unanswered for `ms` (default AbortSignal.timeout). A
    * connection can die without a word (this computer slept, the network moved, the primary
@@ -425,6 +429,11 @@ export interface RunDeps {
   jobSdk?: readonly string[]
   /** The API key for an Agent SDK job, found on this computer (default: lib/jobs/job-key.ts); null = none. Tests give a fake. */
   apiKey?: (agent: string | undefined) => Promise<{ key: string; from: string } | null>
+  /**
+   * Check a real job works on this release before claiming any (lib/jobs/worker-self-check.ts). Off unless
+   * given (the worker service gives `{}`); a test gives `run`, so no real Claude Code is started.
+   */
+  selfCheck?: { run?: SelfCheckRun }
   /** The main computer this worker takes work from: an agent's own key is used only if the agent allows jobs from it (BOT_JOBS_FROM). */
   primaryNodeId?: string
   /** The jobs are this computer's own (local-jobs.ts): its agents' keys are theirs to use here. */
@@ -554,6 +563,21 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const instances = new Set<Promise<void>>()
   const jobLoop = async () => {
     let done = 0
+    // A release not yet checked on this machine proves itself with a tiny job before any claim.
+    if (d.selfCheck && !loopAc.signal.aborted) {
+      const run = d.selfCheck.run ?? realSelfCheckRun(primary, d, loopAc.signal, log)
+      for (;;) {
+        const verdict = await ensureSelfCheck({ home: d.home, version: currentHarnessVersion(d), run, pause: () => setWorkerPaused(d.home, true), now: d.now, log })
+        if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d)
+        if (verdict.ok) break
+        // Held: no job is claimed, but the command loop still answers (`resume`, `info`) until the owner clears the pause; then it checks again.
+        while (!loopAc.signal.aborted && await isWorkerPaused(d.home)) {
+          d.onJobLoop?.('held')
+          await retry(2_000, loopAc.signal, d.pause)
+        }
+        if (loopAc.signal.aborted) return
+      }
+    }
     for (;;) {
       if (loopAc.signal.aborted) return
       if (d.maxJobs !== undefined && done >= d.maxJobs) { setOutcome({ stopped: 'done' }); return }
@@ -695,6 +719,22 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     d.signal?.removeEventListener('abort', onParentAbort)
   }
   return outcome
+}
+
+/** The self-check's job: the normal runJob (init guard, sandbox, launch), with the result kept here instead of sent to the primary. */
+function realSelfCheckRun(primary: PrimaryFile, d: RunDeps, signal: AbortSignal, log: (l: string) => void): SelfCheckRun {
+  return async ({ prompt, timeoutSec }) => {
+    let finished: Parameters<JobLink['finish']>[0] | null = null
+    const link: JobLink = {
+      report: async () => ({ cancel: false }),
+      finish: async body => { finished = body },
+    }
+    const payload: WorkerJobPayload = { id: `j-sc${randomBytes(6).toString('hex')}`, prompt, timeoutSec, jobKey: randomBytes(16).toString('hex') }
+    await runJob(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, signal }, log)
+    const f = finished as Parameters<JobLink['finish']>[0] | null
+    if (!f) return { ok: false, result: '', reason: 'the job did not finish' }
+    return { ok: f.status === 'done', result: f.result, ...(f.reason ? { reason: f.reason } : {}) }
+  }
 }
 
 async function resolveJobHarness(harness: JobHarness, d: RunDeps, model?: string): Promise<{ ok: true; bin: string; ollama?: { url: string; model: string } } | { ok: false; error: string }> {
@@ -1465,6 +1505,7 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
     agents: bots.map(b => ({ name: b.name, status: b.status })),
     uptimeSec: Math.floor(uptime()),
     collectedAt: now(),
+    ...await readSelfCheck(d.home).then(r => r ? { selfCheck: { status: r.status, version: r.version, ...(r.reason ? { reason: r.reason } : {}) } } : {}),
   }
 }
 
@@ -1587,6 +1628,12 @@ async function runManagementCommand(
           home: d.home, id: cmd.id, logFile: join(d.home, 'worker', 'maintenance.log'), purpose: 'worker-maintenance',
         })
         return
+      }
+      case 'resume': {
+        // Exactly `worker start`: the pause and the failed check are cleared, and the held job loop checks again.
+        await setWorkerPaused(d.home, false)
+        await reportWorkerInfo(primary, d)
+        return finish({ ok: true, result: { resumed: true } })
       }
       case 'agent': {
         const { agent, action } = cmd

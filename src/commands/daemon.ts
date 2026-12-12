@@ -365,6 +365,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
             version: opts.version,
             port: opts.port,
             tailnet: opts.tailnet,
+            selfCheck: {},
             ...(opts.workerService ?? {}),
           })
         : undefined

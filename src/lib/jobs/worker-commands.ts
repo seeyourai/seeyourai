@@ -12,7 +12,7 @@ import { parseAiSetup } from '../ai-setup/validate.ts'
 import { BOT_NAME_RE } from '../bot/bot-name.ts'
 import { loadWorkers, WORKER_NAME_RE } from './worker-tokens.ts'
 
-export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent'
+export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume'
 export type WorkerCommandStatus = 'queued' | 'running' | 'done' | 'failed'
 
 export interface WorkerAgentInfo {
@@ -31,6 +31,8 @@ export interface WorkerInfo {
   agents: WorkerAgentInfo[]
   uptimeSec: number
   collectedAt: number
+  /** The worker's check of the release it runs (worker-self-check.ts); absent from an older worker. */
+  selfCheck?: { status: 'running' | 'passed' | 'failed'; version: string; reason?: string }
 }
 
 /** The wire report comes from another machine. Validate it before rendering or caching it. */
@@ -42,7 +44,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -59,8 +61,13 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     if (!text(name) || !text(status)) return null
     agentInfo.push({ name, status })
   }
+  // Lenient: a malformed check is left out; it never makes the whole report unreadable.
+  const sc = record(selfCheck)
+  const check = ['running', 'passed', 'failed'].includes(sc.status as string) && text(sc.version)
+    ? { status: sc.status as 'running' | 'passed' | 'failed', version: sc.version, ...(typeof sc.reason === 'string' ? { reason: sc.reason.slice(0, 200) } : {}) }
+    : undefined
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
-    harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt }
+    harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}) }
 }
 
 export type WorkerCommandSpec =
@@ -68,6 +75,8 @@ export type WorkerCommandSpec =
   /** `version`: update to exactly that release (the primary's own, sent by worker auto-update); absent = the newest official one. `source`: where the primary got it. */
   | { kind: 'update'; version?: string; source?: string }
   | { kind: 'restart' }
+  /** Take the worker out of its pause and run its self-check again: what `worker start` does (worker-self-check.ts). */
+  | { kind: 'resume' }
   | { kind: 'agent'; agent: string; action: 'start' | 'stop' }
 
 export interface WorkerCommand {
@@ -158,7 +167,7 @@ export function parseCommandSpec(value: unknown): WorkerCommandSpec | null {
     if (source !== undefined && (typeof source !== 'string' || !source || source.length > 512)) return null
     return { kind, version, ...(typeof source === 'string' ? { source } : {}) }
   }
-  if (kind === 'info' || kind === 'restart') return { kind }
+  if (kind === 'info' || kind === 'restart' || kind === 'resume') return { kind }
   return null
 }
 

@@ -34,6 +34,7 @@ import { botServices } from '../src/commands/bot-lifecycle.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { runJobCli } from '../src/commands/job-cli.ts'
 import { runWorkerCli, type WorkerServiceBridge } from '../src/commands/worker-cli.ts'
+import { ensureSelfCheck, readSelfCheck } from '../src/lib/jobs/worker-self-check.ts'
 import { authorizeWorkerCommand, collectWorkerInfo, isWorkerPaused, joinPrimary, joinPrimaryWithCode, leavePrimary, workerManageLogPath, loadPrimary, primaryFetch, runJob, runWorker, setWorkerPaused, type JobLink, type PrimaryFile, type RunDeps } from '../src/commands/worker-agent.ts'
 import { fetchOfficialCommit, officialUpdateArgs, runWorkerMaintenance, workerJobLockPath, type Maintenance } from '../src/commands/worker-maintenance.ts'
 import { createWorkerService } from '../src/commands/worker-service.ts'
@@ -1187,6 +1188,29 @@ describe('the primary instance manages its worker instances', () => {
         expect(await finished.json()).toMatchObject({ command: { status: 'failed', error: 'authorization_failed' } })
         const next = await primaryFetch(primary)(primary.url + '/api/worker/commands/next')
         expect(next.status).toBe(204)
+      } finally { ac.abort(); await worker.done }
+    })
+  })
+
+  test('resume: the owner clears a self-check pause from the dashboard; the worker does what `worker start` does', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+      const base = h.url + '/api/workers/worker-box'
+      // Not an owner: refused, and nothing is queued.
+      expect((await fetch(base + '/resume', { method: 'POST' })).status).toBe(403)
+      expect((await fetch(base + '/resume', { method: 'GET', headers: { cookie } })).status).toBe(405)
+      // The worker failed its check on this release: paused, failure kept.
+      await ensureSelfCheck({ home: h.workerHome, version: '2026.12.1', run: async () => ({ ok: false, result: '', reason: 'boom' }), pause: () => setWorkerPaused(h.workerHome, true) })
+      expect(await isWorkerPaused(h.workerHome)).toBe(true)
+      const ac = new AbortController()
+      const worker = h.start({ signal: ac.signal, maxJobs: undefined, manage: { collectInfo: async () => managementInfo } })
+      try {
+        const res = await fetch(base + '/resume?wait=5', { method: 'POST', headers: { cookie } })
+        expect(res.status).toBe(200)
+        expect(await res.json()).toMatchObject({ command: { kind: 'resume', status: 'done', result: { resumed: true } } })
+        expect(await isWorkerPaused(h.workerHome)).toBe(false)
+        expect(await readSelfCheck(h.workerHome)).toBeNull()
       } finally { ac.abort(); await worker.done }
     })
   })
