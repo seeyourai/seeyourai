@@ -40,6 +40,7 @@ import { InstallDefaults } from '../components/InstallDefaults.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
 import { BrainFolderPanel } from '../components/BrainFolderPanel.tsx'
 import { AboutYouPanel } from '../components/AboutYouPanel.tsx'
+import { OldBuildsRow } from '../components/OldBuildsRow.tsx'
 import { OwnResponsibilityRow } from '../components/OwnResponsibilityRow.tsx'
 import { networkStats } from '../home-list.ts'
 
@@ -578,6 +579,7 @@ export function MachinesView() {
       <Section title="Defaults for every agent"><InstallDefaults /></Section>
       <Section title="Agent messages"><ChannelsCheck /></Section>
       <OwnResponsibilityRow />
+      <OldBuildsRow />
       <LocalJobsPanel />
 
       {(workerList.length > 0 || invites.length > 0 || workers.data !== null) && (
