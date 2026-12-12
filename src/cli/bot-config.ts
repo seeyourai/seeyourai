@@ -3,6 +3,7 @@
 
 import { SleepRefusedError } from '../lib/bot/sleep-rules.ts'
 import { readFile } from 'node:fs/promises'
+import { trackedGenerated } from '../lib/harness/assemble-instructions.ts'
 import { join } from 'node:path'
 import { parseArgs } from '../lib/core/args.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
@@ -75,7 +76,9 @@ const brainCheck: Command = {
     const names = args[0] ? [args[0]] : (await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)).map(e => e.name)
     for (const name of names) {
       const ctx = await resolveBot(name)
-      process.stdout.write((names.length > 1 ? `${name}\n` : '') + formatHeld(await currentHeld(ctx)))
+      const tracked = await trackedGenerated(ctx.botDir)
+      const warn = tracked.map(f => `${f} is generated at each launch but git still tracks it, so it churns every sync. It is untracked at the next launch, or run: git rm --cached ${f}\n`).join('')
+      process.stdout.write((names.length > 1 ? `${name}\n` : '') + formatHeld(await currentHeld(ctx)) + warn)
     }
   },
 }
