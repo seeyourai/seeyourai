@@ -4,6 +4,8 @@
 
 import { api, type BotCheckFinding } from '../api.ts'
 import { usePoll } from '../hooks.ts'
+import { botTabHref } from '../bot-tabs.ts'
+import { Link } from './bot-parts.tsx'
 import { Section } from './Section.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Card } from './ui/card.tsx'
@@ -18,9 +20,10 @@ const KIND: Record<BotCheckFinding['check'], string> = {
   load: 'Start-up size',
   index: 'Memory index',
   fact: 'Memory note',
+  package: 'Worker package',
 }
 
-export function BotChecksList({ findings }: { findings: BotCheckFinding[] }) {
+export function BotChecksList({ findings, bot }: { findings: BotCheckFinding[]; bot?: string }) {
   if (!findings.length) return null
   return (
     <Section title="Checks" note={<Badge variant="warn" data-testid="checks-count">{findings.length}</Badge>} testid="bot-checks">
@@ -33,6 +36,7 @@ export function BotChecksList({ findings }: { findings: BotCheckFinding[] }) {
             </div>
             <p className="m-0 text-sm">{f.text}</p>
             <p className="m-0 text-xs text-muted-foreground" data-testid="check-fix">Fix: {f.fix}</p>
+            {f.link && bot && <Link className="text-xs" to={botTabHref(bot, f.link)} data-testid="check-link">Open the Package tab</Link>}
           </Card>
         ))}
       </div>
@@ -43,5 +47,5 @@ export function BotChecksList({ findings }: { findings: BotCheckFinding[] }) {
 export function BotChecks({ bot }: { bot: string }) {
   const checks = usePoll(() => api.checks(bot), 60_000, [bot])
   // A failed read shows nothing: the page is not wrong because a check could not run.
-  return <BotChecksList findings={checks.data?.findings ?? []} />
+  return <BotChecksList findings={checks.data?.findings ?? []} bot={bot} />
 }
