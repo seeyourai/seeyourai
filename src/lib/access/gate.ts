@@ -6,7 +6,8 @@
 //   2. sign-in (`seeyourai auth require`): off, everyone who passed 1 is in.
 //      On, only a session is, with two exceptions:
 //        - someone at this machine (lib/access/caller);
-//        - another listed host, on the machine routes (lib/access/host-credential).
+//        - another listed host, on the machine routes (lib/access/host-credential);
+//          for mail, an enrolled worker's own machine as well (lib/access/mail-trust).
 //      Watch: decided as if on, said in the log, and nobody is refused.
 //
 // Worker routes (/api/worker/*, lib/jobs/worker-auth) are decided between the two: past the
@@ -28,6 +29,7 @@ import { signInHave, type SignInHave } from './sign-in-have.ts'
 import { isLoginOnlyPeer, type LoginOnlyOpts, type RequestAccess } from './login-only.ts'
 import { isTailnet, judgePeer, normalizeIp, refusalResponse, type PeerAccessOpts } from './peer-access.ts'
 import { isEnrollCall, isWorkerPath, type WorkerVerifier } from '../jobs/worker-auth.ts'
+import { asWorker } from './mail-trust.ts'
 
 export type Admitted = {
   access: RequestAccess
@@ -163,6 +165,8 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     let grant = false
     if (route) {
       verdict = await d.verifyHost(peer, auth.hosts)
+      // Mail: an enrolled worker is trusted as its own computer too (lib/access/mail-trust).
+      if (route === 'mail' && verdict.kind === 'unlisted') verdict = await asWorker(d.authDirPath, verdict)
       const called = isHostCall(req)
       grant = verdict.kind === 'listed' && (route !== 'chat' || verdict.chat)
       if (called && grant && verdict.kind === 'listed') return { access: 'host', via: 'host', host: { name: verdict.name, aliases: verdict.aliases, chat: verdict.chat }, signIn: true }

@@ -20,11 +20,11 @@ export { UNVERIFIED }
 export type TailnetNode = { nodeId: string; userId: string; tagged: boolean; name: string; hostname: string; ips: string[] }
 
 export type HostVerdict =
-  | { kind: 'listed'; name: string; aliases: string[]; chat: boolean }
+  | { kind: 'listed'; name: string; aliases: string[]; chat: boolean; nodeId?: string }
   /** This very machine, dialling its own tailnet address. */
   | { kind: 'self'; name: string }
-  /** The owner's own machine, not on the list. */
-  | { kind: 'unlisted'; name: string }
+  /** The owner's own machine, not on the list (`nodeId` and `aliases` say which, for mail-trust.ts). */
+  | { kind: 'unlisted'; name: string; nodeId?: string; aliases?: string[] }
   /** Not on the tailnet, somebody else's, or Tailscale could not say. */
   | { kind: 'unknown' }
 
@@ -85,7 +85,7 @@ export async function tailscaleJson(args: string[]): Promise<unknown> {
 }
 
 /** Same person's machine? A tagged one belongs to no person, and all tagged ones share one user id, so never. */
-const sameOwner = (a: TailnetNode, b: TailnetNode) => !a.tagged && !b.tagged && a.userId === b.userId
+export const sameOwner = (a: TailnetNode, b: TailnetNode): boolean => !a.tagged && !b.tagged && a.userId === b.userId
 
 export type HostVerifier = (ip: string | null | undefined, listed: readonly ListedHost[]) => Promise<HostVerdict>
 
@@ -123,9 +123,10 @@ export function createHostVerifier(net: Tailnet = localTailnet, o: { ttlMs?: num
     const { node, me } = who
     if (node.nodeId === me.nodeId) return { kind: 'self', name: me.name || UNVERIFIED }
     const entry = listed.find(h => h.nodeId === node.nodeId && label(h.name) && label(h.name) !== UNVERIFIED)
-    if (!entry) return { kind: 'unlisted', name: node.name }
+    const aliases = [node.name, node.hostname, ...node.ips].filter(Boolean)
+    if (!entry) return { kind: 'unlisted', name: node.name, nodeId: node.nodeId, aliases }
     // The name it was listed under, so a renamed machine cannot become another one.
-    return { kind: 'listed', name: entry.name, aliases: [node.name, node.hostname, ...node.ips].filter(Boolean), chat: entry.chat === true }
+    return { kind: 'listed', name: entry.name, aliases, chat: entry.chat === true, nodeId: node.nodeId }
   }
 }
 

@@ -13,7 +13,7 @@
 // replaced with dangerouslySetInnerHTML for formatting's sake.
 
 import { useState } from 'react'
-import { api, computerState, relative, type HiddenComputer, type Peer, type WorkerInstance } from '../api.ts'
+import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerInstance } from '../api.ts'
 import { newestKnown, workerUpdateLine, workerUpdateResult } from '../update-home.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
@@ -132,6 +132,26 @@ function ComputerCard({ peer, localSetup, onChanged }: { peer: Peer; localSetup:
           </div>
         )}
       </CardContent>
+    </Card>
+  )
+}
+
+// Mail this computer refused, because it came from a computer not on its list of trusted ones (lib/access/mail-trust).
+function RefusedMail({ senders }: { senders: RefusedMailSender[] }) {
+  const total = senders.reduce((n, s) => n + (Number(s.count) || 0), 0)
+  return (
+    <Card className="mt-3 gap-1 px-4 py-3" data-testid="mail-refused">
+      <p className="small">
+        <strong>Mail refused: {total}</strong> from {senders.length} computer{senders.length === 1 ? '' : 's'} this one does not trust
+      </p>
+      {senders.map(s => (
+        <p className="small muted" key={`${s.name}-${s.ip}`}>
+          {s.name || s.ip}{s.name ? ` (${s.ip})` : ''} · {s.count} · last {relative(new Date(s.lastAt).toISOString())}, for {s.lastTo}
+        </p>
+      ))}
+      <p className="tiny faint">
+        If one is yours, let it in with Add computer on the Access page, or on this computer: <code>seeyourai auth hosts add &lt;name&gt;</code>. Otherwise leave it: its mail never reaches an agent.
+      </p>
     </Card>
   )
 }
@@ -526,6 +546,7 @@ export function MachinesView() {
                     .map(peer => <ComputerCard key={`${peer.name}-${peer.ip}`} peer={peer} localSetup={localSetup} onChanged={peers.reload} />)}
                 </div>
               )}
+              {!!p.mailRefused?.length && <RefusedMail senders={p.mailRefused} />}
               {!!p.hidden?.length && (
                 <details data-testid="hidden-computers" className="mt-3">
                   <summary className="small muted min-h-11 cursor-pointer leading-[44px]">Hidden ({p.hidden.length})</summary>

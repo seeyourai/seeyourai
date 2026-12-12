@@ -21,15 +21,15 @@ const LISTED = [{ name: 'linuxbox', nodeId: 'n1', addedAt: 1 }]
 describe('who it is', () => {
   test('a listed machine of the same owner, by node id', async () => {
     const v = createHostVerifier(net([node({})]))
-    expect(await v('100.64.0.9', LISTED)).toEqual({ kind: 'listed', name: 'linuxbox', aliases: ['linuxbox', 'linuxbox', '100.64.0.9'], chat: false })
+    expect(await v('100.64.0.9', LISTED)).toEqual({ kind: 'listed', name: 'linuxbox', aliases: ['linuxbox', 'linuxbox', '100.64.0.9'], chat: false, nodeId: 'n1' })
     expect(await v('::ffff:100.64.0.9', LISTED)).toMatchObject({ kind: 'listed' })
-    expect(await v('100.64.0.9', [])).toEqual({ kind: 'unlisted', name: 'linuxbox' })
+    expect(await v('100.64.0.9', [])).toEqual({ kind: 'unlisted', name: 'linuxbox', nodeId: 'n1', aliases: ['linuxbox', 'linuxbox', '100.64.0.9'] })
     expect(await v('100.64.0.1', LISTED)).toEqual({ kind: 'self', name: 'homebot' })
     for (const ip of ['100.64.0.77', '127.0.0.1', '', null, undefined, 'linuxbox', '--help']) expect([ip, await v(ip, LISTED)]).toEqual([ip, { kind: 'unknown' }])
   })
   test('a machine that takes a listed name is not that machine', async () => {
     const v = createHostVerifier(net([node({ nodeId: 'n2' })]))
-    expect(await v('100.64.0.9', LISTED)).toEqual({ kind: 'unlisted', name: 'linuxbox' })
+    expect(await v('100.64.0.9', LISTED)).toEqual({ kind: 'unlisted', name: 'linuxbox', nodeId: 'n2', aliases: ['linuxbox', 'linuxbox', '100.64.0.9'] })
   })
   test('a listed machine that renames itself keeps the listed name', async () => {
     const v = createHostVerifier(net([node({ name: 'otherbot', hostname: 'otherbot' })]))

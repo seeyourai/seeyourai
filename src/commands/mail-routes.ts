@@ -9,7 +9,6 @@ import { readStartedFrom } from '../lib/bot/started-from-file.ts'
 import { parseBotAddress } from '../lib/channels/mail-address.ts'
 import { bhNetworkInfo, shortHostName } from '../lib/system/system-info.ts'
 import { maskSecrets } from '../lib/claude/telemetry.ts'
-import { discoverPeers } from './discover.ts'
 import { computerIdOf } from '../lib/system/computer-id.ts'
 import {
   gatherMail,
@@ -31,6 +30,10 @@ import { callerIsJob } from '../lib/jobs/job-caller.ts'
 import { failed, fromThisComputer, homeOf, knownBots, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
 import { isDirectLocal } from '../lib/access/caller.ts'
+import { authDir } from '../lib/access/auth-store.ts'
+import { createHostVerifier, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
+import { judgeMailSender, recordRefusedMail, refusedMail, type MailSender } from '../lib/access/mail-trust.ts'
+import { mailTrustedComputers, mailTrustedComputersWith, runMailTrustMigration } from '../migrations/004-mail-trusted-computers.ts'
 
 export interface MailOpts {
   port: number
@@ -45,8 +48,51 @@ export interface MailOpts {
   ownUrl?: () => string | null
   /** The computers known here (remote-services.ts), for /api/peers. */
   remote: Pick<RemoteServices, 'computers'>
+  /** Which other computer an address is (lib/access/host-credential); the daemon shares its own. Default asks the local Tailscale. */
+  verifyHost?: HostVerifier
+  /** Kept for the default verifier only. */
+  tailnet?: Tailnet
+  /** The one-time mail-trust migration, retried before refusing while it has not run (tests pass a fake). */
+  mailTrustMigration?: () => Promise<void>
   /** Is this request made from inside a job (lib/jobs/job-caller.ts)? Tests pass a fake. */
   fromJob?: (req: Request) => Promise<boolean>
+}
+
+let defaultVerifier: HostVerifier | null = null
+const MIGRATION_RETRY_MS = 5 * 60 * 1000
+const migrationTriedAt = new Map<string, number>()
+
+/** The migration that keeps an existing fleet trusted (migrations/004), retried here when it has not run yet (Tailscale was down at start). */
+async function migrateOnce(home: string, o: MailOpts): Promise<void> {
+  const now = Date.now()
+  if (now - (migrationTriedAt.get(home) ?? -Infinity) < MIGRATION_RETRY_MS) return
+  migrationTriedAt.set(home, now)
+  try {
+    if (o.mailTrustMigration) return await o.mailTrustMigration()
+    const [r] = await runMailTrustMigration(home, o.version ?? 'unknown', o.tailnet ? mailTrustedComputersWith(o.tailnet, () => true) : mailTrustedComputers)
+    if (r) console.error(`mail: ${r.id} ${r.status}${r.error ? `: ${r.error}` : ''}${r.lines.length ? ` (${r.lines.join('; ')})` : ''}`)
+  } catch (e) {
+    console.error(`mail: could not run the mail-trust migration: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+async function judgeSender(home: string, o: MailOpts, ip: string): Promise<MailSender> {
+  const verifyHost = o.verifyHost ?? (defaultVerifier ??= createHostVerifier(o.tailnet))
+  const judge = async () => judgeMailSender(ip, { verifyHost, authDirPath: authDir(home), here: await shortHostName().catch(() => undefined) })
+  const first = await judge()
+  if (first.ok) return first
+  // Not trusted (yet): if the one-time migration has not run, run it and look again, so an update never drops a fleet's mail.
+  await migrateOnce(home, o)
+  return judge()
+}
+
+/** Refused: said to the sender, written to the log (not every time), and counted for the owner (Computers page). */
+async function refuse(home: string, req: Request, ip: string | undefined, s: Extract<MailSender, { ok: false }>): Promise<Response> {
+  const body = (await req.clone().json().catch(() => null)) as { to?: unknown } | null
+  const to = typeof body?.to === 'string' ? body.to : '?'
+  const say = await recordRefusedMail(home, { ...(s.name ? { name: s.name } : {}), ip: ip ?? '', ...(s.nodeId ? { nodeId: s.nodeId } : {}), to }).catch(() => true)
+  if (say) console.error(`mail: REFUSED mail for ${to.replace(/[^\x21-\x7e]/g, '?').slice(0, 80)} from ${s.name ? `'${s.name}' ` : ''}${ip || '<no address>'}: not a computer this one trusts (seeyourai auth hosts add <name> lets one in)`)
+  return Response.json({ error: s.error, reason: 'mail-untrusted-computer' }, { status: 403, ...nostore })
 }
 
 export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailOpts): Promise<Response | null> {
@@ -54,41 +100,32 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
   // Every file-mailbox message, pending (in an inbox) or processed (in seen).
   if (url.pathname === '/api/mail') {
     const home = homeOf(o)
-    // POST: a peer delivering a cross-machine mail message into our inbox.
+    // POST: a peer delivering a cross-machine mail message into our inbox. Taken only from a
+    // computer this one trusts (lib/access/mail-trust), named by the connection, never by the payload:
+    // ingestRemoteRecord re-stamps `from` as <bot>@<host> and rejects a contradicting claim.
     if (req.method === 'POST') {
       try {
-        // The sender's host is the tailnet peer that actually connected, not what the
-        // payload claims: ingestRemoteRecord re-stamps `from` as <bot>@<host> and rejects
-        // a contradicting claim. A source we cannot resolve falls open (logged), so a
-        // discovery race never drops legitimate mail.
         const peerIp = ctx.peerIp
+        const direct = isDirectLocal(req, peerIp)
         let originHost: string | undefined
         let originAliases: string[] = []
-        // With sign-in required, the gate has already said which host this is,
-        // or that it is not one: then it is nobody's mail but still delivered.
-        // A request with no peer address, or one a proxy on this machine (Tailscale Serve) forwarded,
-        // is not the daemon's own channel and is nobody we can name.
-        const direct = isDirectLocal(req, peerIp)
-        let unverified = (ctx.signIn === true && ctx.via !== 'host') || !peerIp || (isLoopback(peerIp) && !direct)
+        let unverified = false
         if (ctx.via === 'host' && ctx.host) {
+          // Sign-in required: the gate already checked the list (and the workers) and named it.
           originHost = ctx.host.name
           originAliases = ctx.host.aliases
-        } else if (!unverified && peerIp && !direct) {
-          // A direct loopback call is the daemon's own channel; a tailnet peer has a routable address.
-          try {
-            const peers = await discoverPeers({ port: o.port, seeyouraiHome: home })
-            const match = peers.find(p => p.ip === peerIp)
-            if (match) {
-              originHost = match.name || match.hostname || peerIp
-              originAliases = [match.hostname, match.ip].filter((s): s is string => !!s)
-            } else {
-              process.stderr.write(`mail ingest: POST from unrecognized tailnet IP ${peerIp} — accepting as unverified\n`)
-              unverified = true
-            }
-          } catch {
-            // discovery failed — still delivered, but as unverified mail
-            unverified = true
-          }
+        } else if (direct || ctx.via === 'loopback') {
+          // A program on this computer: unchanged. With sign-in required it is nobody in particular.
+          unverified = ctx.signIn === true
+        } else {
+          // Everyone else: the connection must be a computer this one trusts. With sign-in required that
+          // is only a listed host (above), so a browser's session or a proxy here is refused too.
+          const sender: MailSender = ctx.signIn === true || !peerIp || isLoopback(peerIp)
+            ? { ok: false, error: 'mail refused: this computer takes mail only from the computers it trusts, called directly (not through a proxy or a browser session)' }
+            : await judgeSender(home, o, peerIp)
+          if (!sender.ok) return await refuse(home, req, peerIp, sender)
+          originHost = sender.name
+          originAliases = sender.aliases
         }
         const stored = await ingestRemoteRecord(home, await req.json().catch(() => null), {
           botsDir: o.botsDir,
@@ -178,7 +215,10 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
   }
   if (url.pathname === '/api/peers') {
     try {
-      return Response.json(await o.remote.computers.get(), nostore)
+      // `mailRefused`: computers whose mail was refused here lately (lib/access/mail-trust), for the Computers page.
+      const home = homeOf(o)
+      const mailRefused = await refusedMail(home, authDir(home)).catch(() => [])
+      return Response.json({ ...(await o.remote.computers.get()), ...(mailRefused.length ? { mailRefused } : {}) }, nostore)
     } catch (err) {
       return failed(err)
     }

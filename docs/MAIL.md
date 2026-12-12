@@ -46,7 +46,8 @@ $BOT_MAIL_DIR/<agent>/seen/      # processed (archived once delivered)
 
 Cross-machine is the same protocol over the tailnet: a peer's daemon writes into
 a *remote* agent's inbox (HTTP over Tailscale) — nothing else changes. Address a
-remote agent as `<agent>@<host>`.
+remote agent as `<agent>@<host>`. The receiving computer takes it only from a
+computer it trusts (see [Which computers may mail here](#which-computers-may-mail-here)).
 
 ## Durability — a message is never silently lost
 
@@ -124,13 +125,14 @@ it accordingly:
   rejects a payload that claims a different host). The **agent name** on that host
   is only *vouched for by that host's harness* — trust it exactly as much as you
   trust that machine. No UI implies stronger verification than this.
-- **With sign-in required** (`seeyourai auth require on`, see
-  [SECURITY](SECURITY.md#sign-in)) only hosts listed with `seeyourai auth hosts add`
-  can deliver, under their listed name; `--chat` lets one use the chats as well, and read (never change) its agents' boards, schedules and activity. Anything else that may POST (a program on this
-  machine, a signed-in browser) is stored as `<claimed>@unverified` with
-  `unverified: true`: the agent reads a warning with it, and the Machines page and Activity
-  show it apart. It is never a bare agent name or the operator, and not an address to reply to. Off, as by default: a host that
-  discovery does not know is accepted under the name it gives.
+- **Only trusted computers deliver**, with sign-in on or off: see
+  [Which computers may mail here](#which-computers-may-mail-here). With sign-in required
+  (`seeyourai auth require on`, see [SECURITY](SECURITY.md#sign-in)), `--chat` on a listed
+  computer lets it use the chats as well, and read (never change) its agents' boards,
+  schedules and activity. A program on this machine that posts mail with sign-in required is
+  stored as `<claimed>@unverified` with `unverified: true`: the agent reads a warning with it,
+  and the Machines page and Activity show it apart. It is never a bare agent name or the
+  operator, and not an address to reply to.
 - **Single-hop — why this is enough.** Every message is delivered *directly*:
   the origin agent's daemon → the recipient's daemon, one tailnet crossing, never
   through an intermediary agent. There is no forward/relay primitive — `send_mail`
@@ -149,12 +151,54 @@ it accordingly:
 - **Provenance survives hops.** If an agent relays content it got elsewhere, the
   origin stays visible ("per the page at…") rather than collapsing into "a
   trusted agent said so."
-- **Scope the daemon to your own devices.** The daemon's HTTP port (`:4300`) must be
+- **Scope the daemon to your own devices.** Mail is already limited to trusted computers;
+  the rest of the dashboard is not, until sign-in is required. The daemon's HTTP port (`:4300`) must be
   reachable only from hosts you control on the tailnet. Anyone who can reach it
   can drop mail into your agents' inboxes. The daemon listens on every interface and
   admits only this machine and tailnet addresses, which includes nodes other people
   shared into your tailnet. Narrow that with Tailscale ACLs, and never expose the
   port to the internet.
+
+## Which computers may mail here
+
+The **receiving** computer decides, for every mail from another computer, whether sign-in is
+required or not. It asks its own Tailscale which machine made the connection (by the machine's
+stable node id), never the name in the mail, a forwarded address or a header the sender writes.
+It takes mail from:
+
+- **this computer** itself, dialling its own tailnet address;
+- **a computer on its list**: `seeyourai auth hosts add <name>` at this computer's terminal, or
+  Add computer on its Access page (an Owner sign-in). It is the same list sign-in uses for
+  other computers, and only one of your own, untagged machines can be on it;
+- **an enrolled worker** of this computer ([WORKERS](WORKERS.md)), and **the primary** this
+  computer joined as a worker. Joining took a link or code from you.
+
+Anything else is refused with HTTP 403 and an error the sender's agent sees (`mail refused: …`,
+which names the command that would let it in), one log line (at most once an hour per sender) and
+a count on the **Computers** page ("Mail refused"), for 30 days or until you let that computer in.
+Refused mail never reaches an agent and never adds a computer to the list: only you do, at the
+terminal or with an Owner sign-in. An agent or a mail cannot. Take one off with
+`seeyourai auth hosts remove <name>` (or Remove on the Access page).
+
+Not trusted, whatever it calls itself: a machine Tailscale cannot name, someone else's machine
+shared into your tailnet, a machine tagged in Tailscale (it has no owner), and anything that
+reaches the daemon through a proxy on this computer or with a browser's sign-in.
+
+Mail between agents on the **same** computer never crosses the network and is unchanged.
+
+**After the update.** Once, a migration (`004-mail-trusted-computers`, run by `seeyourai update`
+and again when the daemon starts, until it has run) puts on the list every computer that is
+**both** one of your own, untagged machines on the tailnet now **and** either seen by this
+computer's discovery before (its Computers page, hidden ones left out) or in this computer's own
+mail record: the computer this daemon stamped on mail it took in (the last hop of each letter), and
+the computers mail was sent to from here (`sent/`). What a sender wrote (its `from`, `to` or earlier
+hops) never counts, nor does mail marked unverified. So a fleet that mailed before the update keeps
+mailing. With sign-in already required, the list already decided mail and nothing is added. If
+Tailscale is not up when it runs, nothing is changed and it is tried again (also just before a mail
+would be refused). Only one run happens at a time (a lock file, `brain.lock`, in the home folder).
+A computer from that mail record that is **not** kept (another user's, tagged, or gone from the
+tailnet) is named to you once, on the operator alert channel, with the command that lets it in.
+`seeyourai migrate --dry-run` says what it would keep.
 
 ## Open by default — no allowlist
 
