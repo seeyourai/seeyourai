@@ -13,7 +13,7 @@ import { operatorIdentity } from '../lib/channels/operator-message.ts'
 import { notify } from './notify.ts'
 import {
   addAll,
-  commit,
+  commitScoped,
   currentBranch,
   fetchQuiet,
   hadRemote,
@@ -133,6 +133,13 @@ async function stageAll(ctx: BotContext, log: Logger, g: Guard, extraPaths: stri
   if (await addAllExcluding(ctx.botDir, ['.', ...extraPaths], g.held.map(h => h.path))) return true
   await log('could not stage the brain without its held files — nothing committed this tick')
   return false
+}
+
+// The pathspecs a commit covers: this agent's folder plus the shared tier, minus held deletions
+// (a path-limited commit reads the working tree, so a held deletion must be excluded explicitly).
+function commitPaths(g: Guard, extraPaths: string[]): string[] {
+  const keep = g.held.filter(h => isHeldDeletion(h)).map(h => `:(exclude,top,literal)${h.path}`)
+  return ['.', ...extraPaths, ...keep]
 }
 
 async function flagReconcileNeeded(ctx: BotContext): Promise<void> {
@@ -271,7 +278,7 @@ export async function autosync(ctx: BotContext, log: Logger, now: () => number =
       if (!(await hasCommittable(ctx, guard, extraPaths))) return
       await log('local changes detected — committing')
       if (!(await stageAll(ctx, log, guard, extraPaths))) return
-      const committed = await commit(ctx.botDir, `${ctx.botName}: autosync ${timestamp()}`)
+      const committed = await commitScoped(ctx.botDir, `${ctx.botName}: autosync ${timestamp()}`, commitPaths(guard, extraPaths))
       if (committed) {
         await pushWithRebase(ctx, log)
       } else {
@@ -296,7 +303,7 @@ export async function watchdogSyncRepo(ctx: BotContext, log: Logger, now: () => 
       const guard = await holdBackWorkingFiles(ctx, log, extraPaths, now)
       if ((await hasCommittable(ctx, guard, extraPaths)) && (await stageAll(ctx, log, guard, extraPaths))) {
         await log('local changes detected — committing')
-        const committed = await commit(ctx.botDir, `${ctx.botName}: sync ${timestamp()}`)
+        const committed = await commitScoped(ctx.botDir, `${ctx.botName}: sync ${timestamp()}`, commitPaths(guard, extraPaths))
         if (!committed) await log('commit skipped')
       }
 
