@@ -103,6 +103,7 @@ const brainCheck: Command = {
       const checks = formatFindings(await agentChecks({
         home: ctx.seeyouraiHome,
         botDir: ctx.botDir,
+        agent: ctx.botName,
         builtIn: await builtInSkills(await harnessSkillsDir(stableHarnessDir(ctx.seeyouraiHome, ctx.harnessDir))),
         knows: cliKnows,
         gitSync: ctx.gitSync,

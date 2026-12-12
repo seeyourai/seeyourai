@@ -127,6 +127,15 @@ async function cmdInternal(args: string[]): Promise<void> {
     return
   }
 
+  // A SessionStart hook: the agent's own schedules, and any that missed a run. Silent on any failure.
+  if (sub === 'schedules-context') {
+    const flag = (n: string) => { const i = args.indexOf(n); return i >= 0 ? (args[i + 1] ?? '') : '' }
+    const { glanceText } = await import('../lib/bot/schedule-glance.ts')
+    const text = glanceText({ home: flag('--home'), agent: flag('--bot'), botDir: flag('--dir') })
+    if (text) process.stdout.write(text + '\n')
+    return
+  }
+
   // A PreToolUse hook: blocks an agent's writes into applications (lib/bot/app-guard.ts). Never needs a bot context.
   if (sub === 'app-guard') {
     const { runAppGuard } = await import('../lib/bot/app-guard.ts')

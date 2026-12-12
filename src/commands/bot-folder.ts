@@ -401,6 +401,7 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
         h =>
           (h.command ?? '').includes('notify-restart') ||
           (h.command ?? '').includes('limits-context') ||
+          (h.command ?? '').includes('schedules-context') ||
           (h.command ?? '').includes(RESUME_REMINDER),
       ),
   )
@@ -439,6 +440,11 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
   sessionStart.push({
     matcher: 'startup|resume|clear|compact',
     hooks: [{ type: 'command', command: `printf '%s\\n' '${RESUME_REMINDER}'` }],
+  })
+  // Its own schedules, and which missed a run (lib/bot/schedule-glance.ts). Silent when it has none.
+  sessionStart.push({
+    matcher: 'startup|resume|clear|compact',
+    hooks: [{ type: 'command', command: `"${launcher}" internal schedules-context --bot "${ctx.botName}" --dir "${ctx.botDir}" --home "${ctx.seeyouraiHome}"` }],
   })
   hooks.SessionStart = sessionStart
 
