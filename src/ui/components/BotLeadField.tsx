@@ -15,8 +15,13 @@ import { ErrorBox } from './basics.tsx'
 import { Section } from './Section.tsx'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+
+/** What the confirmation says changes: who becomes the lead, and who stops. */
+export const leadChangeText = (name: string, current: string | null): string =>
+  `${name} becomes your lead. ${current ? `${current} stops being the lead.` : 'There is no lead now.'}`
 
 export function BotLeadField({ bot }: { bot: string }) {
   const bots = useBots()
@@ -27,6 +32,7 @@ export function BotLeadField({ bot }: { bot: string }) {
   const other = list.find(b => isLead(b) && b.bot !== bot)
   const otherLabel = useBotLabel(other?.bot ?? '', other?.bot)
   const [busy, setBusy] = useState(false)
+  const [asking, setAsking] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
   const full = lead && !!mine?.leadFullScope
@@ -43,12 +49,12 @@ export function BotLeadField({ bot }: { bot: string }) {
         <div className="flex flex-wrap items-center gap-3">
           <p className="m-0 min-w-0 flex-1 basis-56 text-sm" data-testid="bot-lead-state">
             {lead
-              ? <><StarIcon className="mr-1 inline size-4 align-text-bottom text-warn" fill="currentColor" aria-hidden />This is your lead agent.</>
+              ? <><StarIcon className="mr-1 inline size-4 align-text-bottom text-warn" fill="currentColor" aria-hidden />This is your lead.</>
               : other ? `${otherLabel} is your lead agent now. Making ${label} the lead replaces it.` : 'No lead agent yet.'}
           </p>
           {lead
             ? <Button type="button" variant="outline" disabled={busy} onClick={() => void set(false)} data-testid="bot-lead-stop">{busy ? 'Saving…' : 'Stop'}</Button>
-            : <Button type="button" disabled={busy || !mine} onClick={() => void set(true)} data-testid="bot-lead-make">{busy ? 'Saving…' : 'Make this your lead agent'}</Button>}
+            : <Button type="button" disabled={busy || !mine} onClick={() => setAsking(true)} data-testid="bot-lead-make">{busy ? 'Saving…' : 'Make lead'}</Button>}
         </div>
         <p className="m-0 text-xs text-muted-foreground">The agent that knows you best: pinned first, with a star. You can still talk to any agent directly.</p>
         {lead && (
@@ -64,6 +70,18 @@ export function BotLeadField({ bot }: { bot: string }) {
         )}
         {err && <ErrorBox error={err} />}
       </Card>
+      <Dialog open={asking} onOpenChange={o => { if (!busy) setAsking(o) }}>
+        <DialogContent data-testid="bot-lead-confirm">
+          <DialogHeader>
+            <DialogTitle>Make {label} your lead?</DialogTitle>
+            <DialogDescription>{leadChangeText(label, other ? otherLabel : null)}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button disabled={busy} onClick={() => void set(true).then(() => setAsking(false))} data-testid="bot-lead-confirm-yes">{busy ? 'Saving…' : 'Make lead'}</Button>
+            <Button variant="outline" disabled={busy} onClick={() => setAsking(false)}>Cancel</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Section>
   )
 }
