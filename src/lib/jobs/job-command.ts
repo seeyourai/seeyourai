@@ -9,6 +9,7 @@
 import { join } from 'node:path'
 import { homedir, userInfo } from 'node:os'
 import { COMPAT_ENV } from '../harness/grok.ts'
+import { CONTAINER_DIRS } from '../bot/app-guard.ts'
 import { JOB_HARNESSES, type JobHarness } from './job-store.ts'
 
 /** How a job's Claude Code starts its tool server (commands/job-tools-server.ts): the command and its arguments. */
@@ -219,7 +220,7 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
     join(o.userHome, '.docker'),
     join(o.userHome, '.kube'),
     // Shell histories and package-registry, cloud and database logins in their usual places.
-    ...['.zsh_history', '.bash_history', '.local/share/fish', '.pypirc', '.cargo/credentials', '.cargo/credentials.toml', '.gem/credentials', '.m2/settings.xml', '.gradle/gradle.properties', '.pgpass', '.vault-token', '.ollama', '.config/gh', '.azure', '.config/gcloud', 'Library/Application Support', 'Library/Keychains'].map(f => join(o.userHome, f)),
+    ...['.zsh_history', '.bash_history', '.local/share/fish', '.pypirc', '.cargo/credentials', '.cargo/credentials.toml', '.gem/credentials', '.m2/settings.xml', '.gradle/gradle.properties', '.pgpass', '.vault-token', '.ollama', '.config/gh', '.azure', '.config/gcloud', 'Library/Application Support', 'Library/Keychains', ...CONTAINER_DIRS].map(f => join(o.userHome, f)),
     ...(o.tmuxDirs ?? []),
     ...(o.otherJobDirs ?? []),
     ...(o.extraDirs ?? []),

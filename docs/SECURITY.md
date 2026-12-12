@@ -507,3 +507,7 @@ button and nothing is answered from the lock screen: tapping opens the agent's c
   proceeding does not count), gets a read-only "needs input in the terminal" card and notification linking to its Terminal
   view. Nothing is ever typed into the pane from this path, and no screen text is sent.
 - **Another computer:** Home shows "needs input on <computer>" with a link; no Allow or Deny from here.
+
+## The app guard also stops reads of other apps' data
+
+On macOS, a recursive `du` or `find` over `~/Library` can reach other apps' data containers, and macOS then asks the owner about "seeyourai" even though the agent did it. So the app guard (a PreToolUse hook on Bash, Read, Glob and Grep) refuses a path in `~/Library/Containers` or `~/Library/Group Containers`, a recursive walk rooted at the home folder, `~/Library` or `/`, and any use of `mdfind`. The agent is told to size named folders instead (`du -sh ~/Library/Developer/CoreSimulator`). Matching `Read(...)` deny rules and a line in the safety rule back it up, jobs get both folders in their private places, and on macOS a schedule's `when:` check runs under `sandbox-exec` with reads of those two folders denied. Each block is logged, and the owner gets one operator notification per agent per day, with the agent's name, the tool and a shortened target, so the owner can see which agent caused it. This is a heuristic over shell text, not a sandbox: an interpreter such as `python -c` is not inspected.

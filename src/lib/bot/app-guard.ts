@@ -27,6 +27,125 @@ export function defaultGuardEnv(): GuardEnv {
 export interface GuardResult {
   block: boolean
   reason?: string
+  /** A read-guard block: the message says what to do instead, not "ask the owner". */
+  read?: boolean
+}
+
+/** Other apps' data folders, relative to the home. The one place the names live; everything else imports them. */
+export const CONTAINER_DIRS = ['Library/Containers', 'Library/Group Containers'] as const
+/** Deny rules for the Read tool (Claude Code permission syntax: `~/` is the home). */
+export const CONTAINER_READ_DENY = CONTAINER_DIRS.map(d => `Read(~/${d}/**)`)
+const SIZE_HINT = 'Never walk the home folder or ~/Library, and never read another app\'s container. Size named folders instead, for example `du -sh ~/Library/Developer/CoreSimulator ~/Library/Caches/<name>`.'
+
+const WALKERS = new Set(['du', 'find', 'ls', 'rg', 'grep', 'egrep', 'fgrep', 'tree', 'fd', 'fdfind', 'ag', 'ack', 'ncdu', 'dust', 'gdu', 'dua'])
+/** Wrappers that run the next command; `-u root` style flags of these take a value. */
+const WRAPPERS = new Set(['sudo', 'doas', 'time', 'nice', 'nohup', 'env', 'xargs', 'command', 'exec', 'timeout', 'ionice', 'caffeinate', 'builtin', 'stdbuf'])
+const VALUE_FLAGS = new Set(['-u', '-g', '-n', '-p', '-C', '-h', '-I', '-L', '-P', '-s', '-k'])
+
+/** Index of the command a simple command runs: past env assignments, wrappers and their flags. -1 when none. */
+function commandIndex(words: string[]): number {
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) continue
+    if (isFlag(w)) { if (VALUE_FLAGS.has(w) && i > 0 && WRAPPERS.has(commandName(words[i - 1]!) ?? '')) i++; continue }
+    const name = commandName(w)
+    if (name !== null && WRAPPERS.has(name)) { if (name === 'timeout' && /^\d/.test(words[i + 1] ?? '')) i++; continue }
+    return i
+  }
+  return -1
+}
+/** Walkers whose first plain argument is the pattern, not a path. */
+const PATTERN_FIRST = new Set(['rg', 'grep', 'egrep', 'fgrep', 'fd', 'fdfind', 'ag', 'ack'])
+const GLOB_CHARS = /[*?[\]{]/
+
+/** Does a glob component match a name? Bun's glob, so `Con*` and `C?ntainers` are caught. */
+function globMatches(pattern: string, name: string): boolean {
+  try { return new Bun.Glob(pattern).match(name) } catch { return true }
+}
+
+/** The folders a walk must never be rooted at (lexical and real): the home, every folder above it, ~/Library. */
+function broadRoots(env: GuardEnv): Set<string> {
+  const out = new Set<string>()
+  for (const h of new Set([env.home, (() => { try { return env.realpath(env.home) } catch { return env.home } })()])) {
+    out.add(join(h, 'Library'))
+    for (let d = h; ; d = dirname(d)) { out.add(d); if (d === dirname(d)) break }
+  }
+  return out
+}
+
+function containerRoots(env: GuardEnv): string[] {
+  const homes = new Set([env.home])
+  try { homes.add(env.realpath(env.home)) } catch { /* no such home */ }
+  return [...homes].flatMap(h => CONTAINER_DIRS.map(d => join(h, d)))
+}
+
+const inContainer = (p: string, env: GuardEnv): boolean => containerRoots(env).some(r => p === r || p.startsWith(r + sep))
+
+/** A path (no glob) that is, or resolves under, another app's container. Lexical first, so a container is never touched. */
+function isContainerPath(path: string, env: GuardEnv): boolean {
+  if (inContainer(path, env)) return true
+  return inContainer(resolveReal(path, env), env)
+}
+
+/** Split a glob path at its first wildcard: the folder before it, the component with it. */
+function splitGlob(abs: string): { dir: string; comp: string } | null {
+  const parts = abs.split('/')
+  const i = parts.findIndex(c => GLOB_CHARS.test(c))
+  if (i < 0) return null
+  return { dir: parts.slice(0, i).join('/') || '/', comp: parts[i]! }
+}
+
+/** Why this path (a shell word or a tool's path) breaks the read guard, or null. `walk`: a recursive walk starts here. */
+function readProblem(word: string, cwd: string, env: GuardEnv, walk: boolean): string | null {
+  const w = word.startsWith('--') && word.includes('=') ? word.slice(word.indexOf('=') + 1) : word
+  if (!w || isFlag(w)) return null
+  const abs = expand(w, cwd, env)
+  const g = splitGlob(abs)
+  if (g) {
+    const lib = join(env.home, 'Library')
+    if (g.dir === lib && CONTAINER_DIRS.some(d => globMatches(g.comp, d.slice('Library/'.length)))) return `\`${word}\` would reach another app's container`
+    if (walk && broadRoots(env).has(g.dir)) return `\`${word}\` starts a walk over the home folder or ~/Library`
+    return isContainerPath(g.dir, env) ? `\`${word}\` is in another app's container` : null
+  }
+  if (isContainerPath(abs, env)) return `\`${word}\` is another app's container`
+  if (walk && (broadRoots(env).has(abs) || broadRoots(env).has(resolveReal(abs, env)))) return `\`${word}\` is a walk over the home folder or ~/Library`
+  return null
+}
+
+/** The read guard for one simple command: containers, mdfind, and recursive walks from a broad root. */
+function readGuard(words: string[], cwd: string, env: GuardEnv): string | null {
+  const ci = commandIndex(words)
+  const cmd = ci < 0 ? null : commandName(words[ci]!)
+  if (cmd === 'mdfind') return '`mdfind` searches every app\'s data, containers included'
+  const walker = cmd !== null && WALKERS.has(cmd) ? cmd : null
+  const at = ci
+  let roots: string[] = []
+  if (walker) {
+    const rest = words.slice(at + 1)
+    const plain = rest.filter(x => !isFlag(x) && !/^&?>>?\|?$/.test(x))
+    const flags = rest.filter(isFlag)
+    const recursive = walker !== 'ls' && walker !== 'grep' && walker !== 'egrep' && walker !== 'fgrep'
+      || (walker === 'ls' && flags.some(f => /^-[a-zA-Z]*R/.test(f) || f === '--recursive'))
+      || (walker.endsWith('grep') && flags.some(f => /^-[a-zA-Z]*[rR]/.test(f) || f === '--recursive' || f === '--dereference-recursive'))
+    if (recursive) {
+      if (walker === 'find') {
+        const i = rest.findIndex(x => isFlag(x) || x === '!' || x === '(')
+        roots = rest.slice(0, i < 0 ? rest.length : i).filter(x => !isFlag(x))
+      } else {
+        // `rg --files ~` and `rg -e x ~` have no pattern word, so every plain word is a folder.
+        const noPattern = flags.some(f => f === '--files' || f === '-e' || f.startsWith('--regexp'))
+        roots = PATTERN_FIRST.has(walker) && !noPattern ? plain.slice(1) : plain
+      }
+      if (!roots.length) roots = [cwd]
+    }
+  }
+  for (const w of words.slice(1)) {
+    if (/^&?>>?\|?$/.test(w)) continue
+    const p = readProblem(w, cwd, env, roots.includes(w))
+    if (p) return p
+  }
+  for (const r of roots) if (r === cwd) { const p = readProblem(cwd, cwd, env, true); if (p) return `a walk with no folder named starts in the current folder: ${p}` }
+  return null
 }
 
 const ALLOW: GuardResult = { block: false }
@@ -92,6 +211,11 @@ export function shellSegments(cmd: string): string[][] {
       endSeg()
       while (cmd[i + 1] === c && c !== ';' && c !== '\n') i++
       continue
+    }
+    if (c === '$' && cmd[i + 1] === '{') {
+      // `${HOME}` is one word, not a group.
+      const end = cmd.indexOf('}', i)
+      if (end > 0) { cur += cmd.slice(i, end + 1); has = true; i = end; continue }
     }
     if (c === '(' || c === ')' || c === '{' || c === '}') { endSeg(); continue }
     if (c === ' ' || c === '\t') { endWord(); continue }
@@ -167,8 +291,12 @@ export function decideBash(command: string, startCwd: string, env: GuardEnv, dep
       const inner = decideBash(script, cwd, env, depth + 1)
       if (inner.block) return inner
     }
+    const readWhy = readGuard(words, cwd, env)
+    if (readWhy) return { block: true, read: true, reason: readWhy }
     const first = words[0] ?? ''
-    if (first === 'cd' && words[1]) { cwd = expand(words[1], cwd, env); continue }
+    // A bare `cd` (or `cd --`) goes to the home folder.
+    if (first === 'cd' && (words[1] === undefined || words[1] === '--' && words[2] === undefined)) { cwd = env.home; continue }
+    if (first === 'cd' && words[1]) { cwd = expand(words[1] === '--' ? words[2]! : words[1], cwd, env); continue }
     if (first === 'pushd' && words[1]) { cwd = expand(words[1], cwd, env); continue }
     const verbs = verbsOf(words).filter(v => WRITE_VERBS.has(v))
     if (!verbs.length) continue
@@ -200,22 +328,40 @@ export function decideToolCall(input: unknown, env: GuardEnv = defaultGuardEnv()
   let r: GuardResult = ALLOW
   if (tool === 'Bash') {
     if (typeof ti.command === 'string') r = decideBash(ti.command, cwd, env)
+  } else if (tool === 'Read') {
+    const p = [ti.file_path, ti.path].find((x): x is string => typeof x === 'string' && !!x)
+    const why = p ? readProblem(p, cwd, env, false) : null
+    if (why) r = { block: true, read: true, reason: `Read: ${why}` }
+  } else if (tool === 'Glob' || tool === 'Grep') {
+    const root = typeof ti.path === 'string' && ti.path ? ti.path : cwd
+    let why = readProblem(root, cwd, env, true)
+    // An absolute pattern (`~/Library/**`) names its own root.
+    for (const k of ['pattern', 'glob']) {
+      const pat = ti[k]
+      if (!why && typeof pat === 'string' && (pat.startsWith('/') || pat.startsWith('~') || pat.startsWith('$HOME'))) why = readProblem(pat, cwd, env, true)
+    }
+    if (why) r = { block: true, read: true, reason: `${tool}: ${why}` }
   } else if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
     const p = [ti.file_path, ti.notebook_path, ti.path].find((x): x is string => typeof x === 'string' && !!x)
     if (p && isProtected(expand(p, cwd, env), env)) r = { block: true, reason: `${tool} would change an application: ${p}` }
   }
+  if (r.block && r.read) return { block: true, read: true, reason: `Blocked by seeyourai: ${r.reason}. ${SIZE_HINT}` }
   return r.block ? { block: true, reason: `Blocked by seeyourai: ${r.reason}. ${ask}` } : ALLOW
 }
 
 /** The hook entry point: the tool call JSON on stdin. 2 = blocked (stderr tells the agent); anything unreadable fails open. */
-export async function runAppGuard(stdin: string, log: (m: string) => Promise<void>, env: GuardEnv = defaultGuardEnv()): Promise<{ code: number; stderr: string }> {
+export async function runAppGuard(stdin: string, log: (m: string) => Promise<void>, env: GuardEnv = defaultGuardEnv(), bot = '', onReadBlock?: (target: string) => Promise<void>): Promise<{ code: number; stderr: string }> {
   let input: unknown
   try {
     input = JSON.parse(stdin)
     const r = decideToolCall(input, env)
     if (!r.block) return { code: 0, stderr: '' }
     const tool = (input as { tool_name?: string }).tool_name ?? '?'
-    await log(`app-guard: blocked a ${tool} call. ${r.reason}`).catch(() => {})
+    // Which agent, which tool, what (shortened): the owner asked to know who caused a block.
+    const ti = (input as { tool_input?: Record<string, unknown> }).tool_input ?? {}
+    const target = String(ti.command ?? ti.file_path ?? ti.path ?? ti.pattern ?? '').replace(/\s+/g, ' ').slice(0, 120)
+    await log(`app-guard: ${bot ? `agent ${bot}` : 'an agent'} was blocked on ${tool}${r.read ? ' (read guard)' : ''}: ${target}. ${r.reason}`).catch(() => {})
+    if (r.read && onReadBlock) await onReadBlock(target).catch(() => {})
     return { code: 2, stderr: r.reason ?? 'Blocked by seeyourai.' }
   } catch (err) {
     await log(`app-guard: could not read the tool call, allowing it (${err instanceof Error ? err.message : String(err)})`).catch(() => {})

@@ -14,6 +14,7 @@ import { ensureBotSkillsDir, harnessSkillsDir } from '../lib/bot/skills-dir.ts'
 import { librarySkillsDir, parseSkillList, SKILLS_KEY } from '../lib/bot/library-skills.ts'
 import { hasChannelFlag, isChannelServerSpec, mergeMcpServer, removeMcpServer, telegramServerSpec } from '../lib/channels/channel-setup.ts'
 import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
+import { CONTAINER_READ_DENY } from '../lib/bot/app-guard.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { RESUME_REMINDER } from '../lib/bot/bot-templates.ts'
 import { ABOUT_YOU_MAX_BYTES, aboutYouPath, loadAboutYouForAgents } from '../lib/bot/about-you.ts'
@@ -201,6 +202,8 @@ Never write, move, delete or change attributes (rm, mv, xattr, chmod, codesign a
 
 Cleaning up disk means proposing a list for the owner to approve, never deleting it yourself.
 
+Never walk the home folder or ~/Library, and never read another app's container; size named folders only.
+
 If macOS blocks something, stop and tell the owner in chat what you tried and why. Do not try another way around it.
 `
 
@@ -352,7 +355,10 @@ export async function provisionTelegramPluginOff(ctx: BotContext, log?: Logger):
   await log?.(`server:telegram: BOT_CMD no longer loads it, so the Telegram plugin is no longer turned off in ${file}`)
 }
 
-const APP_GUARD_DENY = ['Edit', 'Write'].flatMap(t => ['//Applications/**', '//System/Applications/**', '~/Applications/**'].map(p => `${t}(${p})`))
+const APP_GUARD_DENY = [
+  ...['Edit', 'Write'].flatMap(t => ['//Applications/**', '//System/Applications/**', '~/Applications/**'].map(p => `${t}(${p})`)),
+  ...CONTAINER_READ_DENY,
+]
 
 interface HookEntry {
   type: string
@@ -441,8 +447,8 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
   const preTool: SessionStartBlock[] = (Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as SessionStartBlock[]) : [])
     .filter(block => !(block.hooks ?? []).some(h => (h.command ?? '').includes('internal app-guard')))
   preTool.push({
-    matcher: 'Bash|Edit|Write|MultiEdit|NotebookEdit',
-    hooks: [{ type: 'command', command: `"${launcher}" internal app-guard --log "${ctx.logFile}"` }],
+    matcher: 'Bash|Glob|Grep|Edit|Write|MultiEdit|NotebookEdit',
+    hooks: [{ type: 'command', command: `"${launcher}" internal app-guard --bot "${ctx.botName}" --log "${ctx.logFile}"` }],
   })
   hooks.PreToolUse = preTool
   const perms =

@@ -1,9 +1,11 @@
 // The app guard: agents never write into applications without the owner's yes.
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { readdirSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decideToolCall, runAppGuard, type GuardEnv } from '../src/lib/bot/app-guard.ts'
+import { noticeGuardBlock, GUARD_NOTICE_COOLDOWN_MS } from '../src/lib/bot/app-guard-notice.ts'
+import { guardedCheckArgv } from '../src/lib/jobs/job-sandbox.ts'
 import { provisionHooks, provisionSafetyRule } from '../src/commands/bot-folder.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
@@ -120,7 +122,9 @@ describe('provisioning', () => {
     expect(cmds).toContain('echo mine')
     expect(cmds).toContain('my-app-guard-notes')
     expect(cmds.filter((c: string) => c.includes('internal app-guard')).length).toBe(1)
-    expect(s.hooks.PreToolUse.find((b: any) => b.hooks[0].command.includes('internal app-guard')).matcher).toBe('Bash|Edit|Write|MultiEdit|NotebookEdit')
+    expect(s.hooks.PreToolUse.find((b: any) => b.hooks[0].command.includes('internal app-guard')).matcher).toBe('Bash|Glob|Grep|Edit|Write|MultiEdit|NotebookEdit')
+    for (const d of ['Read(~/Library/Containers/**)', 'Read(~/Library/Group Containers/**)']) expect(s.permissions.deny).toContain(d)
+    expect(cmds.find((c: string) => c.includes('internal app-guard'))).toContain('--bot "helperbot"')
   })
   test('the safety rule is written once, updated in place, and a foreign file is left alone', async () => {
     const ctx = agent()
@@ -129,6 +133,7 @@ describe('provisioning', () => {
     const first = readFileSync(file, 'utf8')
     expect(first).toContain('/Applications')
     expect(first).toContain('proposing a list')
+    expect(first).toContain('Never walk the home folder')
     await provisionSafetyRule(ctx)
     expect(readFileSync(file, 'utf8')).toBe(first)
     writeFileSync(file, '<!-- Managed by seeyourai -->\nold text\n')
@@ -137,5 +142,108 @@ describe('provisioning', () => {
     writeFileSync(file, 'the owner wrote this\n')
     await provisionSafetyRule(ctx)
     expect(readFileSync(file, 'utf8')).toBe('the owner wrote this\n')
+  })
+})
+
+describe('the read guard (SYA-591)', () => {
+  const tool = (tool_name: string, tool_input: Record<string, unknown>) => decideToolCall({ tool_name, tool_input, cwd: join(env.home, 'work') }, env)
+  test('blocks containers, home walks and mdfind', () => {
+    for (const c of [
+      'du -sh ~/Library/*', 'find ~ -name node_modules', 'ls "$HOME/Library/Group Containers"', 'mdfind x', 'du -sh ~/Library',
+      'cat ~/Library/Containers/com.example.app/Data/x', 'ls -R ~', 'rg foo $HOME', 'grep -r foo /', 'tree ~/Library', 'fd x ~', 'du -sh ~/*',
+      'sh -c "ls ${HOME}/Library/Containers"', 'ls ~/Library/Con*', `find ${env.home} -type f`, 'cd ~/Library && du -sh .', 'find . -name x --',
+    ]) {
+      const r = bash(c, c.startsWith('find . ') ? env.home : undefined)
+      expect(r.block, c).toBe(true)
+      expect(r.reason, c).toContain('Size named folders')
+    }
+  })
+  test('allows named folders', () => {
+    for (const c of ['du -sh ~/Library/Developer/CoreSimulator', 'df -h ~', 'ls ~/Library/LaunchAgents', 'du -sh ~/Library/Caches/helper ~/Library/Developer/Xcode', 'ls', 'find . -name x', 'rg foo src', 'cat notes.md']) {
+      expect(bash(c, join(env.home, 'work')).block, c).toBe(false)
+    }
+  })
+  test('a bare cd goes home; walkers only in command position; rg --files; disk tools', () => {
+    for (const c of ['cd && du -sh *', 'cd; find . -name x', 'cd -- && du .', 'rg --files ~', 'ncdu ~', 'dust ~/Library', 'gdu /', 'dua ~', 'sudo -u root du -sh ~', 'FOO=1 nice -n 5 find ~ -name x', 'xargs ls -R ~', 'cd ~/work && cd && ls -R']) {
+      expect(bash(c, join(env.home, 'work')).block, c).toBe(true)
+    }
+    for (const c of ['which rg', 'brew install fd', 'echo find ~', 'which du ncdu', 'man grep']) expect(bash(c, env.home).block, c).toBe(false)
+  })
+  test('Read, Glob and Grep', () => {
+    expect(tool('Read', { file_path: '~/Library/Containers/com.example.app/Data/x' }).block).toBe(true)
+    expect(tool('Read', { file_path: join(env.home, 'Library', 'Group Containers', 'g.example', 'x') }).block).toBe(true)
+    expect(tool('Glob', { pattern: '**/*', path: join(env.home, 'Library') }).block).toBe(true)
+    expect(tool('Glob', { pattern: '~/Library/**/*.db' }).block).toBe(true)
+    expect(tool('Grep', { pattern: 'x', path: env.home }).block).toBe(true)
+    expect(tool('Read', { file_path: join(env.home, 'work', 'notes.md') }).block).toBe(false)
+    expect(tool('Glob', { pattern: '**/*.ts' }).block).toBe(false)
+    expect(tool('Grep', { pattern: 'x', path: join(env.home, 'Library', 'LaunchAgents') }).block).toBe(false)
+  })
+  test('a symlink to a container is caught without entering it', () => {
+    mkdirSync(join(env.home, 'Library'), { recursive: true })
+    mkdirSync(join(env.home, 'Library', 'Containers', 'com.example.app'), { recursive: true })
+    symlinkSync(join(env.home, 'Library', 'Containers'), join(env.home, 'work', 'c'))
+    expect(bash('cat c/com.example.app/x', join(env.home, 'work')).block).toBe(true)
+  })
+  test('a block names the agent, the tool and a shortened target', async () => {
+    const lines: string[] = []
+    const long = 'du -sh ~/Library ' + 'x'.repeat(300)
+    const r = await runAppGuard(JSON.stringify({ tool_name: 'Bash', tool_input: { command: long } }), async m => { lines.push(m) }, env, 'helperbot')
+    expect(r.code).toBe(2)
+    expect(lines[0]).toContain('agent helperbot')
+    expect(lines[0]).toContain('Bash (read guard)')
+    expect(lines[0]).toContain('du -sh ~/Library')
+    expect(lines[0]!.length).toBeLessThan(700)
+  })
+})
+
+describe('the when: check on macOS', () => {
+  test('is wrapped in a profile that denies the container reads; unchanged elsewhere', () => {
+    const argv = guardedCheckArgv('test -f x', '/h', { platform: 'darwin', hasSandboxExec: true })
+    expect(argv.slice(0, 2)).toEqual(['/usr/bin/sandbox-exec', '-p'])
+    expect(argv[2]).toContain('(deny file-read* (subpath "/h/Library/Containers"))')
+    expect(argv[2]).toContain('(subpath "/h/Library/Group Containers")')
+    expect(argv.slice(3)).toEqual(['/bin/sh', '-c', 'test -f x'])
+    expect(guardedCheckArgv('test -f x', '/h', { platform: 'linux' })).toEqual(['/bin/sh', '-c', 'test -f x'])
+    expect(guardedCheckArgv('x', '/h', { platform: 'darwin', hasSandboxExec: false })).toEqual(['/bin/sh', '-c', 'x'])
+  })
+})
+
+describe('lint: only the guard names containers or mdfind', () => {
+  test('nothing else in src/ mentions them', () => {
+    const hits: string[] = []
+    const walk = (d: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const f = join(d, e.name)
+        if (e.isDirectory()) walk(f)
+        else if (/\.(ts|tsx)$/.test(e.name) && !f.endsWith(join('lib', 'bot', 'app-guard.ts')) && /Library\/(Group )?Containers|Group Containers|mdfind/.test(readFileSync(f, 'utf8'))) hits.push(f)
+      }
+    }
+    walk(join(import.meta.dir, '..', 'src'))
+    expect(hits).toEqual([])
+  })
+})
+
+describe('the owner notice', () => {
+  test('hook asks for it only on read blocks; one send per agent per day (injected clock)', async () => {
+    const seen: string[] = []
+    const hook = (cmd: string) => runAppGuard(JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd } }), async () => {}, env, 'helperbot', async t => { seen.push(t) })
+    await hook(`rm -rf ${A()}/Foo.app`)
+    expect(seen).toEqual([])
+    await hook('du -sh ~/Library')
+    expect(seen).toEqual(['du -sh ~/Library'])
+  })
+  test('throttled per agent per day, state in the agent folder', async () => {
+    let t = 1_000_000
+    const sent: string[] = []
+    const mk = (dir: string) => ({ stateDir: join(root, dir), now: () => t, send: async (m: string) => { sent.push(m); return true } })
+    expect(await noticeGuardBlock('helperbot', 'du -sh ~/Library', mk('a'))).toBe(true)
+    expect(sent[0]).toBe("helperbot tried to read another app's folder (or walk the home folder); seeyourai blocked it: du -sh ~/Library")
+    t += 60_000
+    expect(await noticeGuardBlock('helperbot', 'find ~', mk('a'))).toBe(false)
+    expect(await noticeGuardBlock('otherbot', 'find ~', mk('b'))).toBe(true)
+    t += GUARD_NOTICE_COOLDOWN_MS
+    expect(await noticeGuardBlock('helperbot', 'find ~', mk('a'))).toBe(true)
+    expect(sent.length).toBe(3)
   })
 })

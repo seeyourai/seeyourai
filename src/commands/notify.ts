@@ -89,7 +89,7 @@ export async function notify(ctx: BotContext, message: string): Promise<boolean>
   const plan = resolveNotify(ctx)
   switch (plan.kind) {
     case 'external':
-      return (await execCapture([plan.cmd, message], { env: ctx.childEnv })).code === 0
+      return (await execCapture([plan.cmd, message], { env: ctx.childEnv, timeoutMs: 15_000 })).code === 0
     case 'none':
       return false
     case 'drop':
