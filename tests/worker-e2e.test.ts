@@ -126,6 +126,7 @@ const world: {
   answerCode?: number; answerOut?: string
   bgJob?: string; bgStatus?: string; bgPids?: number[]; bgAlive?: boolean[]; bgBefore?: boolean[]
   steerJob?: string; steerStatus?: string; sayCode?: number; sayOut?: string
+  fetch?: { code: number; out: string; again: number; jobSha: string; pushedSha: string; mainBefore: string; mainAfter: string; headBefore: string; headAfter: string; commits: string[]; refs: string; refused: number; refusedOut: string }
 } = { report: {}, packageJob: '', repoJob: '', packageStatus: '', repoStatus: '', packageLogs: '', repoLogs: '', cardNotes: {} }
 
 const cleanups: (() => Promise<void> | void)[] = []
@@ -204,6 +205,7 @@ beforeAll(async () => {
     // The worker's home folder holds a git config of its own that the job sandbox denies (a real one does): git in the job must not read it.
     await writeFile(join(scratch, '.gitconfig'), '[user]\n\tname = Home Owner\n\temail = owner@example.com\n')
     await mkdir(join(scratch, '.config', 'git'), { recursive: true })
+    await writeFile(join(scratch, '.config', 'git', 'ignore'), '*.log\n')
     await writeFile(join(scratch, '.config', 'git', 'config'), '[user]\n\tname = Home Owner\n')
 
     // The worker's job loop, as `worker run` runs it: its own home, the fake harness, an env a real worker would hand a job.
@@ -246,6 +248,31 @@ beforeAll(async () => {
     // 2) the repo job (the package too, laid out outside the checkout).
     world.repoJob = await submit(['--bot', 'helperbot', '--card', cardRepo, '--repo', `http://127.0.0.1:${gitServer.port}/app.git`, '--ref', 'main', 'MODE:repo run git in your checkout'])
     world.repoStatus = await waitFor(world.repoJob, finished, 60_000)
+
+    // 2b) the job's commits come back: a checkout of the repo, `job fetch`, and the same SHAs land as job/<id>.
+    if (HAS_SANDBOX) {
+      const mine = join(root, 'mine')
+      await git(root, 'clone', join(served, 'app.git'), mine)
+      const mainBefore = (await git(mine, 'rev-parse', 'main')).trim()
+      const headBefore = (await git(mine, 'symbolic-ref', 'HEAD')).trim()
+      out.length = 0
+      const fcode = await cli(['fetch', world.repoJob, '--into', mine])
+      const fout = out.join('')
+      if (fcode !== 0) throw new Error(`fetch: ${fout}`)
+      out.length = 0
+      const again = await cli(['fetch', world.repoJob, '--into', mine])
+      out.length = 0
+      const refused = await cli(['fetch', world.repoJob])
+      world.fetch = {
+        code: fcode, out: fout, again, refused, refusedOut: out.join(''),
+        jobSha: (await git(mine, 'rev-parse', `job/${world.repoJob}`)).trim(),
+        pushedSha: (await git(join(served, 'app.git'), 'rev-parse', 'job-branch')).trim(),
+        mainBefore, mainAfter: (await git(mine, 'rev-parse', 'main')).trim(),
+        headBefore, headAfter: (await git(mine, 'symbolic-ref', 'HEAD')).trim(),
+        commits: (await git(mine, 'log', '--format=%s', `main..job/${world.repoJob}`)).trim().split('\n'),
+        refs: (await git(mine, 'for-each-ref', '--format=%(refname)')).trim(),
+      }
+    }
 
     // 3) a steering job: it waits for a message sent mid-run, which arrives as a user turn labelled with who sent it.
     world.steerJob = await submit(['--bot', 'helperbot', 'MODE:steer wait to be told something'])
@@ -300,6 +327,30 @@ describe('setup', () => {
     expect({ answerCode: world.answerCode, answerOut: world.answerOut }).toEqual({ answerCode: 0, answerOut: expect.stringContaining('answered q1') })
     expect(world.packageStatus).toMatch(/\sdone\b/)
     expect(world.repoStatus).toMatch(/\sdone\b/)
+  })
+})
+
+describe('the job\'s commits come back', () => {
+  test.skipIf(!HAS_SANDBOX)('status says how many commits are ready and the command that gets them', () => {
+    expect(world.repoStatus).toContain(`2 commits ready: seeyourai job fetch ${world.repoJob}`)
+  })
+  test.skipIf(!HAS_SANDBOX)('`job fetch` lands both commits as job/<id>, with the very SHAs the job pushed', () => {
+    const f = world.fetch!
+    expect(f.code).toBe(0)
+    expect(f.out).toContain('2 commits fetched')
+    expect(f.jobSha).toBe(f.pushedSha)
+    expect(f.commits).toEqual(['second change', 'demo change'])
+  })
+  test.skipIf(!HAS_SANDBOX)('fetching never moves main or the current branch, and writes only refs/heads/job/<id>', () => {
+    const f = world.fetch!
+    expect(f.mainAfter).toBe(f.mainBefore)
+    expect(f.headAfter).toBe(f.headBefore)
+    const added = f.refs.split('\n').filter(r => r.startsWith('refs/heads/') && !['refs/heads/main'].includes(r))
+    expect(added).toEqual([`refs/heads/job/${world.repoJob}`])
+  })
+  test.skipIf(!HAS_SANDBOX)('fetching again is a no-op; a folder that is not the job\'s repo is refused', () => {
+    expect(world.fetch!.again).toBe(0)
+    expect(world.fetch!.refused).not.toBe(0)
   })
 })
 
@@ -396,6 +447,11 @@ describe('2. git inside the job\'s real sandbox (repo job)', () => {
     expect((get<string[]>(world.report.repo, 'denyRead') ?? []).some(d => d.endsWith('/worker'))).toBe(true)
   })
   test.skipIf(!HAS_SANDBOX)('git log works', () => { expect(step('git log')?.code).toBe(0) })
+  test.skipIf(!HAS_SANDBOX)('no git step warns about a file the sandbox denies (the global excludes file)', () => {
+    const steps = get<{ cmd: string; code: number; out: string }[]>(world.report.repo, 'steps') ?? []
+    expect(steps.length).toBeGreaterThan(0)
+    for (const s of steps) expect(s.out).not.toContain('Operation not permitted')
+  })
   test.skipIf(!HAS_SANDBOX)('git checkout <branch> works', () => { expect(step('git checkout feature-x')?.code).toBe(0) })
   test.skipIf(!HAS_SANDBOX)('a commit works, as the neutral job identity, not the home folder\'s', () => {
     expect(step('echo more')?.code).toBe(0)

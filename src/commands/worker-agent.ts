@@ -39,6 +39,7 @@ import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPa
 import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '../lib/jobs/agent-package.ts'
 import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { semverOrder } from '../lib/core/semver-order.ts'
+import { bundleNote, headOf, makeJobBundle, type MadeBundle } from '../lib/jobs/job-bundle.ts'
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
 import { GROK_JOB_PROFILE, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
@@ -127,10 +128,10 @@ export function primaryFetch(primary: PrimaryFile, base: Fetch = fetch, now: () 
   return async (url, init = {}) => {
     const u = new URL(url)
     if (u.protocol !== 'https:' || u.origin !== primary.url) throw new Error(`refused: ${u.origin} is not the primary this worker joined (${primary.url})`)
-    if (init.body !== undefined && typeof init.body !== 'string') throw new Error('a worker sends text bodies only')
+    if (init.body !== undefined && typeof init.body !== 'string' && !(init.body instanceof Uint8Array)) throw new Error('a worker sends text or byte bodies only')
     const headers = new Headers(init.headers)
     headers.set('authorization', `Bearer ${primary.token}`)
-    const signed = signWorkerRequest(primary.privateKey, init.method ?? 'GET', u.pathname + u.search, init.body ?? '', now())
+    const signed = signWorkerRequest(primary.privateKey, init.method ?? 'GET', u.pathname + u.search, (init.body as string | Uint8Array | undefined) ?? '', now())
     for (const [k, v] of Object.entries(signed)) headers.set(k, v)
     return base(url, { ...init, headers, redirect: 'error', tls } as RequestInit)
   }
@@ -471,6 +472,8 @@ export interface JobLink {
   finish(body: { status: string; result: string; reason?: string; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
+  /** A repo job's commits (a git bundle file, lib/jobs/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
+  sendBundle?(b: { file: string; commits: number }): Promise<{ ok: true } | { ok: false; error: string }>
   /** One call of the job's tool server (lib/jobs/job-tools.ts), sent to the primary with the job's key. */
   tool?(call: unknown): Promise<ToolResult>
   /** A live instance's inbox: messages after number `after` (waiting up to `waitS`), or `ended` when the primary says the instance is over. Only an instance job has one. */
@@ -761,6 +764,13 @@ function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDep
       const messages = Array.isArray(b?.messages) ? (b!.messages as unknown[]).flatMap(m => { const r = m as { n?: unknown; text?: unknown }; return typeof r?.n === 'number' && typeof r.text === 'string' ? [{ n: r.n, text: r.text }] : [] }) : []
       return { messages, ended: b?.ended === true }
     },
+    sendBundle: async b => {
+      const data = await readFile(b.file)
+      const res = await f(`${base}/bundle`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey, 'x-commits': String(b.commits) }, body: data, signal: AbortSignal.timeout(5 * 60_000) })
+      if (res.ok) return { ok: true }
+      const j = (await res.json().catch(() => null)) as { error?: unknown } | null
+      return { ok: false, error: typeof j?.error === 'string' ? j.error : `the primary answered ${res.status}` }
+    },
     fetchPackage: async () => {
       const res = await f(`${base}/package`, { method: 'GET', headers: { 'x-job-key': job.jobKey }, signal: AbortSignal.timeout(30_000) })
       if (!res.ok) return null
@@ -809,7 +819,7 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
     }
   }
   for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
-    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
+    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -946,6 +956,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   }
 
   let cloneDir: string | null = null
+  /** The commit a repo job was given: what its own commits are counted from. */
+  let baseSha: string | null = null
   let revoked = false
   // The primary no longer wants this job: nothing further is set up, and the folders go in the finally below.
   const stoppedInSetup = async (): Promise<'ok' | 'revoked'> => {
@@ -962,6 +974,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       try {
         const wt = await prepareJobWorktree({ home: d.home, jobDir: dir, repo: job.repo, ref: job.ref, allowLocal: d.allowLocalRepo, exec: d.gitExec, onStep: setup.step, signal: setup.signal, now, ...(d.checkoutTimeoutMs ? { checkoutTimeoutMs: d.checkoutTimeoutMs } : {}) })
         cloneDir = wt.cloneDir
+        baseSha = await headOf(dir)
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
         if (setup.stopped) return await stoppedInSetup()
@@ -1285,7 +1298,23 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           ? `${harness} printed nothing: ${tail}`
           : `${harness} printed nothing; is it signed in / installed?`
       const limitWhy = limitHit === 'budget' ? `stopped at its spending cap of $${clampBudget(job.maxBudgetUsd)}` : limitHit === 'turns' ? `stopped at its cap of ${clampTurns(job.maxTurns)} turns` : ''
-      const result = redactSecrets(persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' ? failMsg : ''), [secret])
+      // A repo job's commits die with its checkout: pack them here (outside the sandbox, the job is over) and send them first, so the result can say where they are.
+      let commitsNote = ''
+      if (job.repo && baseSha && !persistent) {
+        const file = join(runDir(d.home), `${job.id}.bundle`)
+        let made: MadeBundle = { kind: 'none' }
+        let sent: { ok: true } | { ok: false; error: string } | null = null
+        try {
+          await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
+          made = await makeJobBundle({ jobDir: dir, jobId: job.id, baseSha, outFile: file, readDeny: privateDirs })
+          if (made.kind === 'ok') {
+            sent = link.sendBundle ? await link.sendBundle({ file, commits: made.commits }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) })) : { ok: false, error: 'this link cannot carry them' }
+            log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${sent.error})`}`)
+          } else if (made.kind !== 'none') log(`job ${job.id}: commits not sent: ${made.kind === 'failed' ? made.why : `bundle ${made.bytes} bytes is over the limit`}`)
+        } catch (e) { made = { kind: 'failed', why: e instanceof Error ? e.message : String(e) } } finally { await rm(file, { force: true }).catch(() => {}) }
+        commitsNote = bundleNote(made, sent, job.id)
+      }
+      const result = redactSecrets((persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' ? failMsg : '')) + commitsNote, [secret])
       // The reason shown on the run row: only our own words (never what the model wrote), one short line.
       const stderrLine = oneLine(redactSecrets(tail.split('\n').filter(l => l.trim()).at(-1) ?? '', [secret]), 100)
       const reason = status === 'done' ? undefined

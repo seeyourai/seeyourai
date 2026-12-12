@@ -582,6 +582,20 @@ describe('what a worker token opens', () => {
     expect(await g.call('::ffff:100.64.0.2', '/api/worker/jobs/j-abc123/events', g.token, 'POST')).toBe('worker/worker/worker-box')
   })
 
+  test('a call with a body of no declared length (chunked) is refused before any of it is read', async () => {
+    const g = await gateRig(true)
+    const path = '/api/worker/jobs/j-abc123/events'
+    const stream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('x'.repeat(1000))); c.close() } })
+    const req = new Request(`https://100.64.0.1:4303${path}`, {
+      method: 'POST', body: stream, duplex: 'half',
+      headers: { authorization: `Bearer ${g.token}`, ...signWorkerRequest(KEY.privateKey, 'POST', path, '', Date.now()) },
+    } as RequestInit)
+    expect(req.headers.get('content-length')).toBeNull()
+    const r = await g.gate(req, new URL(req.url), '100.64.0.2')
+    expect('response' in r ? r.response.status : 'passed').toBe(401)
+    expect(g.logs.some(l => l.includes('no content-length'))).toBe(true)
+  })
+
   test('nothing else: every other route still needs sign-in, token or not', async () => {
     const g = await gateRig(true)
     for (const p of ['/api/mail', '/api/bot/helperbot/config', '/api/chat/helperbot/threads', '/api/jobs', '/api/workers', '/api/workers/invite', '/api/fleet', '/'])
@@ -666,7 +680,7 @@ describe('how a job runs', () => {
       GH_TOKEN: 'g', GITHUB_TOKEN: 'g', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'http://evil.example', ANTHROPIC_AUTH_TOKEN: 'a',
       BOT_NAME: 'helperbot', BOT_DIR: '/b', NOTIFY_CMD: 'x', TMUX: '/t', TMUX_PANE: '%1', SSH_AUTH_SOCK: '/agent', AWS_SECRET_ACCESS_KEY: 's', OPENAI_API_KEY: 'o',
     })
-    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_AUTOUPDATER', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_VALUE_1', 'HOME', 'LANG', 'PATH', 'USER'])
+    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_AUTOUPDATER', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_KEY_2', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_VALUE_1', 'GIT_CONFIG_VALUE_2', 'HOME', 'LANG', 'PATH', 'USER'])
   })
 
   test('settings: the sandbox is required, writes only in the job folder, private places unreadable', () => {

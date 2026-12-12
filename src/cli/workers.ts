@@ -116,6 +116,7 @@ const job: Command = {
     '  seeyourai job answer ID "TEXT" [--question q1]   answer a blocked job\'s question (the job carries on)',
     '  seeyourai job package AGENT [--card ID] [--memory a,b]   list what a job would be sent of the agent (instructions, skills, card, chosen notes), without sending it',
     '  seeyourai job logs ID [--follow] | status ID | cancel ID | list [--card ID]   follow, check, stop or list jobs',
+    '  seeyourai job fetch ID [--into DIR]   bring a --repo job\'s commits back as branch job/ID in your own checkout (hooks off; main and your current branch untouched); then review and push with your own login',
   ],
   run: async args => {
     const terminal = { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden }

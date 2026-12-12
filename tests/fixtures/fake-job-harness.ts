@@ -116,7 +116,7 @@ if (mode === 'package') {
   report.denyRead = fsx.denyRead ?? []
   const steps: { cmd: string; code: number; out: string }[] = []
   if (process.platform === 'darwin') {
-    for (const cmd of ['git log --oneline -3', 'git checkout feature-x', 'echo more > more.txt && git add more.txt && git commit -q -m "demo change" && git log --format=%an,%ae -1', 'git push origin HEAD:refs/heads/job-branch']) {
+    for (const cmd of ['git log --oneline -3', 'git checkout feature-x', 'echo more > more.txt && git add more.txt && git commit -q -m "demo change" && git log --format=%an,%ae -1', 'echo again > again.txt && git add again.txt && git commit -q -m "second change"', 'git push origin HEAD:refs/heads/job-branch']) {
       const p = Bun.spawn(['/usr/bin/sandbox-exec', '-p', profile, '/bin/sh', '-c', cmd], { cwd, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? cwd, GIT_TERMINAL_PROMPT: '0' } })
       const [o, e, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
       steps.push({ cmd, code, out: (o + e).trim().slice(0, 400) })

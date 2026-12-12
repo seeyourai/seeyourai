@@ -114,7 +114,7 @@ describe('what a job sees', () => {
   test('git never runs a repo hook or monitor; the Claude login goes only to Claude Code and Ollama jobs', () => {
     const ambient = { PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'fake-token-value', CLAUDE_CONFIG_DIR: '/h/c' }
     const e = jobEnv(ambient)
-    expect(e).toMatchObject({ GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'core.hooksPath', GIT_CONFIG_VALUE_1: '/dev/null', CLAUDE_CODE_OAUTH_TOKEN: 'fake-token-value' })
+    expect(e).toMatchObject({ GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'core.hooksPath', GIT_CONFIG_VALUE_1: '/dev/null', GIT_CONFIG_KEY_2: 'core.excludesFile', GIT_CONFIG_VALUE_2: '/dev/null', CLAUDE_CODE_OAUTH_TOKEN: 'fake-token-value' })
     for (const harness of ['codex', 'antigravity'] as const) {
       const c = buildJobCommand({ harness, bin: '/bin/x', prompt: 'p', settingsFile: '/s', ambient })
       expect(c.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()

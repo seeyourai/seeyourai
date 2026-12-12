@@ -15,6 +15,8 @@
 //   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=&agent=]  GET /api/jobs/<id>
 //   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
 //   POST /api/jobs/<id>/answer {text, question?, bot?}     answers a blocked job's question
+//   POST /api/jobs/<id>/fetch {into}                       owner session only: land a repo job's commits as branch job/<id> in that checkout (what `job fetch` does)
+//   POST /api/worker/jobs/<id>/bundle (x-job-key, x-commits)  raw git bundle of a repo job's commits, before finish
 //   GET  /api/workers   and, for the owner's full signed-in session only (a bot, this machine's
 //   programs and a limited device must not grant trust):
 //   POST /api/workers/invite {name} → {link, command, expiresAt}
@@ -53,7 +55,7 @@ import { typedMessage } from '../lib/jobs/instance.ts'
 import { DEFAULT_TIMEOUT_S, isFinal, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { hostname } from 'node:os'
-import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
+import { isWorkerPath, verifiedBodies, WORKER_API } from '../lib/jobs/worker-auth.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
@@ -62,6 +64,7 @@ import { callerIsInstance, callerIsJob, isOwnAddress } from '../lib/jobs/job-cal
 import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
 import { cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
+import { BUNDLE_MAX_BYTES, fetchJobBundle, jobBundlePath } from '../lib/jobs/job-bundle.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { TERMINAL_REFUSAL_TEXT, terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { brainChangeRoutes, isBrainChangePath, type BrainChangeOpts } from './brain-changes-routes.ts'
@@ -282,7 +285,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.workerCommands.finish(cm[1]!, worker, enrollment, { nonce: b.nonce, ok: b.ok, result: b.result, error: b.error, auditWriteFailed: b.auditWriteFailed })
     return r.ok ? Response.json({ ok: true, status: r.command.status }, nostore) : no(r.error, r.status)
   }
-  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package|tool|inbox)$/.exec(p)
+  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package|tool|inbox|bundle)$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return null
   if (m[2] === 'inbox') {
     if (req.method !== 'GET') return no('GET only', 405)
@@ -294,6 +297,18 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (req.method !== 'GET') return no('GET only', 405)
     const gz = await o.jobs.getPackage(m[1]!, worker, req.headers.get('x-job-key'))
     return gz ? new Response(gz, { headers: { 'content-type': 'application/gzip', 'cache-control': 'no-store' } }) : no('no package for this job', 404)
+  }
+  if (m[2] === 'bundle') {
+    // A repo job's commits (lib/jobs/job-bundle.ts): raw bytes, the job's own key, before it ends. The gate (lib/jobs/worker-auth.ts) refused
+    // an oversize content-length before reading anything, and read the body once for the signature: it is taken from there, not read again.
+    if (req.method !== 'POST') return no('POST only', 405)
+    const len = Number(req.headers.get('content-length'))
+    if (!Number.isFinite(len) || len <= 0 || len > BUNDLE_MAX_BYTES) return no(`a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, 413)
+    const got = verifiedBodies.get(req) ?? new Uint8Array(await req.arrayBuffer())
+    if (got.length > BUNDLE_MAX_BYTES) return no(`a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, 413)
+    const data = Buffer.from(got.buffer, got.byteOffset, got.length)
+    const r = await o.jobs.putBundle(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')))
+    return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
   }
   if (req.method !== 'POST') return no('POST only', 405)
   const b = (await body(req)) ?? {}
@@ -576,7 +591,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'POST') return no('GET or POST only', 405)
     return previewPackage(await body(req), o, false)
   }
-  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel|answer|say))?$/.exec(p)
+  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel|answer|say|fetch))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
   const id = m[1]!
   if (!m[2]) {
@@ -588,6 +603,19 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'GET') return no('GET only', 405)
     const r = await o.jobs.events(id, Number(url.searchParams.get('after')) || 0, waitOf(url))
     return r ? Response.json({ job: jobView(r.job), events: r.events, next: r.next }, nostore) : no('no such job', 404)
+  }
+  if (m[2] === 'fetch') {
+    // The same function `seeyourai job fetch` runs, for the dashboard: the owner's signed-in session names the checkout (an absolute path on this computer).
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const b = await body(req)
+    const into = typeof b?.into === 'string' ? b.into.trim() : ''
+    if (!into.startsWith('/') || into.includes('\0')) return no('send {into: "/path/to/your/checkout"}', 400)
+    const job = await o.jobs.get(id)
+    if (!job?.bundle) return no(job ? 'this job has no commits to fetch' : 'no such job', job ? 409 : 404)
+    const r = await fetchJobBundle({ bundleFile: jobBundlePath(homeOf(o), id), jobId: id, repoDir: into, ...(job.repo ? { expectRepo: job.repo } : {}) })
+    return r.ok ? Response.json({ ok: true, branches: r.branches }, nostore) : no(r.error, 409)
   }
   if (m[2] === 'answer' || m[2] === 'say') {
     if (req.method !== 'POST') return no('POST only', 405)

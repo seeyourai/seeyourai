@@ -92,6 +92,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     },
     finish: async body => { await o.jobs.finish(id, LOCAL_WORKER, jobKey, body) },
     fetchPackage: () => o.jobs.getPackage(id, LOCAL_WORKER, jobKey),
+    sendBundle: async b => { const r = await o.jobs.putBundle(id, LOCAL_WORKER, jobKey, { file: b.file }, b.commits); return r.ok ? { ok: true as const } : { ok: false as const, error: r.error } },
     tool: call => o.jobs.tool(id, LOCAL_WORKER, jobKey, call),
   })
 

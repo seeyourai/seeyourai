@@ -135,9 +135,11 @@ export function jobEnv(ambient: Record<string, string | undefined>, o: { claudeL
     // Linux hosts): every job commits as this neutral identity, never the user's own.
     GIT_AUTHOR_NAME: 'seeyourai job', GIT_AUTHOR_EMAIL: 'job@seeyourai.invalid',
     GIT_COMMITTER_NAME: 'seeyourai job', GIT_COMMITTER_EMAIL: 'job@seeyourai.invalid',
-    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_COUNT: '3',
     GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false',
     GIT_CONFIG_KEY_1: 'core.hooksPath', GIT_CONFIG_VALUE_1: '/dev/null',
+    // The XDG global excludes file (~/.config/git/ignore) is read apart from the config files above, and the sandbox denies it ("Operation not permitted").
+    GIT_CONFIG_KEY_2: 'core.excludesFile', GIT_CONFIG_VALUE_2: '/dev/null',
   }
 }
 
@@ -238,6 +240,9 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageD
     enableAllProjectMcpServers: false,
     // No hook runs in a job, from any source: a skill's own `hooks:` would run outside the sandbox on the worker.
     disableAllHooks: true,
+    // No "Co-Authored-By: Claude" trailer or PR footer: the starter reviews and pushes these commits as its own work, and some repos forbid AI trailers. (`attribution` is current; includeCoAuthoredBy is the older name.)
+    attribution: { commit: '', pr: '' },
+    includeCoAuthoredBy: false,
     // And no skill runs a shell line of its own (a fenced block opened with `!`, or `!` and a backtick command in its text).
     disableSkillShellExecution: true,
   }
