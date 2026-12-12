@@ -562,7 +562,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,job-tools,sdk-runner,instance,steer' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer' } })
       } catch (e) {
         d.onJobLoop?.('failed')
         if (loopAc.signal.aborted) return
@@ -974,25 +974,34 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The agent package: fetched over the same link, its hash checked, then written into a
     // READ-ONLY folder outside the job's own and given to Claude Code as extra system prompt.
     let promptFile: string | undefined
+    let pluginDir: string | undefined
+    let pkgSkills: string[] = []
     if (job.package) {
-      if (job.repo || (harness !== 'claude' && harness !== 'ollama')) {
-        await failEarly('an agent package is only sent to jobs without a repo, run by Claude Code or Ollama')
+      if (harness !== 'claude' && harness !== 'ollama') {
+        await failEarly('an agent package is only sent to jobs run by Claude Code or Ollama')
         return 'ok'
       }
       try {
         const gz = await link.fetchPackage?.()
         if (!gz) throw new PackageError('the package could not be fetched from the primary')
         pkgDir = await makeJobDir(d.home, job.id, pkgRoot)
-        const done = await unpackPackage(gz, { sha256: job.package.sha256, jobId: job.id, destDir: pkgDir, now: now() })
+        const done = await unpackPackage(gz, { sha256: job.package.sha256, jobId: job.id, destDir: pkgDir, now: now(), liveSkills: true })
         promptFile = done.promptFile
+        pluginDir = done.pluginDir
+        pkgSkills = done.skills
+        for (const t of done.stripped) setup.step(`Skill file cleaned: ${t}`)
         pkgDir = done.dest
         log(`job ${job.id}: package ${done.files} files, ${done.bytes} bytes, ${job.package.sha256.slice(0, 12)}`)
         setup.step(`Unpacked the agent package (${done.files} files)`)
+        // What the job got, in the job log: the size by part, and how the skills and the MCP list reach it.
+        setup.step(`Package size: ${done.bytes} bytes (${Object.entries(done.parts).map(([k, n]) => `${k} ${n}`).join(', ')}), read-only, outside ${job.repo ? 'the repo checkout' : 'the job folder'}`)
+        setup.step(done.pluginDir ? `Skills live (loaded with --plugin-dir): ${done.skills.join(', ')}` : 'No skills in the package')
+        setup.step(done.mcp.length ? `The agent's MCP servers are listed with secrets removed and NOT started in this job: ${done.mcp.join(', ')}` : 'No MCP servers listed')
       } catch (e) {
         await failEarly(`the agent package was refused: ${e instanceof Error ? e.message : String(e)}`)
         return 'ok'
       }
-    }
+    } else if (job.agent && harness !== 'claude' && harness !== 'ollama') setup.step(`Skills, notes and instructions are not sent to ${harness} jobs (only Claude Code reads the package): this job has the prompt alone`)
 
     if (setup.stopped) return await stoppedInSetup()
     // The job's tool server (ask, propose, note, link, done), for Claude Code and Ollama jobs: it talks to the runner
@@ -1031,7 +1040,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
     const allowHosts = allowHostsOf(job.allowHosts)
     if (allowHosts.length) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
-    const settings = jobSettings({ jobDir: dir, privateDirs, ...(allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer })
+    const settings = jobSettings({ jobDir: dir, privateDirs, ...(allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}) })
     // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
     if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
     await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile) : settings, null, 2), { mode: 0o600 })
@@ -1055,6 +1064,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       grok = { home: gh.dir, profile: GROK_JOB_PROFILE }
     }
 
+    if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
     const cmd = sdk
       ? {
           args: sdkJobArgs({ selfRun: d.jobSdk ?? defaultSelfRun(d), claudeBin: resolved.bin, settingsFile, cwd: dir, maxBudgetUsd: clampBudget(job.maxBudgetUsd), maxTurns: clampTurns(job.maxTurns), model: job.model, promptFile, toolServer }),
@@ -1069,6 +1079,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           model: resolved.ollama?.model ?? job.model,
           ambient: d.env,
           promptFile,
+          ...(pluginDir ? { pluginDir } : {}),
           ...(persistent || steer ? { streamInput: true } : {}),
           ...(toolServer ? { toolServer } : {}),
           ...(grok ? { grok } : {}),
@@ -1146,7 +1157,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (o) {
           if (o.type === 'system' && o.subtype === 'init') {
             initSeen = true
-            const c = checkInit(o, { withTools: !!toolServer, ...(sdk ? { keyHelper: true } : {}) })
+            const c = checkInit(o, { withTools: !!toolServer, ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}) })
             if (typeof o.model === 'string') modelUsed = o.model.slice(0, 120)
             if (typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
             if (!c.ok) { guardStop(c.why); return false }

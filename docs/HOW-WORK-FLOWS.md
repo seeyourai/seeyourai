@@ -103,10 +103,10 @@ On the primary itself it says "on this computer" instead of a worker's name.
 
 Two different things can go to a worker with a job. They answer different questions.
 
-- **The agent package: who you are.** The agent's instructions, skills, the card and a few notes, unpacked into a
+- **The agent package: who you are.** The agent's instructions, skills, the card, a list of its MCP servers (names only) and a few notes, unpacked into a
   folder the job can read but never write. Its brain stays on the primary; the job gets a copy of a small part of it.
-  What the package does **not** carry: the agent's MCP servers, its schedules, its channels, its board (only the one
-  card), and any memory note not chosen for the job. Its skills go as written instructions the job reads when it needs one, not as Claude Code skills.
+  What the package does **not** carry: a running MCP server (they are listed by name, never started), its schedules, its channels, its board (only the one
+  card), and any memory note not chosen for the job. Its skills are live for Claude Code jobs. A job with a repo gets the package too, outside the checkout.
 - **The repo checkout: what you work on.** With `--repo URL`, the worker checks out that code repository (your app,
   not the brain) as a fresh `git worktree` for this job alone, from a clone it keeps for that URL.
 

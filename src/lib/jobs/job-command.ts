@@ -33,6 +33,10 @@ export { MAX_ALLOW_HOSTS, validateAllowHosts } from './allow-hosts.ts'
 
 /** The tools a job gets. No WebFetch/WebSearch in step 1 (owner's call to widen). */
 export const JOB_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
+/** Added to the list only when the agent's skills plugin is given (--plugin-dir): the model needs it to use a skill. */
+export const SKILL_TOOL = 'Skill'
+/** The name of the plugin the agent package's skills are loaded from; each skill is `<this>:<skill>`. */
+export const SKILLS_PLUGIN_NAME = 'agent-skills'
 
 const HARNESS_ALIASES: Record<string, JobHarness> = {
   '': 'claude',
@@ -76,7 +80,7 @@ export function findHarnessBin(bin: string, pathEnv: string | undefined = proces
  * (lib/jobs/agent-package.ts) is given the one safe way: `--append-system-prompt-file` naming a file in a READ-ONLY
  * folder outside the job's folder.
  */
-export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string, toolServer?: JobToolServer, streamInput?: boolean): string[] {
+export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string, toolServer?: JobToolServer, streamInput?: boolean, pluginDir?: string): string[] {
   return [
     claudeBin, '-p',
     // An instance keeps its stdin open and is sent turns as stream-json messages; a job's prompt is all of its input.
@@ -86,12 +90,14 @@ export function jobArgs(claudeBin: string, settingsFile: string, model?: string,
     '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: toolServer ? { [JOB_TOOLS_SERVER_NAME]: { command: toolServer.command, args: toolServer.args } } : {} }),
     '--setting-sources', '', // none: only the file below
     '--settings', settingsFile,
-    '--tools', JOB_TOOLS,
+    '--tools', pluginDir ? `${JOB_TOOLS},${SKILL_TOOL}` : JOB_TOOLS,
     '--permission-mode', 'dontAsk',
     '--permission-prompts', 'none',
     '--no-session-persistence',
     '--no-chrome',
     ...(promptFile ? ['--append-system-prompt-file', promptFile] : []),
+    // The package's skills, live: a read-only folder outside the job's, loaded as a plugin (nothing in the job's folder is).
+    ...(pluginDir ? ['--plugin-dir', pluginDir] : []),
     ...(model ? ['--model', model] : []),
   ]
 }
@@ -198,14 +204,14 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
  * The job's settings: the Bash sandbox on and required (no running outside it), writes only in
  * the job folder, and the worker's private places (privatePlaces) unreadable by every tool.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[] }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean }): Record<string, unknown> {
   const deny = o.privateDirs.flatMap(d => [`Read(${abs(d)})`, `Edit(${abs(d)})`, `Write(${abs(d)})`])
   // The agent package: readable, never writable (permissions and sandbox both say so).
   if (o.packageDir) deny.push(`Edit(${abs(o.packageDir)})`, `Write(${abs(o.packageDir)})`)
   return {
     permissions: {
       defaultMode: 'dontAsk',
-      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, 'Glob', 'Grep', ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : [])],
+      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, 'Glob', 'Grep', ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : []), ...(o.skills ? [`Skill(${SKILLS_PLUGIN_NAME}:*)`] : [])],
       deny,
     },
     sandbox: {
@@ -222,6 +228,10 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageD
       },
     },
     enableAllProjectMcpServers: false,
+    // No hook runs in a job, from any source: a skill's own `hooks:` would run outside the sandbox on the worker.
+    disableAllHooks: true,
+    // And no skill runs a shell line of its own (a fenced block opened with `!`, or `!` and a backtick command in its text).
+    disableSkillShellExecution: true,
   }
 }
 
@@ -265,6 +275,8 @@ export function buildJobCommand(o: {
   ollama?: { url: string; configDir: string }
   /** The agent package's system prompt file, in a read-only folder outside the job's (claude and ollama only). */
   promptFile?: string
+  /** The same folder, as a plugin carrying the agent's skills (claude and ollama only). */
+  pluginDir?: string
   /** This job's tool server (claude and ollama only): the one MCP server it may use. */
   toolServer?: JobToolServer
   /** The job's own Grok home folder and sandbox profile (grok only; a Grok job is refused without them). */
@@ -274,11 +286,11 @@ export function buildJobCommand(o: {
 }): { args: string[]; env: Record<string, string>; stdin?: string } {
   switch (o.harness) {
     case 'claude':
-      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer, o.streamInput), env: jobEnv(o.ambient), stdin: o.prompt }
+      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer, o.streamInput, o.pluginDir), env: jobEnv(o.ambient), stdin: o.prompt }
     case 'ollama':
       if (!o.ollama || !o.model) throw new Error('An Ollama job needs a worker endpoint and an installed model')
       return {
-        args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer),
+        args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer, false, o.pluginDir),
         env: ollamaJobEnv(o.ambient, { ...o.ollama, model: o.model }),
         stdin: o.prompt,
       }

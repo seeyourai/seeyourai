@@ -3,16 +3,15 @@
 // A throwaway primary (the real daemon, on a free port) and a throwaway worker (its own home, joined with an invite
 // through the worker port, then the same job loop `worker run` runs) share this computer. The "claude" is
 // tests/fixtures/fake-job-harness.ts: it reads the job's prompt, settings and agent package, runs scripted steps and
-// reports what it saw. Two jobs go out for an invented agent, because a job with a repo goes without a package
-// (docs/WORKERS.md):
+// reports what it saw. Two jobs go out for an invented agent, and BOTH get the agent package (a repo job too):
 //   package job  : --bot --card --memory  -> what of the agent reached the job, ask-back, the result on the card
-//   repo job     : --repo (a local bare repo served over http) --card -> git log / checkout / commit inside the job's sandbox
+//   repo job     : --repo (a local bare repo served over http) --card -> the package outside the checkout, then git log / checkout / commit inside the job's sandbox
 //
 // Git in the sandbox used to fail ("not a git repository": the job's .git pointed into <worker home>/worker/repos, which the sandbox
 // denies); a job now has its own self-contained clone, and those cases are ordinary tests (macOS only: the sandbox stand-in).
 // KNOWN FAILURES that remain (test.failing, so the fix flips them and bun says so):
 //   - ask-back: reported to fail with ECONNRESET; it does NOT reproduce on one machine (it passes here), so it stays a plain test.
-//   - what the agent package lacks (live skills, the agent's MCP config, a shared index): listed in the inventory table.
+//   - what the agent package lacked (live skills, CLAUDE.md, a shared index, the MCP list, a package for a repo job) is fixed by the full agent package change: see the inventory table.
 //
 // macOS runs the git steps in a seatbelt profile built from the job's own settings file; elsewhere they are skipped.
 // Run from the repo root: env -u TMUX -u TMUX_PANE -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u NOTIFY_CMD bun test tests/worker-e2e.test.ts
@@ -68,7 +67,8 @@ async function makeAgent(brains: string, name: string) {
   await w('.mcp.json', JSON.stringify({ mcpServers: { weather: { command: 'demo-weather', args: ['--serve'], env: { WEATHER_API_KEY: SECRET } } } }, null, 2))
   // The fleet-shared tier sits beside the agents' folders.
   await mkdir(join(brains, 'shared', 'memory'), { recursive: true })
-  await writeFile(join(brains, 'shared', 'memory', 'MEMORY.md'), '- [Team rule](team-rule.md): for every agent\n')
+  await writeFile(join(brains, 'shared', 'memory', 'MEMORY.md'), '- [Team rule](team-rule.md): for every agent\n- [Secret plan](secret-plan.md): kept private\n')
+  await writeFile(join(brains, 'shared', 'memory', 'secret-plan.md'), '---\nname: secret-plan\ndescription: kept private\nprivate: true\n---\nThe surprise party is Friday.\n')
   await writeFile(join(brains, 'shared', 'memory', 'team-rule.md'), '---\nname: team-rule\ndescription: for every agent\n---\nAsk before spending anything.\n')
   return dir
 }
@@ -225,7 +225,7 @@ beforeAll(async () => {
     const finished = (s: string) => /\s(done|failed|cancelled|error|timeout)\b/.test(s.split('\n')[0] ?? '')
 
     // 1) the package job; answer its question when it asks.
-    world.packageJob = await submit(['--bot', 'helperbot', '--card', cardPkg, '--memory', 'named-note,shared:team-rule', 'MODE:package check what you were given and ask one question'])
+    world.packageJob = await submit(['--bot', 'helperbot', '--card', cardPkg, '--memory', 'named-note,shared:team-rule,shared:index', 'MODE:package check what you were given and ask one question'])
     const asked = await waitFor(world.packageJob, s => /\(open\)/.test(s) || finished(s), 30_000)
     if (/\(open\)/.test(asked)) {
       out.length = 0
@@ -236,7 +236,7 @@ beforeAll(async () => {
     // A job still stuck (the answer never reached it): stop it so the worker takes the next one.
     if (!finished(world.packageStatus)) { await cli(['cancel', world.packageJob]); world.packageStatus = await waitFor(world.packageJob, finished, 20_000) }
 
-    // 2) the repo job (no package: a job with a repo goes without one).
+    // 2) the repo job (the package too, laid out outside the checkout).
     world.repoJob = await submit(['--bot', 'helperbot', '--card', cardRepo, '--repo', `http://127.0.0.1:${gitServer.port}/app.git`, '--ref', 'main', 'MODE:repo run git in your checkout'])
     world.repoStatus = await waitFor(world.repoJob, finished, 60_000)
 
@@ -311,22 +311,60 @@ describe('1. what reached the job from the agent (package)', () => {
   test('the agent\'s secret never reaches the job', () => {
     expect(JSON.stringify(world.report.package ?? {})).not.toContain(SECRET)
   })
-  // GAPS, written as the wanted behaviour: each passes the day it is fixed, and bun then says the "failing" mark is stale.
-  test.failing('GAP: the skills are LIVE for the harness (a .claude/skills folder or a plugin/add-dir flag), not only text', () => {
+  test('the skills are LIVE for Claude Code: a plugin folder is passed with --plugin-dir', () => {
     const r = world.report.package
-    expect(get<boolean>(r, 'liveSkillFolder') === true || (get<string[]>(r, 'loadFlags') ?? []).length > 0).toBe(true)
+    const dir = get<string>(r, 'pluginDir')
+    expect(dir).toBeTruthy()
+    expect(get<string[]>(r, 'loadFlags')).toContain('--plugin-dir')
+    expect(dir).toBe(get<string>(r, 'packageDir'))
+    expect(pkgFiles()['.claude-plugin/plugin.json']).toContain('agent-skills')
+    expect(world.packageLogs).toMatch(/Skills live \(loaded with --plugin-dir\): watering, weeding/)
+    // Never a skills folder in the job's own folder.
+    expect(get<boolean>(r, 'liveSkillFolder')).toBe(false)
   })
-  test.failing('GAP: the agent\'s MCP config (.mcp.json) reaches the job, with its secret replaced', () => {
+  test('the agent\'s MCP servers are listed with every secret replaced, and none is started in the job', () => {
     const r = world.report.package
-    const names = get<string[]>(r, 'mcpServers') ?? []
-    expect(names).toContain('weather')
-    expect(get<string>(r, 'mcpConfigText') ?? '').not.toContain(SECRET)
+    const mcp = JSON.parse(pkgFiles()['mcp.json'] ?? '{}') as { mcpServers?: Record<string, { command?: string; envNames?: string[] }> }
+    expect(Object.keys(mcp.mcpServers ?? {})).toEqual(['weather'])
+    expect(mcp.mcpServers!.weather!.command).toBe('demo-weather')
+    expect(mcp.mcpServers!.weather).toEqual({ command: 'demo-weather', envNames: ['WEATHER_API_KEY'] })
+    expect(JSON.stringify(world.report.package)).not.toContain(SECRET)
+    expect(get<string[]>(r, 'mcpServers')).toEqual(['job'])
+    expect(world.packageLogs).toMatch(/MCP servers are listed with secrets removed and NOT started in this job: weather/)
   })
-  test.failing('GAP: the shared memory INDEX (not only the named note) reaches the job', () => {
-    expect(Object.keys(pkgFiles()).some(f => /shared.*MEMORY\.md$/i.test(f))).toBe(true)
+  test('the shared memory INDEX (not only the named note) reaches the job', () => {
+    expect(pkgFiles()['memory/shared-MEMORY.md']).toContain('team-rule')
+    expect(pkgFiles()['memory/shared-MEMORY.md']).not.toContain('secret-plan')
+    expect(pkgFiles()['memory/MEMORY.md']).toContain('shared-MEMORY.md')
   })
-  test.failing('GAP: CLAUDE.md reaches the job beside AGENTS.md', () => {
-    expect(Object.keys(pkgFiles())).toContain('CLAUDE.md')
+  test('CLAUDE.md reaches the job beside AGENTS.md, without a second copy of the instructions', () => {
+    const files = pkgFiles()
+    expect(files['CLAUDE.md']).toContain('AGENTS.md')
+    expect(files['CLAUDE.md']).not.toContain('water the tomatoes')
+  })
+  test('the job log says how big the package is', () => {
+    expect(world.packageLogs).toMatch(/Package size: \d+ bytes \(/)
+  })
+})
+
+describe('1b. a job WITH a repo gets the package too, outside the checkout', () => {
+  const files = () => (world.report.repo?.packageFiles ?? {}) as Record<string, string>
+  test('the instructions, skills, notes and card reached the repo job', () => {
+    expect(files()['AGENTS.md']).toContain('water the tomatoes before noon')
+    expect(files()['skills/watering/SKILL.md']).toContain('Water at the base')
+    expect(files()['memory/always-note.md']).toContain('hose lives behind the shed')
+    expect(files()['card.md']).toContain('Fix the shed latch')
+    expect(files()['memory/shared-MEMORY.md']).toBeUndefined() // the shared index is opt-in: this job did not ask
+    expect(JSON.stringify(world.report.repo)).not.toContain('gate code')
+    expect(JSON.stringify(world.report.repo)).not.toContain(SECRET)
+  })
+  test('it sits OUTSIDE the checkout: nothing of it is in the job folder, so nothing can be committed', () => {
+    const cwd = get<string>(world.report.repo, 'cwd')!
+    const pkg = get<string>(world.report.repo, 'packageDir')!
+    expect(pkg.startsWith(`${cwd}/`)).toBe(false)
+    expect(get<string[]>(world.report.repo, 'cwdFiles')!.sort()).toEqual(['latch.txt'])
+    expect(get<string[]>(world.report.repo, 'loadFlags')).toContain('--plugin-dir')
+    expect(world.repoLogs).toMatch(/outside the repo checkout/)
   })
 })
 
@@ -378,14 +416,15 @@ describe('inventory', () => {
     const has = (re: RegExp) => Object.keys(files).some(f => re.test(f))
     const rows = [
       ['AGENTS.md instructions', has(/^AGENTS\.md$/) ? 'text' : 'MISSING'],
-      ['CLAUDE.md', has(/^CLAUDE\.md$/) ? 'text' : 'MISSING (AGENTS.md only)'],
-      ['skills (2)', has(/^skills\/.+\/SKILL\.md$/) ? (get<boolean>(world.report.package, 'liveSkillFolder') ? 'LIVE' : 'text only (listed in the prompt, read by path)') : 'MISSING'],
-      ['memory index', has(/^memory\/MEMORY\.md$/) ? 'text (chosen notes only)' : 'MISSING'],
+      ['CLAUDE.md', has(/^CLAUDE\.md$/) ? 'text (pointer: one copy of the instructions)' : 'MISSING'],
+      ['skills (2)', has(/^skills\/.+\/SKILL\.md$/) ? (get<string>(world.report.package, 'pluginDir') ? 'LIVE (--plugin-dir) + text' : 'text only (listed in the prompt, read by path)') : 'MISSING'],
+      ['memory index (chosen)', has(/^memory\/MEMORY\.md$/) ? 'text (chosen notes only)' : 'MISSING'],
       ['memory notes (chosen)', has(/^memory\/always-note\.md$/) && has(/card-note/) && has(/named-note/) ? 'text' : 'MISSING'],
       ['shared note (named)', has(/shared-team-rule/) ? 'text' : 'MISSING'],
-      ['shared memory index', has(/shared.*MEMORY\.md/i) ? 'text' : 'MISSING'],
-      ['.mcp.json servers', (get<string[]>(world.report.package, 'mcpServers') ?? []).includes('weather') ? 'LIVE' : 'MISSING'],
+      ['shared memory index', has(/shared-MEMORY\.md/) ? 'text' : 'MISSING'],
+      ['.mcp.json servers', has(/^mcp\.json$/) && !(get<string[]>(world.report.package, 'mcpServers') ?? []).includes('weather') ? 'listed, secrets removed, NOT started' : 'MISSING'],
       ['card', has(/^card\.md$/) ? 'text' : 'MISSING'],
+      ['package for a repo job', Object.keys((world.report.repo?.packageFiles ?? {}) as object).includes('AGENTS.md') ? 'yes, outside the checkout' : 'MISSING'],
     ]
     console.log(`\nAgent package inventory (what reached the job)\n${rows.map(r => `  ${String(r[0]).padEnd(26)} ${r[1]}`).join('\n')}\n`)
     const steps = get<{ cmd: string; code: number; out: string }[]>(world.report.repo, 'steps') ?? []

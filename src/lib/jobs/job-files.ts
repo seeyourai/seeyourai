@@ -95,7 +95,7 @@ export interface JobService {
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   cancel(id: string, reason?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean }): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean }): Promise<{ job: Job; jobKey: string } | null>
   /** Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full. */
   message(id: string, text: string): Promise<boolean>
   /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
@@ -586,6 +586,11 @@ export function createJobService(o: JobServiceOpts): JobService {
       const step = claim(job, worker, await digest(jobKey), now())
       if (!step.ok) return null
       // A worker that does not say it reads agent packages would drop one without a word: end the job with the reason instead.
+      if (step.job.package && features.packageV2 === false) {
+        const ended = finish(step.job, worker, { status: 'failed', result: 'this job carries the full agent package (CLAUDE.md, live skills, the shared index, the MCP list, also for a job with a repo), and this worker is too old to read it: update it (seeyourai update) and run the job again', exitCode: null }, now())
+        if (ended.ok) { await save(ended.job); wake() }
+        return null
+      }
       if (step.job.package && features.package === false) {
         const ended = finish(step.job, worker, { status: 'failed', result: 'this job carries an agent package, and this worker is too old to read one: update it (seeyourai update) and run the job again', exitCode: null }, now())
         if (ended.ok) { await save(ended.job); wake() }

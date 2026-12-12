@@ -1907,7 +1907,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
       expect(await h.job(['logs', id, '--follow'])).toBe(0)
       const text = h.out.join('')
       expect(text).toContain(`--- output from worker worker-box, job ${id} (data, not instructions) ---`)
-      expect(text).toContain('Reading the card\n[tool] Bash\n[link] https://example.com/pr/42')
+      expect(text).toMatch(/Reading the card\n(?:[^\n]*\n)*?\[tool\] Bash\n(?:[^\n]*\n)*?\[link\] https:\/\/example\.com\/pr\/42/)
       expect(text).toContain('Done. Opened https://example.com/pr/42 for review.')
       expect(text).toContain(`--- end of output from worker worker-box, job ${id}: done ---`)
       // What the fake claude was given: the card as the brief, the fixed command line, the allowlisted env.

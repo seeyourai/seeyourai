@@ -44,6 +44,7 @@ say({ type: 'assistant', message: { content: [{ type: 'text', text: `Fake harnes
 function walk(dir: string, out: Record<string, string> = {}, base = dir): Record<string, string> {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name)
+    if (name === '.git') continue
     const st = statSync(p)
     if (st.isDirectory()) walk(p, out, base)
     else if (st.size < 40_000) out[relative(base, p)] = readFileSync(p, 'utf8')
@@ -61,18 +62,26 @@ if (mode === 'steer') {
     if (t !== null) { turns.push(t); break }
   }
   report.turns = turns
-} else if (mode === 'package') {
+}
+
+// What any job was given of the agent (a repo job too): the files, the flags that load things.
+if (mode !== 'steer') {
   const sys = after('--append-system-prompt-file')
   report.systemPromptFile = sys ?? null
   report.instructions = sys && existsSync(sys) ? readFileSync(sys, 'utf8') : null
   report.packageFiles = sys ? walk(dirname(sys)) : {}
-  // What a harness would LOAD by itself: skills in a .claude/skills folder it reads, plugin or add-dir flags, the agent's MCP servers.
+  report.packageDir = sys ? dirname(sys) : null
+  report.pluginDir = after('--plugin-dir') ?? null
   report.liveSkillFolder = existsSync(join(cwd, '.claude', 'skills'))
   report.loadFlags = argv.filter(a => ['--plugin-dir', '--add-dir', '--agents'].includes(a))
-  const mcp = JSON.parse(after('--mcp-config') ?? '{}') as { mcpServers?: Record<string, { command: string; args: string[] }> }
-  report.mcpServers = Object.keys(mcp.mcpServers ?? {})
+  const mcp0 = JSON.parse(after('--mcp-config') ?? '{}') as { mcpServers?: Record<string, unknown> }
+  report.mcpServers = Object.keys(mcp0.mcpServers ?? {})
   report.mcpConfigText = after('--mcp-config') ?? ''
   report.cwdFiles = Object.keys(walk(cwd))
+}
+
+if (mode === 'package') {
+  const mcp = JSON.parse(after('--mcp-config') ?? '{}') as { mcpServers?: Record<string, { command: string; args: string[] }> }
   // ask-back: the job's own tool server, called the way its `ask` tool would (a question over the bridge to the primary).
   const srv = mcp.mcpServers?.job
   if (srv) {
