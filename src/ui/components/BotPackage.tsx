@@ -6,14 +6,18 @@
 import { useState, type ReactNode } from 'react'
 import { api, bytes } from '../api.ts'
 import { usePoll } from '../hooks.ts'
+import { isMarkdownPath, modeFor, readMode, splitFrontMatter, writeMode, type FileViewMode } from '../file-view-mode.ts'
+import { sessionStore } from '../open-state.ts'
 import { count, instructionsLine, plainLeftOut, plainSkillNote, plainWarning } from '../package-plain.ts'
 import type { PackageView } from '../../lib/jobs/package-view-types.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { Section, SectionStack } from './Section.tsx'
 import { Badge } from './ui/badge.tsx'
+import { Markdown } from './Markdown.tsx'
 import { Card } from './ui/card.tsx'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx'
 import { Switch } from './ui/switch.tsx'
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs.tsx'
 
 type PackageFileView = PackageView['files'][number]
 
@@ -40,9 +44,36 @@ function ItemRow({ label, line, file, mono }: { label: ReactNode; line?: string;
         {head}
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <pre className="m-0 mt-1 mb-1 max-h-[480px] overflow-auto rounded-lg border border-border bg-muted/30 p-3 font-mono text-[12.5px] break-words whitespace-pre-wrap text-foreground/85" data-testid="package-file-text">{file.content}</pre>
+        <FileText path={file.path} content={file.content} />
       </CollapsibleContent>
     </Collapsible>
+  )
+}
+
+/** An opened file's text. A Markdown file has a Rendered | Raw switch (Rendered first; the choice is kept for the session and shared by every file); anything else is the raw text. */
+function FileText({ path, content }: { path: string; content: string }) {
+  // Mounted each time the item opens, so it picks up a choice made on another file.
+  const [mode, setMode] = useState<FileViewMode>(() => modeFor(path, readMode(sessionStore())))
+  const raw = <pre className="m-0 mt-1 mb-1 max-h-[480px] overflow-auto rounded-lg border border-border bg-muted/30 p-3 font-mono text-[12.5px] break-words whitespace-pre-wrap text-foreground/85" data-testid="package-file-text">{content}</pre>
+  if (!isMarkdownPath(path)) return raw
+  const { front, body } = splitFrontMatter(content)
+  return (
+    <div className="mt-1 mb-1 flex flex-col gap-2">
+      <Tabs value={mode} onValueChange={v => { const m: FileViewMode = v === 'raw' ? 'raw' : 'rendered'; setMode(m); writeMode(sessionStore(), m) }}>
+        <TabsList aria-label="How to show this file">
+          <TabsTrigger value="rendered">Rendered</TabsTrigger>
+          <TabsTrigger value="raw">Raw</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {mode === 'raw' ? raw : (
+        <div className="max-h-[480px] overflow-auto rounded-lg border border-border bg-muted/30 p-3" data-testid="package-file-rendered">
+          {front !== null && front.trim() !== '' && (
+            <pre className="m-0 mb-3 border-b border-border pb-2 font-mono text-[11.5px] break-words whitespace-pre-wrap text-muted-foreground" data-testid="package-file-front">{front}</pre>
+          )}
+          <Markdown text={body} httpsOnly remoteImages="off" />
+        </div>
+      )}
+    </div>
   )
 }
 
