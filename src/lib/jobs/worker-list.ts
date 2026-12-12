@@ -3,7 +3,7 @@
 // address; only a name, a time, a job id, a version and which tools are installed.
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { commandsDir, parseWorkerInfo } from './worker-commands.ts'
+import { commandsDir, parseWorkerInfo, readSeen } from './worker-commands.ts'
 import { jobsDir } from './job-files.ts'
 import { WORKER_NAME_RE } from './worker-tokens.ts'
 
@@ -25,6 +25,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
       if (typeof j.worker === 'string' && typeof j.status === 'string') jobs.push({ id: m[1]!, worker: j.worker, status: j.status, beatAt: typeof j.beatAt === 'number' ? j.beatAt : typeof j.claimedAt === 'number' ? j.claimedAt : 0 })
     } catch { /* torn or unreadable: skip */ }
   }
+  const polled = await readSeen(home)
   for (const w of workers) {
     let version: string | null = null
     let harnesses: string[] = []
@@ -40,6 +41,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
         }
       } catch { /* never reported */ }
     }
+    seen = Math.max(seen, polled[w.tokenHash] ?? 0)
     const active = jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status)).sort((a, b) => b.beatAt - a.beatAt)[0]
     if (active) seen = Math.max(seen, active.beatAt)
     out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, version, harnesses })
