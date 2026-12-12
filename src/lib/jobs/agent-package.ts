@@ -42,6 +42,8 @@ export const PACKAGE_LIMITS = {
   /** The memory part: bytes, or notes, whichever is reached first. */
   memoryBytes: 200 * 1024,
   memoryNotes: 40,
+  /** A note over memoryBytes goes in cut to about this much (at a line break), with a marker line. */
+  noteHeadBytes: 24 * 1024,
   /** The newest notes of the card that go in. */
   cardNotes: 10,
   files: 400,
@@ -71,6 +73,8 @@ export interface PackageManifest {
   created: string
   expires: string
   files: ManifestFile[]
+  /** Notes that were too big and went in cut: the file, the size they were and the size that went in. The rest stays on the primary. */
+  cut?: { path: string; originalBytes: number; keptBytes: number }[]
 }
 
 /** What the job record keeps once the package is deleted. */
@@ -82,7 +86,7 @@ export interface BuiltPackage {
   manifest: PackageManifest
   /** Each file with its part, for showing what would be sent. */
   parts: { path: string; part: PackagePart; bytes: number }[]
-  /** What was left out (a file over the single-file limit), one line each; the package is still good. */
+  /** What was left out or cut (a file over the single-file limit), one line each; the package is still good. */
   warnings: string[]
 }
 
@@ -206,19 +210,23 @@ async function skillsOf(root: string, warnings: string[]): Promise<TarFile[]> {
   return out
 }
 
-/** `big` is set (and `text` empty) for a note over the single-file limit: it is left out, its index line says so. */
-interface Note { slug: string; text: string; fm: Record<string, string>; big?: number }
+/** `big` is set (the original size) for a note over the single-file limit: `text` is then only its head plus a marker line. */
+interface Note { slug: string; text: string; fm: Record<string, string>; big?: number; kept?: number }
 
 async function readNote(dir: string, slug: string): Promise<Note | null> {
   const path = join(dir, `${slug}.md`)
   const st = await lstat(path).catch(() => null)
-  if (st?.isFile() && st.size > PACKAGE_LIMITS.memoryBytes) {
-    // Only the head is read, for the front matter (private / package: always); the body never is.
+  if (st?.isFile() && !st.isSymbolicLink() && st.size > PACKAGE_LIMITS.memoryBytes) {
+    // Only the head is read; the rest of the note stays where it is.
     const fh = await open(path, 'r')
     try {
-      const buf = Buffer.alloc(8192)
+      const buf = Buffer.alloc(PACKAGE_LIMITS.noteHeadBytes)
       const { bytesRead } = await fh.read(buf, 0, buf.length, 0)
-      return { slug, text: '', fm: frontmatter(buf.subarray(0, bytesRead).toString('utf8')), big: st.size }
+      let head = buf.subarray(0, bytesRead)
+      const nl = head.lastIndexOf(0x0a)
+      if (nl > 0) head = head.subarray(0, nl + 1)
+      const text = `${head.toString('utf8').trimEnd()}\n\n[cut here: this note is ${kb(st.size)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} limit, so only the first ${kb(head.length)} is included; the rest stays on the primary]\n`
+      return { slug, text, fm: frontmatter(head.toString('utf8')), big: st.size, kept: head.length }
     } finally { await fh.close() }
   }
   const body = await readPlain(path, PACKAGE_LIMITS.memoryBytes, `memory note '${slug}'`)
@@ -306,12 +314,12 @@ export async function buildAgentPackage(
     }
   }
   const notes = [...picked.entries()].sort(([a], [b]) => a.localeCompare(b))
-  const bigNote = (n: Note) => `(not included: ${kb(n.big!)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} limit; ask the original agent)`
-  for (const [key, n] of notes) if (n.big) warnings.push(`memory note '${key}' was left out: ${kb(n.big)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} a single file may be`)
+  const bigNote = (n: Note) => `(cut: only the first ${kb(n.kept!)} of ${kb(n.big!)} is included; the rest stays on the primary)`
+  for (const [key, n] of notes) if (n.big) warnings.push(`memory note '${key}' was cut: ${kb(n.big)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} a single note may be; the first ${kb(n.kept!)} went in`)
   if (notes.length > PACKAGE_LIMITS.memoryNotes) throw new PackageError(`the memory part has ${notes.length} notes, over the ${PACKAGE_LIMITS.memoryNotes} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
   if (notes.length) {
     const index = ['# Notes for this job', '', ...notes.map(([key, n]) => `- [${n.fm.name || n.slug}](${key.replace(/^shared:/, 'shared-')}.md)${n.big ? ` — ${bigNote(n)}` : n.fm.description ? ` — ${n.fm.description}` : ''}`)].join('\n') + '\n'
-    for (const [key, n] of notes) if (!n.big) add(`memory/${key.replace(/^shared:/, 'shared-')}.md`, 'memory', n.text)
+    for (const [key, n] of notes) add(`memory/${key.replace(/^shared:/, 'shared-')}.md`, 'memory', n.text)
     add('memory/MEMORY.md', 'memory', index)
   }
 
@@ -321,7 +329,7 @@ export async function buildAgentPackage(
   const total = files.reduce((a, f) => a + f.data.length, 0)
   if (total > PACKAGE_LIMITS.totalBytes || files.length + 1 > PACKAGE_LIMITS.files) {
     const parts = (['instructions', 'skills', 'memory', 'card'] as const).map(p => ({ p, n: sum(p) })).sort((a, b) => b.n - a.n)
-    throw new PackageError(`the package is ${kb(total)} in ${files.length + 1} files, over the ${kb(PACKAGE_LIMITS.totalBytes)} / ${PACKAGE_LIMITS.files} files allowed; the biggest part is ${parts[0]!.p} (${kb(parts[0]!.n)})`)
+    throw new PackageError(`the package is ${kb(total)} in ${files.length + 1} files, over the ${kb(PACKAGE_LIMITS.totalBytes)} / ${PACKAGE_LIMITS.files} files allowed; the biggest part is ${parts[0]!.p} (${kb(parts[0]!.n)}); biggest files: ${[...files].sort((a, b) => b.data.length - a.data.length).slice(0, 3).map(f => `${f.path} ${kb(f.data.length)}`).join(', ')}`)
   }
 
   // A secret stops the job: no silent drop, and the value is never printed.
@@ -330,6 +338,7 @@ export async function buildAgentPackage(
     if (kinds.length) throw new PackageError(`${f.path} holds something that looks like a secret (${kinds.join(', ')}), so the job was not started. Take it out of that file; the value is not shown here.`)
   }
 
+  const cutNotes = notes.filter(([, n]) => n.big).map(([key, n]) => ({ path: `memory/${key.replace(/^shared:/, 'shared-')}.md`, originalBytes: n.big!, keptBytes: n.kept! }))
   const manifest: PackageManifest = {
     format: 1,
     agent: { id: agent.id, name: agent.name },
@@ -338,6 +347,7 @@ export async function buildAgentPackage(
     created: new Date(o.now).toISOString(),
     expires: new Date(o.now + PACKAGE_TTL_MS).toISOString(),
     files: files.map(f => ({ path: f.path, bytes: f.data.length, sha256: sha256(f.data) })),
+    ...(cutNotes.length ? { cut: cutNotes } : {}),
   }
   const manifestData = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)
   const all: TarFile[] = [{ path: 'manifest.json', data: manifestData }, ...files.map(f => ({ path: f.path, data: f.data }))]
