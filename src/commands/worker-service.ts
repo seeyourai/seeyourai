@@ -42,6 +42,8 @@ export interface WorkerServiceOpts {
   watch?: (fn: () => void) => () => void
   /** No contact with the primary for this long, outside a job, and the loop is taken as stuck (default WORKER_STALL_MS). */
   stallMs?: number
+  /** The worker loop itself (tests drive its job and instance events by hand). */
+  runLoop?: typeof runWorker
 }
 
 export async function defaultBotDirs(home: string): Promise<string[]> {
@@ -111,6 +113,8 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
   // The last sign of life: the run began, the primary answered a poll, or a job ended.
   let contactAt = 0
   let inJob = false
+  /** Live instances running beside the job loop: counted apart, so they never look like a job or hide a stall. */
+  let instances = 0
   let stalled: string | null = null
   let stopWatch: (() => void) | null = null
 
@@ -131,7 +135,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
   const runOnce = async (ac: AbortController): Promise<Awaited<ReturnType<typeof runWorker>>> => {
     try {
       const botDirs = await (o.botDirs ? o.botDirs() : defaultBotDirs(o.home))
-      return await runWorker({
+      return await (o.runLoop ?? runWorker)({
         home: o.home,
         tailnet: o.tailnet ?? localTailnet,
         fetch: o.fetch,
@@ -158,9 +162,12 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
           if (e === 'answered') { lastPollAt = now(); contactAt = lastPollAt }
           else if (e === 'job-start') inJob = true
           else if (e === 'job-end') { inJob = false; contactAt = now() }
+          else if (e === 'instance-start') instances++
+          else if (e === 'instance-end') instances = Math.max(0, instances - 1)
         },
         ...(o.pollDeadline ? { pollDeadline: o.pollDeadline } : {}),
         onState: s => {
+          if (s.instance) return
           if (s.state === 'started') currentJob = s.job
           else if (s.state === 'finished' || s.state === 'cleaned') currentJob = null
         },
@@ -186,6 +193,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
       run = runAc
       contactAt = began
       inJob = false
+      instances = 0
       stalled = null
       let out: Awaited<ReturnType<typeof runOnce>>
       try { out = await runOnce(runAc) }
@@ -254,6 +262,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
       paused,
       running: controller !== null,
       currentJob,
+      instances,
       lastError,
       ...(retryAt !== null ? { retryAt } : {}),
       lastPollAt,

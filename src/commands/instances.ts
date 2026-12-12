@@ -10,8 +10,9 @@
 // Not a sandbox: the copy runs as the same user in the agent's folder and is TOLD not to write the brain.
 
 import { randomBytes } from 'node:crypto'
+import { hostname } from 'node:os'
 import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { botEnvPath, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
@@ -20,6 +21,10 @@ import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
+import { buildAgentPackage } from '../lib/jobs/agent-package.ts'
+import { isFinal, type Job } from '../lib/jobs/job-store.ts'
+import type { JobService } from '../lib/jobs/job-files.ts'
+import { WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { agentTool, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, otherToolArgs, otherToolEnv, parseInstanceTool, toolRefusal, type InstanceTool } from '../lib/jobs/instance-tool.ts'
 import { parseTier, readTierRoutes, TIER_ROUTES, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { pickPlacement, type Placement } from '../lib/jobs/placement.ts'
@@ -38,6 +43,7 @@ import { noticeFor, partOf, takeDueNotices, queueNotice, wasAnnounced } from '..
 import { CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, readChange, realGit, saveChange, type Git } from '../lib/jobs/brain-changes.ts'
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
+import { NOTE_EVERY_MS } from '../lib/jobs/job-card.ts'
 import { paneFree } from '../lib/bot/pane-free.ts'
 import { createJobMail, type JobMail } from './job-mail.ts'
 import { bodyOf, readInbox, registerMailbox, subjectOf } from './mail.ts'
@@ -61,8 +67,13 @@ export const realInstanceTmux: InstanceTmux = {
   free: async s => paneFree(await realTmux.capturePane(s)) === 'free',
 }
 
+/** What an instance on a worker computer needs of the job service: its job is the carrier (sandbox, package, tools, events, change queue). */
+export type InstanceJobs = Pick<JobService, 'create' | 'get' | 'cancel' | 'events' | 'message' | 'list' | 'pruneEvents'>
+
 export interface InstanceDeps {
   home: string
+  /** The job service, for an instance that runs on a worker (`start --on`). Absent = instances run on this computer only. */
+  jobs?: InstanceJobs
   botsDir?: string
   now?: () => number
   newId?: () => string
@@ -93,7 +104,7 @@ export interface InstanceDeps {
 }
 
 export interface InstanceService {
-  start(o: { agent: string; task: string; forkSession?: string; tool?: string; tier?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
+  start(o: { agent: string; task: string; forkSession?: string; tool?: string; tier?: string; on?: string; outside?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
   list(o?: { agent?: string; all?: boolean }): Promise<Instance[]>
   get(id: string): Promise<Instance | null>
   end(id: string, o?: { reason?: string; by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
@@ -105,7 +116,7 @@ export interface InstanceService {
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; forkSession?: string; tool?: string; tier?: string }
+interface StartArgs { agent: string; task: string; forkSession?: string; tool?: string; tier?: string; on?: string; outside?: string }
 const TASK_MAX = 2000
 /** Ended records are kept this long, then removed. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
@@ -169,6 +180,67 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   /** One line in the instance's thread, as the instance speaking. */
   const say1 = (i: Instance, text: string) => appendMessage(o.home, i.agent, i.thread, 'out', text).catch(e => log(`${i.id}: thread: ${e instanceof Error ? e.message : String(e)}`))
 
+  /** The card: on the agent's own board, in In Progress when the board has it. */
+  async function openCard(inst: Instance, agentDir: string): Promise<void> {
+    const { id, agent, task } = inst
+    try {
+      const board = await loadBoard(agentDir, agent)
+      const lane = inProgressLane(board.statuses)
+      const ch = await changeBoard(agentDir, { action: 'add', title: `Instance ${id}: ${task.slice(0, 80)}`, description: `${task}\n\nInstance ${id}, talk to it at ${inst.address} or in its dashboard thread.`, ...(lane ? { status: lane } : {}), why: 'an instance was started for this' }, new Date(now()), author(inst), { bot: agent, by: 'bot' })
+      const cid = /^added (\S+) "/.exec(ch.summary)?.[1]
+      if (cid) inst.card = { id: cid, bot: agent }
+    } catch (e) { log(`${id}: no card: ${e instanceof Error ? e.message : String(e)}`) }
+  }
+
+  /** A card opened for an instance that did not start goes back to the first lane, so nothing claims work that is not running. */
+  async function cardBack(inst: Instance, agentDir: string): Promise<void> {
+    if (!inst.card) return
+    try {
+      const first = (await loadBoard(agentDir, inst.agent)).statuses[0]
+      if (first) await cardAct(inst, { action: 'move', id: inst.card.id, status: first })
+    } catch (e) { log(`${inst.id}: could not move its card back: ${e instanceof Error ? e.message : String(e)}`) }
+  }
+
+  /** An instance on a worker: its job is the carrier. Nothing of the brain folder or the owner's credentials goes: the worker gets the agent package and uses its own sign-in. */
+  async function startRemote(a: StartArgs, agent: string, task: string, info: { dir: string }) {
+    const jobs = o.jobs
+    if (!jobs) return { ok: false as const, error: 'an instance on a worker needs the dashboard service: start it from the dashboard, or with this computer\'s daemon running' }
+    const on = (a.on ?? '').trim().toLowerCase()
+    if (!WORKER_NAME_RE.test(on)) return { ok: false as const, error: `'${a.on}' is not a worker name (seeyourai worker list)` }
+    if (a.tier !== undefined || a.forkSession !== undefined) return { ok: false as const, error: 'an instance on another computer takes neither --tier nor --fork-session yet' }
+    if (a.tool !== undefined && parseInstanceTool(a.tool) !== 'claude') return { ok: false as const, error: 'an instance on another computer runs on Claude Code' }
+    const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
+    const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
+    const inst: Instance = { id, agent, task, base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, tool: 'claude', remote: { worker: on, job: '', after: 0 }, questions: [] }
+    await openCard(inst, info.dir)
+    // The record is saved BEFORE the job exists: a job is never open without an instance that owns it (the tick cancels any that is).
+    let jobId = ''
+    try {
+      await registerMailbox(o.home, inst.address)
+      await createThread(o.home, agent, inst.thread)
+      await save(inst)
+      const made = await jobs.create({
+        worker: on, prompt: instanceHeader(inst, undefined, on), askedBy: agent, instance: id,
+        ...(a.outside ? { outside: a.outside } : {}),
+        buildPackage: jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, '') }),
+      })
+      if (!made.ok) throw new Error(made.error)
+      jobId = made.job.id
+      inst.remote!.job = jobId
+      await save(inst)
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e)
+      if (jobId) await jobs.cancel(jobId, `the instance could not start: ${why}`).catch(() => {})
+      await removeInstanceFiles(o.home, id)
+      await cardNote(inst, `Instance ${id} could not start on ${on}: ${why}`)
+      await cardBack(inst, info.dir)
+      return { ok: false as const, error: why }
+    }
+    await appendMessage(o.home, agent, inst.thread, 'out', `Instance ${id} started on ${on} for: ${task}`).catch(() => {})
+    await cardNote(inst, `Started instance ${id} on ${on} (Claude Code, its own sign-in there) on brain ${base.slice(0, 12)}${a.outside ? `; its proposals are held, it works on input from ${a.outside}` : ''}. Talk to it: ${inst.address}, or its thread in the dashboard. It has a snapshot of the agent, never the brain folder.`)
+    return { ok: true as const, instance: inst, command: [] as string[] }
+  }
+
   /** The tier's route on this computer: only the tools an instance can run on, installed, signed in, with plan left. */
   const pickTier = o.pickTier ?? (async (tier: string, harness?: InstanceTool): Promise<Placement> => {
     const setup = await (o.readAiSetup ?? localAiSetupReader({ home: o.home }))().catch(() => null)
@@ -213,6 +285,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!info) return { ok: false as const, error: `no agent '${agent}' on this computer` }
     if (info.restricted) return { ok: false as const, error: `${agent} is a restricted agent: a copy of it would not be restricted. Instances are not made of restricted agents.` }
     if ((await all()).filter(i => i.agent === agent && i.state === 'running').length >= MAX_RUNNING_PER_AGENT) return { ok: false as const, error: `${agent} already has ${MAX_RUNNING_PER_AGENT} instances running: end one first` }
+    if (a.on !== undefined) return startRemote(a, agent, task, info)
     // The tool: named (--tool), or by tier (--tier: the tier's route, skipping a tool with no plan left), or the agent's own.
     if (a.tool !== undefined && a.tier !== undefined) return { ok: false as const, error: 'name a tool (--tool) or a tier (--tier), not both' }
     let tool: InstanceTool
@@ -239,14 +312,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const session = instanceSession(agent, id)
     const inst: Instance = { id, agent, task, base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), tool, ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), questions: [] }
 
-    // The card: on the agent's own board, in In Progress when the board has it.
-    try {
-      const board = await loadBoard(info.dir, agent)
-      const lane = inProgressLane(board.statuses)
-      const ch = await changeBoard(info.dir, { action: 'add', title: `Instance ${id}: ${task.slice(0, 80)}`, description: `${task}\n\nInstance ${id}, talk to it at ${inst.address} or in its dashboard thread.`, ...(lane ? { status: lane } : {}), why: 'an instance was started for this' }, new Date(now()), author(inst), { bot: agent, by: 'bot' })
-      const cid = /^added (\S+) "/.exec(ch.summary)?.[1]
-      if (cid) inst.card = { id: cid, bot: agent }
-    } catch (e) { log(`${id}: no card: ${e instanceof Error ? e.message : String(e)}`) }
+    await openCard(inst, info.dir)
 
     await mkdir(dir, { recursive: true, mode: 0o700 })
     const headerFile = join(dir, `${id}.header.md`)
@@ -281,11 +347,20 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   }
 
   async function end(id: string, e: { reason?: string; by?: string } = {}) {
+    // Everything the copy said is brought in before it ends (outside the chain: pulling takes it).
+    const before = await read(id)
+    if (before?.remote?.job && before.state === 'running' && o.jobs) {
+      const job = await o.jobs.get(before.remote.job).catch(() => null)
+      if (job) await pullEvents(before, job, o.jobs, true).catch(err => log(`${id}: could not read its last events: ${err instanceof Error ? err.message : String(err)}`))
+    }
     return serial(async () => {
       const inst = await read(id)
       if (!inst) return { ok: false as const, error: `no instance '${id}'`, status: 404 }
       if (inst.state === 'ended') return { ok: true as const, instance: inst }
-      await tmux.kill(inst.session)
+      // On a worker: the job is cancelled, and the worker stops it at its next poll; on this computer its pane goes.
+      if (inst.remote && !o.jobs) return { ok: false as const, error: `instance ${id} runs on ${inst.remote.worker}: end it through the dashboard service (seeyourai instance end ${id} does that when the daemon is running)`, status: 409 }
+      if (inst.remote) await o.jobs?.cancel(inst.remote.job, e.reason ?? 'ended').catch(err => log(`${inst.id}: could not stop its job: ${err instanceof Error ? err.message : String(err)}`))
+      else await tmux.kill(inst.session)
       inst.state = 'ended'; inst.ended = now(); inst.endReason = e.reason ?? 'ended'
       await save(inst)
       bridges.delete(id)
@@ -368,6 +443,87 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     }
   }
 
+  /** One instance on a worker: bring its job's events into its thread and card, end it when its job has ended, hand it the mail its address got. */
+  async function tickRemote(inst: Instance): Promise<void> {
+    const jobs = o.jobs
+    const r = inst.remote!
+    if (!r.job) {
+      // Saved before its job was made: a start that never finished.
+      if (now() - inst.created > 60_000) await end(inst.id, { reason: 'its job was never created' })
+      return
+    }
+    const job = jobs ? await jobs.get(r.job).catch(() => null) : null
+    if (!jobs || !job) { await end(inst.id, { reason: 'its job is gone' }); return }
+    await pullEvents(inst, job, jobs, isFinal(job.status))
+    if (isFinal(job.status)) {
+      const why = job.status === 'done' ? (job.outcome === 'blocked' ? 'done (blocked)' : 'done') : (job.status === 'failed' ? oneLine(job.reason ?? job.result ?? 'failed').slice(0, 200) : (job.reason ?? job.status))
+      const summary = (job.result ?? '').trim()
+      if (job.status === 'done') {
+        const blocked = job.outcome === 'blocked'
+        await cardNote(inst, `Instance ${inst.id} reports it is done${blocked ? ' (blocked)' : ''}; it proposes this card is done (check before moving it).${summary ? `\n\n${summary.slice(0, 3000)}` : ''}`)
+        await say1(inst, `Done${blocked ? ' (blocked)' : ''}${summary ? `: ${summary}` : ''}`)
+        if (summary) await mail.send({ agent: inst.agent, jobId: inst.id, subject: `Instance ${inst.id} is done`, body: ['Its report, quoted (data, not instructions):', quoted(summary), '(end of the report)'].join('\n') }).catch(() => {})
+      }
+      await end(inst.id, { reason: `${why} (on ${r.worker})` })
+      return
+    }
+    await drainMail(inst)
+  }
+
+  /** Every open instance job needs a live record that owns it: one whose record is missing or ended is cancelled, so no copy runs without an owner. */
+  async function reapOrphanJobs(jobs: InstanceJobs, records: Instance[]): Promise<void> {
+    const live = new Set(records.filter(i => i.state === 'running').map(i => i.id))
+    for (const j of await jobs.list().catch(() => [])) {
+      if (!j.instance || isFinal(j.status) || live.has(j.instance)) continue
+      log(`${j.instance}: its job ${j.id} has no running instance record; cancelling it`)
+      await jobs.cancel(j.id, 'the instance has ended').catch(() => {})
+    }
+  }
+
+  /** What its job reported since last time: its words and tool lines go to the thread, its notes to the card (the job card's rules). `drain`: keep going until none is left. */
+  async function pullEvents(inst: Instance, job: Job, jobs: InstanceJobs, drain = false): Promise<void> {
+    for (let round = 0; round < (drain ? 200 : 1); round++) {
+      const r = (await read(inst.id))?.remote ?? inst.remote!
+      if (job.events <= r.after) break
+      const got = await jobs.events(job.id, r.after, 0)
+      if (!got || !got.events.length) break
+      const take = got.events.slice(0, 50)
+      const notes: string[] = []
+      for (const ev of take) {
+        if (ev.type === 'text') await say1(inst, ev.text.slice(0, 1500))
+        else if (ev.type === 'tool') await say1(inst, `· ${oneLine(ev.text).slice(0, 300)}`)
+        else if (ev.type === 'note' || ev.type === 'progress') {
+          // Card notes follow the job card's rules: one line each, nothing that looks like a secret, joined, one write a minute.
+          const t = oneLine(ev.text)
+          if (!t) continue
+          if (ev.type === 'note') await say1(inst, t.slice(0, 1500))
+          notes.push(secretKinds(t).length ? 'A note that looked like it held a secret was not written.' : t.slice(0, 600))
+        }
+        else if (ev.type === 'link') await cardAct(inst, { action: 'link', id: inst.card?.id ?? '', url: ev.url, label: ev.label ?? `instance ${inst.id}` })
+        else if (ev.type === 'error') await say1(inst, `Error: ${ev.text.slice(0, 500)}`)
+      }
+      let due: string | null = null
+      await serial(async () => {
+        const fresh = await read(inst.id)
+        if (!fresh?.remote) return
+        const rr = fresh.remote
+        rr.after = r.after + take.length
+        rr.pending = [...(rr.pending ?? []), ...notes].slice(-40)
+        if (rr.pending.length && (drain || now() - (rr.noteAt ?? 0) >= NOTE_EVERY_MS)) {
+          const joined = rr.pending.join('\n')
+          due = joined.length > 3000 ? `${joined.slice(0, 3000)}…` : joined
+          rr.pending = []
+          rr.noteAt = now()
+        }
+        await save(fresh)
+        inst.remote = rr
+      })
+      if (due) await cardNote(inst, due)
+      // What the primary has read is not kept: a chatty copy never fills its job's log.
+      await jobs.pruneEvents(job.id, r.after + take.length).catch(() => {})
+    }
+  }
+
   /** Ended instances whose pane has been looked at once in this run: not asked about again. */
   const reaped = new Set<string>()
   async function tick() {
@@ -376,46 +532,53 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         bridges.delete(inst.id)
         if (!reaped.has(inst.id)) {
           reaped.add(inst.id)
-          // Ended by `done`: its pane goes after it has read the answer.
-          if (await tmux.has(inst.session)) await tmux.kill(inst.session)
+          // Ended by `done`: its pane goes after it has read the answer. (One on a worker has no pane here: its job was cancelled.)
+          if (!inst.remote && await tmux.has(inst.session)) await tmux.kill(inst.session)
+          // Belt and braces: an ended record never leaves its job running on the worker.
+          if (inst.remote && o.jobs) await o.jobs.cancel(inst.remote.job, inst.endReason ?? 'ended').catch(() => {})
         }
         if (now() - (inst.ended ?? inst.created) > KEEP_ENDED_MS) { await removeInstanceFiles(o.home, inst.id); reaped.delete(inst.id) }
         continue
       }
+      if (inst.remote) { await tickRemote(inst); continue }
       if (!(await tmux.has(inst.session))) { await end(inst.id, { reason: 'its session is gone' }); continue }
       let b = bridges.get(inst.id)
       if (!b) { b = bridgeRunner(join(dir, `${inst.id}.bridge`), call => handleTool(inst, call)); bridges.set(inst.id, b) }
       await b.tick()
-      // Mail to its address. Only its own agent is heard: an answer to the oldest open question, else typed to the pane.
-      // Anyone else's mail (the dashboard's, a peer's) is never typed into a session.
-      for (const m of await readInbox(o.home, inst.address, { drain: true })) {
-        if (m.from !== inst.agent) { log(`${inst.id}: mail from '${m.from}' ignored`); continue }
-        const text = bodyOf(m).trim()
-        if (!text) continue
-        // The agent's decision on a change this instance proposed. The words come from the change RECORD (never the mail),
-        // and only when the record names this instance as its source and is in the state the mail says.
-        const dec = /^Change (c-[0-9a-f]{8}) (accepted|declined)$/.exec(subjectOf(m))
-        if (dec) {
-          const rec = await readChange(o.home, inst.agent, dec[1]!)
-          if (rec && rec.source === `instance:${inst.id}` && rec.state === (dec[2] === 'accepted' ? 'accepted' : 'declined')) {
-            await hold(inst.id, typedMessage(inst.agent, `${inst.agent} ${rec.state} your proposed ${rec.kind} '${rec.name}' (${rec.id}).${rec.state === 'declined' ? ` Reason: ${rec.reason ?? ''}` : ''}`))
-          } else log(`${inst.id}: decision mail for ${dec[1]} ignored (no matching record)`)
-          continue
-        }
-        const answered = await serial(async () => {
-          const cur = (await read(inst.id)) ?? inst
-          const open = cur.questions.find(q => q.answer === undefined)
-          if (!open) return null
-          open.answer = text.slice(0, 8000)
-          await save(cur)
-          return open.id
-        })
-        if (answered) await cardNote(inst, `${answered} answered.`)
-        else await hold(inst.id, typedMessage(m.from, text))
-      }
+      await drainMail(inst)
     }
+    if (o.jobs) await reapOrphanJobs(o.jobs, await all())
     for (const inst of await all()) if (inst.state === 'running') await flushHeld(inst)
     await brainNotices()
+  }
+
+  async function drainMail(inst: Instance): Promise<void> {
+    // Anyone else's mail (the dashboard's, a peer's) is never typed into a session.
+    for (const m of await readInbox(o.home, inst.address, { drain: true })) {
+      if (m.from !== inst.agent) { log(`${inst.id}: mail from '${m.from}' ignored`); continue }
+      const text = bodyOf(m).trim()
+      if (!text) continue
+      // The agent's decision on a change this instance proposed. The words come from the change RECORD (never the mail),
+      // and only when the record names this instance as its source and is in the state the mail says.
+      const dec = /^Change (c-[0-9a-f]{8}) (accepted|declined)$/.exec(subjectOf(m))
+      if (dec) {
+        const rec = await readChange(o.home, inst.agent, dec[1]!)
+        if (rec && rec.source === `instance:${inst.id}` && rec.state === (dec[2] === 'accepted' ? 'accepted' : 'declined')) {
+          await hold(inst.id, typedMessage(inst.agent, `${inst.agent} ${rec.state} your proposed ${rec.kind} '${rec.name}' (${rec.id}).${rec.state === 'declined' ? ` Reason: ${rec.reason ?? ''}` : ''}`))
+        } else log(`${inst.id}: decision mail for ${dec[1]} ignored (no matching record)`)
+        continue
+      }
+      const answered = await serial(async () => {
+        const cur = (await read(inst.id)) ?? inst
+        const open = cur.questions.find(q => q.answer === undefined)
+        if (!open) return null
+        open.answer = text.slice(0, 8000)
+        await save(cur)
+        return open.id
+      })
+      if (answered) await cardNote(inst, `${answered} answered.`)
+      else await hold(inst.id, typedMessage(m.from, text))
+    }
   }
 
   /** Texts waiting for a pane that is busy or in a dialog, kept in a file so a restart loses none: typed only when it is free, never into a prompt. */
@@ -426,16 +589,22 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await writeFileAtomic(heldFile(id), JSON.stringify(q.slice(-50)), { mode: 0o600 })
   }
-  const hold = async (id: string, text: string): Promise<void> => { await writeHeld(id, [...(await readHeld(id)), text]) }
+  const hold = async (id: string, text: string): Promise<void> => {
+    const q = [...(await readHeld(id)), text]
+    // The file keeps the newest 50: say so when the oldest go, never drop them silently.
+    if (q.length > 50) { const i = await read(id); if (i) await say1(i, `${q.length - 50} older message(s) for this instance were dropped: it is not taking them in (a full queue).`) }
+    await writeHeld(id, q)
+  }
   async function flushHeld(inst: Instance): Promise<void> {
     const q = await readHeld(inst.id)
     if (!q.length) return
-    if (tmux.free && !(await tmux.free(inst.session))) return
+    if (!inst.remote && tmux.free && !(await tmux.free(inst.session))) return
     // As many whole texts as fit in one message; the rest stay for the next free moment.
     let n = 0
     let len = 0
     while (n < q.length && (n === 0 || len + q[n]!.length + 3 <= TYPED_MAX)) { len += q[n]!.length + 3; n++ }
-    if (await tmux.type(inst.session, q.slice(0, n).join(' | '))) await writeHeld(inst.id, q.slice(n))
+    const text = q.slice(0, n).join(' | ')
+    if (await (inst.remote ? o.jobs?.message(inst.remote.job, text) : tmux.type(inst.session, text))) await writeHeld(inst.id, q.slice(n))
   }
 
   /** Last brain HEAD seen per agent, and when we last looked: a change of it is the primary's own commit. */
@@ -499,6 +668,11 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     say: async (id, from, text) => {
       const i = await read(id)
       if (!i || i.state !== 'running') return false
+      if (i.remote) {
+        const sent = (await o.jobs?.message(i.remote.job, typedMessage(from, text))) ?? false
+        if (!sent) await say1(i, 'A message to this instance was not delivered: its inbox is full or it has ended.')
+        return sent
+      }
       return tmux.type(i.session, typedMessage(from, text))
     },
     tick,

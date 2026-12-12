@@ -74,9 +74,11 @@ export function findHarnessBin(bin: string, pathEnv: string | undefined = proces
  * (lib/jobs/agent-package.ts) is given the one safe way: `--append-system-prompt-file` naming a file in a READ-ONLY
  * folder outside the job's folder.
  */
-export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string, toolServer?: JobToolServer): string[] {
+export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string, toolServer?: JobToolServer, streamInput?: boolean): string[] {
   return [
     claudeBin, '-p',
+    // An instance keeps its stdin open and is sent turns as stream-json messages; a job's prompt is all of its input.
+    ...(streamInput ? ['--input-format', 'stream-json'] : []),
     '--output-format', 'stream-json', '--verbose',
     // Still strict: no user or project server loads. The only one is this job's own tool server.
     '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: toolServer ? { [JOB_TOOLS_SERVER_NAME]: { command: toolServer.command, args: toolServer.args } } : {} }),
@@ -223,10 +225,12 @@ export function buildJobCommand(o: {
   toolServer?: JobToolServer
   /** The job's own Grok home folder and sandbox profile (grok only; a Grok job is refused without them). */
   grok?: { home: string; profile: string }
+  /** An instance (claude only): turns come in on stdin as stream-json. */
+  streamInput?: boolean
 }): { args: string[]; env: Record<string, string>; stdin?: string } {
   switch (o.harness) {
     case 'claude':
-      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer), env: jobEnv(o.ambient), stdin: o.prompt }
+      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer, o.streamInput), env: jobEnv(o.ambient), stdin: o.prompt }
     case 'ollama':
       if (!o.ollama || !o.model) throw new Error('An Ollama job needs a worker endpoint and an installed model')
       return {

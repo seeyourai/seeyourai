@@ -78,6 +78,8 @@ export interface JobService {
     queue?: string
     /** The job works on input from outside the owner (a label such as 'mail'): what it proposes is quarantined. */
     outside?: string
+    /** An instance job (commands/instances.ts): a live copy of an agent, kept until ended. Only a worker that says it runs instances may take it. */
+    instance?: string
     /** Makes the agent package for the job once its id is known; an error refuses the job (nothing is saved). */
     buildPackage?: (jobId: string) => Promise<BuiltPackage>
     /** Runs inside the jobs chain right after the job is saved (the card moves here, so nothing can end the job between). Must not throw. */
@@ -87,9 +89,15 @@ export interface JobService {
   list(o?: { card?: string; worker?: string; agent?: string }): Promise<Job[]>
   /** Events from number `after` on, waiting up to `waitMs` for one (or for the job to end). */
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
-  cancel(id: string): Promise<Job | null>
-  /** The worker asks for work, waiting up to `waitMs`. */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; tools?: boolean; sdk?: boolean }): Promise<{ job: Job; jobKey: string } | null>
+  cancel(id: string, reason?: string): Promise<Job | null>
+  /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean }): Promise<{ job: Job; jobKey: string } | null>
+  /** Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full. */
+  message(id: string, text: string): Promise<boolean>
+  /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
+  pruneEvents(id: string, upTo: number): Promise<void>
+  /** The worker's long poll for its instance's messages after number `after`. `ended`: the instance is over (ended, cancelled, finished): stop. Only the job's own worker, with its key. */
+  inbox(id: string, worker: string, jobKey: string | null, after: number, waitMs?: number): Promise<Step<{ messages: { n: number; text: string }[]; ended: boolean }>>
   /** The package of a job, for the worker it is on and only with the job's key; null when there is none (any more). */
   getPackage(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
@@ -112,6 +120,10 @@ export interface JobService {
 }
 
 export const jobsDir = (home: string): string => join(home, 'jobs')
+/** Live instances one worker runs at once (they are apart from its one job at a time). */
+export const MAX_INSTANCES_PER_WORKER = 3
+/** An instance's inbox: messages kept, and the longest one (characters). */
+export const INBOX_LIMITS = { messages: 500, chars: 8000 } as const
 export const newJobId = (): string => `j-${randomBytes(5).toString('hex')}`
 
 export function createJobService(o: JobServiceOpts): JobService {
@@ -121,6 +133,32 @@ export function createJobService(o: JobServiceOpts): JobService {
   const file = (id: string) => join(dir, `${id}.json`)
   const evFile = (id: string) => join(dir, `${id}.events.jsonl`)
   const pkgFile = (id: string) => join(dir, `${id}.package.tar.gz`)
+  const inboxFile = (id: string) => join(dir, `${id}.inbox.jsonl`)
+  /** What each worker said it can do on its last poll: an instance is refused up front for one that said it cannot. */
+  const lastFeatures = new Map<string, { instance: boolean }>()
+  /** The inbox: `base` is the highest number already read and trimmed away (numbers never go back), `msgs` what is left. */
+  const readInboxState = async (id: string): Promise<{ base: number; msgs: { n: number; text: string }[] }> => {
+    const msgs: { n: number; text: string }[] = []
+    let base = 0
+    for (const line of (await readFile(inboxFile(id), 'utf8').catch(() => '')).split('\n')) {
+      if (!line) continue
+      try {
+        const m = JSON.parse(line) as { n?: unknown; text?: unknown; base?: unknown }
+        if (typeof m.base === 'number') base = m.base
+        else if (typeof m.n === 'number' && typeof m.text === 'string') msgs.push({ n: m.n, text: m.text })
+      } catch { /* a torn last line */ }
+    }
+    return { base, msgs }
+  }
+  const readInbox = async (id: string) => (await readInboxState(id)).msgs
+  /** Drop what the worker has read (number <= upTo). Inside serial. */
+  const trimInbox = async (id: string, upTo: number): Promise<void> => {
+    const { base, msgs } = await readInboxState(id)
+    if (!msgs.some(m => m.n <= upTo)) return
+    const keep = msgs.filter(m => m.n > upTo)
+    const newBase = Math.max(base, ...msgs.filter(m => m.n <= upTo).map(m => m.n))
+    await writeFileAtomic(inboxFile(id), `${JSON.stringify({ base: newBase })}\n${keep.map(m => JSON.stringify(m) + '\n').join('')}`, { mode: 0o600 })
+  }
 
   // One change at a time.
   const waiting = new Set<string>()
@@ -195,7 +233,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await writeFileAtomic(file(job.id), `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 })
     // The package lives as long as the job is open; the record keeps only its hash.
-    if (isFinal(job.status)) await rm(pkgFile(job.id), { force: true }).catch(() => {})
+    if (isFinal(job.status)) { await rm(pkgFile(job.id), { force: true }).catch(() => {}); if (job.instance) await rm(inboxFile(job.id), { force: true }).catch(() => {}) }
   }
   const allEvents = async (id: string): Promise<JobEvent[]> => {
     const text = await readFile(evFile(id), 'utf8').catch(() => '')
@@ -415,7 +453,7 @@ export function createJobService(o: JobServiceOpts): JobService {
         const all = await listChanges(o.home, job.agent, now())
         const waiting = all.filter(r => r.state === 'queued' || r.state === 'stale' || r.state === 'quarantined')
         if (waiting.filter(r => r.state !== 'quarantined').length >= CHANGE_LIMITS.queued) return refuse(`the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`, 429)
-        if (waiting.filter(r => r.source === `job:${job.id}`).length >= CHANGE_LIMITS.perJob) return refuse(`this job already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`, 429)
+        if (waiting.filter(r => r.source === (job.instance ? `instance:${job.instance}` : `job:${job.id}`)).length >= CHANGE_LIMITS.perJob) return refuse(`this job already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`, 429)
         const change = newChangeId()
         // The record first, then the mail that names it: a mail never points at nothing. A mail that fails takes the record back.
         // Its source and worker come from this job's record, never from what the job wrote.
@@ -465,6 +503,10 @@ export function createJobService(o: JobServiceOpts): JobService {
         const open = (await all()).find(j => !isFinal(j.status) && j.card && j.card.id.toLowerCase() === c.card!.id.toLowerCase() && j.card.bot.toLowerCase() === c.card!.bot.toLowerCase())
         if (open) return { ok: false, error: `${c.card.id} already has a job (${open.id}, ${open.status} on ${open.worker}): wait for it, or cancel it first`, status: 409 }
       }
+      if (c.instance) {
+        if (c.worker === LOCAL_WORKER) return { ok: false, error: 'an instance runs on a worker computer, not as a job on this one (start it here with seeyourai instance start)', status: 400 }
+        if (lastFeatures.get(c.worker)?.instance === false) return { ok: false, error: `'${c.worker}' is too old to run instances: update it (seeyourai update) and start the instance again`, status: 409 }
+      }
       if (!c.prompt.trim()) return { ok: false, error: 'a job needs a prompt', status: 400 }
       if (Buffer.byteLength(c.prompt) > MAX_PROMPT_BYTES) return { ok: false, error: `the prompt is over ${MAX_PROMPT_BYTES / 1024} KB`, status: 400 }
       let id = newJobId()
@@ -507,26 +549,35 @@ export function createJobService(o: JobServiceOpts): JobService {
       })
       const job = hit?.job ?? (await read(id))
       if (!job) return null
-      const events = (await allEvents(id)).slice(from)
-      return { job, events, next: from + events.length }
+      const events = (await allEvents(id)).slice(Math.max(0, from - (job.eventBase ?? 0)))
+      return { job, events, next: Math.max(from, job.eventBase ?? 0) + events.length }
     },
-    cancel: id => serial(async () => {
+    cancel: (id, reason) => serial(async () => {
       const job = await read(id)
       if (!job) return null
-      const next = requestCancel(job, now())
+      const next = requestCancel(job, now(), reason)
       if (next !== job) { await save(next); wake() }
       return planNotice(await toCard(next))
     }),
     claimNext: (worker, waitMs = 0, cap = 1, features = {}) => waitUntil(waitMs, () => serial(async () => {
       const enrolled = await enrolledNow()
       if (!enrolled.has(worker)) return null
+      lastFeatures.set(worker, { instance: features.instance === true })
       const open = (await all()).filter(j => j.worker === worker && !isFinal(j.status))
-      // One job at a time per worker (this computer's own runner may be allowed more).
+      // One job at a time per worker (this computer's own runner may be allowed more); live instances are counted apart.
       for (const j of open) await settle(j, enrolled)
       const still = (await all()).filter(j => j.worker === worker && !isFinal(j.status))
-      if (still.filter(j => j.status !== 'queued').length >= Math.max(1, cap)) return null
-      const job = still.find(j => j.status === 'queued')
+      const busy = still.filter(j => j.status !== 'queued')
+      const jobsFull = busy.filter(j => !j.instance).length >= Math.max(1, cap)
+      const instancesFull = busy.filter(j => j.instance).length >= MAX_INSTANCES_PER_WORKER
+      const job = still.find(j => j.status === 'queued' && (j.instance ? !instancesFull : !jobsFull))
       if (!job) return null
+      // A worker that does not say it runs instances is never handed one: the instance ends with the reason.
+      if (job.instance && features.instance !== true) {
+        const ended = finish({ ...job, status: 'claimed', claimedAt: now(), beatAt: now() }, worker, { status: 'failed', result: 'this job is a live instance of an agent, and this worker is too old to run one: update it (seeyourai update) and start the instance again', exitCode: null }, now())
+        if (ended.ok) { await save(ended.job); wake() }
+        return null
+      }
       const jobKey = randomToken(24)
       const step = claim(job, worker, await digest(jobKey), now())
       if (!step.ok) return null
@@ -552,6 +603,55 @@ export function createJobService(o: JobServiceOpts): JobService {
       wake()
       return { job: await toCard(step.job), jobKey }
     })),
+    message: (id, text) => serial(async () => {
+      const job = await read(id)
+      if (!job || !job.instance || isFinal(job.status) || job.cancelRequested) return false
+      const raw = text.replace(/\0/g, '')
+      const clean = raw.length > INBOX_LIMITS.chars ? `${raw.slice(0, INBOX_LIMITS.chars - 20)} [cut: too long]` : raw
+      if (!clean.trim()) return false
+      // Only what the worker has not read yet counts toward the cap (it trims what it has read).
+      const { base, msgs } = await readInboxState(id)
+      if (msgs.length >= INBOX_LIMITS.messages) return false
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      await appendFile(inboxFile(id), `${JSON.stringify({ n: Math.max(base, msgs.at(-1)?.n ?? 0) + 1, text: clean, at: now() })}\n`, { mode: 0o600 })
+      wake()
+      return true
+    }),
+    inbox: async (id, worker, jobKey, after, waitMs = 0) => {
+      const from = Math.max(0, Math.floor(after) || 0)
+      // Checked on every look, as the other worker routes are: this job's worker, with this job's key, and nothing else.
+      const gate = async (): Promise<Step<{ job: Job }>> => {
+        const job = await read(id)
+        if (!job || job.worker !== worker || !job.instance) return { ok: false, error: 'no such job', status: 404 }
+        if (!isFinal(job.status) && !(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
+        return { ok: true, job: { job } }
+      }
+      const first = await gate()
+      if (!first.ok) return first
+      const hit = await waitUntil(waitMs, async () => {
+        const g = await gate()
+        if (!g.ok) return g
+        const job = g.job.job
+        // The owner or the end of the job: the worker stops within this one poll. A claimed job is heard from.
+        const over = isFinal(job.status) || !!job.cancelRequested
+        if (!isFinal(job.status)) await serial(async () => { const j = await read(id); if (j && !isFinal(j.status) && now() - (j.beatAt ?? 0) > 5000) await save({ ...j, beatAt: now() }) })
+        if (!over && from > 0) await serial(() => trimInbox(id, from))
+        const messages = over ? [] : (await readInbox(id)).filter(m => m.n > from)
+        return over || messages.length ? { ok: true as const, job: { messages, ended: over } } : null
+      })
+      return hit ?? { ok: true, job: { messages: [], ended: false } }
+    },
+    pruneEvents: (id, upTo) => serial(async () => {
+      const job = await read(id)
+      if (!job || !job.instance) return
+      const base = job.eventBase ?? 0
+      const drop = Math.min(Math.max(0, Math.floor(upTo) - base), job.events - base)
+      if (drop <= 0) return
+      const keep = (await allEvents(id)).slice(drop)
+      const lines = keep.map(e => JSON.stringify(e) + '\n')
+      await writeFileAtomic(evFile(id), lines.join(''), { mode: 0o600 })
+      await save({ ...job, eventBase: base + drop, eventBytes: lines.reduce((n, l) => n + Buffer.byteLength(l), 0) })
+    }),
     getPackage: (id, worker, jobKey) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return null

@@ -26,6 +26,7 @@ import { providerUrl } from '../lib/bot/provider.ts'
 import { parseOllamaTags, runOllamaTags, sameOllamaModel } from '../lib/harness/ollama-models.ts'
 import { buildJobCommand, findHarnessBin, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
+import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { checkInit, noticeNewCommands } from '../lib/jobs/init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS } from '../lib/jobs/job-runner.ts'
 import { findJobApiKey, KeyFileError, KeyRuleError, noKeyMessage } from '../lib/jobs/job-key.ts'
@@ -74,6 +75,8 @@ export const primaryPath = (home: string): string => join(home, 'worker', 'prima
 export const workerPausedPath = (home: string): string => join(home, 'worker', 'paused')
 export const workerManageLogPath = (home: string): string => join(home, 'worker', 'manage.log')
 const INIT_WAIT_MS = 45_000
+/** An instance that has heard nothing from the primary for this long ends itself. */
+export const INSTANCE_LOST_MS = 90_000
 const runDir = (home: string) => join(home, 'worker', 'run')
 
 export async function isWorkerPaused(home: string): Promise<boolean> {
@@ -386,14 +389,14 @@ export interface RunDeps {
   pause?: (ms: number) => Promise<void>
   log?: (line: string) => void
   /** Told as a job moves along (tests wait on it instead of a clock). */
-  onState?: (s: { job: string; state: 'started' | 'reported' | 'killed' | 'finished' | 'cleaned'; pid?: number; detail?: string }) => void
+  onState?: (s: { job: string; state: 'started' | 'reported' | 'killed' | 'finished' | 'cleaned'; pid?: number; detail?: string; /** A live instance, not the machine's one job. */ instance?: boolean }) => void
   /** Told each time the primary answers a poll (it is reachable and accepts this worker). */
   onConnected?: () => void
   /**
    * Told how the job loop is doing: a poll sent, answered (any reply at all) or failed (no reply), and
    * a claimed job begun and ended. The worker service watches it to tell a live loop from a stuck one.
    */
-  onJobLoop?: (e: 'sent' | 'answered' | 'failed' | 'job-start' | 'job-end') => void
+  onJobLoop?: (e: 'sent' | 'answered' | 'failed' | 'job-start' | 'job-end' | 'instance-start' | 'instance-end') => void
   /**
    * A signal that fires once a poll has gone unanswered for `ms` (default AbortSignal.timeout). A
    * connection can die without a word (this computer slept, the network moved, the primary
@@ -405,6 +408,8 @@ export interface RunDeps {
   signal?: AbortSignal
   /** Long-poll seconds (default 25; tests 0). */
   waitS?: number
+  /** How long an instance may hear nothing from the primary before it ends itself (tests shorten it). */
+  instanceLostMs?: number
   /** Management command handlers (executed outside the job sandbox). */
   manage?: WorkerManageDeps
   /** Call `fn` every so often to serve the job's tool calls (default every 200 ms); returns how to stop. A test calls it by hand. */
@@ -462,6 +467,8 @@ export interface JobLink {
   fetchPackage?(): Promise<Buffer | null>
   /** One call of the job's tool server (lib/jobs/job-tools.ts), sent to the primary with the job's key. */
   tool?(call: unknown): Promise<ToolResult>
+  /** A live instance's inbox: messages after number `after` (waiting up to `waitS`), or `ended` when the primary says the instance is over. Only an instance job has one. */
+  inbox?(after: number, waitS: number, signal?: AbortSignal): Promise<{ messages: { n: number; text: string }[]; ended: boolean } | 'revoked' | 'gone'>
 }
 
 export interface WorkerJobPayload {
@@ -482,6 +489,8 @@ export interface WorkerJobPayload {
   agent?: string
   /** The agent package the job comes with: its hash is checked on arrival. */
   package?: Pick<JobPackage, 'sha256' | 'files' | 'bytes'>
+  /** A live instance of the agent (not a job): run apart from the one job at a time, with stdin kept open and no timeout. */
+  instance?: string
 }
 
 /** `seeyourai worker run`: ask for work, run it, report, until revoked or stopped. */
@@ -527,6 +536,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const jobRefusals = refusals(now)
   const commandRefusals = refusals(now)
 
+  /** Live instances running beside the loop; each ends when told to, when the worker stops, or when it loses the primary. */
+  const instances = new Set<Promise<void>>()
   const jobLoop = async () => {
     let done = 0
     for (;;) {
@@ -541,7 +552,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,job-tools,sdk-runner' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,job-tools,sdk-runner,instance' } })
       } catch (e) {
         d.onJobLoop?.('failed')
         if (loopAc.signal.aborted) return
@@ -567,7 +578,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -576,6 +587,20 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         continue
       }
       const harness = typeof j.harness === 'string' ? normalizeJobHarness(j.harness) ?? undefined : undefined
+      // A live instance runs beside the job loop, not in it, and does not hold the machine's job lock (a worker restart ends it, with the reason).
+      if (typeof j.instance === 'string' && INSTANCE_ID_RE.test(j.instance)) {
+        const ip: WorkerJobPayload = {
+          id: j.id, prompt: j.prompt, timeoutSec: 0, jobKey: j.jobKey, instance: j.instance,
+          ...(harness ? { harness } : {}), ...(typeof j.model === 'string' ? { model: j.model } : {}),
+          ...(typeof j.agent === 'string' ? { agent: j.agent } : {}), ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
+        }
+        d.onJobLoop?.('instance-start')
+        const run = runJob(ip, primaryLink(primary, ip, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal, onState: s => d.onState?.({ ...s, instance: true }) }, log)
+          .then(out => { if (out === 'revoked') setOutcome({ stopped: 'revoked' }) }, e => log(`instance ${j.instance}: ${e instanceof Error ? e.message : String(e)}`))
+          .finally(() => { instances.delete(run); d.onJobLoop?.('instance-end') })
+        instances.add(run)
+        continue
+      }
       // Maintenance can acquire the lock while the job poll is in flight.
       let release = tryMachineLock(jobLock)
       while (!release) {
@@ -648,6 +673,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     await Promise.all([jobLoop(), ...(d.manage ? [commandLoop()] : [])].map(async loop => {
       try { await loop } catch (err) { loopAc.abort(); throw err }
     }))
+    // The worker is stopping: an instance is ended (loopAc is aborted) and says why before this returns.
+    if (instances.size) { loopAc.abort(); await Promise.allSettled([...instances]) }
   } finally {
     d.signal?.removeEventListener('abort', onParentAbort)
   }
@@ -712,6 +739,15 @@ function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDep
       const b = (await res.json().catch(() => null)) as Record<string, unknown> | null
       if (res.ok && b && b.ok === true) return b as ToolResult
       return { ok: false, error: typeof b?.error === 'string' ? b.error : `the primary answered ${res.status}`, status: res.status }
+    },
+    inbox: async (after, waitS, signal) => {
+      const res = await f(`${base}/inbox?after=${after}&wait=${waitS}`, { method: 'GET', headers: { 'x-job-key': job.jobKey }, signal: AbortSignal.any([AbortSignal.timeout(waitS * 1000 + POLL_GRACE_MS), ...(signal ? [signal] : [])]) })
+      if (res.status === 401) return await refusalOf(res) === 'refused' ? { messages: [], ended: false } : 'revoked'
+      if (res.status === 404 || res.status === 403) return 'gone'
+      if (!res.ok) throw new Error(`the primary answered ${res.status}`)
+      const b = (await res.json().catch(() => null)) as { messages?: unknown; ended?: unknown } | null
+      const messages = Array.isArray(b?.messages) ? (b!.messages as unknown[]).flatMap(m => { const r = m as { n?: unknown; text?: unknown }; return typeof r?.n === 'number' && typeof r.text === 'string' ? [{ n: r.n, text: r.text }] : [] }) : []
+      return { messages, ended: b?.ended === true }
     },
     fetchPackage: async () => {
       const res = await f(`${base}/package`, { method: 'GET', headers: { 'x-job-key': job.jobKey }, signal: AbortSignal.timeout(30_000) })
@@ -844,6 +880,15 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   // The Agent SDK runs Claude Code underneath: no other harness, and a refusal (never a looser run) for anything it cannot hold to.
   if (sdk && harness !== 'claude') {
     await failEarly(`the Agent SDK runner only runs Claude Code jobs, not ${harness}`)
+    return 'ok'
+  }
+  const persistent = !!job.instance
+  if (persistent && (harness !== 'claude' || sdk || job.repo)) {
+    await failEarly('a live instance runs on Claude Code from an agent package only (no repo, no API-key runner)')
+    return 'ok'
+  }
+  if (persistent && !link.inbox) {
+    await failEarly('a live instance needs an inbox to be sent messages through')
     return 'ok'
   }
   const resolved = await resolveJobHarness(harness, d, job.model)
@@ -983,6 +1028,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           model: resolved.ollama?.model ?? job.model,
           ambient: d.env,
           promptFile,
+          ...(persistent ? { streamInput: true } : {}),
           ...(toolServer ? { toolServer } : {}),
           ...(grok ? { grok } : {}),
           ollama: resolved.ollama ? { url: resolved.ollama.url, configDir: ollamaConfigDir } : undefined,
@@ -994,11 +1040,15 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const exited = new Promise<number | null>(r => { child.on('exit', code => r(code)); child.on('error', () => r(null)) })
       .then(async code => { try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { /* none left */ } await closed; return code })
     child.stdin.on('error', () => {})
-    if (cmd.stdin !== undefined) child.stdin.end(cmd.stdin)
+    // An instance keeps its stdin open for the rest of its life: its first turn is the prompt, the rest come from its inbox.
+    const userTurn = (text: string): string => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`
+    if (persistent) child.stdin.write(userTurn(job.prompt))
+    else if (cmd.stdin !== undefined) child.stdin.end(cmd.stdin)
     else child.stdin.end()
     d.onState?.({ job: job.id, state: 'started', pid: child.pid })
-    let killedFor: 'cancel' | 'revoked' | 'timeout' | 'guard' | null = null
-    const kill = (why: 'cancel' | 'revoked' | 'timeout' | 'guard') => {
+    let workerStopped = false
+    let killedFor: 'cancel' | 'revoked' | 'timeout' | 'guard' | 'lost' | null = null
+    const kill = (why: 'cancel' | 'revoked' | 'timeout' | 'guard' | 'lost') => {
       if (killedFor) return
       killedFor = why
       // The whole process group: the harness and anything it started.
@@ -1008,12 +1058,15 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
 
     // Events go back in numbered batches; a batch that did not get through is sent again as it was.
     const queue: JobEvent[] = []
+    // An instance that has not heard from the primary for this long ends itself: never a copy left running with no one to answer to.
+    let lastHeard = now()
     let batch: { seq: number; events: JobEvent[] } | null = null
     let inFlight: Promise<void> | null = null
     const send = async (): Promise<void> => {
       if (!batch) batch = { seq: setup.nextSeq(), events: queue.splice(0, 200) }
       try {
         const res = await link.report(batch)
+        lastHeard = now()
         if (res === 'revoked') { revoked = true; kill('revoked'); return }
         if (res === 'gone') { kill('cancel'); batch = null; return }
         batch = null
@@ -1113,18 +1166,41 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     child.stderr.on('data', (c: string) => { stderrTail = (stderrTail + c).slice(-2000) })
 
     // Told to stop (Ctrl-C, the service stopping): the job goes first, never left running.
-    const onAbort = () => kill('cancel')
+    const onAbort = () => { if (persistent && !killedFor) workerStopped = true; kill('cancel') }
     d.signal?.addEventListener('abort', onAbort)
-    if (d.signal?.aborted) kill('cancel')
+    if (d.signal?.aborted) { if (persistent) workerStopped = true; kill('cancel') }
     const started = now()
     await setup.stop() // the run's own beat takes over
     const stopBeat = (d.beat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => {
-      if (now() - started > job.timeoutSec * 1000) kill('timeout')
+      if (!persistent && now() - started > job.timeoutSec * 1000) kill('timeout')
+      if (persistent && now() - lastHeard > (d.instanceLostMs ?? INSTANCE_LOST_MS)) kill('lost')
       if (!initSeen && (harness === 'claude' || harness === 'ollama') && now() - started > INIT_WAIT_MS) guardStop('no start-up report within 45 seconds')
       void flush()
     })
+    // The instance's inbox: what the owner and the agent say to it becomes its next turns; `ended` is the primary's word to stop.
+    const inboxAc = new AbortController()
+    const inboxLoop = persistent ? (async () => {
+      let after = 0
+      while (!killedFor && !inboxAc.signal.aborted) {
+        try {
+          const r = await link.inbox!(after, d.waitS ?? 25, inboxAc.signal)
+          lastHeard = now()
+          if (r === 'revoked') { revoked = true; kill('revoked'); return }
+          if (r === 'gone') { kill('cancel'); return }
+          for (const m of r.messages) { after = Math.max(after, m.n); try { child.stdin.write(userTurn(m.text)) } catch { /* it is going away */ } }
+          if (r.ended) { kill('cancel'); return }
+          if (!r.messages.length && (d.waitS ?? 25) === 0) await retry(200, inboxAc.signal, d.pause)
+        } catch (e) {
+          if (inboxAc.signal.aborted || killedFor) return
+          log(`instance ${job.instance}: the inbox did not answer (${e instanceof Error ? e.message : String(e)}); trying again`)
+          await retry(2_000, inboxAc.signal, d.pause)
+        }
+      }
+    })() : Promise.resolve()
     const stopBridge = bridge ? (d.bridgeEvery ?? ((fn: () => void) => { const t = setInterval(fn, 200); return () => clearInterval(t) }))(() => { void bridge!.tick() }) : () => {}
     const code = await exited
+    inboxAc.abort()
+    await inboxLoop.catch(() => {})
     stopBridge()
     await bridge?.idle(10_000)
     stopBeat()
@@ -1140,7 +1216,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const text = resultText || (plainOut.length ? plainOut.join('\n').slice(0, MAX_RESULT_BYTES) : '')
       const hasOutput = text.trim().length > 0
       const ok = !killedFor && (resultOk !== null ? resultOk && code === 0 : code === 0) && hasOutput
-      const status = killedFor ? (killedFor === 'timeout' || killedFor === 'guard' ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
+      // An instance is not judged by output: ended on purpose = cancelled, lost or crashed = failed, a clean exit = done.
+      const status = persistent
+        ? (killedFor ? (killedFor === 'lost' || killedFor === 'guard' ? 'failed' : 'cancelled') : code === 0 ? 'done' : 'failed')
+        : killedFor ? (killedFor === 'timeout' || killedFor === 'guard' ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
       const tail = redactSecrets(stderrTail.trim().slice(-500), [secret])
       const failMsg = code !== 0
         ? `${harness} exited ${code ?? 'abnormally'}${tail ? `: ${tail}` : ''}`
@@ -1148,10 +1227,12 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           ? `${harness} printed nothing: ${tail}`
           : `${harness} printed nothing; is it signed in / installed?`
       const limitWhy = limitHit === 'budget' ? `stopped at its spending cap of $${clampBudget(job.maxBudgetUsd)}` : limitHit === 'turns' ? `stopped at its cap of ${clampTurns(job.maxTurns)} turns` : ''
-      const result = redactSecrets(killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' ? failMsg : ''), [secret])
+      const result = redactSecrets(persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' ? failMsg : ''), [secret])
       // The reason shown on the run row: only our own words (never what the model wrote), one short line.
       const stderrLine = oneLine(redactSecrets(tail.split('\n').filter(l => l.trim()).at(-1) ?? '', [secret]), 100)
       const reason = status === 'done' ? undefined
+        : persistent && killedFor === 'lost' ? 'the instance lost its connection to the primary'
+        : persistent && workerStopped ? 'the worker stopped, so the instance ended'
         : killedFor === 'guard' ? guardWhy
         : killedFor === 'timeout' ? `timed out after ${job.timeoutSec}s`
         : killedFor ? undefined

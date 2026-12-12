@@ -27,6 +27,7 @@ function Row({ bot, i, now, isOwner, onChanged }: { bot: string; i: InstanceBrie
           <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
             <span className="font-mono text-xs font-medium" data-testid="instance-id">{i.id}</span>
             <span className="text-xs text-muted-foreground">{instanceAge(i, now)} old</span>
+            <span className="text-xs text-muted-foreground" data-testid="instance-where">on {i.on ?? 'this computer'}</span>
             {i.card && <Link to={taskHref(bot, i.card)} className="text-xs">card {i.card}</Link>}
           </div>
           <p className="m-0 mt-0.5 text-sm [overflow-wrap:anywhere]" data-testid="instance-task">{i.task}</p>

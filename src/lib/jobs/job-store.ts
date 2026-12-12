@@ -22,6 +22,8 @@ export const MAX_TIMEOUT_S = 2 * 60 * 60
 export const CANCEL_GRACE_MS = 60_000
 /** Per job, all events together (bytes of JSON). */
 export const MAX_JOB_EVENT_BYTES = 1024 * 1024
+/** A queued instance expires after this (well before its agent package does). */
+export const QUEUED_INSTANCE_MS = 2 * 60 * 60 * 1000
 /** One event (bytes of JSON). */
 export const MAX_EVENT_BYTES = 8 * 1024
 export const MAX_PROMPT_BYTES = 64 * 1024
@@ -94,6 +96,8 @@ export interface Job {
   seq: number
   /** How many events are stored. */
   events: number
+  /** Events pruned off the front of an instance's file after the primary read them: event number n is line n - eventBase. */
+  eventBase?: number
   eventBytes: number
   /** Some events were dropped for size. */
   truncated?: boolean
@@ -140,6 +144,10 @@ export interface Job {
   /** The agent declined a change this job proposed; `told` once the job's next tool result carried it. */
   declines?: { change: string; reason: string; at: number; told?: true }[]
   toolUse?: { ask: number; propose: number; note: number; link: number; total: number }
+  /** An INSTANCE job (commands/instances.ts): a live copy of an agent on a worker. It has no timeout; it lives until it is ended, its worker is lost, or it says done. */
+  lifetime?: 'persistent'
+  /** The instance this job runs (`i-xxxxxxxx`): what its proposals are signed with (`instance:<id>`), and the key of its inbox. */
+  instance?: string
 }
 
 export type Step<T = Job> = { ok: true; job: T } | { ok: false; error: string; status: number }
@@ -169,6 +177,8 @@ export function newJob(
     queue?: string
     brainBase?: string
     outside?: string
+    lifetime?: 'persistent'
+    instance?: string
   },
   now: number,
 ): Job {
@@ -193,6 +203,7 @@ export function newJob(
     ...(o.package ? { package: o.package } : {}),
     ...(o.brainBase ? { brainBase: o.brainBase } : {}),
     ...(o.outside ? { outside: o.outside } : {}),
+    ...(o.instance ? { lifetime: 'persistent' as const, instance: o.instance } : {}),
     ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false }, notice: { state: o.queue ? ('skipped' as const) : ('due' as const) } } : {}),
     ...(o.queue ? { queue: o.queue } : {}),
   }
@@ -305,12 +316,16 @@ export function finish(job: Job, worker: string, o: { status?: unknown; result?:
 export function sweep(job: Job, now: number, workerEnrolled: boolean): Job {
   if (isFinal(job.status)) return job
   if (!workerEnrolled) return end(job, 'failed', now, 'worker revoked')
+  // A copy nobody took in time never starts later on a stale package (it is good for 3 hours): it ends, saying why.
+  if (job.status === 'queued' && job.lifetime === 'persistent' && now - job.createdAt > QUEUED_INSTANCE_MS) return end(job, 'failed', now, 'no worker took the instance in time: start it again')
   if (job.status === 'queued') return job
   if (now - (job.beatAt ?? job.claimedAt ?? now) > HEARTBEAT_LOST_MS) return end(job, 'failed', now, 'the worker disconnected')
   // Asked to stop and it has not said it did: end it anyway.
   if (job.cancelRequested && job.cancelAt !== undefined && now - job.cancelAt > CANCEL_GRACE_MS) {
     return end(job, job.reason?.startsWith('timed out') ? 'failed' : 'cancelled', now, job.reason ?? 'cancelled')
   }
+  // An instance has no timeout: it ends when it is ended.
+  if (job.lifetime === 'persistent') return job
   const started = job.claimedAt ?? job.createdAt
   if (now - started > job.timeoutSec * 1000) return requestCancel(job, now, `timed out after ${job.timeoutSec}s`)
   return job

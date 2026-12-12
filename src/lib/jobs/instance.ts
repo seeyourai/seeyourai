@@ -51,6 +51,8 @@ export interface Instance {
   tier?: string
   model?: string
   card?: { id: string; bot: string }
+  /** Set when it runs on a worker computer: which one, the job that carries it, and how many of the job's events are in its thread. */
+  remote?: { worker: string; job: string; after: number; /** Card notes waiting for the one-a-minute pace, and when the last went. */ pending?: string[]; noteAt?: number }
   questions: InstanceQuestion[]
   ended?: number
   endReason?: string
@@ -60,12 +62,14 @@ export const instanceSession = (agent: string, id: string): string => `${agent}-
 export const instanceAddress = (agent: string, id: string): string => `${agent}+${id}`
 
 /** The instance header, appended to the system prompt. It says what the copy is and what it must not do. */
-export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'base' | 'address' | 'card'>, shell?: { selfRun: readonly string[]; bridgeDir: string }): string {
+export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'base' | 'address' | 'card'>, shell?: { selfRun: readonly string[]; bridgeDir: string }, on?: string): string {
   return [
     `# You are an INSTANCE of ${i.agent}, not ${i.agent} itself`,
     '',
     `You are a copy of the agent "${i.agent}", started to do one task. Your ID is ${i.id}; your address is ${i.address}.`,
-    `The brain you can see (the working folder: instructions, memory, skills, board) is ${i.agent}'s own, live (it was at ${i.base} when you started, and the agent or its other copies may change it). It is not yours.`,
+    ...(on
+      ? [`You are running on the computer "${on}", not on ${i.agent}'s own. You have a read-only snapshot of ${i.agent}'s instructions, skills and notes (as they were at ${i.base}); you do not have its brain folder, its board or its credentials, and what you see may be out of date. It is not yours.`]
+      : [`The brain you can see (the working folder: instructions, memory, skills, board) is ${i.agent}'s own, live (it was at ${i.base} when you started, and the agent or its other copies may change it). It is not yours.`]),
     '',
     'Rules:',
     '- Do NOT write, edit, move or delete any file of the brain (AGENTS.md, CLAUDE.md, memory/, skills/, schedules/, backlog/, .claude/). Read it freely. Do your work in other folders, or in a new folder you make for it.',

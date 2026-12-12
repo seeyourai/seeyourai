@@ -281,7 +281,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false })
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   // Instances you can talk to: the daemon answers their tool calls and hands them their mail, twice a second.
-  const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, exclusive: jobs.exclusive, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
+  const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, exclusive: jobs.exclusive, jobs, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
   let instanceBusy = false
   const instanceTimer = instances && opts.instanceTickMs !== 0 ? setInterval(() => {
     if (instanceBusy) return

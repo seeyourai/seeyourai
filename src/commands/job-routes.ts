@@ -8,6 +8,7 @@
 //   POST /api/worker/jobs/<id>/events  (x-job-key) {seq, events} → {cancel}   (also the heartbeat)
 //   POST /api/worker/jobs/<id>/finish  (x-job-key) {status, result, exitCode}
 //   POST /api/worker/jobs/<id>/tool    (x-job-key) {tool: ask|wait|propose|note|link|done, ...}   (lib/jobs/job-tools.ts)
+//   GET  /api/worker/jobs/<id>/inbox?after=N&wait=25  (x-job-key)   → {messages, ended}   a live instance's messages (docs/WORKERS.md)
 //
 // THIS computer's routes, for its own bots (loopback) and its signed-in owner; never a worker
 // token, never another host:
@@ -68,6 +69,8 @@ export interface WorkerServiceStatus {
   paused: boolean
   running: boolean
   currentJob: string | null
+  /** Live instances running on this worker (apart from its one job). */
+  instances?: number
   lastError: string | null
   /** The last run ended in an error (lastError) and the loop tries again at this time (ms). */
   retryAt?: number
@@ -203,7 +206,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (req.method !== 'GET') return no('GET only', 405)
     o.workerCommands?.touchWorker(enrollment)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner') }
+    const features = { package: said.includes('package'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance') }
     const got = await o.jobs.claimNext(worker, waitOf(url), 1, features)
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
     return Response.json({
@@ -216,6 +219,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.runner === 'agent-sdk' ? { runner: 'agent-sdk', ...(got.job.maxBudgetUsd ? { maxBudgetUsd: got.job.maxBudgetUsd } : {}), ...(got.job.maxTurns ? { maxTurns: got.job.maxTurns } : {}) } : {}),
         ...(got.job.agent ? { agent: got.job.agent } : {}),
         ...(got.job.package ? { package: got.job.package } : {}),
+        ...(got.job.instance ? { instance: got.job.instance, lifetime: 'persistent' } : {}),
       },
     }, nostore)
   }
@@ -271,8 +275,14 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.workerCommands.finish(cm[1]!, worker, enrollment, { nonce: b.nonce, ok: b.ok, result: b.result, error: b.error, auditWriteFailed: b.auditWriteFailed })
     return r.ok ? Response.json({ ok: true, status: r.command.status }, nostore) : no(r.error, r.status)
   }
-  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package|tool)$/.exec(p)
+  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package|tool|inbox)$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return null
+  if (m[2] === 'inbox') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    const after = Number(url.searchParams.get('after') ?? 0)
+    const r = await o.jobs.inbox(m[1]!, worker, req.headers.get('x-job-key'), Number.isFinite(after) ? after : 0, waitOf(url))
+    return r.ok ? Response.json(r.job, nostore) : no(r.error, r.status)
+  }
   if (m[2] === 'package') {
     if (req.method !== 'GET') return no('GET only', 405)
     const gz = await o.jobs.getPackage(m[1]!, worker, req.headers.get('x-job-key'))
