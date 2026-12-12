@@ -15,7 +15,7 @@
 import { useState } from 'react'
 import { mergeWorkers, workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerInstance } from '../api.ts'
-import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult } from '../update-home.ts'
+import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
 import { WhatsNew } from '../components/WhatsNew.tsx'
@@ -397,6 +397,83 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
   )
 }
 
+/**
+ * "Update all workers": for the owner, when at least one connected worker is behind the newest known
+ * release. One confirm, then the same update command each worker's own Update button sends, one
+ * worker at a time, with each worker's result line as it comes. Not the owner: nothing.
+ */
+export function UpdateAllWorkers({ workers, newest, isOwner, onChanged }: { workers: readonly WorkerInstance[]; newest: string | null; isOwner: boolean; onChanged: () => void }) {
+  const [confirming, setConfirming] = useState(false)
+  const [running, setRunning] = useState<string | null>(null)
+  const [waitWords, setWaitWords] = useState<string | null>(null)
+  const [results, setResults] = useState<{ name: string; tone: 'ok' | 'err'; text: string }[]>([])
+  const names = workersToUpdateAll(workers, newest, isOwner)
+  if (!isOwner || (names.length === 0 && running === null && results.length === 0)) return null
+
+  const updateAll = async () => {
+    const todo = [...names]
+    setConfirming(false)
+    setResults([])
+    for (const name of todo) {
+      setRunning(name)
+      let result: { tone: 'ok' | 'err'; text: string }
+      try {
+        const start = await api.workerUpdate(name)
+        let cmd = start.command
+        setWaitWords(commandWaitWords('update', cmd.status, start.connected, name))
+        // As each worker's own Update: the computer fails a command not taken after COMMAND_TIMEOUT_MS; a minute more here.
+        const giveUpAt = Date.now() + COMMAND_TIMEOUT_MS + 60_000
+        while (cmd.status !== 'done' && cmd.status !== 'failed' && Date.now() < giveUpAt) {
+          const res = await api.workerCommand(name, cmd.id, 15)
+          cmd = res.command
+          setWaitWords(commandWaitWords('update', cmd.status, res.connected, name))
+        }
+        result = cmd.status === 'failed' ? { tone: 'err', text: commandErrorWords(cmd.error, name) } : workerUpdateResult(cmd)
+      } catch (e) {
+        result = { tone: 'err', text: e instanceof Error ? e.message : String(e) }
+      }
+      setResults(r => [...r, { name, ...result }])
+      onChanged()
+    }
+    setRunning(null)
+    setWaitWords(null)
+  }
+
+  return (
+    <div data-testid="update-all-workers">
+      {names.length > 0 && running === null && (
+        <Button size="sm" onClick={() => setConfirming(true)} data-testid="update-all-workers-button">
+          Update all workers ({names.length})
+        </Button>
+      )}
+      {running !== null && (
+        <div role="status" className="small muted" data-testid="update-all-workers-running">
+          {waitWords?.startsWith('Waiting') ? waitWords : `Updating ${running}…`}
+        </div>
+      )}
+      {results.map(r => (
+        <div key={r.name} role="status" className={`tiny mt-1 ${r.tone === 'err' ? 'text-err' : 'text-ok'}`} data-testid={`update-all-result-${r.name}`}>
+          {r.name}: {r.text}
+        </div>
+      ))}
+      <Dialog open={confirming} onOpenChange={open => { if (!open) setConfirming(false) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{`Update ${names.length} worker${names.length === 1 ? '' : 's'} now?`}</DialogTitle>
+            <DialogDescription>
+              {`Runs seeyourai update to the newest official release on ${names.join(', ')}, one at a time, and restarts each one's dashboard service. A worker busy with a job says so; update it again after the job finishes.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setConfirming(false)}>Cancel</Button>
+            <Button size="sm" onClick={() => void updateAll()}>Update</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
 /** Jobs on this computer itself, with no worker enrolled: off until the owner turns it on, and capped. */
 export function LocalJobsPanel() {
   const poll = usePoll(api.localJobs, 15_000)
@@ -607,6 +684,7 @@ export function MachinesView() {
           {workers.data?.autoUpdate !== undefined && workerList.length > 0 && (
             <WorkerAutoUpdateRow enabled={workers.data.autoUpdate} isOwner={isOwner} onChanged={workers.reload} />
           )}
+          <UpdateAllWorkers workers={workerList} newest={newest} isOwner={isOwner} onChanged={workers.reload} />
           {(workers.data?.legacyWorkers ?? 0) > 0 && <div className="small text-warn" data-testid="legacy-workers">Some workers joined before join links and are no longer accepted: revoke each and add it again.</div>}
           {workerList.length > merged.loose.length && (
             <div className="tiny faint" data-testid="workers-on-computers">{workerList.length - merged.loose.length === 1 ? 'One worker is' : `${workerList.length - merged.loose.length} workers are`} shown on its computer's card above.</div>

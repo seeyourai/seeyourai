@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { compareVersions } from '../src/lib/core/release-version.ts'
-import { newestKnown, peerUpdateLine, selfUpdateLine, WORKER_UPDATE_NEEDS_OWNER, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, type UpdateFacts, type UpdatePhase } from '../src/ui/update-home.ts'
+import { newestKnown, peerUpdateLine, selfUpdateLine, WORKER_UPDATE_NEEDS_OWNER, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll, type UpdateFacts, type UpdatePhase } from '../src/ui/update-home.ts'
 
 // Imported by a computed name: browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
@@ -148,6 +148,26 @@ describe('an enrolled worker', () => {
     expect(workerUpdateResult({ status: 'done', result: { oldVersion: '2026.12.15', newVersion: '2026.12.15', updated: false } }).text).toBe('Already up to date (v2026.12.15)')
     expect(workerUpdateResult({ status: 'failed', error: 'busy, a job is running' })).toEqual({ tone: 'err', text: 'busy, a job is running' })
     expect(workerUpdateResult({ status: 'running' }).tone).toBe('err')
+  })
+
+  test('update all workers: the connected ones behind the newest release, owner only', () => {
+    const fleet = [
+      { name: 'demo-mac', connected: true, info: { version: '2026.12.10' } },
+      { name: 'demo-linux', connected: true, info: { version: '2026.12.12' } },
+      { name: 'demo-offline', connected: false, info: { version: '2026.12.10' } },
+      { name: 'demo-current', connected: true, info: { version: '2026.12.15' } },
+      { name: 'demo-ahead', connected: true, info: { version: '2026.12.16' } },
+      { name: 'demo-dev', connected: true, info: { version: '2026.12.10-dev+abc' } },
+      { name: 'demo-new', connected: true, info: null },
+    ]
+    expect(workersToUpdateAll(fleet, '2026.12.15', true)).toEqual(['demo-linux', 'demo-mac'])
+    // Not the owner: nobody, so no button.
+    expect(workersToUpdateAll(fleet, '2026.12.15', false)).toEqual([])
+    // No newest release known: nothing to update to.
+    expect(workersToUpdateAll(fleet, null, true)).toEqual([])
+    expect(workersToUpdateAll([], '2026.12.15', true)).toEqual([])
+    // The same workers whose own Update button shows.
+    for (const w of fleet) expect(workersToUpdateAll([w], '2026.12.15', true).length === 1).toBe(workerUpdateLine(w, '2026.12.15', true)?.canUpdate === true)
   })
 
   test('the page: an Update button and the notes, no address or version to choose', async () => {

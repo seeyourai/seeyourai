@@ -129,3 +129,13 @@ export function workerUpdateResult(cmd: { status: string; error?: string; result
   if (r.oldVersion && r.newVersion) return { tone: 'ok', text: r.updated === false ? `Already up to date (v${r.newVersion})` : `Updated v${r.oldVersion} → v${r.newVersion}` }
   return { tone: 'ok', text: r.summary ?? 'Updated' }
 }
+
+/**
+ * The workers "Update all workers" updates: each one whose own Update button would show (the owner,
+ * the worker connected and behind the newest known release), by name. Not the owner = none, so
+ * the button is not shown at all.
+ */
+export function workersToUpdateAll(workers: readonly WorkerFacts[], newest: string | null, isOwner: boolean): string[] {
+  if (!isOwner) return []
+  return workers.filter(w => workerUpdateLine(w, newest, isOwner)?.canUpdate === true).map(w => w.name).sort((a, b) => a.localeCompare(b))
+}
