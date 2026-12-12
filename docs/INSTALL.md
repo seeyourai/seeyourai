@@ -371,7 +371,9 @@ pause, write down where it is (a board note or handoff note), and run
 code once its pane is idle and it said it is ready, or 2 hours have passed since the ask. A busy
 agent is never restarted; after 6 hours the ask is dropped and logged. Set
 `RESTART_AGENTS_AFTER_UPDATE=off` in `~/.seeyourai/config` to turn this off. Workers are not
-covered yet.
+covered yet. The update prints which agents it asked, and names any it could not ask, with the
+reason. The ask is made by the version you update FROM: updating from a release older than
+2026.12.93 asks no one, so restart those agents yourself that once.
 
 `--check` changes nothing and exits 0 when the check succeeds, whether or not an
 update is available. Scripts can still pass `--yes`.
