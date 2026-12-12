@@ -103,6 +103,19 @@ import { COMMAND_TIMEOUT_MS } from './worker-command-words.ts'
 
 export const commandsDir = (home: string): string => join(home, 'worker-commands')
 const infoDir = (home: string): string => join(commandsDir(home), 'info')
+const seenPath = (home: string): string => join(commandsDir(home), 'seen.json')
+/** Writes of a worker's "last seen" to disk are at most this often per worker (memory is always fresh). */
+export const SEEN_WRITE_MS = 30_000
+
+/** When each enrollment (token hash) last polled, as the daemon last wrote it down. Empty when never written or unreadable. */
+export async function readSeen(home: string): Promise<Record<string, number>> {
+  try {
+    const raw = JSON.parse(await readFile(seenPath(home), 'utf8')) as unknown
+    const out: Record<string, number> = {}
+    if (raw && typeof raw === 'object') for (const [k, v] of Object.entries(raw)) if (typeof v === 'number' && Number.isFinite(v)) out[k] = v
+    return out
+  } catch { return {} }
+}
 export const commandAuditPath = (home: string): string => join(commandsDir(home), 'audit.log')
 export const newCommandId = (): string => `c-${randomBytes(5).toString('hex')}`
 
@@ -223,7 +236,26 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
   }
 
   let closed = false
-  const lastSeen = new Map<string, number>()
+  const lastSeenMem = new Map<string, number>()
+  const wroteSeen = new Map<string, number>()
+  let seenChain: Promise<unknown> = Promise.resolve()
+  /** Write the in-memory times to disk (merged with what is there), so `worker list` and a restarted daemon see them. */
+  const flushSeen = () => {
+    seenChain = seenChain.then(async () => {
+      const merged = await readSeen(o.home)
+      for (const [k, v] of lastSeenMem) merged[k] = Math.max(merged[k] ?? 0, v)
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      await writeFileAtomic(seenPath(o.home), `${JSON.stringify(merged)}\n`, { mode: 0o600 })
+    }).catch(() => {})
+  }
+  const lastSeen = {
+    get: (e: string) => lastSeenMem.get(e),
+    set: (e: string, t: number) => {
+      lastSeenMem.set(e, t)
+      const w = wroteSeen.get(e)
+      if (w === undefined || t - w >= SEEN_WRITE_MS || t < w) { wroteSeen.set(e, t); flushSeen() }
+    },
+  }
   const pollers = new Map<string, number>()
   const read = (id: string) => commands.get(id) ?? null
 
@@ -356,7 +388,8 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
     }),
     cachedInfo: async (worker, enrollment) => {
       const cached = await loadCachedInfo(worker, enrollment)
-      const seen = lastSeen.get(enrollment) ?? cached?.savedAt ?? null
+      const onDisk = (await readSeen(o.home))[enrollment]
+      const seen = lastSeen.get(enrollment) ?? (onDisk !== undefined || cached ? Math.max(onDisk ?? 0, cached?.savedAt ?? 0) : null)
       const connected = (pollers.get(enrollment) ?? 0) > 0 || (seen !== null && now() - seen < 60_000)
       return { info: cached?.info ?? null, lastSeen: seen, connected }
     },
