@@ -152,3 +152,16 @@ export function withRunRecord<T extends RunRecordJob>(j: T): T {
 export const LOCAL_WORKER = 'this-computer'
 /** What a page calls the computer a job ran on. */
 export const computerLabel = (worker: string): string => (worker === LOCAL_WORKER ? 'this computer' : worker)
+
+/**
+ * A job's placement note as shown later: the reason it was placed, with no age frozen from the moment it was placed.
+ * "because it is not connected (last seen 3m ago), so the job waits…" would still say 3m an hour on, so the age goes
+ * and the worker's state is put in the past; the live "waiting for … to connect, last seen …" line says how it is now.
+ * Idempotent: a note stored already cleaned reads the same.
+ */
+export function placedWords(placed: string): string {
+  return placed
+    .replace(/\s*\(last seen [^)]*\)/g, '')
+    .replace(/\bit is not connected( right now)?/g, 'it was not connected when the job was placed')
+    .replace(/\bit has not connected yet\b/g, 'it had not connected yet when the job was placed')
+}

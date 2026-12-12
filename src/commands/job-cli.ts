@@ -18,7 +18,7 @@
 import { resolve } from 'node:path'
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { cleanText, exitCodeFor, isFinal, MIN_QUEUE_TIMEOUT_S, QUEUE_TTL_MS, seenWords, spanWords, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
-import { displayStatus, statusWords } from '../lib/jobs/run-record.ts'
+import { displayStatus, placedWords, statusWords } from '../lib/jobs/run-record.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { sentLine, type Placement } from '../lib/jobs/placement.ts'
@@ -330,7 +330,7 @@ export function givenLines(j: Job): string[] {
   const given = Object.keys(values).filter(k => asked.has(k) || fromModel(k)).map(k => (fromModel(k) ? `tier (${values.tier}, from model)` : show(k)))
   const dflt = Object.keys(values).filter(k => !asked.has(k) && !fromModel(k)).map(show)
   if (!j.asked) return []
-  return [`given: ${given.join(', ') || 'nothing'}`, `defaulted: ${dflt.join(', ')}${j.placed ? ` (${j.placed})` : ''}`]
+  return [`given: ${given.join(', ') || 'nothing'}`, `defaulted: ${dflt.join(', ')}${j.placed ? ` (${placedWords(j.placed)})` : ''}`]
 }
 
 const GENERIC_REASONS = new Set(['the job failed', 'cancelled'])
@@ -381,8 +381,10 @@ export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: strin
   const open = (j.questions ?? []).filter(q => q.answer === undefined).length
   const shown = displayStatus(j)
   const reason = j.reason && !GENERIC_REASONS.has(j.reason) ? j.reason : shown === 'failed' && j.reason ? (o.lastError ? squash(o.lastError).slice(0, 200) : undefined) : undefined
-  const away = (j as Job & { workerAway?: unknown }).workerAway
-  const waits = j.status === 'queued' ? (away ? ` (waiting for ${j.worker} to connect)` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
+  // The worker's state now (the daemon reads it on every list/status), never an age frozen when the job was placed.
+  const away = (j as Job & { workerAway?: { lastSeen: number | null } }).workerAway
+  const seen = !away ? '' : away.lastSeen === null ? ', not seen since this computer started' : o.now !== undefined ? `, last seen ${seenWords(o.now - away.lastSeen)}` : ''
+  const waits = j.status === 'queued' ? (away ? ` (waiting for ${j.worker} to connect${seen})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
   const why = (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
   const net = j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : ''

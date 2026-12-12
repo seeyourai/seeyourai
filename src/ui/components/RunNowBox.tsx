@@ -4,6 +4,7 @@
 // Only the owner's signed-in hand starts a job: for anyone else the daemon says so, and that is shown as it is.
 
 import { useState } from 'react'
+import { placedWords } from '../../lib/jobs/run-record.ts'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { billedWords, jobOfCard, jobWords, isOpenJob, placementWords } from '../run-now.ts'
@@ -119,7 +120,7 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
       </div>
       {!open && canRun && billedWords(terms.data) && <div className="text-xs text-muted-foreground" data-testid="run-now-billed">{billedWords(terms.data)}</div>}
       {job && <div className="text-xs text-muted-foreground" data-testid="run-now-run">{runLine(job)}</div>}
-      {job?.placed && <div className="text-xs text-muted-foreground" data-testid="run-now-placed">{job.placed}</div>}
+      {job?.placed && <div className="text-xs text-muted-foreground" data-testid="run-now-placed">{placedWords(job.placed)}</div>}
       {!open && canRun && <div className="text-xs text-muted-foreground" data-testid="run-now-where">{placementWords(placement.data ?? null, where, task)}{job || noFit ? '' : ' You hear back once, when it ends.'}</div>}
       {error && <ErrorBox error={error} />}
     </div>

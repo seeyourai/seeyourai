@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { aheadOf, blockedLines, questionLines, durationWords, localTime, resultWithoutCommitsNote, runJobCli, statusLine } from '../src/commands/job-cli.ts'
 import { jobHeader } from '../src/lib/jobs/agent-package.ts'
 import { newJob, type Job } from '../src/lib/jobs/job-store.ts'
+import { placedWords } from '../src/lib/jobs/run-record.ts'
 
 const T0 = Date.UTC(2026, 11, 12, 19, 5, 0) // 14:05 in New York
 const TZ = 'America/New_York'
@@ -32,12 +33,26 @@ describe('status line', () => {
   })
   test('a queued job says what it waits for', () => {
     expect(statusLine(job(), { tz: TZ, ahead: 'j-first1' })).toContain('queued (behind j-first1 on demo-linux)')
-    expect(statusLine({ ...job(), workerAway: { lastSeen: null } } as Job, { tz: TZ, ahead: 'j-first1' })).toContain('queued (waiting for demo-linux to connect)')
+    expect(statusLine({ ...job(), workerAway: { lastSeen: null } } as Job, { tz: TZ, ahead: 'j-first1' })).toContain('queued (waiting for demo-linux to connect, not seen since this computer started)')
+    // The worker's age is worked out from now, every time it is shown.
+    const away = { ...job(), workerAway: { lastSeen: T0 - 3 * 60_000 } } as Job
+    expect(statusLine(away, { tz: TZ, now: T0 })).toContain('(waiting for demo-linux to connect, last seen 3m ago)')
+    expect(statusLine(away, { tz: TZ, now: T0 + 75 * 60_000 })).toContain('(waiting for demo-linux to connect, last seen 1h 18m ago)')
     const running = job({ id: 'j-run111', status: 'running' })
     const second = job({ id: 'j-two222', createdAt: T0 + 5 })
     expect(aheadOf(second, [running, second])).toBe('j-run111')
     expect(aheadOf(second, [job(), second])).toBe('j-abc123')
     expect(aheadOf(job(), [job()])).toBeUndefined()
+  })
+})
+
+describe('a placement note shown later', () => {
+  test('a note stored with an age (an older record) loses it, and the worker\'s state is put in the past', () => {
+    const old = 'Best available: demo-linux, because it is not connected (last seen 3m ago), so the job waits in its queue until it is back'
+    expect(placedWords(old)).toBe('Best available: demo-linux, because it was not connected when the job was placed, so the job waits in its queue until it is back')
+    expect(placedWords(placedWords(old))).toBe(placedWords(old))
+    expect(placedWords('Best available: demo-linux, because it has not connected yet, so the job waits')).toContain('it had not connected yet when the job was placed')
+    expect(placedWords('Best available: demo-mac, because it is the least busy')).toBe('Best available: demo-mac, because it is the least busy')
   })
 })
 
