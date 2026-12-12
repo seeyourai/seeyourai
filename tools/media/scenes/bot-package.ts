@@ -13,6 +13,6 @@ const common = {
 }
 
 export const scenes: Scene[] = [
-  shot('bot-package-phone', "An agent's Package tab on a phone: the total size and hash, warnings first (garden-log lost two front matter keys, seed-order was left out), then instructions, skills with their cleaned front matter, memory, and the MCP server names only", 'package', { ...common, size: [390, 2400] }),
+  shot('bot-package-phone', "An agent's Package tab on a phone: the total size and hash, warnings first (garden-log lost front matter keys, seed-order was left out), then the groups in plain words: who it is, what it can do (skills with their descriptions), what it remembers (notes with their description lines), the tools it connects to, and what is not included", 'package', { ...common, size: [390, 2400] }),
   shot('bot-package-desktop', "An agent's Package tab on a desktop", 'package', { ...common, size: [1280, 1800] }),
 ]

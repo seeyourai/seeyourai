@@ -108,7 +108,7 @@ export function manifestView(p: JobPackage): PackageView | null {
     if (x) skills.get(x[1]!)?.notes.push(`${x[1]}/${x[2]}`)
   }
   return {
-    text: '', package: p, skills: [...skills.values()], leftOut: m.leftOut, warnings: m.warnings, mcpServers: m.mcpServers,
+    text: '', package: p, skills: [...skills.values()], leftOut: m.leftOut, memoryNotes: [], warnings: m.warnings, mcpServers: m.mcpServers,
     files: m.files.map(f => ({ ...f, sha256: '' })), hasSharedIndex: m.files.some(f => f.path === 'memory/shared-MEMORY.md'),
   }
 }
