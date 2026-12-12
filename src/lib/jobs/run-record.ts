@@ -3,6 +3,8 @@
 // before these fields existed still reads: what can be worked out is worked out, billing and cost
 // are left absent. A cost is only ever a number a runner reported, never a guess.
 
+import type { JobManifest } from './package-manifest.ts'
+
 /** What a job ran with, as the record names it (the job's `harness` is the setting; this is the label). */
 export const JOB_RUNNERS = ['claude-code', 'agent-sdk', 'antigravity', 'grok', 'codex', 'ollama'] as const
 export type JobRunner = (typeof JOB_RUNNERS)[number]
@@ -21,6 +23,8 @@ export interface JobPackage {
   files: number
   /** The files' bytes together. */
   bytes: number
+  /** What it carried (names and sizes, never contents); absent on jobs sent before this was kept. */
+  manifest?: JobManifest
 }
 
 /** A question a job asked its agent (job-tools.ts): open until answered. */

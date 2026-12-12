@@ -186,7 +186,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
           ...(job.model ? { model: job.model } : {}),
           ...(job.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(job.maxBudgetUsd ? { maxBudgetUsd: job.maxBudgetUsd } : {}), ...(job.maxTurns ? { maxTurns: job.maxTurns } : {}) } : {}),
           ...(job.agent ? { agent: job.agent } : {}),
-          ...(job.package ? { package: job.package } : {}),
+          ...(job.package ? { package: { sha256: job.package.sha256, files: job.package.files, bytes: job.package.bytes } } : {}),
         }, link, {
           tailnet: localTailnet, env: process.env, userHome: homedir(), localJobs: true,
           ...o.deps, home: o.home, signal, botDirs: await (o.botDirs ?? (() => defaultBotDirs(o.home)))(),

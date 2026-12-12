@@ -10,7 +10,7 @@
 //   (--on forces a computer. Left out: the card's label on:<computer>; else the router picks a connected worker with a free slot
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
 //   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
-//   logs <id> [--follow]     status <id>     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
+//   logs <id> [--follow]     status <id> [--json]     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
 //
 // Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
@@ -25,6 +25,7 @@ import { sentLine, type Placement } from '../lib/jobs/placement.ts'
 import { validateAllowHosts } from '../lib/jobs/job-command.ts'
 import { commitsReadyLine, fetchJobBundle, jobBundlePath } from '../lib/jobs/job-bundle.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
+import { manifestLines } from '../lib/jobs/package-manifest.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { boardBot } from './board-cli.ts'
 import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
@@ -235,13 +236,16 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
     case 'status': {
-      const id = rest[0] ?? (() => { throw new Stop('which job? seeyourai job status <id>') })()
+      const sf = flags(rest, [], ['json'])
+      const id = sf.pos[0] ?? (() => { throw new Stop('which job? seeyourai job status <id> [--json]') })()
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       // The reason a job failed is its last error, when it said one; and what a queued job waits behind is its worker's other jobs.
       const lastError = isFinal(job.status) && job.status !== 'done' ? ((await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`).catch(() => null))?.events as JobEvent[] | undefined)?.filter(e => e.type === 'error').at(-1) : undefined
       const ahead = job.status === 'queued' ? aheadOf(job, ((await api('GET', `/api/jobs?worker=${encodeURIComponent(job.worker)}`).catch(() => null))?.jobs as Job[] | undefined) ?? []) : undefined
       d.write(`${statusLine(job, { ...timeOpts(d), ...(lastError && 'text' in lastError ? { lastError: lastError.text } : {}), ...(ahead ? { ahead } : {}) })}\n`)
       for (const l of givenLines(job)) d.write(`  ${l}\n`)
+      for (const l of manifestLines(job.package)) d.write(`  ${l}\n`)
+      if (sf.b.has('json') && job.package?.manifest) d.write(`${JSON.stringify(job.package.manifest, null, 2)}\n`)
       if (job.bundle) d.write(`  ${commitsReadyLine(job.id, job.bundle)}\n`)
       else if (job.commitsLost) d.write(`  ${job.commitsLost}\n`)
       for (const l of questionLines(job)) d.write(`${l}\n`)
