@@ -74,6 +74,23 @@ export async function commit(dir: string, message: string): Promise<boolean> {
   return r.code === 0
 }
 
+// Commit only what is staged inside `scope` (pathspecs): anything else staged in a shared repo
+// (a sibling agent's files) stays staged. The exact staged paths are fed to `git commit --only` on
+// stdin, because `--only` fails on a pathspec that matches nothing git knows (a shared folder with
+// no tracked files) and a long list would overflow argv. Nothing staged in scope = false.
+export async function commitScoped(dir: string, message: string, scope: string[]): Promise<boolean> {
+  const staged = await git(dir, ['diff', '--cached', '--name-only', '--no-renames', '-z', '--', ...scope])
+  if (staged.code !== 0) return false
+  const files = staged.stdout.split('\0').filter(Boolean)
+  if (!files.length) return false
+  const input = files.map(f => `:(top,literal)${f}\0`).join('')
+  const r = await execCapture(
+    ['git', '-C', dir, '-c', 'core.fsmonitor=false', 'commit', '-m', message, '--quiet', '--only', '--pathspec-from-file=-', '--pathspec-file-nul'],
+    { stdin: input },
+  )
+  return r.code === 0
+}
+
 export async function fetchQuiet(dir: string, remote = 'origin', ref?: string): Promise<boolean> {
   const args = ['fetch', '--quiet', remote]
   if (ref) args.push(ref)

@@ -527,6 +527,59 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  test('autosync commits only its own folder; a sibling agent\'s staged change stays staged', async () => {
+    const root = await tempDir()
+    try {
+      const repo = join(root, 'brain')
+      await initNoUpstream(join(root, 'origin.git'), repo)
+      await mkdir(join(repo, 'helperbot'), { recursive: true })
+      await mkdir(join(repo, 'otherbot'), { recursive: true })
+      await writeFile(join(repo, 'helperbot', 'a.txt'), '1')
+      await writeFile(join(repo, 'otherbot', 'b.txt'), '1')
+      await commitAll(repo, 'initial')
+      // A change staged in each folder, plus an untracked file in the sibling's.
+      await writeFile(join(repo, 'helperbot', 'a.txt'), '2')
+      await writeFile(join(repo, 'otherbot', 'b.txt'), '2')
+      await writeFile(join(repo, 'otherbot', 'new.txt'), 'x')
+      await git(repo, ['add', '-A'])
+
+      const stateDir = join(root, 'state')
+      await mkdir(stateDir)
+      const ctx = makeTestCtx('helperbot', { botDir: join(repo, 'helperbot'), gitSync: 'auto', stateDir })
+      await autosync(ctx, async () => {}, () => 1_700_000_000_000)
+
+      const committed = (await git(repo, ['show', '--name-only', '--format=', 'HEAD'])).stdout.split('\n').filter(Boolean)
+      expect(committed).toEqual(['helperbot/a.txt'])
+      const staged = (await git(repo, ['diff', '--cached', '--name-only'])).stdout.split('\n').filter(Boolean).sort()
+      expect(staged).toEqual(['otherbot/b.txt', 'otherbot/new.txt'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a shared/ folder with no tracked files does not stop the commit', async () => {
+    const root = await tempDir()
+    try {
+      const repo = join(root, 'brain')
+      await initNoUpstream(join(root, 'origin.git'), repo)
+      await mkdir(join(repo, 'helperbot'), { recursive: true })
+      await mkdir(join(repo, 'shared'), { recursive: true })
+      await writeFile(join(repo, '.gitignore'), 'shared/*.tmp\n')
+      await writeFile(join(repo, 'shared', 'x.tmp'), 'ignored')
+      await writeFile(join(repo, 'helperbot', 'a.txt'), '1')
+      await commitAll(repo, 'initial')
+      await writeFile(join(repo, 'helperbot', 'a.txt'), '2')
+      const stateDir = join(root, 'state')
+      await mkdir(stateDir)
+      const ctx = makeTestCtx('helperbot', { botDir: join(repo, 'helperbot'), gitSync: 'auto', stateDir })
+      await autosync(ctx, async () => {}, () => 1_700_000_000_000)
+      expect((await git(repo, ['show', '--name-only', '--format=%s', 'HEAD'])).stdout).toContain('helperbot/a.txt')
+      expect((await git(repo, ['status', '--porcelain'])).stdout).toBe('')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('provisionHooks — plan-usage context (PLAN_LIMIT_CONTEXT)', () => {
