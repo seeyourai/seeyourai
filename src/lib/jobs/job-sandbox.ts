@@ -11,7 +11,8 @@
 //           hidden behind empty folders, writes only into the folders named.
 
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { dirname, parse } from 'node:path'
+import { dirname, join, parse } from 'node:path'
+import { CONTAINER_DIRS } from '../bot/app-guard.ts'
 import { execCapture, type ExecResult } from '../system/proc.ts'
 
 export interface SandboxSpec {
@@ -115,4 +116,17 @@ export async function sandboxWorks(): Promise<boolean> {
   const dir = real(process.cwd())
   const r = await runSandboxed(['git', '--version'], { cwd: dir, readDeny: [], writeDirs: [], env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, timeoutMs: 15_000 })
   return r.ran && r.code === 0
+}
+
+/**
+ * A `when:` check runs straight from the tick, so it is wrapped, on macOS only, in a profile that denies reading
+ * other apps' containers: the system then refuses the read instead of asking the owner (SYA-591). Elsewhere, or
+ * with no sandbox-exec, the command is returned unchanged.
+ */
+export function guardedCheckArgv(command: string, home: string, o: { platform?: NodeJS.Platform; hasSandboxExec?: boolean } = {}): string[] {
+  const plain = ['/bin/sh', '-c', command]
+  if ((o.platform ?? process.platform) !== 'darwin' || !(o.hasSandboxExec ?? existsSync(SANDBOX_EXEC))) return plain
+  const denies = [...new Set(CONTAINER_DIRS.flatMap(d => [join(home, d), join(real(home), d)]))]
+  const profile = ['(version 1)', '(allow default)', ...denies.map(p => `(deny file-read* (subpath ${JSON.stringify(p)}))`)].join('\n')
+  return [SANDBOX_EXEC, '-p', profile, ...plain]
 }

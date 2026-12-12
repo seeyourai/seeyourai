@@ -7,6 +7,7 @@
 
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { chmodSync, closeSync, mkdirSync, openSync, unlinkSync, writeSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
 import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
@@ -23,6 +24,7 @@ import { parseUntilFrontmatter, scheduleBody, tickStamp } from '../lib/bot/sched
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { makeLogger } from '../lib/core/log.ts'
+import { guardedCheckArgv } from '../lib/jobs/job-sandbox.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
 import { runSchedule } from './run-schedule.ts'
 
@@ -94,7 +96,7 @@ export const shellRunner: CommandRunner = {
     if (spec.signal.aborted) return { code: null, error: 'timed out' }
     let proc: ReturnType<typeof Bun.spawn>
     try {
-      proc = Bun.spawn(['/bin/sh', '-c', spec.command], {
+      proc = Bun.spawn(guardedCheckArgv(spec.command, homedir()), {
         cwd: spec.cwd,
         env: spec.env,
         stdin: 'ignore',
@@ -131,6 +133,8 @@ export const shellRunner: CommandRunner = {
     spec.signal.removeEventListener('abort', onAbort)
     if (spec.signal.aborted) return { code: null, error: 'timed out' }
     if (proc.signalCode) return { code: null, error: `the check crashed (${proc.signalCode})` }
+    // The macOS sandbox refused to start the check: say so, or the schedule just stops firing.
+    if (/sandbox_apply|sandbox-exec:/.test(errText)) return { code, error: `the macOS sandbox for this check could not start (${errText.split('\n')[0]})` }
     if ((code === 126 || code === 127) && errText) return { code, error: `cannot start: ${errText.split('\n')[0]}` }
     return { code }
   },

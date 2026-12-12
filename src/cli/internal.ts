@@ -132,8 +132,16 @@ async function cmdInternal(args: string[]): Promise<void> {
     const { runAppGuard } = await import('../lib/bot/app-guard.ts')
     const i = args.indexOf('--log')
     const logFile = i >= 0 ? args[i + 1] : undefined
+    const bi = args.indexOf('--bot')
+    const bot = bi >= 0 ? (args[bi + 1] ?? '') : ''
     const stdin = await new Response(Bun.stdin.stream()).text().catch(() => '')
-    const r = await runAppGuard(stdin, async m => { if (logFile) await makeLogger(logFile)(m) })
+    const r = await runAppGuard(stdin, async m => { if (logFile) await makeLogger(logFile)(m) }, undefined, bot, async target => {
+      // Tell the owner (once per agent per day) which agent it was; any failure here must never change the block.
+      const { noticeGuardBlock } = await import('../lib/bot/app-guard-notice.ts')
+      const { notify } = await import('../commands/notify.ts')
+      const nctx = await resolveBotContext({ selfHarnessDir: SELF_HARNESS, botEnvPath: process.env.BOT_ENV, botDirArg: process.env.BOT_ENV ? undefined : process.cwd(), botNameOverride: bot || process.env.BOT_NAME })
+      await noticeGuardBlock(bot || nctx.botName, target, { stateDir: nctx.stateDir, now: Date.now, send: m => notify(nctx, m) })
+    })
     if (r.stderr) process.stderr.write(r.stderr + '\n')
     process.exit(r.code)
   }
