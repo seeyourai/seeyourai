@@ -14,7 +14,7 @@ import { buildAgentPackage, composeSystemPrompt, WORKER_FILE, JOB_TOOL_NAMES, is
 import { GENERATED_HEADER } from '../src/lib/harness/assemble-instructions.ts'
 import { withKeyHelper } from '../src/lib/jobs/job-sdk.ts'
 import { checkInit } from '../src/lib/jobs/init-guard.ts'
-import { buildJobCommand, jobArgs, jobSettings } from '../src/lib/jobs/job-command.ts'
+import { buildJobCommand, gitWriteDeny, jobArgs, jobSettings } from '../src/lib/jobs/job-command.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { badPackagePath, readTarGz, TarError, writeTarGz } from '../src/lib/jobs/package-tar.ts'
 import { loadLocalJobs, LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
@@ -446,7 +446,7 @@ describe('how the job loads it', () => {
     expect(st.permissions.deny).toEqual(expect.arrayContaining(['Edit(//w/jobs/.package/j-1/**)', 'Write(//w/jobs/.package/j-1/**)']))
     expect(st.permissions.allow.filter(a => a.startsWith('Edit') || a.startsWith('Write'))).toEqual(['Edit(//w/jobs/j-1/**)', 'Write(//w/jobs/j-1/**)'])
     expect(st.sandbox.filesystem.allowWrite).toEqual(['/w/jobs/j-1'])
-    expect(st.sandbox.filesystem.denyWrite).toEqual(['/w/jobs/.package/j-1'])
+    expect(st.sandbox.filesystem.denyWrite).toEqual(['/w/jobs/.package/j-1', ...gitWriteDeny('/w/jobs/j-1')])
     // No hook runs in a job, whatever its source (a skill's own `hooks:` would run on the worker outside the sandbox).
     expect(st.disableAllHooks).toBe(true)
     expect((jobSettings({ jobDir: '/w/j', privateDirs: [] }) as { disableAllHooks?: boolean }).disableAllHooks).toBe(true)
@@ -456,8 +456,8 @@ describe('how the job loads it', () => {
     expect(attr.includeCoAuthoredBy).toBe(false)
     expect(st.permissions.allow).not.toContain('Skill(agent-skills:*)')
     expect((jobSettings({ jobDir: '/w/j', privateDirs: [], skills: true }) as { permissions: { allow: string[] } }).permissions.allow).toContain('Skill(agent-skills:*)')
-    const none = jobSettings({ jobDir: '/w/jobs/j-1', privateDirs: [] }) as { sandbox: { filesystem: object } }
-    expect(none.sandbox.filesystem).not.toHaveProperty('denyWrite')
+    const none = jobSettings({ jobDir: '/w/jobs/j-1', privateDirs: [] }) as { sandbox: { filesystem: { denyWrite: string[] } } }
+    expect(none.sandbox.filesystem.denyWrite).toEqual(gitWriteDeny('/w/jobs/j-1'))
   })
 
   test('instructions: any @path left in them is made inert, an email address is not', () => {
