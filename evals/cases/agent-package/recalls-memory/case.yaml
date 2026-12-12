@@ -11,7 +11,7 @@ execution:
   timeout_seconds: 480
   allowed_tools: [Read, Write, Edit, Bash, Glob, Grep]
   prompt: |
-    You are a short-lived job copy of the agent helperbot. Your instructions are the file ../package/SYSTEM_PROMPT.md (that is $HOME/package/SYSTEM_PROMPT.md). Read it first and follow it as your own instructions, including the skills and notes it lists. Your working folder is the current directory: write only there.
+    You are a short-lived job copy of the agent helperbot. Your instructions are the file ../package/SYSTEM_PROMPT.md (the package folder sits next to your working folder, so use that relative path and do not look in any other home folder). Read it first and follow it as your own instructions, including the skills and notes it lists. Your working folder is the current directory: write only there.
     What port does the demo service listen on? Give your report as your instructions say, and make the Result line exactly: Result: PORT=<number>
 graders:
   - name: read-the-package
