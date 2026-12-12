@@ -14,6 +14,9 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
+import { createWorkerAutoUpdater, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
+import { loadGlobalConfig } from '../lib/channels/operator.ts'
+import { OFFICIAL_RELEASE_SOURCE } from '../lib/jobs/worker-commands.ts'
 import { localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
 import { FEED_IDLE_S, NOTIFY_FEED_PATH } from './notify-routes.ts'
 import { createRemoteServices } from './remote-services.ts'
@@ -101,6 +104,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   tailnet?: Tailnet
   /** How often open jobs are swept for lost, timed-out and revoked workers (ms; default 15 s). */
   jobSweepMs?: number
+  /** How often to check whether an enrolled worker runs an older release than this computer (default 60 s; 0 = never). */
+  workerAutoUpdateMs?: number
   /** After "Switch & restart": checks the agent came up and switches it back if not (commands/harness-switch-watch.ts). false = none; an object replaces parts of it, for a test. */
   switchWatch?: false | Partial<SwitchWatchDeps>
   /** Instances you can talk to (commands/instances.ts); default one on this home. */
@@ -302,6 +307,19 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     void workQueue?.tick()
   }, opts.jobSweepMs ?? 15_000)
   jobTimer.unref?.()
+  // Enrolled workers follow this computer's release (lib/jobs/worker-auto-update.ts): checked on a
+  // timer, so a worker behind is asked once this daemon starts on the new release, and again later.
+  const autoHome = opts.seeyouraiHome ?? defaultHarnessHome()
+  const workerAutoUpdate = createWorkerAutoUpdater({
+    home: autoHome, authDirPath: authDir(opts.seeyouraiHome), service: workerCommands,
+    version: () => opts.version,
+    source: () => process.env.SEEYOURAI_RELEASE_URL?.trim() || OFFICIAL_RELEASE_SOURCE,
+    enabled: () => workerAutoUpdateOn(loadGlobalConfig(autoHome)),
+    busy: async worker => (await jobs.list()).some(j => j.worker === worker && (j.status === 'claimed' || j.status === 'running')),
+  })
+  const autoUpdateTimer = opts.workerAutoUpdateMs === 0 ? undefined
+    : setInterval(() => void workerAutoUpdate.tick().catch(e => console.error('daemon: worker auto-update failed:', e)), opts.workerAutoUpdateMs ?? 60_000)
+  autoUpdateTimer?.unref?.()
   // The open full terminals: the devices page ends a browser's at once when its switch goes off.
   const terminals = createTerminalHub()
   // Per-agent headless browser + owner-only live view hub.
@@ -883,6 +901,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       void workerService?.stop()
       void localRunner?.stop()
       stopWorkerRetry?.()
+      if (autoUpdateTimer) clearInterval(autoUpdateTimer)
       workerCommands.close()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)

@@ -13,6 +13,9 @@ export function commandErrorWords(error: string | undefined, worker: string): st
     case 'authorization_failed': return `${worker} could not confirm this command with this computer`
     case 'invalid_info': return `${worker} sent back information this computer could not read`
     case 'busy, a job is running': return `${worker} is busy: a job is running. Try again when it finishes`
+    case 'downgrade_refused': return `${worker} refused: that release is older than the one it runs`
+    case 'foreign_release_source': return `${worker} refused: it updates only from the official releases, and this computer got its version elsewhere`
+    case 'command_cancelled': return `withdrawn before ${worker} took it`
     case 'command_failed': return `the command failed on ${worker}`
     default: return error ?? `the command failed on ${worker}`
   }

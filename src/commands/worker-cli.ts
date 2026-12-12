@@ -8,6 +8,8 @@
 import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import type { Tailnet } from '../lib/access/host-credential.ts'
+import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
+import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { COMMAND_TIMEOUT_MS, commandErrorWords, isCommandFinal, type WorkerCommand, type WorkerCommandSpec, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
@@ -49,7 +51,7 @@ export interface WorkerCliDeps {
   peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
 }
 
-const USAGE = "usage: seeyourai worker local [status|on|off] | invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code>] | status | start | stop | run | leave\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code>] | status | start | stop | run | leave\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -148,7 +150,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (inAgentSession(env) && verb && ['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'local'].includes(verb)) {
+  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'local'].includes(verb) || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
@@ -189,10 +191,36 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (legacy) lines.push(LEGACY_WORKERS_NOTE)
       if (!mine && await hasLegacyPrimary(d.home)) lines.push(LEGACY_PRIMARY_NOTE)
       if (mine) lines.push(`This computer is worker '${mine.name}' of ${mine.url}.`)
-      if (f.workers.length) lines.push('Workers of this computer:', ...f.workers.map(w => `  ${w.name}  since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}`))
+      if (f.workers.length) {
+        const auto = await readAutoUpdateState(d.home)
+        lines.push('Workers of this computer:', ...f.workers.map(w => {
+          const a = auto[w.name]?.enrollment === w.tokenHash ? autoUpdateWords(auto[w.name], e => commandErrorWords(e, w.name)) : null
+          return `  ${w.name}  since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}`
+        }))
+        lines.push(workerAutoUpdateOn(loadGlobalConfig(d.home))
+          ? 'Auto-update: on. A worker behind this computer\'s release is updated to it once no job is running (turn off: seeyourai worker auto-update off).'
+          : 'Auto-update: off. Update a worker by hand: seeyourai worker update <name> (turn on: seeyourai worker auto-update on).')
+      }
       const open = f.invites.filter(i => i.expiresAt > now())
       if (open.length) lines.push('Open invites (revoke with: seeyourai worker revoke <name>):', ...open.map(i => `  ${i.name}  until ${new Date(i.expiresAt).toISOString().slice(11, 16)} UTC`))
       d.write((lines.length ? lines.join('\n') : 'No workers. Add one: seeyourai worker invite <name>') + '\n')
+      return 0
+    }
+    case 'auto-update': {
+      // Install-wide: do enrolled workers follow this computer's release? (lib/jobs/worker-auto-update.ts)
+      const [action, ...more] = rest
+      if ((action !== undefined && action !== 'status' && action !== 'on' && action !== 'off') || more.length) {
+        d.write('usage: seeyourai worker auto-update [status | on | off]\n')
+        return 1
+      }
+      if (action === 'on' || action === 'off') {
+        const why = d.ownerCheck ? await d.ownerCheck(`turn worker auto-update ${action}`) : 'the owner must run this at a terminal'
+        if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
+        await setWorkerAutoUpdate(d.home, action === 'on')
+      }
+      d.write(workerAutoUpdateOn(loadGlobalConfig(d.home))
+        ? 'Worker auto-update: ON. When this computer updates, each enrolled worker on an older release is updated to the same one, once no job is running there.\n'
+        : 'Worker auto-update: OFF. Workers stay on their release until you update them: seeyourai worker update <name>\n')
       return 0
     }
     case 'revoke': case 'remove': case 'rm': {

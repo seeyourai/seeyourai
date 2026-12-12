@@ -8,6 +8,7 @@ import { REPO, releaseTag } from '../lib/core/binary-install.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
 import { latestRelease } from './update-binary.ts'
+import { semverOrder } from '../lib/core/semver-order.ts'
 import { gitIn, trackedFilesMatch } from './update-plan.ts'
 import { daemonControl } from './update-daemon.ts'
 import { COMMAND_NONCE_RE, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerCommandError } from '../lib/jobs/worker-commands.ts'
@@ -86,10 +87,11 @@ export async function fetchOfficialCommit(
 /** Resolve the published release on the worker. Pin the checkout to the official tag's commit. */
 export async function officialUpdateArgs(
   binary: boolean, env: NodeJS.ProcessEnv,
-  deps: { latest?: typeof latestRelease; exec?: typeof execCapture } = {},
+  deps: { latest?: typeof latestRelease; exec?: typeof execCapture; version?: string } = {},
 ): Promise<string[]> {
-  const latest = await (deps.latest ?? latestRelease)({ env })
-  const tag = latest.version ? releaseTag(latest.version) : null
+  // A pinned version (worker auto-update) is checked against the official tags like the newest one.
+  const version = deps.version ?? (await (deps.latest ?? latestRelease)({ env })).version
+  const tag = version ? releaseTag(version) : null
   if (!tag || tag.includes('-')) throw new Error('could not resolve the newest official release')
   if (binary) return ['--version', tag]
   const exec = deps.exec ?? execCapture
@@ -164,9 +166,14 @@ export async function runWorkerMaintenance(o: {
       result = health.ok ? { ok: true, result: { restarted: true } } : { ok: false, error: 'command_failed' }
     } else {
       const env = { ...process.env, SEEYOURAI_RELEASE_URL: undefined, GIT_NO_REPLACE_OBJECTS: '1' }
-      const args = await officialUpdateArgs(o.binary, env, d)
+      const args = await officialUpdateArgs(o.binary, env, { ...d, ...(task.claim.kind === 'update' && task.claim.version ? { version: task.claim.version } : {}) })
       const tag = args[1]!
       const newVersion = tag.slice(1)
+      // Never older than what runs here, whichever way the update was asked for.
+      if (semverOrder(newVersion, task.oldVersion) < 0) {
+        failure = 'downgrade_refused'
+        throw new Error('older release')
+      }
       const checkoutExec = (cmd: string[], opts?: { cwd?: string; timeoutMs?: number }) => exec(cmd, { ...opts, env })
       const atRelease = async () => {
         const head = await gitIn(o.harnessDir, checkoutExec).read('rev-parse', 'HEAD')

@@ -35,7 +35,8 @@ import { redactSecrets } from '../lib/harness/sdk.ts'
 import type { ToolResult } from '../lib/jobs/job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPackage } from '../lib/jobs/job-store.ts'
 import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '../lib/jobs/agent-package.ts'
-import { commandProof, COMMAND_NONCE_RE, describeCommand, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
+import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
+import { semverOrder } from '../lib/core/semver-order.ts'
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
 import { GROK_JOB_PROFILE, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
@@ -429,7 +430,7 @@ export interface WorkerManageDeps {
   selfRun?: readonly string[]
   collectInfo?: () => Promise<WorkerInfo>
   readAiSetup?: () => Promise<AiSetup>
-  runUpdate?: () => Promise<{ ok: true; oldVersion: string; newVersion: string; updated: boolean; summary?: string } | { ok: false; error: string }>
+  runUpdate?: (version?: string) => Promise<{ ok: true; oldVersion: string; newVersion: string; updated: boolean; summary?: string } | { ok: false; error: string }>
   restartService?: () => Promise<{ ok: true; summary?: string } | { ok: false; error: string }>
   controlAgent?: (agent: string, action: 'start' | 'stop') => Promise<{ ok: true; did: string[] } | { ok: false; error: string }>
 }
@@ -1324,6 +1325,22 @@ async function auditManagement(
   catch { log(`id=${claim.id} error=audit_write_failed`); return false }
 }
 
+/**
+ * May this worker take an update pinned to a version (worker auto-update)? Only from its own release
+ * source (the official releases), never to an older release than it runs; the same release is
+ * already done. An unpinned update (the owner's Update button) is checked by the update itself.
+ */
+export function updateTargetCheck(
+  cmd: { version?: string; source?: string }, own: string,
+): { refuse?: 'downgrade_refused' | 'foreign_release_source'; current?: string } {
+  if (!cmd.version) return {}
+  if (cmd.source !== undefined && cmd.source !== OFFICIAL_RELEASE_SOURCE) return { refuse: 'foreign_release_source' }
+  const order = semverOrder(cmd.version, own)
+  if (order < 0) return { refuse: 'downgrade_refused' }
+  // The same release, or this worker's own test build of it: nothing to do.
+  return order === 0 ? { current: own } : {}
+}
+
 async function runManagementCommand(
   cmd: WorkerCommandClaim,
   nonce: string,
@@ -1347,9 +1364,15 @@ async function runManagementCommand(
         return finish({ ok: true, result: await collectWorkerInfo(d) })
       case 'update':
       case 'restart': {
+        if (cmd.kind === 'update') {
+          const target = updateTargetCheck(cmd, currentHarnessVersion(d))
+          if (target.refuse) return finish({ ok: false, error: target.refuse })
+          if (target.current) return finish({ ok: true, result: { oldVersion: target.current, newVersion: target.current, updated: false } })
+        }
+        // Never under a running job: the primary asks again once it is done (worker-auto-update.ts).
         if (machineLockHeld(workerJobLockPath(d.home))) return finish({ ok: false, error: WORKER_BUSY })
         if (cmd.kind === 'update' && d.manage?.runUpdate) {
-          const r = await d.manage.runUpdate()
+          const r = await d.manage.runUpdate(cmd.version)
           return r.ok
             ? finish({ ok: true, result: { oldVersion: r.oldVersion, newVersion: r.newVersion, updated: r.updated } })
             : finish({ ok: false, error: 'command_failed' })
