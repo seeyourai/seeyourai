@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { androidLink } from '../src/ui/android-app.ts'
-import { appNotice, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readInstallEvent, readUpdateInfo, type NoticeInput } from '../src/ui/app-notice.ts'
+import { appNotice, appRow, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readInstallEvent, readUpdateInfo, type NoticeInput } from '../src/ui/app-notice.ts'
 
 const latest = androidLink({ versionCode: 9, versionName: '2026.12.17' })
 const inApp = { inApp: true, canCheck: true, canInstall: false, installed: '2026.12.16' }
@@ -114,5 +114,29 @@ describe('the Update button', () => {
     expect(installOutcome(undefined, { code: 'unsupported' })).toEqual({ phase: 'failed', hide: false })
     expect(installOutcome(undefined, new Error('x'))).toEqual({ phase: 'failed', hide: false })
     expect(installOutcome(undefined, {})).toEqual({ phase: 'failed', hide: false })
+  })
+})
+
+describe('appRow (the lasting row beside the release info)', () => {
+  const canInst = { ...inApp, canInstall: true }
+  test('in the app, an update on offer with install: Update the app, installed vs latest', () => {
+    expect(appRow({ app: canInst, update: { available: true, versionName: '2026.12.17' }, latest })).toEqual({ installed: '2026.12.16', latest: '2026.12.17', action: 'install', label: 'Update the app' })
+  })
+  test('in the app without install: the app offers it itself, no button', () => {
+    expect(appRow({ app: inApp, update: { available: true, versionName: '2026.12.17' }, latest })).toMatchObject({ action: 'offered', label: null })
+  })
+  test('installed == latest: up to date, no action', () => {
+    expect(appRow({ app: canInst, update: { available: false }, latest })).toEqual({ installed: '2026.12.16', latest: '2026.12.16', action: 'none', label: null })
+    expect(appRow({ app: canInst, update: null, latest: androidLink({ versionCode: 8, versionName: '2026.12.16' }) })?.action).toBe('none')
+  })
+  test('not answered yet, dashboard has a newer build: offers the update', () => {
+    expect(appRow({ app: canInst, update: null, latest })?.action).toBe('install')
+  })
+  test('a normal browser: Get the Android app link; nothing without a build', () => {
+    expect(appRow({ app: browser, update: null, latest })).toEqual({ installed: null, latest: '2026.12.17', action: 'link', label: 'Get the Android app' })
+    expect(appRow({ app: browser, update: null, latest: null })).toBeNull()
+  })
+  test('an older app that cannot check: the link', () => {
+    expect(appRow({ app: { ...inApp, canCheck: false }, update: null, latest })?.action).toBe('link')
   })
 })

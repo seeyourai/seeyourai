@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ErrorBox, Loading } from './basics.tsx'
 import { Section } from './Section.tsx'
+import { AndroidAppRow } from './AppNotice.tsx'
 import { WhatsNew } from './WhatsNew.tsx'
 import { comparable } from '../update-home.ts'
 
@@ -109,6 +110,7 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
             {info.checkedAt && !waiting && <span className="tiny faint"> · checked {when(info.checkedAt)}</span>}
           </div>
         )}
+        <AndroidAppRow />
         {waiting && (
           <p className="small mt-2.5" data-testid="harness-updating">
             Updating… {down ? 'the dashboard is restarting; waiting for it to come back.' : 'this takes a minute.'}
