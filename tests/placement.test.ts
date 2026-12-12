@@ -229,19 +229,19 @@ describe('the route and the CLI', () => {
     test('a tier this computer cannot run is placed on a worker and said; the body carries no `on`', async () => {
       const r = await run(['--harness', 'codex', 'go'], { ok: true, computer: 'demo-mac', local: false, harness: 'codex', model: null, tier: null, reason: 'this computer cannot run Codex' })
       expect(r.code).toBe(0)
-      expect(r.out).toContain('Running on demo-mac (Codex) because this computer cannot run Codex.')
+      expect(r.out).toContain('sent to demo-mac: this computer cannot run Codex, has Codex.')
       expect(r.calls.map(c => c.path)).toEqual(['/api/jobs/placement', '/api/jobs'])
       expect(r.calls[0]!.body).toEqual({ harness: 'codex' })
       expect(r.calls[1]!.body).not.toHaveProperty('on')
     })
 
-    test('nothing fits: the reason and no job; nothing named and no --on is still asked for', async () => {
+    test('nothing fits: the reason and no job; nothing named at all is routed too', async () => {
       const r = await run(['--harness', 'codex', 'go'], { ok: false, why: 'No connected computer has Codex: add a worker that does' })
       expect([r.code, r.calls.map(c => c.path)]).toEqual([1, ['/api/jobs/placement']])
       expect(r.out).toContain('No connected computer has Codex: add a worker that does')
-      const none = await run(['go'], {})
-      expect([none.code, none.calls.length]).toEqual([1, 0])
-      expect(none.out).toContain('which worker?')
+      const none = await run(['go'], { ok: false, why: 'No computer is available to run Claude Code' })
+      expect([none.code, none.calls.map(c => c.path)]).toEqual([1, ['/api/jobs/placement']])
+      expect(none.out).toContain('No computer is available')
     })
 
     test('--on still forces a computer: no placement is asked', async () => {

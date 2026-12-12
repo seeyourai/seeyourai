@@ -68,6 +68,9 @@ export interface JobService {
     model?: string
     tier?: string
     placed?: string
+    asked?: string[]
+    startedBy?: string
+    startedByOwner?: boolean
     timeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
@@ -92,13 +95,13 @@ export interface JobService {
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   cancel(id: string, reason?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean }): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean }): Promise<{ job: Job; jobKey: string } | null>
   /** Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full. */
   message(id: string, text: string): Promise<boolean>
   /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
   pruneEvents(id: string, upTo: number): Promise<void>
   /** The worker's long poll for its instance's messages after number `after`. `ended`: the instance is over (ended, cancelled, finished): stop. Only the job's own worker, with its key. */
-  inbox(id: string, worker: string, jobKey: string | null, after: number, waitMs?: number): Promise<Step<{ messages: { n: number; text: string }[]; ended: boolean }>>
+  inbox(id: string, worker: string, jobKey: string | null, after: number, waitMs?: number, turnDone?: boolean): Promise<Step<{ messages: { n: number; text: string }[]; ended: boolean }>>
   /** The package of a job, for the worker it is on and only with the job's key; null when there is none (any more). */
   getPackage(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
@@ -234,7 +237,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await writeFileAtomic(file(job.id), `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 })
     // The package lives as long as the job is open; the record keeps only its hash.
-    if (isFinal(job.status)) { await rm(pkgFile(job.id), { force: true }).catch(() => {}); if (job.instance) await rm(inboxFile(job.id), { force: true }).catch(() => {}) }
+    if (isFinal(job.status)) { await rm(pkgFile(job.id), { force: true }).catch(() => {}); await rm(inboxFile(job.id), { force: true }).catch(() => {}) }
   }
   const allEvents = async (id: string): Promise<JobEvent[]> => {
     const text = await readFile(evFile(id), 'utf8').catch(() => '')
@@ -600,13 +603,15 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (ended.ok) { await save(ended.job); wake() }
         return null
       }
-      await save(step.job)
+      // A worker that reads the inbox runs a Claude Code job so that `job say` reaches it at its next turn.
+      const claimed = features.steer === true && !step.job.instance && step.job.runner !== 'agent-sdk' && (step.job.harness ?? 'claude') === 'claude' ? { ...step.job, steerable: true as const } : step.job
+      await save(claimed)
       wake()
-      return { job: await toCard(step.job), jobKey }
+      return { job: await toCard(claimed), jobKey }
     })),
     message: (id, text) => serial(async () => {
       const job = await read(id)
-      if (!job || !job.instance || isFinal(job.status) || job.cancelRequested) return false
+      if (!job || !(job.instance || job.steerable || job.status === 'queued') || isFinal(job.status) || job.cancelRequested || job.turnDone) return false
       const raw = text.replace(/\0/g, '')
       const clean = raw.length > INBOX_LIMITS.chars ? `${raw.slice(0, INBOX_LIMITS.chars - 20)} [cut: too long]` : raw
       if (!clean.trim()) return false
@@ -618,17 +623,19 @@ export function createJobService(o: JobServiceOpts): JobService {
       wake()
       return true
     }),
-    inbox: async (id, worker, jobKey, after, waitMs = 0) => {
+    inbox: async (id, worker, jobKey, after, waitMs = 0, turnDone = false) => {
       const from = Math.max(0, Math.floor(after) || 0)
       // Checked on every look, as the other worker routes are: this job's worker, with this job's key, and nothing else.
       const gate = async (): Promise<Step<{ job: Job }>> => {
         const job = await read(id)
-        if (!job || job.worker !== worker || !job.instance) return { ok: false, error: 'no such job', status: 404 }
+        if (!job || job.worker !== worker || !(job.instance || job.steerable)) return { ok: false, error: 'no such job', status: 404 }
         if (!isFinal(job.status) && !(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
         return { ok: true, job: { job } }
       }
       const first = await gate()
       if (!first.ok) return first
+      // The worker closed the job's input after its result: nothing said from now on would be read.
+      if (turnDone && !first.job.job.instance) await serial(async () => { const j = await read(id); if (j && !isFinal(j.status) && !j.turnDone) await save({ ...j, turnDone: true }) })
       const hit = await waitUntil(waitMs, async () => {
         const g = await gate()
         if (!g.ok) return g

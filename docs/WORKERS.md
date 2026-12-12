@@ -103,7 +103,49 @@ A worker enrolled before join links (plain http, no key) is no longer accepted: 
 
 ## Hand it a job
 
-On the primary (an agent does the same from its session):
+Say what the work is and the framework routes it:
+
+```sh
+seeyourai job run "run the test suite in ./app and report failures"
+# sent to demo-linux: it is the least busy, has Claude Code.
+```
+
+Nothing else is required. The primary picks a connected worker with a free slot and the tool the job needs
+(Claude Code unless you say), the least busy first; it picks this computer only when no worker can take the job,
+and it prints and records why. Every choice is optional and independent, and what you leave out is chosen for you:
+
+| Say | To choose | Left out |
+|---|---|---|
+| `--on demo-linux` | the computer (forced) | the router picks |
+| `--tier small` | the model level | the tool's default |
+| `--model M`, `--harness grok` | an exact model, the tool | Claude Code |
+| `--bot helperbot` | whose brain (agent package) goes along | the agent you are |
+| `--card SYA-12` | the card the results come back on | none |
+
+`seeyourai job status <id>` lists which of these you gave and which were defaulted. A job that is not given a
+computer and has to run on this one is the owner's to start; an agent's request then comes back with that reason.
+
+An agent can also start a copy of itself on a worker: `seeyourai instance start --task "..." [--on demo-linux]`
+(left out, it routes the same way). It may start a copy of itself only, never another agent's, and never from inside
+a job or a copy; the per-agent limit on running copies still applies.
+
+**Steering.** Only the agent that started a job or copy, or the owner, may steer, answer or cancel it; anyone else
+is refused with the reason. Who started it is kept apart from whose brain it carries (`--bot`): an agent that starts a
+job with another agent's brain is still the one who steers it. The owner steers signed in (at the dashboard, or at the terminal when no agent identity is set); the dashboard is named as what it is (a signed-in device, or the network with sign-in off), and saying or answering needs a Full device. A job whose turn is over says so rather than taking a message, and one still waiting for its worker says it is queued, not delivered.
+
+```sh
+seeyourai job say <id> "use the other branch"   # a copy reads it at its next turn, marked as from the agent (or the owner)
+seeyourai job cancel <id>
+```
+
+`job say` takes a job id or a copy's id (`i-…`). A Claude Code job on a worker that reads its inbox takes the message as
+its next turn, labelled as from the agent that started it (or the owner); a job still waiting for its worker keeps it
+until it starts. A job that cannot take one (this computer's own jobs, other tools, the Agent SDK runner, a worker that
+is too old) says why, and a question a job is blocked on is answered instead; cancel and run again with the new words.
+Nothing is accepted for a job that has ended. When `--card` is given, the
+job's progress, links and a closing note with the first lines of its result are written on that card.
+
+With more control, on the primary (an agent does the same from its session):
 
 ```sh
 seeyourai job run --on demo-linux "run the test suite in ./app and report failures"

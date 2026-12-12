@@ -853,7 +853,8 @@ async function fakeClaude(dir: string): Promise<string> {
   const p = join(dir, 'fake-claude')
   await writeFile(p, `#!/bin/bash
 SEEN=${JSON.stringify(dir)}
-PROMPT=$(cat)
+# A job that reads its inbox is sent its prompt as one stream-json turn, with the input left open: take that line (or all of a plain prompt).
+IFS= read -r PROMPT || true
 { printf 'ARG:%s\\n' "$@"; echo "PWD:$(pwd)"; env | sed 's/^/ENV:/'; echo "PROMPT:$PROMPT"; } > "$SEEN/seen.tmp" && mv "$SEEN/seen.tmp" "$SEEN/seen.txt"
 case "$PROMPT" in
   *HANG*)
@@ -1911,7 +1912,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
       expect(text).toContain(`--- end of output from worker worker-box, job ${id}: done ---`)
       // What the fake claude was given: the card as the brief, the fixed command line, the allowlisted env.
       const seen = await readFile(join(h.scratch, 'seen.txt'), 'utf8')
-      expect(seen).toContain(`PROMPT:Task ${h.cardId}: Fix the login page`)
+      expect(seen).toMatch(new RegExp(`PROMPT:.*Task ${h.cardId}: Fix the login page`))
       expect(seen).toContain('and open a PR')
       expect(seen).toContain(`PWD:${join(await realpath(h.workerHome), 'jobs', id)}`)
       // A job for a bot comes with its agent package, fetched over the pinned connection, as a prompt file in a read-only folder outside the job's own; nothing else loads.
@@ -1947,8 +1948,8 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
       const main = Number((await readFile(join(h.scratch, 'main.pid'), 'utf8')).trim())
       const child = Number((await readFile(join(h.scratch, 'child.pid'), 'utf8')).trim())
       expect(alive(main) && alive(child)).toBe(true)
-      expect(await h.job(['cancel', id])).toBe(0)
-      expect(h.out.join('')).toContain('asked worker-box to stop it')
+      // (The owner's cancel from a terminal signs in; this test is about the worker's side, so it asks the service directly.)
+      expect(await h.jobs.cancel(id)).toMatchObject({ id })
       w.beat()
       expect(await w.done).toEqual({ stopped: 'done' })
       expect(w.states).toContain('killed')

@@ -154,7 +154,8 @@ export const TYPED_MAX = 4000
 
 /** What is typed into the pane: framed, with every control character gone (a newline becomes a space), and capped. */
 export const typedMessage = (from: string, text: string): string => {
-  const clean = (s: string) => s.replace(/[\r\n\t]+/g, ' ').replace(/[\x00-\x1f\x7f-\x9f]/g, '').replace(/\s+/g, ' ').trim()
+  // Invisible and control characters go; and "[message from" inside the body (any case or spacing) is softened to "(message from", so text cannot pass for a second labelled message.
+  const clean = (s: string) => s.replace(/[\r\n\t]+/g, ' ').replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '').replace(/\s+/g, ' ').replace(/[\[［]\s*message\s+from/gi, '(message from').trim()
   return `[message from ${clean(from).slice(0, 80) || 'someone'}] ${clean(text).slice(0, TYPED_MAX)}`
 }
 

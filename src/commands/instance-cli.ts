@@ -21,6 +21,12 @@ export interface InstanceCliDeps {
   service: InstanceService
   /** Start one on a worker computer, as the owner signed in at the terminal: it goes through the dashboard service, which holds the jobs. */
   startRemoteAsOwner?: (body: { agent: string; task: string; on: string; tool?: string }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
+  /** End its own copy on a worker, as the agent itself. */
+  endRemoteAsAgent?: (id: string, bot: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  /** The same, as the agent itself starting a copy of ITSELF (no sign-in: the dashboard checks it is that agent calling from this computer). */
+  startRemoteAsAgent?: (body: { agent: string; task: string; on: string; tool?: string; bot: string }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
+  /** Where a copy would go when --on is left out: the router's pick, or null when it could not say (then it starts here, as before). */
+  place?: () => Promise<{ computer: string; local: boolean; line: string } | null>
   /** End one that runs on a worker, as the owner signed in at the terminal (through the dashboard service, which holds its job). */
   endRemoteAsOwner?: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>
   now?: () => number
@@ -52,17 +58,29 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     if (!agent) {
       try { agent = (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name } catch { out('name the agent, or run this from the agent\'s own folder: seeyourai instance start AGENT --task "…"'); return 2 }
     }
-    if (p.v.on !== undefined) {
+    // --on left out: the router picks (a worker with a free slot first, this computer when none can). --tool, --tier and
+    // --fork-session are things only a copy here can do, so they keep it here.
+    let on = p.v.on
+    let sent = ''
+    if (on === undefined && !p.v['fork-session'] && !p.v.tier && !p.v.tool && d.place) {
+      const pl = await d.place().catch(() => null)
+      if (pl && !pl.local) { on = pl.computer; sent = `${pl.line}.` }
+    }
+    if (on !== undefined) {
       if (p.v['fork-session'] || p.v.tier) { out('an instance on another computer takes neither --tier nor --fork-session yet'); return 2 }
-      if (!d.startRemoteAsOwner) { out('this build cannot start an instance on another computer from here'); return 1 }
-      const rr = await d.startRemoteAsOwner({ agent, task: p.v.task ?? '', on: p.v.on, ...(p.v.tool ? { tool: p.v.tool } : {}) })
+      // An agent starts a copy of itself with its own hand; anyone else is the owner, signed in at this terminal.
+      const own = !!d.env.BOT_NAME && d.env.BOT_NAME === agent && !!d.startRemoteAsAgent
+      if (!own && !d.startRemoteAsOwner) { out('this build cannot start an instance on another computer from here'); return 1 }
+      const body = { agent, task: p.v.task ?? '', on, ...(p.v.tool ? { tool: p.v.tool } : {}) }
+      const rr = own ? await d.startRemoteAsAgent!({ ...body, bot: agent }) : await d.startRemoteAsOwner!(body)
       if (!rr.ok) { out(rr.error); return 1 }
-      out(`Started instance ${rr.instance.id} of ${rr.instance.agent} on ${p.v.on}.`)
+      if (sent) out(sent)
+      out(`Started instance ${rr.instance.id} of ${rr.instance.agent} on ${on}.`)
       out(`  task:    ${rr.instance.task}`)
       out(`  mail:    ${rr.instance.address}`)
       out(`  thread:  ${rr.instance.thread} (the agent's chat in the dashboard)`)
       if (rr.instance.card) out(`  card:    ${rr.instance.card.id}`)
-      out(`End it with: seeyourai instance end ${rr.instance.id} (it stops on ${p.v.on} within a poll).`)
+      out(`End it with: seeyourai instance end ${rr.instance.id} (it stops on ${on} within a poll). Steer it: seeyourai job say ${rr.instance.id} "..."`)
       return 0
     }
     const r = await d.service.start({ agent, task: p.v.task ?? '', ...(p.v['fork-session'] ? { forkSession: p.v['fork-session'] } : {}), ...(p.v.tool ? { tool: p.v.tool } : {}), ...(p.v.tier ? { tier: p.v.tier } : {}) })
@@ -91,8 +109,9 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     const id = rest[0]
     if (!id) { out('usage: seeyourai instance end <i-id>'); return 2 }
     const inst = await d.service.get(id)
-    if (inst?.remote && d.endRemoteAsOwner) {
-      const rr = await d.endRemoteAsOwner(id)
+    if (inst?.remote && (d.endRemoteAsOwner || d.endRemoteAsAgent)) {
+      const own = !!d.env.BOT_NAME && d.env.BOT_NAME === inst.agent && !!d.endRemoteAsAgent
+      const rr = own ? await d.endRemoteAsAgent!(id, inst.agent) : await d.endRemoteAsOwner!(id)
       if (!rr.ok) { out(rr.error); return 1 }
       out(`Ended instance ${id}; it stops on ${inst.remote.worker} within a poll.`)
       return 0

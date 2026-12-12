@@ -133,7 +133,7 @@ export function pickPlacement(req: PlacementRequest, candidates: readonly Placem
     // Why this one: what pushed the job off the computer it would otherwise have used.
     const local = candidates.find(x => x.local)
     let reason: string
-    if (c.local) reason = 'this computer can run it'
+    if (c.local) reason = candidates.some(x => !x.local) ? 'no worker can take it' : 'this computer can run it'
     else if (local && !local.available) reason = `this computer ${local.unavailable ?? 'is not available'}`
     else if (local && !fits(local, t)) reason = `this computer cannot run ${askedWords(req, h)}`
     else if (local) reason = 'a worker is preferred over this computer'
@@ -167,6 +167,11 @@ export function pickPlacement(req: PlacementRequest, candidates: readonly Placem
 export function placementLine(p: Extract<Placement, { ok: true }>, label: (c: string) => string = computerLabel): string {
   const what = [p.tier ? TIER_NAMES[p.tier] : null, p.model ?? (p.harness !== 'claude' ? named(p.harness) : null)].filter(Boolean).join(' · ')
   return `Running on ${label(p.computer)}${what ? ` (${what})` : ''} because ${p.reason}`
+}
+
+/** The line `job run` prints when nobody named a computer: "sent to demo-linux: it is the least busy, has Claude Code". */
+export function sentLine(p: Extract<Placement, { ok: true }>, label: (c: string) => string = computerLabel): string {
+  return `sent to ${label(p.computer)}: ${p.reason}, has ${named(p.harness)}`
 }
 
 /** What a job record keeps, in one short line: "Best available: demo-linux (Workhorse · sonnet), because this computer has jobs turned off". */

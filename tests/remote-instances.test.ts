@@ -265,6 +265,37 @@ describe('the worker runs an instance', () => {
     expect(rig.finished[0]).toMatchObject({ status: expect.stringMatching(/done|failed|cancelled/) })
   }, 20_000)
 
+  test('an ordinary steerable job takes a said message as its next turn, then ends when its turn is done', async () => {
+    const scratch = await temp()
+    const bin = join(scratch, 'fake-claude')
+    await writeFile(bin, `#!/bin/bash
+echo '{"type":"system","subtype":"init","model":"claude-example-1","mcp_servers":[],"plugins":[],"tools":["Bash"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"none","claude_code_version":"2.1.337"}'
+printf 'ARGS:%s\\n' "$*" >> ${JSON.stringify(join(scratch, 'args.txt'))}
+n=0
+while IFS= read -r line; do
+  echo "$line" >> ${JSON.stringify(join(scratch, 'turns.txt'))}
+  n=$((n+1))
+  [ $n -ge 2 ] && echo '{"type":"result","subtype":"success","is_error":false,"result":"all done"}'
+done
+`)
+    await chmod(bin, 0o755)
+    const finished: Record<string, unknown>[] = []
+    let n = 0
+    const link: JobLink = {
+      report: async () => ({ cancel: false }),
+      finish: async b => { finished.push(b as never) },
+      inbox: async () => { n++; return n === 1 ? { messages: [{ n: 1, text: '[message from helperbot] also check the docs' }], ended: false } : (await new Promise(r => setTimeout(r, 200)), { messages: [], ended: false }) },
+    }
+    const home = await temp()
+    const d = { home, tailnet: {} as never, claudeBin: bin, userHome: scratch, botDirs: [], toolServer: null, env: { PATH: process.env.PATH, HOME: scratch }, beat: () => () => {}, waitS: 0 } as unknown as RunDeps
+    const job = { id: 'j-steer0001', prompt: 'do the work', timeoutSec: 60, jobKey: 'k', steerable: true } as WorkerJobPayload
+    await runJob(job, link, d, () => {})
+    const turns = (await Bun.file(join(scratch, 'turns.txt')).text()).trim().split('\n').map(l => JSON.parse(l).message.content[0].text)
+    expect(turns).toEqual(['do the work', '[message from helperbot] also check the docs'])
+    expect(await Bun.file(join(scratch, 'args.txt')).text()).toContain('--input-format stream-json')
+    expect(finished[0]).toMatchObject({ status: 'done', result: 'all done' })
+  }, 20_000)
+
   test('a connection that stays down ends it with a visible reason; a worker that stops ends it saying so', async () => {
     const lost = await workerRig(async () => { throw new Error('connection refused') }, { instanceLostMs: 300, beat: (fn: () => void) => { const t = setInterval(fn, 50); return () => clearInterval(t) }, pause: async () => { await new Promise(r => setTimeout(r, 50)) } } as never, true)
     await lost.run()

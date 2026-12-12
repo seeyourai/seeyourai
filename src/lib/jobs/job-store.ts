@@ -84,6 +84,15 @@ export interface Job {
   tier?: string
   /** Why it is on this computer, when the placement chose it (lib/jobs/placement.ts); absent when someone named the computer. */
   placed?: string
+  /** The agent that started this job (who may steer, answer and cancel it, with the owner), apart from `agent`, the brain it carries (--bot). Absent with `startedByOwner`: the owner. Neither (a job from before this was kept): `agent`. */
+  startedBy?: string
+  startedByOwner?: true
+  /** The worker said it reads this job's inbox (a Claude Code job): `job say` reaches it at its next turn. */
+  steerable?: true
+  /** The job's turn is over (its result came; its input is closed): a message now would be lost. */
+  turnDone?: true
+  /** What the request itself named (`host`, `tier`, `model`, `tool`, `brain`); everything else was left to the router and defaulted. */
+  asked?: string[]
   status: JobStatus
   createdAt: number
   claimedAt?: number
@@ -169,6 +178,9 @@ export function newJob(
     model?: string
     tier?: string
     placed?: string
+    asked?: string[]
+    startedBy?: string
+    startedByOwner?: boolean
     timeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
@@ -198,6 +210,9 @@ export function newJob(
     ...(o.model ? { model: o.model } : {}),
     ...(o.tier ? { tier: o.tier } : {}),
     ...(o.placed ? { placed: o.placed.slice(0, 240) } : {}),
+    ...(o.asked ? { asked: o.asked } : {}),
+    ...(o.startedBy ? { startedBy: o.startedBy } : {}),
+    ...(o.startedByOwner ? { startedByOwner: true as const } : {}),
     ...(o.askedBy ? { askedBy: o.askedBy } : {}),
     ...(o.askedBy || o.card ? { agent: o.askedBy ?? o.card!.bot } : {}),
     ...(runner ? { runner } : {}),

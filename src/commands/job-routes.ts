@@ -49,7 +49,8 @@ import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { lowCreditReason, outOfCreditReason } from '../lib/ai-setup/credit.ts'
 import { HARNESS_NAMES, pickPlacement, placedNote, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
-import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
+import { typedMessage } from '../lib/jobs/instance.ts'
+import { DEFAULT_TIMEOUT_S, isFinal, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { hostname } from 'node:os'
 import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
@@ -57,14 +58,14 @@ import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUp
 import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
-import { callerIsJob, isOwnAddress } from '../lib/jobs/job-caller.ts'
+import { callerIsInstance, callerIsJob, isOwnAddress } from '../lib/jobs/job-caller.ts'
 import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
 import { cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { TERMINAL_REFUSAL_TEXT, terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { brainChangeRoutes, isBrainChangePath, type BrainChangeOpts } from './brain-changes-routes.ts'
-import { homeOf, isOwnerSession, knownBots, ownerSessionRefusal, no, nostore, requireFull, requireFullScope, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { fromThisComputer, homeOf, isOwnerSession, knownBots, ownerSessionRefusal, no, nostore, requireFull, requireFullScope, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface WorkerServiceStatus {
   joined: { name: string; url: string } | null
@@ -164,9 +165,9 @@ export async function jobRoutes(req: Request, url: URL, ctx: RouteCtx, o: JobRou
     // addresses is traced while a local job runs, and one that cannot be traced is refused too. Writes only: reads and long polls are not traced.
     // A signed-in browser session is not a job (a job holds no session cookie), so the owner's dashboard over HTTPS or
     // Tailscale Serve, which arrive from 127.0.0.1 with an untraceable peer, is never refused while a job runs.
-    if (req.method !== 'GET' && req.method !== 'HEAD' && ctx.via !== 'session' && (ctx.via === 'loopback' || isOwnAddress(ctx.peerIp)) && await (o.fromJob ?? (r => callerIsJob(r, o.seeyouraiHome)))(req)) {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && ctx.via !== 'session' && (ctx.via === 'loopback' || isOwnAddress(ctx.peerIp)) && await (o.fromJob ?? (async r => (await callerIsJob(r, o.seeyouraiHome)) || (await callerIsInstance(r, o.seeyouraiHome))))(req)) {
       ;(o.log ?? ((l: string) => console.error(l)))(`daemon: jobs: refused ${req.method} ${p} from inside a job (or a caller that could not be traced while one runs)`)
-      return no('a job cannot start jobs or manage workers', 403, { reason: 'from-job' })
+      return no('a job or a copy cannot start jobs or manage workers', 403, { reason: 'from-job' })
     }
     return primarySide(req, url, ctx, o)
   }
@@ -210,7 +211,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (req.method !== 'GET') return no('GET only', 405)
     o.workerCommands?.touchWorker(enrollment)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance') }
+    const features = { package: said.includes('package'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer') }
     const got = await o.jobs.claimNext(worker, waitOf(url), 1, features)
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
     return Response.json({
@@ -225,6 +226,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.agent ? { agent: got.job.agent } : {}),
         ...(got.job.package ? { package: got.job.package } : {}),
         ...(got.job.instance ? { instance: got.job.instance, lifetime: 'persistent' } : {}),
+        ...(got.job.steerable ? { steerable: true } : {}),
       },
     }, nostore)
   }
@@ -285,7 +287,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   if (m[2] === 'inbox') {
     if (req.method !== 'GET') return no('GET only', 405)
     const after = Number(url.searchParams.get('after') ?? 0)
-    const r = await o.jobs.inbox(m[1]!, worker, req.headers.get('x-job-key'), Number.isFinite(after) ? after : 0, waitOf(url))
+    const r = await o.jobs.inbox(m[1]!, worker, req.headers.get('x-job-key'), Number.isFinite(after) ? after : 0, waitOf(url), url.searchParams.get('done') === '1')
     return r.ok ? Response.json(r.job, nostore) : no(r.error, r.status)
   }
   if (m[2] === 'package') {
@@ -568,7 +570,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'POST') return no('POST only', 405)
     return previewPackage(req, o)
   }
-  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel|answer))?$/.exec(p)
+  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel|answer|say))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
   const id = m[1]!
   if (!m[2]) {
@@ -581,26 +583,74 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     const r = await o.jobs.events(id, Number(url.searchParams.get('after')) || 0, waitOf(url))
     return r ? Response.json({ job: jobView(r.job), events: r.events, next: r.next }, nostore) : no('no such job', 404)
   }
-  if (m[2] === 'answer') {
+  if (m[2] === 'answer' || m[2] === 'say') {
     if (req.method !== 'POST') return no('POST only', 405)
     const b = await body(req)
     const text = typeof b?.text === 'string' ? b.text : ''
     if (!text.trim()) return no('send {text, question?}', 400)
     if (b?.question !== undefined && (typeof b.question !== 'string' || !/^q[0-9]{1,3}$/.test(b.question))) return no('question must be a question id like q1', 400)
-    // Only the owner's own signed-in session may answer even a secret-looking question. Anyone else must be the job's own agent.
-    const owner = ownerSessionRefusal(ctx) === null
     const job = await o.jobs.get(id)
     if (!job) return no('no such job', 404)
-    // `bot` is self-declared: this stops mistakes (the wrong agent answering), not a hostile local caller.
-    const named = typeof b?.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : ''
-    if (!owner && (!job.agent || named !== job.agent)) return no('only the job\'s own agent or the owner may answer its question', 403)
-    const by = owner ? 'the owner' : named
-    const r = await o.jobs.answer(id, { text, by, force: owner, ...(typeof b?.question === 'string' ? { question: b.question } : {}) })
+    const who = steerer(ctx, job, b, true)
+    if (!who.ok) return no(who.error, 403)
+    if (m[2] === 'say') {
+      // The job reads the message at its next turn, labelled with who sent it (a Claude Code job on a worker that reads its inbox, or a
+      // copy of an agent). A question the job is waiting on is answered through the same plumbing as `job answer`.
+      const open = (job.questions ?? []).some(q => q.answer === undefined)
+      if (isFinal(job.status) || job.cancelRequested) return no(`${job.id} has ended`, 409)
+      const canTake = job.instance || job.steerable || (job.status === 'queued' && job.worker !== LOCAL_WORKER && (job.harness ?? 'claude') === 'claude' && job.runner !== 'agent-sdk')
+      if (!canTake && !open) return no(`${job.id} cannot take a message while it runs: ${job.worker === LOCAL_WORKER ? 'jobs on this computer have no inbox' : job.runner === 'agent-sdk' ? 'the Agent SDK runner has no inbox' : (job.harness ?? 'claude') !== 'claude' ? `${job.harness} jobs have no inbox` : 'its worker is too old to read one (update it)'}. Cancel it and run it again with the new words (seeyourai job cancel ${job.id})`, 409)
+      if (canTake) {
+        if (job.turnDone) return no(`${job.id} has finished its turn: it reads no more messages (it ends in a moment)`, 409)
+        const sent = await o.jobs.message(id, typedMessage(who.by, text))
+        // A job still waiting for its worker has no reader yet: say it is queued, not delivered.
+        if (sent && job.status === 'queued' && !job.instance) return Response.json({ job: jobView(job), delivered: false, queued: true, note: 'queued: delivered when it starts, if its worker can read messages' }, nostore)
+        return sent ? Response.json({ job: jobView(job), delivered: true }, nostore) : no('its inbox is full or it has ended: try again in a moment', 409)
+      }
+    }
+    const r = await o.jobs.answer(id, { text, by: who.by, force: who.owner, ...(typeof b?.question === 'string' ? { question: b.question } : {}) })
     return r.ok ? Response.json({ job: jobView(r.job), question: r.question }, nostore) : no(r.error, r.status)
   }
   if (req.method !== 'POST') return no('POST only', 405)
+  const target = await o.jobs.get(id)
+  if (!target) return no('no such job', 404)
+  const bc = await body(req)
+  const who = steerer(ctx, target, bc)
+  if (!who.ok) return no(who.error, 403)
   const j = await o.jobs.cancel(id)
   return j ? Response.json({ job: jobView(j) }, nostore) : no('no such job', 404)
+}
+
+/**
+ * Who may steer, answer or cancel a job: the owner's signed-in session, or the agent that started it (`bot`, self-declared like
+ * brain changes: it stops the wrong agent acting, not a hostile program on this computer) calling from this computer. Nobody else.
+ * A job nobody's agent started (the owner's own, from the terminal) is cancelled by a call that names no agent: an agent's CLI always names itself.
+ */
+function dashboardHand(ctx: RouteCtx): boolean {
+  return ctx.via === 'session' || ctx.via === 'perimeter'
+}
+
+/**
+ * Who may steer, answer or cancel a job: the owner's signed-in session; the dashboard's other hands (a signed-in device, or the network with
+ * sign-in off), which name no agent and are recorded as what they are, not as the owner; or the agent that STARTED it (`bot`, self-declared like
+ * brain changes: it stops the wrong agent acting, not a hostile program on this computer) calling from this computer. The brain a job carries
+ * (`--bot`) is not who started it. `needsFull`: saying and answering take a Full device or better; cancelling may be done by any signed-in one.
+ */
+function steerer(ctx: RouteCtx, job: Job, b: Record<string, unknown> | null, needsFull = false): { ok: true; by: string; owner: boolean } | { ok: false; error: string; status?: number } {
+  const owner = ownerSessionRefusal(ctx) === null
+  if (owner) return { ok: true, by: 'the owner', owner: true }
+  if (dashboardHand(ctx)) {
+    if (needsFull && requireFullScope(ctx)) return { ok: false, error: 'this device may look and cancel, but not talk to a job: it needs Full access to do that' }
+    return { ok: true, by: ctx.via === 'session' ? 'a signed-in device' : 'the network (sign-in is off)', owner: false }
+  }
+  const named = typeof b?.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : ''
+  // The starter, not the brain it carries (a job from before this was kept has only `agent`).
+  const starter = job.startedBy ?? (job.startedByOwner ? undefined : job.agent)
+  if (starter) {
+    if (named === starter && fromThisComputer(ctx)) return { ok: true, by: named, owner: false }
+    return { ok: false, error: `only the agent that started ${job.id} (${starter}) or the owner may steer, answer or cancel it` }
+  }
+  return { ok: false, error: `${job.id} was started by the owner: only the owner (signed in) may steer, answer or cancel it` }
 }
 
 /**
@@ -642,6 +692,12 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   const extra = typeof b.prompt === 'string' ? b.prompt : ''
   const timeoutSec = typeof b.timeoutSec === 'number' ? b.timeoutSec : DEFAULT_TIMEOUT_S
   const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
+  // Who started it, apart from whose brain it carries (`bot`): the owner's session, or the agent that asked (self-declared, over
+  // loopback, like `job answer`; an older caller names only `bot`, which then counts as both).
+  // No agent named as the one asking (a terminal with no agent identity, or the dashboard) = the owner's hand, whichever brain `bot` carries.
+  const namedStarter = typeof b.startedBy === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.startedBy) ? b.startedBy : undefined
+  const startedByOwner = !!grant || ownerSessionRefusal(ctx) === null || dashboardHand(ctx) || !namedStarter
+  const startedBy = startedByOwner ? undefined : namedStarter
   // Input from outside the owner: any job made without the owner's signed-in session is outside ('agent') unless it is a queue run
   // the owner started; a caller may only tighten it (a label of its own, for example mail). What such a job proposes is quarantined.
   // The owner's own Run now (a signed-in session) and an owner-started queue run are not outside.
@@ -676,25 +732,26 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   }
   // What it needs: a card that asks for nothing reads its `tier:<id>` label; a queued one with no label is a Workhorse job
   // (its runner label, the Agent SDK, is Claude Code only and keeps that).
+  let cardTierOnly = false
   if (cardTask && b.tier === undefined && b.model === undefined && b.harness === undefined) {
     const t = cardTier(cardTask) ?? (grant && cardRunner(cardTask) === null ? 'workhorse' : null)
-    if (t) b = { ...b, tier: t }
+    if (t) { b = { ...b, tier: t }; cardTierOnly = true }
   }
   // Where: what was asked, else the card's own choice (a label `on:<computer>`), else this computer.
   let worker = typeof b.on === 'string' ? b.on.trim().toLowerCase() : ''
   if (!worker && cardTask) worker = cardWorker(cardTask) ?? ''
-  // Still nothing said: find the computer that fits what the job needs (lib/jobs/placement.ts). A request that names nothing
-  // from no card keeps the old answer: the caller must say which worker.
+  // Still nothing said: the SERVER picks (lib/jobs/placement.ts): a connected worker with a free slot and the tool the job needs
+  // (Claude Code unless told), the least busy first; this computer only when no worker can take it. Naming `on` still forces one.
   let placed: Extract<Placement, { ok: true }> | undefined
   const askedWhat = placementRequest(b)
-  if (!worker && (cardTask || askedWhat.tier || askedWhat.model || askedWhat.harness)) {
+  if (!worker) {
     const pk = pickPlacement(askedWhat, await placementCandidates(o), tierRoutesOf(o))
     if (!pk.ok) return no(pk.error, pk.invalid ? 400 : 409, pk.invalid ? undefined : { reason: 'no-placement' })
     placed = pk
     worker = pk.computer
   }
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
-  if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}', 400)
+  if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}, or leave it out and the dashboard picks one', 400)
   // A job on this computer is a shell here, with the owner's own git credentials: the owner's hand
   // only. A bot on loopback, a no-terminal or limited device are refused (the network alone, sign-in off, is not a session and is refused here too);
   // jobs for other workers keep the full-access rule above.
@@ -833,7 +890,10 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(model ? { model } : {}),
     ...(tier ? { tier } : {}),
     ...(placed ? { placed: placedNote(placed) } : {}),
+    asked: [...(typeof b.on === 'string' && b.on.trim() ? ['host'] : cardTask && cardWorker(cardTask) ? ['host (card label)'] : []), ...(b.tier !== undefined && !cardTierOnly ? ['tier'] : []), ...(b.model !== undefined ? ['model'] : []), ...(b.harness !== undefined ? ['tool'] : []), ...(askedBy ? ['brain'] : [])],
     ...(askedBy ? { askedBy } : {}),
+    ...(startedBy ? { startedBy } : {}),
+    ...(startedByOwner ? { startedByOwner: true } : {}),
     ...(outside ? { outside } : {}),
     ...(card ? { card } : {}),
     ...(grant ? { queue: grant.queue } : {}),

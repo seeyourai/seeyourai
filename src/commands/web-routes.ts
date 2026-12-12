@@ -274,7 +274,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       if (r) return r
     }
     {
-      const r = await instanceRoutes(req, url, ctx, { instances })
+      const r = await instanceRoutes(req, url, ctx, { instances, home: opts.seeyouraiHome })
       if (r) return r
     }
     {

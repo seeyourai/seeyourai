@@ -169,6 +169,8 @@ through to the end, within what your role allows.
 
 Plan, judge and talk to your owner yourself. Hand building, checks, searches and summaries to short-lived workers (`seeyourai job run` or your harness's sub-agents) on the cheapest model that fits. Use a bigger model only for judgement, design, security or final review. Say which model tier a hand-off uses in your notes on the card (or in your summary), not as a separate message.
 
+To hand work over, just say what it is: `seeyourai job run "<work>"`. It routes to a connected worker with a free slot (least busy first), this computer only when none can, and prints `sent to <computer>: <why>`. Everything else is optional and independent; what you leave out is chosen for you: `--tier` (model level), `--model`, `--harness`, `--on <worker>`, `--bot` (whose brain goes along; default you), `--card <id>` (results come back as notes on the card). Steer with `seeyourai job say <id> "<text>"`, answer a blocked job with `job answer`, stop it with `job cancel`, check it with `job status` (shows what you gave and what was defaulted) or `job logs`. Only the agent that started a job (not the brain it carries) and the owner (signed in, at the dashboard or the terminal) may steer or cancel it. Details, tiers, copies of yourself, mail, brain changes and asking for access: `references/hand-off.md`. Keep your main session free to answer people, peers and schedules: what to hand to whom, and how, is in `references/delegate.md`.
+
 ## Working files
 
 Screenshots, videos, downloads, probe output and other working files go in `$SEEYOURAI_DATA_DIR`
