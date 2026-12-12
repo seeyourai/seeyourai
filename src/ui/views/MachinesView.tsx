@@ -218,7 +218,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
     }
   }
 
-  const runAction = async (request: { kind: 'update' | 'restart' } | { kind: 'agent'; agent: string; action: 'start' | 'stop' }) => {
+  const runAction = async (request: { kind: 'update' | 'restart' | 'resume' } | { kind: 'agent'; agent: string; action: 'start' | 'stop' }) => {
     const { kind } = request
     setConfirmKind(null)
     setBusy(kind)
@@ -226,7 +226,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
     setAuditWarning(false)
     try {
       const start = request.kind === 'agent' ? await api.workerAgent(worker.name, request.agent, request.action)
-        : kind === 'update' ? await api.workerUpdate(worker.name) : await api.workerRestart(worker.name)
+        : kind === 'update' ? await api.workerUpdate(worker.name) : kind === 'resume' ? await api.workerResume(worker.name) : await api.workerRestart(worker.name)
       let cmd = start.command
       setAuditWarning(cmd.auditWriteFailed === true)
       setWaitWords(commandWaitWords(kind, cmd.status, start.connected, worker.name))
@@ -245,6 +245,8 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
           setNote(workerUpdateResult(cmd))
         } else if (request.kind === 'agent') {
           setNote({ tone: 'ok', text: `${request.action === 'start' ? 'Started' : 'Stopped'} ${request.agent}` })
+        } else if (kind === 'resume') {
+          setNote({ tone: 'ok', text: 'Resumed: it is checking again before it takes jobs' })
         } else {
           setNote({ tone: 'ok', text: 'Restarted dashboard service' })
         }
@@ -288,6 +290,11 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
             </div>
           )
         })()}
+        {worker.selfCheck?.text && (
+          <div className={`small mt-1.5 ${worker.selfCheck.status === 'failed' ? 'text-err' : 'muted'}`} data-testid="worker-self-check">
+            {worker.selfCheck.text}
+          </div>
+        )}
         {worker.autoUpdate?.text && (
           <div className={`small mt-1.5 ${worker.autoUpdate.status === 'failed' || worker.autoUpdate.status === 'held' ? 'text-err' : 'muted'}`} data-testid="worker-auto-update">
             Auto-update: {worker.autoUpdate.text}
@@ -336,6 +343,11 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
           note={info?.aiSetup ? `Reported ${relative(info.aiSetup.readAt)}` : undefined} />
         {isOwner && (
           <div className="mt-3 flex flex-wrap gap-2">
+            {worker.selfCheck?.status === 'failed' && (
+              <Button size="sm" disabled={busy !== null} onClick={() => void runAction({ kind: 'resume' })} data-testid="worker-resume">
+                {busy === 'resume' ? (waitWords ?? 'Resuming…') : 'Resume'}
+              </Button>
+            )}
             <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void refresh()}>
               {busy === 'info' ? 'Refreshing…' : 'Refresh'}
             </Button>

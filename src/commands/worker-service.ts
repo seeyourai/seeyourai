@@ -43,6 +43,8 @@ export interface WorkerServiceOpts {
   /** No contact with the primary for this long, outside a job, and the loop is taken as stuck (default WORKER_STALL_MS). */
   stallMs?: number
   /** The worker loop itself (tests drive its job and instance events by hand). */
+  /** Check a real job works on each new release before taking work (the daemon turns it on; tests leave it off, so no real Claude Code starts). */
+  selfCheck?: RunDeps['selfCheck']
   runLoop?: typeof runWorker
 }
 
@@ -145,6 +147,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
         env: o.env ?? process.env,
         userHome: o.userHome ?? homedir(),
         botDirs,
+        ...(o.selfCheck ? { selfCheck: o.selfCheck } : {}),
         signal: ac.signal,
         waitS: o.waitS,
         log,
@@ -159,7 +162,8 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
         },
         onConnected: () => { lastError = null },
         onJobLoop: e => {
-          if (e === 'answered') { lastPollAt = now(); contactAt = lastPollAt }
+          if (e === 'held') contactAt = now()
+          else if (e === 'answered') { lastPollAt = now(); contactAt = lastPollAt }
           else if (e === 'job-start') inJob = true
           else if (e === 'job-end') { inJob = false; contactAt = now() }
           else if (e === 'instance-start') instances++

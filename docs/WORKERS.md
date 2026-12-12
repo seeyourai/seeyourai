@@ -522,6 +522,21 @@ seeyourai worker agent demo-linux start helperbot
   failed). A failed update is tried again an hour later, three times at most per release. Turn it off
   for the whole install with `seeyourai worker auto-update off` (owner at terminal) or the switch
   on the **Computers** page. Computers that are not enrolled workers are never asked.
+- **Self-check after an update.** The first time a worker starts on a release it has not checked
+  (after an auto-update, `worker update`, or any restart onto new code), and before it takes any
+  job, it runs a tiny job on its own machine through the normal job path ("Reply with the single
+  word PONG.", 2-minute limit, Claude Code). That catches what a test environment cannot: a broken
+  setup in the worker's real home. If it passes, `seeyourai worker list` and the **Computers** card
+  say "self-check passed on v…". If it fails, the worker pauses (the same pause as `seeyourai worker
+  stop`), the list and the card say "self-check failed on v…: <reason>", and you get one alert
+  through your agents' operator channel. An update keeps no previous build and a worker never takes
+  an older release, so nothing is rolled back. The worker stays connected for commands but takes no
+  jobs. If Claude Code on that computer is signed out or out of plan, the reason says so (sign in or
+  check the plan; the release is fine). To resume, press **Resume** on the worker's card on the
+  **Computers** page (owner only, shown while it is paused for a failed check), or run
+  `seeyourai worker start` on that computer. Both do the same: clear the pause and the failure and
+  check again. A worker you paused yourself with `seeyourai worker stop` is not running, so it is
+  resumed on that computer only.
 - Every management action is logged on both sides (`<home>/worker-commands/audit.log` on the primary
   instance, `<home>/worker/manage.log` on the worker).
 

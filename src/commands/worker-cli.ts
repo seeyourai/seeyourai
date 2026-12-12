@@ -208,7 +208,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
           const state = !l || l.lastSeen === null ? 'not heard from yet' : l.connected ? 'connected' : `last seen ${ago(now() - l.lastSeen)}`
           const bits = [state, l?.jobId ? `job ${l.jobId}` : 'no job', l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null].filter(Boolean)
           const a = auto[w.name]?.enrollment === w.tokenHash ? autoUpdateWords(auto[w.name], e => commandErrorWords(e, w.name)) : null
-          return `  ${w.name}  ${bits.join(' · ')}  · since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}`
+          return `  ${w.name}  ${bits.join(' · ')}  · since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}${l?.selfCheck ? `  · ${l.selfCheck}` : ''}`
         }))
         lines.push(workerAutoUpdateOn(loadGlobalConfig(d.home))
           ? 'Auto-update: on. A worker behind this computer\'s release is updated to it once no job is running (turn off: seeyourai worker auto-update off).'
@@ -393,7 +393,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const state = svc
         ? (svc.running && svc.retryAt !== undefined
           ? `reconnecting (${svc.lastError ?? 'the last try failed'}; next try in ${Math.max(0, Math.round((svc.retryAt - now()) / 1000))} s)`
-          : (svc.running ? 'running' : paused ? 'paused' : 'stopped') + (svc.lastError ? ` (${svc.lastError})` : ''))
+          : (svc.running ? (paused ? 'paused (taking no jobs; seeyourai worker start resumes it)' : 'running') : paused ? 'paused' : 'stopped') + (svc.lastError ? ` (${svc.lastError})` : ''))
         : (paused ? 'paused (dashboard service is not running)' : 'not running (dashboard service is not running)')
       const lastPoll = svc && 'lastPollAt' in svc
         ? [`Last answer from the primary: ${svc.lastPollAt ? `${Math.max(0, Math.round((now() - svc.lastPollAt) / 1000))} s ago` : 'none yet'}`]

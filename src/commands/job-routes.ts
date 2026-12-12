@@ -56,6 +56,9 @@ import { DEFAULT_TIMEOUT_S, isFinal, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, wit
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { hostname } from 'node:os'
 import { isWorkerPath, verifiedBodies, WORKER_API } from '../lib/jobs/worker-auth.ts'
+import { alertSelfCheckOnce, selfCheckWords } from '../lib/jobs/worker-self-check.ts'
+import { resolveAlertContext } from './ops-alert.ts'
+import { notify } from './notify.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
@@ -108,6 +111,8 @@ export interface JobRouteOpts {
   /** This computer's own job runner (commands/local-jobs.ts); absent = not available here. */
   localJobs?: LocalJobRunner
   workerCommands?: WorkerCommandService
+  /** Tell the owner (the operator channel of this computer's agents); false = no channel. Tests give a fake. */
+  ownerAlert?: (message: string) => Promise<boolean>
   /** Where workers reach this computer and the certificate pin, for a join link; absent = no worker port here. */
   workerEndpoint?: WorkerEndpoint
   /** Tailscale, for the names Add worker suggests; tests pass a fake. */
@@ -239,6 +244,13 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const info = parseWorkerInfo(await body(req))
     if (!info) return no('expected worker info', 400)
     await o.workerCommands.reportInfo(worker, info, enrollment)
+    // A worker whose self-check failed is paused: the owner hears of it once per release (worker-self-check.ts).
+    await alertSelfCheckOnce(homeOf(o), worker, info.selfCheck, o.ownerAlert ?? (async message => {
+      const alertCtx = await resolveAlertContext(homeOf(o), assets().root())
+      if (!alertCtx) return false
+      await notify(alertCtx, message)
+      return true
+    })).catch(() => {})
     return Response.json({ ok: true }, nostore)
   }
   if (p === `${WORKER_API}commands/next`) {
@@ -355,6 +367,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
         lastSeen: cached.lastSeen,
         info: isOwnerSession(ctx) ? cached.info : null,
         // Owner only: it names releases, as info does.
+        selfCheck: isOwnerSession(ctx) && cached.info?.selfCheck ? { status: cached.info.selfCheck.status, text: selfCheckWords(cached.info.selfCheck) } : null,
         autoUpdate: a && isOwnerSession(ctx) ? { status: a.status, target: a.target, at: a.at, text: autoUpdateWords(a, e => commandErrorWords(e, w.name)) } : null,
       }
     }))
@@ -442,7 +455,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (done.status === 'failed') return no((done.error ?? 'info failed') + warning, 502)
     return Response.json({ worker: name, info: done.result, command: publicWorkerCommand(done) }, nostore)
   }
-  const wm = /^\/api\/workers\/([^/]+)\/(update|restart|agent)$/.exec(p)
+  const wm = /^\/api\/workers\/([^/]+)\/(update|restart|agent|resume)$/.exec(p)
   if (wm) {
     if (req.method !== 'POST') return no('POST only', 405)
     const owner = requireOwner(ctx)
@@ -450,7 +463,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (!o.workerCommands) return no('worker management is not available', 404)
     const name = decodeURIComponent(wm[1]!).trim().toLowerCase()
     if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
-    const kind = wm[2] as 'update' | 'restart' | 'agent'
+    const kind = wm[2] as 'update' | 'restart' | 'agent' | 'resume'
     let enq: Awaited<ReturnType<WorkerCommandService['enqueue']>>
     if (kind === 'agent') {
       const b = await body(req)

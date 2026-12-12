@@ -4,13 +4,14 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commandsDir, parseWorkerInfo, readSeen } from './worker-commands.ts'
+import { selfCheckWords } from './worker-self-check.ts'
 import { jobsDir } from './job-files.ts'
 import { WORKER_NAME_RE } from './worker-tokens.ts'
 
 /** A worker heard from this recently counts as connected (the same window the dashboard uses). */
 export const CONNECTED_MS = 60_000
 
-export interface WorkerLine { connected: boolean; lastSeen: number | null; jobId: string | null; version: string | null; harnesses: string[] }
+export interface WorkerLine { connected: boolean; lastSeen: number | null; jobId: string | null; version: string | null; harnesses: string[]; selfCheck: string | null }
 
 const ACTIVE = new Set(['claimed', 'running'])
 
@@ -29,6 +30,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
   for (const w of workers) {
     let version: string | null = null
     let harnesses: string[] = []
+    let selfCheck: string | null = null
     let seen = 0
     if (WORKER_NAME_RE.test(w.name)) {
       try {
@@ -37,6 +39,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
         if (info) {
           version = /^[0-9A-Za-z.+-]{1,40}$/.test(info.version) ? info.version : 'unknown'
           harnesses = (Object.entries(info.harnesses) as [string, boolean][]).filter(([, ok]) => ok).map(([k]) => k === 'antigravity' ? 'agy' : k)
+          selfCheck = selfCheckWords(info.selfCheck)
           seen = typeof p.savedAt === 'number' ? p.savedAt : 0
         }
       } catch { /* never reported */ }
@@ -44,7 +47,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
     seen = Math.max(seen, polled[w.tokenHash] ?? 0)
     const active = jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status)).sort((a, b) => b.beatAt - a.beatAt)[0]
     if (active) seen = Math.max(seen, active.beatAt)
-    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, version, harnesses })
+    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, version, harnesses, selfCheck })
   }
   return out
 }
