@@ -343,6 +343,8 @@ Full guide: [Instances you can talk to](WORKERS-INSTANCES.md).
 
 A job asked for by an agent goes with a small read-only package of that agent: its instructions, skills, the card, the list of its MCP servers and the memory notes the rules pick. The worker checks the package hash before unpacking it.
 
+**Standing worker instructions.** If the agent's folder has `jobs/WORKER.md` (plain markdown), its text goes into every package the agent sends, as `WORKER.md`, and the job sees it as standing instructions from its agent: after the agent's own instructions, before the task. An empty or missing file adds nothing. Up to 16 KB goes in; past that the file is cut at a line break and the package shows a warning. The Package tab lists it as "Standing worker instructions". Use it for whatever you want every worker to do right now, for example "end your answer with a Worker feedback section".
+
 Full guide: [The agent package](WORKERS-AGENT-PACKAGE.md).
 
 ## Questions, proposals and the end: the job tools

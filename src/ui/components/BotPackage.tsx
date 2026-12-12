@@ -97,6 +97,7 @@ export function PackageBody({ v, title, shared }: { v: PackageView; title: strin
   const byPath = (p: string) => v.files.find(f => f.path === p)
   const skillMd = (name: string) => byPath(`skills/${name}/SKILL.md`)
   const instructions = of('instructions')
+  const worker = of('worker')
   const notes = v.memoryNotes ?? []
   const index = of('memory').filter(f => f.path === 'memory/MEMORY.md' || f.path === 'memory/shared-MEMORY.md')
   const card = of('card')
@@ -141,6 +142,14 @@ export function PackageBody({ v, title, shared }: { v: PackageView; title: strin
           </Card>
         )}
       </Section>
+
+      {worker.length > 0 && (
+        <Section title="Standing worker instructions" note={bytes(sum(worker))} testid="package-worker">
+          <Card className="gap-0 p-2">
+            {worker.map(f => <ItemRow key={f.path} label={f.path} mono line="Extra instructions from the agent's jobs/WORKER.md, added to every job it sends." file={f} />)}
+          </Card>
+        </Section>
+      )}
 
       <Section title="What it can do" note={`${count(v.skills.length, 'skill')} · ${bytes(skillBytes)}`} testid="package-skills">
         {v.skills.length === 0 && v.leftOut.length === 0 && <div className={HINT}>No skills of its own go with it.</div>}

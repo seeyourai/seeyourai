@@ -6,7 +6,7 @@ import type { JobPackage } from './run-record.ts'
 /** The text of CLAUDE.md in a package: the instructions are in AGENTS.md (one copy, already the system prompt). Here so the page can spot it. */
 export const CLAUDE_MD_POINTER = 'The agent\'s instructions (its CLAUDE.md and AGENTS.md merged, one copy) are in AGENTS.md in this folder, and are already part of your system prompt.\n'
 
-export type PackagePart = 'manifest' | 'instructions' | 'skills' | 'memory' | 'card' | 'mcp'
+export type PackagePart = 'manifest' | 'instructions' | 'worker' | 'skills' | 'memory' | 'card' | 'mcp'
 
 /** One skill of the package as the owner audits it: its cleaned front matter, what cleaning took out, and its files. */
 export interface PackageSkillView { name: string; front: Record<string, string>; files: string[]; notes: string[] }

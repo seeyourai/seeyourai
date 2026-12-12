@@ -10,7 +10,7 @@ import { gzipSync } from 'node:zlib'
 import { defaultHarnessHome } from '../src/lib/core/harness-home.ts'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { buildAgentPackage, JOB_TOOL_NAMES, isSkillFile, redactMcpConfig, sanitizeSkillMd, SkillRefused, describePackage, linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage, type PackageAgent } from '../src/lib/jobs/agent-package.ts'
+import { buildAgentPackage, composeSystemPrompt, WORKER_FILE, JOB_TOOL_NAMES, isSkillFile, redactMcpConfig, sanitizeSkillMd, SkillRefused, describePackage, linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage, type PackageAgent } from '../src/lib/jobs/agent-package.ts'
 import { withKeyHelper } from '../src/lib/jobs/job-sdk.ts'
 import { checkInit } from '../src/lib/jobs/init-guard.ts'
 import { buildJobCommand, jobArgs, jobSettings } from '../src/lib/jobs/job-command.ts'
@@ -1330,5 +1330,40 @@ describe('skills that are links', () => {
     const b = await buildAgentPackage(agent, undefined, [], { jobId: 'j-q', now: NOW, tools: JOB_TOOL_NAMES, skipDirs: [join(top, 'home', 'runtime')] })
     expect(ps(b).some(p => p.startsWith('skills/'))).toBe(false)
     expect(b.warnings).toEqual([])
+  })
+})
+
+describe('standing worker instructions (jobs/WORKER.md)', () => {
+  const put = async (root: string, text: string) => { await mkdir(join(root, 'jobs'), { recursive: true }); await writeFile(join(root, WORKER_FILE), text) }
+  const entriesOf = (b: BuiltPackage) => readTarGz(b.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 })
+  const read = (b: BuiltPackage, p: string) => entriesOf(b).find(f => f.path === p)?.data.toString('utf8')
+
+  test('a missing or empty file adds nothing', async () => {
+    const { agent } = await makeAgent()
+    expect(paths(await build(agent, card()))).not.toContain('WORKER.md')
+    await put(agent.dir, '  \n\n')
+    expect(paths(await build(agent, card()))).not.toContain('WORKER.md')
+  })
+
+  test('the file goes in as its own part, after the instructions and before the footer in the prompt', async () => {
+    const { agent } = await makeAgent()
+    await put(agent.dir, 'End with a Worker feedback section.\n')
+    const b = await build(agent, card())
+    expect(b.parts.find(p => p.path === 'WORKER.md')?.part).toBe('worker')
+    expect(read(b, 'WORKER.md')).toBe('End with a Worker feedback section.\n')
+    const prompt = composeSystemPrompt(entriesOf(b), '/tmp/demo-dest')
+    const at = prompt.indexOf('End with a Worker feedback section.')
+    expect(at).toBeGreaterThan(prompt.indexOf('Rule one: be kind.'))
+    expect(at).toBeLessThan(prompt.indexOf('This is a job for the agent'))
+  })
+
+  test('past 16 KB it is cut at a line break, with a warning', async () => {
+    const { agent } = await makeAgent()
+    await put(agent.dir, 'Keep notes tidy.\n'.repeat(2000))
+    const b = await build(agent, card())
+    const got = read(b, 'WORKER.md')!
+    expect(Buffer.byteLength(got)).toBeLessThanOrEqual(PACKAGE_LIMITS.workerBytes)
+    expect(got.endsWith('Keep notes tidy.\n')).toBe(true)
+    expect(b.warnings.some(w => w.includes('standing worker instructions') && w.includes('over the 16 KB'))).toBe(true)
   })
 })
