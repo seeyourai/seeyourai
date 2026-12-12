@@ -1,0 +1,81 @@
+// `agent brain-check` portable-brain checks. Invented agent, temp folders.
+
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { homePathLines, portableChecks } from '../src/lib/bot/portable-checks.ts'
+
+const temps: string[] = []
+afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
+
+async function setup(files: Record<string, string>) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'syai-portable-')))
+  temps.push(root)
+  const botDir = join(root, 'helperbot')
+  const userHome = join(root, 'demo-home')
+  await mkdir(join(botDir, 'memory'), { recursive: true })
+  for (const [f, t] of Object.entries(files)) {
+    await mkdir(join(botDir, f, '..'), { recursive: true })
+    await writeFile(join(botDir, f), t)
+  }
+  const o = { home: join(root, 'home'), botDir, userHome, builtIn: [], knows: () => true }
+  return { o, botDir }
+}
+
+describe('portable checks', () => {
+  test('a clean brain gives nothing', async () => {
+    const { o } = await setup({ 'CLAUDE.md': 'I use ~/garden and memory/notes.md\n' })
+    expect(await portableChecks(o)).toEqual([])
+  })
+
+  test('absolute home paths are named per file; fenced code, history notes and other files are left alone', async () => {
+    const { o } = await setup({
+      'CLAUDE.md': 'Work in /Users/demo-user/garden now.\n',
+      'memory/seeds.md': '```\ncd /home/demo-user/garden\n```\n',
+      'memory/history-index.md': 'old /Users/demo-user/x/\n',
+      'schedules/water.md': 'run /home/demo-user/bin/water\nand /home/demo-user/bin/again\n',
+      '.claude/skills/log/SKILL.md': 'see /Users/demo-user/log/\n',
+    })
+    const found = (await portableChecks(o)).filter(f => f.text.includes('absolute home path'))
+    expect(found.map(f => f.where).sort()).toEqual(['.claude/skills/log/SKILL.md', 'CLAUDE.md', 'schedules/water.md'])
+    expect(found.find(f => f.where === 'schedules/water.md')!.text).toContain('lines 1, 2')
+    expect(found.every(f => f.fix.includes('~'))).toBe(true)
+  })
+
+  test('homePathLines skips fences', () => {
+    expect(homePathLines('a\n```\n/Users/x/y/\n```\n/home/x/z/')).toEqual([5])
+  })
+
+  test('memory/MEMORY.md imported from CLAUDE.md gives no finding', async () => {
+    const { o } = await setup({ 'CLAUDE.md': '# Helper\n  @memory/MEMORY.md  \n', 'memory/MEMORY.md': '- note\n' })
+    expect(await portableChecks(o)).toEqual([])
+  })
+
+  test('memory/MEMORY.md not imported is a finding naming the instruction file', async () => {
+    const { o } = await setup({ 'CLAUDE.md': 'see @memory/MEMORY.md.\n', 'memory/MEMORY.md': '- note\n' })
+    const found = await portableChecks(o)
+    expect(found).toHaveLength(1)
+    expect(found[0]!.where).toBe('CLAUDE.md')
+    expect(found[0]!.text).toContain('does not load memory/MEMORY.md')
+    expect(found[0]!.fix).toBe('Add a line `@memory/MEMORY.md` to CLAUDE.md.')
+  })
+
+  test('an agent with only AGENTS.md (not Claude Code) is not checked for the import', async () => {
+    const { o } = await setup({ 'AGENTS.md': 'hello\n', 'memory/MEMORY.md': '- note\n' })
+    expect(await portableChecks(o)).toEqual([])
+  })
+
+  test('no memory/MEMORY.md means no import finding', async () => {
+    const { o } = await setup({ 'CLAUDE.md': 'hello\n' })
+    expect(await portableChecks(o)).toEqual([])
+  })
+
+  test('a claude-memory folder is a second memory folder', async () => {
+    const { o, botDir } = await setup({})
+    await mkdir(join(botDir, 'claude-memory'))
+    const found = await portableChecks(o)
+    expect(found).toHaveLength(1)
+    expect(found[0]!.where).toBe('claude-memory')
+  })
+})
