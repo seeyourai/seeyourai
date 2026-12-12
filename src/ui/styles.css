@@ -328,37 +328,9 @@ html.chat-shell-on, html.chat-shell-on body { overflow: hidden; overscroll-behav
 @keyframes st-working { 0% { transform: scale(.6); opacity: .8; } 100% { transform: scale(1.35); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .st.working::after { animation: none; transform: none; opacity: .9; } }
 
-/* "Needs you": one line per problem. The words wrap; the button keeps its place. */
-.attn-list { margin-bottom: 6px; }
-.attn {
-  display: flex; gap: 12px; align-items: center; margin-bottom: 10px; padding: 12px 14px; border-radius: var(--radius);
-  background: linear-gradient(0deg, rgba(239,68,68,.07), rgba(239,68,68,.07)), var(--surface); border: 1px solid var(--attn-err-border);
-}
-.attn.warn { border-color: var(--attn-warn-border); background: linear-gradient(0deg, rgba(245,165,36,.06), rgba(245,165,36,.06)), var(--surface); }
-.attn .t { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.attn b { display: block; }
-.attn .small { display: block; }
-.attn-ic { font-size: 22px; flex: none; }
-.attn .btn { flex: none; }
-
 .hosthead { display: flex; align-items: center; gap: 8px; margin: 18px 2px 8px; font-size: 12px; color: var(--text-dim); flex-wrap: wrap; }
 .hosthead b { color: var(--text); font-family: var(--mono); font-weight: 600; }
 
-/* Home: Working on now / Queue. One block per bot; the bot's name, then its titles. */
-.wq-head { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: -6px 0 0; }
-.wq-head .sp { flex: 1 1 auto; }
-.wq-bot { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 44px; align-content: center; min-width: 0; font-size: 13px; color: var(--text); }
-.wq-bot b { font-family: var(--mono); font-weight: 600; }
-a.wq-bot:hover b { text-decoration: underline; }
-.wq-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 14px; line-height: 1.35; }
-.wq-list li { padding: 3px 0; overflow-wrap: anywhere; }
-.wq-numbered { counter-reset: none; }
-.wq-numbered li { display: flex; gap: 8px; }
-.wq-numbered li::before { content: attr(value) "."; flex: none; min-width: 1.6em; text-align: right; color: var(--text-faint); font-variant-numeric: tabular-nums; }
-.wq-list .wq-more { color: var(--text-faint); font-size: 12.5px; }
-.wq-numbered .wq-more::before { content: none; }
-.wq-card { color: inherit; display: inline-block; min-height: 28px; }
-.wq-card:hover { text-decoration: underline; }
 
 .botlist { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .botrow { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-top: 1px solid var(--border-soft); width: 100%; }

@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type HarnessUpdateInfo } from '../api.ts'
 import { comparable, peerUpdateLine, selfUpdateLine, workerUpdateLine, workerUpdateResult, type UpdatePhase, type WorkerFacts } from '../update-home.ts'
+import { Button } from './ui/button.tsx'
 import { WhatsNew } from './WhatsNew.tsx'
 import type { PeerAddr } from '../work-links.ts'
 
@@ -90,9 +91,9 @@ export function SelfUpdate({ u }: { u: ReturnType<typeof useSelfUpdate> }) {
   return (
     <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-[12.5px]" data-testid="self-update">
       <span className={TONE[line.tone]}>{line.text}</span>
-      {line.button && <button className="btn slim" onClick={() => void u.press(line.button!.kind)}>{line.button.label}</button>}
+      {line.button && <Button size="sm" onClick={() => void u.press(line.button!.kind)}>{line.button.label}</Button>}
       {line.button && u.info?.binary && comparable(u.info.version) && comparable(u.info.latest) && <WhatsNew from={u.info.version} to={u.info.latest} />}
-      {u.phase.kind === 'finished' && u.phase.run.outcome === 'updated' && <button className="btn slim ghost" onClick={() => location.reload()}>Reload now</button>}
+      {u.phase.kind === 'finished' && u.phase.run.outcome === 'updated' && <Button variant="outline" size="sm" onClick={() => location.reload()}>Reload now</Button>}
     </div>
   )
 }
@@ -105,7 +106,7 @@ export function PeerUpdate({ peer, newest, peers }: { peer: { name: string; vers
     <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-[12.5px] text-dim" data-testid="peer-update">
       <span>{line.text}</span>
       {comparable(peer.version) && comparable(newest) && <WhatsNew from={peer.version} to={newest} />}
-      {line.href ? <a className="btn slim ghost" href={line.href} target="_blank" rel="noopener noreferrer">Open its dashboard</a> : <span className="faint">update it on that computer</span>}
+      {line.href ? <Button asChild variant="outline" size="sm"><a href={line.href} target="_blank" rel="noopener noreferrer">Open its dashboard</a></Button> : <span className="faint">update it on that computer</span>}
     </div>
   )
 }
@@ -144,7 +145,7 @@ export function WorkerUpdate({ worker, newest, isOwner, onChanged }: { worker: W
       {line && !note && phase !== 'running' && (
         <>
           {line.canUpdate
-            ? <button className="btn slim" onClick={() => (phase === 'confirming' ? void run() : setPhase('confirming'))}>{phase === 'confirming' ? 'Update now?' : 'Update'}</button>
+            ? <Button size="sm" onClick={() => (phase === 'confirming' ? void run() : setPhase('confirming'))}>{phase === 'confirming' ? 'Update now?' : 'Update'}</Button>
             : <span className="faint">{worker.connected ? 'the owner can update it' : 'not connected'}</span>}
           <WhatsNew from={line.from} to={line.to} />
         </>

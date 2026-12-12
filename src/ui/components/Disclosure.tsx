@@ -4,6 +4,9 @@
 // Open or closed is remembered for the browser session (open-state.ts); a fresh visit starts closed.
 
 import { useState, type ReactNode } from 'react'
+import { Button } from './ui/button.tsx'
+import { Badge } from './ui/badge.tsx'
+import { cn } from '@/lib/utils'
 import { readOpen, sessionStore, writeOpen, type OpenStore } from '../open-state.ts'
 
 export function Disclosure({ id, title, count, alert = false, row = false, children, store, testid, defaultOpen }: {
@@ -27,11 +30,13 @@ export function Disclosure({ id, title, count, alert = false, row = false, child
   const body = `disc-${id}`
   return (
     <div data-testid={testid}>
-      <button type="button" className={`flex items-center gap-2 w-full min-h-11 ${row ? '' : 'mt-2.5'} px-0.5 border-0 bg-[transparent] cursor-pointer text-left text-[13px] text-dim`} aria-expanded={open} aria-controls={body} onClick={toggle}>
-        <span className={`flex-none w-3 text-center text-[11px] leading-none ${open ? 'rotate-90' : ''}`} aria-hidden>▸</span>
+      <Button type="button" variant="ghost" className={cn('h-11 w-full justify-start gap-2 px-0.5 text-[13px] hover:bg-transparent', !row && 'mt-2.5')} aria-expanded={open} aria-controls={body} onClick={toggle}>
+        <span className={cn('w-3 flex-none text-center text-[11px] leading-none', open && 'rotate-90')} aria-hidden>▸</span>
         <b className="font-mono font-semibold text-fg">{title}</b>
-        <span className={alert ? 'px-2 rounded-full border border-warn text-warn text-[11.5px] leading-[18px]' : 'text-dim'} data-testid="disclosure-count">{count}</span>
-      </button>
+        {alert
+          ? <Badge variant="warn" data-testid="disclosure-count">{count}</Badge>
+          : <span className="text-muted-foreground" data-testid="disclosure-count">{count}</span>}
+      </Button>
       <div id={body} hidden={!open}>{open ? children : null}</div>
     </div>
   )

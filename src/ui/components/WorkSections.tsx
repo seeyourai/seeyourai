@@ -20,7 +20,7 @@ import { ReachButtons } from './ReachButtons.tsx'
 /** A line: the card's title, a link to its page when it has one. */
 function Line({ b, id, title, waiting, peers }: { b: BotWork; id: string; title: string; waiting?: boolean; peers?: readonly PeerAddr[] }) {
   const to = cardUrl(b, id, peers)
-  return <>{to ? <Link className="wq-card" to={to}>{title}</Link> : title}{waiting && <> <NeedsYouChip /></>}</>
+  return <>{to ? <Link className="wq-card inline-block min-h-7 text-inherit hover:underline" to={to}>{title}</Link> : title}{waiting && <> <NeedsYouChip /></>}</>
 }
 
 export function Head({ b, peers }: { b: Pick<BotWork, 'bot' | 'host'>; peers?: readonly PeerAddr[] }) {
@@ -28,10 +28,10 @@ export function Head({ b, peers }: { b: Pick<BotWork, 'bot' | 'host'>; peers?: r
   const label = useBotLabel(qualify(b.bot, b.host), b.bot)
   const name = <><BotPicture bot={b.bot} host={b.host} size="sm" /><b title={label !== b.bot ? b.bot : undefined}>{label}</b></>
   return (
-    <div className="wq-head">
-      {to ? <Link className="wq-bot" to={to}>{name}{b.host && <span className="text-[11.5px] text-faint">on {b.host}</span>}</Link>
-        : <span className="wq-bot">{name}{b.host && <span className="text-[11.5px] text-faint">on {b.host}</span>}</span>}
-      <span className="sp" />
+    <div className="wq-head -mt-1.5 flex min-h-11 items-center gap-2">
+      {to ? <Link className="wq-bot group inline-flex min-h-11 min-w-0 flex-wrap content-center items-center gap-2 text-[13px] text-fg [&_b]:font-mono [&_b]:font-semibold hover:[&_b]:underline" to={to}>{name}{b.host && <span className="text-[11.5px] text-faint">on {b.host}</span>}</Link>
+        : <span className="wq-bot inline-flex min-h-11 min-w-0 flex-wrap content-center items-center gap-2 text-[13px] text-fg [&_b]:font-mono [&_b]:font-semibold">{name}{b.host && <span className="text-[11.5px] text-faint">on {b.host}</span>}</span>}
+      <span className="flex-1" />
       <ReachButtons bot={b.bot} host={b.host} peers={peers} />
     </div>
   )
@@ -52,8 +52,8 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
   const queueBots = bots.filter(b => b.counts.queue > 0)
   const shown = fold ? bots.filter(b => b.counts.now > 0 || b.counts.queue > 0) : nowBots
   if (quiet && !nowBots.length && !queueBots.length) return null
-  const more = (shown: number, total: number) => total > shown ? <li className="wq-more">+{total - shown} more</li> : null
-  const queueOf = (b: BotWork) => <ol className="wq-list wq-numbered">{b.queue.map((t, i) => <li key={t.id + t.title} value={t.position ?? i + 1}><Line b={b} id={t.id} title={t.title} waiting={t.waiting} peers={peers} /></li>)}{more(b.queue.length, b.counts.queue)}</ol>
+  const more = (shown: number, total: number) => total > shown ? <li className="wq-more py-[3px] text-[12.5px] text-faint before:content-none">+{total - shown} more</li> : null
+  const queueOf = (b: BotWork) => <ol className="wq-list wq-numbered m-0 mt-1.5 list-none p-0 text-sm leading-[1.35]">{b.queue.map((t, i) => <li key={t.id + t.title} value={t.position ?? i + 1} className="flex gap-2 py-[3px] [overflow-wrap:anywhere] before:min-w-[1.6em] before:flex-none before:text-right before:text-faint before:tabular-nums before:content-[attr(value)'.']"><Line b={b} id={t.id} title={t.title} waiting={t.waiting} peers={peers} /></li>)}{more(b.queue.length, b.counts.queue)}</ol>
   const keyOf = (b: BotWork) => `${b.host ?? ''}/${b.bot}`
   return (
     <div className="wq" data-testid="work-summary">
@@ -65,7 +65,7 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
               <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={keyOf(b)} data-testid="work-bot">
                 {named && <Head b={b} peers={peers} />}
                 {b.counts.now > 0
-                  ? <ul className="wq-list">{b.now.map(t => <li key={t.id + t.title}><Line b={b} id={t.id} title={t.title} waiting={t.waiting} peers={peers} /></li>)}{more(b.now.length, b.counts.now)}</ul>
+                  ? <ul className="wq-list m-0 mt-1.5 list-none p-0 text-sm leading-[1.35]">{b.now.map(t => <li key={t.id + t.title} className="py-[3px] [overflow-wrap:anywhere]"><Line b={b} id={t.id} title={t.title} waiting={t.waiting} peers={peers} /></li>)}{more(b.now.length, b.counts.now)}</ul>
                   : <p className="mt-1.5 mb-0 text-[13px] text-faint">Nothing in progress.</p>}
                 {fold && b.counts.queue > 0 && (
                   <Disclosure id={`home-queued-${b.host ?? 'here'}-${b.bot}`} title="Queued" count={b.counts.queue} row testid="queued-fold" defaultOpen={queueOpen}>{queueOf(b)}</Disclosure>
