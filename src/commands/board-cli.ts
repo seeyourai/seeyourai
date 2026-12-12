@@ -10,7 +10,7 @@
 //    The reason is kept on the card and on its feed line.)
 //   start <id> [--as WORKER]             move it to In Progress, and assign it to the bot (or WORKER)
 //   note <id> "<text>"                   add a dated note to the card
-//   done <id>                            move it to Done
+//   done <id> [--force]                  move it to Done (a card with a pull request needs it merged or green; --force overrides, with a note)
 //   move <id> "<status>"                 move it to another status
 //   queue <id> --top | --after <otherId> | --position <n>   its place among the cards with its status
 //   idea "<title>" [--description D]     note an idea (a Backlog.md draft), not in the queue yet
@@ -25,6 +25,7 @@
 // folder the current directory is in. This file takes the clock, the environment and the
 // directory as parameters and returns the text, so a test runs it without a process.
 
+import type { PrCheckOpts } from '../lib/bot/board-pr-checks.ts'
 import { realpath } from 'node:fs/promises'
 import { sep } from 'node:path'
 import { botRefs, resolveBotRef, type BotRef } from '../lib/bot/bot-roster.ts'
@@ -44,6 +45,8 @@ export interface BoardCliDeps {
   now: () => Date
   /** The feed file's limits; a test passes small ones. */
   feed?: FeedLimits
+  /** How a card's pull request is checked before Done (gh, clock, cache); a test passes its own. */
+  prChecks?: PrCheckOpts
   /** The other computers' work, for `summary` (the dashboard's /api/board/work); absent = this computer only. */
   remote?: () => Promise<RemoteWork | null>
 }
@@ -203,14 +206,14 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   }
   const edits = verb === 'edit'
   const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
-    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all', 'mine'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
+    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all', 'mine'] : verb === 'done' || verb === 'move' ? ['force'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
   const bot = await boardBot(one(p, 'bot'), d)
   // A call from inside an agent's session (BOT_NAME) is that agent: it may only use a board it is listed on, or one with no list.
   // The owner's own CLI has no BOT_NAME and is never limited.
   const caller = d.env.BOT_NAME?.trim() || null
   if (caller) { const no = accessRefusal(boardDir(bot.dir), caller); if (no) throw new CliError(no) }
   const board = await loadBoard(bot.dir, bot.name)
-  const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed }))
+  const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed, ...(d.prChecks ? { prChecks: d.prChecks } : {}) }))
   const said = (one(p, 'why') ?? one(p, 'reason'))?.trim()
   const why = said ? { why: said } : {}
   const extra = (n: number) => { if (p.pos.length > n) throw new CliError(`too many arguments for '${verb}'`) }
@@ -273,7 +276,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
         for (const url of p.vals.link ?? []) lines.push(capital((await act({ action: 'link', id: t.id, url })).summary || `${t.id} already has ${url}.`))
         return lines.length ? lines.join('\n') : `${t.id} is already ${board.doneStatus}.`
       }
-      return capital((await act({ action: 'done', id: t.id, ...why, ...(p.vals.link ? { links: p.vals.link } : {}) })).summary)
+      return capital((await act({ action: 'done', id: t.id, ...why, ...(p.flags.has('force') ? { force: true } : {}), ...(p.vals.link ? { links: p.vals.link } : {}) })).summary)
     }
     case 'move': {
       extra(2)
@@ -281,7 +284,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
       if (p.pos[1] === undefined) throw new CliError('move to which status? seeyourai board move <id> "<status>"')
       const to = statusIn(board, p.pos[1])
       if (t.status === to) return `${t.id} is already ${to}.`
-      return capital((await act({ action: 'move', id: t.id, status: to, ...why })).summary)
+      return capital((await act({ action: 'move', id: t.id, status: to, ...why, ...(p.flags.has('force') ? { force: true } : {}) })).summary)
     }
     case 'note': {
       const t = cardIn(board, p.pos[0], { ideas: true })

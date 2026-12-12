@@ -53,8 +53,9 @@ export interface Board {
 export type BoardAction =
   | { action: 'add'; title: string; description?: string; status?: string; assignee?: string[]; labels?: string[]; priority?: string; why?: string; links?: string[] }
   | { action: 'edit'; id: string; title?: string; description?: string; assignee?: string[]; labels?: string[]; dependencies?: string[]; priority?: string }
-  | { action: 'move'; id: string; status: string; index?: number; why?: string }
-  | { action: 'done'; id: string; why?: string; links?: string[] }
+  | { action: 'move'; id: string; status: string; index?: number; why?: string; force?: boolean }
+  /** `force`: Done even when the pull request on the card is not merged or green (a note says it was forced). */
+  | { action: 'done'; id: string; why?: string; links?: string[]; force?: boolean }
   /** Add a web link to a card (with an optional label), or take it off (`remove`). */
   | { action: 'link'; id: string; url: string; label?: string; remove?: boolean }
   | { action: 'note'; id: string; text: string }
