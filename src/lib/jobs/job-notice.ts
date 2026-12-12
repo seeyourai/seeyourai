@@ -2,7 +2,7 @@
 // how a job ended, and the quiet hours; the harness sends it (jobs-service in job-files.ts), never the model,
 // so it cannot be forgotten, and never for progress. A job's own words in it are data and are quoted short.
 
-import { computerLabel, displayStatus } from './run-record.ts'
+import { computerLabel, displayStatus, harnessBillingLabel } from './run-record.ts'
 import { isFinal, type Job, type JobEvent } from './job-store.ts'
 import { diffStatSummary } from './diff-stat.ts'
 
@@ -79,12 +79,12 @@ export function minutesWords(ms: number): string {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
 }
 
-/** The notice, written to stand alone: "SYA-12 *Fix the call button*: PR #340 ready (job on demo-linux, 14 min)." */
+/** The notice, written to stand alone: "SYA-12 *Fix the call button*: PR #340 ready (job on demo-linux, Claude Code · plan, 14 min)." */
 export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; events: readonly JobEvent[] }): string {
   const { job, kind } = o
   const head = job.card ? `${job.card.id}${o.title ? ` *${oneLine(o.title, 80)}*` : ''}` : `job ${job.id}`
   const took = minutesWords((job.endedAt ?? job.createdAt) - (job.startedAt ?? job.claimedAt ?? job.createdAt))
-  const where = `(job on ${computerLabel(job.worker)}, ${took})`
+  const where = `(job on ${computerLabel(job.worker)}, ${harnessBillingLabel(job)}, ${took})`
   // What its commits changed, in our own numbers only (no file names: those are the job's words): "Commits: 3 files changed, +120 -14."
   const changed = job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : ''
   switch (kind) {

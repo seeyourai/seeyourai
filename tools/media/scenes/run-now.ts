@@ -47,6 +47,21 @@ export const scenes: Scene[] = [
       await env.settle(page, { network: false })
       return await page.screenshot({ type: 'png' })
     } },
+  // Harness, open on a phone: Claude Code on the plan, or Claude Agent SDK on an API key with its cap.
+  { name: 'run-now-harness-phone', file: 'run-now-harness-phone.webp', stage: 'board',
+    about: "A card's page with Harness open: Claude Code (your plan) and Claude Agent SDK (API key, billed per token, up to $5) as two separate options, the SDK with its one line (phone)",
+    async shoot(env: SceneEnv) {
+      const answer = { ...jobsOf([]), '**/api/jobs/terms**': { billed: true, maxBudgetUsd: 5, maxTurns: 100, keyFrom: 'agent' } }
+      const page = await env.page({ url: `${env.url}/bot/helperbot/task/task-7`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce', answer })
+      await until(page, `${drawn} && !!document.querySelector('[data-testid="run-now-button"]') && !!document.querySelector('[aria-label="Harness"]')`, false, 'Harness')
+      const pick = page.getByRole('combobox', { name: 'Harness' })
+      await pick.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 200))
+      await pick.focus()
+      await page.keyboard.press('ArrowDown')
+      await until(page, `document.querySelectorAll('[role=option]').length >= 2 && ${text('Claude Agent SDK — API key, billed per token, up to $5')}`, false, 'the Harness list')
+      await env.settle(page, { network: false })
+      return await page.screenshot({ type: 'png' })
+    } },
   // Where, open on a phone: demo-linux has no credit left on its meter, so it is greyed out with the reason until it has some.
   { name: 'run-now-where-no-credit-phone', file: 'run-now-where-no-credit-phone.webp', stage: 'board',
     about: "A card's page with Where open: This computer, and demo-linux greyed out with 'limit reached, back Dec 15 22:34' because its tool is out of credit (phone)",

@@ -463,6 +463,8 @@ describe('the command line and the panel', () => {
 
   test('the panel sends the choices as typed and says what is ready', () => {
     expect(queueRequest('helperbot', DEFAULT_FORM)).toEqual({ bot: 'helperbot', window: 'overnight', slots: '2', maxJobs: '10', maxUsd: '10', stopAtPlan: '90' })
+    expect(queueRequest('helperbot', { ...DEFAULT_FORM, runner: 'agent-sdk' })).toEqual({ bot: 'helperbot', window: 'overnight', slots: '2', maxJobs: '10', maxUsd: '10', stopAtPlan: '90', runner: 'agent-sdk' })
+    expect(parseQueueOptions(queueRequest('helperbot', { ...DEFAULT_FORM, runner: 'agent-sdk' }), 'helperbot')).toMatchObject({ ok: true, options: { runner: 'agent-sdk' } })
     expect(parseQueueOptions(queueRequest('helperbot', { ...DEFAULT_FORM, window: 'now', maxUsd: ' 3 ' }), 'helperbot')).toMatchObject({ ok: true, options: { window: { kind: 'now' }, maxUsd: 3 } })
     expect(readyWords(0)).toMatch(/No card is ready/)
     expect(readyWords(1)).toMatch(/^1 card is ready/)

@@ -134,7 +134,7 @@ export function createWorkQueue(d: WorkQueueDeps): WorkQueue {
       if (!next) return open > 0 ? null : 'empty'
       const why = await cannotStart(run, next, mine, decl, owner)
       if (why) { run.skipped.push({ card: next.id, reason: why }); await saveRun(d.home, run); continue }
-      const r = await d.start(o.bot, next.id, { queue: run.id, apiKey: run.apiKey, remainingUsd: Math.max(0, o.maxUsd - usdCommitted(mine)) })
+      const r = await d.start(o.bot, next.id, { queue: run.id, apiKey: run.apiKey, remainingUsd: Math.max(0, o.maxUsd - usdCommitted(mine)), ...(o.runner ? { runner: o.runner } : {}) })
       if (!r.ok) { run.skipped.push({ card: next.id, reason: r.error }); await saveRun(d.home, run); continue }
       run.jobs.push({ id: r.job.id, card: next.id, title: next.title, at: now() })
       mine.push(r.job)
@@ -144,7 +144,7 @@ export function createWorkQueue(d: WorkQueueDeps): WorkQueue {
 
   /** A reason this card cannot be taken by this run, in words; null = it can. */
   async function cannotStart(run: QueueRun, t: BoardTask, mine: Job[], decl: Record<string, string | undefined> | undefined, owner: { maxBudgetUsd?: number; maxTurns?: number } | undefined): Promise<string | null> {
-    const pick = chooseRunner({ card: t, ...(decl?.BOT_HARNESS ? { agentHarness: decl.BOT_HARNESS } : {}) })
+    const pick = chooseRunner({ ...(run.options.runner ? { asked: run.options.runner } : {}), card: t, ...(decl?.BOT_HARNESS ? { agentHarness: decl.BOT_HARNESS } : {}) })
     if (!pick.ok) return pick.error
     if (pick.runner !== 'agent-sdk') return null
     if (!run.apiKey) return 'it runs on an API key, and this run was not started from an owner session'

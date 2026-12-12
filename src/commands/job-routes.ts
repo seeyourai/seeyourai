@@ -614,6 +614,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       // Run with: a tier or a model, checked by the same code as the CLI's --tier and --model.
       ...(typeof b.tier === 'string' && b.tier ? { tier: b.tier } : {}),
       ...(typeof b.model === 'string' && b.model ? { model: b.model } : {}),
+      ...(typeof b.runner === 'string' && b.runner ? { runner: b.runner } : b.harness === 'claude-agent-sdk' ? { runner: 'agent-sdk' } : {}),
       ...(typeof b.maxBudgetUsd === 'number' ? { shownBudgetUsd: b.maxBudgetUsd } : {}),
       ...(typeof b.maxTurns === 'number' ? { shownTurns: b.maxTurns } : {}),
     })
@@ -804,11 +805,11 @@ async function requireOwnerTerminal(req: Request, ctx: RouteCtx, o: JobRouteOpts
  * (worked out here, with the owner's own ceilings) is more than that is refused. Never reachable from a request: only the
  * queue service builds one.
  */
-export interface QueueGrant { queue: string; apiKey: boolean; remainingUsd?: number }
+export interface QueueGrant { queue: string; apiKey: boolean; remainingUsd?: number; runner?: RunnerChoice }
 
 /** One card of a queue run as a job, through the same checks as Run now (card, runner, where, package). */
 export async function startQueuedJob(o: JobRouteOpts, bot: string, card: string, grant: QueueGrant): Promise<{ ok: true; job: Job } | { ok: false; error: string }> {
-  const res = await createJob(new Request('http://127.0.0.1/api/jobs'), { access: 'full', via: 'loopback' }, o, { bot, card }, grant)
+  const res = await createJob(new Request('http://127.0.0.1/api/jobs'), { access: 'full', via: 'loopback' }, o, { bot, card, ...(grant.runner ? { runner: grant.runner } : {}) }, grant)
   const b = (await res.json().catch(() => null)) as { job?: Job; error?: string } | null
   return res.ok && b?.job ? { ok: true, job: b.job } : { ok: false, error: b?.error ?? `refused (${res.status})` }
 }
@@ -1202,7 +1203,9 @@ async function sdkTerms(url: URL, o: JobRouteOpts): Promise<Response> {
     if (!pick.idea) cardTask = pick.card
   }
   const decl = o.botsDir ? await readFile(botEnvPath(o.botsDir, ref.name), 'utf8').then(parseEnvFile, () => undefined) : undefined
-  const pick = chooseRunner({ ...(cardTask ? { card: cardTask } : {}), ...(decl?.BOT_HARNESS ? { agentHarness: decl.BOT_HARNESS } : {}) })
+  const askedRaw = url.searchParams.get('runner') ?? undefined
+  if (askedRaw !== undefined && !isRunnerChoice(askedRaw)) return no(`runner must be one of ${RUNNER_CHOICES.join(', ')}`, 400)
+  const pick = chooseRunner({ ...(askedRaw ? { asked: askedRaw } : {}), ...(cardTask ? { card: cardTask } : {}), ...(decl?.BOT_HARNESS ? { agentHarness: decl.BOT_HARNESS } : {}) })
   if (!pick.ok || pick.runner !== 'agent-sdk') return Response.json({ billed: false }, nostore)
   const limits = jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(decl ? { decl } : {}), owner: await readOwnerLimits(homeOf(o)) })
   const worker = (cardTask && cardWorker(cardTask)) || LOCAL_WORKER

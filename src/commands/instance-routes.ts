@@ -50,7 +50,9 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     // An agent's own start always names a worker: its copy here is started with the CLI.
     if (!str('agent') || !str('task') || (!str('on') && !isOwner)) return no('send {agent, task, on}: an instance on this computer is started with the CLI there', 400)
     if (str('tier') && !isOwner) return no('a tier is the owner\'s to choose', 403)
-    const r = await o.instances.start({ agent: str('agent'), task: str('task'), ...(str('on') ? { on: str('on') } : {}), ...(str('tier') ? { tier: str('tier') } : {}), ...(str('tool') ? { tool: str('tool') } : {}), ...(ownerSessionRefusal(ctx) === null ? {} : { outside: 'agent' }) })
+    // A clone on the Agent SDK is billed to an API key: only the owner starts one (docs/WORKERS.md), never an agent for itself.
+    if (str('runner') && str('runner') !== 'claude-code' && !isOwner) return no('a clone billed to an API key (Agent SDK) is the owner\'s to start', 403, { reason: 'owner-only' })
+    const r = await o.instances.start({ agent: str('agent'), task: str('task'), ...(str('on') ? { on: str('on') } : {}), ...(str('tier') ? { tier: str('tier') } : {}), ...(str('tool') ? { tool: str('tool') } : {}), ...(str('runner') ? { runner: str('runner') } : {}), ...(ownerSessionRefusal(ctx) === null ? {} : { outside: 'agent' }) })
     if (!r.ok) return no(r.error, 409)
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: INSTANCE ${r.instance.id} of ${r.instance.agent} started ${str('on') ? `on ${str('on')}` : 'on this computer'} by ${ownerSessionRefusal(ctx) === null ? 'the owner' : `the agent ${r.instance.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
     return Response.json({ ok: true, instance: r.instance }, { status: 201, ...nostore })

@@ -119,6 +119,31 @@ export type JobEventView = { type: 'text' | 'tool' | 'progress' | 'note' | 'erro
 /** The record's runner label for a harness setting (none = Claude Code, the default); a harness it does not know is undefined, never guessed. */
 export const runnerOf = (h?: string): JobRunner | undefined => (!h || h === 'claude' ? 'claude-code' : ((JOB_RUNNERS as readonly string[]).includes(h) ? (h as JobRunner) : undefined))
 
+export const RUNNER_NAMES: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  'agent-sdk': 'Claude Agent SDK',
+  antigravity: 'Antigravity',
+  grok: 'Grok',
+  codex: 'Codex',
+  ollama: 'Ollama',
+}
+export const BILLING_NAMES: Record<string, string> = { plan: 'plan', 'api-key': 'API key' }
+
+/** Which harness ran and what paid for it: "Claude Agent SDK · API key · $0.42" or "Claude Code · plan". */
+export function harnessBillingLabel(j: Pick<RunRecordJob, 'runner' | 'harness' | 'billing' | 'costUsd'>): string {
+  const runner = j.runner ?? runnerOf(j.harness)
+  const name = (runner && RUNNER_NAMES[runner]) || 'unknown harness'
+  const billing = j.billing ?? (runner === 'agent-sdk' ? 'api-key' : undefined)
+  const paid = j.harness === 'ollama' || runner === 'ollama'
+    ? 'free (local)'
+    : billing
+      ? BILLING_NAMES[billing]!
+      : 'billing unknown'
+  const parts = [name, paid]
+  if (billing === 'api-key' && typeof j.costUsd === 'number') parts.push(`$${j.costUsd.toFixed(2)}`)
+  return parts.join(' · ')
+}
+
 /** A package is good for this long from the moment it is built; a queued job waits at most this long for a worker (job-store.ts sweep). */
 export const PACKAGE_TTL_MS = 3 * 60 * 60 * 1000
 

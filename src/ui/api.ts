@@ -1220,7 +1220,7 @@ export const api = {
   /** The running instances (copies you can talk to) of an agent. */
   instances: (bot: string) => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}`),
   /** The owner's Start a copy: on a worker (`on`), or on this computer (with an optional tier). */
-  startInstance: (body: { agent: string; task: string; on?: string; tier?: string }) => postJSON<{ ok: true; instance: InstanceBrief }>('/api/instances', body),
+  startInstance: (body: { agent: string; task: string; on?: string; tier?: string; tool?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ ok: true; instance: InstanceBrief }>('/api/instances', body),
   /** The owner's End button. */
   endInstance: (id: string) => postJSON<{ ok: true; id: string }>(`/api/instances/${encodeURIComponent(id)}/end`, {}),
   /** A message typed to an instance: sent in its own thread, which the dashboard types into its pane. */
@@ -1644,7 +1644,7 @@ export const api = {
     postJSON<{ ok: true; name: string; hidden: boolean }>(hidden ? '/api/peers/hide' : '/api/peers/unhide', { name }),
   workers: () => getJSON<WorkersResponse>('/api/workers'),
   /** What Run now would be billed with, before the press (GET /api/jobs/terms). */
-  jobTerms: (bot: string, card: string) => getJSON<JobTerms>(`/api/jobs/terms?${new URLSearchParams({ bot, card })}`),
+  jobTerms: (bot: string, card: string, runner?: 'claude-code' | 'agent-sdk') => getJSON<JobTerms>(`/api/jobs/terms?${new URLSearchParams({ bot, card, ...(runner ? { runner } : {}) })}`),
   /** Runs (job records) of an agent, a card or a computer. */
   jobs: (f: { agent?: string; card?: string; worker?: string }) =>
     getJSON<{ jobs: Job[] }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
@@ -1654,7 +1654,7 @@ export const api = {
     postJSON<{ ok: true; computer: string; local?: boolean; label?: boolean; harness?: string; model?: string | null; tier?: string | null; reason: string } | { ok: false; why: string }>('/api/jobs/placement', { bot, card, ...asked }),
   /** Which tool is out of credit on which computer, from the meters already read (GET /api/jobs/credit). */
   jobCredit: () => getJSON<{ tools: { computer: string; local: boolean; harness: string; reason: string }[] }>('/api/jobs/credit'),
-  runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string; on?: string }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
+  runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string; on?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
   cancelJob: (id: string) => postJSON<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
   /** One run with its result, commits and questions, and its events from `after` (GET /api/jobs/<id>/events). The job's key is never in it. */
   jobDetail: (id: string, after = 0) => getJSON<{ job: JobFull; events: JobEventView[]; next: number }>(`/api/jobs/${encodeURIComponent(id)}/events?after=${after}`),

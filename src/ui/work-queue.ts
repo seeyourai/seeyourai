@@ -3,7 +3,7 @@
 
 import { DEFAULT_MAX_JOBS, DEFAULT_MAX_USD, DEFAULT_SLOTS, DEFAULT_STOP_AT_PLAN, OVERNIGHT } from '../lib/jobs/work-queue-defaults.ts'
 
-export interface QueueForm { window: 'overnight' | 'now'; slots: string; maxJobs: string; maxUsd: string; stopAtPlan: string }
+export interface QueueForm { window: 'overnight' | 'now'; slots: string; maxJobs: string; maxUsd: string; stopAtPlan: string; runner?: '' | 'claude-code' | 'agent-sdk' }
 
 export const DEFAULT_FORM: QueueForm = {
   window: 'overnight', slots: String(DEFAULT_SLOTS), maxJobs: String(DEFAULT_MAX_JOBS), maxUsd: String(DEFAULT_MAX_USD), stopAtPlan: String(DEFAULT_STOP_AT_PLAN),
@@ -18,7 +18,7 @@ export const SLOT_CHOICES = ['1', '2', '3', '4'] as const
 
 /** What a press sends: the choices as typed (the dashboard checks the numbers and says what is wrong in words). */
 export function queueRequest(bot: string, f: QueueForm): Record<string, string> {
-  return { bot, window: f.window, slots: f.slots, maxJobs: f.maxJobs.trim(), maxUsd: f.maxUsd.trim(), stopAtPlan: f.stopAtPlan.trim() }
+  return { bot, window: f.window, slots: f.slots, maxJobs: f.maxJobs.trim(), maxUsd: f.maxUsd.trim(), stopAtPlan: f.stopAtPlan.trim(), ...(f.runner ? { runner: f.runner } : {}) }
 }
 
 /** The line under the button: what is ready to be taken, and what it takes. */

@@ -28,6 +28,8 @@ export interface QueueOptions {
   maxUsd: number
   /** Stop taking cards when the weekly plan has been used this far (percent). */
   stopAtPlan: number
+  /** Optional runner override chosen for this queue run ('claude-code' or 'agent-sdk'). */
+  runner?: 'claude-code' | 'agent-sdk'
 }
 
 export type StopReason = 'jobs' | 'money' | 'hours' | 'window' | 'plan' | 'stopped' | 'empty' | 'access' | 'expired'

@@ -7,7 +7,7 @@
 // restart only the events not written yet are planned again, and nothing is written twice.
 
 import type { BoardAction } from '../bot/board-model.ts'
-import { displayStatus } from './run-record.ts'
+import { displayStatus, harnessBillingLabel } from './run-record.ts'
 import { isFinal, type Job, type JobCard, type JobEvent } from './job-store.ts'
 import { diffStatBlock } from './diff-stat.ts'
 
@@ -47,7 +47,7 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
   const id = card.id
 
   if (!next.started && job.status !== 'queued' && !(isFinal(job.status) && job.claimedAt === undefined)) {
-    actions.push({ action: 'note', id, text: `Started on ${job.worker}, job ${job.id}.` })
+    actions.push({ action: 'note', id, text: `Started on ${job.worker}, job ${job.id}. (${harnessBillingLabel(job)})` })
     next.started = true
   }
 
@@ -73,7 +73,7 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
     const result = job.result ? `\n\n${firstLines(job.result)}` : ''
     // What its commits changed, worked out by the worker (lib/jobs/diff-stat.ts): counts and the biggest files, never contents.
     const changed = job.diffStat ? `\n\nCommits: ${diffStatBlock(job.diffStat)}` : ''
-    actions.push({ action: 'note', id, text: `${head}${result}${changed}\n\nFull log: seeyourai job logs ${job.id}` })
+    actions.push({ action: 'note', id, text: `${head} (${harnessBillingLabel(job)})${result}${changed}\n\nFull log: seeyourai job logs ${job.id}` })
     next.closed = true
     next.written = events.length
   }

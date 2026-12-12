@@ -7,6 +7,7 @@ import { agyModel } from '../run-label.ts'
 import { botTerminalHref } from '../bot-tabs.ts'
 import type { PreflightItem, PreflightResult } from '../../lib/harness/preflight-types.ts'
 import { switchStatusLine, type HarnessSwitchStatus } from '../../lib/harness/switch-status.ts'
+import { AGENT_SDK_HINT, agentSdkOptionLabel, CLAUDE_CODE_OPTION_LABEL } from '../harness-choices.ts'
 import { choicesFor, choicesKey, modelAfterSwitch, received, type Loaded } from '../model-choices-state.ts'
 import { sameOllamaModel } from '../../lib/harness/ollama-models.ts'
 import { usePoll } from '../hooks.ts'
@@ -327,7 +328,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
     return () => { live = false; clearInterval(t) }
   }, [bot, current])
   // The harnesses that go in the dropdown: every one this computer has (and the current one, always).
-  const offered = (hs?.harnesses ?? []).filter(h => h.available || h.id === current).map(h => h.id).filter(id => id !== 'claude-agent-sdk')
+  const offered = (hs?.harnesses ?? []).filter(h => h.available || h.id === current).map(h => h.id)
   const askFor = [...new Set([current, target, ...offered])].filter(id => id !== 'claude-agent-sdk').join(',')
   useEffect(() => {
     let live = true
@@ -360,9 +361,13 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const SEP = '|'
   // The one dropdown: "harness · model", every model of every tool this computer has.
   const entries: { value: string; label: string; disabled?: boolean }[] = []
-  for (const h of hs ? offered : [current].filter(id => id !== 'claude-agent-sdk')) {
+  for (const h of hs ? offered : [current]) {
+    if (h === 'claude-agent-sdk') {
+      entries.push({ value: `${h}${SEP}`, label: agentSdkOptionLabel() })
+      continue
+    }
     const t = TOOLS[h]
-    const name = hs?.harnesses.find(x => x.id === h)?.label ?? t.name
+    const name = h === 'claude-code' ? CLAUDE_CODE_OPTION_LABEL : (hs?.harnesses.find(x => x.id === h)?.label ?? t.name)
     const list = choicesFor(lists[choicesKey(h, current)] ?? null, choicesKey(h, current))
     if (list === undefined) { entries.push({ value: `${h}${SEP}`, label: `${name} · Loading models…`, disabled: h !== target }); continue }
     const models = list?.models ?? []
@@ -371,9 +376,8 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
     for (const id of known) if (id && !mine.some(o => (h === 'ollama' ? sameOllamaModel(o.value, id) : o.value === id))) mine.push({ value: id, label: `${t.show(id)} (current)` })
     for (const o of mine) entries.push({ value: `${h}${SEP}${o.value}`, label: `${name} · ${o.label}` })
   }
-  if (target === 'claude-agent-sdk' || current === 'claude-agent-sdk') for (const id of ['claude-agent-sdk'] as const) if (hs?.harnesses.find(h => h.id === id && (h.available || id === current))) entries.push({ value: `${id}${SEP}`, label: 'Agent SDK · its own model setting' })
   const shown = entries.find(e => e.value.startsWith(`${target}${SEP}`) && same(e.value.slice(target.length + 1), pick))?.value ?? `${target}${SEP}${pick}`
-  const unavailable = (hs?.harnesses ?? []).filter(h => !h.available && h.id !== current && h.id !== 'claude-agent-sdk')
+  const unavailable = (hs?.harnesses ?? []).filter(h => !h.available && h.id !== current)
   const checked = pf?.key === pfKey && pf.result !== null
   const pfError = pf?.key === pfKey ? pf.error : undefined
   const blocked = switching && checked && pf!.result!.blocked
@@ -425,9 +429,10 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
           }} />
         </div>
         {target === 'codex' && <Choice label="Reasoning effort" value={effort} options={effortOptions} onChange={setEffort} />}
-        {(switching || target !== 'claude-agent-sdk') && <Button disabled={busy || loading || blocked || (switching && !checked) || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null && target !== 'claude-agent-sdk')} onClick={save}>{busy ? '…' : switching ? 'Switch & restart' : 'Save'}</Button>}
+        {(switching || target !== 'claude-agent-sdk') && <Button disabled={busy || (loading && target !== 'claude-agent-sdk') || blocked || (switching && !checked) || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null && target !== 'claude-agent-sdk')} onClick={save}>{busy ? '…' : switching ? 'Switch & restart' : 'Save'}</Button>}
       </div>
-      {unavailable.length > 0 && <div className={`${NOTE} mt-1`}>Not on this computer: {unavailable.map(h => `${h.label} (${h.reason ?? 'not available'})`).join('; ')}</div>}
+      {target === 'claude-agent-sdk' && <div className={`${NOTE} mt-1`} data-testid="runs-on-sdk-hint">{AGENT_SDK_HINT}</div>}
+      {unavailable.length > 0 && <div className={`${NOTE} mt-1`}>Not on this computer: {unavailable.map(h => `${h.id === 'claude-agent-sdk' ? agentSdkOptionLabel() : h.label} (${h.reason ?? 'not available'})`).join('; ')}</div>}
       {trustMissing && <label className={`${NOTE} mt-1.5 flex items-center gap-2`}><input type="checkbox" data-testid="trust-folder" checked={trustBox} disabled={busy} onChange={e => setTrustBox(e.target.checked)} />Trust this folder in {label(target)}</label>}
       {switching && <PreflightList label={label(target)} items={pf?.key === pfKey ? pf.result?.items ?? null : null} error={pfError} />}
       {switching && <div className={`${NOTE} mt-1.5`}>{target === 'ollama' ? 'Web chat and schedules keep working.' : target === 'claude-code' ? 'Every channel works again.' : 'Web chat, Talk, mail and schedules keep working.'} Switching back later restores the model it had here.</div>}
@@ -440,7 +445,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
         </div>
       )}
       <div className={`${NOTE} mt-1.5`}>
-        {loading ? `Asking ${tool.name} which models it has…` : choices?.error && !listed.length ? `${tool.name} could not list its models here (${choices.error}).` : switching ? '' : 'Takes effect at the next restart.'}
+        {loading && target !== 'claude-agent-sdk' ? `Asking ${tool.name} which models it has…` : choices?.error && !listed.length && target !== 'claude-agent-sdk' ? `${tool.name} could not list its models here (${choices.error}).` : switching ? '' : 'Takes effect at the next restart.'}
         {target === 'grok' && ' Third-party models inside Grok Build are billed separately.'}
         {target === 'antigravity' && ' The effort is part of each model.'}
         {target === 'claude-code' && ' Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.'}
