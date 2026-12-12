@@ -14,6 +14,24 @@ the agent reads it.
 - The worker instance can also run its own declared agents, whose sessions and memory are
   separate from jobs.
 
+## Quickstart
+
+On the **primary** (the computer your agents live on), signed in with `seeyourai auth require on`:
+
+```sh
+seeyourai worker invite demo-linux                 # 1. enrol: prints a short code (valid 1 hour, once)
+# on the worker computer:  seeyourai worker join   #    type the primary's address and the code
+seeyourai worker list                              #    connected or last seen, current job, version, harnesses
+seeyourai job run --on demo-linux "run the tests"  # 2. run (add --repo URL --ref REF to work on a repo; --detach to not wait)
+seeyourai job logs j-abc123 --follow               # 3. watch (job status j-abc123 for a summary; job list for all)
+seeyourai job answer j-abc123 "yes, use main"      # 4. answer a question a blocked job asks (job say steers a running one)
+seeyourai job fetch j-abc123 --into ~/code/app     # 5. fetch a --repo job's commits as branch job/j-abc123 to review
+seeyourai job cancel j-abc123                      # 6. cancel
+```
+
+Leave out `--on` and the router picks a connected worker for you. No second computer? `seeyourai worker local on`
+lets this one run jobs. Everything below is the detail and the security model.
+
 ## Before you start
 
 - Both computers run seeyourai and are signed in to Tailscale as **you**. Computers that are

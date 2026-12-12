@@ -17,6 +17,7 @@ import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WOR
 import { LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
 import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
 import { SESSION_COOKIE } from './auth-routes.ts'
+import { ago, workerLines } from '../lib/jobs/worker-list.ts'
 import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
 import type { WorkerServiceStatus } from './job-routes.ts'
 import { hasLegacyPrimary, isWorkerPaused, LEGACY_PRIMARY_NOTE, joinPrimary, joinPrimaryWithCode, leavePrimary, loadPrimary, runWorker, setWorkerPaused, type RunDeps } from './worker-agent.ts'
@@ -201,9 +202,13 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (mine) lines.push(`This computer is worker '${mine.name}' of ${mine.url}.`)
       if (f.workers.length) {
         const auto = await readAutoUpdateState(d.home)
+        const live = await workerLines(d.home, f.workers, now())
         lines.push('Workers of this computer:', ...f.workers.map(w => {
+          const l = live.get(w.name)
+          const state = !l || l.lastSeen === null ? 'not heard from yet' : l.connected ? 'connected' : `last seen ${ago(now() - l.lastSeen)}`
+          const bits = [state, l?.jobId ? `job ${l.jobId}` : 'no job', l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null].filter(Boolean)
           const a = auto[w.name]?.enrollment === w.tokenHash ? autoUpdateWords(auto[w.name], e => commandErrorWords(e, w.name)) : null
-          return `  ${w.name}  since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}`
+          return `  ${w.name}  ${bits.join(' · ')}  · since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}`
         }))
         lines.push(workerAutoUpdateOn(loadGlobalConfig(d.home))
           ? 'Auto-update: on. A worker behind this computer\'s release is updated to it once no job is running (turn off: seeyourai worker auto-update off).'
