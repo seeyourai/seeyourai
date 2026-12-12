@@ -70,8 +70,12 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    `Card`, a schedule's facts a `PropertyList`, the headings `Section`s. The `.sd-*`, `.run-*` rules, `.row-link`, `.item`,
    `.sched-*` and `.view-switch` are gone; `sd`, `run-row`, `run-name`, `run-mark`, `run-ok`/`run-warn`/`run-err`,
    `row-link` and `go` stay as marker class names the tests and media scenes look for.
-4. **Home** (`HomeView.tsx`, `WorkSections.tsx`, `HomeUpdate.tsx`, `Disclosure.tsx`): medium, ~60 classes;
-   the most seen page, so after the patterns are settled on the smaller ones.
+4. ✅ **Home** (done: `HomeView.tsx`, `WorkSections.tsx`, `HomeUpdate.tsx`, `Disclosure.tsx`, and `PermissionNotice.tsx`, which shared the
+   banner): every button is a `Button` (links as `Button asChild`), the broken mark a `Badge`, the "Needs you", "can update" and
+   "skips all permission checks" banners one `AttentionCard` (a `Card` edged in the tone's colour, `components/AttentionCard.tsx`),
+   the work lines Tailwind, the fold's header a ghost `Button` with the alert count a `Badge`. The `.attn*` and `.wq-*` rules are
+   gone; `wq-head`, `wq-bot`, `wq-card`, `wq-list`, `wq-numbered` and `wq-more` stay as marker class names the tests look for.
+   `.btn`, `.tag` and `.small` stay for the pages not yet moved.
 5. ✅ **A bot's page** (done: the frame, `BotTabs.tsx`'s tab row, `BotHelp.tsx` and the banner in `BotAdmin.tsx`, and
    `BotStatus` in `bot-parts.tsx`; the Settings and Memory tabs and the Stop/Restart card moved earlier, and Activity and
    Schedules reuse moved components): the tab row is `Tabs` in the line style with each trigger the page's own link

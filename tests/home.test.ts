@@ -299,7 +299,7 @@ describe('a row', () => {
     expect(html({ b: local('codebot', { provider: { name: 'ollama' }, model: 'qwen3.5:2b' } as never) })).toMatch(/class="botrow-runs"[^>]*>Ollama · qwen3.5:2b</)
     expect(html({ b: local('helperbot', { observedModel: 'claude-opus-5-5', effortSetting: { level: 'high' } } as never) })).toMatch(/class="botrow-runs"[^>]*>Claude · Opus 5.5 · high</)
     const broken = html({ b: local('codebot', { provider: { name: 'ollama', error: 'no model' } }) })
-    expect(broken).toMatch(/class="tag err"[^>]*>broken</)
+    expect(broken).toMatch(/data-variant="destructive"[^>]*>broken</)
   })
   test('no chat yet, or a bot elsewhere: a line that says so', () => {
     expect(lastLine(local('a'))).toBe('No messages yet. Say hello.')
@@ -563,8 +563,8 @@ describe('"Working on now" and "Queue"', () => {
     expect(h).toContain('href="/bot/helperbot/board"')
     expect(h).toContain('href="/activity"') // the way into the timeline
     expect(h).toContain('Write docs')
-    expect(h).toMatch(/<li value="1"><a [^>]*>Fix login<\/a><\/li><li value="2"><a [^>]*>Add tests<\/a><\/li>/)
-    expect(h).toMatch(/notesbot[\s\S]*<li value="1">/)
+    expect(h).toMatch(/<li value="1"[^>]*><a [^>]*>Fix login<\/a><\/li><li value="2"[^>]*><a [^>]*>Add tests<\/a><\/li>/)
+    expect(h).toMatch(/notesbot[\s\S]*<li value="1"/)
     // notesbot has nothing in progress, so it is not in the Now section
     expect(h.split('data-testid="work-queue"')[0]).not.toContain('notesbot')
   })
@@ -572,7 +572,7 @@ describe('"Working on now" and "Queue"', () => {
     const h = html([bot('helperbot', ['Write docs'], ['Fix login'])])
     expect(hrefs(h)).toContain('/bot/helperbot/task/N0')
     expect(hrefs(h)).toContain('/bot/helperbot/task/Q0')
-    expect(h).toMatch(/<a class="wq-card" href="\/bot\/helperbot\/task\/N0"[^>]*>Write docs<\/a>/)
+    expect(h).toMatch(/<a class="wq-card[^"]*" href="\/bot\/helperbot\/task\/N0"[^>]*>Write docs<\/a>/)
   })
   test('a line with no id stays text', () => {
     const b = bot('helperbot', ['No id here'], [])

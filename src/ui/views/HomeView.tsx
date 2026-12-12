@@ -37,6 +37,9 @@ import { PeerUpdate, SelfUpdate, useSelfUpdate, WorkerUpdate } from '../componen
 import { newestKnown } from '../update-home.ts'
 import { BotPicture } from '../components/BotPicture.tsx'
 import { Badge } from '../components/ui/badge.tsx'
+import { Button } from '../components/ui/button.tsx'
+import { AttentionCard } from '../components/AttentionCard.tsx'
+import { SectionStack } from '../components/Section.tsx'
 import { cardUrl, type PeerAddr } from '../work-links.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
@@ -77,7 +80,7 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
           {f.working && <span className="botrow-working" data-testid="working">Working</span>}
           {runs && <span className="botrow-runs" title={runsTitle}>{runs}</span>}
           <UpdateReadyTag bot={b} />
-          {b.provider?.error && <span className="tag err" title={b.provider.error}>broken</span>}
+          {b.provider?.error && <Badge variant="destructive" title={b.provider.error}>broken</Badge>}
         </span>
         {b.description && <span className="block truncate text-xs text-muted-foreground" data-testid="botrow-description">{b.description}</span>}
         <span className="last">{rowLine(b, f)}</span>
@@ -119,32 +122,25 @@ function StaleBots({ bots, onDone }: { bots: BotBrief[]; onDone: () => void }) {
     finally { setBusy(false); onDone() }
   }
   return (
-    <div className="attn warn" data-testid="stale-bots">
-      <span className="attn-ic" aria-hidden>⬆️</span>
-      <span className="t">
-        <b>{stale.length ? `${stale.length} agent${stale.length === 1 ? '' : 's'} can update` : 'Restarting to update'}</b>
-        <span className="small muted">
-          {OLD_VERSION_TEXT}{queued ? ` ${queued} waiting until idle, one at a time.` : ' They restart one at a time, each when it is idle.'}
-        </span>
-        {err && <ErrorBox error={err} />}
-      </span>
-      {stale.length > 0 && <button className="btn slim ghost" disabled={busy} onClick={go}>Restart all when idle</button>}
-    </div>
+    <AttentionCard
+      tone="warn" icon="⬆️" testid="stale-bots"
+      title={stale.length ? `${stale.length} agent${stale.length === 1 ? '' : 's'} can update` : 'Restarting to update'}
+      detail={<>{OLD_VERSION_TEXT}{queued ? ` ${queued} waiting until idle, one at a time.` : ' They restart one at a time, each when it is idle.'}</>}
+      action={stale.length > 0 && <Button variant="outline" size="sm" className="flex-none" disabled={busy} onClick={go}>Restart all when idle</Button>}
+    >
+      {err && <ErrorBox error={err} />}
+    </AttentionCard>
   )
 }
 
 function NeedsYou({ items, iconOf }: { items: NeedsYouItem[]; iconOf: (key: string) => string }) {
   if (!items.length) return null
   return (
-    <div className="attn-list" data-testid="needs-you">
+    <SectionStack className="gap-2.5 mb-2.5" data-testid="needs-you">
       {items.map(i => (
-        <Link key={i.key} className={`attn ${i.tone === 'warn' ? 'warn' : ''}`} to={i.action.href}>
-          <span className="attn-ic" aria-hidden>{iconOf(i.key)}</span>
-          <span className="t"><b>{i.title}</b><span className="small muted">{i.detail}</span></span>
-          <span className={`btn slim ${i.tone === 'warn' ? 'ghost' : ''}`}>{i.action.label}</span>
-        </Link>
+        <AttentionCard key={i.key} tone={i.tone === 'warn' ? 'warn' : 'err'} icon={iconOf(i.key)} title={i.title} detail={i.detail} to={i.action.href} label={i.action.label} />
       ))}
-    </div>
+    </SectionStack>
   )
 }
 
@@ -196,7 +192,7 @@ export function WaitingList({ items, peers, open }: { items: (BoardWaiting & { h
   )
 }
 
-const NewBot = () => <Link className="btn slim ghost" to="/new">＋ New agent</Link>
+const NewBot = () => <Button asChild variant="outline" size="sm"><Link to="/new">＋ New agent</Link></Button>
 
 export function HomeView() {
   const { list, peers, stateOf, groups, factsOf } = useBotList()
@@ -221,8 +217,8 @@ export function HomeView() {
               <p className="m-0 mb-1 font-semibold text-fg">Can't reach {computerLabel(typeof location === 'undefined' ? undefined : location.host)}</p>
               <p className="m-0 mb-3 text-dim" title={load.error}>It did not answer. Check that it is on and that this device is on the same network, then try again.</p>
               <div className="flex gap-2 justify-center flex-wrap">
-                <button type="button" className="btn" data-testid="home-retry" onClick={() => { setRetryAt(list.seq ?? 0); list.reload() }}>Retry</button>
-                {switchComputer && <button type="button" className="btn ghost" data-testid="home-switch-computer" onClick={switchComputer}>Switch computer</button>}
+                <Button type="button" data-testid="home-retry" onClick={() => { setRetryAt(list.seq ?? 0); list.reload() }}>Retry</Button>
+                {switchComputer && <Button type="button" variant="outline" data-testid="home-switch-computer" onClick={switchComputer}>Switch computer</Button>}
               </div>
             </div>
           )
@@ -274,7 +270,7 @@ export function HomeView() {
           <div className={g.reachable ? 'botlist' : 'botlist opacity-55'}>
             {g.bots.length
               ? g.bots.map(b => <BotRow key={b.bot} b={b} state={stateOf.get(b.bot)} facts={factsOf(b)} seenTs={seen[b.bot]} now={now} />)
-              : <div className="botrow empty-row"><span className="muted small">No agents on this computer yet.</span><span className="sp" /><NewBot /></div>}
+              : <div className="botrow empty-row"><span className="text-xs text-muted-foreground">No agents on this computer yet.</span><span className="sp" /><NewBot /></div>}
           </div>
         </section>
       ))}
@@ -305,11 +301,11 @@ function Welcome({ peers }: { peers: Peer[] | null }) {
         {steps.map((s, i) => (
           <div key={s.id} className="wstep" data-step={s.id} data-state={s.state}>
             <span className={`wbx ${s.state === 'done' ? 'ok' : s.state === 'failed' ? 'err' : 'todo'}`}>{MARK[s.state] ?? i + 1}</span>
-            <span className="wrap"><b>{s.title}</b><div className="small muted">{s.state === 'checking' ? 'Checking…' : s.detail}</div></span>
+            <span className="wrap"><b>{s.title}</b><div className="text-xs text-muted-foreground">{s.state === 'checking' ? 'Checking…' : s.detail}</div></span>
           </div>
         ))}
-        {notReady && <Link className="btn welcome-go" to="/setup" data-testid="setup-link">Set up this machine</Link>}
-        <Link className={`btn big welcome-go ${notReady ? 'ghost' : ''}`} to="/new">Make my first agent</Link>
+        {notReady && <Button asChild className="welcome-go"><Link to="/setup" data-testid="setup-link">Set up this machine</Link></Button>}
+        <Button asChild size="lg" variant={notReady ? 'outline' : 'default'} className="welcome-go"><Link to="/new">Make my first agent</Link></Button>
       </div>
       <PhoneCard self={peers?.find(p => p.self) ?? null} />
       <p className="hint text-center">Already have agents? This screen only shows when there are none.</p>
@@ -329,7 +325,7 @@ function PhoneCard({ self }: { self: Peer | null }) {
       {url && <QrCode text={url} />}
       <div className="wrap min-w-0">
         <b>Then use it from your phone</b>
-        <div className="small muted">
+        <div className="text-xs text-muted-foreground">
           {url
             ? 'Scan to open this page on your phone. Chat works anywhere on your network.'
             : `Open this page on your phone at this computer's network address, port ${location.port || '4300'}.`}
@@ -337,7 +333,7 @@ function PhoneCard({ self }: { self: Peer | null }) {
         {url && (
           <div className="phone-url">
             <code className="mono-sm">{url}</code>
-            <button className="btn slim ghost" onClick={copy}>{copied === 'yes' ? 'Copied' : 'Copy'}</button>
+            <Button variant="outline" size="sm" onClick={copy}>{copied === 'yes' ? 'Copied' : 'Copy'}</Button>
           </div>
         )}
         {copied === 'no' && <div className="tiny faint">This browser would not copy it here: select it and copy.</div>}

@@ -5,6 +5,8 @@
 import type { PermissionSummary } from '../../lib/bot/permission-label.ts'
 import { permissionPendingText } from '../../lib/bot/permission-label.ts'
 import { Link } from './bot-parts.tsx'
+import { AttentionCard } from './AttentionCard.tsx'
+import { Button } from './ui/button.tsx'
 
 export function PermissionNotice({ permissions, settings }: {
   permissions: PermissionSummary | undefined
@@ -16,14 +18,11 @@ export function PermissionNotice({ permissions, settings }: {
   return (
     <div className="mb-3 flex flex-col gap-2" data-testid="permission-notice">
       {permissions?.warning && (
-        <div className="attn warn" data-testid="permission-warning">
-          <span className="attn-ic" aria-hidden>⚠️</span>
-          <span className="t">
-            <b>Skips all permission checks</b>
-            <span className="small muted">{permissions.warning}</span>
-          </span>
-          {settings && <Link className="btn slim ghost" to={settings}>Decide</Link>}
-        </div>
+        <AttentionCard
+          tone="warn" icon="⚠️" testid="permission-warning"
+          title="Skips all permission checks" detail={permissions.warning}
+          action={settings && <Button asChild variant="outline" size="sm" className="flex-none"><Link to={settings}>Decide</Link></Button>}
+        />
       )}
       {pending && <div className="small muted" data-testid="permission-pending">{pending}</div>}
     </div>
