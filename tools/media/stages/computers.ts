@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { authDir, digest, loadAuth, saveAuth } from '../../../src/lib/access/auth-store.ts'
 import { createJobService, jobsDir } from '../../../src/lib/jobs/job-files.ts'
 import { LOCAL_WORKER, saveLocalJobs } from '../../../src/lib/jobs/local-jobs.ts'
+import { saveTrustedComputers } from '../../../src/lib/jobs/trusted-computers.ts'
 import { newJob } from '../../../src/lib/jobs/job-store.ts'
 import { createWorkerCommandService, WORKER_BUSY } from '../../../src/lib/jobs/worker-commands.ts'
 import { consumeInvite, createInvite } from '../../../src/lib/jobs/worker-tokens.ts'
@@ -142,14 +143,15 @@ async function exampleSignInOff(home: string, now: number, hasPin: boolean) {
   return {}
 }
 
-/** Jobs on this computer itself: turned on (two at once), one run finished and one running. */
+/** Jobs on this computer itself: turned on (Auto at 80/80), trusted, one run finished and one running. */
 async function exampleLocalJobs(home: string, now: number) {
   const dir = authDir(home)
   const username = await digest('example-media-owner')
   await saveAuth(dir, { ...await loadAuth(dir), enforce: true, pinHash: await digest('example-pin'), sessions: {
     [username]: { label: 'Example owner', createdAt: now, expiresAt: now + 3650 * 24 * 60 * MIN },
   } })
-  await saveLocalJobs(home, { enabled: true, max: 2 })
+  await saveLocalJobs(home, { enabled: true })
+  await saveTrustedComputers(home, [LOCAL_WORKER])
   mkdirSync(jobsDir(home), { recursive: true })
   const put = (j: { id: string } & Record<string, unknown>) => writeFileSync(join(jobsDir(home), `${j.id}.json`), JSON.stringify(j))
   const done = newJob({ id: 'j-0000000002', worker: LOCAL_WORKER, prompt: 'Tidy the example notes.', harness: 'claude', askedBy: 'helperbot' }, now - 50 * MIN)

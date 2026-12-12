@@ -98,7 +98,7 @@ describe('jobs ask for a tier', () => {
     await changeBoard(botDir, { action: 'add', title: 'Water the demo plants' }, new Date())
     await changeBoard(botDir, { action: 'add', title: 'Third demo card' }, new Date())
     const cards = (await loadBoard(botDir, 'helperbot')).tasks.map(t => t.id)
-    await saveLocalJobs(home, { enabled: true, max: 1 })
+    await saveLocalJobs(home, { enabled: true })
     const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async b => (b === 'helperbot' ? botDir : null), localEnabled: async () => true })
     const post = async (card: string, extra: object) => {
       const req = new Request('http://x/api/jobs/run-now', { method: 'POST', body: JSON.stringify({ bot: 'helperbot', card, ...extra }) })

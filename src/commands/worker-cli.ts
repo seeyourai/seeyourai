@@ -1,6 +1,6 @@
 // `seeyourai worker <verb>` (docs/WORKERS.md). Two sides:
 //
-//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
+//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
 //   on the worker computer:        join [<primary> <code> | '<link>'] | status | start | stop | run | leave
 //
 // Management uses a signed-in dashboard session obtained at the local terminal.
@@ -15,7 +15,8 @@ import { inspectLines, parseWorkerInspect } from '../lib/jobs/worker-inspect.ts'
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
-import { LOCAL_WORKER, MAX_LOCAL_JOBS, loadLocalJobs } from '../lib/jobs/local-jobs.ts'
+import { LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT, loadLocalJobs } from '../lib/jobs/local-jobs.ts'
+import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from '../lib/jobs/trusted-computers.ts'
 import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
 import { SESSION_COOKIE } from './auth-routes.ts'
 import { ago, workerLines } from '../lib/jobs/worker-list.ts'
@@ -54,7 +55,7 @@ export interface WorkerCliDeps {
   peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
 }
 
-const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -153,7 +154,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm'].includes(verb) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
+  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
@@ -237,43 +238,78 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         : 'Worker auto-update: OFF. Workers stay on their release until you update them: seeyourai worker update <name>\n')
       return 0
     }
+    case 'trusted': {
+      // Anyone on this computer may read the list (the file, no sign-in).
+      if (rest.length) { d.write('usage: seeyourai worker trusted\n'); return 1 }
+      const list = await trustedComputersNow(d.home, aDir)
+      d.write(list.length ? `${list.map(n => n === LOCAL_WORKER ? `${n} (this computer)` : n).join('\n')}\n` : 'No computer is marked trusted: every job runs with the strict network rules.\n')
+      return 0
+    }
+    case 'trust': case 'untrust': {
+      // Marking a computer trusted gives its jobs normal network (setup and agent): the owner's own hand, signed in at the terminal.
+      const raw = rest.length === 1 ? (rest[0] === '--this-computer' ? LOCAL_WORKER : rest[0]) : undefined
+      const name = normalizeComputerName(raw)
+      if (!name) { d.write(`usage: seeyourai worker ${verb} <worker> | --this-computer\n`); return 1 }
+      const r = await asOwner(d, aDir, verb === 'trust' ? 'mark a computer trusted' : 'remove a computer\'s trusted mark', async call => {
+        const cur = await call('/api/jobs/trusted-computers')
+        const had = ((await cur.json().catch(() => null)) as { computers?: string[] } | null)?.computers ?? []
+        const next = verb === 'trust' ? (had.includes(name) ? had : [...had, name]) : had.filter(c => c !== name)
+        const reply = await call('/api/jobs/trusted-computers', { computers: next })
+        const b = await reply.json().catch(() => null) as { computers?: string[]; error?: string } | null
+        return reply.ok && b?.computers ? { ok: true as const } : { ok: false as const, error: b?.error ?? `the dashboard answered ${reply.status}` }
+      })
+      const res = r.ok ? r.value : r
+      if (!res.ok) { d.write(`seeyourai: ${res.error}\n`); return 1 }
+      const label = name === LOCAL_WORKER ? 'This computer' : `'${name}'`
+      d.write(verb === 'trust'
+        ? `${label} is trusted: its jobs get normal network (setup with no lists, setup and agent any public host over HTTPS, never this computer or its network). Jobs on outside input keep the strict rules. Mark only computers you own.\n`
+        : `${label} is no longer trusted: its jobs run with the strict network rules again.\n`)
+      return 0
+    }
     case 'revoke': case 'remove': case 'rm': {
       const name = rest[0]
       if (!name || rest.length > 1) { d.write(USAGE); return 1 }
       if (!(await revokeWorker(aDir, name.trim().toLowerCase()))) { d.write(`seeyourai: no worker or invite called '${name}' (seeyourai worker list)\n`); return 1 }
+      // Its trusted mark goes with it: enrolled again under this name, it is strict until the owner marks it again.
+      if (await forgetTrustedComputer(d.home, name)) d.write(`'${name.trim().toLowerCase()}' is no longer marked trusted.\n`)
       d.write(`Revoked '${name}'. Its next call is refused and it stops; a job it was running ends as failed (worker revoked).\n`)
       return 0
     }
     case 'local': {
-      // Jobs on THIS computer, with no worker enrolled: status, or on|off [--max N] (the owner, signed in).
+      // Jobs on THIS computer, with no worker enrolled: status, or on|off [--memory PCT] [--cpu PCT] (the owner, signed in).
       const [action, ...more] = rest
-      const mi = more.indexOf('--max')
-      const max = mi >= 0 ? Number(more[mi + 1]) : undefined
-      if ((action !== undefined && action !== 'status' && action !== 'on' && action !== 'off') || more.length !== (mi >= 0 ? 2 : 0) ||
-          (mi >= 0 && (action !== 'on' || !Number.isInteger(max) || max! < 1 || max! > MAX_LOCAL_JOBS))) {
-        d.write(`usage: seeyourai worker local [status | on [--max 1-${MAX_LOCAL_JOBS}] | off]\n`)
+      const opts: Record<string, number> = {}
+      let bad = action !== undefined && action !== 'status' && action !== 'on' && action !== 'off'
+      for (let i = 0; i < more.length && !bad; i += 2) {
+        const k = more[i] === '--memory' ? 'memoryPct' : more[i] === '--cpu' ? 'cpuPct' : null
+        const v = Number(more[i + 1])
+        if (!k || action !== 'on' || !Number.isInteger(v) || v < MIN_SHARE_PCT || v > MAX_SHARE_PCT) bad = true
+        else opts[k] = v
+      }
+      if (bad) {
+        d.write(`usage: seeyourai worker local [status | on [--memory ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}] [--cpu ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}] | off]\n`)
         return 1
       }
+      const autoWords = (c: { memoryPct: number; cpuPct: number; room?: number | null }) =>
+        `Auto: up to ${c.memoryPct}% memory, ${c.cpuPct}% CPU${typeof c.room === 'number' ? ` (room for ${c.room} now)` : ''}`
       // Reading is for anyone on this computer (an agent too): the file, no sign-in. Changing it is the owner's.
       if (action !== 'on' && action !== 'off') {
         const cfg = await loadLocalJobs(d.home)
         d.write(cfg.enabled
-          ? `Jobs on this computer: ON, up to ${cfg.max} at once. Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
+          ? `Jobs on this computer: ON, ${autoWords(cfg)}. Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
           : 'Jobs on this computer: OFF. Turn them on (the owner, at the terminal): seeyourai worker local on\n')
         return 0
       }
       const r = await asOwner(d, aDir, 'change jobs on this computer', async call => {
-        const reply = action === 'on' || action === 'off'
-          ? await call('/api/local-jobs', { enabled: action === 'on', ...(max !== undefined ? { max } : {}) })
-          : await call('/api/local-jobs')
-        const b = await reply.json().catch(() => null) as ({ enabled?: boolean; max?: number; running?: string[]; error?: string }) | null
+        const reply = await call('/api/local-jobs', { enabled: action === 'on', ...opts })
+        const b = await reply.json().catch(() => null) as ({ enabled?: boolean; memoryPct?: number; cpuPct?: number; room?: number | null; running?: string[]; error?: string }) | null
         return reply.ok && b ? { ok: true as const, b } : { ok: false as const, error: b?.error ?? `the dashboard answered ${reply.status}` }
       })
       const res = r.ok ? r.value : r
       if (!res.ok) { d.write(`seeyourai: ${res.error}\n`); return 1 }
       const b = res.b
       d.write(b.enabled
-        ? `Jobs on this computer: ON, up to ${b.max} at once (${b.running?.length ? `running ${b.running.join(', ')}` : 'none running'}). Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
+        ? `Jobs on this computer: ON, ${autoWords({ memoryPct: b.memoryPct ?? 80, cpuPct: b.cpuPct ?? 80, room: b.room ?? null })} (${b.running?.length ? `running ${b.running.join(', ')}` : 'none running'}). Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
         : 'Jobs on this computer: OFF. Turn them on: seeyourai worker local on\n')
       return 0
     }

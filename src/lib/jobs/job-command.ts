@@ -294,7 +294,7 @@ const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
  * allow rule names it (the job's folder and package), and in `dontAsk` mode everything else is refused. So Glob and Grep are
  * never allowed bare: a bare allow let Grep read a later job's checkout.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean }): Record<string, unknown> {
   const deny = o.privateDirs.flatMap(d => [`Read(${abs(d)})`, `Edit(${abs(d)})`, `Write(${abs(d)})`])
   // The agent package: readable, never writable (permissions and sandbox both say so).
   if (o.packageDir) deny.push(`Edit(${abs(o.packageDir)})`, `Write(${abs(o.packageDir)})`)
@@ -317,7 +317,8 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
       autoAllowBashIfSandboxed: true,
       allowUnsandboxedCommands: false,
       // No network unless the job was started with --allow-host: then those hosts and nothing else.
-      ...(o.allowHosts?.length ? { network: { allowedDomains: [...o.allowHosts] } } : {}),
+      // On a trusted computer: normal network, through the worker's own proxy (any public host, egress-proxy.ts anyHost).
+      ...(o.openProxyPort ? { network: { httpProxyPort: o.openProxyPort } } : o.allowHosts?.length ? { network: { allowedDomains: [...o.allowHosts] } } : {}),
       filesystem: {
         allowWrite: [o.jobDir],
         denyWrite: [...(o.packageDir ? [o.packageDir] : []), ...gitDeny, ...globs],

@@ -4,7 +4,7 @@
 //   - off, a job "on this computer" is refused; the name can never be enrolled as a worker;
 //   - on, a job runs through the SAME sandbox as a worker's: its own folder, no setting source, a short
 //     environment, nothing of the home; events and the result land on the job, and on its card;
-//   - cancel and timeout kill the whole process group; the cap on jobs at once holds;
+//   - cancel and timeout kill the whole process group; Auto starts a job only while the machine has room;
 //   - the run record names it "this computer"; turning it off ends the jobs still waiting.
 // A fake `claude` prints stream-json; a temp home; no real claude, daemon or clock sleeps.
 
@@ -15,7 +15,8 @@ import { join } from 'node:path'
 import { authDir, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
 import { createJobService, type JobService } from '../src/lib/jobs/job-files.ts'
-import { clampLocalMax, computerLabel, loadLocalJobs, LOCAL_WORKER, saveLocalJobs, MAX_LOCAL_JOBS } from '../src/lib/jobs/local-jobs.ts'
+import { autoRoom, availableFromMeminfo, availableFromVmStat, clampShare, computerLabel, DEFAULT_JOB_COST, loadLocalJobs, LOCAL_WORKER, MAX_LOCAL_AT_ONCE, saveLocalJobs, type MachineSample } from '../src/lib/jobs/local-jobs.ts'
+import { saveTrustedComputers } from '../src/lib/jobs/trusted-computers.ts'
 import { withRunRecord } from '../src/lib/jobs/job-store.ts'
 import { createInvite } from '../src/lib/jobs/worker-tokens.ts'
 import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'
@@ -74,7 +75,11 @@ async function until(cond: () => Promise<boolean> | boolean, what: string) {
   throw new Error(`gave up waiting for ${what}`)
 }
 
-async function setup(max = 1, ollama?: RunDeps['ollama']) {
+const GB = 1024 ** 3
+/** A machine with plenty of room: 64 GB, 8 GB in use, 16 cores, load 1. */
+const ROOMY: MachineSample = { totalMemBytes: 64 * GB, availableMemBytes: 56 * GB, cores: 16, load1: 1 }
+
+async function setup(ollama?: RunDeps['ollama']) {
   const home = await temp('home')
   const scratch = await temp('scratch')
   const botDir = join(home, 'brains', 'helperbot')
@@ -93,8 +98,9 @@ async function setup(max = 1, ollama?: RunDeps['ollama']) {
   const claude = await fakeClaude(scratch)
   const states: string[] = []
   let beatFn: () => void = () => {}
+  let machine = ROOMY
   const runner = createLocalJobRunner({
-    home, jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [botDir],
+    home, jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [botDir], machine: async () => machine,
     deps: {
       claudeBin: claude, userHome: scratch,
       env: { PATH: process.env.PATH, HOME: scratch, TELEGRAM_BOT_TOKEN: 'fake-telegram', SEEYOURAI_HOME: '/nowhere', GH_TOKEN: 'fake-gh', ANTHROPIC_API_KEY: 'fake-key', BOT_NAME: 'helperbot' },
@@ -104,20 +110,42 @@ async function setup(max = 1, ollama?: RunDeps['ollama']) {
       onState: s => { states.push(`${s.job}:${s.state}`) },
     },
   })
-  await saveLocalJobs(home, { enabled: true, max })
-  return { home, scratch, botDir, cardId, jobs, runner, states, now: () => now, beat: () => beatFn(), advance: (ms: number) => { now += ms } }
+  await saveLocalJobs(home, { enabled: true })
+  return {
+    home, scratch, botDir, cardId, jobs, runner, states, now: () => now, beat: () => beatFn(), advance: (ms: number) => { now += ms },
+    /** No room for another job: the runner stops asking for work (so a clock jump is not taken for a lost job), and waits. */
+    full: async () => { machine = { ...ROOMY, availableMemBytes: 0 }; await new Promise(r => setTimeout(r, 50)) },
+  }
 }
 
 describe('the setting', () => {
-  test('off by default; saved, clamped, and unreadable files mean off', async () => {
+  test('off by default; Auto at 80/80; saved, clamped; unreadable files mean off; an old count is ignored', async () => {
     const home = await temp('cfg')
-    expect(await loadLocalJobs(home)).toEqual({ enabled: false, max: 1 })
-    expect(await saveLocalJobs(home, { enabled: true, max: 99 })).toEqual({ enabled: true, max: MAX_LOCAL_JOBS })
-    expect(await saveLocalJobs(home, { max: 2 })).toEqual({ enabled: true, max: 2 })
-    expect(clampLocalMax(0)).toBe(1)
-    expect(clampLocalMax('x')).toBe(1)
+    expect(await loadLocalJobs(home)).toEqual({ enabled: false, enabledByOwner: false, memoryPct: 80, cpuPct: 80 })
+    expect(await saveLocalJobs(home, { enabled: true, memoryPct: 99 })).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 95, cpuPct: 80 })
+    expect(await saveLocalJobs(home, { cpuPct: 50 })).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 95, cpuPct: 50 })
+    expect(clampShare(3)).toBe(10)
+    expect(clampShare('x')).toBe(80)
     await writeFile(join(home, 'local-jobs.json'), '{ not json')
-    expect(await loadLocalJobs(home)).toEqual({ enabled: false, max: 1 })
+    expect(await loadLocalJobs(home)).toEqual({ enabled: false, enabledByOwner: false, memoryPct: 80, cpuPct: 80 })
+    // A file from before Auto: its count is ignored, its switch kept.
+    await writeFile(join(home, 'local-jobs.json'), JSON.stringify({ enabled: true, max: 3 }))
+    expect(await loadLocalJobs(home)).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 80, cpuPct: 80 })
+  })
+
+  test('a trusted computer: on by default; the owner\'s own choice still wins', async () => {
+    const home = await temp('trusted')
+    await saveTrustedComputers(home, [LOCAL_WORKER])
+    expect((await loadLocalJobs(home)).enabled).toBe(true)
+    // A share change keeps the default (on while trusted).
+    await saveLocalJobs(home, { memoryPct: 60 })
+    expect(await loadLocalJobs(home)).toMatchObject({ enabled: true, enabledByOwner: false, memoryPct: 60 })
+    await saveLocalJobs(home, { enabled: false })
+    expect((await loadLocalJobs(home)).enabled).toBe(false)
+    // Unmarked, with no choice saved: off, as before.
+    const other = await temp('untrusted')
+    await saveTrustedComputers(other, ['demo-mac'])
+    expect((await loadLocalJobs(other)).enabled).toBe(false)
   })
 
   test('the name is reserved: no worker can be invited as this computer; pages call it "this computer"', async () => {
@@ -154,21 +182,21 @@ describe('the owner switch (/api/local-jobs)', () => {
 
   test('anyone with full access reads it; only the owner session changes it; bad bodies are refused', async () => {
     const t = await setup()
-    await saveLocalJobs(t.home, { enabled: false, max: 1 })
+    await saveLocalJobs(t.home, { enabled: false })
     const read = await call(t.runner, t.jobs, t.home, { access: 'full', via: 'loopback' }, 'GET')
-    expect(await read.res.json()).toMatchObject({ enabled: false, max: 1, worker: LOCAL_WORKER, maxAllowed: MAX_LOCAL_JOBS, isOwner: false })
+    expect(await read.res.json()).toMatchObject({ enabled: false, memoryPct: 80, cpuPct: 80, worker: LOCAL_WORKER, trusted: false, isOwner: false })
     // A bot on this machine (loopback), the bare network, another computer, a limited device: none may turn it on.
     for (const ctx of [{ access: 'full', via: 'loopback' }, { access: 'full', via: 'perimeter' }, { access: 'limited', via: 'session' }, { access: 'full', via: 'host' }]) {
       expect((await call(t.runner, t.jobs, t.home, ctx, 'POST', { enabled: true })).res.status).toBeGreaterThanOrEqual(403)
     }
-    expect(await loadLocalJobs(t.home)).toEqual({ enabled: false, max: 1 })
-    for (const bad of [{ enabled: 'yes' }, { max: 0 }, { max: 9 }, { max: 1.5 }]) {
+    expect((await loadLocalJobs(t.home)).enabled).toBe(false)
+    for (const bad of [{ enabled: 'yes' }, { max: 2 }, { memoryPct: 9 }, { memoryPct: 96 }, { cpuPct: 50.5 }, { cpuPct: '80' }]) {
       expect((await call(t.runner, t.jobs, t.home, owner, 'POST', bad)).res.status).toBe(400)
     }
-    const on = await call(t.runner, t.jobs, t.home, owner, 'POST', { enabled: true, max: 2 })
-    expect(await on.res.json()).toMatchObject({ enabled: true, max: 2, isOwner: true })
-    expect(on.logs.join('')).toContain('LOCAL JOBS ON (up to 2 at once)')
-    expect(await loadLocalJobs(t.home)).toEqual({ enabled: true, max: 2 })
+    const on = await call(t.runner, t.jobs, t.home, owner, 'POST', { enabled: true, memoryPct: 70 })
+    expect(await on.res.json()).toMatchObject({ enabled: true, memoryPct: 70, cpuPct: 80, isOwner: true, room: expect.any(Number) })
+    expect(on.logs.join('')).toContain('LOCAL JOBS ON (Auto: up to 70% memory, 80% CPU)')
+    expect(await loadLocalJobs(t.home)).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 70, cpuPct: 80 })
     await t.runner.stop()
   })
 
@@ -201,6 +229,28 @@ describe('the owner switch (/api/local-jobs)', () => {
     expect((await post({ access: 'full', via: 'loopback' }, { on: 'demo-linux', prompt: 'hi' })).status).toBe(404)
   })
 
+  test('a trusted computer: the owner\'s agents (on this computer) may start jobs here; other callers are still refused', async () => {
+    const t = await setup()
+    await saveTrustedComputers(t.home, [LOCAL_WORKER])
+    const post = async (ctx: object) => {
+      const req = new Request('http://x/api/jobs', { method: 'POST', body: JSON.stringify({ on: LOCAL_WORKER, prompt: 'hi', bot: 'helperbot' }), headers: { 'content-type': 'application/json' } })
+      return (await jobRoutes(req, new URL(req.url), ctx, { seeyouraiHome: t.home, jobs: t.jobs, identify: async () => null, fromJob: async () => false }))!
+    }
+    expect((await post({ access: 'full', via: 'loopback' })).status).toBe(201)
+    for (const ctx of [
+      { access: 'full', via: 'perimeter' },
+      { access: 'full', via: 'session', signIn: true, scope: 'no-terminal' },
+      { access: 'limited', via: 'session' },
+    ]) expect([JSON.stringify(ctx), (await post(ctx)).status]).toEqual([JSON.stringify(ctx), 403])
+    // A job never starts a job, trusted or not.
+    const req = new Request('http://x/api/jobs', { method: 'POST', body: JSON.stringify({ on: LOCAL_WORKER, prompt: 'hi' }), headers: { 'content-type': 'application/json' } })
+    expect((await jobRoutes(req, new URL(req.url), { access: 'full', via: 'loopback' }, { seeyouraiHome: t.home, jobs: t.jobs, identify: async () => null, fromJob: async () => true }))!.status).toBe(403)
+    // The Terminal switch off for the computer: refused for the agent too.
+    const dir = authDir(t.home)
+    await saveAuth(dir, { ...(await loadAuth(dir)), terminal: false })
+    expect((await post({ access: 'full', via: 'loopback' })).status).toBe(403)
+  })
+
   test('also the Terminal switches: off for the computer or for the device, it is refused (job and POST)', async () => {
     const t = await setup()
     const dir = authDir(t.home)
@@ -227,8 +277,8 @@ describe('the owner switch (/api/local-jobs)', () => {
     const link = join(await temp('link'), 'home-link')
     await symlink(t.home, link)
     const jobs = createJobService({ home: link, authDirPath: authDir(link), botDir: async () => null, localEnabled: async () => true })
-    const runner = createLocalJobRunner({ home: link, jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [], deps: { claudeBin: join(t.scratch, 'fake-claude'), userHome: t.scratch, env: { PATH: process.env.PATH, HOME: t.scratch }, onState: s => { t.states.push(`${s.job}:${s.state}`) } } })
-    await saveLocalJobs(link, { enabled: true, max: 1 })
+    const runner = createLocalJobRunner({ home: link, jobs, waitS: 0, pause: yieldTurn, machine: async () => ROOMY, log: () => {}, botDirs: async () => [], deps: { claudeBin: join(t.scratch, 'fake-claude'), userHome: t.scratch, env: { PATH: process.env.PATH, HOME: t.scratch }, onState: s => { t.states.push(`${s.job}:${s.state}`) } } })
+    await saveLocalJobs(link, { enabled: true })
     await runner.startIfReady()
     const made = await jobs.create({ worker: LOCAL_WORKER, prompt: 'hi' })
     if (!made.ok) throw new Error(made.error)
@@ -263,7 +313,7 @@ describe('the owner switch (/api/local-jobs)', () => {
       { name: 'qwen-other:latest' },
     ]
     const probed: string[] = []
-    const t = await setup(1, { url: url + '/', async tags(endpoint) {
+    const t = await setup({ url: url + '/', async tags(endpoint) {
       probed.push(endpoint)
       if (!models) throw new Error('connection refused')
       return JSON.stringify({ models })
@@ -323,7 +373,7 @@ describe('the owner switch (/api/local-jobs)', () => {
   test('reserved names: local, this and this-computer cannot be enrolled; a job is not accepted while the runner is not running', async () => {
     const home = await temp('reserved')
     for (const n of ['local', 'this', LOCAL_WORKER]) expect(await createInvite(authDir(home), n)).toMatchObject({ ok: false })
-    await saveLocalJobs(home, { enabled: true, max: 1 })
+    await saveLocalJobs(home, { enabled: true })
     let running = false
     const jobs = localJobs({ seeyouraiHome: home, localActive: () => running })
     expect(await jobs.create({ worker: LOCAL_WORKER, prompt: 'hi' })).toMatchObject({ ok: false, status: 404 })
@@ -387,7 +437,7 @@ describe('the owner switch (/api/local-jobs)', () => {
 
   test('the CLI: needs the owner signed in; on, off and status say what they did', async () => {
     const t = await setup()
-    await saveLocalJobs(t.home, { enabled: false, max: 1 })
+    await saveLocalJobs(t.home, { enabled: false })
     const seen: { path: string; body?: string }[] = []
     let on = false
     const out: string[] = []
@@ -397,32 +447,34 @@ describe('the owner switch (/api/local-jobs)', () => {
       if (path === '/auth/pin' || path === '/auth/password') return new Response('{}', { headers: { 'set-cookie': 'sya_session=abc; Path=/' } })
       if (path === '/auth/logout') return Response.json({})
       if (init?.body) on = JSON.parse(String(init.body)).enabled
-      return Response.json({ enabled: on, max: 2, running: [] })
+      return Response.json({ enabled: on, memoryPct: 70, cpuPct: 80, room: 3, running: [] })
     }
     await authSetPassword('correct horse battery', { seeyouraiHome: t.home })
     const cli = (args: string[], env: Record<string, string> = {}) => runWorkerCli(args, {
       home: t.home, port: 4300, tailnet: { whois: async () => null, status: async () => ({ self: null as never, peers: [] }) },
       write: s => { out.push(s) }, fetch: fetcher, owner: async () => 'ours', env, terminal: { isTTY: true, ask: async () => 'correct horse battery' },
     })
-    expect(await cli(['local', 'on', '--max', '2'])).toBe(0)
-    expect(seen.find(s => s.path === '/api/local-jobs')?.body).toBe(JSON.stringify({ enabled: true, max: 2 }))
-    expect(out.join('')).toContain('Jobs on this computer: ON, up to 2 at once')
+    expect(await cli(['local', 'on', '--memory', '70'])).toBe(0)
+    expect(seen.find(s => s.path === '/api/local-jobs')?.body).toBe(JSON.stringify({ enabled: true, memoryPct: 70 }))
+    expect(out.join('')).toContain('Jobs on this computer: ON, Auto: up to 70% memory, 80% CPU (room for 3 now)')
     out.length = 0
     expect(await cli(['local', 'off'])).toBe(0)
     expect(out.join('')).toContain('OFF')
-    expect(await cli(['local', 'on', '--max', '9'])).toBe(1)
+    expect(await cli(['local', 'on', '--max', '2'])).toBe(1)
+    expect(await cli(['local', 'on', '--cpu', '99'])).toBe(1)
+    expect(await cli(['local', 'off', '--cpu', '50'])).toBe(1)
     expect(await cli(['local', 'bogus'])).toBe(1)
     // A bot may not even try to change it...
     expect(await cli(['local', 'on'], { BOT_NAME: 'helperbot' })).toBe(1)
     expect(await cli(['local', 'off'], { BOT_NAME: 'helperbot' })).toBe(1)
     // ...but it can read it: no sign-in, no prompt, no daemon call.
-    await saveLocalJobs(t.home, { enabled: true, max: 2 })
+    await saveLocalJobs(t.home, { enabled: true, cpuPct: 60 })
     out.length = 0
     seen.length = 0
     for (const args of [['local'], ['local', 'status']]) {
       expect(await cli(args, { BOT_NAME: 'helperbot' })).toBe(0)
     }
-    expect(out.join('')).toContain('Jobs on this computer: ON, up to 2 at once')
+    expect(out.join('')).toContain('Jobs on this computer: ON, Auto: up to 80% memory, 60% CPU')
     expect(seen).toEqual([])
   })
 })
@@ -436,6 +488,22 @@ describe('the job CLI on this computer', () => {
     const code = await runJobCli(['run', '--on', LOCAL_WORKER, '--detach', 'hi'], { ...base, createAsOwner: async b => { bodies.push(b); return { ok: true, job: { id: 'j-abcdef', worker: LOCAL_WORKER, status: 'queued' } as never } } })
     expect([code, bodies.length, out.at(-1)]).toEqual([0, 1, 'j-abcdef\n'])
     expect(out[0]).toContain('for the owner')
+  })
+
+  test('an agent: on a trusted computer it starts the job itself (a plain call); otherwise it is told the job is for the owner', async () => {
+    for (const trusted of [true, false]) {
+      const out: string[] = []
+      const posts: string[] = []
+      const fetch = async (url: string, init?: RequestInit) => {
+        const p = new URL(url).pathname
+        if (p === '/api/jobs/trusted-computers') return Response.json({ computers: trusted ? [LOCAL_WORKER] : ['demo-mac'] })
+        if (p === '/api/jobs' && init?.method === 'POST') { posts.push(String(init.body)); return Response.json({ job: { id: 'j-abcdef', worker: LOCAL_WORKER, status: 'queued' } }, { status: 201 }) }
+        return Response.json({})
+      }
+      const code = await runJobCli(['run', '--on', LOCAL_WORKER, '--detach', 'hi'], { home: '/nowhere', port: 1, env: { BOT_NAME: 'helperbot' }, cwd: '/', write: (x: string) => { out.push(x) }, owner: async () => 'ours' as const, fetch } as never)
+      if (trusted) expect([code, posts.length, out.at(-1)]).toEqual([0, 1, 'j-abcdef\n'])
+      else { expect([code, posts.length]).toEqual([1, 0]); expect(out.join('')).toContain('for the owner') }
+    }
   })
 })
 
@@ -496,6 +564,7 @@ describe('running a job here', () => {
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'HANG forever', timeoutSec: 60 })
     if (!made.ok) throw new Error(made.error)
     await until(() => t.states.includes(`${made.job.id}:started`), 'the job to start')
+    await t.full()
     t.advance(61_000)
     t.beat()
     await until(() => t.states.includes(`${made.job.id}:cleaned`), 'the job to end')
@@ -503,9 +572,9 @@ describe('running a job here', () => {
     await t.runner.stop()
   }, 30_000)
 
-  test('at most `max` run at once; the rest wait their turn', async () => {
+  test('Auto: a job starts only while the machine has room; the rest wait and say why; a job ending frees room', async () => {
     const home = await temp('cap')
-    await saveLocalJobs(home, { enabled: true, max: 1 })
+    await saveLocalJobs(home, { enabled: true })
     let now = 1_800_000_000_000
     const jobs = createJobService({
       home, authDirPath: authDir(home), now: () => now, botDir: async () => null,
@@ -519,9 +588,15 @@ describe('running a job here', () => {
     }
     const runs = [await enqueue('one'), await enqueue('two'), await enqueue('three')] as const
     const [a, b, c] = runs
+    // 16 GB, 8 cores. Room for exactly one more job at 80%: 10 GB in use (one more at 2 GB is 12 GB; 12.8 GB is the line).
+    let machine: MachineSample = { totalMemBytes: 16 * GB, availableMemBytes: 6 * GB, cores: 8, load1: 1 }
     const idle = Promise.withResolvers<void>()
+    let look = Promise.withResolvers<void>()
+    let looked = 0
     const runner = createLocalJobRunner({
-      home, jobs, waitS: 0, pause: () => idle.promise, botDirs: async () => [],
+      home, jobs, waitS: 0, pause: () => idle.promise, botDirs: async () => [], now: () => now,
+      machine: async () => machine,
+      roomWait: async signal => { looked++; await Promise.race([look.promise, new Promise<void>(r => signal.addEventListener('abort', () => r(), { once: true }))]) },
       runJob: async ({ id }, link) => {
         const run = runs.find(r => r.id === id)!
         run.started.resolve()
@@ -530,24 +605,39 @@ describe('running a job here', () => {
         return 'ok'
       },
     })
+    const again = () => { const l = look; look = Promise.withResolvers<void>(); l.resolve() }
     try {
       await runner.startIfReady()
       await a.started.promise
+      // The job just started counts at its estimated cost until the numbers show it: no room for b.
+      await until(() => looked > 0, 'the runner to wait for room')
       expect(await jobs.get(b.id)).toMatchObject({ status: 'queued' })
-      expect((await runner.status()).running).toEqual([a.id])
+      const st = await runner.status()
+      expect(st.running).toEqual([a.id])
+      expect(st.room).toBe(0)
+      expect(st.waiting).toContain('memory')
+      // The waiting job says why, in its status (the jobs API).
+      const req = new Request(`http://x/api/jobs/${b.id}`)
+      const res = (await jobRoutes(req, new URL(req.url), { access: 'full', via: 'loopback' }, { seeyouraiHome: home, jobs, identify: async () => null, localJobs: runner }))!
+      expect(((await res.json()) as { job: { waiting?: string } }).job.waiting).toContain('waiting for room on this computer')
 
-      await runner.configure({ max: 2 })
+      // The machine has more room (the first job turned out small): room for b with a still counted at its cost; c still waits.
+      machine = { ...machine, availableMemBytes: 9 * GB }
+      again()
       await b.started.promise
       expect(await jobs.get(c.id)).toMatchObject({ status: 'queued' })
       expect((await runner.status()).running.sort()).toEqual([a.id, b.id].sort())
 
+      // a ends and the machine frees what it held: c starts.
       a.finish.resolve()
+      machine = { ...machine, availableMemBytes: 11 * GB }
+      again()
       await c.started.promise
       expect(await jobs.get(a.id)).toMatchObject({ status: 'done' })
-      expect((await runner.status()).running.sort()).toEqual([b.id, c.id].sort())
     } finally {
       const stopped = runner.stop()
       idle.resolve()
+      look.resolve()
       for (const run of runs) run.finish.resolve()
       await stopped
     }
@@ -563,4 +653,102 @@ describe('running a job here', () => {
     expect((await t.runner.status()).running).toEqual([])
     expect((await t.jobs.get(made.job.id))!.status).not.toBe('running')
   }, 30_000)
+})
+
+describe('a trusted this-computer: what each job is handed', () => {
+  test('the owner\'s and the owner\'s agents\' jobs get the trust; a job on outside input does not; the setup step\'s group is recorded as a job\'s', async () => {
+    const home = await temp('trust-handout')
+    await saveLocalJobs(home, { enabled: true })
+    await saveTrustedComputers(home, [LOCAL_WORKER])
+    const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null, localEnabled: async () => true })
+    const seen = new Map<string, { trustedComputer?: true; setup?: unknown; pidFile?: string }>()
+    const idle = Promise.withResolvers<void>()
+    const runner = createLocalJobRunner({
+      home, jobs, waitS: 0, pause: () => idle.promise, botDirs: async () => [], machine: async () => ROOMY, log: () => {},
+      runJob: async (job, link, d) => {
+        // As runJob does when the setup step is spawned: the runner records its group at once (pid files of job-caller.ts).
+        d.onState?.({ job: job.id, state: 'setup-started', pid: 424242 })
+        const pidFile = await readFile(join(home, 'local-jobs', 'pids', `${job.id}.pid`), 'utf8').catch(() => '')
+        seen.set(job.id, { ...(job.trustedComputer ? { trustedComputer: job.trustedComputer } : {}), ...(job.setup ? { setup: job.setup } : {}), pidFile })
+        await link.finish({ status: 'done', result: 'Done', exitCode: 0 })
+        return 'ok'
+      },
+    })
+    const mk = async (o: { outside?: string }) => {
+      const made = await jobs.create({ worker: LOCAL_WORKER, prompt: 'example task', repo: 'https://github.com/example-org/demo-app', ...o })
+      if (!made.ok) throw new Error(made.error)
+      return made.job.id
+    }
+    const byOwner = await mk({})
+    const byAgent = await mk({ outside: 'agent' })
+    const byMail = await mk({ outside: 'mail' })
+    try {
+      await runner.startIfReady()
+      await until(() => seen.size === 3, 'the three jobs to run')
+      expect(seen.get(byOwner)).toMatchObject({ trustedComputer: true, setup: { trusted: true, open: true, hosts: [] } })
+      expect(seen.get(byAgent)).toMatchObject({ trustedComputer: true, setup: { trusted: true, open: true, hosts: [] } })
+      // Outside input: strict, as on an unmarked computer (the repo is not on the trusted list: no setup at all).
+      expect(seen.get(byMail)!.trustedComputer).toBeUndefined()
+      expect(seen.get(byMail)!.setup).toEqual({ trusted: false, hosts: [] })
+      for (const v of seen.values()) expect(v.pidFile).toBe('424242\n')
+    } finally { await runner.stop() }
+  }, 30_000)
+})
+
+describe('Auto: the decision, from fake numbers', () => {
+  const share = { memoryPct: 80, cpuPct: 80 }
+  test('room by memory and by CPU, the smaller of the two', () => {
+    // 64 GB, 8 GB in use: 80% is 51.2 GB, so (51.2 - 8) / 2 = 21 by memory; 16 cores at 80% is 12.8, minus load 1: 11 by CPU.
+    expect(autoRoom(ROOMY, share)).toEqual({ room: 11, why: null })
+    expect(autoRoom({ ...ROOMY, load1: 0 }, { memoryPct: 50, cpuPct: 95 })).toEqual({ room: 12, why: null }) // 32 - 8 = 24 GB / 2
+  })
+  test('a job just started counts at its cost until the numbers show it', () => {
+    expect(autoRoom(ROOMY, share, { starting: 10 }).room).toBe(1)
+    expect(autoRoom(ROOMY, share, { starting: 11 }).room).toBe(0)
+  })
+  test('no room: says which share would be passed', () => {
+    const full = autoRoom({ totalMemBytes: 16 * GB, availableMemBytes: 4 * GB, cores: 8, load1: 7 }, share, { running: 1 })
+    expect(full.room).toBe(0)
+    expect(full.why).toContain('memory: 12.0 GB of 16.0 GB in use')
+    expect(full.why).toContain('CPU: load 7.0 on 8 cores')
+    const cpuOnly = autoRoom({ totalMemBytes: 64 * GB, availableMemBytes: 60 * GB, cores: 4, load1: 3 }, share, { running: 1 })
+    expect(cpuOnly.room).toBe(0)
+    expect(cpuOnly.why).not.toContain('memory')
+    expect(autoRoom(ROOMY, share, { cost: { memBytes: 40 * GB, cores: 1 } }).room).toBe(1)
+    expect(DEFAULT_JOB_COST).toEqual({ memBytes: 2 * GB, cores: 1 })
+  })
+  test('with no job running, one may always start: a one-core machine at 80% is less than one job, yet never blocks for ever', () => {
+    const small: MachineSample = { totalMemBytes: 4 * GB, availableMemBytes: 1 * GB, cores: 1, load1: 0.5 }
+    expect(autoRoom(small, share)).toEqual({ room: 1, why: null })
+    expect(autoRoom(small, share, { running: 0 })).toEqual({ room: 1, why: null })
+    // One running: the shares decide again (no second job on that machine).
+    expect(autoRoom(small, share, { running: 1 }).room).toBe(0)
+    // A job just started is running too: still only the one.
+    expect(autoRoom(small, share, { starting: 1 }).room).toBe(0)
+  })
+  test('never more than 16 at once, however roomy the machine (a safety net, not a setting)', () => {
+    const huge: MachineSample = { totalMemBytes: 1024 * GB, availableMemBytes: 1000 * GB, cores: 256, load1: 0 }
+    expect(MAX_LOCAL_AT_ONCE).toBe(16)
+    expect(autoRoom(huge, share).room).toBe(16)
+    expect(autoRoom(huge, share, { running: 10 }).room).toBe(6)
+    expect(autoRoom(huge, share, { running: 15 }).room).toBe(1)
+    const at = autoRoom(huge, share, { running: 16 })
+    expect(at.room).toBe(0)
+    expect(at.why).toContain('16 jobs running here')
+    expect(autoRoom(huge, share, { running: 40 }).room).toBe(0)
+  })
+  test('the readers: vm_stat and /proc/meminfo', () => {
+    const vm = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               1000.\nPages active:                            5000.\nPages inactive:                           2000.\nPages speculative:                         500.\nPages wired down:                         3000.\n'
+    expect(availableFromVmStat(vm)).toBe(3500 * 16384)
+    expect(availableFromVmStat('nothing here')).toBeNull()
+    expect(availableFromMeminfo('MemTotal:       16000000 kB\nMemFree:         1000000 kB\nMemAvailable:    8000000 kB\n')).toBe(8000000 * 1024)
+    expect(availableFromMeminfo('MemTotal: 1 kB\n')).toBeNull()
+  })
+  test('the page\'s words', async () => {
+    const { autoWords, shareOf } = await import('../src/ui/local-jobs-words.ts')
+    expect(autoWords({ memoryPct: 80, cpuPct: 80, room: 2 })).toBe('Auto: up to 80% memory, 80% CPU (room for 2 now)')
+    expect(autoWords({ memoryPct: 80, cpuPct: 70, room: null })).toContain('one at a time')
+    expect(shareOf('75')).toBe(75)
+    for (const bad of ['', '5', '96', '7.5', 'x']) expect(shareOf(bad)).toBeNull()
+  })
 })

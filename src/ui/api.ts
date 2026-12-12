@@ -1457,6 +1457,9 @@ export const api = {
   setAllowedJobHosts: (hosts: string[]) => postJSON<{ hosts: string[] }>('/api/jobs/allowed-hosts', { hosts }),
   trustedJobRepos: () => getJSON<{ repos: string[] }>('/api/jobs/trusted-repos'),
   setTrustedJobRepos: (repos: string[]) => postJSON<{ repos: string[] }>('/api/jobs/trusted-repos', { repos }),
+  /** Install-wide: the computers the owner marked trusted (worker names, and this-computer). Only the owner's session changes it. */
+  trustedComputers: () => getJSON<{ computers: string[] }>('/api/jobs/trusted-computers'),
+  setTrustedComputers: (computers: string[]) => postJSON<{ computers: string[] }>('/api/jobs/trusted-computers', { computers }),
   oldBuilds: () => getJSON<{ isOwner: boolean; total: number; count: number; bytes: number; keeping: { build: string; why: string }[] }>('/api/runtime/old-builds'),
   removeOldBuilds: () => postJSON<{ removed: number; bytes: number; words: string }>('/api/runtime/old-builds', { confirm: true }),
   modelTiers: () => getJSON<{ tiers: import('../lib/jobs/model-tiers.ts').TierInfo[] }>('/api/model-tiers'),
@@ -1684,7 +1687,7 @@ export const api = {
   /** On a computer becoming a worker: is it one, and of what. */
   /** Jobs on this computer itself (no worker needed): the setting, and what runs now. Changing it is the owner's. */
   localJobs: () => getJSON<LocalJobsState>('/api/local-jobs'),
-  setLocalJobs: (patch: { enabled?: boolean; max?: number }) => postJSON<LocalJobsState>('/api/local-jobs', patch),
+  setLocalJobs: (patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number }) => postJSON<LocalJobsState>('/api/local-jobs', patch),
   workerService: () => getJSON<WorkerServiceState>('/api/worker-service'),
   /** On a computer becoming a worker: join the primary a pasted join link names. */
   workerJoin: (link: string) => postJSON<WorkerServiceState & { ok: true; name: string; url: string }>('/api/worker-service/join', { link }),
@@ -1710,8 +1713,17 @@ export interface LocalJobsState {
   /** The name jobs are handed to (`seeyourai job run --on <worker>`). */
   worker: string
   enabled: boolean
-  max: number
-  maxAllowed: number
+  /** The owner set on/off themselves (else the default: off, or on when this computer is trusted). */
+  enabledByOwner: boolean
+  /** Auto: local jobs start while the machine stays under these shares (10-95). */
+  memoryPct: number
+  cpuPct: number
+  /** How many more could start now; null when the machine could not be read (then one at a time). */
+  room: number | null
+  /** Why a waiting job has not started, when that is so. */
+  waiting?: string
+  /** The owner marked this computer trusted: on by default, and agents may start jobs here. */
+  trusted?: boolean
   /** The jobs running here now. */
   running: string[]
 }

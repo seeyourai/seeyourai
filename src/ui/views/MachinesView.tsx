@@ -43,6 +43,9 @@ import { AboutYouPanel } from '../components/AboutYouPanel.tsx'
 import { OldBuildsRow } from '../components/OldBuildsRow.tsx'
 import { AllowedHostsSection } from '../components/AllowedHostsSection.tsx'
 import { TrustedReposSection } from '../components/TrustedReposSection.tsx'
+import { TrustedComputerSwitch } from '../components/TrustedComputerSwitch.tsx'
+import { autoWords, shareOf } from '../local-jobs-words.ts'
+import { Input } from '@/components/ui/input'
 import { OwnResponsibilityRow } from '../components/OwnResponsibilityRow.tsx'
 import { networkStats } from '../home-list.ts'
 
@@ -407,6 +410,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
             </Button>
           </div>
         )}
+        <TrustedComputerSwitch name={worker.name} label={worker.name} isOwner={isOwner} />
         {!isOwner && <div className="tiny faint mt-3" data-testid="worker-update-why">{workerUpdateHiddenReason(isOwner)}</div>}
         {waitWords?.startsWith('Waiting') && (
           <div role="status" className="tiny mt-2 text-warn" data-testid="worker-command-waiting">
@@ -523,19 +527,21 @@ export function UpdateAllWorkers({ workers, newest, isOwner, onChanged }: { work
   )
 }
 
-/** Jobs on this computer itself, with no worker enrolled: off until the owner turns it on, and capped. */
+/** Jobs on this computer itself, with no worker enrolled: off until the owner turns it on (on by default when trusted); Auto decides how many at once. */
 export function LocalJobsPanel() {
   const poll = usePoll(api.localJobs, 15_000)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [draft, setDraft] = useState<{ memoryPct?: string; cpuPct?: string }>({})
   // An older computer, or one that is not answering, has no such setting: nothing to show.
   const st = poll.data
   if (!st) return null
-  const change = async (patch: { enabled?: boolean; max?: number }) => {
+  const change = async (patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number }) => {
     setBusy(true)
     setError(null)
     try {
       await api.setLocalJobs(patch)
+      setDraft({})
       poll.reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -543,28 +549,42 @@ export function LocalJobsPanel() {
       setBusy(false)
     }
   }
+  const shareInput = (key: 'memoryPct' | 'cpuPct', label: string) => (
+    <label className="row gap-1 tiny faint">
+      {label}
+      <Input type="number" min={10} max={95} step={5} inputMode="numeric" className="min-h-11 w-20" aria-label={`${label} share, percent`} data-testid={`local-jobs-${key}`}
+        disabled={busy || !st.isOwner} value={draft[key] ?? String(st[key])}
+        onChange={e => setDraft(d => ({ ...d, [key]: e.target.value }))}
+        onBlur={() => { const v = draft[key] === undefined ? null : shareOf(draft[key]!); if (v !== null && v !== st[key]) void change(key === 'memoryPct' ? { memoryPct: v } : { cpuPct: v }); else setDraft(d => ({ ...d, [key]: undefined })) }} />
+      %
+    </label>
+  )
   return (
     <Section title="Jobs on this computer" note={st.enabled ? (st.running.length ? `${st.running.length} running` : 'on') : 'off'} testid="local-jobs">
       <Card>
         <CardContent>
           <div className="row between gap-3">
             <div className="small muted">
-              Let this computer run jobs itself, in a folder of their own, inside Claude Code's sandbox (Claude and Ollama jobs only). No second computer is needed. Only you can start one: an agent cannot.
+              Let this computer run jobs itself, in a folder of their own, inside Claude Code's sandbox (Claude and Ollama jobs only). No second computer is needed.
+              {st.trusted ? ' This computer is trusted: on unless you turn it off, and your agents may start jobs here too.' : ' Only you can start one: an agent cannot.'}
               {!st.isOwner && ' Only the owner can change this.'}
             </div>
             <Switch checked={st.enabled} disabled={busy || !st.isOwner} aria-label="Run jobs on this computer" data-testid="local-jobs-switch"
               onCheckedChange={on => void change({ enabled: on })} />
           </div>
           {st.enabled && (
-            <div className="row mt-3 gap-2 flex-wrap">
-              <span className="tiny faint">At once</span>
-              {Array.from({ length: st.maxAllowed }, (_, i) => i + 1).map(n => (
-                <Button key={n} size="sm" variant={n === st.max ? 'default' : 'outline'} disabled={busy || !st.isOwner} aria-pressed={n === st.max}
-                  onClick={() => void change({ max: n })}>{n}</Button>
-              ))}
+            <div className="mt-3" data-testid="local-jobs-auto">
+              <div className="small">{autoWords(st)}</div>
+              <div className="tiny faint">A new job starts only while memory in use and the load stay under these shares with one more job (about 2 GB and one core) added; the rest wait, and say why.</div>
+              {st.waiting && <div role="status" className="tiny mt-1 text-warn" data-testid="local-jobs-waiting">{st.waiting}</div>}
+              <div className="row mt-2 gap-3 flex-wrap">
+                {shareInput('memoryPct', 'Memory')}
+                {shareInput('cpuPct', 'CPU')}
+              </div>
             </div>
           )}
           {error && <div role="status" className="tiny mt-2 text-err">{error}</div>}
+          <TrustedComputerSwitch name={st.worker} label="this computer" isOwner={st.isOwner} onChanged={poll.reload} />
           <div className="mt-3"><RunsList filter={{ worker: st.worker }} hide="computer" title="Runs here" testid="local-runs" /></div>
         </CardContent>
       </Card>

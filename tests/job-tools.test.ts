@@ -587,7 +587,7 @@ describe('the tool server (MCP over stdio) through the runner\'s file bridge', (
 describe('a job run by the local runner', () => {
   test('its claude gets the one tool server, and a call its (fake) model makes reaches the primary and ends the job', async () => {
     const t = await setup()
-    await saveLocalJobs(t.home, { enabled: true, max: 1 })
+    await saveLocalJobs(t.home, { enabled: true })
     const scratch = await temp('scratch')
     const claude = join(scratch, 'fake-claude')
     await writeFile(claude, `#!/bin/bash
@@ -604,7 +604,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Over."}'
 `)
     await chmod(claude, 0o755)
     let tickFn: () => void = () => {}
-    const runner = createLocalJobRunner({
+    const runner = createLocalJobRunner({ machine: async () => null,
       home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
       deps: {
         claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch },
@@ -717,7 +717,7 @@ describe('the start-up check (fail closed)', () => {
 
   async function runWithInit(init: unknown) {
     const t = await setup()
-    await saveLocalJobs(t.home, { enabled: true, max: 1 })
+    await saveLocalJobs(t.home, { enabled: true })
     const scratch = await temp('scratch')
     const claude = join(scratch, 'fake-claude')
     await writeFile(claude, `#!/bin/bash
@@ -728,7 +728,7 @@ wait
 echo '{"type":"result","subtype":"success","is_error":false,"result":"should never be reached"}'
 `)
     await chmod(claude, 0o755)
-    const runner = createLocalJobRunner({
+    const runner = createLocalJobRunner({ machine: async () => null,
       home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'] },
     })
@@ -753,14 +753,14 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"should nev
 
   test('a job that runs past its timeout fails with the timeout as its reason', async () => {
     const t = await setup()
-    await saveLocalJobs(t.home, { enabled: true, max: 1 })
+    await saveLocalJobs(t.home, { enabled: true })
     const scratch = await temp('scratch')
     const claude = join(scratch, 'fake-claude')
     await writeFile(claude, `#!/bin/bash\ncat >/dev/null\necho '${JSON.stringify(goodInit())}'\nsleep 30 &\nwait\n`)
     await chmod(claude, 0o755)
     let clock = 1_800_000_000_000
     let beat: () => void = () => {}
-    const runner = createLocalJobRunner({
+    const runner = createLocalJobRunner({ machine: async () => null,
       home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'], now: () => clock, beat: fn => { beat = fn; return () => {} } },
     })
@@ -776,7 +776,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"should nev
 
   test('a job whose Claude Code has a new built-in command runs, and the command is logged once', async () => {
     const t = await setup()
-    await saveLocalJobs(t.home, { enabled: true, max: 1 })
+    await saveLocalJobs(t.home, { enabled: true })
     const scratch = await temp('scratch')
     const claude = join(scratch, 'fake-claude')
     const init = { ...goodInit(), claude_code_version: '9.9.9', slash_commands: ['clear', 'e2e-new-builtin'] }
@@ -787,7 +787,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
 `)
     await chmod(claude, 0o755)
     const logs: string[] = []
-    const runner = createLocalJobRunner({
+    const runner = createLocalJobRunner({ machine: async () => null,
       home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: (m: string) => { logs.push(m) }, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'] },
     })
@@ -810,14 +810,14 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
     expect(early.reason).toContain('the first event was not the start-up report')
 
     const t = await setup()
-    await saveLocalJobs(t.home, { enabled: true, max: 1 })
+    await saveLocalJobs(t.home, { enabled: true })
     const scratch = await temp('scratch')
     const claude = join(scratch, 'fake-claude')
     await writeFile(claude, '#!/bin/bash\ncat >/dev/null\necho \'{"type":"system","subtype":"ui_invalidate"}\'\nsleep 30 &\nwait\n')
     await chmod(claude, 0o755)
     let clock = 1_800_000_000_000
     let beat: () => void = () => {}
-    const runner = createLocalJobRunner({
+    const runner = createLocalJobRunner({ machine: async () => null,
       home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'], now: () => clock, beat: fn => { beat = fn; return () => {} } },
     })
@@ -836,7 +836,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
 
   test('a job that starts as asked is left alone', async () => {
     const t = await setup()
-    await saveLocalJobs(t.home, { enabled: true, max: 1 })
+    await saveLocalJobs(t.home, { enabled: true })
     const scratch = await temp('scratch')
     const claude = join(scratch, 'fake-claude')
     await writeFile(claude, `#!/bin/bash
@@ -845,7 +845,7 @@ echo '${JSON.stringify(goodInit())}'
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Fine."}'
 `)
     await chmod(claude, 0o755)
-    const runner = createLocalJobRunner({
+    const runner = createLocalJobRunner({ machine: async () => null,
       home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'] },
     })

@@ -5,7 +5,11 @@
 //   - who:     a repo job, on the trusted list of the computer that queued it (it sends the answer with the job: SetupGrant)
 //   - what:    the owner's --setup, else setup.run from the repo's job.json at the job's ref
 //   - network: the job.json hosts plus the job's --allow-host, each on the owner's allowed-hosts list, through a filtering
-//              proxy on loopback (egress-proxy.ts); the sandbox may connect to that one port and nothing else
+//              proxy on loopback (egress-proxy.ts); the sandbox may connect to that one port and nothing else.
+//              On a computer the owner marked trusted (trusted-computers.ts), for a job the owner or the owner's agents started:
+//              any repo, no lists, and any public host over HTTPS through an any-host proxy (never this computer, its network,
+//              or its own addresses). The sandbox still closes every other connection (loopback, Unix sockets, the LAN).
+//              A job on outside input (an outside label) keeps the strict rules on any computer.
 //   - secrets: none: a fresh HOME and temp folder in the job folder, a scrubbed environment, the home closed but toolchains
 //   - writes:  the job folder (the checkout) only
 //   - time:    job.json's timeout (15 min by default, 30 at most)
@@ -18,6 +22,7 @@ import { join } from 'node:path'
 import { loadAllowedHosts, refusedHosts, validateAllowHosts, type HostResolver } from './allow-hosts.ts'
 import { DEFAULT_SETUP_TIMEOUT_S, MAX_JOB_JSON_BYTES, MAX_SETUP_TIMEOUT_S, parseJobSetup, setupRunProblem } from './job-setup.ts'
 import { isTrustedRepo, loadTrustedRepos } from './trusted-repos.ts'
+import { jobTrustedComputer } from './trusted-computers.ts'
 import { sandboxedCommand } from './job-sandbox.ts'
 import { absolutePath } from './job-command.ts'
 import { startEgressProxy, type Dial } from './egress-proxy.ts'
@@ -31,11 +36,19 @@ export interface SetupGrant {
   /** The owner's `job run --setup` command, instead of the repo's. */
   run?: string
   hosts: string[]
+  /** The job's computer is one the owner marked trusted (and the job is not on outside input): no host lists, any public host through an any-host proxy. */
+  open?: true
 }
 
-/** The grant for a repo job, decided on the computer that queued it, when the job is handed out (so the lists are current). */
-export async function setupGrantFor(home: string, job: { repo?: string; setupRun?: string }): Promise<SetupGrant | undefined> {
+/**
+ * The grant for a repo job, decided on the computer that queued it, when the job is handed out (so the lists are current).
+ * `enrollment` is the token hash of the worker taking it (a mark is bound to the enrollment it was made for).
+ */
+export async function setupGrantFor(home: string, job: { repo?: string; setupRun?: string; worker?: string; outside?: string }, enrollment?: string): Promise<SetupGrant | undefined> {
   if (!job.repo) return undefined
+  // A trusted computer and a job the owner or the owner's agents started: the computer's trust is enough, whatever the repo.
+  // A job on outside input never gets it: the repo list decides, as on any computer.
+  if (await jobTrustedComputer(home, job, enrollment)) return { trusted: true, open: true, hosts: [], ...(job.setupRun ? { run: job.setupRun } : {}) }
   if (!trustedForSetup(await loadTrustedRepos(home), job.repo)) return { trusted: false, hosts: [] }
   return { trusted: true, hosts: await loadAllowedHosts(home), ...(job.setupRun ? { run: job.setupRun } : {}) }
 }
@@ -53,8 +66,10 @@ export function trustedForSetup(list: readonly string[], url: string): boolean {
 export function setupGrantOf(raw: unknown): SetupGrant | undefined {
   if (!isObj(raw) || typeof raw.trusted !== 'boolean') return undefined
   if (!raw.trusted) return { trusted: false, hosts: [] }
+  const run = raw.run !== undefined && setupRunProblem(raw.run) === null ? { run: raw.run as string } : {}
+  if (raw.open === true) return { trusted: true, open: true, hosts: [], ...run }
   const hv = validateAllowHosts(raw.hosts ?? [])
-  return { trusted: true, hosts: hv.ok ? hv.hosts : [], ...(raw.run !== undefined && setupRunProblem(raw.run) === null ? { run: raw.run as string } : {}) }
+  return { trusted: true, hosts: hv.ok ? hv.hosts : [], ...run }
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -90,7 +105,7 @@ export type SetupPlan =
   | { kind: 'none' }
   | { kind: 'skip'; note: string }
   | { kind: 'fail'; reason: string }
-  | { kind: 'run'; run: string; from: 'owner' | 'repo'; hosts: string[]; timeoutSec: number; notes: string[] }
+  | { kind: 'run'; run: string; from: 'owner' | 'repo'; hosts: string[]; timeoutSec: number; notes: string[]; /** A trusted computer: any public host through an any-host proxy, `hosts` unused. */ open?: true }
 
 /** What to do, from the grant, the repo's file and the job's own --allow-host. Pure. */
 export function planSetup(o: { grant?: SetupGrant; jobJson: JobJsonRead; allowHosts: readonly string[] }): SetupPlan {
@@ -105,6 +120,9 @@ export function planSetup(o: { grant?: SetupGrant; jobJson: JobJsonRead; allowHo
   const file = parsed?.ok ? parsed.setup : null
   const run = g.run ?? file?.run
   if (!run) return { kind: 'none' }
+  const timeoutSec = Math.min(MAX_SETUP_TIMEOUT_S, file?.timeoutSec ?? DEFAULT_SETUP_TIMEOUT_S)
+  // A trusted computer: any public host, so neither the job.json hosts nor --allow-host are checked against any list.
+  if (g.open) return { kind: 'run', run, from: g.run ? 'owner' : 'repo', hosts: [], timeoutSec, notes: [], open: true }
   const notes: string[] = []
   const offList = (file?.hosts ?? []).filter(h => !g.hosts.includes(h))
   if (offList.length) return { kind: 'fail', reason: `setup refused: ${JOB_JSON_PATH} asks for ${offList.join(', ')}, not on the owner's allowed-hosts list (Computers, "Allowed hosts for jobs")` }
@@ -114,7 +132,6 @@ export function planSetup(o: { grant?: SetupGrant; jobJson: JobJsonRead; allowHo
     if (g.hosts.includes(h)) hosts.push(h)
     else notes.push(`--allow-host ${h} is not on the allowed-hosts list, so setup does not get it (the agent still does)`)
   }
-  const timeoutSec = Math.min(MAX_SETUP_TIMEOUT_S, file?.timeoutSec ?? DEFAULT_SETUP_TIMEOUT_S)
   return { kind: 'run', run, from: g.run ? 'owner' : 'repo', hosts, timeoutSec, notes }
 }
 
@@ -180,6 +197,10 @@ export async function runSetupStep(o: {
   jobDir: string
   run: string
   hosts: readonly string[]
+  /** A trusted computer: any public host through an any-host proxy instead of a host list; `hosts` must be empty. */
+  open?: boolean
+  /** Told the setup step's process group id (its leader's pid) the moment it is spawned, synchronously. */
+  onStarted?: (pid: number) => void
   timeoutSec: number
   /** The places setup may not read: the job's own list, with the whole home closed but toolchains (homeDenyEntries). */
   readDeny: string[]
@@ -233,7 +254,12 @@ export async function runSetupStep(o: {
 
   let proxy: Awaited<ReturnType<typeof startEgressProxy>> | null = null
   try {
-    if (o.hosts.length) {
+    if (o.open && o.hosts.length) return await fail('setup not run: open network and a host list were both given')
+    if (o.open) {
+      // A trusted computer: any public host over HTTPS, through the same kind of proxy the agent gets (never this computer, its
+      // network or its own addresses), with this job's credentials so no other local program can use it or fail the setup.
+      proxy = await startEgressProxy({ hosts: [], anyHost: true, auth: true, ...(o.resolve ? { resolve: o.resolve } : {}), ...(o.dial ? { dial: o.dial } : {}), onEvent: t => line(`[setup proxy] ${t}`) })
+    } else if (o.hosts.length) {
       // Checked once now, as for --allow-host; the proxy checks every connection again.
       const bad = await refusedHosts(o.hosts, o.resolve)
       if (bad.length) return await fail(`setup refused: ${bad.map(b => `${b.host} ${b.why}`).join('; ')}`)
@@ -259,6 +285,9 @@ export async function runSetupStep(o: {
 
     const wallStart = Date.now()
     const child = spawn(cmd.argv[0]!, cmd.argv.slice(1), { cwd: o.jobDir, env: { ...cmd.env, [JOB_TAG_ENV]: o.jobId }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    // Its process group is recorded at once (the caller writes the local jobs' pid file), so a call it makes to this computer's
+    // dashboard is known to come from a job (job-caller.ts), as the agent's is.
+    if (child.pid) o.onStarted?.(child.pid)
     const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir: o.jobDir, id: o.jobId, ...(o.log ? { log: o.log } : {}) }) : null
     let killedFor: 'timeout' | 'stopped' | null = null
     const kill = (why: 'timeout' | 'stopped') => {
@@ -307,7 +336,8 @@ export async function runSetupStep(o: {
     if (killedFor === 'stopped' || o.signal?.aborted) return await fail('setup stopped: the job is no longer wanted', { stopped: true })
     if (killedFor === 'timeout') return await fail(`setup timed out after ${o.timeoutSec}s`)
     const refused = proxy?.refused ?? []
-    if (refused.length) return await fail(`setup tried to reach ${refused[0]!.host} (${refused[0]!.why})${refused.length > 1 ? ` and ${refused.length - 1} more refused` : ''}`)
+    const nRefused = proxy?.refusedCount ?? 0
+    if (refused.length) return await fail(`setup tried to reach ${refused[0]!.host} (${refused[0]!.why})${nRefused > 1 ? ` and ${nRefused - 1} more refused` : ''}`)
     if (code !== 0) return await fail(`setup exited ${code ?? 'abnormally'}`)
     // Setup could not write .git; checked again all the same, as before the commits are packed, before anything runs git on it.
     const gitWhy = await untrustedGitDir(gitDir)

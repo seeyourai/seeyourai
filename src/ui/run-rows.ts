@@ -82,6 +82,8 @@ export function runWhat(j: Job, hide: RunHide): string[] {
 
 /** Why a queued run has not started: its worker is not connected. Null when that is not the reason (or not known). */
 export function awayLine(j: Job, now = Date.now()): string | null {
+  // This computer, Auto: no room on the machine yet, and why.
+  if (j.status === 'queued' && j.waiting) return `${j.waiting[0]!.toUpperCase()}${j.waiting.slice(1)}; it starts when there is`
   if (j.status !== 'queued' || !j.workerAway) return null
   const seen = j.workerAway.lastSeen
   const ago = seen === null ? 'not seen since this computer started' : `last seen ${durationWords(now - seen)} ago`

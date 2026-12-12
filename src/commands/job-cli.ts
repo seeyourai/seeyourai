@@ -201,7 +201,11 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         if (extra.length) hostsNote = offListText(extra, listed)
       }
       let job: Job
-      if (['local', 'this', LOCAL_WORKER].includes(on.toLowerCase())) {
+      // An agent on a computer the owner marked trusted may start a job here itself (the daemon checks again).
+      const agentOnTrusted = ['local', 'this', LOCAL_WORKER].includes(on.toLowerCase()) && !!d.env.BOT_NAME &&
+        ((((await api('GET', '/api/jobs/trusted-computers').catch(() => null))?.computers as string[] | undefined) ?? []).includes(LOCAL_WORKER))
+      if (agentOnTrusted) job = (await api('POST', '/api/jobs', body)).job as Job
+      else if (['local', 'this', LOCAL_WORKER].includes(on.toLowerCase())) {
         if (!d.createAsOwner) throw new Stop(`a job on this computer is for the owner: run this at your own terminal${hostsNote ? `\n${hostsNote}` : ''}`)
         const made = await d.createAsOwner(body)
         if (!made.ok) throw new Stop(`${made.error}${hostsNote ? `\n${hostsNote}` : ''}`)
@@ -422,7 +426,7 @@ export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: strin
   // The worker's state now (the daemon reads it on every list/status), never an age frozen when the job was placed.
   const away = (j as Job & { workerAway?: { lastSeen: number | null } }).workerAway
   const seen = !away ? '' : away.lastSeen === null ? ', not seen since this computer started' : o.now !== undefined ? `, last seen ${seenWords(o.now - away.lastSeen)}` : ''
-  const waits = j.status === 'queued' ? (away ? ` (waiting for ${j.worker} to connect${seen})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
+  const waits = j.status === 'queued' ? (away ? ` (waiting for ${j.worker} to connect${seen})` : (j as Job & { waiting?: string }).waiting ? ` (${(j as Job & { waiting?: string }).waiting})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
   const why = (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
   const net = (j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : '') + (j.setupRun || (j as { setup?: unknown }).setup ? '  setup: owner command' : '')

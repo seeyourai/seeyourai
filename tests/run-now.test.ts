@@ -43,7 +43,7 @@ async function setup(opts: { quiet?: (ms: number) => boolean; tell?: (agent: str
   const board = await loadBoard(botDir, 'helperbot')
   const cardId = board.tasks[0]!.id
   const otherId = board.tasks[1]!.id
-  await saveLocalJobs(home, { enabled: true, max: 1 })
+  await saveLocalJobs(home, { enabled: true })
   let now = START
   const told: { agent: string; text: string }[] = []
   const mailed: { agent: string; job: string; text: string }[] = []
@@ -172,7 +172,7 @@ describe('Run now (the route)', () => {
     const r = await t.post('/api/jobs/run-now', { bot: 'helperbot', card: t.cardId })
     expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([404, "no worker called 'demo-linux' (seeyourai worker list)"])
     expect((await loadBoard(t.botDir, 'helperbot')).tasks.find(c => c.id === t.cardId)!.status).toBe('To Do')
-    await saveLocalJobs(t.home, { enabled: true, max: 1 })
+    await saveLocalJobs(t.home, { enabled: true })
     const off = createJobService({ home: t.home, authDirPath: authDir(t.home), botDir: async () => t.botDir, localEnabled: async () => false })
     const r2 = await t.post('/api/jobs/run-now', { bot: 'helperbot', card: t.otherId }, owner, off)
     expect([r2.status, ((await r2.json()) as { error: string }).error]).toEqual([404, expect.stringContaining('jobs on this computer are off')])

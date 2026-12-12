@@ -96,6 +96,8 @@ export interface RunRecordJob {
   blocked?: boolean
   /** Queued for a worker that is not connected now (derived when listed): when it last was, if ever. */
   workerAway?: { lastSeen: number | null }
+  /** A job queued on this computer: why it has not started yet (no room on the machine). */
+  waiting?: string
 }
 
 /** A job as GET /api/jobs/<id> sends it: the run record and what the detail view shows (lib/jobs/job-store.ts has the whole record). */

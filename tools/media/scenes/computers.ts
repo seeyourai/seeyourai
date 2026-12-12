@@ -86,7 +86,7 @@ const inspect: Omit<Shot, 'size'> = {
   clip: '[data-testid="worker-card-demo-linux"]',
 }
 
-// Jobs on this computer itself: on, two at once, one run done and one running.
+// Jobs on this computer itself: on (Auto), trusted, one run done and one running.
 const localJobs = {
   ...still,
   path: '/machines',
