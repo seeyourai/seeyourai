@@ -143,6 +143,24 @@ export function jobEnv(ambient: Record<string, string | undefined>, o: { claudeL
   }
 }
 
+/**
+ * The job's own temp folder: inside its folder, so the sandbox (which writes only there) already lets it write, and nothing
+ * new is opened. A repo's tests that use os.tmpdir() (or $TMP / $TEMP on other tools) then run in the job. On macOS Claude Code
+ * overrides TMPDIR inside its Bash sandbox with /tmp/claude-<uid>; TMP and TEMP still reach the job there.
+ * The worker makes it after the checkout (workspace.ts makeJobTmpDir), with a `.gitignore` of `*` so the job never commits it.
+ */
+export const JOB_TMP_NAME = '.seeyourai-tmp'
+export const jobTmpDir = (jobDir: string): string => join(jobDir, JOB_TMP_NAME)
+export const TMP_ENV = ['TMPDIR', 'TMP', 'TEMP'] as const
+
+/** The environment with every temp variable pointing at the job's own temp folder (unchanged without one). */
+export function withJobTmp(env: Record<string, string>, tmpDir?: string): Record<string, string> {
+  if (!tmpDir) return env
+  const out = { ...env }
+  for (const k of TMP_ENV) out[k] = tmpDir
+  return out
+}
+
 /** A rule's path as Claude Code reads it: an absolute path needs a leading `//`. */
 const abs = (p: string) => `/${p.replace(/\/+$/, '')}/**`
 
@@ -296,7 +314,14 @@ export function buildJobCommand(o: {
   grok?: { home: string; profile: string }
   /** An instance (claude only): turns come in on stdin as stream-json. */
   streamInput?: boolean
+  /** The job's own temp folder (jobTmpDir): TMPDIR, TMP and TEMP point there, for every harness. */
+  tmpDir?: string
 }): { args: string[]; env: Record<string, string>; stdin?: string } {
+  const cmd = harnessCommand(o)
+  return { ...cmd, env: withJobTmp(cmd.env, o.tmpDir) }
+}
+
+function harnessCommand(o: Parameters<typeof buildJobCommand>[0]): { args: string[]; env: Record<string, string>; stdin?: string } {
   switch (o.harness) {
     case 'claude':
       return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer, o.streamInput, o.pluginDir), env: jobEnv(o.ambient), stdin: o.prompt }
