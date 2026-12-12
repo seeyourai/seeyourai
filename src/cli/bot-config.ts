@@ -2,6 +2,9 @@
 // changing it.
 
 import { formatStaleLinks, staleRuntimeLinks } from '../lib/bot/skill-links-check.ts'
+import { agentChecks, builtInSkills, formatFindings } from '../lib/bot/skill-checks.ts'
+import { harnessSkillsDir } from '../lib/bot/skills-dir.ts'
+import { stableHarnessDir } from '../lib/core/runtime-current.ts'
 import { SleepRefusedError } from '../lib/bot/sleep-rules.ts'
 import { readFile } from 'node:fs/promises'
 import { trackedGenerated } from '../lib/harness/assemble-instructions.ts'
@@ -72,7 +75,7 @@ async function cmdStatus(args: string[]): Promise<void> {
 const brainCheck: Command = {
   name: 'brain-check',
   botVerb: true,
-  help: ['  seeyourai agent brain-check [agent]  [this agent\'s folder] new files the brain sync is holding back (media, archives, big files), and where to move them'],
+  help: ['  seeyourai agent brain-check [agent]  [this agent\'s folder] new files the brain sync is holding back (media, archives, big files), and own skills or notes that clash with built-in skills or name things that are gone'],
   async run(args) {
     const names = args[0] ? [args[0]] : (await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)).map(e => e.name)
     for (const name of names) {
@@ -80,7 +83,14 @@ const brainCheck: Command = {
       const tracked = await trackedGenerated(ctx.botDir)
       const warn = tracked.map(f => `${f} is generated at each launch but git still tracks it, so it churns every sync. It is untracked at the next launch, or run: git rm --cached ${f}\n`).join('')
       const stale = formatStaleLinks(await staleRuntimeLinks(ctx.seeyouraiHome, ctx.botDir))
-      process.stdout.write((names.length > 1 ? `${name}\n` : '') + formatHeld(await currentHeld(ctx)) + warn + stale)
+      const { cliKnows } = await import('../cli.ts')
+      const checks = formatFindings(await agentChecks({
+        home: ctx.seeyouraiHome,
+        botDir: ctx.botDir,
+        builtIn: await builtInSkills(await harnessSkillsDir(stableHarnessDir(ctx.seeyouraiHome, ctx.harnessDir))),
+        knows: cliKnows,
+      }))
+      process.stdout.write((names.length > 1 ? `${name}\n` : '') + formatHeld(await currentHeld(ctx)) + warn + stale + checks)
     }
   },
 }
