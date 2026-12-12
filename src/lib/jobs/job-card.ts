@@ -66,7 +66,8 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
   }
 
   if (final) {
-    const head = job.status === 'done' ? `Job ${job.id} on ${job.worker} finished; it proposes this card is done (check before moving it).`
+    const head = job.status === 'done' && job.outcome === 'blocked' ? `Job ${job.id} on ${job.worker} ended blocked: it reported it could not finish the task. Do not move this card to done.`
+      : job.status === 'done' ? `Job ${job.id} on ${job.worker} finished; it proposes this card is done (check before moving it).`
       : displayStatus(job) === 'cancelled' ? `Job ${job.id} on ${job.worker} was cancelled${job.reason && job.reason !== 'cancelled' ? ` (${job.reason})` : ''}.`
       : `Job ${job.id} on ${job.worker} failed${job.reason ? ` (${job.reason})` : ''}.`
     const result = job.result ? `\n\n${firstLines(job.result)}` : ''

@@ -147,3 +147,35 @@ describe('questions when a job ends', () => {
     }
   })
 })
+
+describe('a job that reported it could not finish', () => {
+  const blockedJob = () => job({ status: 'done', outcome: 'blocked', result: 'Could not reach the repo.', endedAt: T0 })
+  test('shows as blocked, and exits non-zero', async () => {
+    const { exitCodeFor } = await import('../src/lib/jobs/job-store.ts')
+    expect(statusLine(blockedJob(), { tz: TZ })).toContain('j-abc123  blocked  on demo-linux')
+    expect(exitCodeFor('done', 'blocked')).toBe(1)
+    expect(exitCodeFor('done', 'done')).toBe(0)
+    expect(exitCodeFor('done')).toBe(0)
+  })
+  test('a done job with no outcome stays done (no guessing from the text)', () => {
+    expect(statusLine(job({ status: 'done', result: 'I could not do it.' }), { tz: TZ })).toContain('j-abc123  done  on')
+  })
+  test('the card note says it ended blocked', async () => {
+    const { planCard } = await import('../src/lib/jobs/job-card.ts')
+    const j = job({ status: 'done', outcome: 'blocked', result: 'Could not reach the repo.', card: { id: 'SYA-1', bot: 'helperbot' } } as Partial<Job>)
+    const plan = planCard(j, [], T0)
+    const text = plan?.actions.map(x => ('text' in x ? x.text : '')).join('\n') ?? ''
+    expect(text).toContain('ended blocked')
+    expect(text).not.toContain('proposes this card is done')
+  })
+})
+
+describe('the final result is printed once', () => {
+  test('events that only repeat the result are dropped', async () => {
+    const { withoutResultEcho } = await import('../src/commands/job-cli.ts')
+    const j = job({ status: 'done', result: 'All good.\n' })
+    const ev = [{ type: 'text', text: 'working' }, { type: 'text', text: 'All good.' }, { type: 'tool', text: 'done: All good.' }, { type: 'error', text: 'All good.' }] as never[]
+    expect(withoutResultEcho(ev, j).map(e => (e as { type: string }).type)).toEqual(['text', 'error'])
+    expect(withoutResultEcho(ev, job({ status: 'running' }))).toHaveLength(4)
+  })
+})
