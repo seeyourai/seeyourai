@@ -7,6 +7,7 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, sy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import { defaultHarnessHome } from '../src/lib/core/harness-home.ts'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES, isSkillFile, redactMcpConfig, sanitizeSkillMd, SkillRefused, describePackage, linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage, type PackageAgent } from '../src/lib/jobs/agent-package.ts'
@@ -38,10 +39,11 @@ const note = (name: string, extra: string, body = 'Body.') => `---\nname: ${name
 async function makeAgent(): Promise<{ root: string; agent: PackageAgent; shared: string }> {
   const root = await temp('agent')
   const dir = join(root, 'helperbot')
+  const libRoot = join(defaultHarnessHome(), 'runtime', 'current', '.agents', 'skills')
   await mkdir(join(dir, 'memory'), { recursive: true })
   await mkdir(join(dir, 'docs'), { recursive: true })
   await mkdir(join(dir, '.claude', 'skills', 'garden-log'), { recursive: true })
-  await mkdir(join(root, 'elsewhere', 'skills', 'library-skill'), { recursive: true })
+  await mkdir(join(libRoot, 'library-skill'), { recursive: true })
   await writeFile(join(dir, 'CLAUDE.md'), '# helperbot\nI help with the demo garden.\n\n@docs/rules.md\n@memory/MEMORY.md\n@../outside.md\n')
   await writeFile(join(dir, 'docs', 'rules.md'), 'Rule one: be kind.\n')
   await writeFile(join(root, 'outside.md'), 'OUTSIDE-TEXT\n')
@@ -55,8 +57,8 @@ async function makeAgent(): Promise<{ root: string; agent: PackageAgent; shared:
   await writeFile(join(dir, '.claude', 'skills', 'garden-log', 'SKILL.md'), '---\nname: garden-log\ndescription: log the garden\n---\nWrite a line.\n')
   await mkdir(join(dir, '.claude', 'skills', 'garden-log', 'refs'))
   await writeFile(join(dir, '.claude', 'skills', 'garden-log', 'refs', 'a.txt'), 'ref\n')
-  await writeFile(join(root, 'elsewhere', 'skills', 'library-skill', 'SKILL.md'), '---\nname: library-skill\ndescription: x\n---\n')
-  await symlink(join(root, 'elsewhere', 'skills', 'library-skill'), join(dir, '.claude', 'skills', 'library-skill'))
+  await writeFile(join(libRoot, 'library-skill', 'SKILL.md'), '---\nname: library-skill\ndescription: x\n---\n')
+  await symlink(join(libRoot, 'library-skill'), join(dir, '.claude', 'skills', 'library-skill'))
   const shared = join(root, 'shared', 'memory')
   await mkdir(shared, { recursive: true })
   await writeFile(join(shared, 'house-style.md'), note('house style', ''))
@@ -126,10 +128,13 @@ describe('what goes in', () => {
     expect(linkedSlugs(card())).toEqual(['tomato-plan', 'no-such-note', 'restart-handoff-12-01'])
   })
 
-  test('a link in a skill is refused, and a package never follows one', async () => {
+  test('a link in a skill that leads outside the agent\'s brain is left out with a warning, never followed', async () => {
     const { agent } = await makeAgent()
-    await symlink('/etc/hosts', join(agent.dir, '.claude', 'skills', 'garden-log', 'hosts'))
-    await expect(build(agent, undefined)).rejects.toThrow(/skills\/garden-log\/hosts is a link/)
+    await writeFile(join(agent.dir, '..', 'outside.txt'), 'outside\n')
+    await symlink(join(agent.dir, '..', 'outside.txt'), join(agent.dir, '.claude', 'skills', 'garden-log', 'hosts'))
+    const b = await build(agent, undefined)
+    expect(paths(b)).not.toContain('skills/garden-log/hosts')
+    expect(b.warnings.some(w => w.includes('skills/garden-log/hosts was left out'))).toBe(true)
   })
 
   test('the last 10 notes of the card go in, no more', async () => {
@@ -1123,5 +1128,186 @@ describe('memory by default, skills in the wrong place', () => {
     const b = await build(agent)
     const text = readTarGz(b.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 }).find(f => f.path === 'AGENTS.md')!.data.toString('utf8')
     expect(text).toContain('a question in plain text ends the job unanswered')
+  })
+})
+
+describe('skills that are links', () => {
+  const skill = async (dir: string, name: string) => {
+    await mkdir(join(dir, name), { recursive: true })
+    await writeFile(join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: demo\n---\nDo it.\n`)
+  }
+  /** <top>/brain holds helperbot, otherbot and shared/skills; <top>/outside sits beside it. The brain folder is passed in, never searched for. */
+  async function brainWith() {
+    const top = await temp('linked')
+    const brain = join(top, 'brain')
+    const dir = join(brain, 'helperbot')
+    await mkdir(join(dir, '.claude', 'skills'), { recursive: true })
+    await writeFile(join(dir, 'CLAUDE.md'), '# helperbot\n')
+    const agent = { id: 'helperbot', name: 'helperbot', dir } as PackageAgent
+    const run = (brainRoot: string | undefined = brain) => buildAgentPackage(agent, undefined, [], { jobId: 'j-link', now: NOW, tools: JOB_TOOL_NAMES, brainRoot, skipDirs: [], agentDirs: [dir, join(brain, 'otherbot')] })
+    return { top, brain, links: join(dir, '.claude', 'skills'), agent, run }
+  }
+  const ps = (b: BuiltPackage) => b.manifest.files.map(f => f.path)
+  const has = (b: BuiltPackage, ...bits: string[]) => b.warnings.some(w => bits.every(x => w.includes(x)))
+
+  test('a link to a shared skill folder inside the brain is packaged under the link name', async () => {
+    const { brain, links, run } = await brainWith()
+    await skill(join(brain, 'shared', 'skills'), 'notes-cleanup')
+    await symlink(join(brain, 'shared', 'skills', 'notes-cleanup'), join(links, 'tidy'))
+    const b = await run()
+    expect(ps(b)).toContain('skills/tidy/SKILL.md')
+    expect(b.warnings).toEqual([])
+  })
+
+  test('a link outside the brain is left out and named; so is a sibling whose name only starts like the brain', async () => {
+    const { top, links, run } = await brainWith()
+    await skill(join(top, 'outside'), 'notes-cleanup')
+    await skill(join(top, 'brain-two'), 'other-skill')
+    await symlink(join(top, 'outside', 'notes-cleanup'), join(links, 'notes-cleanup'))
+    await symlink(join(top, 'brain-two', 'other-skill'), join(links, 'other-skill'))
+    const b = await run()
+    expect(ps(b).some(p => p.startsWith('skills/'))).toBe(false)
+    expect(has(b, "'notes-cleanup'", 'outside the brain repo')).toBe(true)
+    expect(has(b, "'other-skill'", 'outside the brain repo')).toBe(true)
+  })
+
+  test('a broken link, a loop and a folder without SKILL.md are each named', async () => {
+    const { brain, links, run } = await brainWith()
+    await symlink(join(brain, 'gone'), join(links, 'ghost'))
+    await symlink(join(links, 'spin-b'), join(links, 'spin-a'))
+    await symlink(join(links, 'spin-a'), join(links, 'spin-b'))
+    await mkdir(join(brain, 'shared', 'plain'), { recursive: true })
+    await symlink(join(brain, 'shared', 'plain'), join(links, 'plain'))
+    const b = await run()
+    expect(has(b, "'ghost'", 'broken link')).toBe(true)
+    expect(has(b, "'spin-a'", 'link loop')).toBe(true)
+    expect(has(b, "'plain'", 'not a skill')).toBe(true)
+  })
+
+  test('probe A: a dotfiles repo above the agent is not the boundary; with no brain known the agent folder is', async () => {
+    const { top, brain, links, run } = await brainWith()
+    await mkdir(join(top, '.git'), { recursive: true })
+    await mkdir(join(top, '.ssh'), { recursive: true })
+    await writeFile(join(top, '.ssh', 'config'), 'Host demo-host\n')
+    await mkdir(join(links, 'tidy'), { recursive: true })
+    await writeFile(join(links, 'tidy', 'SKILL.md'), '---\nname: tidy\ndescription: demo\n---\nok\n')
+    await symlink(join(top, '.ssh', 'config'), join(links, 'tidy', 'ref.txt'))
+    await skill(join(top, '.ssh'), 'sneaky')
+    await symlink(join(top, '.ssh', 'sneaky'), join(links, 'sneaky'))
+    for (const b of [await run(undefined), await run(brain)]) {
+      expect(ps(b)).not.toContain('skills/tidy/ref.txt')
+      expect(ps(b).some(p => p.startsWith('skills/sneaky'))).toBe(false)
+    }
+    // Even a brain set to the folder above everything is refused when it is the home folder or `/`.
+    expect(ps(await run('/')).some(p => p.startsWith('skills/sneaky'))).toBe(false)
+  })
+
+  test('probe B: a link inside a skill cannot reach another agent, and a top-level link into another agent is refused', async () => {
+    const { brain, links, run } = await brainWith()
+    await mkdir(join(brain, 'otherbot', 'memory'), { recursive: true })
+    await writeFile(join(brain, 'otherbot', 'CLAUDE.md'), '# otherbot\n')
+    await writeFile(join(brain, 'otherbot', 'memory', 'diary.md'), '---\nname: diary\nprivate: true\n---\nPRIVATE-TEXT\n')
+    await skill(join(brain, 'otherbot', '.claude', 'skills'), 'theirs')
+    await skill(join(brain, 'shared', 'skills'), 'notes-cleanup')
+    const sk = join(brain, 'shared', 'skills', 'notes-cleanup')
+    await symlink(join(brain, 'otherbot', 'memory', 'diary.md'), join(sk, 'notes.md'))
+    await symlink(join(brain, 'otherbot'), join(sk, 'other'))
+    await symlink(sk, join(links, 'notes-cleanup'))
+    await symlink(join(brain, 'otherbot', '.claude', 'skills', 'theirs'), join(links, 'theirs'))
+    const b = await run()
+    expect(ps(b)).toEqual(expect.arrayContaining(['skills/notes-cleanup/SKILL.md']))
+    expect(ps(b).some(p => p.includes('notes.md') || p.includes('other/') || p.startsWith('skills/theirs'))).toBe(false)
+    expect(has(b, "skill 'theirs'", "another agent's folder")).toBe(true)
+    expect(JSON.stringify(b.warnings)).not.toContain('PRIVATE-TEXT')
+  })
+
+  test('probe D: a shared skills folder beside a shared memory/ folder is followed, and so is the brain skills library', async () => {
+    const { brain, links, run } = await brainWith()
+    await mkdir(join(brain, 'shared', 'memory'), { recursive: true })
+    await skill(join(brain, 'shared', 'skills'), 'notes-cleanup')
+    await skill(join(brain, 'skills'), 'owner-skill')
+    await symlink(join(brain, 'shared', 'skills', 'notes-cleanup'), join(links, 'notes-cleanup'))
+    await symlink(join(brain, 'skills', 'owner-skill'), join(links, 'owner-skill'))
+    const b = await run()
+    expect(ps(b)).toEqual(expect.arrayContaining(['skills/notes-cleanup/SKILL.md', 'skills/owner-skill/SKILL.md']))
+    expect(b.warnings).toEqual([])
+  })
+
+  test('probes H, I, G: a SKILL.md above the agents, at the brain root, or in an unlisted agent never packs an agent folder', async () => {
+    const { brain, links } = await brainWith()
+    await mkdir(join(brain, 'agents', 'otherbot', 'memory'), { recursive: true })
+    await writeFile(join(brain, 'agents', 'otherbot', 'CLAUDE.md'), '# otherbot\n')
+    await mkdir(join(brain, 'retiredbot', 'memory'), { recursive: true })
+    await writeFile(join(brain, 'retiredbot', 'CLAUDE.md'), '# retiredbot\n')
+    await writeFile(join(brain, 'retiredbot', 'SKILL.md'), '---\nname: x\ndescription: demo\n---\n')
+    await writeFile(join(brain, 'retiredbot', 'memory', 'diary.md'), 'PRIVATE\n')
+    await writeFile(join(brain, 'agents', 'SKILL.md'), '---\nname: all\ndescription: demo\n---\n')
+    await writeFile(join(brain, 'SKILL.md'), '---\nname: root\ndescription: demo\n---\n')
+    await writeFile(join(brain, 'about-you.md'), 'OWNER FACTS\n')
+    await skill(join(brain, 'retiredbot', '.claude', 'skills'), 'theirs')
+    await symlink(join(brain, 'agents'), join(links, 'all'))
+    await symlink(brain, join(links, 'root'))
+    await symlink(join(brain, 'retiredbot'), join(links, 'whole'))
+    await symlink(join(brain, 'retiredbot', '.claude', 'skills', 'theirs'), join(links, 'theirs'))
+    const b = await buildAgentPackage({ id: 'helperbot', name: 'helperbot', dir: join(brain, 'helperbot') }, undefined, [], { jobId: 'j-h', now: NOW, tools: JOB_TOOL_NAMES, brainRoot: brain, skipDirs: [], agentDirs: [join(brain, 'agents', 'otherbot')] })
+    expect(ps(b).some(p => p.startsWith('skills/'))).toBe(false)
+    expect(b.warnings.filter(w => w.includes('another agent')).length).toBe(4)
+  })
+
+  test('a link that stays inside its own skill is followed; a folder link back up is a loop', async () => {
+    const { brain, links, run } = await brainWith()
+    const sk = join(brain, 'shared', 'skills', 'notes-cleanup')
+    await skill(join(brain, 'shared', 'skills'), 'notes-cleanup')
+    await writeFile(join(sk, 'a.txt'), 'a\n')
+    await symlink(join(sk, 'a.txt'), join(sk, 'b.txt'))
+    await symlink(sk, join(sk, 'again'))
+    await symlink(sk, join(links, 'notes-cleanup'))
+    const b = await run()
+    expect(ps(b)).toContain('skills/notes-cleanup/b.txt')
+    expect(has(b, 'again', 'link loop')).toBe(true)
+  })
+
+  test('probe C: a fan-out of links stops at the limit, fast', async () => {
+    const { brain, links, run } = await brainWith()
+    const sk = join(brain, 'shared', 'skills', 'fan')
+    await skill(join(brain, 'shared', 'skills'), 'fan')
+    for (let i = 0; i < 6; i++) { await mkdir(join(sk, 'l' + i), { recursive: true }); await writeFile(join(sk, 'l' + i, 'f.txt'), 'x'.repeat(1000)) }
+    for (let i = 0; i < 5; i++) for (let k = 0; k < 8; k++) await symlink(join(sk, 'l' + (i + 1)), join(sk, 'l' + i, 'k' + k))
+    for (let k = 0; k < 8; k++) await symlink(join(sk, 'l0'), join(sk, 'k' + k))
+    await symlink(sk, join(links, 'fan'))
+    const t0 = Date.now()
+    const b = await run().catch(e => e)
+    expect(Date.now() - t0).toBeLessThan(5000)
+    // Each folder is read once, so it ends well inside the limits, with the repeats named.
+    if (b instanceof Error) expect(b).toBeInstanceOf(PackageError)
+    else expect(b.warnings.some((w: string) => w.includes('already in the skill'))).toBe(true)
+  })
+
+  test('a count of files over the limit stops the walk with a refusal', async () => {
+    const { brain, links, run } = await brainWith()
+    await skill(join(brain, 'shared', 'skills'), 'wide')
+    for (let i = 0; i < PACKAGE_LIMITS.files + 5; i++) await writeFile(join(brain, 'shared', 'skills', 'wide', `f${i}.txt`), 'x')
+    await symlink(join(brain, 'shared', 'skills', 'wide'), join(links, 'wide'))
+    await expect(run()).rejects.toThrow(/files allowed; the biggest part is skills/)
+  })
+
+  test('a pipe in a skill is left out with a warning, and the package still builds', async () => {
+    const { brain, links, run } = await brainWith()
+    await skill(join(brain, 'shared', 'skills'), 'notes-cleanup')
+    const fifo = join(brain, 'shared', 'skills', 'notes-cleanup', 'pipe')
+    Bun.spawnSync(['mkfifo', fifo])
+    await symlink(join(brain, 'shared', 'skills', 'notes-cleanup'), join(links, 'notes-cleanup'))
+    const b = await run()
+    expect(ps(b)).toContain('skills/notes-cleanup/SKILL.md')
+    expect(has(b, 'pipe', 'not a plain file')).toBe(true)
+  })
+
+  test('links into the install runtime or library skills are skipped quietly', async () => {
+    const { top, links, agent } = await brainWith()
+    await skill(join(top, 'home', 'runtime', 'current', '.agents', 'skills'), 'seeyourai')
+    await symlink(join(top, 'home', 'runtime', 'current', '.agents', 'skills', 'seeyourai'), join(links, 'seeyourai'))
+    const b = await buildAgentPackage(agent, undefined, [], { jobId: 'j-q', now: NOW, tools: JOB_TOOL_NAMES, skipDirs: [join(top, 'home', 'runtime')] })
+    expect(ps(b).some(p => p.startsWith('skills/'))).toBe(false)
+    expect(b.warnings).toEqual([])
   })
 })
