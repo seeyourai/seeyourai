@@ -52,6 +52,15 @@ const HARNESS_ALIASES: Record<string, JobHarness> = {
   ollama: 'ollama',
 }
 
+/**
+ * The tools a `--repo` job may run with: those that run the agent in a sandbox (Claude Code and Ollama in Claude Code's, Grok in
+ * its own profile; the Agent SDK runner is Claude Code). Codex and Antigravity jobs run with their sandboxes off, and a repo is
+ * untrusted content (its scripts, its config), so a repo job is refused for them, on the primary and again on the worker.
+ */
+export const REPO_HARNESSES: readonly JobHarness[] = ['claude', 'ollama', 'grok']
+export const repoHarnessRefusal = (harness: string): string =>
+  `repo jobs need a sandboxed harness: claude, grok, ollama or the agent SDK. ${harness} jobs run with their sandbox off, so a repo (untrusted code) is not given to one. No job was started.`
+
 export function normalizeJobHarness(raw: string): JobHarness | null {
   return HARNESS_ALIASES[raw.trim().toLowerCase()] ?? null
 }
@@ -160,11 +169,16 @@ export const JOB_TMP_NAME = '.seeyourai-tmp'
 export const jobTmpDir = (jobDir: string): string => join(jobDir, JOB_TMP_NAME)
 export const TMP_ENV = ['TMPDIR', 'TMP', 'TEMP'] as const
 
-/** The environment with every temp variable pointing at the job's own temp folder (unchanged without one). */
+/**
+ * The environment with every temp variable pointing at the job's own temp folder (unchanged without one). Claude Code's own
+ * temp folder moves there too (CLAUDE_CODE_TMPDIR): left alone it is the computer-wide `/tmp/claude-<uid>`, which holds every
+ * other Claude Code session's scratch files and tool output and which a job may neither read nor write (claudeSharedTmp).
+ */
 export function withJobTmp(env: Record<string, string>, tmpDir?: string): Record<string, string> {
   if (!tmpDir) return env
   const out = { ...env }
   for (const k of TMP_ENV) out[k] = tmpDir
+  out.CLAUDE_CODE_TMPDIR = tmpDir
   return out
 }
 
@@ -178,6 +192,35 @@ export function tmuxSocketDirs(o: { uid: number; platform: string; tmuxTmpdir?: 
   const base = o.platform === 'darwin' ? '/private/tmp' : '/tmp'
   return [...new Set([`${base}/tmux-${o.uid}`, ...(o.tmuxTmpdir ? [`${o.tmuxTmpdir.replace(/\/+$/, '')}/tmux-${o.uid}`] : [])])]
 }
+
+/**
+ * What other Claude Code sessions of this user keep in the shared temp folders, which a job may neither read nor write: in
+ * `/tmp/claude-<uid>`, each session's own folder (named after its working folder, so it starts with `-`: tool output, task
+ * logs, file history), the scratchpads (`s`) and the staging folders; beside it, the sessions' sockets (`cc-socks`), their
+ * snapshots of git and certificate settings (`claude-host-<uid>`) and the browser bridge's socket.
+ *
+ * Not the whole `/tmp/claude-<uid>`: Claude Code's sandbox gives every command that folder as its TMPDIR and writes its own
+ * working-folder record there, whatever CLAUDE_CODE_TMPDIR says (probed with Claude Code 2.1.346: closed, every command
+ * failed). A job's own Claude Code keeps its folders in the job's temp folder instead (withJobTmp), so none of these is its own.
+ * `dirs` are plain paths (every harness); `globs` are patterns for the places only a pattern can name, for Claude Code's sandbox.
+ */
+export function claudeSharedTmp(o: { uid: number; platform: string; user?: string }): { dirs: string[]; globs: string[] } {
+  const base = o.platform === 'darwin' ? '/private/tmp' : '/tmp'
+  const root = `${base}/claude-${o.uid}`
+  return {
+    dirs: [join(root, 's'), join(root, 'plugin-tool-staging'), join(root, 'bash-edit-diff'), join(base, 'cc-socks'), join(base, `claude-host-${o.uid}`), ...(o.user && /^[A-Za-z0-9._-]+$/.test(o.user) ? [join(base, `claude-mcp-browser-bridge-${o.user}`)] : [])],
+    // The folder and what is in it (Grok matches a pattern against the path itself only).
+    globs: [`${root}/-*`, `${root}/-*/**`],
+  }
+}
+
+/**
+ * The repository files a job never writes, even in its own checkout: what git reads as settings or programs (config, hooks),
+ * what sends it to objects or a checkout elsewhere (commondir, alternates), and the submodule list. Claude Code's sandbox
+ * already refuses some of these on its own; they are named here as well so the job's walls do not rest on that.
+ */
+export const GIT_WRITE_DENY = ['.git/config', '.git/config.worktree', '.git/hooks', '.git/commondir', '.git/objects/info/alternates', '.gitmodules'] as const
+export const gitWriteDeny = (jobDir: string): string[] => GIT_WRITE_DENY.map(f => join(jobDir, f))
 
 /**
  * The worker's private places a job must not touch: everything in the seeyourai home but the
@@ -207,7 +250,7 @@ export function homeDenyEntries(o: { userHome: string; entries: readonly string[
   return out
 }
 
-export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHome: string; homeEntries: string[]; botDirs: string[]; tmuxDirs?: string[]; otherJobDirs?: string[]; extraDirs?: string[] }): string[] {
+export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHome: string; homeEntries: string[]; botDirs: string[]; tmuxDirs?: string[]; claudeDirs?: string[]; otherJobDirs?: string[]; extraDirs?: string[] }): string[] {
   const out = [
     ...o.homeEntries.filter(e => e !== 'jobs' && e !== '.' && e !== '..').map(e => join(o.seeyouraiHome, e)),
     join(o.userHome, '.seeyourai'),
@@ -228,6 +271,7 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
     // Shell histories and package-registry, cloud and database logins in their usual places.
     ...['.zsh_history', '.bash_history', '.local/share/fish', '.pypirc', '.cargo/credentials', '.cargo/credentials.toml', '.gem/credentials', '.m2/settings.xml', '.gradle/gradle.properties', '.pgpass', '.vault-token', '.ollama', '.config/gh', '.azure', '.config/gcloud', 'Library/Application Support', 'Library/Keychains', ...CONTAINER_DIRS].map(f => join(o.userHome, f)),
     ...(o.tmuxDirs ?? []),
+    ...(o.claudeDirs ?? []),
     ...(o.otherJobDirs ?? []),
     ...(o.extraDirs ?? []),
     ...o.botDirs,
@@ -235,18 +279,36 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
   return [...new Set(out)].filter(d => !inside(o.jobDir, d))
 }
 
+/** A rule for one file or folder exactly as named, and everything in it. */
+const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
+
 /**
  * The job's settings: the Bash sandbox on and required (no running outside it), writes only in
  * the job folder, and the worker's private places (privatePlaces) unreadable by every tool.
+ *
+ * `closedRoots`: folders closed WHOLE to the job's commands, the job's own folder and package opened again inside them
+ * (`filesystem.allowRead`, which Claude Code applies over `denyRead`). These are the seeyourai home and the jobs folder, which
+ * hold the job's own folder and so cannot be on the deny list itself (a permission deny always wins over an allow). Closing the
+ * whole folder also closes what appears in it AFTER the job started (a later job's checkout), which a list made at the start
+ * cannot name. Claude Code's own tools (Read, Glob, Grep) have no such re-allow: for them a folder is readable only when an
+ * allow rule names it (the job's folder and package), and in `dontAsk` mode everything else is refused. So Glob and Grep are
+ * never allowed bare: a bare allow let Grep read a later job's checkout.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean }): Record<string, unknown> {
   const deny = o.privateDirs.flatMap(d => [`Read(${abs(d)})`, `Edit(${abs(d)})`, `Write(${abs(d)})`])
   // The agent package: readable, never writable (permissions and sandbox both say so).
   if (o.packageDir) deny.push(`Edit(${abs(o.packageDir)})`, `Write(${abs(o.packageDir)})`)
+  // The checkout's git settings, hooks and pointers elsewhere: never written by the job (git and the worker read them later).
+  const gitDeny = gitWriteDeny(o.jobDir)
+  for (const f of gitDeny) deny.push(`Edit(${exact(f)})`, `Write(${exact(f)})`, `Edit(${abs(f)})`, `Write(${abs(f)})`)
+  const closed = (o.closedRoots ?? []).filter(r => r !== '/')
+  // A pattern is used only when the job's own folder is not under its fixed part (the folder before the first wildcard).
+  const globs = (o.denyGlobs ?? []).filter(g => { const fixed = g.slice(0, g.search(/[*?[]/)).replace(/\/[^/]*$/, ''); return g.startsWith('/') && fixed.length > 1 && !inside(o.jobDir, fixed) })
+  for (const g of globs) deny.push(`Read(/${g})`, `Edit(/${g})`, `Write(/${g})`, `Read(/${g}/**)`, `Edit(/${g}/**)`, `Write(/${g}/**)`)
   return {
     permissions: {
       defaultMode: 'dontAsk',
-      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, 'Glob', 'Grep', ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : []), ...(o.skills ? [`Skill(${SKILLS_PLUGIN_NAME}:*)`] : [])],
+      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : []), ...(o.skills ? [`Skill(${SKILLS_PLUGIN_NAME}:*)`] : [])],
       deny,
     },
     sandbox: {
@@ -258,8 +320,9 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; packageD
       ...(o.allowHosts?.length ? { network: { allowedDomains: [...o.allowHosts] } } : {}),
       filesystem: {
         allowWrite: [o.jobDir],
-        ...(o.packageDir ? { denyWrite: [o.packageDir] } : {}),
-        denyRead: o.privateDirs,
+        denyWrite: [...(o.packageDir ? [o.packageDir] : []), ...gitDeny, ...globs],
+        denyRead: [...new Set([...o.privateDirs, ...closed, ...globs])],
+        ...(closed.length ? { allowRead: [o.jobDir, ...(o.packageDir ? [o.packageDir] : [])] } : {}),
       },
     },
     enableAllProjectMcpServers: false,

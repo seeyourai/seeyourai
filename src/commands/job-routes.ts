@@ -47,7 +47,7 @@ import { loadAllowedHosts, saveAllowedHosts, validateAllowHosts } from '../lib/j
 import { loadTrustedRepos, saveTrustedRepos, validateTrustedRepos } from '../lib/jobs/trusted-repos.ts'
 import { setupRunProblem } from '../lib/jobs/job-setup.ts'
 import { setupGrantFor, trustedForSetup } from '../lib/jobs/setup-phase.ts'
-import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
+import { normalizeJobHarness, repoHarnessRefusal, REPO_HARNESSES, validateJobModel } from '../lib/jobs/job-command.ts'
 import { parseTier, readTierRoutes, resolveTier, TIER_ROUTES, type TierRoutes } from '../lib/jobs/model-tiers.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
@@ -919,6 +919,8 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
       if (!grant) { const full = requireFullScope(ctx); if (full) return full }
     }
   }
+  // A repo is untrusted content: its job needs a tool that runs it in a sandbox. Codex and Antigravity jobs run with theirs off.
+  if (repo && harness && !REPO_HARNESSES.includes(harness)) return no(repoHarnessRefusal(harness), 400, { reason: 'unsandboxed-harness' })
   // Network hosts: only for the tools whose sandbox is the one that carries them, never for a job on outside input,
   // and a host off the install-wide list needs the owner's signed-in session (an agent may ask only for listed ones).
   if (allowHosts.length) {

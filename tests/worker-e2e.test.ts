@@ -260,7 +260,8 @@ beforeAll(async () => {
       out.length = 0
       const fcode = await cli(['fetch', world.repoJob, '--into', mine])
       const fout = out.join('')
-      if (fcode !== 0) throw new Error(`fetch: ${fout}`)
+      // A failed fetch says what the job's git steps printed (the usual cause: a step the sandbox refused).
+      if (fcode !== 0) throw new Error(`fetch: ${fout}\nthe job's git steps: ${await readFile(join(reports, 'repo.json'), 'utf8').then(t => JSON.stringify((JSON.parse(t) as { steps?: unknown }).steps)).catch(() => 'no report')}`)
       out.length = 0
       const again = await cli(['fetch', world.repoJob, '--into', mine])
       out.length = 0

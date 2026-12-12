@@ -350,7 +350,9 @@ seeyourai job list [--card SYA-12]
   file until it is killed; and another sandboxed program of the same user that happens to be allowed to write the
   checkout and starts during setup would be killed too.
 - `--harness claude|antigravity|grok|codex|ollama [--model M]` picks the agent tool for the job (default
-  `claude`). If that harness is not installed on the worker, the job fails at the start.
+  `claude`). If that harness is not installed on the worker, the job fails at the start. A `--repo` job needs a
+  sandboxed harness (Claude Code, Grok, Ollama or the Agent SDK runner): Codex and Antigravity run with their
+  sandboxes off, so a repo job for them is refused by the primary, and again by the worker.
 - Grok jobs use `--always-approve` with the job folder as the working directory, and their own Grok
   home: a fresh folder (`<home>/jobs/<job>.grok`, mode 0700, set as `GROK_HOME`) that holds only a copy
   of the worker's Grok sign-in (`auth.json`) and a `sandbox.toml` defining the job's profile. The profile
@@ -450,7 +452,8 @@ job ends at once with the reason.
 A job gets its own temp folder, `.seeyourai-tmp` inside its job folder, and `TMPDIR`, `TMP` and `TEMP` point there, so a
 repo's own tests that make temp files still run. The folder is inside the job folder, which the sandbox already lets the job
 write, so no new place is opened. It holds a `.gitignore` of `*`, so nothing in it is committed, and it goes when the job
-folder does. One exception: on macOS, Claude Code sets its own `TMPDIR` (`/tmp/claude-<uid>`) for the commands it runs in
+folder does. Claude Code's own temp folder goes there too (`CLAUDE_CODE_TMPDIR`), so a job's Claude Code keeps nothing in
+the shared `/tmp/claude-<uid>`. One exception: on macOS, Claude Code sets its own `TMPDIR` (`/tmp/claude-<uid>`) for the commands it runs in
 its Bash sandbox, so there `TMP` and `TEMP` reach the job but `TMPDIR` and `os.tmpdir()` do not. Codex, Grok, Antigravity
 and Claude Code on Linux use the job's folder.
 
@@ -552,10 +555,19 @@ A job **can**:
 - run commands in that folder, inside Claude Code's sandbox,
 - use these tools: Bash, Read, Edit, Write, Glob, Grep, and its own job tools (above).
 
-A job **cannot**:
+A job **cannot** (these walls were checked with real jobs on macOS; on a Linux worker the closing and re-opening of folders is not yet checked):
 
-- write anywhere outside its own folder, or read the folders (and agent packages) of other jobs that
-  already exist when it starts; a job started later cannot be hidden from an older one,
+- write anywhere outside its own folder, or read the folders (and agent packages) of other jobs, including jobs that
+  start after it: the seeyourai home and the jobs folder are closed whole, with only the job's own folder and package
+  opened again (Claude Code's `filesystem.allowRead`; for Grok, patterns that name every other entry). Read, Glob and
+  Grep read only the job's own folder and package,
+- write its checkout's `.git/config`, `.git/hooks`, `.git/commondir`, `.git/config.worktree`,
+  `.git/objects/info/alternates` or `.gitmodules` (a Grok job cannot read or write the hooks and those pointers, and can
+  still write `.git/config` and `.gitmodules`: its profile cannot make a single file read-only),
+- read or write what other Claude Code sessions of the worker user keep in the shared temp folders: their folders and
+  scratchpads in `/tmp/claude-<uid>`, `cc-socks`, `claude-host-<uid>` and the browser bridge's socket. The folder
+  `/tmp/claude-<uid>` itself stays writable, as Claude Code's sandbox needs it, so loose files directly in it are not
+  covered,
 - read the worker's seeyourai home, its agents' folders, or the usual secret places (`~/.ssh`,
   `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`, `~/.gitconfig`, `~/.git-credentials`, `~/.netrc`,
   `~/.npmrc`, `~/.docker`, `~/.kube`),

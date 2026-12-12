@@ -24,7 +24,7 @@ import { newWorkerKeys, parseJoinLink, peekCert, pinFingerprint, pinnedTls, prob
 import { normalizeShortCode } from '../lib/jobs/worker-tokens.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
 import { parseOllamaTags, runOllamaTags, sameOllamaModel } from '../lib/harness/ollama-models.ts'
-import { buildJobCommand, findHarnessBin, withJobTmp, homeDenyEntries, validateAllowHosts, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
+import { buildJobCommand, findHarnessBin, withJobTmp, homeDenyEntries, validateAllowHosts, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, claudeSharedTmp, jobSettings, REPO_HARNESSES, repoHarnessRefusal, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { refusedHosts, type HostResolver } from '../lib/jobs/allow-hosts.ts'
 import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras, setupGrantOf, type SetupGrant } from '../lib/jobs/setup-phase.ts'
 import type { Dial } from '../lib/jobs/egress-proxy.ts'
@@ -47,7 +47,7 @@ import { bundleLostWhy, bundleNote, headOf, makeJobBundle, type MadeBundle } fro
 import type { DiffStat } from '../lib/jobs/diff-stat.ts'
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
-import { GROK_JOB_PROFILE, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
+import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
 import { makeJobDir, makeJobTmpDir, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
 import { trackJob, JOB_TAG_ENV } from '../lib/jobs/job-sweep.ts'
 import { execCapture } from '../lib/system/proc.ts'
@@ -959,7 +959,7 @@ function startSetup(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: s
  * The places a job (or its setup step) may not read: the worker's private places, other jobs' folders and packages, and with
  * `net` the rest of the user's home but toolchains (homeDenyEntries). Real paths, as the sandboxes match them.
  */
-async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: string, net: boolean): Promise<{ privateDirs: string[]; otherJobSet: Set<string> }> {
+async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: string, net: boolean): Promise<{ privateDirs: string[]; otherJobSet: Set<string>; closedRoots: string[]; denyGlobs: string[] }> {
   // The run folder exists before the places a job may not read are listed from the home, so it is always among them.
   await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
   const real = async (p: string) => realpath(p).catch(() => p)
@@ -974,9 +974,14 @@ async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: str
   const homeLs = net ? await readdir(userReal).catch(() => [] as string[]) : []
   const homeKids: Record<string, string[]> = {}
   if (net) for (const k of ['.local', '.cargo']) if (homeLs.includes(k)) homeKids[k] = await readdir(join(userReal, k)).catch(() => [] as string[])
-  const privateDirs = privatePlaces({ jobDir: dir, otherJobDirs: otherJobPaths, ...(net ? { extraDirs: homeDenyEntries({ userHome: userReal, entries: homeLs, children: homeKids }) } : {}), userHome: userReal, seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')], tmuxDirs: await Promise.all(tmuxSocketDirs({ uid: process.getuid?.() ?? 0, platform: process.platform, tmuxTmpdir: d.env.TMUX_TMPDIR }).map(real)) })
+  const claudeTmp = claudeSharedTmp({ uid: process.getuid?.() ?? 0, platform: process.platform, user: d.env.USER ?? d.env.LOGNAME })
+  const privateDirs = privatePlaces({ jobDir: dir, otherJobDirs: otherJobPaths, claudeDirs: await Promise.all(claudeTmp.dirs.map(real)), ...(net ? { extraDirs: homeDenyEntries({ userHome: userReal, entries: homeLs, children: homeKids }) } : {}), userHome: userReal, seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')], tmuxDirs: await Promise.all(tmuxSocketDirs({ uid: process.getuid?.() ?? 0, platform: process.platform, tmuxTmpdir: d.env.TMUX_TMPDIR }).map(real)) })
   await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
-  return { privateDirs, otherJobSet: new Set(otherJobPaths) }
+  // The seeyourai home and the jobs folder hold this job's own folder, so the list above cannot name them, and a job started
+  // later is not on it. Claude Code jobs get them closed whole, with the job's own folder and package opened again (jobSettings).
+  // Never the user's home or a folder above it (a seeyourai home set to the user's home would close the toolchains too).
+  const closedRoots = [...new Set([await real(d.home), jobsRootReal, pkgRootReal, await real(join(d.userHome, '.seeyourai'))])].filter(r => !inside(userReal, r))
+  return { privateDirs, otherJobSet: new Set(otherJobPaths), closedRoots, denyGlobs: claudeTmp.globs }
 }
 
 export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
@@ -1006,6 +1011,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
 
   if (d.onlyHarnesses && !d.onlyHarnesses.includes(harness)) {
     await failEarly(`${harness} jobs require a worker computer (only ${d.onlyHarnesses.join(' or ')} run here)`)
+    return 'ok'
+  }
+  // Checked again here (the primary refuses it too): a repo is untrusted content, never run by a tool with its sandbox off.
+  if (job.repo && !REPO_HARNESSES.includes(harness)) {
+    await failEarly(repoHarnessRefusal(harness))
     return 'ok'
   }
   // The Agent SDK runs Claude Code underneath: no other harness, and a refusal (never a looser run) for anything it cannot hold to.
@@ -1184,10 +1194,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
 
     const real = async (p: string) => realpath(p).catch(() => p)
     // A job that may reach the network gets the rest of the user's home closed too (homeDenyEntries).
-    const { privateDirs, otherJobSet } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHostsOf(job.allowHosts).length > 0)
+    const { privateDirs, otherJobSet, closedRoots, denyGlobs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHostsOf(job.allowHosts).length > 0)
     const allowHosts = allowHostsOf(job.allowHosts)
     if (allowHosts.length) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
-    const settings = jobSettings({ jobDir: dir, privateDirs, ...(allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}) })
+    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}) })
     // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
     if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
     await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile) : settings, null, 2), { mode: 0o600 })
@@ -1204,7 +1214,13 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const gh = await makeGrokHome({
         root: grokRoot, id: job.id,
         authSource: join(d.env.GROK_HOME || join(d.userHome, '.grok'), 'auth.json'),
-        deny: [...new Set([...privateDirs.filter(p => !wholeGrok.has(p)), ...grokEntries])].filter(p => !inside(dir, p) && (!inside(grokRoot, p) || otherJobSet.has(p)) && !inside(p, grokRoot)),
+        deny: [
+          ...[...new Set([...privateDirs.filter(p => !wholeGrok.has(p)), ...grokEntries])].filter(p => !inside(dir, p) && (!inside(grokRoot, p) || otherJobSet.has(p)) && !inside(p, grokRoot)),
+          // The checkout's hooks and pointers elsewhere, closed (Grok's profile cannot make a file read-only, only closed;
+          // git runs without these). Its config and .gitmodules must stay readable for git, so they are not on the list.
+          ...GROK_GIT_DENY.map(f => join(dir, f)),
+        ],
+        denyGlobs: [...grokClosedGlobs({ closedRoots, own: [dir, join(await real(grokRoot), `${job.id}.grok`)] }), ...denyGlobs.filter(grokGlobOk)],
       })
       grokMade = true
       if (!gh.signedIn) log(`job ${job.id}: no Grok sign-in found to copy; Grok will report being signed out`)

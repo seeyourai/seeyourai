@@ -10,7 +10,17 @@ import { mkdir, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { execCapture, execGroup } from '../system/proc.ts'
 
-export type GitExec = (cmd: string[], opts?: { timeoutMs?: number; signal?: AbortSignal }) => Promise<{ code: number; stdout: string; stderr: string }>
+export type GitExec = (cmd: string[], opts?: { timeoutMs?: number; signal?: AbortSignal; /** Set over the environment for this command (checkoutGitEnv). */ env?: Record<string, string> }) => Promise<{ code: number; stdout: string; stderr: string }>
+
+/**
+ * Set for every git command that works in the job's own checkout (the clone of the shared copy, its config, fetch and checkout).
+ * That checkout is untrusted content, and these commands run outside any sandbox with the worker's own rights: the worker's
+ * global and system git settings must not apply to it. A filter there (git-lfs's smudge, say) would otherwise run on the repo's
+ * files, and git-lfs would follow the repo's own .lfsconfig to a server it names, with the worker's credentials. Fetching the
+ * shared copy from the real remote keeps the worker's settings (its credential helper, url rewrites, ssh command); that copy is
+ * bare, so no file of it is checked out and no filter runs there.
+ */
+export const CHECKOUT_GIT_ENV: Readonly<Record<string, string>> = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_LFS_SKIP_SMUDGE: '1' }
 
 /** Git here never asks anyone anything: no password prompt, no ssh question (an unknown host key or a passphrase fails at once). StrictHostKeyChecking is left as the worker set it. */
 export function gitEnv(base: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
@@ -19,7 +29,7 @@ export function gitEnv(base: Record<string, string | undefined> = process.env): 
 }
 
 const defaultGitExec: GitExec = async (cmd, opts = {}) => {
-  const env = gitEnv()
+  const env = { ...gitEnv(), ...opts.env }
   if (!opts.timeoutMs && !opts.signal) return execCapture(cmd, { env })
   // A clone or fetch starts ssh: ended together, and bounded.
   const r = await execGroup(cmd, { env, timeoutMs: opts.timeoutMs ?? 24 * 3600_000, ...(opts.signal ? { signal: opts.signal } : {}) })
@@ -114,6 +124,8 @@ export async function prepareJobWorktree(o: {
   const step = (t: string) => o.onStep?.(hideUrlAuth(t))
   const stopped = () => { if (o.signal?.aborted) throw new Error('setup stopped: the job is no longer wanted') }
   const git = async (cmd: string[], bounded = false) => { stopped(); const r = await raw(cmd, bounded ? { timeoutMs: limit, ...(o.signal ? { signal: o.signal } : {}) } : o.signal ? { signal: o.signal } : undefined); stopped(); return r }
+  // A command on the job's checkout: none of the worker's own git settings (CHECKOUT_GIT_ENV).
+  const jobGit = async (cmd: string[], bounded = false) => { stopped(); const r = await raw(cmd, { ...(bounded ? { timeoutMs: limit } : {}), ...(o.signal ? { signal: o.signal } : {}), env: { ...CHECKOUT_GIT_ENV } }); stopped(); return r }
   const gitFail = (what: string, r: { code: number; stdout: string; stderr: string }) => {
     const out = hideUrlAuth((r.stderr || r.stdout).trim()).split('\n').map(l => l.trim()).filter(l => l && !/^Cloning into/i.test(l)).slice(-3).join(' / ').slice(-400) || `exit ${r.code}`
     const hint = /host key verification failed|permission denied|could not read username|terminal prompts disabled|authentication failed/i.test(out)
@@ -172,23 +184,23 @@ export async function prepareJobWorktree(o: {
   // read (so git failed inside the job), and a shared-objects clone would point there too. `--no-hardlinks`
   // copies the objects: a hardlink would let a job that rewrites an object file damage the shared clone
   // (and every later job). The job's git then reads and writes only its own folder.
-  const cl = await git(['git', 'clone', '--no-hardlinks', '--no-checkout', '--', cloneDir, o.jobDir], true)
+  const cl = await jobGit(['git', 'clone', '--no-hardlinks', '--no-checkout', '--', cloneDir, o.jobDir], true)
   if (cl.code !== 0) throw gitFail('git clone (job checkout)', cl)
   // No detached auto-gc/maintenance in the job's checkout: it daemonizes (setsid), outlives the job's process group, and
   // creates and removes lock files in .git while the worker walks it to bundle the commits.
   for (const [k, v] of [['gc.auto', '0'], ['gc.autoDetach', 'false'], ['maintenance.auto', 'false']] as const) {
-    const c = await git(['git', '-C', o.jobDir, 'config', '--local', k, v])
+    const c = await jobGit(['git', '-C', o.jobDir, 'config', '--local', k, v])
     if (c.code !== 0) throw gitFail(`git config ${k}`, c)
   }
   // Every branch the shared clone fetched (so a job can check out a PR branch), and the tags.
-  const fe = await git(['git', '-C', o.jobDir, 'fetch', '--no-write-fetch-head', cloneDir, '+refs/remotes/origin/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
+  const fe = await jobGit(['git', '-C', o.jobDir, 'fetch', '--no-write-fetch-head', cloneDir, '+refs/remotes/origin/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
   if (fe.code !== 0) throw gitFail('git fetch (job checkout)', fe)
   // `origin` is the real repo (without any password in it), not the worker's private folder.
-  const set = await git(['git', '-C', o.jobDir, 'remote', 'set-url', 'origin', urlWithoutPassword(vUrl.url)])
+  const set = await jobGit(['git', '-C', o.jobDir, 'remote', 'set-url', 'origin', urlWithoutPassword(vUrl.url)])
   if (set.code !== 0) throw gitFail('git remote set-url', set)
-  const co = await git(['git', '-C', o.jobDir, 'checkout', '--quiet', '--detach', target])
+  const co = await jobGit(['git', '-C', o.jobDir, 'checkout', '--quiet', '--detach', target])
   if (co.code !== 0) throw gitFail('git checkout', co)
-  const head = await git(['git', '-C', o.jobDir, 'rev-parse', '--short', 'HEAD'])
+  const head = await jobGit(['git', '-C', o.jobDir, 'rev-parse', '--short', 'HEAD'])
   step(`Checked out ${ref ?? 'the default branch'} at ${head.code === 0 && head.stdout.trim() ? head.stdout.trim().slice(0, 12) : 'its latest commit'}`)
   return { cloneDir }
 }

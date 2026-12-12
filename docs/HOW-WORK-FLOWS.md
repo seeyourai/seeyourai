@@ -226,10 +226,17 @@ and send back their output.
   places (`~/.ssh`, `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`). It sees only a short list of environment
   variables: no agent tokens, no `GH_TOKEN`, no API keys.
 
+- **Read another job's folder**, including one that starts after it, or another Claude Code session's temp files on
+  that computer.
+- **Change its checkout's git hooks** or the files that point git elsewhere; in a Claude Code or Ollama job, its git
+  settings (`.git/config`, `.gitmodules`) too.
+
 These walls are built from Claude Code's sandbox and permission rules (Claude Code and Ollama jobs) and Grok Build's
 sandbox profile (Grok jobs). **Codex and Antigravity jobs run with their tools' sandboxes off.** They still get the
 short environment and their own empty folder to start in, but nothing stops them reading or writing elsewhere on
-that worker as you. Run them on a worker that holds nothing private, or don't run them.
+that worker as you. Run them on a worker that holds nothing private, or don't run them. They are never given a repo:
+a `--repo` job needs a sandboxed harness (Claude Code, Grok, Ollama or the Agent SDK runner), and one asked for Codex
+or Antigravity is refused.
 
 ## Three different things called "sub-agent"
 
@@ -319,8 +326,8 @@ Real gaps in what is built today, so the pattern above is clear about where it s
 - **How finished code gets back.** A job has no Git or GitHub credentials (no `GH_TOKEN`, no SSH agent), and its folder
   is deleted when it ends. What comes back is its output, notes and links. How a worker's change becomes a branch or
   a pull request is not settled.
-- **Codex and Antigravity jobs are unsandboxed**, and like Grok Build jobs they carry no agent package and have no job
-  tools, so they cannot `ask` or `propose`.
+- **Codex and Antigravity jobs are unsandboxed**, so they take no `--repo`, and like Grok Build jobs they carry no agent
+  package and have no job tools, so they cannot `ask` or `propose`.
 - **One job at a time per worker.** A busy worker is still picked when it fits; the job waits for it.
 - **No helpers inside a job.** A Claude Code or Ollama job has six tools and its job tools, so it cannot split its own
   work across helpers the way an agent's session can.

@@ -452,12 +452,16 @@ describe('running a job here', () => {
     const seen = await readFile(join(t.scratch, 'seen.txt'), 'utf8')
     expect(seen).toContain(`PWD:${join(await realpath(t.home), 'local-jobs', 'run-0', id)}`)
     // The job store and the other slots' folders are unreadable to it; its own folder is not.
-    const set = JSON.parse(await readFile(join(t.scratch, 'settings.json'), 'utf8')) as { sandbox: { filesystem: { denyRead: string[] } } }
+    const set = JSON.parse(await readFile(join(t.scratch, 'settings.json'), 'utf8')) as { sandbox: { filesystem: { denyRead: string[]; allowRead?: string[] } } }
     const deny = set.sandbox.filesystem.denyRead
     const rh = await realpath(t.home)
     expect(deny).toContain(join(rh, 'jobs'))
     for (const i of [1, 2, 3]) expect(deny).toContain(join(rh, 'local-jobs', `run-${i}`))
-    expect(deny.some(d => d === join(t.home, 'local-jobs', 'run-0') || id && d.endsWith(id))).toBe(false)
+    // Its own slot is closed whole too (a later job there is not on any list), and only its own folder is opened again.
+    const own = join(rh, 'local-jobs', 'run-0', id)
+    expect(deny).toContain(join(rh, 'local-jobs', 'run-0'))
+    expect(deny.some(d => d === own || d.startsWith(`${own}/`) || d.endsWith(id))).toBe(false)
+    expect(set.sandbox.filesystem.allowRead).toContain(own)
     for (const a of ['-p', '--strict-mcp-config', '--no-session-persistence']) expect(seen).toContain(`ARG:${a}\n`)
     for (const v of ['TELEGRAM_', 'SEEYOURAI_', 'GH_TOKEN', 'ANTHROPIC_', 'BOT_NAME']) expect([v, seen.replace(/ENV:SEEYOURAI_JOB=j-[a-z0-9]+\n/, '').includes(`ENV:${v}`)]).toEqual([v, false])
     expect(seen).not.toContain('fake-')

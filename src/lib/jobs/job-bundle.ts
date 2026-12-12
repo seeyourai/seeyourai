@@ -181,7 +181,7 @@ export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number
 }
 
 /** Config keys that make git run a program, fetch from somewhere, or read more config. None belongs in a job's plain clone. */
-const BAD_CONFIG_KEY = /(^|\.)(include|includeif)\.|promisor|partialclone|uploadpack|receivepack|fsmonitor|sshcommand|gitproxy|hookspath|askpass|editor|pager|textconv|\.command$|\.program$|^filter\.|^credential|^url\.|^alias\.|^core\.(worktree|attributesfile|excludesfile|gitdir)|^extensions\.(?!objectformat$|worktreeconfig$|refstorage$)/i
+const BAD_CONFIG_KEY = /(^|\.)(include|includeif)\.|promisor|partialclone|uploadpack|receivepack|fsmonitor|sshcommand|gitproxy|hookspath|askpass|editor|pager|textconv|command$|\.driver$|^diff\.external$|\.program$|^filter\.|^credential|^url\.|^alias\.|^core\.(worktree|attributesfile|excludesfile|gitdir)|^extensions\.(?!objectformat$|worktreeconfig$|refstorage$)/i
 
 /** Why a job's repository config cannot be trusted, or null. Read by git itself, INSIDE the sandbox, includes followed; a key that cannot be read refuses. */
 export async function untrustedConfig(git: BundleGit, dir: string): Promise<string | null> {

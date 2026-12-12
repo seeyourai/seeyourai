@@ -11,6 +11,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFil
 import { dirname, join, relative } from 'node:path'
 
 const reportDir = process.env.FAKE_REPORT_DIR!
+/** Every folder above `p`, not `/` itself. */
+const ancestors = (p: string): string[] => { const out: string[] = []; for (let d = dirname(p); d !== dirname(d); d = dirname(d)) out.push(d); return out }
 // A job that reads its inbox is sent its prompt as one stream-json user turn with the input left open; any other is sent plain text until the input closes.
 const reader = Bun.stdin.stream().getReader()
 const decoder = new TextDecoder()
@@ -107,7 +109,7 @@ if (mode === 'package') {
     report.ask = { code, out: out.trim(), err: err.trim().slice(-400) }
   } else report.ask = { code: -1, out: '', err: 'no job tool server was given' }
 } else if (mode === 'repo') {
-  const settings = JSON.parse(readFileSync(after('--settings')!, 'utf8')) as { sandbox?: { filesystem?: { allowWrite?: string[]; denyRead?: string[] } } }
+  const settings = JSON.parse(readFileSync(after('--settings')!, 'utf8')) as { sandbox?: { filesystem?: { allowWrite?: string[]; denyRead?: string[]; allowRead?: string[] } } }
   const fsx = settings.sandbox?.filesystem ?? {}
   const real = (p: string) => { try { return realpathSync(p) } catch { return p } }
   const q = (p: string) => JSON.stringify(real(p))
@@ -115,6 +117,11 @@ if (mode === 'package') {
     '(version 1)', '(allow default)', '(deny file-write*)',
     `(allow file-write* ${(fsx.allowWrite ?? []).map(p => `(subpath ${q(p)})`).join(' ')} (subpath "/dev"))`,
     ...(fsx.denyRead ?? []).map(p => `(deny file-read* (subpath ${q(p)}))`),
+    // allowRead opens places inside a denied folder again (the job's own folder in the closed jobs folder), as Claude Code does.
+    ...(fsx.allowRead ?? []).map(p => `(allow file-read* (subpath ${q(p)}))`),
+    // ...and, as Claude Code's own profile does, the folders above them may be looked at (stat), never listed or read:
+    // git resolves its working folder through them (git 2.56 does; older ones may not), so without this every git step fails.
+    ...(fsx.allowRead ?? []).flatMap(p => ancestors(real(p))).map(a => `(allow file-read-metadata (literal ${JSON.stringify(a)}))`),
   ].join('\n')
   report.sandbox = process.platform === 'darwin' ? 'seatbelt from the job settings' : 'unavailable'
   report.allowWrite = fsx.allowWrite ?? []
