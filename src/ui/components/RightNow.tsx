@@ -26,10 +26,11 @@ import { useBotBoard } from '../useBotBoard.ts'
 import { useCanvas } from '../canvas/useCanvas.ts'
 import { useDesk } from '../canvas/useDesk.ts'
 import { useNow } from '../canvas/useRefresh.ts'
-import { hasAnything, readCollapsed, readRunningOpen, rightNowOf, runningOf, shortAgo, whenText, writeCollapsed, writeRunningOpen, type RightNow, type RightNowCard, type RunningItem } from '../right-now.ts'
+import { hasAnything, openJobId, readCollapsed, readRunningOpen, rightNowOf, runningOf, shortAgo, whenText, writeCollapsed, writeRunningOpen, type RightNow, type RightNowCard, type RunningItem } from '../right-now.ts'
 import { Link } from './bot-parts.tsx'
 import { holdFocus, previewCard, setPaneBot, usePreview } from '../card-preview.ts'
 import { CardPreviewPane } from './CardPreview.tsx'
+import { JobDetail } from './JobDetail.tsx'
 import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx'
 import { NeedsYouChip } from './board-chips.tsx'
@@ -88,9 +89,11 @@ function Row({ bot, c, now, icon }: { bot: string; c: RightNowCard; now: number;
  * its helpers and jobs, each with a short label, which agent or computer, and how long it has run. Closed by default;
  * the choice is remembered on this device. With nothing running it says so and does not open. `items` null (a
  * chat-only device may not read the list) leaves just the count, not tappable. `open` set = controlled (tests, pictures).
+ * A job's row is a button that opens its run (the same sheet Runs opens: live log, answer, say, cancel); a helper's row is not.
  */
 export function RunningNow({ bot, items, count, now, open, onOpenChange }: { bot: string; items: RunningItem[] | null; count: number; now: number; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   const [own, setOwn] = useState(() => readRunningOpen())
+  const [job, setJob] = useState<string | null>(null)
   const isOpen = open ?? own
   const change = (v: boolean) => { setOwn(v); writeRunningOpen(v); onOpenChange?.(v) }
   if (count === 0) {
@@ -128,16 +131,29 @@ export function RunningNow({ bot, items, count, now, open, onOpenChange }: { bot
       </CollapsibleTrigger>
       <CollapsibleContent>
         <ItemGroup className="gap-0 pl-4" data-testid="right-now-running-list">
-          {items.map(i => (
-            <Item key={i.id} size="xs" role="listitem" data-testid="right-now-running-item" data-kind={i.kind}>
+          {items.map(i => {
+            const jobId = openJobId(i)
+            const body = (
               <ItemContent className="min-w-0 gap-0">
                 <ItemTitle className="line-clamp-2 font-normal">{i.label}</ItemTitle>
                 <ItemDescription className="text-xs">{i.who} · running {shortAgo(i.since, now)}</ItemDescription>
               </ItemContent>
-            </Item>
-          ))}
+            )
+            if (!jobId) return <Item key={i.id} size="xs" role="listitem" data-testid="right-now-running-item" data-kind={i.kind}>{body}</Item>
+            return (
+              // The list item holds the button, so a screen reader hears a button, not a list item.
+              <div key={i.id} role="listitem"><Item asChild size="xs">
+                <button type="button" className="w-full cursor-pointer text-left hover:bg-muted" data-testid="right-now-running-item" data-kind={i.kind} data-job={jobId}
+                  aria-label={`Open the run: ${i.label}, ${i.who}`} onClick={() => setJob(jobId)}>
+                  {body}
+                  <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </button>
+              </Item></div>
+            )
+          })}
         </ItemGroup>
       </CollapsibleContent>
+      <JobDetail id={job} onClose={() => setJob(null)} />
     </Collapsible>
   )
 }
