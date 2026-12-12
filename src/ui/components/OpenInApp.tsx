@@ -16,7 +16,7 @@ export function OpenInAppRow({ href, onDismiss }: { href: string; onDismiss: () 
       <span aria-hidden>📱</span>
       <span className="flex-1 min-w-0 text-dim [overflow-wrap:anywhere]">Open this page in the app</span>
       <Button asChild variant="quiet" size="sm" className="flex-none"><a href={href} data-testid="open-in-app-link">Open in app</a></Button>
-      <button type="button" className="flex-none w-11 min-h-11 border-0 bg-[transparent] cursor-pointer text-dim text-[16px]" aria-label="Hide “Open in app” for now" title="Hide this" onClick={onDismiss}>×</button>
+      <Button type="button" variant="ghost" size="icon-lg" className="flex-none text-base" aria-label="Hide “Open in app” for now" title="Hide this" onClick={onDismiss}>×</Button>
     </div>
   )
 }

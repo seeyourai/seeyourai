@@ -134,6 +134,25 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    `.pinstar` rule is gone. Not moved: `TerminalRenderer` and the terminal canvas, the session rows (a clickable row, not a
    button), and the "Create the folder" checkbox in `BrainFolderPanel.tsx` (no checkbox in the base set yet; its path box was
    already `Input`).
+10. ✅ **The last slice** (done: `TelegramPanel.tsx`, `PicturePicker.tsx`, `OpenInApp.tsx`, `AccessBanner.tsx`, `AppNotice.tsx`,
+   `UpdateBanner.tsx`, `WhatsNew.tsx`, `MachinePanel.tsx`, `AttachHint.tsx`): the Telegram section is a `Card` with a `Switch` (on/off),
+   `Input` (token, user id), `Button`s (Save, Test connection and Allow default, the remove (x) outline), a `Select` for who may
+   message it, and `Badge`s for the "secret" mark and each allowed id (with a ghost `icon-xs` remove button inside). The picture
+   picker's avatar tiles and its two "add" tiles are outline `Button`s (`role="radio"` kept, selected look unchanged). The slim
+   banner rows' dismiss (x) is a ghost `icon-lg` `Button`, their "Update", "Reload" and "Open in app" actions are `quiet`
+   `Button`s, What's new and Check again are outline `sm`, the attach hint's Copy is outline. The `.btn` rules (and `.btn.ghost`,
+   `.quiet`, `.slim`, `.big`, `a.btn`) are gone from `styles.css`: nothing uses them.
+   Left raw, on purpose: the picker's colour swatches (a round colour dot that is a radio, no base component fits); hidden file
+   inputs (`AttachMenu`, `PicturePicker`); the checkboxes and radios in `BrainFolderPanel`, `BotSettings`, `TaskPage` and `form-parts`
+   (no checkbox in the base set yet); `Markdown`, `CodeBlock` and `ChatTicks` (their markup is typography or a chat bubble part);
+   `PropertyList`'s toggle row, `HelpersSheet` and `RightNow` rows, `ChatSharedSheet` tiles, `GridView`'s day header (whole-row
+   tap targets, not buttons in the Button sense); `AccessView`'s three native `<select>`s and `ApproveView`; `talk-header`, `talk-parts`,
+   `call-screen`, `call-in-chat`, `call-speed` and `TalkView` (the Talk page and Call are their own surface, tracked apart);
+   `BrowserView`'s address box.
+   **CanvasPane stays as it is, by decision.** It is already on `Button`, `Badge`, `Card`, `Drawer` and `Resizable`. What an agent
+   draws on it (A2UI) is rendered by its own lazy-loaded renderer (`a2ui-entry.tsx`) from a schema the agent writes, which is not our
+   component set and must not follow it. The three raw `<button>`s left in the file are the call panel's title bar and the phone
+   sheet's drag handle and title bar: full-width tap targets whose size and drag behaviour a `Button` would only fight.
 
 ## Learned on the Board and More
 

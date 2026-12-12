@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import { copyText } from '../copy-text.ts'
+import { Button } from '@/components/ui/button'
 
 export function AttachHint({ host, command }: { host: string; command: string }) {
   const [state, setState] = useState<'' | 'copied' | 'failed'>('')
@@ -16,10 +17,10 @@ export function AttachHint({ host, command }: { host: string; command: string })
       <div className="tiny muted">To use this session from a terminal on <b>{host}</b>:</div>
       <div className="row gap-2 mt-1 items-start">
         <code className="mono-sm attach-cmd flex-1 min-w-0 break-all select-all">{command}</code>
-        <button type="button" className="btn ghost flex-none" aria-label="Copy the attach command"
+        <Button type="button" variant="outline" className="flex-none" aria-label="Copy the attach command"
           onClick={() => copyText(command).then(() => setState('copied'), () => setState('failed'))}>
           {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy'}
-        </button>
+        </Button>
       </div>
       <div className="tiny faint mt-1">
         To leave without stopping the agent, press Ctrl-b, then d. Do not press Ctrl-C: it interrupts the agent.

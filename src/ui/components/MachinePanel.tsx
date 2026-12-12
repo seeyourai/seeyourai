@@ -5,6 +5,7 @@ import { api, type MachineCheck } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { Command } from './bot-parts.tsx'
+import { Button } from '@/components/ui/button'
 
 const MARK: Record<MachineCheck['state'], string> = { ok: '✓', warn: '!', fail: '✗', unknown: '?' }
 const TONE: Record<MachineCheck['state'], string> = { ok: 'ok', warn: 'warn', fail: 'err', unknown: 'warn' }
@@ -15,7 +16,7 @@ export function MachinePanel() {
     <div data-testid="machine">
       <div className="row between">
         <div className="h2">This machine</div>
-        <button className="btn ghost slim mt-3.5" onClick={reload}>Check again</button>
+        <Button variant="outline" size="sm" className="mt-3.5" onClick={reload}>Check again</Button>
       </div>
       <div className="card">
         {error && <ErrorBox error={error} />}
