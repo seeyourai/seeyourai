@@ -69,12 +69,28 @@ export const WORKER_RETRY_MAX_MS = 5 * 60_000
  * within 5 min. The service then restarts the loop, and the status says so.
  */
 export const WORKER_STALL_MS = 6 * 60_000
+/**
+ * A stuck run told to stop that is still there this long after is waiting on something that cannot be
+ * cancelled. It is left behind (it ends itself when that wait does, without taking any job) and a new run
+ * starts: restarting the loop must not depend on the stuck one agreeing to end.
+ */
+export const WORKER_ABANDON_MS = 60_000
 const WATCH_EVERY_MS = 30_000
 
 function defaultWatch(fn: () => void): () => void {
   const t = setInterval(fn, WATCH_EVERY_MS)
   ;(t as { unref?: () => void }).unref?.()
   return () => clearInterval(t)
+}
+
+/** What a stuck loop was doing when it went quiet, by the last thing its job loop said (worker-agent.ts onJobLoop). */
+const STEP_WORDS: Partial<Record<string, string>> = {
+  identity: 'it was waiting for Tailscale to confirm the primary, before sending anything',
+  sent: 'a poll was sent and never answered',
+  failed: 'its last poll got no answer',
+  answered: 'it had not asked again since the last answer',
+  'job-end': 'it had not asked again since its last job',
+  held: 'it was held by a failed self-check',
 }
 
 function ago(ms: number): string {
@@ -118,6 +134,13 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
   /** Live instances running beside the job loop: counted apart, so they never look like a job or hide a stall. */
   let instances = 0
   let stalled: string | null = null
+  let stalledAt = 0
+  /** When `stop` was asked for: a run that ignores it is left behind like a stuck one, so stop never waits forever. */
+  let stoppingAt: number | null = null
+  /** Ends the wait for the current run: called once a stuck run has ignored its abort for WORKER_ABANDON_MS. */
+  let leaveRun: (() => void) | null = null
+  /** What the job loop did last, so a stuck loop says what it was waiting on. */
+  let lastStep: string | null = null
   let stopWatch: (() => void) | null = null
 
   /** How long the running loop has gone without a sign of life, once that is long enough to call it stuck; else null. */
@@ -127,14 +150,26 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
     return quiet >= stallMs ? quiet : null
   }
   const watchdog = () => {
+    const toldAt = stalled ? stalledAt : stoppingAt
+    if (run && toldAt !== null) {
+      if (leaveRun && now() - toldAt >= WORKER_ABANDON_MS) {
+        log(`STUCK: the worker loop did not stop ${ago(now() - toldAt)} after it was told to (it waits on something that cannot be cancelled); leaving it behind${stalled ? ' and starting a new one' : ''}`)
+        leaveRun()
+        leaveRun = null
+      }
+      return
+    }
     const quiet = quietFor()
-    if (quiet === null || !run || stalled) return
-    stalled = `no answer from the primary for ${ago(quiet)}: the worker loop was stuck and was restarted`
+    if (quiet === null || !run) return
+    stalled = `no answer from the primary for ${ago(quiet)}${lastStep ? ` (${lastStep})` : ''}: the worker loop was stuck and was restarted`
+    stalledAt = now()
     log(`STUCK: ${stalled}`)
     run.abort()
   }
 
   const runOnce = async (ac: AbortController): Promise<Awaited<ReturnType<typeof runWorker>>> => {
+    // A run left behind (see WORKER_ABANDON_MS) may still call back later: only the current run changes what the status says.
+    const current = () => run === ac
     try {
       const botDirs = await (o.botDirs ? o.botDirs() : defaultBotDirs(o.home))
       return await (o.runLoop ?? runWorker)({
@@ -160,8 +195,10 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
           port: o.port,
           ...o.manage,
         },
-        onConnected: () => { lastError = null },
+        onConnected: () => { if (current()) lastError = null },
         onJobLoop: e => {
+          if (!current()) return
+          lastStep = STEP_WORDS[e] ?? lastStep
           if (e === 'held') contactAt = now()
           else if (e === 'answered') { lastPollAt = now(); contactAt = lastPollAt }
           else if (e === 'job-start') inJob = true
@@ -171,7 +208,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
         },
         ...(o.pollDeadline ? { pollDeadline: o.pollDeadline } : {}),
         onState: s => {
-          if (s.instance) return
+          if (s.instance || !current()) return
           if (s.state === 'started') currentJob = s.job
           else if (s.state === 'finished' || s.state === 'cleaned') currentJob = null
         },
@@ -179,7 +216,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
     } catch (e) {
       return { error: `worker loop failed: ${e instanceof Error ? e.message : String(e)}` }
     } finally {
-      currentJob = null
+      if (current()) currentJob = null
     }
   }
 
@@ -199,13 +236,18 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
       inJob = false
       instances = 0
       stalled = null
-      let out: Awaited<ReturnType<typeof runOnce>>
-      try { out = await runOnce(runAc) }
+      lastStep = null
+      const left = new Promise<'left'>(resolve => { leaveRun = () => resolve('left') })
+      let out: Awaited<ReturnType<typeof runOnce>> | 'left'
+      try { out = await Promise.race([runOnce(runAc), left]) }
       finally {
         ac.signal.removeEventListener('abort', endRun)
         run = null
+        leaveRun = null
         inJob = false
+        currentJob = null
       }
+      if (out === 'left') out = { error: stalled ?? 'the worker loop was stuck' }
       if (ac.signal.aborted) return
       if (stalled) out = { error: stalled }
       if ('stopped' in out) {
@@ -231,6 +273,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
 
     const ac = new AbortController()
     controller = ac
+    stoppingAt = null
     lastError = null
     retryAt = null
     currentJob = null
@@ -254,6 +297,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
   const stop: WorkerServiceControl['stop'] = async () => {
     if (!controller) return
     const p = runningPromise
+    stoppingAt = now()
     controller.abort()
     if (p) await p.catch(() => {})
   }

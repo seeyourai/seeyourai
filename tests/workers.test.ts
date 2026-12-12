@@ -1302,7 +1302,7 @@ describe('the primary instance manages its worker instances', () => {
         expect(attempts).toEqual([])
         expect((await h.jobs.get(job.job.id))?.status).toBe('running')
         // The service is told a job is on (so a long job is never taken for a stuck loop), from the claim, before setup.
-        expect(loop.slice(0, 3)).toEqual(['sent', 'answered', 'job-start'])
+        expect(loop.slice(0, 4)).toEqual(['identity', 'sent', 'answered', 'job-start'])
         expect(loop).not.toContain('job-end')
       } finally { ac.abort(); await worker.done }
       expect(loop).toContain('job-end')

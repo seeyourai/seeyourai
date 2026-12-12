@@ -10,7 +10,7 @@
 // as any user there, passes. That is why it opens only `hostRoute` below.
 
 import { isIP } from 'node:net'
-import { commandExists, execCapture } from '../system/proc.ts'
+import { commandExists, execGroup } from '../system/proc.ts'
 import { UNVERIFIED } from '../channels/mail-address.ts'
 import { normalizeIp } from './peer-access.ts'
 import { updateAuth, type ListedHost } from './auth-store.ts'
@@ -76,10 +76,14 @@ export const localTailnet: Tailnet = {
   },
 }
 
-/** A read-only question to the local Tailscale; null when it cannot say. */
+/**
+ * A read-only question to the local Tailscale; null when it cannot say. Run as its own process group, so the
+ * timeout really ends it: on macOS `tailscale` is often a shell script that starts the app's binary without
+ * exec, and killing the script alone left that binary holding the output open, so the call waited as long as it did.
+ */
 export async function tailscaleJson(args: string[]): Promise<unknown> {
   if (process.env.SEEYOURAI_TEST_SANDBOX || !commandExists('tailscale')) return null
-  const r = await execCapture(['tailscale', ...args], { timeoutMs: 3000 })
+  const r = await execGroup(['tailscale', ...args], { timeoutMs: 3000 })
   if (r.code !== 0) return null
   try { return JSON.parse(r.stdout) } catch { return null }
 }
