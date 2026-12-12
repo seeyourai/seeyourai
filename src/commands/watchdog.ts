@@ -37,6 +37,8 @@ import {
 } from '../lib/claude/claude-version.ts'
 import { pluginDevFlagNote } from '../lib/channels/channel-status.ts'
 import { OWN_TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
+import { authCachePath, clearChannelFailures } from '../lib/channels/mcp-auth-cache.ts'
+import { declaredChannels } from '../lib/channels/channel-status.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
 import { moveAtLaunch } from '../lib/bot/agent-folder.ts'
@@ -205,6 +207,9 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
     // the gate: the git root's settings.local.json is shared by every bot in that repo.
     await ensureOwnServersApproved(ctx.botDir, ctx.botCmd, { gitRoot: await gitRootOf(ctx.botDir) }, log)
     if (ctx.provider) return // has its own config dir, and no plugin channels to prepare
+    // Claude skips for 15 minutes any server whose start failed, for every session on the machine:
+    // a relaunch inside that window is deaf on arrival. Clear this agent's own channels' entries.
+    await clearChannelFailures(authCachePath(), declaredChannels(ctx.botCmd).map(c => c.spec), log).catch(() => {})
     const cacheRoot = join(homedir(), '.claude', 'plugins', 'cache')
     const channels = declaredPluginChannels(ctx.botCmd)
     await preparePluginChannels(cacheRoot, channels, log)

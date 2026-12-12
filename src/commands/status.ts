@@ -6,6 +6,7 @@ import { readProcTable } from '../lib/system/proc.ts'
 import { readLastGoodVersion, readClaudeVersion, claudeBinFromBotCmd } from '../lib/claude/claude-version.ts'
 import { botSubtreePids } from '../lib/channels/channel-status.ts'
 import type { DeliveryStatus } from '../lib/channels/delivery.ts'
+import { describeFreshFailures } from '../lib/channels/mcp-auth-cache.ts'
 import { tailFile } from '../lib/core/log.ts'
 import { exitsIn, quoted } from '../lib/bot/last-exit.ts'
 
@@ -20,6 +21,8 @@ export interface BotStatus {
   bot: string
   agent: AgentInfo
   channels: ChannelState[]
+  /** Lines about a start failure Claude has cached for one of its channels (mcp-auth-cache.ts). */
+  startCache?: string[]
   claudeVersion?: string
   lastGoodClaudeVersion?: string
   /** True when claude has moved since the last launch with healthy channels —
@@ -81,6 +84,7 @@ export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
     bot: input.botName,
     agent,
     channels: explainPluginDevFlag(chan.channels, input.botCmd, current),
+    startCache: describeFreshFailures(input.botCmd, Date.now()),
     claudeVersion: current,
     lastGoodClaudeVersion: lastGood,
     versionDrifted: Boolean(current && lastGood && current !== lastGood),
@@ -97,6 +101,7 @@ function formatBotStatus(s: BotStatus): string {
   const lines = [head]
   if (s.lastExit) lines.push(`  Claude Code exited with code ${s.lastExit.code}. ${s.lastExit.said ? quoted(s.lastExit.said) : 'It left nothing on its screen.'}`)
   lines.push(formatChannelStatus({ bot: s.bot, agentUp: s.agent.up, channels: s.channels } as BotChannelStatus))
+  lines.push(...(s.startCache ?? []))
   if (s.delivery) lines.push(`  ${s.delivery.error ? '✗ ' : ''}${s.delivery.text}`)
   if (s.versionDrifted) {
     lines.push(
