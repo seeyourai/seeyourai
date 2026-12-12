@@ -9,11 +9,12 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { runtimeBuildOf } from '../core/runtime-current.ts'
 import { boardReadReport } from './board.ts'
 import { memoryChecks } from './memory-checks.ts'
+import { portableChecks } from './portable-checks.ts'
 import { packageChecks } from './package-checks.ts'
 import { madeFromTemplate, TEMPLATE_MEMORY_FILES } from './bot-templates.ts'
 import { parseCronFrontmatter, parseAtFrontmatter, parseFrontmatterKey } from './schedule-file.ts'
 
-export type CheckKind = 'shadow' | 'overlap' | 'dead-ref' | 'schedule' | 'machine' | 'unsaved' | 'load' | 'index' | 'fact' | 'unpushed' | 'board' | 'package'
+export type CheckKind = 'shadow' | 'overlap' | 'dead-ref' | 'schedule' | 'machine' | 'unsaved' | 'load' | 'index' | 'fact' | 'unpushed' | 'board' | 'package' | 'portable'
 
 export interface Finding {
   check: CheckKind
@@ -275,7 +276,7 @@ async function boardChecks(o: CheckOpts): Promise<Finding[]> {
 
 export async function agentChecks(o: CheckOpts): Promise<Finding[]> {
   const skills = await ownSkills(o)
-  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o)), ...(await boardChecks(o)), ...(await packageChecks(o.botDir, basename(o.botDir)))]
+  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o)), ...(await boardChecks(o)), ...(await packageChecks(o.botDir, basename(o.botDir))), ...(await portableChecks(o))]
 }
 
 export function formatFindings(list: readonly Finding[]): string {
