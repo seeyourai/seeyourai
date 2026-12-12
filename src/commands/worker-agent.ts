@@ -1334,7 +1334,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         commitsLost = bundleLostWhy(made, sent, [secret]) ?? undefined
       }
       if (commitsLost) { log(`job ${job.id}: ${commitsLost}`); queue.push({ type: 'progress', text: commitsLost.slice(0, 500) }); await flush() }
-      const result = redactSecrets((persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' ? failMsg : '')) + commitsNote, [secret])
+      const result = redactSecrets((persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' && !killedFor ? failMsg : '')) + commitsNote, [secret])
       // The reason shown on the run row: only our own words (never what the model wrote), one short line.
       const stderrLine = oneLine(redactSecrets(tail.split('\n').filter(l => l.trim()).at(-1) ?? '', [secret]), 100)
       const reason = status === 'done' ? undefined

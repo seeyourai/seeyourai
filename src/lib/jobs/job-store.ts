@@ -115,6 +115,8 @@ export interface Job {
   /** Some events were dropped for size. */
   truncated?: boolean
   cancelRequested?: boolean
+  /** The cancel came from the job's own timeout: the worker's report of it ends the job failed ("timed out after Ns"), not cancelled. */
+  timedOut?: true
   /** When the cancel was asked. */
   cancelAt?: number
   /** Why it failed or was cancelled, in a few words. */
@@ -302,10 +304,10 @@ export function takeEvents(job: Job, worker: string, seq: number, raw: unknown[]
 }
 
 /** Stop it: a queued job ends now; a claimed or running one is told on its next heartbeat reply. */
-export function requestCancel(job: Job, now: number, reason = 'cancelled'): Job {
+export function requestCancel(job: Job, now: number, reason = 'cancelled', o: { timedOut?: boolean } = {}): Job {
   if (isFinal(job.status)) return job
-  if (job.status === 'queued') return end(job, 'cancelled', now, reason)
-  return job.cancelRequested ? job : { ...job, cancelRequested: true, reason, cancelAt: now }
+  if (job.status === 'queued') return end(job, o.timedOut ? 'failed' : 'cancelled', now, reason)
+  return job.cancelRequested ? job : { ...job, cancelRequested: true, reason, cancelAt: now, ...(o.timedOut ? { timedOut: true as const } : {}) }
 }
 
 function end(job: Job, status: JobStatus, now: number, reason?: string, more: Partial<Job> = {}): Job {
@@ -342,9 +344,10 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   const dc = job.doneCall
   const o = dc ? { ...o0, status: 'done', result: withTail(dc.summary, o0.result), blocked: dc.blocked === true } : o0
   const said = o.status === 'done' || o.status === 'failed' || o.status === 'cancelled' ? o.status : 'failed'
-  const status: JobStatus = job.cancelRequested && said !== 'done' ? 'cancelled' : said
+  // A cancel the job's own timeout asked for is a failure ("timed out after Ns", exit 1), not a cancel.
+  const status: JobStatus = job.cancelRequested && said !== 'done' ? (job.timedOut ? 'failed' : 'cancelled') : said
   const result = typeof o.result === 'string' ? o.result.slice(0, MAX_RESULT_BYTES) : ''
-  const exitCode = typeof o.exitCode === 'number' && Number.isInteger(o.exitCode) ? o.exitCode : null
+  const exitCode = job.timedOut && status === 'failed' ? 1 : typeof o.exitCode === 'number' && Number.isInteger(o.exitCode) ? o.exitCode : null
   // Cost only when the runner gave a real number; a blocked run is a done one that stopped on a question.
   // A local model costs nothing: Claude Code reports a list price even when it talks to Ollama, so none is kept.
   const costUsd = job.harness !== 'ollama' && typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) && o.costUsd >= 0 && o.costUsd < 1e6 ? o.costUsd : undefined
@@ -380,12 +383,12 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean): Job {
   if (now - (job.beatAt ?? job.claimedAt ?? now) > HEARTBEAT_LOST_MS) return end(job, 'failed', now, 'the worker disconnected')
   // Asked to stop and it has not said it did: end it anyway.
   if (job.cancelRequested && job.cancelAt !== undefined && now - job.cancelAt > CANCEL_GRACE_MS) {
-    return end(job, job.reason?.startsWith('timed out') ? 'failed' : 'cancelled', now, job.reason ?? 'cancelled')
+    return end(job, job.timedOut ? 'failed' : 'cancelled', now, job.reason ?? 'cancelled', job.timedOut ? { exitCode: 1 } : {})
   }
   // An instance has no timeout: it ends when it is ended.
   if (job.lifetime === 'persistent') return job
   const started = job.claimedAt ?? job.createdAt
-  if (now - started > job.timeoutSec * 1000) return requestCancel(job, now, `timed out after ${job.timeoutSec}s`)
+  if (now - started > job.timeoutSec * 1000) return requestCancel(job, now, `timed out after ${job.timeoutSec}s`, { timedOut: true })
   return job
 }
 

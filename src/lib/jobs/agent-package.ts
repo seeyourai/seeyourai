@@ -179,7 +179,7 @@ export const JOB_TOOL_NAMES: readonly JobToolName[] = ['ask', 'propose', 'done']
  * `tools` is what the harness really gives this job; a tool is named only when it is there. With none
  * named (a package built for a harness that gives none), one line says to skip them if they are absent.
  */
-export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number; tools?: readonly JobToolName[] }): string {
+export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number; tools?: readonly JobToolName[]; repo?: boolean }): string {
   const local = !o.worker || computerLabel(o.worker) === 'this computer'
   const primary = o.primary?.trim()
   const where = local ? 'on this computer' : `on ${o.worker}`
@@ -194,6 +194,7 @@ export function jobHeader(agent: string, o: { worker?: string; primary?: string;
     ] : [`> This package holds only the notes chosen for this job. If you need something else, say so in your report.`]),
     ...(has('propose') || has('done') ? [`> ${[has('propose') ? `Use \`propose\` to suggest memory changes; ${agent} decides what to keep.` : '', has('done') ? 'Finish with `done`.' : ''].filter(Boolean).join(' ')}`] : []),
     ...(JOB_TOOL_NAMES.every(has) ? [] : [`> The tools ask, propose and done may not exist here: if they are absent, skip them without mentioning it.`]),
+    ...(o.repo ? [`> Your task is in a git checkout. Commit your work there: every commit on its HEAD comes back to whoever started you automatically when you finish, even when HEAD is detached. Do not worry that your commits could be lost, and do not push.`] : []),
     `> Before you report, run or test what you changed, and say in your report what you could not check.`,
   ].join('\n')
 }
@@ -427,7 +428,7 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[] },
+  o: { jobId: string; now: number; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean },
 ): Promise<BuiltPackage> {
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []

@@ -118,8 +118,23 @@ describe('time: lost workers, timeouts, revoked workers', () => {
     expect(t).toMatchObject({ status: 'running', cancelRequested: true, reason: 'timed out after 60s' })
     const beat = ok(takeEvents(t, W, 3, [], T0 + 61_500 + CANCEL_GRACE_MS)).job
     expect(sweep(beat, T0 + 61_501 + CANCEL_GRACE_MS, true)).toMatchObject({ status: 'failed', reason: 'timed out after 60s' })
-    // And if it does report, the end is cancelled with the timeout as the reason.
-    expect(ok(finish(t, W, { status: 'failed' }, T0 + 62_000))).toMatchObject({ status: 'cancelled', reason: 'timed out after 60s' })
+    // And if it does report (the worker killed it on the cancel, so it says cancelled, exit 130), the end is FAILED, exit 1, "timed out".
+    const ended = ok(finish(t, W, { status: 'cancelled', exitCode: 130, result: '' }, T0 + 62_000))
+    expect(ended).toMatchObject({ status: 'failed', reason: 'timed out after 60s', exitCode: 1, outcome: 'failed' })
+    expect(exitCodeFor(ended.status)).toBe(1)
+  })
+  test('a plain cancel is still cancelled, and a timed-out job that finished done stays done', () => {
+    const r = running({ timeoutSec: 60 })
+    const c = requestCancel(r, T0 + 3000)
+    expect(c.timedOut).toBeUndefined()
+    expect(ok(finish(c, W, { status: 'cancelled', exitCode: 130 }, T0 + 4000))).toMatchObject({ status: 'cancelled', reason: 'cancelled', exitCode: 130 })
+    const t = sweep(ok(takeEvents(r, W, 2, [], T0 + 61_500)).job, T0 + 61_500, true)
+    expect(ok(finish(t, W, { status: 'done', result: 'made it' }, T0 + 62_000))).toMatchObject({ status: 'done' })
+  })
+  test('a timed-out job whose worker never reports is failed with exit 1 after the grace', () => {
+    const t = sweep(ok(takeEvents(running({ timeoutSec: 60 }), W, 2, [], T0 + 61_500)).job, T0 + 61_500, true)
+    const beat = ok(takeEvents(t, W, 3, [], T0 + 61_500 + CANCEL_GRACE_MS)).job
+    expect(sweep(beat, T0 + 61_501 + CANCEL_GRACE_MS, true)).toMatchObject({ status: 'failed', exitCode: 1 })
   })
   test('its worker was revoked: failed, in any open state', () => {
     for (const j of [queued(), claimed(), running()]) expect(sweep(j, T0 + 5000, false)).toMatchObject({ status: 'failed', reason: 'worker revoked' })
