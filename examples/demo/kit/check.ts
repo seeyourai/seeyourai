@@ -46,13 +46,14 @@ export function leaks(text: string, values?: string[]): string[] {
 
 /** Paths that must never show in a picture: a temp folder, a home folder, `~/` and a path, and the folders
  *  this run works in (`own`: the media output folder and its real path, whatever they are at run time).
- *  The invented demo home (/home/demo, ~/demo) is fine. */
+ *  The invented demo home (/home/demo, ~/demo) is fine, and so is seeyourai's own install folder (~/.seeyourai/…), which is
+ *  the same on every computer. */
 export function pathLeaks(text: string, own: string[] = []): string[] {
   const out: string[] = []
   const add = (kind: string, m: string) => out.push(`${kind} ${m}`)
   for (const m of text.match(/\/(?:private\/)?(?:tmp|var\/folders)(?:\/[^\s"'<>)\]]*)?/gi) ?? []) add('temp path', m)
   for (const m of text.match(/\/(?:users|home)\/[\w.-]+/gi) ?? []) if (!/^\/home\/demo$/i.test(m)) add('home path', m)
-  for (const m of text.match(/(?<![\w.~])~\/[\w.-][^\s"'<>)\]]*/g) ?? []) if (!/^~\/demo(?![\w.-])/i.test(m)) add('home path', m)
+  for (const m of text.match(/(?<![\w.~])~\/[\w.-][^\s"'<>)\]]*/g) ?? []) if (!/^~\/(?:demo(?![\w.-])|\.seeyourai(?:\/|$))/i.test(m)) add('home path', m)
   for (const o of own) {
     const d = o.replace(/\/+$/, '')
     if (d.length > 1 && text.toLowerCase().includes(d.toLowerCase())) add("this run's folder", d)

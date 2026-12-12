@@ -8,6 +8,7 @@
 import { useState } from 'react'
 import { api, type Inventory } from '../api.ts'
 import { usePoll } from '../hooks.ts'
+import { shortenHomePath } from '../../lib/core/home-path.ts'
 import { isEmbed } from '../embed.ts'
 import { Panel } from '../components/basics.tsx'
 import { useHostMap } from '../components/bot-badges.tsx'
@@ -147,19 +148,19 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           <BotUsername key={`username-${bot}`} bot={bot} username={mine?.username} />
           <BotLeadField key={`lead-${bot}`} bot={bot} />
           <PicturePicker key={`picture-${bot}`} bot={bot} />
-          <BotAdmin key={`admin-${bot}`} bot={bot} live={live} />
+          <BotAdmin key={`admin-${bot}`} bot={bot} live={live} userHome={inv.userHome} />
           <TerminalLink bot={bot} />
           <BotLinksPanel bot={bot} />
           <InheritedSettings key={`inherited-${bot}`} bot={bot} />
           <div id="agent-model-effort"><ModelEffortPanel bot={bot} /></div>
           <ChannelStatusPanel key={life} bot={bot} />
-          <BotSkillsPanel key={`skills-${bot}`} bot={bot} />
+          <BotSkillsPanel key={`skills-${bot}`} bot={bot} userHome={inv.userHome} />
           <SkillSourcesPanel key={`skill-sources-${bot}`} bot={bot} />
-          <div id="agent-config"><BotConfigPanel bot={bot} sdk={!mine?.harness || mine.harness === 'claude-agent-sdk'} /></div>
+          <div id="agent-config"><BotConfigPanel bot={bot} userHome={inv.userHome} sdk={!mine?.harness || mine.harness === 'claude-agent-sdk'} /></div>
           <div className="mt-4.5 text-xs text-faint">
-            Folder <span className="font-mono text-xs break-all">{inv.dir}</span>
+            Folder <span className="font-mono text-xs break-all">{shortenHomePath(inv.dir, inv.userHome)}</span>
           </div>
-          <BotRemove key={`remove-${bot}`} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
+          <BotRemove key={`remove-${bot}`} bot={bot} live={live} userHome={inv.userHome} onRemoved={did => setRemoved({ bot, did })} />
         </>
       )}
     </>

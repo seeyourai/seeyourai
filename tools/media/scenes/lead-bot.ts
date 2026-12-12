@@ -40,6 +40,14 @@ export const scenes: Scene[] = [
     path: '/bot/tripbot/settings', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('[data-testid="bot-lead-make"]')`, clip: '[data-testid="bot-lead-field"]',
   }),
+  shot('lead-bot-confirm-phone', 'An agent\'s Settings on a phone: the confirmation "tripbot becomes your lead, gardenbot stops being the lead"', 'lead-bot', {
+    path: '/bot/tripbot/settings', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    ready: `${drawn} && !!document.querySelector('[data-testid="bot-lead-make"]')`,
+    act: async page => {
+      await page.locator('[data-testid="bot-lead-make"]').click()
+      await until(page, `!!document.querySelector('[data-testid="bot-lead-confirm"]')`, false, 'the confirmation')
+    },
+  }),
   shot('lead-bot-scope-phone', "The lead agent's Settings on a phone with full scope on: the switch \"Let your lead agent change settings for all agents\" and what it allows", 'lead-bot-scope', {
     path: '/bot/gardenbot/settings', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && document.querySelector('#lead-full-scope')?.getAttribute('data-state') === 'checked'`, clip: '[data-testid="bot-lead-field"]',

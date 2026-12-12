@@ -27,7 +27,7 @@ function exampleMachine(root: string, host: string, now: number, scope: boolean)
     }))
   }
   BOTS.forEach((b, i) => {
-    const dir = join(root, 'bots', b.name)
+    const dir = join(root, 'demo', 'bots', b.name)
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'AGENTS.md'), `# ${b.name}\n`)
     writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, "BOT_CMD='claude'", ...b.extra].join('\n') + '\n')

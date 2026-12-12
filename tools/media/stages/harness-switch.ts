@@ -18,7 +18,7 @@ function exampleMachine(root: string, host: string, now: number): void {
   mkdirSync(botsDir, { recursive: true })
   const ago = (min: number) => new Date(now - min * MIN).toISOString()
   for (const b of BOTS) {
-    const dir = join(root, 'bots', b.name)
+    const dir = join(root, 'demo', 'bots', b.name)
     mkdirSync(join(dir, '.watchdog'), { recursive: true })
     writeFileSync(join(dir, 'AGENTS.md'), `# ${b.name}\n`)
     writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, ...b.env].join('\n') + '\n')
@@ -26,7 +26,7 @@ function exampleMachine(root: string, host: string, now: number): void {
   const providers = join(home, 'providers', 'scoutbot')
   mkdirSync(providers, { recursive: true })
   writeFileSync(join(providers, 'harness-switch-last.json'), JSON.stringify({ outcome: 'switched-back', from: 'claude-code', to: 'grok', reason: 'Grok Build plan used up (weekly limit reached)', at: now - 4 * MIN }) + '\n')
-  writeFileSync(join(root, 'bots', 'helperbot', 'CLAUDE.md'), '# helperbot\n@PURPOSE.md\n@memory/MEMORY.md\n')
+  writeFileSync(join(root, 'demo', 'bots', 'helperbot', 'CLAUDE.md'), '# helperbot\n@PURPOSE.md\n@memory/MEMORY.md\n')
   const thread = (bot: string, rows: [string, 'in' | 'out', string, number][]) => {
     const dir = join(home, 'channels', bot, 'web', 'threads')
     mkdirSync(dir, { recursive: true })

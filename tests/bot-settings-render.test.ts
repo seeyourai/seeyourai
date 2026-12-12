@@ -103,6 +103,18 @@ describe('the Settings tab panels', async () => {
     expect(h).toContain('data-testid="bot-terminal"')
     expect(h).toContain('href="/terminal?bot=helperbot"')
   })
+
+  test('config inputs shorten paths under the daemon home', async () => {
+    const { ConfigRow } = await ui('components/BotSettings.tsx')
+    const userHome = '/home/demo'
+    const row = (key: string, value: string) => renderToStaticMarkup(createElement(ConfigRow, {
+      entry: { key, value, secret: false, masked: false }, userHome, busy: false,
+      onSave: () => {}, onRemove: () => {},
+    }))
+    expect(row('BOT_DIR', '/home/demo/agents/helperbot')).toContain('value="~/agents/helperbot"')
+    expect(row('EXTRA_PATH', '/home/demo/.local/bin:/opt/demo/bin:/home/demo-other/bin')).toContain('value="~/.local/bin:/opt/demo/bin:/home/demo-other/bin"')
+    expect(row('BOT_DIR', userHome)).toContain('value="~"')
+  })
 })
 
 describe('an Antigravity bot on the Settings tab', async () => {

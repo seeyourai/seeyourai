@@ -118,7 +118,7 @@ function exampleMachine(root: string, host: string, now: number, startedFrom: bo
   mkdirSync(botsDir, { recursive: true })
   const { sh } = standIns(root)
   for (const b of BOTS) {
-    const dir = join(root, 'bots', b.name)
+    const dir = join(root, 'demo', 'bots', b.name)
     mkdirSync(join(dir, 'memory'), { recursive: true })
     writeFileSync(join(dir, 'AGENTS.md'), about && b.name === 'helperbot' ? ABOUT_MD : `# ${b.name}\n`)
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'seeyourai', args: ['internal', 'channel', 'web'] } } }))
@@ -155,9 +155,9 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const own = ctx.arg === 'own-avatar'
   const pictured = ctx.arg === 'picture-image'
   exampleMachine(ctx.root, ctx.host, ctx.now, startedFrom, own, ctx.arg === 'renamed', ctx.arg === 'about', pictured)
-  if (own) writeFileSync(join(ctx.root, 'bots', 'helperbot', AVATAR_FILE), await skeletonVrm())
+  if (own) writeFileSync(join(ctx.root, 'demo', 'bots', 'helperbot', AVATAR_FILE), await skeletonVrm())
   if (pictured) {
-    writeFileSync(join(ctx.root, 'bots', 'alphabot', 'picture.png'), examplePng())
+    writeFileSync(join(ctx.root, 'demo', 'bots', 'alphabot', 'picture.png'), examplePng())
     const threads = join(ctx.root, '.seeyourai', 'channels', 'alphabot', 'web', 'threads')
     mkdirSync(threads, { recursive: true })
     const line = (id: string, direction: 'in' | 'out', text: string, minutesAgo: number) =>
