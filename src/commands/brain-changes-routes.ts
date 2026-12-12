@@ -8,15 +8,22 @@
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
 //   (list with ?state=quarantined; drop is the agent's or the owner's, like decline)
 //
-// Who may: the owner's signed-in session, or the agent itself (`bot`, self-declared like `job answer`: it stops mistakes,
-// not a hostile local caller). A job is refused before it gets here (job-routes.ts traces the calling process on writes).
+// Who may: the owner's signed-in session, or the agent itself at this computer (`bot`, self-declared like `job answer`: it
+// stops mistakes, not a hostile local caller). "At this computer" is the gate's loopback with sign-in on, and a direct
+// loopback call with sign-in off (route-kit fromThisComputer): a fresh install with no PIN yet works the same, while a
+// LAN, tailnet or proxied caller is refused either way. A job is refused before it gets here (job-routes.ts traces the
+// calling process on writes); an instance is refused at accept and decline (traced to its pane, lib/jobs/job-caller.ts).
+// That trace stops MISTAKES (a copy that reaches for `brain changes accept`), not a hostile instance: it runs as the same
+// user, so it can start a process outside its own tree (`tmux run-shell`, setsid or a double fork reparented to launchd)
+// or type into the agent's own pane with `tmux send-keys`, and then it is the agent as far as this route can tell.
 // `force` (accept a stale change) is the owner's session only.
 
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { dropChange, promoteChange } from '../lib/jobs/quarantine.ts'
 import { acceptChange, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
-import { homeOf, knownBots, no, nostore, ownerSessionRefusal, type RouteCtx } from './route-kit.ts'
+import { callerIsInstance } from '../lib/jobs/job-caller.ts'
+import { fromThisComputer, homeOf, knownBots, no, nostore, ownerSessionRefusal, type RouteCtx } from './route-kit.ts'
 
 export interface BrainChangeOpts {
   botsDir?: string
@@ -25,6 +32,8 @@ export interface BrainChangeOpts {
   now?: () => number
   brainGit?: Git
   log?: (line: string) => void
+  /** Is this request made from inside an instance (lib/jobs/job-caller.ts)? Tests pass a fake. */
+  fromInstance?: (req: Request) => Promise<boolean>
 }
 
 export const isBrainChangePath = (p: string): boolean => p === '/api/brain-changes' || p.startsWith('/api/brain-changes/')
@@ -46,7 +55,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   // The agent's own hand or the owner's; `bot` names the agent whose queue it is, so the two are the same name here.
   const ref = await resolveBotRef(named, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
   if (!ref) return no(`no agent called '${named}' on this computer`, 404)
-  if (!owner && ctx.via !== 'loopback') return no('only the agent on this computer or the owner signed in may do this', 403)
+  if (!owner && !fromThisComputer(ctx)) return no('only the agent on this computer or the owner signed in may do this', 403)
   const home = homeOf(o)
   const now = (o.now ?? Date.now)()
   if (!id) {
@@ -60,6 +69,12 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     return one ? Response.json({ change: one }, nostore) : no(`no change ${id} for ${ref.name}`, 404)
   }
   const log = o.log ?? ((l: string) => console.error(l))
+  // An instance is a copy told not to write the brain: it neither takes nor turns down a change to it (a guard against
+  // mistakes, not a boundary: see the top of this file).
+  if (!owner && await (o.fromInstance ?? (r => callerIsInstance(r, home, { log })))(req)) {
+    log(`daemon: brain change ${id} ${verb} refused: from inside an instance (or a caller that could not be traced while one runs)`)
+    return no('an instance cannot accept or decline the agent\'s brain changes: the agent does', 403, { reason: 'from-instance' })
+  }
   if (verb === 'accept') {
     if (b.force === true && !owner) return no('--force is the owner\'s: sign in as the owner to take a stale change', 403)
     // One at a time with everything else the job service does, re-reading the record inside: a second accept sees the first.

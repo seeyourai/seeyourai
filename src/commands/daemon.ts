@@ -63,6 +63,7 @@ import { probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { ensureWorkerCert, probeCert } from '../lib/jobs/worker-trust.ts'
 import { RESERVED_WORKER_NAMES } from '../lib/jobs/local-jobs.ts'
 import { notePeerPort } from '../lib/jobs/job-caller.ts'
+import { loopbackRisks } from '../lib/access/loopback-risks.ts'
 import { createInstanceService, type InstanceService } from './instances.ts'
 import { createLocalJobRunner, type LocalJobRunner } from './local-jobs.ts'
 import type { WorkQueue } from './work-queue.ts'
@@ -94,6 +95,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   loginOnly?: LoginOnlyOpts
   /** Which other host an address is (lib/access/host-credential); default asks the local Tailscale. */
   verifyHost?: HostVerifier
+  /** What could make another device arrive as 127.0.0.1 (lib/access/loopback-risks); default asks the local Tailscale. */
+  loopbackRisks?: () => Promise<string[]>
   /** The tailnet that says which machine a worker is (lib/jobs/worker-auth); default the local Tailscale. */
   tailnet?: Tailnet
   /** How often open jobs are swept for lost, timed-out and revoked workers (ms; default 15 s). */
@@ -384,6 +387,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     tokenOf: req => parseCookies(req.headers.get('cookie'))[SESSION_COOKIE],
     touched: token => deviceSeen.touch(token),
     logRefusal,
+    loopbackRisks: opts.loopbackRisks ?? (() => loopbackRisks({ ...process.env, SEEYOURAI_PORT: String(opts.port) })),
   })
 
   // Print what the perimeter resolved to: an entry that does not parse is dropped,
@@ -598,7 +602,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       const url = URL.parse(req.url)
       if (!url) return badRequest()
       const peer = server.requestIP(req)?.address
-      notePeerPort(req, (server.requestIP(req) as { port?: number } | null)?.port)
+      // The full connection (caller address and port, our port), so a trace finds exactly this socket (lib/jobs/job-caller).
+      notePeerPort(req, (server.requestIP(req) as { port?: number } | null)?.port, { ...(peer ? { ip: peer } : {}), ...(server.port ? { local: server.port } : {}) })
       // /healthz answers everyone, login-only peers included. The CLI reads a refusal
       // as "daemon down" and kickstarts it, so a login-only CIDR covering this machine
       // must not make the daemon look dead.

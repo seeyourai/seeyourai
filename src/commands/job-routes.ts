@@ -102,6 +102,8 @@ export interface JobRouteOpts {
   now?: () => number
   /** Is this request made from inside a job (lib/jobs/job-caller.ts)? Tests pass a fake. */
   fromJob?: (req: Request) => Promise<boolean>
+  /** Is this request made from inside an instance (lib/jobs/job-caller.ts)? Tests pass a fake. */
+  fromInstance?: (req: Request) => Promise<boolean>
   /** git for the change queue's stale check; tests pass a fake. */
   brainGit?: BrainChangeOpts['brainGit']
 }
@@ -296,7 +298,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   const p = url.pathname
   const aDir = authDir(o.seeyouraiHome)
 
-  if (isBrainChangePath(p)) return brainChangeRoutes(req, url, ctx, { ...(o.botsDir ? { botsDir: o.botsDir } : {}), ...(o.seeyouraiHome ? { seeyouraiHome: o.seeyouraiHome } : {}), jobs: o.jobs, ...(o.now ? { now: o.now } : {}), ...(o.brainGit ? { brainGit: o.brainGit } : {}), ...(o.log ? { log: o.log } : {}) })
+  if (isBrainChangePath(p)) return brainChangeRoutes(req, url, ctx, { ...(o.botsDir ? { botsDir: o.botsDir } : {}), ...(o.seeyouraiHome ? { seeyouraiHome: o.seeyouraiHome } : {}), jobs: o.jobs, ...(o.now ? { now: o.now } : {}), ...(o.brainGit ? { brainGit: o.brainGit } : {}), ...(o.log ? { log: o.log } : {}), ...(o.fromInstance ? { fromInstance: o.fromInstance } : {}) })
 
   if (p === '/api/workers') {
     if (req.method !== 'GET') return no('GET only', 405)

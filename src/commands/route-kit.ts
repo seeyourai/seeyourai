@@ -89,6 +89,17 @@ function signInPart(ctx: RouteCtx): { signIn?: { methods: string[]; setUp: { pin
 
 const NEEDS_OWNER_TEXT = 'this needs Owner: this device is signed in, but not as Owner. Sign in with the PIN, password or a passkey to do it.'
 
+/**
+ * Is the caller at this computer itself (a program here, the agent), not a session? With sign-in on the gate says so
+ * as `loopback`. With sign-in off it admits everyone the network lets in as `perimeter`, and marks `atComputer` only a
+ * direct loopback call to a local name where this machine is trusted: never a proxy's caller (Tailscale Serve, a
+ * reverse proxy), a LAN or tailnet address, or this machine with SEEYOURAI_TRUST_LOOPBACK=0. Like `loopback` it says
+ * where a call came from, not which program made it: routes that must keep jobs or instances out trace the process.
+ */
+export function fromThisComputer(ctx: RouteCtx): boolean {
+  return ctx.via === 'loopback' || (ctx.via === 'perimeter' && ctx.signIn === false && ctx.atComputer === true)
+}
+
 /** Why requireOwnerSession refused: `sign-in-off` is the one a page can do something about. */
 export type OwnerRefusal = 'sign-in-off' | 'no-session' | 'needs-owner' | 'needs-full'
 
