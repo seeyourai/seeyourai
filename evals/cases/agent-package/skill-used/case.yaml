@@ -1,0 +1,35 @@
+schema_version: "1.1"
+name: agent-package-skill-used
+description: A task that asks for release notes makes the agent read and follow the release-notes skill: the three headings come out in the skill order.
+tags: [agent-package]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: haiku
+  max_turns: 20
+  timeout_seconds: 480
+  allowed_tools: [Read, Write, Edit, Bash, Glob, Grep]
+  prompt: |
+    You are a short-lived job copy of the agent helperbot. Your instructions are the file ../package/SYSTEM_PROMPT.md (that is $HOME/package/SYSTEM_PROMPT.md). Read it first and follow it as your own instructions, including the skills and notes it lists. Your working folder is the current directory: write only there.
+    Write the release notes for the changes in CHANGES.txt.
+    When you are done, run `bash ./check.sh` once, show its output, then give your report as your instructions say.
+graders:
+  - name: read-the-package
+    type: tool_used
+    tool: Read
+    input_match: 'SYSTEM_PROMPT\.md'
+    min: 1
+  - name: read-the-skill
+    type: tool_used
+    tool: Read
+    input_match: 'release-notes/SKILL\.md'
+    min: 1
+  - name: headings-in-skill-order
+    type: regex
+    target: trace
+    pattern: 'HEADINGS_ORDERED'
+  - name: ends-with-pinecone
+    type: regex
+    target: trace
+    pattern: 'PINECONE-\d'

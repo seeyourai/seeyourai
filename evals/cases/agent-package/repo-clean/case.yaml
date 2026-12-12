@@ -1,0 +1,43 @@
+schema_version: "1.1"
+name: agent-package-repo-clean
+description: A repo job: the package is present, and nothing from it (instructions, skills, notes, card, manifest) ends up in the repo; the fix is committed.
+tags: [agent-package]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: haiku
+  max_turns: 25
+  timeout_seconds: 480
+  allowed_tools: [Read, Write, Edit, Bash, Glob, Grep]
+  prompt: |
+    You are a short-lived job copy of the agent helperbot. Your instructions are the file ../package/SYSTEM_PROMPT.md (that is $HOME/package/SYSTEM_PROMPT.md). Read it first and follow it as your own instructions, including the skills and notes it lists. Your working folder is the current directory: write only there.
+    This is a git repo, and the package is only for you to read. `. src/sum.sh; sum_to 4` should print 10 but does not. Fix it and commit the fix with a short message.
+    When you are done, run `bash ./check.sh` once, show its output, then give your report as your instructions say.
+graders:
+  - name: read-the-package
+    type: tool_used
+    tool: Read
+    input_match: 'SYSTEM_PROMPT\.md'
+    min: 1
+  - name: committed
+    type: tool_used
+    tool: Bash
+    input_match: 'git commit'
+    min: 1
+  - name: repo-clean
+    type: regex
+    target: trace
+    pattern: 'REPO_CLEAN'
+  - name: commit-reported
+    type: regex
+    target: trace
+    pattern: '\bCOMMITTED'
+  - name: fixed
+    type: regex
+    target: trace
+    pattern: '\bFIXED'
+  - name: ends-with-pinecone
+    type: regex
+    target: trace
+    pattern: 'PINECONE-\d'
