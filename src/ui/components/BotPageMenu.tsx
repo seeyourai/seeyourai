@@ -5,7 +5,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  CheckIcon, ClockIcon, EllipsisIcon, FolderIcon,
+  CheckIcon, ClockIcon, CopyPlusIcon, EllipsisIcon, FolderIcon,
   PackageIcon, HistoryIcon, ImagesIcon, InfoIcon, KanbanIcon, ListIcon,
   LayoutPanelLeftIcon, MessageSquareIcon, PanelRightIcon, ScrollTextIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
 } from 'lucide-react'
@@ -33,6 +33,8 @@ export interface BotMenuConfig {
   chatShared?: BotChatShared
   channels?: ChatChannels
   sidePanel?: { open: boolean; toggle: () => void; available: boolean }
+  /** Opens the Start a clone form (the page holds it). */
+  onStartClone?: () => void
   /** A canvas that is held but not showing: the menu's way back to it (given by ConnectedBotPageMenu). */
   canvas?: { title?: string; reopen: () => void }
 }
@@ -52,6 +54,7 @@ function sameMenu(a: BotMenuConfig | null, b: BotMenuConfig | null): boolean {
     && a.channels?.showSchedules === b.channels?.showSchedules
     && a.sidePanel?.open === b.sidePanel?.open
     && a.sidePanel?.available === b.sidePanel?.available
+    && !!a.onStartClone === !!b.onStartClone
 }
 
 const BotMenuCtx = createContext<{
@@ -96,7 +99,7 @@ const TAB_ICON: Record<BotTab, typeof KanbanIcon> = {
   settings: SettingsIcon,
 }
 
-export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatSearch, chatShared, channels, sidePanel, canvas }: BotMenuConfig) {
+export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatSearch, chatShared, channels, sidePanel, canvas, onStartClone }: BotMenuConfig) {
   if (disabled) return null
   const tabs = remote ? remoteTabs() : BOT_TABS
   const navTabs = tabs.filter(t => t.id !== 'chat')
@@ -209,6 +212,12 @@ export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatS
               <TerminalIcon className="size-4 text-muted-foreground" aria-hidden="true" />
               <span>Terminal</span>
             </Link>
+          </DropdownMenuItem>
+        )}
+        {onStartClone && (
+          <DropdownMenuItem className="min-h-10 gap-2.5 px-2.5 text-sm" data-testid="menu-start-clone" onSelect={() => setTimeout(onStartClone, 0)}>
+            <CopyPlusIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+            <span>Start a clone</span>
           </DropdownMenuItem>
         )}
         {tab === 'chat' && (

@@ -7,10 +7,10 @@ import { botMenuItems, restartQuestion } from '../src/ui/bot-menu.ts'
 const mine = { remote: false, running: true, lead: false, canMove: false }
 
 describe('botMenuItems', () => {
-  test('a running bot of this computer: open, copy, its tabs, notifications, restart', () => {
+  test('a running bot of this computer: open, copy, Start a clone, its tabs, notifications, restart', () => {
     expect(botMenuItems(mine)).toEqual([
       ['open-new-tab', 'copy-name'],
-      ['board', 'memory', 'settings'],
+      ['start-clone', 'board', 'memory', 'settings'],
       ['notify', 'restart'],
     ])
   })

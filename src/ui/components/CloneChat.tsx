@@ -1,0 +1,93 @@
+// One clone's chat (/bot/<agent>/clone/<id>): the same chat view an agent has (ChatThread), on the clone's own thread. What you type goes to
+// the clone (the instance say route); what it writes back shows in order. It always says it is a CLONE of its agent: the header, the badge and
+// the name its messages carry. End clone is in the ⋯ menu (the owner's).
+
+import { useState } from 'react'
+import { EllipsisIcon } from 'lucide-react'
+import { api } from '../api.ts'
+import { navigate, usePoll } from '../hooks.ts'
+import { useChatThread } from '../useChatThread.ts'
+import { botTabHref, taskHref } from '../bot-tabs.ts'
+import { cloneLine, cloneName, cloneSpeaker } from '../clones.ts'
+import { instanceAge } from '../../lib/jobs/instance-age.ts'
+import type { ChatSender } from './ChatThread.tsx'
+import { ChatThread } from './ChatThread.tsx'
+import { ErrorBox } from './basics.tsx'
+import { Link } from './bot-parts.tsx'
+import { Badge } from './ui/badge.tsx'
+import { Button } from './ui/button.tsx'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
+
+export function CloneChat({ bot, id }: { bot: string; id: string }) {
+  const q = usePoll(() => api.instances(bot), 5000, [bot, id])
+  const clone = q.data?.instances.find(i => i.id === id)
+  const owner = q.data?.isOwner === true
+  const t = useChatThread(bot, id, false)
+  const [ending, setEnding] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const sender: ChatSender = {
+    text: async text => { await api.sayToInstance(bot, id, text); t.refresh(); return { id: '' } },
+    files: async () => { throw new Error('A clone takes text only.') },
+  }
+  const end = async () => {
+    setBusy(true); setError(null)
+    try { await api.endInstance(id); setEnding(false); navigate(botTabHref(bot, 'chat')) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  const title = cloneName({ agent: bot, id })
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="clone-chat">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="m-0 flex flex-wrap items-center gap-2 text-lg leading-tight [overflow-wrap:anywhere]">
+            {title}<Badge variant="outline" data-testid="clone-badge">clone</Badge>
+          </h1>
+          <p className="m-0 mt-0.5 text-xs text-muted-foreground" data-testid="clone-sub">
+            A clone of <Link to={botTabHref(bot, 'chat')}>{bot}</Link>, which is in charge.
+            {clone && <> {instanceAge(clone, q.data!.now)} old · on {clone.on ?? 'this computer'}{clone.card && <> · <Link to={taskHref(bot, clone.card)}>card {clone.card}</Link></>}</>}
+          </p>
+          {clone && <p className="m-0 mt-0.5 text-sm [overflow-wrap:anywhere]" data-testid="clone-task">{cloneLine({ task: clone.task })}</p>}
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="icon-lg" className="shrink-0 rounded-full text-muted-foreground max-lg:size-10" aria-label="Clone menu" data-testid="clone-menu-button"><EllipsisIcon aria-hidden /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48" data-testid="clone-menu">
+            <DropdownMenuItem asChild className="min-h-10 text-sm"><Link to={botTabHref(bot, 'chat')}>Back to {bot}</Link></DropdownMenuItem>
+            {owner && clone && <DropdownMenuItem className="min-h-10 text-sm" onSelect={() => setEnding(true)} data-testid="clone-end">End clone</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {q.data && !clone && <p className="m-0 text-sm text-muted-foreground" role="status" data-testid="clone-gone">This clone has ended. Its messages are below.</p>}
+      {t.error && <ErrorBox error={t.error} />}
+      <ChatThread
+        bot={bot}
+        thread={id}
+        lines={t.lines}
+        live={t.live}
+        composer
+        sender={sender}
+        history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: t.seenAt }}
+        readOnly={q.data ? !clone : false}
+        youLabel="you"
+        botLabel={cloneSpeaker({ agent: bot, id })}
+        fit
+        emptyText={`Nothing from this clone yet. Say hello.`}
+      />
+      <Dialog open={ending} onOpenChange={o => { if (!busy) setEnding(o) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>End {title}?</DialogTitle>
+            <DialogDescription>It stops working on its task. {bot} is not affected.</DialogDescription>
+          </DialogHeader>
+          {error && <ErrorBox error={error} />}
+          <DialogFooter>
+            <Button disabled={busy} onClick={() => void end()} data-testid="clone-end-yes">{busy ? '…' : 'End clone'}</Button>
+            <Button variant="outline" disabled={busy} onClick={() => setEnding(false)}>Cancel</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

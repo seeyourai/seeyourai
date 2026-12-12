@@ -32,7 +32,7 @@ import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
 import { ConnectedBotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
 import { BotHistory } from '../components/BotHistory.tsx'
-import { BotInstances } from '../components/BotInstances.tsx'
+import { BotInstances, StartCloneDialog } from '../components/BotInstances.tsx'
 import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { PermissionNotice } from '../components/PermissionNotice.tsx'
@@ -84,8 +84,10 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   const wideOn = useWide()
   const [sideCollapsed, setSideCollapsed] = useState(() => readCollapsed())
   const toggleSidePanel = () => setSideCollapsed(c => { writeCollapsed(!c); return !c })
+  const [cloning, setCloning] = useState(false)
   const menuConfig: BotMenuConfig = {
     bot,
+    onStartClone: () => setCloning(true),
     tab,
     terminalAllowed: !terminalAccess.error && terminalAccess.data?.allowed === true,
     chatSearch,
@@ -115,6 +117,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} openedView={openedView} />}
         </>
       )}
+      {cloning && <StartCloneDialog bot={bot} open onOpenChange={o => { if (!o) setCloning(false) }} />}
       {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}
       {tab === 'board' && <BoardTab bot={bot} />}
       {tab === 'activity' && <ActivityView bot={bot} />}

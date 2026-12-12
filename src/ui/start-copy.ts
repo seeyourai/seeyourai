@@ -15,7 +15,7 @@ export function copyPlaces(workers: { name: string; connected: boolean }[]): { v
 
 /** Why Start is off, or null when the form can go. */
 export function copyFormProblem(f: CopyForm): string | null {
-  return f.task.trim() ? null : 'Say what the copy should do.'
+  return f.task.trim() ? null : 'Say what the clone should do.'
 }
 
 /** The request body. A tier only applies to a copy on this computer with Claude Code, so choosing a worker or Agent SDK drops it. */

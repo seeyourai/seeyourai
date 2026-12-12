@@ -1219,7 +1219,9 @@ export interface InstanceBrief { id: string; agent: string; task: string; state:
 export const api = {
   /** The running instances (copies you can talk to) of an agent. */
   instances: (bot: string) => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}`),
-  /** The owner's Start a copy: on a worker (`on`), or on this computer (with an optional tier). */
+  /** Every running clone of every agent (the left list's rows). */
+  allInstances: () => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>('/api/instances'),
+  /** The owner's Start a clone: on a worker (`on`), or on this computer (with an optional tier). */
   startInstance: (body: { agent: string; task: string; on?: string; tier?: string; tool?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ ok: true; instance: InstanceBrief }>('/api/instances', body),
   /** The owner's End button. */
   endInstance: (id: string) => postJSON<{ ok: true; id: string }>(`/api/instances/${encodeURIComponent(id)}/end`, {}),

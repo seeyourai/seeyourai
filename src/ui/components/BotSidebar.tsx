@@ -19,6 +19,9 @@ import { isLead, isOpenBot, hostTag, pinLead, sidebarOpenFrom, needYouText, rowL
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
+import { useSharedPoll } from '../shared-poll.ts'
+import { api, type InstanceBrief } from '../api.ts'
+import { cloneHref, cloneLine, cloneName, groupClones } from '../clones.ts'
 import { useBotNames } from '../useBotLabel.ts'
 import { botLabel, botUsername } from '../bot-identity.ts'
 
@@ -49,8 +52,31 @@ export interface SidebarRoute extends ListRoute { tab: PageId }
 // The row's menu button (BotRowMenu) floats over its right edge, so shadcn's reserved gap is off; only a touch screen, where the button is always shown, keeps one.
 const ROW = 'h-auto min-h-14 gap-3 py-2 group-has-data-[sidebar=menu-action]/menu-item:pr-2 pointer-coarse:group-has-data-[sidebar=menu-action]/menu-item:pr-10 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:min-h-0 group-data-[collapsible=icon]:p-0.5! group-data-[collapsible=icon]:justify-center'
 
+/** A running clone of an agent: an indented row under it, marked a clone, that opens the clone's own chat. Folded to pictures, it is not shown. */
+function CloneItem({ c, route, onPick }: { c: InstanceBrief; route: SidebarRoute & { clone?: string }; onPick: () => void }) {
+  const name = cloneName(c)
+  const line = cloneLine(c)
+  const current = route.kind === 'clone' && route.bot === c.agent && route.clone === c.id
+  return (
+    <SidebarMenuItem data-testid="sidebar-clone" data-clone={c.id} className="group-data-[collapsible=icon]:hidden">
+      <SidebarMenuButton asChild isActive={current} tooltip={`${name}: ${line}`} className="ml-6 h-auto min-h-11 w-auto gap-2 py-1.5 data-active:shadow-[inset_2px_0_0_var(--brand)]">
+        <Link to={cloneHref(c.agent, c.id)} current={current} aria-label={`${name}, running`} onClick={onPick}>
+          <span aria-hidden className="size-2 flex-none rounded-full bg-ok" data-testid="sidebar-clone-dot" />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-[13px] font-medium text-fg">{name}</span>
+              <Badge variant="outline" className="flex-none">clone</Badge>
+            </span>
+            <span className="truncate text-[12px] text-dim">{line}</span>
+          </span>
+        </Link>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  )
+}
+
 /** One bot's row. */
-function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void; groups?: BotGroupsApi }) {
+function BotItem({ b, f, route, seenTs, onPick, groups, clones = [] }: { b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void; groups?: BotGroupsApi; clones?: InstanceBrief[] }) {
   const id = b.remote?.bot ?? b.bot
   const name = botLabel(b.bot, id)
   const handle = b.username || botUsername(b.bot, id)
@@ -86,13 +112,16 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
     </>
   )
   return (
-    <BotRowMenu b={b} name={name} href={href} groups={groups} onPick={onPick}>
-      <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={`${ROW}${b.remote && !b.remote.reachable ? ' opacity-60' : ''}`}>
-        {href
-          ? <Link to={href} current={current} aria-label={label} onClick={onPick}>{body}</Link>
-          : <span aria-label={label} aria-disabled title={`${name} cannot be reached now`}>{body}</span>}
-      </SidebarMenuButton>
-    </BotRowMenu>
+    <>
+      <BotRowMenu b={b} name={name} href={href} groups={groups} onPick={onPick}>
+        <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={`${ROW}${b.remote && !b.remote.reachable ? ' opacity-60' : ''}`}>
+          {href
+            ? <Link to={href} current={current} aria-label={label} onClick={onPick}>{body}</Link>
+            : <span aria-label={label} aria-disabled title={`${name} cannot be reached now`}>{body}</span>}
+        </SidebarMenuButton>
+      </BotRowMenu>
+      {!b.remote && clones.map(c => <CloneItem key={c.id} c={c} route={route} onPick={onPick} />)}
+    </>
   )
 }
 
@@ -132,6 +161,9 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   useBotNames()
   const { isMobile, setOpenMobile, open } = useSidebar()
   const bg = useBotGroups()
+  // The running clones, by agent: indented rows under it. A failed read just shows none.
+  const cloneList = useSharedPoll('clones', api.allInstances, 5000)
+  const clonesOf = groupClones((cloneList.data?.instances ?? []).filter(i => i.state === 'running'))
   // A change of page (a pick, Back, a link in the page) closes the phone's sheet.
   const path = usePathname()
   useEffect(() => { setOpenMobile(false) }, [path, setOpenMobile])
@@ -199,7 +231,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
           <>
             <SidebarGroup className="pb-0" data-testid="sidebar-lead">
               <SidebarMenu aria-label="Lead agent">
-                <BotItem b={pinned.lead} f={factsOf(pinned.lead)} route={route} seenTs={seen[pinned.lead.bot]} onPick={close} />
+                <BotItem b={pinned.lead} f={factsOf(pinned.lead)} route={route} seenTs={seen[pinned.lead.bot]} onPick={close} clones={clonesOf.get(pinned.lead.bot)} />
               </SidebarMenu>
             </SidebarGroup>
             <SidebarSeparator className="mx-3 w-auto" data-testid="sidebar-lead-divider" />
@@ -210,7 +242,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
           const rest = pinned.groups[0]!.bots
           const parts = groupSections(rest, bg.groups)
           const grouped = bg.groups.length > 0
-          const row = (b: BotBrief) => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} />
+          const row = (b: BotBrief) => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} />
           return (
             <div data-testid="sidebar-section">
               {/* The list's own line: its name, New bot and New group. */}

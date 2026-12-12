@@ -20,6 +20,7 @@ import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuRadioGroup, ContextMenuRadioItem, ContextMenuSeparator,
   ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger,
 } from './ui/context-menu.tsx'
+import { StartCloneDialog } from './BotInstances.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 import { SidebarMenuAction, SidebarMenuItem, useSidebar } from './ui/sidebar.tsx'
 
@@ -44,6 +45,7 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
   const { isMobile } = useSidebar()
   const [say, setSay] = useState<Say | null>(null)
   const [busy, setBusy] = useState(false)
+  const [cloning, setCloning] = useState(false)
   const [mode, setMode] = useState<NotifyMode>('on')
   const remote = !!b.remote
   const lead = isLead(b)
@@ -67,6 +69,7 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
     switch (id) {
       case 'open-new-tab': return <ContextMenuItem key={id} disabled={!href} onSelect={() => { if (href) window.open(href, '_blank', 'noopener') }}>Open in new tab</ContextMenuItem>
       case 'copy-name': return <ContextMenuItem key={id} onSelect={() => void copyText(name).catch(fail)}>Copy name</ContextMenuItem>
+      case 'start-clone': return <ContextMenuItem key={id} onSelect={() => setCloning(true)} data-testid="menu-start-clone">Start a clone</ContextMenuItem>
       case 'board': return <ContextMenuItem key={id} onSelect={() => go('board')}>Board</ContextMenuItem>
       case 'memory': return <ContextMenuItem key={id} onSelect={() => go('memory')}>Memory</ContextMenuItem>
       case 'settings': return <ContextMenuItem key={id} onSelect={() => go('settings')}>Settings</ContextMenuItem>
@@ -121,6 +124,7 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
           ))}
         </ContextMenuContent>
       </ContextMenu>
+      {cloning && <StartCloneDialog bot={b.bot} open onOpenChange={o => { if (!o) setCloning(false) }} onStarted={onPick} />}
       <Dialog open={!!say} onOpenChange={o => { if (!o && !busy) setSay(null) }}>
         <DialogContent>
           <DialogHeader>

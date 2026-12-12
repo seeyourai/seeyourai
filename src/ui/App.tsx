@@ -34,18 +34,21 @@ import { movedTo } from './links.ts'
 import { pageAt, pageOf, type Dest, type PageId } from './nav.ts'
 import { api } from './api.ts'
 import { isEmbed } from './embed.ts'
+import { CloneChat } from './components/CloneChat.tsx'
 import { isCanvasView } from '../lib/channels/canvas-navigation.ts'
 import { canvasViewHref } from './canvas/navigation.ts'
 
 export interface Route {
   /** `moved`: an old address, sent on to `to`. */
-  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule' | 'approve' | 'browser'
+  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule' | 'approve' | 'browser' | 'clone'
   /** The page (nav.ts PAGES). A bot's page and New bot are under Home. */
   tab: PageId
   to?: string
   /** No page has this address: Home is shown instead. */
   unknown?: true
   bot?: string
+  /** A clone's chat: the clone's id (its agent is `bot`). */
+  clone?: string
   /** A card's page: the card's id (its bot is `bot`). */
   task?: string
   /** A schedule's page: the schedule's name (its bot is `bot`). */
@@ -71,6 +74,9 @@ export function parseRoute(pathname: string): Route {
   // /bot/<name>/task/<id>: one card (bot-tabs.ts taskHref).
   const card = /^\/bot\/([^/]+)\/task\/([^/]+)\/?$/.exec(p)
   if (card) return { kind: 'task', tab: 'home', bot: decodeURIComponent(card[1]!), task: decodeURIComponent(card[2]!) }
+  // /bot/<agent>/clone/<id>: one clone's chat (clones.ts cloneHref).
+  const clone = /^\/bot\/([^/]+)\/clone\/([^/]+)\/?$/.exec(p)
+  if (clone) return { kind: 'clone', tab: 'home', bot: decodeURIComponent(clone[1]!), clone: decodeURIComponent(clone[2]!) }
   const bot = /^\/bot\/([^/]+)(?:\/([^/]+))?\/?$/.exec(p)
   if (bot?.[1]) {
     // A card opened on the Board by an old link (`/board?task=<id>`) has a page of its own now.
@@ -143,6 +149,7 @@ export function App() {
         {route.kind === 'bot' && route.bot
           ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} openedView={openedView} />
           : route.kind === 'browser' && route.bot ? <BrowserBody key={route.bot} bot={route.bot} popout />
+          : route.kind === 'clone' && route.bot && route.clone ? <CloneChat key={`${route.bot}/${route.clone}`} bot={route.bot} id={route.clone} />
           : route.kind === 'task' && route.bot && route.task ? <TaskPage key={`${route.bot}/${route.task}`} bot={route.bot} id={route.task} />
           : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
           : route.kind === 'new' ? <NewBotView made={route.bot} />
