@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import { findTemplate, TEMPLATES, templateList, templateNames } from '../src/lib/bot/bot-templates.ts'
+import { findTemplate, RIGHT_HAND_SECTION, TEMPLATES, templateList, templateNames } from '../src/lib/bot/bot-templates.ts'
 import { cleanPurpose, cloneQuietly, createBot, hideCredentials, nameError, NewBotError, planBot, repoError, renderAgentsMd, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
 import { renderConfigList } from '../src/commands/bots.ts'
 import { newBotRequest } from '../src/cli/bot-new-cli.ts'
@@ -254,6 +254,7 @@ describe('templates', () => {
       expect(md).toContain('wait for a yes')
       expect(md).toContain('## First conversation')
       expect(md).toContain('## Memory')
+      expect(md).toContain(RIGHT_HAND_SECTION)
       if (t.section) expect(md).toContain(t.section.split('\n')[0]!)
     }
     expect(renderAgentsMd('helperbot', 'x')).toContain('## Where you make changes')
@@ -262,6 +263,17 @@ describe('templates', () => {
     const skill = readFileSync(join(import.meta.dir, '..', '.agents', 'skills', 'seeyourai', 'SKILL.md'), 'utf8')
     expect(skill).toContain('## Where you make changes')
     expect(skill).toContain('wait for a yes')
+    expect(skill).toContain('## Take care of a request')
+    expect(skill).toContain('Act in the role your instructions give you')
+  })
+
+  test("a new agent's instructions carry the right-hand rule, in its role", async () => {
+    await createBot(req({ template: 'assistant' }), deps())
+    const md = readFileSync(join(newDir(), 'AGENTS.md'), 'utf8')
+    expect(md).toContain('## How you take care of a request')
+    expect(md).toContain('Act in the role your instructions give you')
+    expect(md).toContain('Never hand them steps you could do yourself')
+    expect(md.indexOf('## What you are for')).toBeLessThan(md.indexOf('## How you take care of a request'))
   })
 
   test('a template writes its starter files and its section into a new bot', async () => {
