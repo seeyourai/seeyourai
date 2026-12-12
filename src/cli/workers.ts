@@ -14,7 +14,8 @@ import { ownerAtTerminal } from '../commands/auth.ts'
 import { cliOwnerTerminal } from './owner-terminal.ts'
 import { ensureDaemonRunning } from '../commands/daemon-service.ts'
 import type { WorkerServiceStatus } from '../commands/job-routes.ts'
-import { runJobCli } from '../commands/job-cli.ts'
+import { client as jobClient, runJobCli } from '../commands/job-cli.ts'
+import { sentLine } from '../lib/jobs/placement.ts'
 import { runTierCli } from '../commands/tier-cli.ts'
 import { runBrainCli } from '../commands/brain-changes-cli.ts'
 import { runQueueCli } from '../commands/queue-cli.ts'
@@ -110,7 +111,8 @@ const job: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai job run [--on WORKER] [--card ID] [--bot NAME] [--repo URL [--ref REF]] [--harness claude|antigravity|grok|codex|ollama] [--model M | --tier frontier|flagship|workhorse|small|local] [--runner claude-code|agent-sdk] [--memory a,b] [--timeout 30m] [--detach] ["PROMPT"]  [whole computer]',
-    '    Give --on and a prompt, or --card. With a card and no --on, use its on:<computer> label or this computer.',
+    '    Everything is optional: leave out --on and the router picks a connected worker (least busy, has the tool), else this computer, and says why. Name a model level (--tier), an exact --model, a tool (--harness), a computer (--on) or whose brain to carry (--bot, default: you) independently; what you leave out is chosen for you. `job status ID` shows which were given and which defaulted.',
+    '  seeyourai job say ID "TEXT"   steer a running copy (or answer a question a job waits on), at its next turn; only the agent that started it, or the owner',
     '  seeyourai job answer ID "TEXT" [--question q1]   answer a blocked job\'s question (the job carries on)',
     '  seeyourai job package AGENT [--card ID] [--memory a,b]   list what a job would be sent of the agent (instructions, skills, card, chosen notes), without sending it',
     '  seeyourai job logs ID [--follow] | status ID | cancel ID | list [--card ID]   follow, check, stop or list jobs',
@@ -125,6 +127,15 @@ const job: Command = {
           const res = await call('/api/jobs', body)
           const b = await res.json().catch(() => null) as { job?: Job; error?: string } | null
           return res.ok && b?.job ? { ok: true, job: b.job } : { ok: false, error: b?.error ?? `the dashboard answered ${res.status}` }
+        })
+        return r.ok ? r.value : r
+      },
+      // A person at the terminal steers, answers and cancels as the owner, signed in here (an agent names itself instead).
+      asOwnerCall: async (what, path, body) => {
+        const r = await asOwner<{ ok: true; body: Record<string, unknown> } | { ok: false; error: string }>({ home: SEEYOURAI_HOME, port: DAEMON_PORT, tailnet: localTailnet, write: s => process.stdout.write(s), terminal }, authDir(SEEYOURAI_HOME), what, async call => {
+          const res = await call(path, body)
+          const b = await res.json().catch(() => null) as Record<string, unknown> | null
+          return res.ok && b ? { ok: true as const, body: b } : { ok: false as const, error: typeof b?.error === 'string' ? b.error : `the dashboard answered ${res.status}` }
         })
         return r.ok ? r.value : r
       },
@@ -186,7 +197,7 @@ const instance: Command = {
   name: 'instance',
   startsDaemon: false,
   help: [
-    '  seeyourai instance start [AGENT] --task "TEXT" [--tool claude|codex|grok|antigravity | --tier TIER] [--fork-session ID] [--on WORKER]   start a copy of an agent you can talk to, in its own tmux session (own folder when AGENT is left out; its own tool unless told); --on runs it on a worker computer (Claude Code, a snapshot of the agent, the worker\'s own sign-in)',
+    '  seeyourai instance start [AGENT] --task "TEXT" [--tool claude|codex|grok|antigravity | --tier TIER] [--fork-session ID] [--on WORKER]   start a copy of an agent you can talk to, in its own tmux session (own folder when AGENT is left out; its own tool unless told); --on runs it on a worker computer (Claude Code, a snapshot of the agent, the worker\'s own sign-in); left out, a worker with a free slot is picked. An agent may start a copy of itself that way; steer it with `job say`',
     '  seeyourai instance list [--agent A] [--all] | end ID   the running copies / stop one',
   ],
   run: async args => {
@@ -197,7 +208,23 @@ const instance: Command = {
       const b = await res.json().catch(() => null) as Record<string, unknown> | null
       return res.ok && b ? { ok: true as const, value: pick(b) } : { ok: false as const, error: typeof b?.error === 'string' ? b.error : `the dashboard answered ${res.status}` }
     })
+    // An agent starting or ending a copy of ITSELF calls this computer's dashboard on loopback, naming itself: no sign-in (the dashboard decides).
+    const asAgent = async (path: string, body: object): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; error: string }> => {
+      try {
+        const api = await jobClient({ home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s) })
+        return { ok: true, body: await api('POST', path, body) }
+      } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) } }
+    }
     const code = await runInstanceCli(args, {
+      startRemoteAsAgent: async body => { const r = await asAgent('/api/instances', body); return r.ok ? { ok: true as const, instance: r.body.instance as Instance } : r },
+      endRemoteAsAgent: async (id, bot) => { const r = await asAgent(`/api/instances/${encodeURIComponent(id)}/end`, { bot }); return r.ok ? { ok: true as const } : r },
+      place: async () => {
+        try {
+          const api = await jobClient({ home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: () => {} })
+          const p = await api('POST', '/api/jobs/placement', {}) as unknown as { ok: boolean; computer: string; local: boolean }
+          return p.ok ? { computer: p.computer, local: p.local, line: sentLine(p as never) } : null
+        } catch { return null }
+      },
       home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), service: createInstanceService({ home: SEEYOURAI_HOME }),
       startRemoteAsOwner: async body => { const r = await viaDaemon('start an instance on a worker', '/api/instances', body, b => b.instance as Instance); return r.ok ? (r.value.ok ? { ok: true as const, instance: r.value.value } : r.value) : r },
       endRemoteAsOwner: async id => { const r = await viaDaemon('end an instance', `/api/instances/${encodeURIComponent(id)}/end`, {}, () => true); return r.ok ? (r.value.ok ? { ok: true as const } : r.value) : r },

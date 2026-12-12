@@ -183,6 +183,19 @@ describe('list and end', () => {
 })
 
 describe('talking to it', () => {
+  test('say waits while the pane is not free (Enter would answer a dialog), and goes in once it is', async () => {
+    let free = false
+    const tmux = { ...fakeTmux(), free: async () => free } as Fake
+    const f = await fixture({ tmux })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error('start failed')
+    expect(await f.svc.say(r.instance.id, 'helperbot', 'hold on')).toBe(true)
+    expect(f.tmux.typed.length).toBe(0)
+    free = true
+    await f.svc.tick()
+    expect(f.tmux.typed.at(-1)?.text).toBe('[message from helperbot] hold on')
+  })
+
   test('say types the message into the pane, framed, and refuses an ended instance', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })

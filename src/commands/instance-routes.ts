@@ -6,12 +6,31 @@
 // (it stops a process), so it is the owner's hand and no one else's.
 
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
+import { callerIsInstance, callerIsJob } from '../lib/jobs/job-caller.ts'
 import type { InstanceService } from './instances.ts'
-import { isOwnerSession, no, nostore, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { fromThisComputer, isOwnerSession, no, nostore, ownerSessionRefusal, type RouteCtx } from './route-kit.ts'
 
 export interface InstanceRouteOpts {
   instances?: InstanceService
   log?: (line: string) => void
+  /** This computer's seeyourai home, to trace a caller to a job or a copy. */
+  home?: string
+  /** Is this request made from inside a job or a copy of an agent? Tests pass a fake. */
+  fromInside?: (req: Request) => Promise<boolean>
+}
+
+const AGENT = /^[A-Za-z0-9._-]{1,64}$/
+
+/**
+ * An agent's own hand: `bot` names the agent (self-declared, like `job answer` and brain changes: it stops the wrong agent
+ * acting, it is no boundary against a hostile program on this computer), the call is from this computer, and it is not made
+ * from inside a job or a copy (a copy never starts or steers copies). It may act on ITS OWN copies only.
+ */
+async function ownAgent(req: Request, ctx: RouteCtx, agent: string, b: Record<string, unknown> | null, o: InstanceRouteOpts): Promise<boolean> {
+  const named = typeof b?.bot === 'string' ? b.bot.trim() : ''
+  if (!named || !AGENT.test(named) || named !== agent || !fromThisComputer(ctx)) return false
+  const inside = await (o.fromInside ?? (async r => (await callerIsInstance(r, o.home)) || (await callerIsJob(r, o.home))))(req)
+  return !inside
 }
 
 export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: InstanceRouteOpts): Promise<Response | null> {
@@ -19,15 +38,17 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
   if (p !== '/api/instances' && !p.startsWith('/api/instances/')) return null
   if (!o.instances) return no('instances are not available here', 404)
   if (p === '/api/instances' && req.method === 'POST') {
-    // Starting a copy on another computer runs a shell there as the owner's agent: the owner's hand, never a bot's.
-    const owner = requireOwnerSession(ctx)
-    if (owner) return owner
+    // Starting a copy on another computer runs a shell there as the owner's agent: the owner's hand, or the agent's own for ITS OWN copy
+    // (never another agent's, and never from inside a job or a copy).
     const b = await req.json().catch(() => null) as Record<string, unknown> | null
     const str = (k: string) => (typeof b?.[k] === 'string' ? (b[k] as string).trim() : '')
+    if (ownerSessionRefusal(ctx) !== null && !(await ownAgent(req, ctx, str('agent'), b, o))) {
+      return no('an instance on another computer is the owner\'s to start, or the agent\'s own for a copy of itself (name yourself with bot)', 403)
+    }
     if (!str('agent') || !str('task') || !str('on')) return no('send {agent, task, on}: an instance on this computer is started with the CLI there', 400)
-    const r = await o.instances.start({ agent: str('agent'), task: str('task'), on: str('on'), ...(str('tool') ? { tool: str('tool') } : {}) })
+    const r = await o.instances.start({ agent: str('agent'), task: str('task'), on: str('on'), ...(str('tool') ? { tool: str('tool') } : {}), ...(ownerSessionRefusal(ctx) === null ? {} : { outside: 'agent' }) })
     if (!r.ok) return no(r.error, 409)
-    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: INSTANCE ${r.instance.id} of ${r.instance.agent} started on ${str('on')} by the owner from ${ctx.peerIp ?? 'this computer'}`)
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: INSTANCE ${r.instance.id} of ${r.instance.agent} started on ${str('on')} by ${ownerSessionRefusal(ctx) === null ? 'the owner' : `the agent ${r.instance.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
     return Response.json({ ok: true, instance: r.instance }, { status: 201, ...nostore })
   }
   if (p === '/api/instances') {
@@ -36,15 +57,30 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     const list = await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1' })
     return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), instances: list.map(i => ({ id: i.id, agent: i.agent, task: i.task, state: i.state, created: i.created, ...(i.ended ? { ended: i.ended } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}) })) }, nostore)
   }
-  const m = /^\/api\/instances\/([^/]+)\/end$/.exec(p)
+  const m = /^\/api\/instances\/([^/]+)\/(end|say)$/.exec(p)
   if (!m) return no('not found', 404)
   if (req.method !== 'POST') return no('POST only', 405)
-  const owner = requireOwnerSession(ctx)
-  if (owner) return owner
   const id = decodeURIComponent(m[1]!)
   if (!INSTANCE_ID_RE.test(id)) return no('no such instance', 404)
-  const r = await o.instances.end(id, { by: 'the owner', reason: 'ended from the dashboard' })
+  const b = await req.json().catch(() => null) as Record<string, unknown> | null
+  const inst = await o.instances.get(id)
+  const owner = ownerSessionRefusal(ctx) === null
+  // The owner, or the agent this is a copy of: nobody else steers or ends it.
+  if (!owner && !(inst && (await ownAgent(req, ctx, inst.agent, b, o)))) {
+    if (!inst) return no('no such instance', 404)
+    return no(`only ${inst.agent} (the agent it is a copy of) or the owner may steer or end instance ${id}`, 403)
+  }
+  const log = o.log ?? ((l: string) => console.error(l))
+  if (m[2] === 'say') {
+    const text = typeof b?.text === 'string' ? b.text : ''
+    if (!text.trim()) return no('send {text}', 400)
+    const by = owner ? 'the owner' : inst!.agent
+    const sent = await o.instances.say(id, by, text)
+    if (!sent) return no(`instance ${id} is not running, or could not take the message now`, 409)
+    return Response.json({ ok: true, id, delivered: true }, nostore)
+  }
+  const r = await o.instances.end(id, { by: owner ? 'the owner' : inst!.agent, reason: owner ? 'ended from the dashboard' : 'ended by its agent' })
   if (!r.ok) return no(r.error, r.status)
-  ;(o.log ?? ((l: string) => console.error(l)))(`daemon: INSTANCE ${id} ended by the owner from ${ctx.peerIp ?? 'this computer'}`)
+  log(`daemon: INSTANCE ${id} ended by ${owner ? 'the owner' : `its agent ${inst!.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
   return Response.json({ ok: true, id }, nostore)
 }

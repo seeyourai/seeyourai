@@ -223,10 +223,11 @@ describe('the CLI: job run --card', () => {
     expect(owned[0]).toMatchObject({ card: t.otherId })
     expect((owned[0] as { on?: string }).on).toBeUndefined()
     expect(calls).toHaveLength(1)
-    // Neither a worker nor a card: still asked which.
+    // Neither a worker nor a card: the server places it (it is asked where), no longer a "which worker?" refusal.
     out.length = 0
     expect(await runJobCli(['run', '--detach', 'hi'], { ...base(out), env, fetch })).toBe(1)
-    expect(out.join('')).toContain('which worker')
+    expect(out.join('')).not.toContain('which worker')
+    expect(calls.at(-1)!.path).toBe('/api/jobs/placement')
   })
 })
 

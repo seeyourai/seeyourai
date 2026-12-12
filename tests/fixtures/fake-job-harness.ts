@@ -11,7 +11,27 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFil
 import { dirname, join, relative } from 'node:path'
 
 const reportDir = process.env.FAKE_REPORT_DIR!
-const prompt = await Bun.stdin.text()
+// A job that reads its inbox is sent its prompt as one stream-json user turn with the input left open; any other is sent plain text until the input closes.
+const reader = Bun.stdin.stream().getReader()
+const decoder = new TextDecoder()
+let pending = ''
+async function nextLine(): Promise<string | null> {
+  for (;;) {
+    const i = pending.indexOf('\n')
+    if (i >= 0) { const l = pending.slice(0, i); pending = pending.slice(i + 1); return l }
+    const { done, value } = await reader.read()
+    if (done) { const l = pending; pending = ''; return l || null }
+    pending += decoder.decode(value, { stream: true })
+  }
+}
+const turnText = (line: string): string | null => {
+  try { const o = JSON.parse(line) as { type?: string; message?: { content?: { text?: string }[] } }; if (o.type === 'user') return (o.message?.content ?? []).map(c => c.text ?? '').join('') } catch { /* plain text */ }
+  return null
+}
+const firstLine = (await nextLine()) ?? ''
+const streamMode = turnText(firstLine) !== null
+let prompt = streamMode ? turnText(firstLine)! : firstLine
+if (!streamMode) { for (let l = await nextLine(); l !== null; l = await nextLine()) prompt += `\n${l}` }
 const argv = process.argv.slice(2)
 const after = (flag: string) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined }
 const say = (o: unknown) => console.log(JSON.stringify(o))
@@ -33,7 +53,15 @@ function walk(dir: string, out: Record<string, string> = {}, base = dir): Record
 
 const report: Record<string, unknown> = { mode, cwd, args: argv }
 
-if (mode === 'package') {
+if (mode === 'steer') {
+  // Waits for a message sent mid-run (`job say`), which arrives as a further user turn; then ends.
+  const turns: string[] = [prompt]
+  for (let l = await nextLine(); l !== null; l = await nextLine()) {
+    const t = turnText(l)
+    if (t !== null) { turns.push(t); break }
+  }
+  report.turns = turns
+} else if (mode === 'package') {
   const sys = after('--append-system-prompt-file')
   report.systemPromptFile = sys ?? null
   report.instructions = sys && existsSync(sys) ? readFileSync(sys, 'utf8') : null

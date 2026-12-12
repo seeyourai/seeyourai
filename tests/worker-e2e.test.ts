@@ -48,7 +48,6 @@ const fakeVoice = {
 } as unknown as VoiceService
 
 const REPO_ROOT = join(import.meta.dir, '..')
-const STEERING_ON_MAIN = /case 'say'/.test(await readFile(join(REPO_ROOT, 'src/commands/job-cli.ts'), 'utf8'))
 const HAS_SANDBOX = process.platform === 'darwin'
 
 // ---------------------------------------------------------------- the agent, invented
@@ -118,13 +117,14 @@ function serveGit(root: string) {
 
 interface Report { mode: string; [k: string]: unknown }
 const world: {
-  report: { package?: Report; repo?: Report }
+  report: { package?: Report; repo?: Report; steer?: Report }
   packageJob: string; repoJob: string
   packageStatus: string; repoStatus: string
   packageLogs: string; repoLogs: string
   cardNotes: Record<string, string>
   setupError?: string
   answerCode?: number; answerOut?: string
+  steerJob?: string; steerStatus?: string; sayCode?: number; sayOut?: string
 } = { report: {}, packageJob: '', repoJob: '', packageStatus: '', repoStatus: '', packageLogs: '', repoLogs: '', cardNotes: {} }
 
 const cleanups: (() => Promise<void> | void)[] = []
@@ -187,7 +187,8 @@ beforeAll(async () => {
     cleanups.push(() => s.stop())
 
     const out: string[] = []
-    const cli = (args: string[]) => runJobCli(args, { home, port: s.port, env: {}, cwd: home, write: x => { out.push(x) }, owner: async () => 'ours', waitS: 2 })
+    // The CLI is an agent's (helperbot): it starts jobs, answers, steers and cancels as itself.
+    const cli = (args: string[]) => runJobCli(args, { home, port: s.port, env: { BOT_NAME: 'helperbot' }, cwd: home, write: x => { out.push(x) }, owner: async () => 'ours', waitS: 2 })
     const wcli = (args: string[]) => runWorkerCli(args, {
       port: s.port, workerPort: s.workerPort, terminal: { isTTY: true, ask: async () => 'correct horse battery' },
       home: args[0] === 'join' ? workerHome : home, tailnet: args[0] === 'join' ? workerNet : daemonNet, ownerCheck: async () => null, write: x => { out.push(x) },
@@ -205,7 +206,7 @@ beforeAll(async () => {
       home: workerHome, tailnet: workerNet, claudeBin, userHome: scratch, botDirs: [],
       env: { PATH: process.env.PATH, HOME: scratch, TELEGRAM_BOT_TOKEN: 'fake-telegram', SEEYOURAI_HOME: '/nowhere', GH_TOKEN: 'fake-gh', ANTHROPIC_API_KEY: 'fake-key', BOT_NAME: 'helperbot' },
       pause: async () => {}, log: () => {}, onState: st => { states.push(`${st.job}:${st.state}`) },
-      maxJobs: 2, waitS: 2, signal: ac.signal,
+      maxJobs: 3, waitS: 2, signal: ac.signal,
     })
     cleanups.push(async () => { ac.abort(); await Promise.race([worker, Bun.sleep(3000)]) })
 
@@ -239,12 +240,22 @@ beforeAll(async () => {
     world.repoJob = await submit(['--bot', 'helperbot', '--card', cardRepo, '--repo', `http://127.0.0.1:${gitServer.port}/app.git`, '--ref', 'main', 'MODE:repo run git in your checkout'])
     world.repoStatus = await waitFor(world.repoJob, finished, 60_000)
 
+    // 3) a steering job: it waits for a message sent mid-run, which arrives as a user turn labelled with who sent it.
+    world.steerJob = await submit(['--bot', 'helperbot', 'MODE:steer wait to be told something'])
+    await waitFor(world.steerJob, s => /\srunning\b/.test(s.split('\n')[0] ?? ''), 30_000)
+    out.length = 0
+    world.sayCode = await cli(['say', world.steerJob, 'Also check the gate.'])
+    world.sayOut = out.join('')
+    world.steerStatus = await waitFor(world.steerJob, finished, 30_000)
+    if (!finished(world.steerStatus)) { await cli(['cancel', world.steerJob]); world.steerStatus = await waitFor(world.steerJob, finished, 20_000) }
+
     for (const [k, id] of [['package', world.packageJob], ['repo', world.repoJob]] as const) {
       out.length = 0
       await cli(['logs', id])
       world[`${k}Logs` as 'packageLogs' | 'repoLogs'] = out.join('')
       try { world.report[k] = JSON.parse(await readFile(join(reports, `${k}.json`), 'utf8')) as Report } catch { /* the job never got that far: the tests say so */ }
     }
+    try { world.report.steer = JSON.parse(await readFile(join(reports, 'steer.json'), 'utf8')) as Report } catch { /* the tests say so */ }
     // The card's closing note is written by the primary a moment after the job ends.
     for (let i = 0; i < 50; i++) {
       const after = await loadBoard(botDir, 'helperbot')
@@ -345,8 +356,11 @@ describe('3. ask-back through the primary', () => {
 })
 
 describe('4. steering (job say)', () => {
-  test.skipIf(STEERING_ON_MAIN)('SKIPPED: `job say` is not on main yet, so there is no way to send a message mid-run', () => {})
-  test.skipIf(!STEERING_ON_MAIN)('a message sent mid-run arrives (to write when `job say` lands)', () => { throw new Error('write me') })
+  test('a message sent mid-run arrives as a user turn, labelled with who sent it, and the job then finishes', () => {
+    expect(world.sayCode).toBe(0)
+    expect(world.steerStatus).toMatch(/\sdone\b/)
+    expect(get<string[]>(world.report.steer, 'turns')).toEqual([expect.stringContaining('MODE:steer'), '[message from helperbot] Also check the gate.'])
+  })
 })
 
 describe('5. the result lands on the card', () => {

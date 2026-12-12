@@ -474,7 +474,7 @@ export interface JobLink {
   /** One call of the job's tool server (lib/jobs/job-tools.ts), sent to the primary with the job's key. */
   tool?(call: unknown): Promise<ToolResult>
   /** A live instance's inbox: messages after number `after` (waiting up to `waitS`), or `ended` when the primary says the instance is over. Only an instance job has one. */
-  inbox?(after: number, waitS: number, signal?: AbortSignal): Promise<{ messages: { n: number; text: string }[]; ended: boolean } | 'revoked' | 'gone'>
+  inbox?(after: number, waitS: number, signal?: AbortSignal, turnDone?: boolean): Promise<{ messages: { n: number; text: string }[]; ended: boolean } | 'revoked' | 'gone'>
 }
 
 export interface WorkerJobPayload {
@@ -499,6 +499,8 @@ export interface WorkerJobPayload {
   package?: Pick<JobPackage, 'sha256' | 'files' | 'bytes'>
   /** A live instance of the agent (not a job): run apart from the one job at a time, with stdin kept open and no timeout. */
   instance?: string
+  /** An ordinary Claude Code job whose inbox the primary will fill (`job say`): its input stays open, and its end closes it. */
+  steerable?: boolean
 }
 
 /** `seeyourai worker run`: ask for work, run it, report, until revoked or stopped. */
@@ -560,7 +562,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,job-tools,sdk-runner,instance' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,job-tools,sdk-runner,instance,steer' } })
       } catch (e) {
         d.onJobLoop?.('failed')
         if (loopAc.signal.aborted) return
@@ -586,7 +588,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -631,6 +633,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           ...(j.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(typeof j.maxBudgetUsd === 'number' ? { maxBudgetUsd: j.maxBudgetUsd } : {}), ...(typeof j.maxTurns === 'number' ? { maxTurns: j.maxTurns } : {}) } : {}),
           ...(typeof j.agent === 'string' ? { agent: j.agent } : {}),
           ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
+          ...(j.steerable === true ? { steerable: true } : {}),
         }
         d.onJobLoop?.('job-start')
         out = await runJob(payload, primaryLink(primary, payload, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal }, log)
@@ -749,8 +752,8 @@ function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDep
       if (res.ok && b && b.ok === true) return b as ToolResult
       return { ok: false, error: typeof b?.error === 'string' ? b.error : `the primary answered ${res.status}`, status: res.status }
     },
-    inbox: async (after, waitS, signal) => {
-      const res = await f(`${base}/inbox?after=${after}&wait=${waitS}`, { method: 'GET', headers: { 'x-job-key': job.jobKey }, signal: AbortSignal.any([AbortSignal.timeout(waitS * 1000 + POLL_GRACE_MS), ...(signal ? [signal] : [])]) })
+    inbox: async (after, waitS, signal, turnDone) => {
+      const res = await f(`${base}/inbox?after=${after}&wait=${waitS}${turnDone ? '&done=1' : ''}`, { method: 'GET', headers: { 'x-job-key': job.jobKey }, signal: AbortSignal.any([AbortSignal.timeout(waitS * 1000 + POLL_GRACE_MS), ...(signal ? [signal] : [])]) })
       if (res.status === 401) return await refusalOf(res) === 'refused' ? { messages: [], ended: false } : 'revoked'
       if (res.status === 404 || res.status === 403) return 'gone'
       if (!res.ok) throw new Error(`the primary answered ${res.status}`)
@@ -892,6 +895,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     return 'ok'
   }
   const persistent = !!job.instance
+  // A steerable job takes `job say` messages as further turns while it works; it is still a job: it has its timeout and ends with its result.
+  const steer = !persistent && job.steerable === true && harness === 'claude' && !sdk && !!link.inbox
   if (persistent && (harness !== 'claude' || sdk || job.repo)) {
     await failEarly('a live instance runs on Claude Code from an agent package only (no repo, no API-key runner)')
     return 'ok'
@@ -1064,7 +1069,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           model: resolved.ollama?.model ?? job.model,
           ambient: d.env,
           promptFile,
-          ...(persistent ? { streamInput: true } : {}),
+          ...(persistent || steer ? { streamInput: true } : {}),
           ...(toolServer ? { toolServer } : {}),
           ...(grok ? { grok } : {}),
           ollama: resolved.ollama ? { url: resolved.ollama.url, configDir: ollamaConfigDir } : undefined,
@@ -1078,7 +1083,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     child.stdin.on('error', () => {})
     // An instance keeps its stdin open for the rest of its life: its first turn is the prompt, the rest come from its inbox.
     const userTurn = (text: string): string => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`
-    if (persistent) child.stdin.write(userTurn(job.prompt))
+    if (persistent || steer) child.stdin.write(userTurn(job.prompt))
     else if (cmd.stdin !== undefined) child.stdin.end(cmd.stdin)
     else child.stdin.end()
     d.onState?.({ job: job.id, state: 'started', pid: child.pid })
@@ -1165,6 +1170,12 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       }
       const p = parseStreamLine(line)
       if (p.kind !== 'none') {
+        // A steerable job is done when its turn is: closing its input lets Claude Code exit (a message after this is too late, and says so by the job ending).
+        if (steer && p.kind === 'result') {
+          try { child.stdin.end() } catch { /* gone */ }
+          // Tell the primary the turn is over, so `job say` says so instead of queueing a message nobody will read.
+          void Promise.resolve(link.inbox!(0, 0, undefined, true)).catch(() => {})
+        }
         if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultOk = p.ok; costUsd = p.costUsd; tokens = p.tokens; limitHit = p.limit }
         for (const ev of p.events) {
           if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
@@ -1215,7 +1226,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     })
     // The instance's inbox: what the owner and the agent say to it becomes its next turns; `ended` is the primary's word to stop.
     const inboxAc = new AbortController()
-    const inboxLoop = persistent ? (async () => {
+    const inboxLoop = persistent || steer ? (async () => {
       let after = 0
       while (!killedFor && !inboxAc.signal.aborted) {
         try {

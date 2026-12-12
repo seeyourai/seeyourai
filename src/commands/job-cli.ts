@@ -2,9 +2,11 @@
 // computer's OWN daemon on loopback (commands/job-routes.ts). It never starts or restarts a
 // daemon, and it only talks to the daemon of its own home (lib/access/daemon-proof.ts).
 //
+//   run [--on <worker>] [--tier T] [--model M] [--harness H] [--bot <agent>]  (each optional and independent: what is left out, the router chooses)
+//   say <id> "<text>"        steer a running copy (or answer a question a job is waiting on); only the agent that started it, or the owner
 //   run [--on <worker>] [--card <id>] [--memory a,b] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
-//   (--on forces a computer. Left out: the card's label on:<computer>; else, if --tier/--model/--harness name something this
-//    computer cannot run (or jobs here are off), the computer that fits is picked and said; else this computer)
+//   (--on forces a computer. Left out: the card's label on:<computer>; else the router picks a connected worker with a free slot
+//    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
 //   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
 //   logs <id> [--follow]     status <id>     cancel <id>     list [--card <id>] [--worker <name>]
 //
@@ -14,9 +16,10 @@ import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
-import { placementLine, type Placement } from '../lib/jobs/placement.ts'
+import { sentLine, type Placement } from '../lib/jobs/placement.ts'
 import { validateAllowHosts } from '../lib/jobs/job-command.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
+import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { boardBot } from './board-cli.ts'
 import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
 import { cardWorker } from '../lib/jobs/card-where.ts'
@@ -31,6 +34,8 @@ export interface JobCliDeps {
   owner?: (port: number, home: string) => Promise<DaemonOwner>
   /** A job on this computer is the owner's hand only (a bot or a plain loopback call is refused): create it as the owner signed in at the terminal. */
   createAsOwner?: (body: object) => Promise<{ ok: true; job: Job } | { ok: false; error: string }>
+  /** The owner's hand: a call made as the owner signed in at this terminal. Steering, answering and cancelling with no agent identity (a person at the terminal) go through it. */
+  asOwnerCall?: (what: string, path: string, body: object) => Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; error: string }>
   /** Seconds each long poll waits (default 25; tests less). */
   waitS?: number
 }
@@ -86,6 +91,15 @@ export async function runJobCli(args: string[], d: JobCliDeps): Promise<number> 
 async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   const [verb, ...rest] = args
   const api = await client(d)
+  // A person at the terminal (no agent identity) steers as the owner, signed in; an agent names itself and needs no sign-in.
+  const steerApi = async (what: string, method: string, path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    if (!body.bot && d.asOwnerCall) {
+      const r = await d.asOwnerCall(what, path, body)
+      if (!r.ok) throw new Stop(r.error)
+      return r.body
+    }
+    return api(method, path, body)
+  }
   switch (verb) {
     case 'run': {
       // --allow-host may be repeated: taken out here, since flags() keeps one value per name.
@@ -98,7 +112,6 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       if (!hv.ok) throw new Stop(hv.error)
       const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner'], ['detach', 'outside'])
       const needs = !!(f.v.tier || f.v.model || f.v.harness)
-      if (!f.v.on && !f.v.card && !needs) throw new Stop('which worker? --on <name> (seeyourai worker list), or say what it needs: --tier, --model or --harness')
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
       if (f.v.tier && !parseTier(f.v.tier)) throw new Stop(unknownTierText(f.v.tier))
@@ -106,7 +119,8 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       if (f.v.memory && !(f.v.bot ?? d.env.BOT_NAME)) throw new Stop('--memory needs the asking agent: --bot <name>')
       let bot = f.v.bot ?? d.env.BOT_NAME
       let botDir: string | undefined
-      if ((f.v.card || f.v.memory) && !bot) { const r = await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd }); bot = r.name; botDir = r.dir }
+      let starter = d.env.BOT_NAME
+      if ((f.v.card || f.v.memory) && !bot) { const r = await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd }); bot = r.name; botDir = r.dir; starter ??= r.name }
       // Where, when --on is left out: the SERVER decides (the card's label on:<computer>, else this computer), and
       // the body carries no `on`. Here the card is only read to know which way to send it: this computer needs
       // the owner's sign-in at this terminal, another computer does not.
@@ -123,14 +137,15 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         const p = (await api('POST', '/api/jobs/placement', { ...(f.v.tier ? { tier: f.v.tier } : {}), ...(f.v.model ? { model: f.v.model } : {}), ...(f.v.harness ? { harness: f.v.harness } : {}) })) as unknown as Extract<Placement, { ok: true }> | { ok: false; why: string }
         if (!p.ok) throw new Stop(p.why)
         on = p.computer
-        // This computer fitting is today's behaviour: no sentence about it.
-        if (!p.local) placedLine = `${placementLine(p, computerLabel)}.\n`
+        placedLine = `${sentLine(p, computerLabel)}.\n`
       }
       const body = {
         ...(f.v.on ? { on: f.v.on } : {}), prompt,
         ...(f.v.card ? { card: f.v.card } : {}),
         ...(f.v.memory ? { memory: f.v.memory } : {}),
         ...(bot ? { bot } : {}),
+        // Who is asking, apart from whose brain goes along (--bot): the agent whose session this is.
+        ...(starter ? { startedBy: starter } : {}),
         ...(f.b.has('outside') ? { outside: 'cli' } : {}),
         ...(f.v.timeout ? { timeoutSec: parseTimeout(f.v.timeout) } : {}),
         ...(f.v.repo ? { repo: f.v.repo } : {}),
@@ -178,6 +193,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const id = rest[0] ?? (() => { throw new Stop('which job? seeyourai job status <id>') })()
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       d.write(`${statusLine(job)}\n`)
+      for (const l of givenLines(job)) d.write(`  ${l}\n`)
       for (const q of job.questions ?? []) d.write(`  ${q.id}${q.alarm ? ' ALARM (asked for a secret)' : ''}: ${q.text.replace(/\s+/g, ' ').slice(0, 200)}${q.answer !== undefined ? `\n    answered by ${q.answeredBy ?? '?'}: ${q.answer.replace(/\s+/g, ' ').slice(0, 200)}` : '\n    (open)'}\n`)
       return 0
     }
@@ -187,13 +203,29 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const text = f.pos.slice(1).join(' ')
       if (!text.trim()) throw new Stop('what is the answer? seeyourai job answer <id> "<answer>"')
       const bot = f.v.bot ?? d.env.BOT_NAME
-      const r = await api('POST', `/api/jobs/${encodeURIComponent(id)}/answer`, { text, ...(f.v.question ? { question: f.v.question } : {}), ...(bot ? { bot } : {}) })
+      const r = await steerApi('answer a job', 'POST', `/api/jobs/${encodeURIComponent(id)}/answer`, { text, ...(f.v.question ? { question: f.v.question } : {}), ...(bot ? { bot } : {}) })
       d.write(`answered ${String(r.question)} of ${id}; it carries on\n`)
+      return 0
+    }
+    case 'say': {
+      const f = flags(rest, ['bot'], [])
+      const id = f.pos[0] ?? (() => { throw new Stop('which job or instance? seeyourai job say <id> "<text>"') })()
+      const text = f.pos.slice(1).join(' ')
+      if (!text.trim()) throw new Stop('what should it be told? seeyourai job say <id> "<text>"')
+      const bot = f.v.bot ?? d.env.BOT_NAME
+      const path = INSTANCE_ID_RE.test(id) ? `/api/instances/${encodeURIComponent(id)}/say` : `/api/jobs/${encodeURIComponent(id)}/say`
+      const sent = await steerApi('tell a job', 'POST', path, { text, ...(bot ? { bot } : {}) })
+      d.write(sent.queued === true ? `${id} has not started: it will read this when it does, if its worker can read messages\n` : `told ${id}; it reads it at its next turn\n`)
       return 0
     }
     case 'cancel': {
       const id = rest[0] ?? (() => { throw new Stop('which job? seeyourai job cancel <id>') })()
-      const job = (await api('POST', `/api/jobs/${encodeURIComponent(id)}/cancel`)).job as Job
+      if (INSTANCE_ID_RE.test(id)) {
+        await steerApi('end an instance', 'POST', `/api/instances/${encodeURIComponent(id)}/end`, d.env.BOT_NAME ? { bot: d.env.BOT_NAME } : {})
+        d.write(`${id}: asked it to stop\n`)
+        return 0
+      }
+      const job = (await steerApi('cancel a job', 'POST', `/api/jobs/${encodeURIComponent(id)}/cancel`, d.env.BOT_NAME ? { bot: d.env.BOT_NAME } : {})).job as Job
       d.write(`${isFinal(job.status) ? `${job.id} is ${job.status}` : `${job.id}: asked ${job.worker} to stop it`}\n`)
       return 0
     }
@@ -207,7 +239,18 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
   }
-  throw new Stop(`job: unknown verb '${verb}' (run|package|logs|status|answer|cancel|list)`)
+  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|list)`)
+}
+
+/** Which values the request gave and which the router chose: "given: tier. defaulted: host (demo-linux), tool (Claude Code), model, brain". */
+export function givenLines(j: Job): string[] {
+  const asked = new Set((j.asked ?? []).map(a => a.replace(/ \(.*\)$/, '')))
+  const values: Record<string, string | undefined> = { host: j.worker === LOCAL_WORKER ? 'this computer' : j.worker, tier: j.tier, model: j.model, tool: j.harness ?? 'Claude Code', brain: j.agent }
+  const show = (k: string) => (values[k] ? `${k} (${values[k]})` : k)
+  const given = Object.keys(values).filter(k => asked.has(k)).map(show)
+  const dflt = Object.keys(values).filter(k => !asked.has(k)).map(show)
+  if (!j.asked) return []
+  return [`given: ${given.join(', ') || 'nothing'}`, `defaulted: ${dflt.join(', ')}${j.placed ? ` (${j.placed})` : ''}`]
 }
 
 export function statusLine(j: Job): string {

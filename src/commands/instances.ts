@@ -220,7 +220,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       await createThread(o.home, agent, inst.thread)
       await save(inst)
       const made = await jobs.create({
-        worker: on, prompt: instanceHeader(inst, undefined, on), askedBy: agent, instance: id,
+        worker: on, prompt: instanceHeader(inst, undefined, on), askedBy: agent, startedBy: agent, instance: id,
         ...(a.outside ? { outside: a.outside } : {}),
         buildPackage: jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, '') }),
       })
@@ -673,6 +673,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         if (!sent) await say1(i, 'A message to this instance was not delivered: its inbox is full or it has ended.')
         return sent
       }
+      // Typing Enter into a numbered dialog would answer it: while the pane is not free the message waits with the others, and goes in when it is.
+      if (tmux.free && !(await tmux.free(i.session))) { await hold(i.id, typedMessage(from, text)); return true }
       return tmux.type(i.session, typedMessage(from, text))
     },
     tick,
