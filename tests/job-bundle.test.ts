@@ -517,6 +517,16 @@ describe('the bundle step runs in a sandbox (C1, T1)', () => {
     expect(await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })).toMatchObject({ kind: 'failed' })
     expect(await readFile(marker, 'utf8').catch(() => 'never')).toBe('never')
   })
+  test('a key ending in .cmd (trailer.x.cmd, mergetool.x.cmd) and submodule.<name>.update are refused', async () => {
+    if (!sandboxKind()) return
+    const w = await world()
+    await commit(w.jobDir, 'b.txt', 'second')
+    for (const [key, value] of [['trailer.x.cmd', 'true'], ['mergetool.x.cmd', 'true'], ['submodule.demo.update', '!true']] as [string, string][]) {
+      await git(w.jobDir, 'config', key, value)
+      expect([key, await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })]).toEqual([key, expect.objectContaining({ kind: 'failed' })])
+      await git(w.jobDir, 'config', '--unset', key)
+    }
+  })
   test('the sandbox runs git and nothing else: perl, node and sh are refused', async () => {
     if (sandboxKind() !== 'seatbelt') return
     const w = await world()
