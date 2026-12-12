@@ -44,6 +44,7 @@ import { readDeclared, botsDirOf } from '../bot/bot-roster.ts'
 import { expandTilde } from '../core/paths.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { frontmatter } from '../bot/inspect.ts'
+import { GENERATED_HEADER } from '../harness/assemble-instructions.ts'
 import { CLAUDE_MD_POINTER } from './package-view-types.ts'
 import type { BoardTask } from '../bot/board-model.ts'
 import type { JobPackage } from './run-record.ts'
@@ -222,11 +223,16 @@ export function jobHeader(agent: string, o: { worker?: string; primary?: string;
  */
 async function instructionsOf(agent: PackageAgent, root: string): Promise<{ text: string; claudeMd: boolean }> {
   const texts: string[] = []
-  let claudeMd = false
+  const bodies = new Map<string, Buffer>()
   for (const name of ['CLAUDE.md', 'AGENTS.md']) {
     const body = await readInstructionFile(root, name)
-    if (body === null) continue
-    if (name === 'CLAUDE.md') claudeMd = true
+    if (body !== null) bodies.set(name, body)
+  }
+  const claudeMd = bodies.has('CLAUDE.md')
+  // A launch-generated file is CLAUDE.md with its imports filled in (maybe stale): when the other file is there, only the other goes.
+  const generated = [...bodies].filter(([, b]) => b.toString('utf8').startsWith(GENERATED_HEADER)).map(([n]) => n)
+  if (generated.length === 1 && bodies.size === 2) bodies.delete(generated[0]!)
+  for (const [name, body] of bodies) {
     const text = neutraliseImports(await flatten(body.toString('utf8'), root, root, 0, new Set([join(root, name)]))).trim()
     if (text && !texts.includes(text)) texts.push(text)
   }

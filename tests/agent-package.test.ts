@@ -11,6 +11,7 @@ import { defaultHarnessHome } from '../src/lib/core/harness-home.ts'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
 import { buildAgentPackage, composeSystemPrompt, WORKER_FILE, JOB_TOOL_NAMES, isSkillFile, redactMcpConfig, sanitizeSkillMd, SkillRefused, describePackage, linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage, type PackageAgent } from '../src/lib/jobs/agent-package.ts'
+import { GENERATED_HEADER } from '../src/lib/harness/assemble-instructions.ts'
 import { withKeyHelper } from '../src/lib/jobs/job-sdk.ts'
 import { checkInit } from '../src/lib/jobs/init-guard.ts'
 import { buildJobCommand, jobArgs, jobSettings } from '../src/lib/jobs/job-command.ts'
@@ -728,6 +729,19 @@ describe('the full package: CLAUDE.md, the shared index, the MCP list, live skil
     const c = await build(agent, undefined)
     const again = readTarGz(c.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 }).find(f => f.path === 'AGENTS.md')!.data.toString('utf8')
     expect(again.match(/I help with the demo garden/g)?.length).toBe(1)
+  })
+
+  test('a launch-generated AGENTS.md is skipped when CLAUDE.md is there; two hand-written files both go', async () => {
+    const { agent } = await makeAgent()
+    await writeFile(join(agent.dir, 'AGENTS.md'), `${GENERATED_HEADER}\n\n# helperbot\nSTALE-EXPANDED-COPY\n`)
+    const read = async () => readTarGz((await build(agent, undefined)).gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 })
+    const gen = (await read()).find(f => f.path === 'AGENTS.md')!.data.toString('utf8')
+    expect(gen).toContain('I help with the demo garden.')
+    expect(gen).not.toContain('STALE-EXPANDED-COPY')
+    await writeFile(join(agent.dir, 'AGENTS.md'), '# other tools\nAGENTS-ONLY-LINE\n')
+    const hand = (await read()).find(f => f.path === 'AGENTS.md')!.data.toString('utf8')
+    expect(hand).toContain('I help with the demo garden.')
+    expect(hand).toContain('AGENTS-ONLY-LINE')
   })
 
   test('the shared index is opt-in (shared:index), without private notes, and never brings the notes', async () => {
