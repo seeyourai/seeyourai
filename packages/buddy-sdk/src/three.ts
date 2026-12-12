@@ -26,6 +26,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
 import { BUDDY_BONES, FEELING_FALLBACK, VISEMES, type FeelingName, type Phase, type VrmBone } from './standard.ts';
 import { INITIAL_STATE, applyUpdate, parseUpdate, type BuddyState, type BuddyUpdate } from './schema.ts';
+import { loopPlan } from './loop.ts';
 import { turnHue, turnHueHex, type Rgb } from './color.ts';
 
 export interface VrmBuddyOptions {
@@ -64,6 +65,8 @@ export interface VrmBuddy {
   /** Apply a partial update; fields left out keep their value. Parsed JSON is fine too: bad fields are dropped. */
   update(u: BuddyUpdate | unknown): void;
   readonly state: Readonly<BuddyState>;
+  /** Set while a live call is on: a calm buddy then slows down but never stops drawing (loop.ts). */
+  inCall: boolean;
   /** The expression weights it shows now, for a test or a debug view. */
   peek(): Record<string, number>;
   /** Tapped: a small hop of the whole figure. The face does not change: a tap is not a feeling. */
@@ -324,6 +327,7 @@ export async function createVrmBuddy(canvas: HTMLCanvasElement, url: string, o: 
   let blinkAt = performance.now() + 1500, blinkT = -1, doubleBlink = false;
   const pose = { tiltZ: 0, pitchX: 0, lean: 0, gazeX: 0, gazeY: 0, turnY: 0 };
   let wanderX = 0, wanderY = 0, wanderAt = 0;
+  let blinkNow = 0;
   // Touch, on the whole figure: a hop when tapped, a turn while dragged. Both belong to the page, not the bot's state.
   const baseY = vrm.scene.position.y, baseRotY = vrm.scene.rotation.y, HOP_MS = 520;
   let hopAt = -1, spin = 0, spinTo = 0;
@@ -396,6 +400,7 @@ export async function createVrmBuddy(canvas: HTMLCanvasElement, url: string, o: 
         }
       }
     } else blink = state.blink;
+    blinkNow = blink;
 
     if (em) {
       const target: Record<string, number> = {};
@@ -430,27 +435,51 @@ export async function createVrmBuddy(canvas: HTMLCanvasElement, url: string, o: 
     renderer.render(scene, camera);
   };
 
-  // ---- the loop: paused while hidden or paused, half rate while idle.
-  let raf = 0, last = 0, odd = false, disposed = false;
-  const running = () => !disposed && !document.hidden && !state.paused;
+  // ---- the loop (loop.ts decides): stopped while the page is hidden, the buddy is scrolled out of view or
+  // paused; a slow loop while calm; stopped after IDLE_PAUSE_MS of calm. Anything that happens starts it again.
+  let inCall = false, raf = 0, last = 0, disposed = false, offscreen = false, lastActive = performance.now();
+  const plan = (t: number) => {
+    const calm = state.phase === 'idle' && state.feeling === null && t - phaseSince > 1500 && hopAt < 0 && spinTo === 0 && Math.abs(spin) < 0.002 && !posing;
+    if (!calm) lastActive = t;
+    return loopPlan({ disposed, hidden: document.hidden, offscreen, paused: state.paused, calm, idleMs: t - lastActive, blinking: blinkT >= 0 || blinkNow > 0.02, inCall });
+  };
+  // A calm buddy is not woken every animation frame: it sleeps on a timer between frames (a frame lasts ~16.7 ms), so
+  // "one in N" is about 60/N a second whatever the screen's refresh rate, and the page is not woken 60 times a second to skip.
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const stopLoop = () => { cancelAnimationFrame(raf); raf = 0; if (timer !== null) clearTimeout(timer); timer = null; };
   const tick = (t: number) => {
     raf = 0;
-    if (!running()) return;
+    const p = plan(t);
+    if (!p.run) return;
     const dt = Math.min(100, last ? t - last : 16);
-    odd = !odd;
-    const calm = state.phase === 'idle' && state.feeling === null && t - phaseSince > 1500 && hopAt < 0 && spinTo === 0 && Math.abs(spin) < 0.002 && !posing;
-    if (!calm || odd) { last = t; frame(t, dt); }
-    raf = requestAnimationFrame(tick);
+    last = t;
+    frame(t, dt);
+    // Slow: the next frame is drawn straight from the timer (no animation-frame wait on top of it), about 60 / every a second.
+    if (p.every > 1) timer = setTimeout(() => { timer = null; tick(performance.now()); }, Math.max(0, p.every * 16.7 - (performance.now() - t)));
+    else raf = requestAnimationFrame(tick);
   };
-  const start = () => { if (!raf && running()) { last = 0; raf = requestAnimationFrame(tick); } };
-  const onVis = () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else start(); };
+  const start = () => {
+    lastActive = performance.now();
+    if (timer !== null) { clearTimeout(timer); timer = null; } // asleep between slow frames: wake now
+    if (!raf && !disposed && !document.hidden && !offscreen && !state.paused) { last = 0; raf = requestAnimationFrame(tick); }
+  };
+  const onVis = () => { if (document.hidden) stopLoop(); else start(); };
   document.addEventListener('visibilitychange', onVis);
+  const io = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(es => {
+    const e = es[es.length - 1];
+    if (!e) return;
+    offscreen = !e.isIntersecting;
+    if (offscreen) stopLoop(); else start();
+  });
+  io?.observe(canvas);
   start();
 
   return {
     get state() { return state; },
     camera,
     target,
+    get inCall() { return inCall; },
+    set inCall(v) { inCall = v; start(); },
     reframe(f) { reframe(f); start(); },
     bone: (name) => vrm.humanoid.getNormalizedBoneNode(name),
     get onPose() { return onPose; },
@@ -489,8 +518,9 @@ export async function createVrmBuddy(canvas: HTMLCanvasElement, url: string, o: 
     },
     dispose() {
       disposed = true;
-      cancelAnimationFrame(raf);
+      stopLoop();
       document.removeEventListener('visibilitychange', onVis);
+      io?.disconnect();
       ro.disconnect();
       tagMat.map?.dispose();
       tagMat.dispose();
