@@ -158,6 +158,29 @@ async function primaryIdentity(primary: PrimaryFile, d: Pick<JoinDeps, 'tailnet'
   return pin.nodeId === primary.primaryNodeId && pin.ip === bareHost(url) ? 'ok' : 'mismatch'
 }
 
+/** The most a worker loop waits for Tailscale to say who the primary is before it takes the answer as 'unknown' and asks again. */
+export const IDENTITY_DEADLINE_MS = 20_000
+
+/**
+ * primaryIdentity for the worker loop: never waits past `deadline` or `signal` (then 'unknown'). A Tailscale
+ * lookup that hung (its CLI waiting on the app) once wedged the loop before it sent anything: no poll, no
+ * log line, a restart that could not end it, and the primary never heard from it again until the process restarted.
+ */
+function boundedIdentity(primary: PrimaryFile, d: Pick<JoinDeps, 'tailnet' | 'resolve'>, signal: AbortSignal, deadline: AbortSignal): Promise<'ok' | 'unknown' | 'mismatch'> {
+  if (signal.aborted || deadline.aborted) return Promise.resolve('unknown')
+  return new Promise(resolve => {
+    const done = (v: 'ok' | 'unknown' | 'mismatch') => {
+      signal.removeEventListener('abort', gaveUp)
+      deadline.removeEventListener('abort', gaveUp)
+      resolve(v)
+    }
+    const gaveUp = () => done('unknown')
+    signal.addEventListener('abort', gaveUp, { once: true })
+    deadline.addEventListener('abort', gaveUp, { once: true })
+    primaryIdentity(primary, d).then(done, () => done('unknown'))
+  })
+}
+
 /** How long an older primary's bare 401s (no `revoked` in the answer) must go on before the worker takes them as a revocation. */
 export const LEGACY_REFUSAL_MS = 3 * 60_000
 
@@ -403,16 +426,18 @@ export interface RunDeps {
   /** Told each time the primary answers a poll (it is reachable and accepts this worker). */
   onConnected?: () => void
   /**
-   * Told how the job loop is doing: a poll sent, answered (any reply at all) or failed (no reply), and
+   * Told how the job loop is doing: Tailscale asked who the primary is (before each poll), a poll sent, answered (any reply at all) or failed (no reply), and
    * a claimed job begun and ended. The worker service watches it to tell a live loop from a stuck one.
    */
-  onJobLoop?: (e: 'sent' | 'answered' | 'failed' | 'job-start' | 'job-end' | 'instance-start' | 'instance-end' | 'held') => void
+  onJobLoop?: (e: 'identity' | 'sent' | 'answered' | 'failed' | 'job-start' | 'job-end' | 'instance-start' | 'instance-end' | 'held') => void
   /**
    * A signal that fires once a poll has gone unanswered for `ms` (default AbortSignal.timeout). A
    * connection can die without a word (this computer slept, the network moved, the primary
    * restarted for an update): the long poll would then wait forever. Tests fire it by hand.
    */
   pollDeadline?: (ms: number) => AbortSignal
+  /** The same, for asking Tailscale who the primary is (IDENTITY_DEADLINE_MS): a lookup that hangs is taken as 'cannot say right now'. Tests fire it by hand. */
+  identityDeadline?: (ms: number) => AbortSignal
   /** Stop after this many jobs (tests). */
   maxJobs?: number
   signal?: AbortSignal
@@ -522,7 +547,10 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const primary = await loadPrimary(d.home)
   if (!primary) return { error: "this computer has not joined a primary: seeyourai worker join '<link>'" }
   const log = d.log ?? ((l: string) => process.stderr.write(`worker: ${l}\n`))
-  const first = await primaryIdentity(primary, d)
+  const identityDeadline = () => (d.identityDeadline ?? AbortSignal.timeout)(IDENTITY_DEADLINE_MS)
+  const first = await boundedIdentity(primary, d, d.signal ?? new AbortController().signal, identityDeadline())
+  // Stopped while asking (or left behind by the service as stuck): start nothing.
+  if (d.signal?.aborted) return { stopped: 'signal' }
   if (first === 'mismatch') return { error: 'the primary no longer matches the enrolled Tailscale node' }
   if (first === 'unknown') return { error: 'Tailscale cannot confirm the primary yet (is Tailscale running and signed in?)' }
   const f = primaryFetch(primary, d.fetch)
@@ -543,14 +571,14 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     let said = false
     for (;;) {
       if (loopAc.signal.aborted) return false
-      const id = await primaryIdentity(primary, d)
+      const id = await boundedIdentity(primary, d, loopAc.signal, identityDeadline())
       if (loopAc.signal.aborted) return false
       if (id === 'ok') return true
       if (id === 'mismatch') {
         setOutcome({ error: 'the primary no longer matches the enrolled Tailscale node' })
         return false
       }
-      if (!said) { log('Tailscale cannot confirm the primary right now; trying again in 15 s'); said = true }
+      if (!said) { log(`Tailscale cannot confirm the primary right now (it said it cannot, or did not answer in ${IDENTITY_DEADLINE_MS / 1000} s); trying again in 15 s`); said = true }
       await retry(15_000, loopAc.signal, d.pause)
     }
   }
@@ -586,6 +614,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         await retry(WORKER_RETRY_MS, loopAc.signal, d.pause)
         continue
       }
+      d.onJobLoop?.('identity')
       if (!await stillPrimary()) return
       let res: Response
       const deadline = pollDeadline()
