@@ -43,6 +43,7 @@ import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
 import { GROK_JOB_PROFILE, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
 import { makeJobDir, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
+import { trackJob, JOB_TAG_ENV } from '../lib/jobs/job-sweep.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { machineLockHeld, tryMachineLock, withMachineLock } from '../lib/system/machine-lock.ts'
 import { hasSession } from '../lib/system/tmux.ts'
@@ -1086,11 +1087,19 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           ollama: resolved.ollama ? { url: resolved.ollama.url, configDir: ollamaConfigDir } : undefined,
         })
     // The Agent SDK child starts in the run folder, which the job cannot write: a repo's own bunfig.toml or .env never meets it. Claude Code itself gets the job's folder as its working folder (--cwd).
-    const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: sdk ? runDir(d.home) : dir, env: cmd.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: sdk ? runDir(d.home) : dir, env: { ...cmd.env, [JOB_TAG_ENV]: job.id }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    // Everything that stands in the job's folder or came from the harness is found again at the end: a process that left the group (setsid) is killed too.
+    const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log }) : null
     // When the child exits, anything it left running in its group goes too; then the pipes close.
     const closed = new Promise<void>(r => { child.on('close', () => r()); child.on('error', () => r()) })
     const exited = new Promise<number | null>(r => { child.on('exit', code => r(code)); child.on('error', () => r(null)) })
-      .then(async code => { try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { /* none left */ } await closed; return code })
+      .then(async code => {
+        try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { /* none left */ }
+        const left = await sweeper?.sweep().catch(() => 0) ?? 0
+        if (left) log(`job ${job.id}: ${left} process${left === 1 ? '' : 'es'} had left the job's process group and ${left === 1 ? 'was' : 'were'} killed`)
+        await closed
+        return code
+      })
     child.stdin.on('error', () => {})
     // An instance keeps its stdin open for the rest of its life: its first turn is the prompt, the rest come from its inbox.
     const userTurn = (text: string): string => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`

@@ -1921,7 +1921,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
       expect(seen).toContain('ARG:--setting-sources\nARG:\n')
       expect(seen).toContain('ARG:--append-system-prompt-file\n')
       expect(seen).not.toContain('ARG:--channels')
-      for (const v of ['TELEGRAM_', 'SEEYOURAI_', 'GH_TOKEN', 'ANTHROPIC_', 'BOT_NAME']) expect([v, seen.includes(`ENV:${v}`)]).toEqual([v, false])
+      for (const v of ['TELEGRAM_', 'SEEYOURAI_', 'GH_TOKEN', 'ANTHROPIC_', 'BOT_NAME']) expect([v, seen.replace(/ENV:SEEYOURAI_JOB=j-[a-z0-9]+\n/, '').includes(`ENV:${v}`)]).toEqual([v, false])
       expect(seen).not.toContain('fake-')
       // The job's folder and its settings file are gone; nothing else in the worker's home was touched.
       expect(await readdir(join(h.workerHome, 'jobs'))).toEqual([])
