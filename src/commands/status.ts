@@ -1,7 +1,7 @@
 // `seeyourai bot status`: per bot and channel, what is connected (lib/channels/channel-status.ts). `--json`
 // is the contract in docs/status-api.md.
 
-import { botChannelStatus, formatChannelStatus, type BotChannelStatus, type ChannelState } from '../lib/channels/channel-status.ts'
+import { botChannelStatus, explainPluginDevFlag, formatChannelStatus, type BotChannelStatus, type ChannelState } from '../lib/channels/channel-status.ts'
 import { readProcTable } from '../lib/system/proc.ts'
 import { readLastGoodVersion, readClaudeVersion, claudeBinFromBotCmd } from '../lib/claude/claude-version.ts'
 import { botSubtreePids } from '../lib/channels/channel-status.ts'
@@ -80,7 +80,7 @@ export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
   return {
     bot: input.botName,
     agent,
-    channels: chan.channels,
+    channels: explainPluginDevFlag(chan.channels, input.botCmd, current),
     claudeVersion: current,
     lastGoodClaudeVersion: lastGood,
     versionDrifted: Boolean(current && lastGood && current !== lastGood),

@@ -35,6 +35,7 @@ import {
   readClaudeVersion,
   recordGoodVersion,
 } from '../lib/claude/claude-version.ts'
+import { pluginDevFlagNote } from '../lib/channels/channel-status.ts'
 import { OWN_TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
@@ -289,7 +290,12 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
       if (missingSpecs.includes(OWN_TELEGRAM_CHANNEL)) {
         diagnosis.push("Check the agent's Telegram token and the .env file in its Telegram state folder. Check whether the Telegram server exits right after it starts.")
       }
-      const specs = missingSpecs.filter(spec => spec !== OWN_TELEGRAM_CHANNEL).join(', ')
+      const noted = new Set<string>()
+      for (const spec of missingSpecs) {
+        const note = pluginDevFlagNote(ctx.botCmd, spec, drift.current)
+        if (note) { diagnosis.push(note); noted.add(spec) }
+      }
+      const specs = missingSpecs.filter(spec => spec !== OWN_TELEGRAM_CHANNEL && !noted.has(spec)).join(', ')
       if (specs) {
         // Name only a cause we have CHECKED.
         const splitFlags = hasSplitChannelFlags(ctx.botCmd)

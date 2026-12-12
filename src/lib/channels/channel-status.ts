@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { descendantPids, readProcTable, type ProcRow } from '../system/proc.ts'
 import { panePids } from '../system/tmux.ts'
+import { isTelegramChannel, pluginsInDevFlag } from '../bot/channel-flags.ts'
+import { olderThan } from '../claude/claude-version.ts'
 import { runsChannelServer } from './channel-setup.ts'
 import type { DeliveryMode } from './delivery.ts'
 
@@ -203,4 +205,23 @@ export function formatChannelStatus(s: BotChannelStatus): string {
     lines.push(`  ${c.name.padEnd(width)}  ${MARK[c.health]} ${LABEL[c.health]} (${c.detail})`)
   }
   return lines.join('\n')
+}
+
+/** From this Claude Code on, a plugin named in --dangerously-load-development-channels is never started (2.1.345 still did). */
+export const PLUGIN_DEV_FLAG_BROKEN_FROM = '2.1.346'
+
+/** The words for a Telegram plugin that sits in the development flag on a Claude Code that no longer starts it. */
+export function pluginDevFlagNote(botCmd: string, spec: string, claudeVersion: string | undefined): string | undefined {
+  if (!claudeVersion || olderThan(claudeVersion, PLUGIN_DEV_FLAG_BROKEN_FROM)) return undefined
+  if (!spec.startsWith('plugin:') || !isTelegramChannel(spec) || !pluginsInDevFlag(botCmd).includes(spec)) return undefined
+  return `Claude Code ${claudeVersion} doesn't start the Telegram plugin from --dangerously-load-development-channels. ` +
+    'Switch this agent to the built-in server:telegram (same token and access list): docs/TELEGRAM.md#switching-an-agent-to-servertelegram'
+}
+
+/** Channels with the explanation as the detail of a Telegram plugin that has no process for that reason. */
+export function explainPluginDevFlag(channels: ChannelState[], botCmd: string, claudeVersion: string | undefined): ChannelState[] {
+  return channels.map(c => {
+    const note = c.health === 'not-connected' ? pluginDevFlagNote(botCmd, c.spec, claudeVersion) : undefined
+    return note ? { ...c, detail: note } : c
+  })
 }
