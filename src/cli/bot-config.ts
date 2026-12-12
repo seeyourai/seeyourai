@@ -24,6 +24,8 @@ import { gapsForBotDir } from '../commands/idle-fit.ts'
 import { fitThreshold, formatFit } from '../lib/bot/idle-fit.ts'
 import { enableHint, missingImports } from '../commands/talk-journal.ts'
 import { formatHeld } from '../lib/bot/brain-guard.ts'
+import { folderNotSaved } from '../lib/system/git.ts'
+import { botIsGit } from '../lib/bot/config.ts'
 import { currentHeld } from '../commands/sync.ts'
 import { infoReport } from '../commands/info.ts'
 import { accessBot, accessFileOf, botStateDir, type AccessSub } from '../commands/access.ts'
@@ -72,6 +74,20 @@ async function cmdStatus(args: string[]): Promise<void> {
   process.stdout.write(json ? JSON.stringify({ bots: rows }, null, 2) + '\n' : formatFleetStatus(rows))
 }
 
+const NOT_SAVED = (name: string): string => `${name}: this agent's folder is not in git, so nothing in it is saved. Run: git add . (in the agent's folder), or let the brain sync commit it; if the folder is ignored, remove it from .gitignore.\n`
+
+/** What to print first: the not-saved warning, the sync-is-off note, or null to print the held-back report as usual. */
+async function syncNote(ctx: { botDir: string; gitSync: string; botName: string }): Promise<string | null> {
+  const unsaved = await folderNotSaved(ctx.botDir)
+  if (ctx.gitSync === 'off') {
+    return unsaved
+      ? `${ctx.botName}: brain sync is off for this agent (GIT_SYNC=off) and its folder is not in git, so nothing in it is saved. Turn sync on (seeyourai agent config ${ctx.botName} set GIT_SYNC=auto) or commit the folder by hand.\n`
+      : 'Brain sync is off for this agent.\n'
+  }
+  if (!(await botIsGit(ctx.botDir, ctx.gitSync))) return null
+  return unsaved ? NOT_SAVED(ctx.botName) : null
+}
+
 const brainCheck: Command = {
   name: 'brain-check',
   botVerb: true,
@@ -90,7 +106,7 @@ const brainCheck: Command = {
         builtIn: await builtInSkills(await harnessSkillsDir(stableHarnessDir(ctx.seeyouraiHome, ctx.harnessDir))),
         knows: cliKnows,
       }))
-      process.stdout.write((names.length > 1 ? `${name}\n` : '') + formatHeld(await currentHeld(ctx)) + warn + stale + checks)
+      process.stdout.write((names.length > 1 ? `${name}\n` : '') + (await syncNote(ctx) ?? formatHeld(await currentHeld(ctx))) + warn + stale + checks)
     }
   },
 }

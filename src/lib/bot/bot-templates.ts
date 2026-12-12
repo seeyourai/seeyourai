@@ -116,3 +116,9 @@ export function templateList(): string[] {
   const w = Math.max(...TEMPLATES.map(t => t.name.length))
   return TEMPLATES.map(t => `  ${t.name.padEnd(w)}  ${t.summary}`)
 }
+
+/** The memory files a freshly made agent is told to create (`memory/MEMORY.md`, `memory/my-job.md`) plus the ones each template seeds. */
+export const TEMPLATE_MEMORY_FILES: readonly string[] = [...new Set(['memory/MEMORY.md', 'memory/my-job.md', ...TEMPLATES.flatMap(t => Object.keys(t.files))])]
+
+/** Is this AGENTS.md the built-in template's (its Memory section is unchanged)? */
+export const madeFromTemplate = (text: string): boolean => text.includes('one fact per file, with one line each in')

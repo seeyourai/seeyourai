@@ -1,5 +1,7 @@
 // Git operations. Every function takes an explicit `dir` and never relies on the cwd.
 
+import { realpath } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
 import { execCapture } from './proc.ts'
 import { releaseTags } from '../core/release-version.ts'
 
@@ -152,6 +154,24 @@ export async function worktreePrune(dir: string): Promise<void> {
 export async function untrackedFiles(dir: string, paths: string[] = ['.']): Promise<string[]> {
   const r = await git(dir, ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ...paths])
   return r.code === 0 ? r.stdout.split('\0').filter(Boolean) : []
+}
+
+/**
+ * Is this agent's folder outside git's care: the brain (the work tree its parent folder is in) tracks nothing in it and it
+ * shows as untracked or ignored, so nothing in it is saved. Asked of the brain root's repo, so a folder that holds its own
+ * `.git` (which shows as one untracked entry there) counts too. With no brain around it, the folder's own repo is asked.
+ */
+export async function folderNotSaved(typed: string): Promise<boolean> {
+  // The real folder, not the typed path: a link to it (tracked or not in some other repo) says nothing about what is inside.
+  const dir = await realpath(typed).catch(() => typed)
+  const parent = dirname(dir)
+  const inBrain = (await git(parent, ['rev-parse', '--is-inside-work-tree'])).code === 0
+  const at = inBrain ? parent : dir
+  const spec = inBrain ? basename(dir) : '.'
+  const tracked = await git(at, ['ls-files', '-z', '--', spec])
+  if (tracked.code !== 0 || tracked.stdout.length > 0) return false
+  if ((await git(at, ['check-ignore', '-q', spec])).code === 0) return true
+  return (await untrackedFiles(at, [spec])).length > 0
 }
 
 /** Edits to files git already tracks (unstaged or staged), under the pathspecs. */
