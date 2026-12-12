@@ -2,6 +2,10 @@
 
 *Experimental.*
 
+**On this page:** [Quickstart](#quickstart) · [When it goes wrong](#when-it-goes-wrong) · [Before you start](#before-you-start) · [Enrol a worker](#enrol-a-worker) · [Hand it a job](#hand-it-a-job) · [Jobs on this computer](#jobs-on-this-computer-no-worker-needed) · [Job tools](#questions-proposals-and-the-end-the-job-tools) · [Runners and billing](#which-runner-a-job-uses-and-what-it-is-billed-to) · [Limits](#what-a-job-can-and-cannot-do) · [Managing workers](#managing-workers) · [Stopping and revoking](#stopping-and-revoking)
+
+**Longer guides:** [Instances you can talk to](WORKERS-INSTANCES.md) · [The agent package](WORKERS-AGENT-PACKAGE.md) · [Quarantine](WORKERS-QUARANTINE.md) · [Work the queue](WORKERS-QUEUE.md)
+
 ## Quickstart
 
 From nothing to a finished job and its commits, in a few commands. You need a second computer on your tailnet, or none: `seeyourai worker local on` lets this one run jobs, and `--on this-computer` replaces the worker's name below. Sign-in must be required first (`seeyourai auth require on`).
@@ -26,6 +30,34 @@ seeyourai job fetch j-abc123            # run inside a checkout of the same repo
 - In the dashboard: **Runs**, then tap the run. It shows the output, any open question to answer, and the `job fetch` command for its commits.
 
 Further reading: [How work flows](HOW-WORK-FLOWS.md) is the idea and the pictures. The rest of this page is the reference.
+
+## When it goes wrong
+
+Each entry is what you see, why, and what to do. `seeyourai job status <id>` and `seeyourai job logs <id>` show the reason a job ended.
+
+**The worker is asleep or off, and the job stays queued.** The run row says "Waiting for demo-linux to connect". The worker dials out, so a computer that is asleep, offline or has its worker service stopped never asks for work. Wake it, or start the service, and the job runs when the worker connects. Check with `seeyourai worker list`; a worker that went quiet for a minute while running a job ends that job failed ("the worker disconnected"). To stop waiting, `seeyourai job cancel <id>`.
+
+**A queued job gives up after 3 hours.** If no worker takes a queued job within 3 hours (change it with `--queue-timeout`), it ends failed with "no worker took it in 3h: demo-linux last seen ...". Bring the worker back, then run the job again; or pick another with `--on`. `job run` warns when you submit: "demo-linux last seen 2h ago; queued until it connects (gives up after 3h)". A worker never seen shows "not seen since this computer started".
+
+**The repo cannot be cloned or fetched.** The job fails at the start with "git clone failed: ... Repository not found" (or "git fetch failed"). The clone is made by the worker, with the worker's own git credentials, and git never prompts. Fix it on the worker: the repo URL is right, the worker's ssh key or credential helper can read it, and for ssh the host is in the worker's `known_hosts`. When git said "permission denied" or "host key verification failed" the message ends with a hint saying so. A first clone that takes longer than 15 minutes ends "git clone timed out after 15 min".
+
+**The worker has no sandbox.** The job fails at the start with "this computer has no sandbox for it (sandbox-exec on macOS, bwrap on Linux)" or "the sandbox was not on", and never runs unsandboxed. On Linux install `bubblewrap` (for example `sudo apt install bubblewrap`) on the worker and run the job again. A repo job that cannot pack its commits for the same reason says "refused, this computer has no sandbox to pack them in".
+
+**"the package has expired".** The agent package a job carries is good for 3 hours from the moment the primary builds it. A job that waited longer than that for its worker, or started late, is refused it. Run the job again; a new package is built.
+
+**A question is never answered.** A job that calls `ask` is blocked and waits up to about 20 minutes for the answer. `seeyourai job status <id>` shows "blocked" and the exact command to answer, which is `seeyourai job answer <id> "..."` (add `--question q2` when several are open). Only the agent that started the job, or you signed in, may answer. A question that asks for a secret is never passed on: only you can answer it. A job that writes its question as plain text, not through `ask`, ends unanswered; ask it again with the answer in the words.
+
+**The commits did not come back.** `job status` says "the worker stopped before it sent the commits". The worker packs a repo job's commits when the job ends; if it was stopped, restarted or lost its connection first, they are gone with the checkout. Run the job again. A change over 50 MB is not sent and the result says so; ask for smaller steps.
+
+**The job is "done" but ended asking a question.** Its final plain-text answer ended in a question without using the `ask` tool, so no one could answer it. Run it again with the answer in the prompt, or tell it to use the `ask` tool.
+
+**The start-up check stopped the job.** The worker reads Claude Code's start-up report and ends the job at once, as failed, if more was loaded than the job asked for: another MCP server, a plugin, a skill or command that does not ship with Claude Code, no sandbox, or a key from a helper program. It also stops a job whose first event is not that report, or whose report does not arrive within 45 seconds. The reason is the job's failure reason, so `seeyourai job status <id>` and `job logs <id>` say what it found (for example "the sandbox was not on"). A message like "Claude Code 2.x added skills 'x'; update the allowlist" means a new Claude Code release added something bundled: update seeyourai, then run the job again. Otherwise remove what the worker's Claude Code loads (an extra plugin or hook) and run again.
+
+**A job timed out.** It ends failed with "timed out after 1800s" (exit code 1). A job stops after 30 minutes unless you give `--timeout` (`90s`, `30m`, `2h`); the most is 2 hours. Run it again with a longer `--timeout`, or split the work into smaller jobs.
+
+**Ctrl-C on a `job run` does not stop the job.** Pressing Ctrl-C while `job run` follows a job detaches: the job keeps running on the worker, and the command prints the `seeyourai job status <id>` and `seeyourai job cancel <id>` commands. It exits 130. To end it, run the cancel command.
+
+## How it works
 
 A **worker** is another computer of yours, on the same tailnet, that runs one-off jobs for this
 one. The computer your agents live on is the **primary**. An agent on the primary hands a job to a
@@ -300,155 +332,15 @@ the job store or another running job's folder. Turning it off stops the runner, 
 
 ## Instances you can talk to
 
-A job is a short, read-only run that reports back. An **instance** is the other kind of copy: a second running session of
-one agent, started for one task, that you (or the agent) can **talk to while it works**. Each gets an ID `i-<hex>`, a mail
-address `<agent>+i-<hex>`, a dashboard thread of the same name, a card on the agent's own board, and its own tmux session
-`<agent>--i-<hex>`, so you can attach to it like any other.
+An **instance** is a second running session of one agent, started for one task, that you (or the agent) can talk to while it works. It gets an ID `i-<hex>`, a mail address, a dashboard thread, a card and its own tmux session, and it can run on a worker.
 
-```sh
-seeyourai instance start helperbot --task "sort the tomato notes"            # from anywhere
-seeyourai instance start --task "sort the tomato notes"                      # from the agent's own folder
-seeyourai instance start helperbot --task "continue the review" --fork-session <session id>
-seeyourai instance start helperbot --task "check the links" --tool codex       # Codex, Grok Build, Antigravity or Claude Code
-seeyourai instance start helperbot --task "check the links" --tier small       # the tool the "small" tier picks right now
-seeyourai instance list [--agent helperbot] [--all]
-seeyourai instance end i-3f9a1c20
-```
-
-- **Which tool.** With no flag a copy runs on the tool its agent runs on. `--tool claude|codex|grok|antigravity` names one.
-  `--tier frontier|flagship|workhorse|small` uses the tier routes (`seeyourai tier pick`): the first tool on the list that is
-  installed, signed in and has plan left, with the model that route names. A tool whose plan is used up is skipped. A tier
-  never picks Fable. The `local` tier is not offered: an instance does not run on Ollama. Use `--tool` or `--tier`, not both.
-- **What a non-Claude copy gets.** The same header, task, card, mail address and thread. Claude Code reaches its agent through
-  the job tools; the other three tools cannot be given a tool server without writing into the agent's folder, so the header
-  gives them the same five calls as a shell command (`seeyourai internal job-call`, the call as JSON on its input). The
-  dashboard service answers both the same way, so `ask`, `propose`, `note`, `link` and `done` work on every tool.
-- **What a tool cannot do is refused, not half done.** `--fork-session` continues a Claude Code session, so with Codex, Grok
-  Build or Antigravity it is refused with a plain message (with `--tier` only Claude Code routes are tried).
-- **Trust.** seeyourai never writes a "trust this folder" answer for a copy. If a tool asks, the question shows in the copy's
-  pane and you answer it there (`tmux attach -t <session>`).
-
-- It starts in the agent's folder with the agent's own model, permission, `--settings`, `--add-dir` and tool flags (every one of
-  each), **without** its channels (no Telegram, no mail channel, no remote control), so a copy never polls the agent's chat.
-  Its environment is an allowlist (home, path, locale, proxy and certificate settings, plus the agent's own `.env` values minus
-  its channel, mail and token ones, and provider keys unless the agent has a provider of its own), not what the daemon was started with. It is passed in a 0600 file the copy's shell reads and deletes, never on the command line. `--fork-session` takes a session id (letters, digits
-  and dashes, 8 to 64) and adds `--resume <id> --fork-session`. An agent that is restricted gets no instances, an agent has
-  at most 5 running (a copy is told not to start others), and ended records are removed after 24 hours.
-- It is told, in an appended system prompt, that it is a copy, its ID, that it **must not write the brain** (instructions,
-  memory, skills, schedules, board), and to use the job tools instead: `ask` (blocks until the agent or you answer),
-  `propose` (a note or skill for the agent to consider, never saved by the copy), `note`, `link` and `done`. They are the
-  same tools a job has (`mcp__job__*`). The dashboard service answers them, so it has to be running.
-- **Talking to it.** Type in its pane, or in the box under the agent's page ("Instances running"), or mail
-  `<agent>+i-<hex>`. A message you type reaches the pane framed as `[message from <your device>] …`, with control characters removed
-  and the length capped. Typing needs a signed-in Full or Owner device on this computer (the same level as Terminal); a call
-  relayed through another computer, or a lower-level device, is refused. Mail from the agent itself answers its oldest open
-  question, or is typed to the pane when none is open; mail from anyone else, the dashboard included, is ignored, and the mail route refuses an instance address from anything but this machine.
-  Its `note` and `done` also appear in its thread, so the thread reads as the conversation. The thread has no page of its
-  own yet: type to it from the box on the agent's page.
-- **The agent's page** lists its live instances with age, task, card and mail address, and an End button. End is a POST that
-  needs the owner's signed-in session (it stops a process); the list and the box need a Full device, as Terminal does. The
-  list is one line ("2 instances running") until you open it.
-- **Brain change notices.** An instance works in the agent's live folder (it started at one commit, and the folder moves on), so when a note or skill of the agent changes it is told in
-  one line typed into its pane once the pane is idle (never into a busy pane or a dialog): `[message from <agent>] Brain changed: memory/<name>.md (<who>, <commit>); ...`. This happens
-  when a proposal is accepted (who = the job or instance recorded on the change, never words in its content) and when the agent
-  itself commits a note or skill. Changes within about 30 seconds go in one message, at most 20 parts are named and the rest
-  counted ("and N more"), the instance that made a change is not told about it, and ended instances get nothing. The commit
-  reads "not committed yet" until the agent's own sync commits the file. An instance's `propose` makes a real change in the agent's queue (source = that instance); accept or decline is mailed back to it (and checked against the change record before it is typed). The line is a pointer: the copy reads the changed file again.
-- **End** (CLI or button) stops the pane, marks the record ended and adds a note to the card. A pane that dies, or an
-  instance that calls `done`, ends the same way.
-
-![An agent page with two instances running, as one line that opens on a tap](media/bot-instances-phone.webp)
-
-**Not a sandbox.** In this first step an instance runs as the same user in the agent's real folder. "Do not write the brain"
-is an instruction it is given, not a wall: it works in the agent's real, live working tree, and `base` in its record
-is the brain's commit then. Use it for work you would trust the agent itself with. The changes it proposes reach the agent
-as mail to consider; nothing a copy proposes is saved for it.
-
-### An instance on a worker
-
-```
-seeyourai instance start helperbot --task "sort the tomato notes" --on demo-worker
-```
-
-`--on` runs the copy on an enrolled worker instead of this computer. It is the same instance (a record, a card, a mail address `helperbot+i-…` and a chat thread, and `instance list` and `instance end` work as before), but it runs as a long-lived job:
-
-- **Claude Code only.** The copy runs `claude` on the worker with its own sign-in, as a job does, in the job sandbox. It gets the agent package (a read-only snapshot of the agent's instructions, skills and notes), never the brain folder and never the owner's credentials. `--tool`/`--tier` other than Claude Code, `--fork-session` are refused with a reason.
-- **Only a worker that says it runs instances gets one.** A worker on an older version is refused when you start it (`update it`) and, if one slips through, the job is failed with that reason and never handed over. Each worker runs up to three instances at once, beside its one job at a time.
-- **What it proposes goes through the change queue** as `instance:<id>`, held when the copy worked on outside input. Its notes and links go on the instance's card; its words show in the instance's thread. Typed messages and the agent's answers reach it through its inbox, a long poll the worker makes with the job's key (the same checks as the other worker routes, and only that job's messages).
-- **Ending.** `instance end` (or End in the dashboard) cancels the job; the worker sees it on its next poll (at most about 25 seconds) and stops the copy. There is no timeout: an instance runs until ended.
-- **No zombies.** If the worker restarts or is stopped, the copy is ended first and the instance says `the worker stopped, so the instance ended`. If the worker loses the primary for 90 seconds it ends the copy itself (`lost its connection`); if the primary loses the worker for a minute the instance ends with `the worker disconnected`. A worker killed hard closes the copy's input, so it exits.
-
-Starting and ending an instance on a worker go through this computer's dashboard service, so run `seeyourai daemon` first and sign in at the terminal when asked; they are owner actions.
+Full guide: [Instances you can talk to](WORKERS-INSTANCES.md).
 
 ## What an agent sends with a job (the agent package)
 
-A job asked for by an agent (`--bot`, or from a card) goes with a small package of that agent: one `.tar.gz`
-of its instructions (`CLAUDE.md` and `AGENTS.md` merged into one `AGENTS.md`, never twice, with the files they import
-written in, inside its own folder only; any other `@path` is made inert; a short `CLAUDE.md` in the package points at
-it), its own skills, the card (title, description, acceptance, the last 10 notes, links), the list of its MCP servers
-(`mcp.json`, below), the shared memory index when asked for (`--memory shared:index`, below) and
-the memory notes the rules below pick. The job record keeps the package's SHA-256; the worker fetches the package
-over its pinned connection with the job's key, checks the hash, and unpacks it into a **read-only folder outside the
-job's own** (`<jobs>/.package/<job id>/`, files 0400, folders 0500, and denied for writing by the job's permissions and
-sandbox). The job's own folder starts empty. When the job ends both are deleted, and the record keeps only the hash,
-shown on the run as "Package: 7 files, 12 KB, 3fa9c1d2e4b5". A package is good for 3 hours from when it is built. A worker
-clears any folder an earlier run left behind when it starts. A worker too old to read packages is not handed the job:
-it ends with a message to update it.
+A job asked for by an agent goes with a small read-only package of that agent: its instructions, skills, the card, the list of its MCP servers and the memory notes the rules pick. The worker checks the package hash before unpacking it.
 
-Which notes go in is decided by rules, not a model: by default the agent's memory (`MEMORY.md` as a list of the notes it
-links, in its order, as many as fit the limits below; the ones left out are named in a warning), a note with
-`package: always` in its front matter, a note the card links as `[[slug]]`, and notes named with
-`--memory slug,slug` (`shared:slug` for the shared tier; not the `MEMORY` index). `--memory none` leaves the agent's
-memory out. A `skills/<name>/SKILL.md` at the top of the agent folder is not a place skills are loaded from: it is
-not sent, and the package warns (and `agent brain-check` says) to move it to `.claude/skills/<name>`. Never a restart handoff, never a note marked `private: true`, never a link (`CLAUDE.md` may be a link
-to `AGENTS.md` beside it) or a file outside the agent's folder.
-Limits: 1 MB in all, and 200 KB or 40 notes of memory. Over a limit, or a file that looks like a secret
-(token patterns), and the job does not start: the error names the part or the file, never the secret.
-
-```
-seeyourai job package helperbot --card HELP-7 --memory tomato-plan   # list what would be sent; nothing is sent
-seeyourai job run --on demo-linux --bot helperbot --card HELP-7 --memory tomato-plan
-```
-
-The instructions the job reads first open with a short header: it is a short-lived copy of the agent, running a one-off
-job on which worker (or "on this computer"), for which agent, on which computer the agent lives; its files are a read-only
-snapshot taken at a stated time; for anything the snapshot lacks it uses `ask` (the question goes to the agent itself,
-which answers from its full memory), `propose` for memory changes, and `done` to finish. The names come from the job
-record. The package carries the agent's notes by the rules above, and the header says so (anything else the agent knows, the
-job gets by asking; the agent decides what to share). A job that needs an answer must call the `ask` tool: a question
-written as plain text ends the job unanswered.
-
-How it loads: the job runs exactly as any other (no settings source and strict MCP: nothing in its own folder counts as
-settings, hooks, agents or instructions, so it cannot change how it is loaded), plus the agent's instructions as extra
-system prompt from the read-only file. The agent's skills are **live** for Claude Code and Ollama jobs: the same
-read-only folder is given with `--plugin-dir` (a plugin named `agent-skills`, its manifest written by the worker), so each
-skill is there to use as `agent-skills:<name>` through the Skill tool, and it is also listed in the prompt with its path
-(checked on Claude Code 2.1.346 with no setting source). The Skill tool is added to the job's tools only then, and the job's
-settings allow `Skill(agent-skills:*)` only, so Claude Code's own bundled skills stay denied. No hook runs in a job
-(`disableAllHooks`), none runs a shell line of its own (`disableSkillShellExecution`), and a skill file is cleaned when the
-package is built and again when it is unpacked: its front matter is parsed as YAML and written back with only `name`,
-`description`, `when_to_use`, `argument-hint`, `version`, `license`, `disable-model-invocation` and `user-invocable`, each a
-plain value (`hooks`, `allowed-tools`, `model`, `context`, `agent` and the rest cannot survive in any spelling); a front
-matter that does not parse leaves that skill out (a package that carries one is refused). Any casing of `skill.md` is the
-skill file. An inline shell line in the text (backticks after `!`, or a fenced block opened with `!`, anywhere on a line) is made plain text. The job log says what was removed. The API-key (Agent SDK) runner keeps skills as text, and the job log says so. Another tool
-(Codex, Grok, Antigravity) gets no package at all, and the job log says so.
-
-**A job with a `--repo` gets the package too.** It is unpacked beside the job folders, never inside the checkout, so
-nothing of it can be committed.
-
-**The agent's MCP servers are listed, never started.** `mcp.json` is an allowlist of the agent's `.mcp.json`: per server its
-name, its type, its command's file name (no folder, no arguments), the NAMES of its environment variables and headers (never
-a value) and a URL's scheme and host only. Nothing else is copied, so there is nothing to redact wrongly. An unusable
-`.mcp.json` is skipped with a note, and the job still starts. The job's only MCP server is still its own tool server (strict MCP):
-a server from the agent's list could run a command that is not on the worker or needs a login. The job log says which were listed.
-
-**The shared index is opt-in.** `--memory shared:index` adds `memory/shared-MEMORY.md`, the shared index with the lines of
-private notes and restart handoffs left out; a note is in the package in full only when named with `--memory shared:slug`.
-An agent's own note whose name starts with `shared-` is left out (refused when named), so it cannot collide with a shared one.
-
-What the job log says about the package: its size by part ("Package size: 41210 bytes (AGENTS 2100, skills 5200, memory 30100,
-...)"), whether the skills are live, and the MCP servers listed. A worker that does not say `package-v2` (older than this
-change) is not handed a package job: it ends with a message to update.
+Full guide: [The agent package](WORKERS-AGENT-PACKAGE.md).
 
 ## Questions, proposals and the end: the job tools
 
@@ -523,25 +415,9 @@ sign-in is set up. Mail to an instance's address follows the same rule, and a jo
 
 #### Quarantine: memory from outside input is kept, not loaded
 
-A note or skill learned from outside input can carry a prompt injection, and a note merged into memory is read at the
-start of every session. So when a job works on input from outside the owner, what it proposes is not queued for accept.
-Its text is kept in the agent's data folder instead, outside the brain: `<home>/data/<agent>/quarantine/<change-id>.held`.
-That keeps it out of git and autosync and out of any folder a tool reads `CLAUDE.md` or `AGENTS.md` from, and nothing imports
-it. The change record is kept with state `quarantined`.
+When a job works on input from outside the owner, what it proposes is held outside the brain until the owner promotes or drops it.
 
-A job counts as outside input when it is not started by the owner: any job made over the API without the owner's signed-in
-session (an agent starting a job) is marked `outside: agent`, and `seeyourai job run --outside` or an `outside` label of
-your own (for example `mail`) marks one too. The owner's own Run now and a queue run the owner started are not outside.
-The mark is copied to the change when the job proposes, and a job cannot set or clear it. A job working on outside input
-cannot archive a skill. An agent has at most 20 held changes (apart from the 50 queued ones), and a held change nobody
-promotes or drops is deleted after 14 days. A change record with no trust mark counts as trusted only if it was made before
-this existed.
-
-`promote <c-id>` is the owner's, signed in: the agent may have read the text, so it cannot promote it. Promote moves the
-held text into the brain as a normal accept would (one path built from the kind and slug, not committed), stamped from the
-record with `source`, `outside_input` and `promoted_by: owner`; front matter in the text is replaced from the record. If it is
-refused (the file changed since, or is already there) the change stays held. `drop <c-id>` deletes the held text and is the
-agent's or the owner's, like decline. `seeyourai brain changes quarantine` lists what is held.
+Full guide: [Quarantine](WORKERS-QUARANTINE.md).
 
 The mail about a question or proposal quotes the job's text with `> ` in front of every line, so nothing in it can pass for
 the end of the quote or for our own words; a proposal is labelled as untrusted text from the job, and nothing is saved
@@ -578,35 +454,9 @@ The record keeps the runner, the model the runner said it ran, the billing (`pla
 
 ## Work the queue: leave ready cards to be worked overnight
 
-Instead of pressing Run now on each card, you can hand an agent's board to a run that takes the ready cards one after another, within a budget, and tells you once at the end.
+`seeyourai queue` works an agent's ready cards through the night, within a budget, and sends you one summary at the end.
 
-**A card is ready** when it is in To Do, is not an idea, is not assigned to you, is not blocked (no `blocked` or `needs-you` label, and every card it depends on is Done), **and has the label `ready`**. Nothing runs off the queue unless you marked it. The run takes ready cards from the top of the queue down, and skips a card that already has an open job.
-
-**Start it** on the agent's Board page (the Work the queue box above the lanes) or at your terminal:
-
-```
-seeyourai queue work [--bot NAME] [--slots 2] [--window overnight] [--max-jobs 10] [--max-hours H] [--max-usd 10] [--stop-at-plan 90]
-seeyourai queue status
-seeyourai queue stop
-```
-
-| Choice | Default | Meaning |
-|---|---|---|
-| `--bot` | the main agent | Whose board to work. Only that agent's own board, as for Run now. |
-| `--slots` | 2 (1 to 6) | Jobs at once. When one ends, the next ready card is taken. |
-| `--window` | `overnight` | `now`, `overnight` (22:00 to 07:00, this computer's local time), or `HH:MM-HH:MM`. A window that has not opened yet waits for it. |
-| `--max-jobs` | 10 | Most cards taken in the run. |
-| `--max-hours` | the window; 8 for `now` | Most hours of taking cards, from when it starts. |
-| `--max-usd` | 10 | Most the API-key jobs of the run may spend in all. A key job is taken only if its cap (the card's `budget:` label, the agent's setting, else $5, never above your own ceiling for key jobs) fits in what is left, and the job is refused again when it is made if its real cap would not fit; `0` means no key job at all. |
-| `--stop-at-plan` | 90 | Stop taking cards when the weekly plan has been used this far. If the plan cannot be read, it does not stop anything, and `queue status` says "not known". |
-
-Each card becomes a normal Run now job: the card moves to In Progress, it runs where the card's `on:` label says (else this computer), with the runner and caps of that card. When the budget, the hours, the window or the plan says stop, it takes no new card and lets the running jobs finish. `queue stop` does the same on request.
-
-**One message.** The jobs of a run send no notice of their own. When the run has ended and its jobs have finished, you get **one summary** through the agent's own channel: what ran, what is blocked, failed or waiting for your answer, what was skipped and why, the API key spend, and why it stopped. A summary that falls in quiet hours (21:30 to 07:00) waits until they end.
-
-**Who may start it.** Only the owner, as for Run now: a signed-in owner session on the dashboard, or the owner at the terminal. Jobs on this computer follow the Terminal switch too. A job billed to an API key is allowed in a run only when it was started from an owner session where sign-in is required; otherwise those cards are skipped and named in the summary. An agent, a worker or a limited device cannot start the queue. A device at No Terminal or above can look at the status and stop it; starting needs the owner. It never takes a card assigned to you, and never works a board other than the one named. A card whose dependencies finish while the run is going is picked up then, not before. A run stops taking cards (running jobs finish) when what let it start changes after the start: the Terminal is turned off for this computer, sign-in is turned off (after a start made with it on), or every Owner device is signed out at once ("sign out all owners"), or the dashboard password or PIN is changed. The starting session itself may end right away (the terminal command signs out after it starts the run); that does not stop it. A run keeps working while a job is still running, so a card that becomes ready then is taken; it ends as empty only when nothing is running and nothing is ready. A run that is still waiting for its window a day after it was started ends without doing anything.
-
-**It survives a restart.** The run is kept in `queue/work.json` in the seeyourai home (readable by you only; a file that does not look like a run this version could have made is ignored) and carries on after the dashboard restarts; a new run waits until the last run's summary has been sent; a run that was started cannot be changed, only stopped and started again.
+Full guide: [Work the queue](WORKERS-QUEUE.md).
 
 ## What a job can and cannot do
 
