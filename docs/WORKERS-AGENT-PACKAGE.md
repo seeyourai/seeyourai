@@ -1,0 +1,71 @@
+# What an agent sends with a job (the agent package)
+
+*Experimental. [Workers](WORKERS.md) is the reference; this page is one part of it.*
+
+A job asked for by an agent (`--bot`, or from a card) goes with a small package of that agent: one `.tar.gz`
+of its instructions (`CLAUDE.md` and `AGENTS.md` merged into one `AGENTS.md`, never twice, with the files they import
+written in, inside its own folder only; any other `@path` is made inert; a short `CLAUDE.md` in the package points at
+it), its own skills, the card (title, description, acceptance, the last 10 notes, links), the list of its MCP servers
+(`mcp.json`, below), the shared memory index when asked for (`--memory shared:index`, below) and
+the memory notes the rules below pick. The job record keeps the package's SHA-256; the worker fetches the package
+over its pinned connection with the job's key, checks the hash, and unpacks it into a **read-only folder outside the
+job's own** (`<jobs>/.package/<job id>/`, files 0400, folders 0500, and denied for writing by the job's permissions and
+sandbox). The job's own folder starts empty. When the job ends both are deleted, and the record keeps only the hash,
+shown on the run as "Package: 7 files, 12 KB, 3fa9c1d2e4b5". A package is good for 3 hours from when it is built. A worker
+clears any folder an earlier run left behind when it starts. A worker too old to read packages is not handed the job:
+it ends with a message to update it.
+
+Which notes go in is decided by rules, not a model: by default the agent's memory (`MEMORY.md` as a list of the notes it
+links, in its order, as many as fit the limits below; the ones left out are named in a warning), a note with
+`package: always` in its front matter, a note the card links as `[[slug]]`, and notes named with
+`--memory slug,slug` (`shared:slug` for the shared tier; not the `MEMORY` index). `--memory none` leaves the agent's
+memory out. A `skills/<name>/SKILL.md` at the top of the agent folder is not a place skills are loaded from: it is
+not sent, and the package warns (and `agent brain-check` says) to move it to `.claude/skills/<name>`. Never a restart handoff, never a note marked `private: true`, never a link (`CLAUDE.md` may be a link
+to `AGENTS.md` beside it) or a file outside the agent's folder.
+Limits: 1 MB in all, and 200 KB or 40 notes of memory. Over a limit, or a file that looks like a secret
+(token patterns), and the job does not start: the error names the part or the file, never the secret.
+
+```
+seeyourai job package helperbot --card HELP-7 --memory tomato-plan   # list what would be sent; nothing is sent
+seeyourai job run --on demo-linux --bot helperbot --card HELP-7 --memory tomato-plan
+```
+
+The instructions the job reads first open with a short header: it is a short-lived copy of the agent, running a one-off
+job on which worker (or "on this computer"), for which agent, on which computer the agent lives; its files are a read-only
+snapshot taken at a stated time; for anything the snapshot lacks it uses `ask` (the question goes to the agent itself,
+which answers from its full memory), `propose` for memory changes, and `done` to finish. The names come from the job
+record. The package carries the agent's notes by the rules above, and the header says so (anything else the agent knows, the
+job gets by asking; the agent decides what to share). A job that needs an answer must call the `ask` tool: a question
+written as plain text ends the job unanswered.
+
+How it loads: the job runs exactly as any other (no settings source and strict MCP: nothing in its own folder counts as
+settings, hooks, agents or instructions, so it cannot change how it is loaded), plus the agent's instructions as extra
+system prompt from the read-only file. The agent's skills are **live** for Claude Code and Ollama jobs: the same
+read-only folder is given with `--plugin-dir` (a plugin named `agent-skills`, its manifest written by the worker), so each
+skill is there to use as `agent-skills:<name>` through the Skill tool, and it is also listed in the prompt with its path
+(checked on Claude Code 2.1.346 with no setting source). The Skill tool is added to the job's tools only then, and the job's
+settings allow `Skill(agent-skills:*)` only, so Claude Code's own bundled skills stay denied. No hook runs in a job
+(`disableAllHooks`), none runs a shell line of its own (`disableSkillShellExecution`), and a skill file is cleaned when the
+package is built and again when it is unpacked: its front matter is parsed as YAML and written back with only `name`,
+`description`, `when_to_use`, `argument-hint`, `version`, `license`, `disable-model-invocation` and `user-invocable`, each a
+plain value (`hooks`, `allowed-tools`, `model`, `context`, `agent` and the rest cannot survive in any spelling); a front
+matter that does not parse leaves that skill out (a package that carries one is refused). Any casing of `skill.md` is the
+skill file. An inline shell line in the text (backticks after `!`, or a fenced block opened with `!`, anywhere on a line) is made plain text. The job log says what was removed. The API-key (Agent SDK) runner keeps skills as text, and the job log says so. Another tool
+(Codex, Grok, Antigravity) gets no package at all, and the job log says so.
+
+**A job with a `--repo` gets the package too.** It is unpacked beside the job folders, never inside the checkout, so
+nothing of it can be committed.
+
+**The agent's MCP servers are listed, never started.** `mcp.json` is an allowlist of the agent's `.mcp.json`: per server its
+name, its type, its command's file name (no folder, no arguments), the NAMES of its environment variables and headers (never
+a value) and a URL's scheme and host only. Nothing else is copied, so there is nothing to redact wrongly. An unusable
+`.mcp.json` is skipped with a note, and the job still starts. The job's only MCP server is still its own tool server (strict MCP):
+a server from the agent's list could run a command that is not on the worker or needs a login. The job log says which were listed.
+
+**The shared index is opt-in.** `--memory shared:index` adds `memory/shared-MEMORY.md`, the shared index with the lines of
+private notes and restart handoffs left out; a note is in the package in full only when named with `--memory shared:slug`.
+An agent's own note whose name starts with `shared-` is left out (refused when named), so it cannot collide with a shared one.
+
+What the job log says about the package: its size by part ("Package size: 41210 bytes (AGENTS 2100, skills 5200, memory 30100,
+...)"), whether the skills are live, and the MCP servers listed. A worker that does not say `package-v2` (older than this
+change) is not handed a package job: it ends with a message to update.

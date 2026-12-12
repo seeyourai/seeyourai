@@ -1,0 +1,83 @@
+# Instances you can talk to
+
+*Experimental. [Workers](WORKERS.md) is the reference; this page is one part of it.*
+
+A job is a short, read-only run that reports back. An **instance** is the other kind of copy: a second running session of
+one agent, started for one task, that you (or the agent) can **talk to while it works**. Each gets an ID `i-<hex>`, a mail
+address `<agent>+i-<hex>`, a dashboard thread of the same name, a card on the agent's own board, and its own tmux session
+`<agent>--i-<hex>`, so you can attach to it like any other.
+
+```sh
+seeyourai instance start helperbot --task "sort the tomato notes"            # from anywhere
+seeyourai instance start --task "sort the tomato notes"                      # from the agent's own folder
+seeyourai instance start helperbot --task "continue the review" --fork-session <session id>
+seeyourai instance start helperbot --task "check the links" --tool codex       # Codex, Grok Build, Antigravity or Claude Code
+seeyourai instance start helperbot --task "check the links" --tier small       # the tool the "small" tier picks right now
+seeyourai instance list [--agent helperbot] [--all]
+seeyourai instance end i-3f9a1c20
+```
+
+- **Which tool.** With no flag a copy runs on the tool its agent runs on. `--tool claude|codex|grok|antigravity` names one.
+  `--tier frontier|flagship|workhorse|small` uses the tier routes (`seeyourai tier pick`): the first tool on the list that is
+  installed, signed in and has plan left, with the model that route names. A tool whose plan is used up is skipped. A tier
+  never picks Fable. The `local` tier is not offered: an instance does not run on Ollama. Use `--tool` or `--tier`, not both.
+- **What a non-Claude copy gets.** The same header, task, card, mail address and thread. Claude Code reaches its agent through
+  the job tools; the other three tools cannot be given a tool server without writing into the agent's folder, so the header
+  gives them the same five calls as a shell command (`seeyourai internal job-call`, the call as JSON on its input). The
+  dashboard service answers both the same way, so `ask`, `propose`, `note`, `link` and `done` work on every tool.
+- **What a tool cannot do is refused, not half done.** `--fork-session` continues a Claude Code session, so with Codex, Grok
+  Build or Antigravity it is refused with a plain message (with `--tier` only Claude Code routes are tried).
+- **Trust.** seeyourai never writes a "trust this folder" answer for a copy. If a tool asks, the question shows in the copy's
+  pane and you answer it there (`tmux attach -t <session>`).
+
+- It starts in the agent's folder with the agent's own model, permission, `--settings`, `--add-dir` and tool flags (every one of
+  each), **without** its channels (no Telegram, no mail channel, no remote control), so a copy never polls the agent's chat.
+  Its environment is an allowlist (home, path, locale, proxy and certificate settings, plus the agent's own `.env` values minus
+  its channel, mail and token ones, and provider keys unless the agent has a provider of its own), not what the daemon was started with. It is passed in a 0600 file the copy's shell reads and deletes, never on the command line. `--fork-session` takes a session id (letters, digits
+  and dashes, 8 to 64) and adds `--resume <id> --fork-session`. An agent that is restricted gets no instances, an agent has
+  at most 5 running (a copy is told not to start others), and ended records are removed after 24 hours.
+- It is told, in an appended system prompt, that it is a copy, its ID, that it **must not write the brain** (instructions,
+  memory, skills, schedules, board), and to use the job tools instead: `ask` (blocks until the agent or you answer),
+  `propose` (a note or skill for the agent to consider, never saved by the copy), `note`, `link` and `done`. They are the
+  same tools a job has (`mcp__job__*`). The dashboard service answers them, so it has to be running.
+- **Talking to it.** Type in its pane, or in the box under the agent's page ("Instances running"), or mail
+  `<agent>+i-<hex>`. A message you type reaches the pane framed as `[message from <your device>] …`, with control characters removed
+  and the length capped. Typing needs a signed-in Full or Owner device on this computer (the same level as Terminal); a call
+  relayed through another computer, or a lower-level device, is refused. Mail from the agent itself answers its oldest open
+  question, or is typed to the pane when none is open; mail from anyone else, the dashboard included, is ignored, and the mail route refuses an instance address from anything but this machine.
+  Its `note` and `done` also appear in its thread, so the thread reads as the conversation. The thread has no page of its
+  own yet: type to it from the box on the agent's page.
+- **The agent's page** lists its live instances with age, task, card and mail address, and an End button. End is a POST that
+  needs the owner's signed-in session (it stops a process); the list and the box need a Full device, as Terminal does. The
+  list is one line ("2 instances running") until you open it.
+- **Brain change notices.** An instance works in the agent's live folder (it started at one commit, and the folder moves on), so when a note or skill of the agent changes it is told in
+  one line typed into its pane once the pane is idle (never into a busy pane or a dialog): `[message from <agent>] Brain changed: memory/<name>.md (<who>, <commit>); ...`. This happens
+  when a proposal is accepted (who = the job or instance recorded on the change, never words in its content) and when the agent
+  itself commits a note or skill. Changes within about 30 seconds go in one message, at most 20 parts are named and the rest
+  counted ("and N more"), the instance that made a change is not told about it, and ended instances get nothing. The commit
+  reads "not committed yet" until the agent's own sync commits the file. An instance's `propose` makes a real change in the agent's queue (source = that instance); accept or decline is mailed back to it (and checked against the change record before it is typed). The line is a pointer: the copy reads the changed file again.
+- **End** (CLI or button) stops the pane, marks the record ended and adds a note to the card. A pane that dies, or an
+  instance that calls `done`, ends the same way.
+
+![An agent page with two instances running, as one line that opens on a tap](media/bot-instances-phone.webp)
+
+**Not a sandbox.** In this first step an instance runs as the same user in the agent's real folder. "Do not write the brain"
+is an instruction it is given, not a wall: it works in the agent's real, live working tree, and `base` in its record
+is the brain's commit then. Use it for work you would trust the agent itself with. The changes it proposes reach the agent
+as mail to consider; nothing a copy proposes is saved for it.
+
+## An instance on a worker
+
+```
+seeyourai instance start helperbot --task "sort the tomato notes" --on demo-worker
+```
+
+`--on` runs the copy on an enrolled worker instead of this computer. It is the same instance (a record, a card, a mail address `helperbot+i-…` and a chat thread, and `instance list` and `instance end` work as before), but it runs as a long-lived job:
+
+- **Claude Code only.** The copy runs `claude` on the worker with its own sign-in, as a job does, in the job sandbox. It gets the agent package (a read-only snapshot of the agent's instructions, skills and notes), never the brain folder and never the owner's credentials. `--tool`/`--tier` other than Claude Code, `--fork-session` are refused with a reason.
+- **Only a worker that says it runs instances gets one.** A worker on an older version is refused when you start it (`update it`) and, if one slips through, the job is failed with that reason and never handed over. Each worker runs up to three instances at once, beside its one job at a time.
+- **What it proposes goes through the change queue** as `instance:<id>`, held when the copy worked on outside input. Its notes and links go on the instance's card; its words show in the instance's thread. Typed messages and the agent's answers reach it through its inbox, a long poll the worker makes with the job's key (the same checks as the other worker routes, and only that job's messages).
+- **Ending.** `instance end` (or End in the dashboard) cancels the job; the worker sees it on its next poll (at most about 25 seconds) and stops the copy. There is no timeout: an instance runs until ended.
+- **No zombies.** If the worker restarts or is stopped, the copy is ended first and the instance says `the worker stopped, so the instance ended`. If the worker loses the primary for 90 seconds it ends the copy itself (`lost its connection`); if the primary loses the worker for a minute the instance ends with `the worker disconnected`. A worker killed hard closes the copy's input, so it exits.
+
+Starting and ending an instance on a worker go through this computer's dashboard service, so run `seeyourai daemon` first and sign in at the terminal when asked; they are owner actions.
