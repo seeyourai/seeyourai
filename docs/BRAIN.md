@@ -62,6 +62,12 @@ These belong outside it on purpose.
 | `<seeyourai home>/bots/<name>.env` | The agent's declaration (`BOT_DIR`, `BOT_CMD`, `BOT_SKILLS`, tokens). It holds secrets, so it is never in the brain. |
 | `<seeyourai home>/channels/` | Chat threads, attachments, mail, Telegram state. |
 
+## Keeping memory tidy
+
+Every night an agent that keeps a `memory/` folder tidies it (merges duplicates, fixes the index, one
+commit). See [Dreaming](DREAMING.md). `seeyourai agent brain-check` warns when the start-of-session
+load or the index grows too large, and the built-in `brain-tidy` skill fixes what it finds.
+
 ## Autosync
 
 Every minute the tick commits the agent's folder when it changed and pushes it (rebasing if the

@@ -55,6 +55,9 @@ seeyourai schedules remove helperbot water-the-tomatoes   # moved to schedules/.
 what an agent uses when it offers to [make something a routine](https://github.com/seeyourai/seeyourai/blob/main/.agents/skills/seeyourai/SKILL.md)
 and the owner says yes, or when asked for a one-time reminder; the schedule then shows in the dashboard's Schedules tab. A window (`--until` or `--duration`) can go with any of the three.
 
+Every agent that keeps a `memory/` folder also has a built-in nightly schedule with no file, listed as
+`built-in-dreaming`. See [Dreaming](DREAMING.md).
+
 ## One-time schedules (`at:`)
 
 A schedule can have `at:` instead of `cron:` (never both) to run once:

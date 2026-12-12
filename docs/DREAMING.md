@@ -1,0 +1,118 @@
+# Dreaming: the nightly memory pass
+
+An agent that runs for months collects notes that drift: near-duplicates, facts a newer note replaced,
+index lines that point nowhere, an index that grows past what is worth loading. Once a night,
+seeyourai asks each agent to tidy its own `memory/` folder. This is called **dreaming**. It is a normal
+turn in the agent's own session, run with the built-in `memory-consolidation` skill.
+
+All names below are examples (`helperbot`, `demo-host`).
+
+## What a pass does
+
+The agent works on its own `memory/` folder only (one fact per `*.md` file, plus the `MEMORY.md` index).
+It never edits another agent's memory or a folder shared between agents.
+
+| Mode | What it does | When |
+|---|---|---|
+| **nightly** | Incremental and conservative. Looks at notes created or changed in the last few days plus index problems: dedupes near-duplicates, merges clearly overlapping notes into one that cites its sources as `[[slug]]`, fixes the index (adds missing lines, drops lines whose file is gone), corrects a fact it can confirm is stale. It does not hunt for things to delete. | Every night, by default |
+| **deep** | A full sweep of the whole memory. Everything nightly does, plus retiring notes that are dead. Only a `reference` or `project` note that is clearly replaced, and whose facts live nowhere else, may be retired. `user` and `feedback` notes are never dropped, only reworded or merged. | Only when asked |
+
+The built-in nightly run is always the nightly mode. To run the deep mode, ask the agent ("deep-clean
+your memory"), or make a one-time schedule:
+
+```sh
+seeyourai schedules add helperbot memory-deep --at "2030-01-01 03:00" --prompt "run the memory-consolidation skill in deep mode"
+```
+
+### The two rails
+
+The skill checks both before it commits. If either fails it stops, changes nothing more, and reports what
+the pass wanted to do.
+
+1. **Never drop more than 25% of the index in one pass.** It counts the `MEMORY.md` lines that link a
+   note, before and after. Past a quarter, it restores the index (`git checkout -- memory/MEMORY.md`) and
+   reports. It never deletes a note whose content lives nowhere else.
+2. **Every index line stays under 200 characters.** An index line is a pointer, not the fact. Before a
+   long line is shortened, every detail it holds is moved into the note it links, so nothing is left only
+   in the index.
+
+### One commit per pass
+
+A pass that changed something ends with one commit from the agent's folder, for example
+`dreaming(nightly): merged 2, reindexed 5`. A pass that changed nothing makes no commit. The memory is in
+git, so anything dropped is one `git revert` away, and a bad pass is easy to spot in the log. A nightly
+pass stays quiet unless something needs you.
+
+## When it runs
+
+In a window of two hours, 03:00 to 04:59 in the computer's time zone, one minute per agent. An agent's
+minute comes from a hash of its name, so it is the same every night, and agents are taken in name order:
+if a minute is taken, the next free one is used, so two agents never dream at the same minute. The
+machine-wide tick (see [Schedules](SCHEDULES.md#how-it-fires)) types the prompt into the agent's live
+session at that minute, the same way as any schedule. As with other schedules, nothing is typed if the
+agent's session is not running.
+
+## Who gets it
+
+| Agent | Dreams by default? |
+|---|---|
+| Has a `memory/` folder | Yes |
+| Has no `memory/` folder | No, and it is not listed |
+| Is locked down (restricted) | No, unless you turn it on |
+
+There is no schedule file for it: it is part of seeyourai. It is **skipped when an agent has its own
+dreaming schedule**, so nothing runs twice. A schedule counts as one when its name or its text mentions
+"memory consolidation" or "dreaming" and it is not paused. The Schedules page says so ("Skipped: this
+agent's own schedule ... already consolidates its memory").
+
+## Turning it off, or on
+
+The order is: the agent's own setting, then the computer's default, then the built-in rule above.
+
+- **For every agent on this computer.** In the dashboard, under **Computers → Defaults for every agent**,
+  use the "Nightly memory pass (dreaming)" switch. It is kept as `DEFAULT_DREAMING` (`on` or `off`) in
+  `<seeyourai home>/config`. Not set means the built-in rule.
+- **For one agent.** Set `BOT_DREAMING` to `off` (or `on`, which is how a locked-down agent is opted in):
+
+  ```sh
+  seeyourai agent config helperbot set BOT_DREAMING=off
+  seeyourai agent config helperbot unset BOT_DREAMING   # follow the computer's default again
+  ```
+
+An agent's own `BOT_DREAMING` wins over the computer's default. The agent's page on the Schedules tab
+(the built-in entry) shows which of these applies and has the same wording.
+
+## Where it shows
+
+- **The Schedules page** lists the nightly pass for each agent that keeps a memory folder, as
+  `built-in-dreaming`, with its time, next runs, and the line that says why it is on, off or skipped.
+  It is read-only, because there is no file to edit.
+- **Did they run?** Its runs are tracked like any schedule's (see
+  [Did they run?](SCHEDULES.md#did-they-run)): ran, no reply, error, or missed. A night from before the
+  pass was first switched on for an agent is never counted as missed.
+- **Failures** are written to the tick log as `schedule built-in-dreaming FAILED: <reason>` (or
+  `built-in dreaming failed: ...` if the check itself broke), and show as an error on the run list.
+- **The result** is the git history of the agent's folder (the `dreaming(...)` commits) and, if there
+  was something for you, the agent's own message.
+
+![The built-in nightly memory pass on the Schedules page, on, failed, skipped and off](media/schedule-builtin-phone.webp)
+
+## brain-tidy and brain-check
+
+Dreaming keeps the memory tidy from the inside. Two related tools check and fix the size of what an
+agent reads at the start of every session:
+
+- `seeyourai agent brain-check [agent]` measures it. Its memory findings are: the whole start-of-session
+  load over 50 KB (aim for about 20 KB); a `MEMORY.md` over 200 lines or 25 KB (Claude Code reads only
+  that much, or all of it if it is `@`-imported); index lines over 300 characters; index lines that
+  link to a note that does not exist; notes missing from the index; and notes with no frontmatter.
+  Files marked "Generated by seeyourai" are never flagged.
+- The built-in **brain-tidy** skill acts on those findings. Ask an agent to "tidy your brain", or run it
+  when `brain-check` warns. It shortens index lines by moving each detail into the note first, marks
+  stale notes as stale, adds missing index lines and frontmatter, and makes one commit.
+
+Dreaming merges and reindexes a little every night; `brain-tidy` is the on-demand pass when `brain-check`
+warns. See [Your brain](BRAIN.md) for what lives in `memory/`.
+
+Dreaming is also not the [talk journal](talk-journal.md), which the harness writes from conversations
+and which never reads or changes an agent's own notes.
