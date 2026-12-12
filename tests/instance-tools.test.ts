@@ -56,7 +56,7 @@ describe('--tool: each tool builds its own launch command', () => {
       expect(c).toContain(w.flag)
       expect(c).not.toContain(w.notThis)
       expect(c).not.toContain('--channels')
-      expect(c).toContain('You are an INSTANCE of helperbot')
+      expect(c).toContain('You are a CLONE of helperbot')
       expect(c).toContain('sort the tomato notes')
       expect(r.instance.tool).toBe(tool as never)
       // It reports by the shell call into its own bridge folder, not by tools it does not have.

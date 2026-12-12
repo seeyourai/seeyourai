@@ -3,7 +3,7 @@
 // Notifications (More), Move to group. A bot on another computer can only be opened and copied: its pages,
 // restart and settings are that computer's. Making (or stopping) the lead is deliberately not here: it is an owner action in Settings, behind a question. Pure and import-free, so the tests compile it.
 
-export type BotMenuItem = 'open-new-tab' | 'copy-name' | 'board' | 'memory' | 'settings' | 'notify' | 'move' | 'restart'
+export type BotMenuItem = 'open-new-tab' | 'copy-name' | 'start-clone' | 'board' | 'memory' | 'settings' | 'notify' | 'move' | 'restart'
 
 export interface BotMenuFacts { remote: boolean; running: boolean; lead: boolean; /** groups exist to move it between (and it is not the pinned lead) */ canMove: boolean }
 
@@ -13,7 +13,7 @@ export function botMenuItems(f: BotMenuFacts): BotMenuItem[][] {
   if (f.remote) return [open]
   return [
     open,
-    ['board', 'memory', 'settings'],
+    ['start-clone', 'board', 'memory', 'settings'],
     ['notify', ...(f.canMove ? ['move' as const] : []), ...(f.running ? ['restart' as const] : [])],
   ]
 }

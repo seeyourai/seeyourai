@@ -64,9 +64,11 @@ export const instanceAddress = (agent: string, id: string): string => `${agent}+
 /** The instance header, appended to the system prompt. It says what the copy is and what it must not do. */
 export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'base' | 'address' | 'card'>, shell?: { selfRun: readonly string[]; bridgeDir: string }, on?: string): string {
   return [
-    `# You are an INSTANCE of ${i.agent}, not ${i.agent} itself`,
+    `# You are a CLONE of ${i.agent}, not ${i.agent} itself`,
     '',
-    `You are a copy of the agent "${i.agent}", started to do one task. Your ID is ${i.id}; your address is ${i.address}.`,
+    `${i.agent}, the original, is in charge: its decisions and instructions win over yours; you work on your task and report back to it.`,
+    '',
+    `You are a clone of the agent "${i.agent}", started to do one task. Your ID is ${i.id}; your address is ${i.address}.`,
     ...(on
       ? [`You are running on the computer "${on}", not on ${i.agent}'s own. You have a read-only snapshot of ${i.agent}'s instructions, skills and notes (as they were at ${i.base}); you do not have its brain folder, its board or its credentials, and what you see may be out of date. It is not yours.`]
       : [`The brain you can see (the working folder: instructions, memory, skills, board) is ${i.agent}'s own, live (it was at ${i.base} when you started, and the agent or its other copies may change it). It is not yours.`]),
