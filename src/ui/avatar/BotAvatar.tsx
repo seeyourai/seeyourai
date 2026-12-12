@@ -8,6 +8,7 @@
 
 import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import { createBuddyState } from '../../../packages/buddy-sdk/src/state.ts'
+import { brainTickPlan } from '../../../packages/buddy-sdk/src/loop.ts'
 import { followTalk, type TalkEvents } from '../../../packages/buddy-sdk/src/talk.ts'
 import { avatarColors } from './avatar-color.ts'
 import { ensureOwnStill } from './own-still.ts'
@@ -115,14 +116,26 @@ export function BotAvatar({ bot, fallback, talk, touch = false, snapshot = false
       // A bot whose own model has no still yet (put in its folder by hand, or before stills): make it, so the other pages draw it.
       if (s === 'own') void ensureOwnStill(bot)
       if (talk) {
+        b.inCall = true // a call is on: slow when calm, never frozen (loop.ts)
         // Feelings stay off: a reply's words are not read for one (followTalk's default reads a
         // `feeling` field the talk page's replies never carry; this says so out loud).
         const brain = createBuddyState()
         offs.push(brain.subscribe(u => b.update(u)), followTalk(talk, brain, { feelingOf: () => null }))
-        let raf = 0
-        const tick = () => { brain.tick(); raf = requestAnimationFrame(tick) }
-        raf = requestAnimationFrame(tick)
-        offs.push(() => cancelAnimationFrame(raf))
+        // Every frame while something changes; a slow poll once quiet; nothing in a hidden page (loop.ts).
+        let raf = 0, timer: ReturnType<typeof setTimeout> | null = null, quietSince = performance.now()
+        const stop = () => { cancelAnimationFrame(raf); raf = 0; if (timer !== null) clearTimeout(timer); timer = null }
+        const tick = () => {
+          raf = 0; timer = null
+          if (brain.tick()) quietSince = performance.now()
+          const plan = brainTickPlan({ hidden: document.hidden, quietMs: performance.now() - quietSince })
+          if (plan === 'stop') return
+          if (plan === 'frame') raf = requestAnimationFrame(tick)
+          else timer = setTimeout(tick, plan)
+        }
+        const onVis = () => { stop(); if (!document.hidden) { quietSince = performance.now(); tick() } }
+        document.addEventListener('visibilitychange', onVis)
+        tick()
+        offs.push(() => { stop(); document.removeEventListener('visibilitychange', onVis) })
       }
       show(s)
     })().catch(e => {

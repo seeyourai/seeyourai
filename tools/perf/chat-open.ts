@@ -228,7 +228,7 @@ try {
     // --frames[=SECONDS] [--path=/talk?bot=helperbot]: count the page's animation frames, timers and
     // permission reads over a quiet stretch with the chat open (what keeps a phone's CPU busy).
     const framesArg = process.argv.find(a => a === '--frames' || a.startsWith('--frames='))
-    if (framesArg) await page.addInitScript(`window.__n = { raf: 0, interval: 0, timeout: 0 }; const R = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = f => { window.__n.raf++; return R(f) }; const I = window.setInterval.bind(window); window.setInterval = (f, ...a) => I(typeof f === 'function' ? (...x) => { window.__n.interval++; return f(...x) } : f, ...a); const T = window.setTimeout.bind(window); window.setTimeout = (f, ...a) => { window.__n.timeout++; return T(f, ...a) }`)
+    if (framesArg) await page.addInitScript(`window.__n = { raf: 0, interval: 0, timeout: 0 }; window.__who = {}; const who = (k, ms) => { const key = k + ' ' + ms + 'ms ' + ((new Error().stack || '').split('\\n')[3] || '').trim().slice(-80); window.__who[key] = (window.__who[key] || 0) + 1 }; const R = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = f => { window.__n.raf++; return R(f) }; const I = window.setInterval.bind(window); window.setInterval = (f, ms, ...a) => { who('interval', ms); return I(typeof f === 'function' ? (...x) => { window.__n.interval++; return f(...x) } : f, ms, ...a) }; const T = window.setTimeout.bind(window); window.setTimeout = (f, ms, ...a) => { who('timeout', ms); window.__n.timeout++; return T(f, ms, ...a) }`)
     page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log(`  console ${m.type()}: ${m.text().slice(0, 200)}`) })
     const rows: { url: string; start: number; ms: number; bytes: number }[] = []
     const t = Date.now()
@@ -263,6 +263,20 @@ try {
       const to = await read()
       console.log(`  QUIET ${secs} s with ${openPath} open: rAF calls ${to.raf - from.raf}, setInterval firings ${to.interval - from.interval}, setTimeout calls ${to.timeout - from.timeout}, permission reads ${perms - p0}, canvases ${to.canvases} (page ${page.url().replace(base, '')}; totals so far: rAF ${to.raf}, interval ${to.interval}, timeout ${to.timeout})`)
     }
+    // --cpu[=SECONDS]: the page's own CPU (CDP Performance metrics: main-thread TaskDuration, ScriptDuration) over a quiet stretch.
+    const cpuArg = process.argv.find(a => a === '--cpu' || a.startsWith('--cpu='))
+    if (cpuArg) {
+      const secs = Number(cpuArg.split('=')[1] ?? 30)
+      const c = await page.context().newCDPSession(page)
+      await c.send('Performance.enable')
+      const read = async () => Object.fromEntries((await c.send('Performance.getMetrics')).metrics.map(m => [m.name, m.value])) as Record<string, number>
+      const a = await read()
+      await page.waitForTimeout(secs * 1000)
+      const b = await read()
+      const d = (k: string) => (b[k]! - a[k]!)
+      console.log(`  CPU over ${secs} s quiet with ${openPath} open: TaskDuration ${d('TaskDuration').toFixed(2)} s (${(d('TaskDuration') / secs * 100).toFixed(1)}% of a core), ScriptDuration ${d('ScriptDuration').toFixed(2)} s, LayoutDuration ${d('LayoutDuration').toFixed(2)} s, RecalcStyleDuration ${d('RecalcStyleDuration').toFixed(2)} s`)
+    }
+    if (framesArg) console.log('  timers by source:', JSON.stringify(await page.evaluate('window.__who'), null, 1))
     if (framesArg) console.log(`  permission requests: ${[...new Set(permUrls)].join(', ')} (${permUrls.length} in all)`)
     console.log(`\nround ${round}: newest message on screen after ${shown} ms`)
     for (const r of rows.sort((a, b) => b.ms - a.ms).slice(0, 25)) console.log(`  ${String(r.ms).padStart(6)} ms  start +${String(r.start).padStart(5)}  ${String(r.bytes).padStart(9)} B  ${r.url}`)

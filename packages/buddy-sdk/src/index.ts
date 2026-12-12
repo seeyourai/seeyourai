@@ -15,3 +15,4 @@ export * from './mouth.ts';
 export * from './state.ts';
 export * from './talk.ts';
 export * from './color.ts';
+export * from './loop.ts';
