@@ -439,13 +439,6 @@ button.chip { font: inherit; font-size: 12px; }
 }
 .frow:hover { background: var(--raised); }
 
-.pinstar {
-  background: transparent; border: 0; padding: 3px; cursor: pointer;
-  color: var(--text-faint); display: inline-flex; align-items: center; border-radius: 4px;
-}
-.pinstar:hover { color: var(--text); background: var(--surface); }
-.pinstar svg { display: block; }
-
 .filebody {
   background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 14px; overflow: auto; max-height: 560px;
