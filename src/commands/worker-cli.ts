@@ -53,7 +53,7 @@ export interface WorkerCliDeps {
   peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
 }
 
-const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code>] | status | start | stop | run | leave\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`

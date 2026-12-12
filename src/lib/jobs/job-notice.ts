@@ -2,7 +2,7 @@
 // how a job ended, and the quiet hours; the harness sends it (jobs-service in job-files.ts), never the model,
 // so it cannot be forgotten, and never for progress. A job's own words in it are data and are quoted short.
 
-import { computerLabel } from './run-record.ts'
+import { computerLabel, displayStatus } from './run-record.ts'
 import { isFinal, type Job, type JobEvent } from './job-store.ts'
 
 /** Quiet from 21:30 to 07:00, local time. A notice that falls in them is held and joined into one morning summary. */
@@ -56,8 +56,8 @@ export function prOf(events: readonly JobEvent[], repo?: string): { n: number; u
  */
 export function noticeKind(job: Job, events: readonly JobEvent[]): NoticeKind | null {
   if (!isFinal(job.status)) return null
-  if (job.status === 'failed') return 'failed'
-  if (job.status === 'cancelled') return job.reason?.startsWith('timed out') ? 'failed' : null
+  if (displayStatus(job) === 'failed') return 'failed'
+  if (job.status === 'cancelled') return null
   if (job.outcome === 'blocked') return 'blocked'
   return prOf(events, job.repo) ? 'pr' : 'done'
 }

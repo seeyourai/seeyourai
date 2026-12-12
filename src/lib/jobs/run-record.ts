@@ -80,6 +80,8 @@ export interface RunRecordJob {
   limitHit?: 'budget' | 'turns'
   /** How it ended; absent while it is open. */
   outcome?: JobOutcome
+  /** It ended with a question written in its reply instead of asked through the ask tool: nobody could answer it. */
+  unansweredQuestion?: boolean
   /** The agent package it was sent, when it had one. */
   package?: JobPackage
   /** Questions the job asked, in order (job-tools.ts). */
@@ -109,11 +111,32 @@ export type JobEventView = { type: 'text' | 'tool' | 'progress' | 'note' | 'erro
 /** The record's runner label for a harness setting (none = Claude Code, the default); a harness it does not know is undefined, never guessed. */
 export const runnerOf = (h?: string): JobRunner | undefined => (!h || h === 'claude' ? 'claude-code' : ((JOB_RUNNERS as readonly string[]).includes(h) ? (h as JobRunner) : undefined))
 
+/** A package is good for this long from the moment it is built; a queued job waits at most this long for a worker (job-store.ts sweep). */
+export const PACKAGE_TTL_MS = 3 * 60 * 60 * 1000
+
+/** Does this final summary end on a question? A trailing quote, bracket or emphasis mark does not hide it. */
+export const endsWithQuestion = (summary: string): boolean => /\?[\s"'`)\]*_]*$/.test(summary.trimEnd())
+
+/** How a job's own timeout is worded in its reason ("timed out after 60s"). */
+export const TIMED_OUT = 'timed out after'
+
+/** The ONE reading of a job's status for people: a cancel that the job's own timeout asked for (records written before that was a failure) reads as failed, like a new one. */
+export function displayStatus(j: { status: string; reason?: string }): string {
+  return j.status === 'cancelled' && j.reason?.startsWith(TIMED_OUT) ? 'failed' : j.status
+}
+
+/** displayStatus in words: "done, ended asking a question" for a job that ended with a question nobody could answer. */
+export function statusWords(j: { status: string; reason?: string; unansweredQuestion?: boolean }): string {
+  const s = displayStatus(j)
+  return s === 'done' && j.unansweredQuestion ? 'done, ended asking a question' : s
+}
+
 /** A job with its run fields filled in as far as the record allows (agent, runner, outcome); billing and cost stay absent unless set. */
 export function withRunRecord<T extends RunRecordJob>(j: T): T {
   const agent = j.agent ?? j.askedBy ?? j.card?.bot
   const ended = j.status === 'done' || j.status === 'failed' || j.status === 'cancelled'
-  const outcome = j.outcome ?? (ended ? (j.status === 'done' ? 'done' : j.status === 'failed' ? 'failed' : 'interrupted') : undefined)
+  const shown = displayStatus(j)
+  const outcome = j.outcome ?? (ended ? (shown === 'done' ? 'done' : shown === 'failed' ? 'failed' : 'interrupted') : undefined)
   const runner = j.runner ?? runnerOf(j.harness)
   const blocked = !ended && !!j.questions?.some(q => q.answer === undefined)
   return { ...j, ...(runner ? { runner } : {}), ...(agent ? { agent } : {}), ...(outcome ? { outcome } : {}), ...(blocked ? { blocked: true } : {}) }

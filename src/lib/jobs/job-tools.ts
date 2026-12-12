@@ -15,7 +15,7 @@
 import { secretKinds } from '../core/mask-secrets.ts'
 import { SLUG_RE } from './brain-changes.ts'
 import { isFinal, JOB_ID_RE, type Job } from './job-store.ts'
-import type { JobQuestion } from './run-record.ts'
+import { endsWithQuestion, type JobQuestion } from './run-record.ts'
 
 export const TOOL_LIMITS = {
   /** All tool calls of one job, answers waiting included. */
@@ -172,5 +172,4 @@ export const withToolReminder = (prompt: string): string => `${prompt.trimEnd()}
 /** Marks a result that ended with a question nobody could answer. */
 export const UNANSWERED_NOTE = 'Ended with an unanswered question (it was written in the reply, not asked through the ask tool, so it never reached anyone):'
 
-/** Does this final summary end on a question? A trailing quote, bracket or emphasis mark does not hide it. */
-export const endsWithQuestion = (summary: string): boolean => /\?[\s"'`)\]*_]*$/.test(summary.trimEnd())
+export { endsWithQuestion }

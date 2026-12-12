@@ -74,6 +74,8 @@ export interface JobService {
     startedBy?: string
     startedByOwner?: boolean
     timeoutSec?: number
+    /** How long it may wait queued for a worker (seconds, at most the package's 3 hours). */
+    queueTimeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
     runner?: JobRunner
@@ -150,6 +152,8 @@ export function createJobService(o: JobServiceOpts): JobService {
   const inboxFile = (id: string) => join(dir, `${id}.inbox.jsonl`)
   /** What each worker said it can do on its last poll: an instance is refused up front for one that said it cannot. */
   const lastFeatures = new Map<string, { instance: boolean }>()
+  /** When each worker last asked for work (in memory): what a queued job that no worker took says it last saw. */
+  const lastPoll = new Map<string, number>()
   /** The inbox: `base` is the highest number already read and trimmed away (numbers never go back), `msgs` what is left. */
   const readInboxState = async (id: string): Promise<{ base: number; msgs: { n: number; text: string }[] }> => {
     const msgs: { n: number; text: string }[] = []
@@ -331,7 +335,7 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   /** Sweep one job: revoked, lost, timed out; then its card, then telling the owner. Inside serial. */
   const settle = async (job: Job, enrolled: Set<string>): Promise<Job> => {
-    const swept = sweep(job, now(), enrolled.has(job.worker))
+    const swept = sweep(job, now(), enrolled.has(job.worker), lastPoll.get(job.worker))
     if (swept !== job) { await save(swept); wake() }
     return planNotice(await toCard(swept))
   }
@@ -590,6 +594,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const enrolled = await enrolledNow()
       if (!enrolled.has(worker)) return null
       lastFeatures.set(worker, { instance: features.instance === true })
+      lastPoll.set(worker, now())
       const open = (await all()).filter(j => j.worker === worker && !isFinal(j.status))
       // One job at a time per worker (this computer's own runner may be allowed more); live instances are counted apart.
       for (const j of open) await settle(j, enrolled)

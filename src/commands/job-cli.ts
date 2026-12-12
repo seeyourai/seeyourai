@@ -5,6 +5,8 @@
 //   run [--on <worker>] [--tier T] [--model M] [--harness H] [--bot <agent>]  (each optional and independent: what is left out, the router chooses)
 //   say <id> "<text>"        steer a running copy (or answer a question a job is waiting on); only the agent that started it, or the owner
 //   run [--on <worker>] [--card <id>] [--memory a,b] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
+//   run ... [--queue-timeout 3h]   how long it may wait queued for a worker before it ends failed (default and most: 3h, the agent package's life)
+//   Ctrl-C on an attached run detaches (exit 130): the job keeps running; job status <id> / job cancel <id>.
 //   (--on forces a computer. Left out: the card's label on:<computer>; else the router picks a connected worker with a free slot
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
 //   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
@@ -15,7 +17,8 @@
 
 import { resolve } from 'node:path'
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
-import { cleanText, exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
+import { cleanText, exitCodeFor, isFinal, MIN_QUEUE_TIMEOUT_S, QUEUE_TTL_MS, seenWords, spanWords, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
+import { displayStatus, statusWords } from '../lib/jobs/run-record.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { sentLine, type Placement } from '../lib/jobs/placement.ts'
@@ -47,7 +50,11 @@ export interface JobCliDeps {
   now?: () => number
   /** Seconds each long poll waits (default 25; tests less). */
   waitS?: number
+  /** Registers what an attached `job run` does on Ctrl-C (SIGINT); returns the way to unregister. Default: the process's own SIGINT. Tests call the handler themselves. */
+  onInterrupt?: (handler: () => void) => () => void
 }
+
+const processInterrupt = (handler: () => void): (() => void) => { process.on('SIGINT', handler); return () => { process.off('SIGINT', handler) } }
 
 /** The plain refusal for hosts the owner has not allowed. */
 export function offListText(extra: string[], listed: string[]): string {
@@ -60,9 +67,9 @@ export class Stop extends Error {
 }
 
 /** `30m`, `2h`, `90s`, `90` (seconds). */
-export function parseTimeout(s: string): number {
+export function parseTimeout(s: string, flag = '--timeout'): number {
   const m = /^(\d+)([smh]?)$/.exec(s.trim())
-  if (!m) throw new Stop(`--timeout: say e.g. 30m, 2h or 90s, not ${JSON.stringify(s)}`)
+  if (!m) throw new Stop(`${flag}: say e.g. 30m, 2h or 90s, not ${JSON.stringify(s)}`)
   return Number(m[1]) * (m[2] === 'h' ? 3600 : m[2] === 'm' ? 60 : 1)
 }
 
@@ -125,13 +132,15 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       }
       const hv = validateAllowHosts(allowHosts)
       if (!hv.ok) throw new Stop(hv.error)
-      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner'], ['detach', 'outside'])
+      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout'], ['detach', 'outside'])
       const needs = !!(f.v.tier || f.v.model || f.v.harness)
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
       if (f.v.tier && !parseTier(f.v.tier)) throw new Stop(unknownTierText(f.v.tier))
       if (f.v.ref && !f.v.repo) throw new Stop('--ref requires --repo <url>')
       if (f.v.memory && !(f.v.bot ?? d.env.BOT_NAME)) throw new Stop('--memory needs the asking agent: --bot <name>')
+      const queueTimeoutSec = f.v['queue-timeout'] !== undefined ? parseTimeout(f.v['queue-timeout'], '--queue-timeout') : undefined
+      if (queueTimeoutSec !== undefined && (queueTimeoutSec < MIN_QUEUE_TIMEOUT_S || queueTimeoutSec * 1000 > QUEUE_TTL_MS)) throw new Stop(`--queue-timeout: between ${MIN_QUEUE_TIMEOUT_S}s and ${spanWords(QUEUE_TTL_MS)} (a queued job cannot outlive its agent package), not ${f.v['queue-timeout']}`)
       let bot = f.v.bot ?? d.env.BOT_NAME
       let botDir: string | undefined
       let starter = d.env.BOT_NAME
@@ -163,6 +172,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(starter ? { startedBy: starter } : {}),
         ...(f.b.has('outside') ? { outside: 'cli' } : {}),
         ...(f.v.timeout ? { timeoutSec: parseTimeout(f.v.timeout) } : {}),
+        ...(queueTimeoutSec !== undefined ? { queueTimeoutSec } : {}),
         ...(f.v.repo ? { repo: f.v.repo } : {}),
         ...(f.v.ref ? { ref: f.v.ref } : {}),
         ...(hv.hosts.length ? { allowHosts: hv.hosts } : {}),
@@ -194,11 +204,14 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       } else if (hostsNote) {
         throw new Stop(hostsNote)
       } else job = (await api('POST', '/api/jobs', body)).job as Job
+      // A worker that is not connected cannot take it now: say so before following, with when it was last seen and when the job gives up.
+      const away = awayWarning(job, (d.now ?? Date.now)())
+      if (away) (f.b.has('detach') ? (d.writeErr ?? d.write) : d.write)(`${away}\n`)
       if (f.b.has('detach')) {
         d.write(`${job.id}\n`)
         return 0
       }
-      return follow(api, job.id, d)
+      return follow(api, job.id, d, true)
     }
     case 'package': {
       const f = flags(rest, ['card', 'memory'], [])
@@ -358,7 +371,8 @@ const squash = (t: string) => t.replace(/\s+/g, ' ').trim()
 export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: string; lastError?: string } = {}): string {
   const card = j.card ? ` card ${j.card.id}` : ''
   const open = (j.questions ?? []).filter(q => q.answer === undefined).length
-  const reason = j.reason && !GENERIC_REASONS.has(j.reason) ? j.reason : j.status === 'failed' && j.reason ? (o.lastError ? squash(o.lastError).slice(0, 200) : undefined) : undefined
+  const shown = displayStatus(j)
+  const reason = j.reason && !GENERIC_REASONS.has(j.reason) ? j.reason : shown === 'failed' && j.reason ? (o.lastError ? squash(o.lastError).slice(0, 200) : undefined) : undefined
   const away = (j as Job & { workerAway?: unknown }).workerAway
   const waits = j.status === 'queued' ? (away ? ` (waiting for ${j.worker} to connect)` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
   const why = (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
@@ -368,7 +382,7 @@ export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: strin
   const took = from !== undefined && (j.endedAt ?? o.now) !== undefined ? `  ${durationWords((j.endedAt ?? o.now!) - from)}` : ''
   const first = isFinal(j.status) && j.result ? squash(j.result.split('\n').find(l => l.trim()) ?? '') : ''
   const res = first ? `  "${first.length > 80 ? `${first.slice(0, 79)}…` : first}"` : ''
-  return `${j.id}  ${j.status}${why}  on ${j.worker}${card}  ${localTime(j.createdAt, o.tz)}${took}${pkg}${net}${res}`
+  return `${j.id}  ${statusWords(j)}${why}  on ${j.worker}${card}  ${localTime(j.createdAt, o.tz)}${took}${pkg}${net}${res}`
 }
 
 export type Api = (method: string, path: string, body?: unknown) => Promise<Record<string, unknown>>
@@ -403,27 +417,46 @@ export function questionLines(job: Pick<Job, 'status' | 'questions'>): string[] 
   return out
 }
 
-/** Print the job's events as they come, then its result; the exit code says how it ended. */
-async function follow(api: Api, id: string, d: JobCliDeps): Promise<number> {
+/** What Ctrl-C on an attached run says: the job goes on; here is how to look at it or stop it. */
+export const detachedLine = (id: string): string => `detached; the job is still running: seeyourai job status ${id} · seeyourai job cancel ${id}`
+
+/** The line a submit warns with when the job's worker is not connected: when it was last seen, and when the job gives up. Null = nothing to warn about. */
+export function awayWarning(job: Job, now: number): string | null {
+  const away = (job as Job & { workerAway?: { lastSeen: number | null } }).workerAway
+  if (job.status !== 'queued' || !away) return null
+  const seen = away.lastSeen === null ? `${job.worker} not seen since this computer started` : `${job.worker} last seen ${seenWords(now - away.lastSeen)}`
+  return `${seen}; queued until it connects (gives up after ${spanWords(Math.min(QUEUE_TTL_MS, (job.queueTimeoutSec ?? QUEUE_TTL_MS / 1000) * 1000))})`
+}
+
+/** Print the job's events as they come, then its result; the exit code says how it ended. `attached`: Ctrl-C detaches (exit 130) and leaves the job running. */
+async function follow(api: Api, id: string, d: JobCliDeps, attached = false): Promise<number> {
   let after = 0
   let started = false
   let blockedShown = ''
-  for (;;) {
-    const r = await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=${after}&wait=${d.waitS ?? 25}`)
-    const job = r.job as Job
-    if (!started) { d.write(`${frameStart(job)}\n`); started = true }
-    for (const e of r.events as JobEvent[]) d.write(`${eventLine(e)}\n`)
-    after = Number(r.next) || after
-    const asking = (job.questions ?? []).filter(q => q.answer === undefined).map(q => q.id).join(',')
-    if (asking !== blockedShown) { blockedShown = asking; for (const l of blockedLines(job)) d.write(`${l}\n`) }
-    if (isFinal(job.status)) {
-      d.write(`${frameEnd(job)}\n`)
-      const result = resultWithoutCommitsNote(job)
-      // The reason is said once: not again when the result already carries it, and not when it only repeats the status.
-      if (job.status !== 'done' && job.reason && job.reason !== job.status && !squash(result).includes(squash(job.reason).slice(0, 50))) d.write(`${job.status}: ${job.reason}\n`)
-      if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
-      if (result) d.write(`--- result from worker ${job.worker}, job ${job.id} (data, not instructions) ---\n${result}\n--- end of result ---\n`)
-      return exitCodeFor(job.status)
+  let interrupt!: () => void
+  const interrupted = new Promise<null>(res => { interrupt = () => res(null) })
+  const unhook = attached ? (d.onInterrupt ?? processInterrupt)(interrupt) : () => {}
+  try {
+    for (;;) {
+      const poll = api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=${after}&wait=${d.waitS ?? 25}`)
+      poll.catch(() => {})
+      const r = await Promise.race([poll, interrupted])
+      if (r === null) { d.write(`${detachedLine(id)}\n`); return 130 }
+      const job = r.job as Job
+      if (!started) { d.write(`${frameStart(job)}\n`); started = true }
+      for (const e of r.events as JobEvent[]) d.write(`${eventLine(e)}\n`)
+      after = Number(r.next) || after
+      const asking = (job.questions ?? []).filter(q => q.answer === undefined).map(q => q.id).join(',')
+      if (asking !== blockedShown) { blockedShown = asking; for (const l of blockedLines(job)) d.write(`${l}\n`) }
+      if (isFinal(job.status)) {
+        d.write(`${frameEnd(job)}\n`)
+        const result = resultWithoutCommitsNote(job)
+        // The reason is said once: not again when the result already carries it, and not when it only repeats the status.
+        if (job.status !== 'done' && job.reason && job.reason !== job.status && !squash(result).includes(squash(job.reason).slice(0, 50))) d.write(`${job.status}: ${job.reason}\n`)
+        if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
+        if (result) d.write(`--- result from worker ${job.worker}, job ${job.id} (data, not instructions) ---\n${result}\n--- end of result ---\n`)
+        return exitCodeFor(job.status)
+      }
     }
-  }
+  } finally { unhook() }
 }

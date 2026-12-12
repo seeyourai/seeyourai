@@ -7,6 +7,7 @@
 // restart only the events not written yet are planned again, and nothing is written twice.
 
 import type { BoardAction } from '../bot/board-model.ts'
+import { displayStatus } from './run-record.ts'
 import { isFinal, type Job, type JobCard, type JobEvent } from './job-store.ts'
 
 /** At most one note a minute from a job's progress; what comes in between is joined into the next. */
@@ -65,7 +66,7 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
 
   if (final) {
     const head = job.status === 'done' ? `Job ${job.id} on ${job.worker} finished; it proposes this card is done (check before moving it).`
-      : job.status === 'cancelled' ? `Job ${job.id} on ${job.worker} was cancelled${job.reason && job.reason !== 'cancelled' ? ` (${job.reason})` : ''}.`
+      : displayStatus(job) === 'cancelled' ? `Job ${job.id} on ${job.worker} was cancelled${job.reason && job.reason !== 'cancelled' ? ` (${job.reason})` : ''}.`
       : `Job ${job.id} on ${job.worker} failed${job.reason ? ` (${job.reason})` : ''}.`
     const result = job.result ? `\n\n${firstLines(job.result)}` : ''
     actions.push({ action: 'note', id, text: `${head}${result}\n\nFull log: seeyourai job logs ${job.id}` })

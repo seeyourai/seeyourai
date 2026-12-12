@@ -2,7 +2,7 @@
 // Pure, so the tests compile it. (The button and the job: components/RunNowBox.tsx, commands/job-routes.ts.)
 
 import { cardWorker } from '../lib/jobs/card-where.ts'
-import { computerLabel, withRunRecord, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
+import { computerLabel, displayStatus, withRunRecord, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
 import { TIER_NAMES, type Tier } from '../lib/jobs/model-tiers.ts'
 import { durationWords } from './run-rows.ts'
 
@@ -24,8 +24,8 @@ export function jobWords(job: Job, now: number): string {
   if (j.status === 'queued') return `Queued for ${where}`
   if (isOpenJob(j)) return `Running on ${where}${time}`
   if (j.outcome === 'blocked') return `Blocked on ${where}: needs an answer${time}`
-  if (j.status === 'done') return `Done on ${where}${time}`
-  if (j.status === 'cancelled') return `Stopped on ${where}${j.reason && j.reason !== 'cancelled' ? ` (${j.reason})` : ''}`
+  if (j.status === 'done') return `${j.unansweredQuestion ? 'Done, ended asking a question' : 'Done'} on ${where}${time}`
+  if (displayStatus(j) === 'cancelled') return `Stopped on ${where}${j.reason && j.reason !== 'cancelled' ? ` (${j.reason})` : ''}`
   return `Failed on ${where}${j.reason ? ` (${j.reason})` : ''}`
 }
 

@@ -34,7 +34,7 @@
 import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { computerLabel } from './run-record.ts'
+import { computerLabel, PACKAGE_TTL_MS } from './run-record.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { frontmatter } from '../bot/inspect.ts'
 import type { BoardTask } from '../bot/board-model.ts'
@@ -59,7 +59,7 @@ export const PACKAGE_LIMITS = {
 } as const
 
 /** How long a package may be unpacked after it was made. */
-export const PACKAGE_TTL_MS = 3 * 60 * 60 * 1000
+export { PACKAGE_TTL_MS }
 
 export class PackageError extends Error {}
 
