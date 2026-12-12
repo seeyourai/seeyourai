@@ -10,6 +10,7 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/comp
 import { Section } from './Section.tsx'
 import { JobDetail } from './JobDetail.tsx'
 import { useState } from 'react'
+import { placedWords } from '../../lib/jobs/run-record.ts'
 
 const SHOWN = 20
 export type RunsFilter = { agent: string; card?: string } | { worker: string }
@@ -41,7 +42,7 @@ export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { fi
                   </ItemTitle>
                   <ItemDescription className="text-xs" data-testid="run-line">{runLine(j)}</ItemDescription>
                   {awayLine(j) && <ItemDescription className="text-xs text-warn" data-testid="run-away">{awayLine(j)}</ItemDescription>}
-                  {j.placed && <ItemDescription className="text-xs" data-testid="run-placed">{j.placed}</ItemDescription>}
+                  {j.placed && <ItemDescription className="text-xs" data-testid="run-placed">{placedWords(j.placed)}</ItemDescription>}
                   {packageLine(j) && <ItemDescription className="text-xs" data-testid="run-package">{packageLine(j)}</ItemDescription>}
                   <ItemDescription className="text-xs text-faint">
                     {relative(new Date(j.endedAt ?? j.startedAt ?? j.createdAt).toISOString())}{j.reason && j.outcome !== 'done' ? ` · ${j.reason}` : ''}

@@ -49,6 +49,7 @@ import { parseTier, readTierRoutes, resolveTier, TIER_ROUTES, type TierRoutes } 
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { lowCreditReason, outOfCreditReason } from '../lib/ai-setup/credit.ts'
+import { placedWords } from '../lib/jobs/run-record.ts'
 import { HARNESS_NAMES, pickPlacement, placedNote, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { typedMessage } from '../lib/jobs/instance.ts'
@@ -943,7 +944,8 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(harness ? { harness } : {}),
     ...(model ? { model } : {}),
     ...(tier ? { tier } : {}),
-    ...(placed ? { placed: placedNote(placed) } : {}),
+    // Stored without the worker's age ("last seen 3m ago"): that is only true the moment it was placed.
+    ...(placed ? { placed: placedWords(placedNote(placed)) } : {}),
     asked: [...(typeof b.on === 'string' && b.on.trim() ? ['host'] : cardTask && cardWorker(cardTask) ? ['host (card label)'] : []), ...(b.tier !== undefined && !cardTierOnly ? ['tier'] : []), ...(b.model !== undefined ? ['model'] : []), ...(b.harness !== undefined ? ['tool'] : []), ...(askedBy ? ['brain'] : [])],
     ...(askedBy ? { askedBy } : {}),
     ...(startedBy ? { startedBy } : {}),
