@@ -132,8 +132,9 @@ export function displayStatus(j: { status: string; reason?: string }): string {
 }
 
 /** displayStatus in words: "done, ended asking a question" for a job that ended with a question nobody could answer. */
-export function statusWords(j: { status: string; reason?: string; unansweredQuestion?: boolean }): string {
+export function statusWords(j: { status: string; reason?: string; unansweredQuestion?: boolean; outcome?: string }): string {
   const s = displayStatus(j)
+  if (s === 'done' && j.outcome === 'blocked') return 'blocked'
   return s === 'done' && j.unansweredQuestion ? 'done, ended asking a question' : s
 }
 

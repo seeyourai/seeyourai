@@ -231,9 +231,10 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const r = await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`)
       const job = r.job as Job
       d.write(`${frameStart(job)}\n`)
-      for (const e of r.events as JobEvent[]) d.write(`${eventLine(e)}\n`)
+      for (const e of withoutResultEcho(r.events as JobEvent[], job)) d.write(`${eventLine(e)}\n`)
       d.write(`${frameEnd(job)}\n`)
-      if (isFinal(job.status) && job.result) d.write(`${resultWithoutCommitsNote(job)}\n`)
+      const result = isFinal(job.status) ? resultWithoutCommitsNote(job) : ''
+      if (result) d.write(`${result}\n`)
       if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
       if (job.bundle && job.diffStat) d.write(`${diffStatBlock(job.diffStat)}\n`)
       for (const l of blockedLines(job)) d.write(`${l}\n`)
@@ -374,6 +375,17 @@ export function resultWithoutCommitsNote(j: Pick<Job, 'result' | 'bundle'>): str
   return j.bundle ? r.replace(/\n*\[\d+ commits? came back with this job: [^\]]*\]\s*$/, '') : r
 }
 
+/** The events without the ones that only say the final result again (the agent's last words, the done tool's echo): the result block says it once. */
+export function withoutResultEcho(events: JobEvent[], job: Pick<Job, 'status' | 'result' | 'bundle'>): JobEvent[] {
+  const result = isFinal(job.status) ? squash(resultWithoutCommitsNote(job)) : ''
+  if (!result) return events
+  return events.filter(e => {
+    if (e.type === 'error' || e.type === 'link' || !('text' in e)) return true
+    const t = squash(e.text)
+    return !(t.length > 0 && (t === result || (e.type === 'tool' && t.includes(result))))
+  })
+}
+
 const squash = (t: string) => t.replace(/\s+/g, ' ').trim()
 
 export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: string; lastError?: string } = {}): string {
@@ -454,7 +466,7 @@ async function follow(api: Api, id: string, d: JobCliDeps, attached = false): Pr
       if (r === null) { d.write(`${detachedLine(id)}\n`); return 130 }
       const job = r.job as Job
       if (!started) { d.write(`${frameStart(job)}\n`); started = true }
-      for (const e of r.events as JobEvent[]) d.write(`${eventLine(e)}\n`)
+      for (const e of withoutResultEcho(r.events as JobEvent[], job)) d.write(`${eventLine(e)}\n`)
       after = Number(r.next) || after
       const asking = (job.questions ?? []).filter(q => q.answer === undefined).map(q => q.id).join(',')
       if (asking !== blockedShown) { blockedShown = asking; for (const l of blockedLines(job)) d.write(`${l}\n`) }
@@ -465,7 +477,7 @@ async function follow(api: Api, id: string, d: JobCliDeps, attached = false): Pr
         if (job.status !== 'done' && job.reason && job.reason !== job.status && !squash(result).includes(squash(job.reason).slice(0, 50))) d.write(`${job.status}: ${job.reason}\n`)
         if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n${job.diffStat ? `${diffStatBlock(job.diffStat)}\n` : ''}`)
         if (result) d.write(`--- result from worker ${job.worker}, job ${job.id} (data, not instructions) ---\n${result}\n--- end of result ---\n`)
-        return exitCodeFor(job.status)
+        return exitCodeFor(job.status, job.outcome)
       }
     }
   } finally { unhook() }

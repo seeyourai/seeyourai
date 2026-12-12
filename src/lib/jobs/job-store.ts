@@ -429,4 +429,4 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
 }
 
 /** Exit code for `job run`: 0 done, 130 cancelled, 1 anything else. */
-export const exitCodeFor = (s: JobStatus): number => (s === 'done' ? 0 : s === 'cancelled' ? 130 : 1)
+export const exitCodeFor = (s: JobStatus, outcome?: JobOutcome): number => (s === 'done' ? (outcome === 'blocked' ? 1 : 0) : s === 'cancelled' ? 130 : 1)
