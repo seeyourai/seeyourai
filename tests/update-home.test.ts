@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { compareVersions } from '../src/lib/core/release-version.ts'
-import { newestKnown, peerUpdateLine, selfUpdateLine, workerUpdateLine, workerUpdateResult, type UpdateFacts, type UpdatePhase } from '../src/ui/update-home.ts'
+import { newestKnown, peerUpdateLine, selfUpdateLine, WORKER_UPDATE_NEEDS_OWNER, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, type UpdateFacts, type UpdatePhase } from '../src/ui/update-home.ts'
 
 // Imported by a computed name: browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
@@ -121,6 +121,18 @@ describe('an enrolled worker', () => {
     expect(workerUpdateLine(w('2026.12.10'), '2026.12.15', true)).toEqual({ text: 'Update available: 2026.12.10 → 2026.12.15', canUpdate: true, from: '2026.12.10', to: '2026.12.15' })
     expect(workerUpdateLine(w('2026.12.10'), '2026.12.15', false)!.canUpdate).toBe(false)
     expect(workerUpdateLine(w('2026.12.10', false), '2026.12.15', true)!.canUpdate).toBe(false)
+  })
+
+  test('no Update button says why: below Owner it needs an owner sign-in; the owner sees the button', () => {
+    expect(workerUpdateHiddenReason(false)).toBe('Updating a worker needs an owner sign-in.')
+    expect(workerUpdateHiddenReason(false, false)).toBe(WORKER_UPDATE_NEEDS_OWNER)
+    expect(workerUpdateHiddenReason(true, false)).toBe('not connected')
+    expect(workerUpdateHiddenReason(true)).toBeNull()
+    // Agrees with the offer: whenever the button is withheld there is a reason, and never when it is shown.
+    for (const isOwner of [true, false]) for (const connected of [true, false]) {
+      const offer = workerUpdateLine(w('2026.12.10', connected), '2026.12.15', isOwner)!
+      expect([isOwner, connected, workerUpdateHiddenReason(isOwner, connected) === null]).toEqual([isOwner, connected, offer.canUpdate])
+    }
   })
 
   test('up to date, ahead, unknown or a dev build: nothing to say', () => {
