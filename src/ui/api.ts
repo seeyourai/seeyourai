@@ -12,7 +12,8 @@ import type { ComputerInsights } from '../lib/insights/types.ts'
 // Pure formatting lives in ./format.ts (no DOM) so server-side tests can import it;
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
-import type { RunRecordJob as Job } from '../lib/jobs/run-record.ts'
+import type { RunRecordJob as Job, JobFull, JobEventView } from '../lib/jobs/run-record.ts'
+export type { JobFull, JobEventView }
 import type { QueueRun, QueueStatus } from '../lib/jobs/work-queue-defaults.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { Surface } from '../lib/channels/surface.ts'
@@ -1624,6 +1625,12 @@ export const api = {
   jobCredit: () => getJSON<{ tools: { computer: string; local: boolean; harness: string; reason: string }[] }>('/api/jobs/credit'),
   runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string; on?: string }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
   cancelJob: (id: string) => postJSON<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
+  /** One run with its result, commits and questions, and its events from `after` (GET /api/jobs/<id>/events). The job's key is never in it. */
+  jobDetail: (id: string, after = 0) => getJSON<{ job: JobFull; events: JobEventView[]; next: number }>(`/api/jobs/${encodeURIComponent(id)}/events?after=${after}`),
+  /** The owner's answer to one open question of a job (POST /api/jobs/<id>/answer). */
+  answerJob: (id: string, text: string, question?: string) => postJSON<{ job: JobFull }>(`/api/jobs/${encodeURIComponent(id)}/answer`, { text, ...(question ? { question } : {}) }),
+  /** A message to a steerable job, read at its next turn (POST /api/jobs/<id>/say). */
+  sayJob: (id: string, text: string) => postJSON<{ job: JobFull; delivered?: boolean; queued?: boolean; note?: string }>(`/api/jobs/${encodeURIComponent(id)}/say`, { text }),
   /** Work the queue (commands/queue-routes.ts): what it is doing now, for this agent's board. */
   queueStatus: (bot: string) => getJSON<QueueStatus>(`/api/queue?bot=${encodeURIComponent(bot)}`),
   /** Start working the queue: the owner's hand. The choices are checked by the daemon. */

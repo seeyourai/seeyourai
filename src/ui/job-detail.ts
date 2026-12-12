@@ -1,0 +1,32 @@
+// What the job detail view says, from the record only (components/JobDetail.tsx draws it). Pure, so the tests compile it.
+
+import type { JobEventView, JobFull } from '../lib/jobs/run-record.ts'
+
+const FINAL = ['done', 'failed', 'cancelled']
+export const jobEnded = (j: Pick<JobFull, 'status'>): boolean => FINAL.includes(j.status)
+
+/** The questions still waiting for an answer. */
+export const openQuestions = (j: Pick<JobFull, 'questions'>) => (j.questions ?? []).filter(q => q.answer === undefined)
+
+/** Can a message be sent to it now: a job that reads its inbox, still open, with its turn not over. */
+export const canSay = (j: Pick<JobFull, 'status' | 'steerable' | 'instance' | 'turnDone' | 'cancelRequested'>): boolean =>
+  !jobEnded(j) && !j.cancelRequested && !j.turnDone && !!(j.steerable || j.instance)
+
+/** One event as a line of the log. */
+export function eventText(e: JobEventView): string {
+  switch (e.type) {
+    case 'link': return `link: ${e.url}${e.label ? ` (${e.label})` : ''}`
+    case 'tool': return `tool: ${e.text}`
+    case 'error': return `error: ${e.text}`
+    default: return e.text
+  }
+}
+
+/** A path as one shell word: left bare when it is plain, else in single quotes. */
+export const shellWord = (s: string): string => (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
+
+/** The command that lands a repo job's commits as branch job/<id> in a checkout (no browser button writes to disk). */
+export const fetchCommandFor = (id: string, checkout: string): string => `seeyourai job fetch ${id} --into ${checkout.trim() ? shellWord(checkout.trim()) : '<checkout>'}`
+
+/** "3 commits" for the line above the command. */
+export const commitsWords = (n: number): string => `${n} commit${n === 1 ? '' : 's'}`
