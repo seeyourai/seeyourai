@@ -27,7 +27,8 @@ import {
 } from './mail.ts'
 import { gatherMailGraph } from './mailgraph.ts'
 import type { RemoteServices } from './remote-services.ts'
-import { failed, homeOf, knownBots, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { callerIsJob } from '../lib/jobs/job-caller.ts'
+import { failed, fromThisComputer, homeOf, knownBots, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
 import { isDirectLocal } from '../lib/access/caller.ts'
 
@@ -44,6 +45,8 @@ export interface MailOpts {
   ownUrl?: () => string | null
   /** The computers known here (remote-services.ts), for /api/peers. */
   remote: Pick<RemoteServices, 'computers'>
+  /** Is this request made from inside a job (lib/jobs/job-caller.ts)? Tests pass a fake. */
+  fromJob?: (req: Request) => Promise<boolean>
 }
 
 export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailOpts): Promise<Response | null> {
@@ -234,9 +237,15 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
       if (ctx.signIn && ctx.via !== 'loopback' && from !== 'dashboard' && from !== OPERATOR_MAILBOX) {
         return Response.json({ error: `only this machine may send as "${from.slice(0, 64)}"; a signed-in browser sends as "dashboard"` }, { status: 403 })
       }
-      // An instance's address is typed into a live process: only a program on this machine may write to it, whoever is signed in.
-      if (/\+i-[a-f0-9]{8}(@.*)?$/.test(to) && ctx.via !== 'loopback') {
+      // An instance's address is typed into a live process: only a program on this machine may write to it, whoever is
+      // signed in. With sign-in off that is a direct loopback call (route-kit fromThisComputer), never the network.
+      if (/\+i-[a-f0-9]{8}(@.*)?$/.test(to) && !fromThisComputer(ctx)) {
         return Response.json({ error: 'an instance takes mail only from this machine' }, { status: 403 })
+      }
+      // ...and not from a job running here: a job does not drive a live copy of the agent. Traced by the calling process
+      // (fails closed while a job runs and the caller cannot be traced), like the job routes.
+      if (/\+i-[a-f0-9]{8}(@.*)?$/.test(to) && await (o.fromJob ?? (r => callerIsJob(r, home)))(req)) {
+        return Response.json({ error: 'a job cannot write to an instance', reason: 'from-job' }, { status: 403 })
       }
       // The Mail tab's own mailbox: nobody has made it yet on a fresh install.
       if (from === OPERATOR_MAILBOX) await registerMailbox(home, from)

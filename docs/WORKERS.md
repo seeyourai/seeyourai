@@ -340,7 +340,16 @@ refused. Accept does not commit: the brain's own sync does. If the file changed 
 `base`, or `base` is unknown and the file is there, accept says `stale: changed since <base>` and refuses; only the owner,
 signed in at a terminal, can `--force` it. Decline needs a reason: a job still running gets it with the result of its
 next tool call, an ended job gets it on its card. These commands, and the `/api/brain-changes` routes behind them, are
-for the agent and the owner; a job that tries is refused.
+for the agent and the owner; a job that tries is refused, and so is an instance (the daemon traces the calling process
+to the instance's tmux pane, and refuses when it cannot trace it while an instance runs). The instance check catches
+mistakes, not a hostile instance: a copy runs as the same user, so it can get out of its own process tree with
+`tmux run-shell`, `setsid` or a double fork, or type into the agent's own pane with `tmux send-keys`.
+
+"The agent" means a program at this computer itself. With sign-in off (a fresh install with no PIN yet) that is a direct
+call to `127.0.0.1` with a local host name, never a LAN or tailnet address or a proxy such as Tailscale Serve. If
+Tailscale here forwards raw TCP to the dashboard, or runs in userspace mode, other devices can arrive as `127.0.0.1`, so
+then nobody counts as this computer: these calls are refused, and the dashboard log says why, until that is removed or
+sign-in is set up. Mail to an instance's address follows the same rule, and a job running here cannot send it.
 
 The mail about a question or proposal quotes the job's text with `> ` in front of every line, so nothing in it can pass for
 the end of the quote or for our own words; a proposal is labelled as untrusted text from the job, and nothing is saved

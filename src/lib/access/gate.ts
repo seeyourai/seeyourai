@@ -75,7 +75,15 @@ export type GateDeps = {
   logRefusal: (peer: string | null | undefined, path: string) => void
   log?: (line: string) => void
   now?: () => number
+  /**
+   * With sign-in off: what could let someone else arrive as 127.0.0.1 (lib/access/loopback-risks). Any answer = no
+   * caller is `atComputer` (the agent-at-this-computer routes refuse) until it is gone. Absent = none asked (tests).
+   */
+  loopbackRisks?: () => Promise<string[]>
 }
+
+/** How long one answer from loopbackRisks is used (it asks Tailscale twice, so not on every request). */
+const RISK_TTL_MS = 60_000
 
 /** What an unauthenticated caller from OUTSIDE the network may reach, when there is a PIN or password to give. */
 const LOGIN_SURFACE = new Set(['/login', '/auth/state', '/auth/password', '/icon.svg', '/api/devices/request', '/api/devices/status'])
@@ -135,6 +143,12 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
   const now = d.now ?? Date.now
   const log = d.log ?? ((l: string) => process.stderr.write(l + '\n'))
   const sayDaily = dailyLog(log, now)
+  let risk: { at: number; list: Promise<string[]> } | null = null
+  const risksNow = (): Promise<string[]> => {
+    if (!d.loopbackRisks) return Promise.resolve([])
+    if (!risk || now() - risk.at >= RISK_TTL_MS || now() < risk.at) risk = { at: now(), list: d.loopbackRisks().catch(() => [] as string[]) }
+    return risk.list
+  }
 
   /** Sign-in is on: what this caller proved, or the refusal. */
   const signedIn = async (req: Request, url: URL, peer: string | null | undefined, auth: AuthState, session: string | null): Promise<GateResult & { why?: string }> => {
@@ -190,7 +204,16 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     // program here gets nothing, and the cookie (sent to every localhost port, so any local server can replay it) must not
     // give it more. Used from anywhere else, or forwarded by a proxy here, the same cookie is chat-level only.
     const directLocal = isDirectLocal(req, peer)
-    const atComputer = directLocal && d.peerAccess.trustLoopback !== false
+    let atComputer = directLocal && d.peerAccess.trustLoopback !== false
+    // With sign-in off, `atComputer` is what lets a program here act as the agent (route-kit fromThisComputer). If
+    // something here can make another device arrive as 127.0.0.1 (a raw TCP forward, userspace Tailscale), nobody is.
+    if (atComputer && mode !== 'on') {
+      const risks = await risksNow()
+      if (risks.length) {
+        atComputer = false
+        sayDaily(`risk ${risks.join('|')}`, `daemon: SIGN-IN OFF: nobody counts as this computer, so the agent's own brain-change and instance-mail calls are refused: ${risks.join(' ')} Remove that, or set sign-in up (seeyourai auth pin, then seeyourai auth require on).`)
+      }
+    }
     const staleLocal = !o?.held && !!sessionRec?.local && !(now() - sessionRec.createdAt >= 0 && now() - sessionRec.createdAt < FRESH_PROOF_MS)
     const ownScope = sessionRec ? sessionScope(sessionRec, now()) : undefined
     const scope: SessionScope | undefined = !ownScope ? undefined : !staleLocal ? ownScope : atComputer ? lowerOf(ownScope, STALE_LOCAL_SCOPE) : 'chat'
