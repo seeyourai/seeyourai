@@ -2,7 +2,8 @@
 // `seeyourai-android.apk` of the SAME release it runs, so the phone app updates itself from the
 // dashboard (android-routes.ts) and More links to it.
 //
-//   when    after `seeyourai update` puts a release's binary in place, and when it finds the
+//   when    after `seeyourai update` of a checkout that now sits on a release tag (offerCheckoutApp),
+//           after `seeyourai update` puts a release's binary in place, and when it finds the
 //           binary already current (so a release whose app came late is picked up on the next
 //           run); `seeyourai update --app` on its own; install.sh --binary after a first install
 //   from    the same place the binary came from: GitHub's release or the folder
@@ -10,8 +11,8 @@
 //   check   the APK's line in that release's SHA256SUMS; the download is streamed to a temporary
 //           file in <home>/android/ and hashed as it goes, never held in memory
 //   offer   rename the APK in under its own name, then write latest.json (temporary file +
-//           rename): the offer switches in that one rename. The previous offer's APK is removed
-//           after, by its exact name from the old latest.json
+//           rename): the offer switches in that one rename. The previous offer's APK is kept;
+//           older release APKs are removed after, by exact name (pruneOlderApks)
 //   version versionName = the release, versionCode = androidVersionCode(release): what the
 //           release workflow built the APK with (it checks the APK says so)
 //
@@ -23,15 +24,15 @@
 //
 // None of this can fail an update. A release without the app (older ones, or one whose app job
 // failed) is one quiet line and the offer is left as it is; any other trouble is one line too,
-// with the temporary file removed. A checkout install does none of it: it builds its own app
-// (apps/android/README.md).
+// with the temporary file removed. A checkout between releases (no release tag at HEAD) has no
+// release app: it builds its own (apps/android/README.md).
 
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ANDROID_APK_ASSET, androidVersionCode } from '../lib/core/android-version.ts'
 import { noAssetFor, releaseAsset, releaseSource, sha256Of, SUMS_ASSET } from '../lib/core/binary-install.ts'
-import { isReleaseVersion } from '../lib/core/release-version.ts'
+import { isReleaseVersion, repoVersion } from '../lib/core/release-version.ts'
 import { ANDROID_DIR, ANDROID_LATEST_FILE, MAX_APK_BYTES, androidBuild, type AndroidBuild } from './android-routes.ts'
 import { download, findRelease, stageBinary, type Exec, type FoundRelease, type ReleaseDeps } from './update-binary.ts'
 
@@ -138,11 +139,45 @@ async function offer(rel: FoundRelease, version: string, home: string, o: AppOff
     // The APK under its own name first (nothing names it yet), then the offer switches in one rename.
     renameSync(tmp, join(dir, file))
     renameSync(tmpJson, join(dir, ANDROID_LATEST_FILE))
-    if (prev && prev.file !== file) rmSync(join(dir, prev.file), { force: true })
+    pruneOlderApks(dir, file, prev?.file ?? null, versionCode)
     return { kind: 'offered', build }
   } finally {
     rmSync(tmp, { force: true })
     rmSync(tmpJson, { force: true })
+  }
+}
+
+/**
+ * After a new offer: keep the new APK and the one it replaced (a phone may still be fetching it),
+ * and remove older release APKs, by exact name only. A name counts only when it is exactly what
+ * offeredApkFile gives a release version whose versionCode is lower than this one's; anything else
+ * in the folder (your own builds, other files) is never touched.
+ */
+function pruneOlderApks(dir: string, keepNew: string, keepPrev: string | null, newCode: number): void {
+  let names: string[]
+  try { names = readdirSync(dir) } catch { return }
+  for (const name of names) {
+    if (name === keepNew || name === keepPrev) continue
+    const m = /^seeyourai-(.+)\.apk$/.exec(name)
+    if (!m || !isReleaseVersion(m[1]!) || offeredApkFile(m[1]!) !== name) continue
+    const code = androidVersionCode(m[1]!)
+    if (code !== null && code < newCode) rmSync(join(dir, name), { force: true })
+  }
+}
+
+/**
+ * After a checkout install's update: offer the app of the release the checkout is now on (its
+ * HEAD carries a release tag). A checkout between releases has no release app: one line, nothing
+ * fetched. Never throws; the line is for the output.
+ */
+export async function offerCheckoutApp(dir: string, home: string, d: ReleaseDeps & { signal?: AbortSignal; authorize?: () => Promise<void> } = {}): Promise<string> {
+  try {
+    const v = repoVersion(dir)
+    if (!v.release) return `app: this checkout (${v.version}) is not on a release, so there is no release app to offer; build it yourself (apps/android/README.md).`
+    const rel = await findRelease(releaseSource(d.env ?? process.env, d.api), v.tag!, d)
+    return describeAppOffer(await offerReleaseApp(rel, v.version, home, { fetch: d.fetch, signal: d.signal, authorize: d.authorize }), v.version)
+  } catch (e) {
+    return `app: the Android app was not fetched (${e instanceof Error ? e.message : String(e)}); what is on offer stays as it is. Try again with: seeyourai update --app`
   }
 }
 
