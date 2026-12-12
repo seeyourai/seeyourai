@@ -95,6 +95,16 @@ If the plugin does run for a `server:telegram` agent anyway (the agent's `agent.
 Telegram keeps answering 409), the channel logs it, tells the operator on Telegram once, and names
 the `settings.local.json` fix. It never stops the plugin's process itself.
 
+### Claude Code 2.1.346 and the plugin
+
+Claude Code 2.1.346 and later never start the Telegram **plugin** (`plugin:telegram@claude-plugins-official`)
+when it is named inside `--dangerously-load-development-channels`, and say nothing: the agent
+just has no Telegram tools. 2.1.345 still started it. The plugin is the older option; it is still
+started from `--channels` alone, but the framework puts it behind the development flag whenever a
+`server:` channel such as mail or web is also present. `seeyourai agent status` and the watchdog's
+alert name this case. The fix is the switch above; nothing switches an agent for you. New agents
+get `server:telegram`.
+
 **Rollback:** swap the two back and restart. The harness takes its `telegram` server out of
 `.mcp.json` again, so it can't poll beside the plugin, and removes the `false` it wrote from
 `settings.local.json`. A plugin setting you made yourself is left as it is.

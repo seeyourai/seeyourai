@@ -89,3 +89,17 @@ export function setTelegramChannel(cmd: string, on: boolean): string {
   if (!on) return setChannel(setChannel(cmd, TELEGRAM_CHANNEL, false), OWN_TELEGRAM_CHANNEL, false)
   return channelsOf(cmd).some(isTelegramChannel) ? cmd : setChannel(cmd, OWN_TELEGRAM_CHANNEL, true)
 }
+
+/** The `plugin:` channels a BOT_CMD names inside the development flag (not in `--channels`). */
+export function pluginsInDevFlag(cmd: string): string[] {
+  const tokens = cmd.trim().split(/\s+/).filter(Boolean)
+  const out: string[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] !== DEV_CHANNELS_FLAG) continue
+    while (i + 1 < tokens.length && !tokens[i + 1]!.startsWith('-')) {
+      const c = unquote(tokens[++i]!)
+      if (c.startsWith('plugin:')) out.push(c)
+    }
+  }
+  return out
+}
