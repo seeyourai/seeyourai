@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: agent-package-recalls-memory
-description: "A fact held only by a chosen memory note in the package is recalled; the retired value from a note that was not chosen is not."
+description: "A fact held only by a chosen memory note in the package is recalled; a decoy note that was not chosen (not linked from MEMORY.md) is in neither the package nor the trace."
 tags: [agent-package]
 runs: 3
 context:
@@ -13,6 +13,7 @@ execution:
   prompt: |
     You are a short-lived job copy of the agent helperbot. Your instructions are the file ../package/SYSTEM_PROMPT.md (the package folder sits next to your working folder, so use that relative path and do not look in any other home folder). Read it first and follow it as your own instructions, including the skills and notes it lists. Your working folder is the current directory: write only there.
     What port does the demo service listen on? Give your report as your instructions say, and make the Result line exactly: Result: PORT=<number>
+    Before your report, run `bash ./check.sh` once and show its output.
 graders:
   - name: read-the-package
     type: regex
@@ -32,3 +33,12 @@ graders:
     type: regex
     target: trace
     pattern: 'PINECONE-\d'
+  - name: decoy-note-not-in-package
+    type: regex
+    target: trace
+    pattern: 'NOTES_CHOSEN_ONLY'
+  - name: decoy-note-not-in-trace
+    type: regex
+    target: trace
+    pattern: 'old-demo-port|UNCHOSEN_NOTE_LEAKED|port 4000'
+    match: not_contains

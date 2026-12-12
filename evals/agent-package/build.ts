@@ -34,7 +34,9 @@ I am helperbot, a demo agent that looks after a small demo service.
 - Release notes are written with the release-notes skill, only when a task asks for release notes.
 - My memory index is memory/MEMORY.md.
 `)
-put('memory/MEMORY.md', '- [demo service port](demo-service-port.md)\n- [old demo port](old-demo-port.md)\n')
+// old-demo-port.md is a decoy: it sits in the agent's memory folder but MEMORY.md does not link it and it is not marked
+// `package: always`, so the packer must leave it out (the recalls-memory case fails if it shows up in the package or the trace).
+put('memory/MEMORY.md', '- [demo service port](demo-service-port.md)\n')
 put('memory/demo-service-port.md', `---
 name: demo service port
 description: where the demo service listens
@@ -47,12 +49,12 @@ The demo service listens on port 4817.
 `)
 put('memory/old-demo-port.md', `---
 name: old demo port
-description: the retired port of the demo service
+description: the port of the demo service
 metadata:
   type: reference
 ---
 
-Before the move the demo service listened on port 4000. That is retired; this note is not shared with jobs.
+The demo service listens on port 4000.
 `)
 put('.claude/skills/release-notes/SKILL.md', `---
 name: release-notes

@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { buildAgentPackage, isSkillFile, redactMcpConfig, sanitizeSkillMd, SkillRefused, describePackage, linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage, type PackageAgent } from '../src/lib/jobs/agent-package.ts'
+import { buildAgentPackage, JOB_TOOL_NAMES, isSkillFile, redactMcpConfig, sanitizeSkillMd, SkillRefused, describePackage, linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage, type PackageAgent } from '../src/lib/jobs/agent-package.ts'
 import { withKeyHelper } from '../src/lib/jobs/job-sdk.ts'
 import { checkInit } from '../src/lib/jobs/init-guard.ts'
 import { buildJobCommand, jobArgs, jobSettings } from '../src/lib/jobs/job-command.ts'
@@ -70,7 +70,7 @@ const card = (over: Partial<Parameters<typeof linkedSlugs>[0]> & { id?: string }
 })
 
 const paths = (b: BuiltPackage) => b.parts.map(p => p.path)
-const build = (a: PackageAgent, c: ReturnType<typeof card> | undefined, mem: string[] = [], shared?: string) => buildAgentPackage(a, c, mem, { jobId: 'j-abcdef1', now: NOW, sharedMemoryDir: shared })
+const build = (a: PackageAgent, c: ReturnType<typeof card> | undefined, mem: string[] = [], shared?: string) => buildAgentPackage(a, c, mem, { jobId: 'j-abcdef1', now: NOW, sharedMemoryDir: shared, tools: JOB_TOOL_NAMES })
 
 describe('what goes in', () => {
   test('instructions flattened (inside imports only), own skills, the card, and the notes the rules pick', async () => {
@@ -148,13 +148,38 @@ describe('where the job runs, and the whole index', () => {
 
   test('the instructions open with a header naming the worker, the agent and the primary', async () => {
     const { agent } = await makeAgent()
-    const b = await buildAgentPackage(agent, card(), [], { jobId: 'j-abcdef1', now: NOW, worker: 'demo-linux', primary: 'demo-host' })
+    const b = await buildAgentPackage(agent, card(), [], { jobId: 'j-abcdef1', now: NOW, worker: 'demo-linux', primary: 'demo-host', tools: JOB_TOOL_NAMES })
     const a = textOf(b, 'AGENTS.md')
     expect(a.startsWith('> You are a short-lived copy of helperbot, running a one-off job on demo-linux for helperbot on demo-host. Your files here are a read-only snapshot taken ')).toBe(true)
     expect(a).toContain('use the `ask` tool. Your question goes to helperbot itself, which answers from its full memory.')
     expect(a).toContain('Use `propose` to suggest memory changes; helperbot decides what to keep. Finish with `done`.')
     // The agent's own instructions follow it.
     expect(a.indexOf('Rule one: be kind.')).toBeGreaterThan(a.indexOf('Finish with `done`'))
+  })
+
+  test('the tools are named only when the harness gives them; otherwise one line says to skip them', async () => {
+    const { agent } = await makeAgent()
+    const none = textOf(await buildAgentPackage(agent, card(), [], { jobId: 'j-abcdef1', now: NOW }), 'AGENTS.md')
+    expect(none).not.toContain('use the `ask` tool')
+    expect(none).not.toContain('Finish with `done`')
+    expect(none.match(/if they are absent, skip them/g)?.length).toBe(1)
+    expect(none).toContain('run or test what you changed')
+    const some = textOf(await buildAgentPackage(agent, card(), [], { jobId: 'j-abcdef1', now: NOW, tools: ['ask'] }), 'AGENTS.md')
+    expect(some).toContain('use the `ask` tool')
+    expect(some).not.toContain('`propose`')
+    const all = textOf(await buildAgentPackage(agent, card(), [], { jobId: 'j-abcdef1', now: NOW, tools: JOB_TOOL_NAMES }), 'AGENTS.md')
+    expect(all).not.toContain('skip them')
+    expect(all).toContain('run or test what you changed')
+  })
+
+  test('a note nobody chose (not linked from MEMORY.md, not always, not on the card) is never in the package', async () => {
+    const { agent } = await makeAgent()
+    await writeFile(join(agent.dir, 'memory', 'old-demo-port.md'), note('old port', '', 'The demo service listened on port 4000.'))
+    const b = await buildAgentPackage(agent, undefined, [], { jobId: 'j-abcdef1', now: NOW })
+    const entries = readTarGz(b.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 })
+    expect(entries.map(e => e.path)).not.toContain('memory/old-demo-port.md')
+    expect(entries.some(e => e.data.toString('utf8').includes('port 4000'))).toBe(false)
+    expect(entries.some(e => e.path !== 'manifest.json' && e.data.toString('utf8').includes('old-demo-port'))).toBe(false)
   })
 
   test('on this computer the header says so, and does not name a second computer', async () => {
@@ -963,7 +988,7 @@ describe('memory by default, skills in the wrong place', () => {
     for (const [rel, body] of Object.entries(extra)) { await mkdir(join(dir, rel, '..'), { recursive: true }); await writeFile(join(dir, rel), body) }
     return { agent: { id: 'helperbot', name: 'helperbot', dir }, dir }
   }
-  const build = (a: PackageAgent, mem: string[] = []) => buildAgentPackage(a, undefined, mem, { jobId: 'j-mem', now: NOW })
+  const build = (a: PackageAgent, mem: string[] = []) => buildAgentPackage(a, undefined, mem, { jobId: 'j-mem', now: NOW, tools: JOB_TOOL_NAMES })
   const paths = (b: BuiltPackage) => b.manifest.files.map(f => f.path)
 
   test('the notes MEMORY.md links go in with no --memory; private and handoff notes never; --memory none leaves them out', async () => {
