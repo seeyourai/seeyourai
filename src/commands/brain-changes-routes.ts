@@ -6,6 +6,8 @@
 //   POST /api/brain-changes/<c-id>/decline {bot, reason}  say no; the job is told
 //   POST /api/brain-changes/<c-id>/promote {bot}          OWNER'S signed-in session only: a QUARANTINED change (outside input) into the brain, stamped
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
+//   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
+//   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
 //   (list with ?state=quarantined; drop is the agent's or the owner's, like decline)
 //
 // Who may: the owner's signed-in session, or the agent itself at this computer (`bot`, self-declared like `job answer`: it
@@ -22,8 +24,10 @@ import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { dropChange, promoteChange } from '../lib/jobs/quarantine.ts'
 import { acceptChange, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
+import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
+import { heldStats } from '../lib/jobs/held-text.ts'
 import { callerIsInstance } from '../lib/jobs/job-caller.ts'
-import { fromThisComputer, homeOf, knownBots, no, nostore, ownerSessionRefusal, type RouteCtx } from './route-kit.ts'
+import { fromThisComputer, homeOf, knownBots, no, nostore, ownerSessionRefusal, requireOwnerSession, isOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface BrainChangeOpts {
   botsDir?: string
@@ -55,6 +59,25 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   // The agent's own hand or the owner's; `bot` names the agent whose queue it is, so the two are the same name here.
   const ref = await resolveBotRef(named, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
   if (!ref) return no(`no agent called '${named}' on this computer`, 404)
+  if (id === 'held') {
+    // Held memory is untrusted and the agent is the party an injection aims at, so the dashboard reads it with the OWNER's
+    // session, never fromThisComputer. The LIST is metadata only (no text): the owner whose sign-in is off still sees that
+    // something is held and cannot read or keep it. The TEXT of one item (?id=) needs the signed-in owner session.
+    if (req.method !== 'GET') return no('GET only', 405)
+    const signedIn = ownerSessionRefusal(ctx) === null
+    const want = url.searchParams.get('id')
+    if (want !== null) {
+      const refused = requireOwnerSession(ctx)
+      if (refused) return refused
+      if (!CHANGE_ID_RE.test(want)) return no('not a change id (c-xxxxxxxx)', 400)
+      const one = await readChange(homeOf(o), ref.name, want)
+      if (!one || one.state !== 'quarantined') return no(`nothing held as ${want} for ${ref.name}`, 404)
+      return Response.json({ id: one.id, content: one.content }, nostore)
+    }
+    if (!signedIn && !isOwnerSession(ctx)) return requireOwnerSession(ctx)!
+    const held = (await listChanges(homeOf(o), ref.name, (o.now ?? Date.now)())).filter(r => r.state === 'quarantined')
+    return Response.json({ agent: ref.name, canRead: signedIn, held: held.map(r => ({ id: r.id, kind: r.kind, name: r.name, op: r.op, source: r.source, outside: r.outside ?? null, createdAt: r.createdAt, ...heldStats(r.content) })) }, nostore)
+  }
   if (!owner && !fromThisComputer(ctx)) return no('only the agent on this computer or the owner signed in may do this', 403)
   const home = homeOf(o)
   const now = (o.now ?? Date.now)()
@@ -90,6 +113,12 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (verb === 'promote' || verb === 'drop') {
     // Promote is the owner's signed-in session only: the agent may have read the held text (it is the party an injection aims
     // at) and its name is self-declared. The agent may drop.
+    if (verb === 'promote') {
+      // A browser always sends Origin on a POST, and it must be one of our own pages (as permission-routes.ts does).
+      if (req.headers.get('origin') === null || !isOwnOrigin(req, ctx.peerIp, declaredHosts())) return no('not from this dashboard', 403)
+      const site = req.headers.get('sec-fetch-site')
+      if (site !== null && site !== 'same-origin') return no('not from this dashboard', 403)
+    }
     if (verb === 'promote' && !owner) return no('only the owner, signed in, can promote held memory into the brain: look at it with `brain changes show`, then do it from the dashboard or a signed-in terminal. The agent may drop it.', 403, { reason: 'owner-only' })
     const r = await o.jobs.exclusive(async () => {
       const rec = await readChange(home, ref.name, id)

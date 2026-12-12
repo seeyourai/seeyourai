@@ -41,6 +41,7 @@ import { useChatChannels } from '../components/ChatChannels.tsx'
 import { useBotChatSearch } from '../components/ChatSearchBar.tsx'
 import { useBotChatShared } from '../components/ChatSharedSheet.tsx'
 import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
+import { HeldMemory, heldCount, useHeldMemory } from '../components/HeldMemory.tsx'
 import { BotContextSection } from '../components/BotContext.tsx'
 import { InheritedSettings } from '../components/InheritedSettings.tsx'
 import { BotConfigPanel, BotLinksPanel, BotSkillsPanel, ChannelStatusPanel, SkillSourcesPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
@@ -91,6 +92,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   }
   useProvideBotMenu(embed ? null : menuConfig)
   const [removed, setRemoved] = useState<{ bot: string; did: string[] } | null>(null)
+  const held = useHeldMemory(bot, tab === 'memory')
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
   // Only Memory and Settings show what the inventory says: the other tabs (Chat above all) are drawn
   // at once, so the chat's own reads start with the page's first ones instead of after this one.
@@ -116,7 +118,8 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
       {tab === 'schedules' && <SchedulesPage bot={bot} />}
       {tab === 'memory' && inv && (
         <>
-          <InventoryBlocks inv={inv} />
+          <HeldMemory bot={bot} held={held} />
+          <InventoryBlocks inv={inv} held={heldCount(held)} />
           <BotContextSection bot={bot} />
           <FileBrowser bot={bot} initialPath={initialPath} />
         </>
