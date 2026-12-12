@@ -18,9 +18,11 @@
 // or type into the agent's own pane with `tmux send-keys`, and then it is the agent as far as this route can tell.
 // `force` (accept a stale change) is the owner's session only.
 
-import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { partOf, queueNotice, whoOf } from '../lib/jobs/brain-notice.ts'
 import { dropChange, promoteChange } from '../lib/jobs/quarantine.ts'
-import { acceptChange, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
+import { acceptChange, targetOf, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
+import { messageBot, registerMailbox } from './mail.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { callerIsInstance } from '../lib/jobs/job-caller.ts'
 import { fromThisComputer, homeOf, knownBots, no, nostore, ownerSessionRefusal, type RouteCtx } from './route-kit.ts'
@@ -34,6 +36,17 @@ export interface BrainChangeOpts {
   log?: (line: string) => void
   /** Is this request made from inside an instance (lib/jobs/job-caller.ts)? Tests pass a fake. */
   fromInstance?: (req: Request) => Promise<boolean>
+}
+
+/** Mail the proposing instance (its address comes from the record's source, `instance:<id>`) what the agent decided. */
+async function tellInstance(home: string, botsDir: string | undefined, agent: string, rec: ChangeRecord, text: string): Promise<void> {
+  const m = /^instance:(i-[a-f0-9]{8})$/.exec(rec.source)
+  if (!m) return
+  const address = `${agent}+${m[1]}`
+  try {
+    await registerMailbox(home, address)
+    await messageBot(home, botsDir ?? botsDirOf(home), address, text, { from: agent, subject: `Change ${rec.id} ${rec.state}`, conversationId: m[1]! })
+  } catch { /* the instance may be gone; the record keeps the decision */ }
 }
 
 export const isBrainChangePath = (p: string): boolean => p === '/api/brain-changes' || p.startsWith('/api/brain-changes/')
@@ -84,6 +97,9 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     })
     if (!r) return no(`no change ${id} for ${ref.name}`, 404)
     if (!r.ok) return no(r.error, r.status, r.rec.state === 'stale' ? { reason: 'stale' } : undefined)
+    const pp = partOf(targetOf(r.rec).rel)
+    if (pp) await queueNotice(home, ref.name, { part: pp.part, path: pp.path, source: whoOf(r.rec.source).label, ...(whoOf(r.rec.source).author ? { author: whoOf(r.rec.source).author! } : {}), commit: '', at: now })
+    await tellInstance(home, o.botsDir, ref.name, r.rec, `${ref.name} accepted your proposed ${r.rec.kind} '${r.rec.name}' (${r.rec.id}).`)
     log(`daemon: brain change ${r.rec.id} accepted for ${ref.name} (${r.rec.source}): ${r.path}`)
     return Response.json({ change: view(r.rec, false), path: r.path }, nostore)
   }
@@ -100,6 +116,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     })
     if (!r) return no(`no change ${id} for ${ref.name}`, 404)
     if (!r.ok) return no(r.error, r.status)
+    if (verb === 'promote' && r.rec.state === 'accepted') { const pp = partOf(targetOf(r.rec).rel); if (pp) await queueNotice(home, ref.name, { part: pp.part, path: pp.path, source: whoOf(r.rec.source).label, ...(whoOf(r.rec.source).author ? { author: whoOf(r.rec.source).author! } : {}), commit: '', at: now }) }
     log(`daemon: quarantined brain change ${r.rec.id} ${verb === 'promote' ? 'promoted' : 'dropped'} for ${ref.name} (${r.rec.source})`)
     return Response.json({ change: view(r.rec, false), ...(r.path ? { path: r.path } : {}) }, nostore)
   }
@@ -110,6 +127,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (!d) return no(`no change ${id} for ${ref.name}`, 404)
   if (!d.ok) return no(d.error, d.status)
   const rec = d.rec
+  await tellInstance(home, o.botsDir, ref.name, rec, `${ref.name} declined your proposed ${rec.kind} '${rec.name}' (${rec.id}). Reason: ${rec.reason ?? ''}`)
   const jobId = rec.source.startsWith('job:') ? rec.source.slice(4) : ''
   const told = jobId ? await o.jobs.declined(jobId, rec.id, d.rec.reason!) : { ok: false as const, error: 'no job', status: 404 }
   return Response.json({ change: view(d.rec, false), told: told.ok ? told.delivered : 'nobody' }, nostore)

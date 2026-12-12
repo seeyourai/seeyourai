@@ -234,13 +234,19 @@ seeyourai instance end i-3f9a1c20
 - **The agent's page** lists its live instances with age, task, card and mail address, and an End button. End is a POST that
   needs the owner's signed-in session (it stops a process); the list and the box need a Full device, as Terminal does. The
   list is one line ("2 instances running") until you open it.
+- **Brain change notices.** An instance works in the agent's live folder (it started at one commit, and the folder moves on), so when a note or skill of the agent changes it is told in
+  one line typed into its pane once the pane is idle (never into a busy pane or a dialog): `[message from <agent>] Brain changed: memory/<name>.md (<who>, <commit>); ...`. This happens
+  when a proposal is accepted (who = the job or instance recorded on the change, never words in its content) and when the agent
+  itself commits a note or skill. Changes within about 30 seconds go in one message, at most 20 parts are named and the rest
+  counted ("and N more"), the instance that made a change is not told about it, and ended instances get nothing. The commit
+  reads "not committed yet" until the agent's own sync commits the file. An instance's `propose` makes a real change in the agent's queue (source = that instance); accept or decline is mailed back to it (and checked against the change record before it is typed). The line is a pointer: the copy reads the changed file again.
 - **End** (CLI or button) stops the pane, marks the record ended and adds a note to the card. A pane that dies, or an
   instance that calls `done`, ends the same way.
 
 ![An agent page with two instances running, as one line that opens on a tap](media/bot-instances-phone.webp)
 
 **Not a sandbox.** In this first step an instance runs as the same user in the agent's real folder. "Do not write the brain"
-is an instruction it is given, not a wall: the snapshot is simply the working tree when it started, and `base` in its record
+is an instruction it is given, not a wall: it works in the agent's real, live working tree, and `base` in its record
 is the brain's commit then. Use it for work you would trust the agent itself with. The changes it proposes reach the agent
 as mail to consider; nothing a copy proposes is saved for it.
 
