@@ -9,6 +9,10 @@ import { taskHref } from '../bot-tabs.ts'
 import { Button } from './ui/button.tsx'
 import { Card } from './ui/card.tsx'
 import { Input } from './ui/input.tsx'
+import { Textarea } from './ui/textarea.tsx'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select.tsx'
+import { COPY_TIER_CHOICES, EMPTY_COPY_FORM, copyFormProblem, copyPlaces, copyRequest, type CopyForm } from '../start-copy.ts'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 
@@ -44,11 +48,66 @@ function Row({ bot, i, now, isOwner, onChanged }: { bot: string; i: InstanceBrie
   )
 }
 
+// Radix Select cannot hold an empty value, so the "this computer" / "agent's own" choices go by a word.
+const NONE = '_none'
+
+function StartCopy({ bot, onStarted }: { bot: string; onStarted: (id: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [form, setForm] = useState<CopyForm>(EMPTY_COPY_FORM)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const workers = usePoll(() => api.workers(), 15000, [open], open)
+  const places = copyPlaces(workers.data?.workers ?? [])
+  const problem = copyFormProblem(form)
+  const start = async () => {
+    setBusy(true); setError(null)
+    try {
+      const r = await api.startInstance(copyRequest(bot, form))
+      setOpen(false); setForm(EMPTY_COPY_FORM); onStarted(r.instance.id)
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)} data-testid="start-copy">Start a copy</Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent data-testid="start-copy-form">
+          <DialogHeader>
+            <DialogTitle>Start a copy of {bot}</DialogTitle>
+            <DialogDescription>A copy works on one task. When it starts, talk to it in the Instances panel.</DialogDescription>
+          </DialogHeader>
+          <Textarea value={form.task} onChange={e => setForm({ ...form, task: e.target.value })} placeholder="What should it do?" aria-label="Task" rows={3} />
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">Where
+            <Select value={form.where || NONE} onValueChange={v => setForm({ ...form, where: v === NONE ? '' : v })}>
+              <SelectTrigger aria-label="Where" data-testid="start-copy-where"><SelectValue /></SelectTrigger>
+              <SelectContent>{places.map(p => <SelectItem key={p.value || NONE} value={p.value || NONE}>{p.label}</SelectItem>)}</SelectContent>
+            </Select>
+          </label>
+          {!form.where && (
+            <label className="flex flex-col gap-1 text-xs text-muted-foreground">Model tier
+              <Select value={form.tier || NONE} onValueChange={v => setForm({ ...form, tier: v === NONE ? '' : v })}>
+                <SelectTrigger aria-label="Model tier" data-testid="start-copy-tier"><SelectValue /></SelectTrigger>
+                <SelectContent>{COPY_TIER_CHOICES.map(c => <SelectItem key={c.value || NONE} value={c.value || NONE}>{c.label}</SelectItem>)}</SelectContent>
+              </Select>
+            </label>
+          )}
+          {error && <ErrorBox error={error} />}
+          <DialogFooter>
+            <Button disabled={busy || problem !== null} onClick={() => void start()} data-testid="start-copy-go">{busy ? 'Starting…' : 'Start'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
 export function BotInstances({ bot }: { bot: string }) {
   const q = usePoll(() => api.instances(bot), 5000, [bot])
   const [open, setOpen] = useState(false)
   const list = q.data?.instances ?? []
-  if (!list.length) return null
+  const owner = q.data?.isOwner === true
+  // The owner can always start one; everyone else sees nothing until there is something running.
+  if (!list.length && !owner) return null
+  if (!list.length) return <div className="mb-3 flex justify-end"><StartCopy bot={bot} onStarted={() => { q.reload(); setOpen(true) }} /></div>
   // One line while closed, so the chat is not pushed down on a phone; the rows open on a tap.
   return (
     <Card size="sm" className="mb-3 gap-2 px-4 py-2" data-testid="bot-instances">
@@ -56,6 +115,7 @@ export function BotInstances({ bot }: { bot: string }) {
         <span className="min-w-0 truncate"><span className="font-medium">{list.length} {list.length === 1 ? 'instance' : 'instances'} running</span> <span className="text-xs text-muted-foreground">{list.map(i => i.id).join(', ')}</span></span>
         <span className="shrink-0 text-xs text-muted-foreground">{open ? 'Hide' : 'Show'}</span>
       </Button>
+      {owner && <StartCopy bot={bot} onStarted={() => { q.reload(); setOpen(true) }} />}
       {open && (
         <ul className="m-0 flex list-none flex-col p-0">
           {list.map(i => <Row key={i.id} bot={bot} i={i} now={q.data!.now} isOwner={q.data!.isOwner} onChanged={q.reload} />)}

@@ -1,6 +1,6 @@
 // Instances (commands/instances.ts) on the dashboard:
 //   GET  /api/instances[?agent=NAME&all=1]   the running instances (what the agent's page lists)
-//   POST /api/instances {agent, task, on}    start one on a worker computer (`seeyourai instance start --on`): the owner's signed-in session only
+//   POST /api/instances {agent, task, on?, tier?}  start one: on a worker (`seeyourai instance start --on`), or on this computer when `on` is left out (the dashboard's Start a copy, with an optional tier): the owner's signed-in session only (an agent: its own copy, on a worker)
 //   POST /api/instances/<id>/end             stop one: the owner's signed-in session only
 // The list is read-only for any admitted caller of the dashboard; ending is a shell-level action
 // (it stops a process), so it is the owner's hand and no one else's.
@@ -45,10 +45,14 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (ownerSessionRefusal(ctx) !== null && !(await ownAgent(req, ctx, str('agent'), b, o))) {
       return no('an instance on another computer is the owner\'s to start, or the agent\'s own for a copy of itself (name yourself with bot)', 403)
     }
-    if (!str('agent') || !str('task') || !str('on')) return no('send {agent, task, on}: an instance on this computer is started with the CLI there', 400)
-    const r = await o.instances.start({ agent: str('agent'), task: str('task'), on: str('on'), ...(str('tool') ? { tool: str('tool') } : {}), ...(ownerSessionRefusal(ctx) === null ? {} : { outside: 'agent' }) })
+    const isOwner = ownerSessionRefusal(ctx) === null
+    // The owner may leave `on` out to start the copy on this computer (the dashboard's Start a copy), and may name a tier for it.
+    // An agent's own start always names a worker: its copy here is started with the CLI.
+    if (!str('agent') || !str('task') || (!str('on') && !isOwner)) return no('send {agent, task, on}: an instance on this computer is started with the CLI there', 400)
+    if (str('tier') && !isOwner) return no('a tier is the owner\'s to choose', 403)
+    const r = await o.instances.start({ agent: str('agent'), task: str('task'), ...(str('on') ? { on: str('on') } : {}), ...(str('tier') ? { tier: str('tier') } : {}), ...(str('tool') ? { tool: str('tool') } : {}), ...(ownerSessionRefusal(ctx) === null ? {} : { outside: 'agent' }) })
     if (!r.ok) return no(r.error, 409)
-    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: INSTANCE ${r.instance.id} of ${r.instance.agent} started on ${str('on')} by ${ownerSessionRefusal(ctx) === null ? 'the owner' : `the agent ${r.instance.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: INSTANCE ${r.instance.id} of ${r.instance.agent} started ${str('on') ? `on ${str('on')}` : 'on this computer'} by ${ownerSessionRefusal(ctx) === null ? 'the owner' : `the agent ${r.instance.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
     return Response.json({ ok: true, instance: r.instance }, { status: 201, ...nostore })
   }
   if (p === '/api/instances') {

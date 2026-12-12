@@ -347,6 +347,23 @@ describe('an agent starts its own copy on a worker', () => {
     expect(f.started).toEqual(['helperbot@demo-linux/agent', 'otherbot@demo-linux'])
   })
 
+  test('the owner starts a copy on this computer, with a tier; nobody else may', async () => {
+    const f = svc()
+    const seen: unknown[] = []
+    ;(f.s as any).start = async (a: unknown) => { seen.push(a); return { ok: true as const, instance: inst('helperbot'), command: [] } }
+    const body = { agent: 'helperbot', task: 'do it', tier: 'small' }
+    expect((await post(f.s, '/api/instances', body, owner)).status).toBe(201)
+    expect(seen).toEqual([{ agent: 'helperbot', task: 'do it', tier: 'small' }])
+    expect((await post(f.s, '/api/instances', { agent: 'helperbot', task: '  ' }, owner)).status).toBe(400)
+    // An agent's token (this computer, naming itself), signed out, another computer, and from inside a copy: refused, with or without `on`.
+    for (const b of [{ ...body, bot: 'helperbot' }, { agent: 'helperbot', task: 'x', on: 'demo-linux', tier: 'small', bot: 'helperbot' }, body]) {
+      expect((await post(f.s, '/api/instances', b, loopback)).status).not.toBe(201)
+    }
+    expect((await post(f.s, '/api/instances', body, { access: 'full', via: 'host' })).status).toBe(403)
+    expect((await post(f.s, '/api/instances', body, {})).status).toBe(403)
+    expect(seen.length).toBe(1)
+  })
+
   test('say and end on a copy: its agent or the owner', async () => {
     const f = svc()
     expect((await post(f.s, '/api/instances/i-00000001/say', { text: 'go on', bot: 'helperbot' }, loopback)).status).toBe(200)
