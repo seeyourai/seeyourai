@@ -1,14 +1,15 @@
 // `agent brain-check` skill and instruction checks. Temp homes only, invented names.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cliKnows } from '../src/cli.ts'
 import { agentChecks, builtInSkills, triggerWords, type Finding } from '../src/lib/bot/skill-checks.ts'
+import { folderNotSaved } from '../src/lib/system/git.ts'
 import { mkdtemp } from './tmp'
 
-interface Rig { home: string; botDir: string; user: string; run: () => Promise<Finding[]>; skill: (name: string, desc: string, body?: string) => Promise<void>; put: (rel: string, text: string) => Promise<void> }
+interface Rig { home: string; botDir: string; user: string; run: () => Promise<Finding[]>; withHost: (h: string) => Promise<Finding[]>; skill: (name: string, desc: string, body?: string) => Promise<void>; put: (rel: string, text: string) => Promise<void> }
 
 async function rig(fn: (r: Rig) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'syai-checks-'))
@@ -27,7 +28,8 @@ async function rig(fn: (r: Rig) => Promise<void>): Promise<void> {
   const put = async (rel: string, text: string) => { await mkdir(join(botDir, rel, '..'), { recursive: true }); await writeFile(join(botDir, rel), text) }
   const skill = (name: string, desc: string, body = 'steps\n') => put(`.agents/skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: ${desc}\n---\n${body}`)
   const run = async () => agentChecks({ home, botDir, builtIn: await builtInSkills(builtDir), knows: cliKnows, userHome: user })
-  await fn({ home, botDir, user, run, skill, put })
+  const withHost = async (hostName: string) => agentChecks({ home, botDir, builtIn: await builtInSkills(builtDir), knows: cliKnows, userHome: user, hostName })
+  await fn({ home, botDir, user, run, withHost, skill, put })
 }
 
 describe('skill and instruction checks', () => {
@@ -99,6 +101,130 @@ describe('skill and instruction checks', () => {
       expect(f.some(x => x.where === 'schedules/fine.md')).toBe(false)
     })
   })
+
+  test('example, history and other-repo lines are not dead references', async () => {
+    await rig(async r => {
+      await r.put('AGENTS.md', [
+        'For example `memory/example-note.md` and e.g. `~/work/thing.txt`.',
+        'Use `memory/foo.md` as a template; `memory/my-project.md` too.',
+        'The home was `~/.old-home`, renamed 12-04; it is `memory/was-here.md` now gone.',
+        'Formerly `memory/former.md` before the move.',
+        'The notes live in the `acme/other-repo` repo at `docs/missing.md` and https://github.com/acme/x/blob/main/memory/nope.md.',
+        'Real one: `memory/really-gone.md`.',
+        '',
+      ].join('\n'))
+      const f = (await r.run()).find(x => x.where === 'AGENTS.md')!
+      expect(f.text).toContain('memory/really-gone.md')
+      for (const s of ['example-note', 'thing.txt', 'foo.md', 'my-project', '.old-home', 'was-here', 'former.md', 'docs/missing.md', 'nope.md']) expect(f.text).not.toContain(s)
+    })
+  })
+
+  test('template instructions may name the memory files they tell the agent to create', async () => {
+    await rig(async r => {
+      const body = 'Save durable facts to `memory/`, one fact per file, with one line each in\n`memory/MEMORY.md`. Write `memory/my-job.md`. Also `memory/other-gone.md`.\n'
+      await r.put('AGENTS.md', body)
+      await rm(join(r.botDir, 'memory', 'notes.md'))
+      const f = (await r.run()).find(x => x.where === 'AGENTS.md')!
+      expect(f.text).toContain('other-gone.md')
+      expect(f.text).not.toContain('MEMORY.md')
+      expect(f.text).not.toContain('my-job.md')
+    })
+  })
+
+  test('a dead memory file that moved to another agent or the shared folder says where', async () => {
+    await rig(async r => {
+      await mkdir(join(r.botDir, '..', 'otherbot', 'memory'), { recursive: true })
+      await writeFile(join(r.botDir, '..', 'otherbot', 'memory', 'split.md'), 'x\n')
+      await mkdir(join(r.botDir, '..', 'shared', 'memory'), { recursive: true })
+      await writeFile(join(r.botDir, '..', 'shared', 'memory', 'common.md'), 'x\n')
+      await mkdir(join(r.botDir, '..', 'twin-a', 'memory'), { recursive: true })
+      await mkdir(join(r.botDir, '..', 'twin-b', 'memory'), { recursive: true })
+      for (const n of ['twin-a', 'twin-b']) await writeFile(join(r.botDir, '..', n, 'memory', 'twin.md'), 'x\n')
+      for (const f of ['about-you.md', 'MEMORY.md', 'my-job.md']) await writeFile(join(r.botDir, '..', 'otherbot', 'memory', f), 'x\n')
+      await r.put('AGENTS.md', 'Read `memory/split.md` and `memory/common.md` and `memory/nowhere.md` and `memory/twin.md` and `memory/about-you.md` and `memory/my-job.md`.\n')
+      const t = (await r.run()).find(x => x.where === 'AGENTS.md')!.text
+      expect(t).toContain("'memory/split.md' (moved: it is now at ../otherbot/memory/split.md")
+      expect(t).toContain('../shared/memory/common.md')
+      expect(t).toContain("'memory/nowhere.md' (no such file or folder)")
+      expect(t).toContain("'memory/twin.md' (no such file or folder)")
+      expect(t).toContain("'memory/about-you.md' (moved: the current layout keeps about-you.md at the brain root, so point at about-you.md)")
+      expect(t).toContain("'memory/my-job.md' (no such file or folder)")
+      expect(t).not.toContain('otherbot/memory/about-you.md')
+    })
+  })
+
+  test('a skill that hard-codes this computer: host name or an absolute home path', async () => {
+    await rig(async r => {
+      await r.skill('deploy-notes', 'Deploy the shop notes', 'Copy to /Users/demo-user/shop/out and ssh demo-host.local. Read ~/shop too.\nExample: /home/you/x\n')
+      await r.skill('clean-one', 'Clean skill', 'Use $HOME and `hostname`.\n')
+      const f = (await r.withHost('demo-host.local')).filter(x => x.check === 'machine')
+      expect(f.map(x => x.where)).toEqual(['.agents/skills/deploy-notes/SKILL.md'])
+      expect(f[0]!.text).toContain('/Users/demo-user/shop/out')
+      expect(f[0]!.text).toContain("'demo-host.local'")
+      expect(f[0]!.text).not.toContain('/home/you')
+      expect(f[0]!.fix).toContain('~/')
+    })
+  })
+
+  test('a folder git does not track at all is not saved', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'syai-nogit-'))
+    const git = (...a: string[]) => Bun.spawnSync(['git', '-C', root, ...a], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
+    git('init', '-q')
+    await mkdir(join(root, 'helperbot'), { recursive: true })
+    await mkdir(join(root, 'trackedbot'), { recursive: true })
+    await writeFile(join(root, 'helperbot', 'AGENTS.md'), 'x\n')
+    await writeFile(join(root, 'trackedbot', 'AGENTS.md'), 'x\n')
+    git('add', 'trackedbot')
+    expect(await folderNotSaved(join(root, 'helperbot'))).toBe(true)
+    expect(await folderNotSaved(join(root, 'trackedbot'))).toBe(false)
+    // A folder with its own .git shows as one untracked entry at the brain root.
+    await mkdir(join(root, 'nestedbot'), { recursive: true })
+    await writeFile(join(root, 'nestedbot', 'AGENTS.md'), 'x\n')
+    Bun.spawnSync(['git', '-C', join(root, 'nestedbot'), 'init', '-q'])
+    Bun.spawnSync(['git', '-C', join(root, 'nestedbot'), 'add', '.'])
+    Bun.spawnSync(['git', '-C', join(root, 'nestedbot'), '-c', 'user.name=a', '-c', 'user.email=a@example.com', 'commit', '-qm', 'x'])
+    expect(await folderNotSaved(join(root, 'nestedbot'))).toBe(true)
+  })
+
+  test('brain-check on the CLI says the folder is not saved, instead of "Nothing is held back"', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'syai-cli-'))
+    const home = join(root, 'home')
+    await mkdir(join(home, 'bots'), { recursive: true })
+    for (const n of ['loosebot', 'nestbot', 'savedbot']) {
+      await mkdir(join(root, 'brain', n), { recursive: true })
+      await writeFile(join(root, 'brain', n, 'AGENTS.md'), 'x\n')
+      await writeFile(join(home, 'bots', `${n}.env`), `BOT_DIR=${join(root, 'brain', n)}\n`)
+    }
+    const g = (dir: string, ...a: string[]) => Bun.spawnSync(['git', '-C', dir, '-c', 'user.name=a', '-c', 'user.email=a@example.com', ...a], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
+    g(join(root, 'brain'), 'init', '-q')
+    g(join(root, 'brain'), 'add', 'savedbot')
+    g(join(root, 'brain', 'nestbot'), 'init', '-q'); g(join(root, 'brain', 'nestbot'), 'add', '.'); g(join(root, 'brain', 'nestbot'), 'commit', '-qm', 'x')
+    // The agent is declared by a link in another repo that tracks the link itself, and the brain is reached through a linked home folder.
+    await mkdir(join(root, 'links'), { recursive: true })
+    await symlink(join(root, 'brain', 'loosebot'), join(root, 'links', 'linkbot'))
+    await symlink(join(root, 'brain'), join(root, 'brain-link'))
+    g(join(root, 'links'), 'init', '-q'); g(join(root, 'links'), 'add', 'linkbot'); g(join(root, 'links'), 'commit', '-qm', 'x')
+    await writeFile(join(home, 'bots', 'linkbot.env'), `BOT_DIR=${join(root, 'links', 'linkbot')}\n`)
+    await writeFile(join(home, 'bots', 'viabot.env'), `BOT_DIR=${join(root, 'brain-link', 'loosebot')}\n`)
+    const env = { PATH: process.env.PATH!, HOME: root, SEEYOURAI_HOME: home }
+    const check = (n: string) => new TextDecoder().decode(Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'src', 'cli.ts'), 'agent', 'brain-check', n], { env }).stdout)
+    await mkdir(join(root, 'brain', 'offbot'), { recursive: true })
+    await writeFile(join(root, 'brain', 'offbot', 'AGENTS.md'), 'x\n')
+    await writeFile(join(home, 'bots', 'offbot.env'), `BOT_DIR=${join(root, 'brain', 'offbot')}\nGIT_SYNC=off\n`)
+    await mkdir(join(root, 'plain', 'freebot'), { recursive: true })
+    await writeFile(join(home, 'bots', 'freebot.env'), `BOT_DIR=${join(root, 'plain', 'freebot')}\nGIT_SYNC=off\n`)
+    const off = check('offbot')
+    expect(off).toContain('offbot: brain sync is off for this agent (GIT_SYNC=off) and its folder is not in git, so nothing in it is saved.')
+    expect(off).toContain('seeyourai agent config offbot set GIT_SYNC=auto')
+    expect(off).not.toContain('every new file in the brain is being committed')
+    expect(check('freebot')).toBe('Brain sync is off for this agent.\n')
+    for (const n of ['loosebot', 'nestbot', 'linkbot', 'viabot']) {
+      const out = check(n)
+      expect(out).toContain("this agent's folder is not in git, so nothing in it is saved")
+      expect(out).not.toContain('Nothing is held back')
+    }
+    expect(check('savedbot')).toContain('Nothing is held back')
+  }, 60000)
 
   test('the CLI table answers: agent verbs, nouns, and nouns with listed verbs', () => {
     expect(cliKnows('agent', 'restart')).toBe(true)
