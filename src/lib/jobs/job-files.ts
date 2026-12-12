@@ -16,7 +16,7 @@ import { changeBoard, loadBoard } from '../bot/board.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { planCard, jobAuthor } from './job-card.ts'
-import { asksForSecret, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, type ToolResult } from './job-tools.ts'
+import { asksForSecret, endsWithQuestion, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange } from './brain-changes.ts'
 import { dropChange, quarantineChange } from './quarantine.ts'
@@ -488,11 +488,14 @@ export function createJobService(o: JobServiceOpts): JobService {
         return { ok: true }
       }
       // done
-      const step = finish(job, worker, { status: 'done', result: call.summary, exitCode: 0, ...(call.blocked ? { blocked: true } : {}) }, now())
+      // A summary that ends on a question, with ask never called: nobody could answer it. Say so where the result is read.
+      const lost = !call.blocked && !(job.questions?.length) && endsWithQuestion(call.summary)
+      const step = finish(job, worker, { status: 'done', result: lost ? `${UNANSWERED_NOTE}\n${call.summary}` : call.summary, exitCode: 0, ...(call.blocked ? { blocked: true } : {}) }, now())
       if (!step.ok) return refuse(step.error, step.status)
-      await save(step.job)
+      const ended = lost ? { ...step.job, unansweredQuestion: true } : step.job
+      await save(ended)
       wake()
-      await toCard(step.job)
+      await toCard(ended)
       return { ok: true, ended: true, outcome: call.blocked ? 'blocked' : 'done' }
     })
   }
@@ -732,7 +735,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     answer: (id, a) => serial(async () => {
       const job0 = await read(id)
       if (!job0) return { ok: false as const, error: 'no such job', status: 404 }
-      if (isFinal(job0.status)) return { ok: false as const, error: `the job has ended (${job0.status}) without asking through the ask tool (a question in plain text ends a job unanswered), so there is nothing to answer; start it again with the answer in the task: seeyourai job run`, status: 409 }
+      if (isFinal(job0.status)) return { ok: false as const, error: `the job has ended (${job0.status}) ${job0.unansweredQuestion ? 'with an unanswered question: it was written in the reply, not asked through the ask tool' : 'without asking through the ask tool (a question in plain text ends a job unanswered)'}, so there is nothing to answer; start it again with the answer in the task: seeyourai job run`, status: 409 }
       const text = a.text.trim()
       if (!text) return { ok: false as const, error: 'an answer needs text', status: 400 }
       if (Buffer.byteLength(text) > TOOL_LIMITS.questionBytes * 2) return { ok: false as const, error: 'the answer is too long', status: 400 }

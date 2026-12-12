@@ -34,7 +34,7 @@ import { findJobApiKey, KeyFileError, KeyRuleError, noKeyMessage } from '../lib/
 import { sdkJobArgs, sdkJobEnv, withKeyHelper } from '../lib/jobs/job-sdk.ts'
 import type { JobTokens, RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { redactSecrets } from '../lib/harness/sdk.ts'
-import type { ToolResult } from '../lib/jobs/job-tools.ts'
+import { withToolReminder, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPackage } from '../lib/jobs/job-store.ts'
 import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '../lib/jobs/agent-package.ts'
 import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
@@ -1064,17 +1064,19 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       grok = { home: gh.dir, profile: GROK_JOB_PROFILE }
     }
 
+    // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
+    const taskText = toolServer && !persistent ? withToolReminder(job.prompt) : job.prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
     const cmd = sdk
       ? {
           args: sdkJobArgs({ selfRun: d.jobSdk ?? defaultSelfRun(d), claudeBin: resolved.bin, settingsFile, cwd: dir, maxBudgetUsd: clampBudget(job.maxBudgetUsd), maxTurns: clampTurns(job.maxTurns), model: job.model, promptFile, toolServer }),
           env: sdkJobEnv(d.env),
-          stdin: job.prompt,
+          stdin: taskText,
         }
       : buildJobCommand({
           harness,
           bin: resolved.bin,
-          prompt: job.prompt,
+          prompt: taskText,
           settingsFile,
           model: resolved.ollama?.model ?? job.model,
           ambient: d.env,
@@ -1094,7 +1096,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     child.stdin.on('error', () => {})
     // An instance keeps its stdin open for the rest of its life: its first turn is the prompt, the rest come from its inbox.
     const userTurn = (text: string): string => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`
-    if (persistent || steer) child.stdin.write(userTurn(job.prompt))
+    if (persistent || steer) child.stdin.write(userTurn(taskText))
     else if (cmd.stdin !== undefined) child.stdin.end(cmd.stdin)
     else child.stdin.end()
     d.onState?.({ job: job.id, state: 'started', pid: child.pid })

@@ -8,10 +8,10 @@ import { StdioMcpServer } from '../../channels/stdio-mcp.ts'
 import { callBridge } from '../lib/jobs/tool-bridge.ts'
 import { TOOL_LIMITS, type ToolResult } from '../lib/jobs/job-tools.ts'
 
-const TOOLS = [
+export const TOOLS = [
   {
     name: 'ask',
-    description: 'Ask the agent you work for a question when you cannot go on without the answer. You are blocked until it is answered, and the answer comes back as this tool\'s result. Ask about the task only; never ask for a password, token, key or login (that raises an alarm and is not answered). If no answer comes in time, the question stays on the card: then call done with blocked=true.',
+    description: 'The ONLY way to ask a question. Whoever started you cannot see anything you write in your reply: a question written as text is lost and the job ends without an answer. If the task says to ask, or you need a choice, a fact or a preference, call this tool. The job waits here until it is answered, and the answer comes back as this tool\'s result. Ask about the task only; never ask for a password, token, key or login (that raises an alarm and is not answered). If no answer comes in time, the question stays on the card: then call done with blocked=true.',
     inputSchema: { type: 'object', properties: { question: { type: 'string', description: 'One clear question, with what you already tried.' } }, required: ['question'] },
   },
   {
@@ -31,7 +31,7 @@ const TOOLS = [
   },
   {
     name: 'done',
-    description: 'End the job. Say what was done and what is missing. Set blocked=true when you stopped because a question went unanswered. The agent checks the work; you never close the card.',
+    description: 'End the job. Say what was done and what is missing. Never end with a question: nobody can answer it once the job is over. If you need input, call ask instead, and call done after the answer. Set blocked=true when you stopped because a question went unanswered. The agent checks the work; you never close the card.',
     inputSchema: { type: 'object', properties: { summary: { type: 'string' }, blocked: { type: 'boolean' } }, required: ['summary'] },
   },
 ]
@@ -61,7 +61,7 @@ function declinedText(r: ToolResult): string {
 export function createJobToolsServer(o: JobToolsOpts): StdioMcpServer {
   const mcp = new StdioMcpServer({ name: 'seeyourai-job-tools', version: '1.0.0' }, {
     capabilities: { tools: {} },
-    instructions: 'You are a job run for an agent. Use `note` for progress, `ask` only when blocked, and `done` when you finish. Everything you send goes to your own agent only.',
+    instructions: 'You are a job run for an agent. Use `note` for progress and `done` when you finish. Whoever started you cannot see questions written in your reply: to ask anything (a choice, a fact, a preference, or when the task tells you to ask), you MUST call `ask`. Everything you send goes to your own agent only.',
   })
   const now = o.now ?? Date.now
   const call = (c: unknown, timeoutMs = 60_000): Promise<ToolResult> => callBridge(o.dir, c, { timeoutMs, ...o.bridge })
