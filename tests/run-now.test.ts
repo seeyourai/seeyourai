@@ -30,7 +30,7 @@ afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, for
 const START = new Date(2026, 11, 9, 14, 0, 0).getTime() // 14:00 local, a day with no quiet hours in it
 const owner = { access: 'full', via: 'session', signIn: true } as const
 
-async function setup(opts: { quiet?: (ms: number) => boolean; tell?: (agent: string, text: string) => Promise<boolean>; labels?: string[] } = {}) {
+async function setup(opts: { quiet?: (ms: number) => boolean; tell?: (agent: string, text: string) => Promise<boolean>; labels?: string[]; ownerNotices?: boolean } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'syai-runnow-'))
   temps.push(home)
   const botDir = join(home, 'brains', 'helperbot')
@@ -55,7 +55,7 @@ async function setup(opts: { quiet?: (ms: number) => boolean; tell?: (agent: str
   const make = (q = opts.quiet) => createJobService({
     home, authDirPath: authDir(home), now: () => now, log: l => logs.push(l),
     botDir: async b => (b === 'helperbot' ? botDir : null), localEnabled: async () => true,
-    notifier, ...(q ? { quiet: q } : {}),
+    notifier, ownerNotices: opts.ownerNotices ?? true, ...(q ? { quiet: q } : {}),
   })
   const jobs = make()
   const post = async (path: string, body: object, ctx: object = owner, svc: JobService = jobs) => {
@@ -300,6 +300,16 @@ describe('the notice text', () => {
 })
 
 describe('told once, at the end, by the harness', () => {
+  test('by default the owner is not told: only the agent gets the mail (it reads it and decides what the owner hears)', async () => {
+    const t = await setup({ ownerNotices: false })
+    const job = await t.start()
+    await t.runToEnd(t.jobs, job.id, { status: 'done' })
+    await t.jobs.flushNotices()
+    expect(t.told).toEqual([])
+    expect(t.mailed.map(m => [m.agent, m.job])).toEqual([['helperbot', job.id]])
+    expect((await t.jobs.get(job.id))!.notice).toMatchObject({ state: 'sent' })
+  })
+
   test('a job that finishes: one notice on the agent\'s channel and one mail from its plus-address, nothing before', async () => {
     const t = await setup()
     const job = await t.start()

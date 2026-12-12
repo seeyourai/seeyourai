@@ -58,6 +58,8 @@ export interface JobServiceOpts {
   notifier?: JobNotifier
   /** Is it quiet hours now (default 21:30 to 07:00 local)? Notices wait for the morning. */
   quiet?: (ms: number) => boolean
+  /** Also tell the owner (web chat line + Telegram) when a card's job ends. Off by default: the job's mail goes to its agent, which reads it and decides what the owner needs to hear; the owner sees that mail as a small row in the chat. */
+  ownerNotices?: boolean
 }
 
 export interface JobService {
@@ -190,6 +192,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     return run
   }
   const quiet = o.quiet ?? inQuietHours
+  const ownerNotices = o.ownerNotices ?? false
   /** Notices decided inside the chain, waiting to go. The `sending` marker is already saved for each. */
   const outbox: { agent: string; /** For the owner; absent = only the mail goes (held for the morning). */ text?: string; ids: string[]; mail?: { job: Job; text: string } }[] = []
   let flushing: Promise<void> = Promise.resolve()
@@ -314,11 +317,11 @@ export function createJobService(o: JobServiceOpts): JobService {
     const botDir = await o.botDir(job.card.bot)
     if (botDir) title = (await loadBoard(botDir, job.card.bot).catch(() => null))?.tasks.find(t => t.id.toLowerCase() === job.card!.id.toLowerCase())?.title
     const text = noticeText({ job, kind, ...(title ? { title } : {}), events })
-    const held = quiet(now())
+    const held = ownerNotices && quiet(now())
     const next: Job = { ...job, notice: { state: held ? 'held' : 'sending', at: now(), text } }
     await save(next)
     // Held: only the mail goes now; the owner's message waits (see releaseHeld).
-    outbox.push({ agent: job.card.bot, ...(held ? {} : { text }), ids: held ? [] : [job.id], mail: { job: next, text } })
+    outbox.push({ agent: job.card.bot, ...(ownerNotices && !held ? { text } : {}), ids: held ? [] : [job.id], mail: { job: next, text } })
     return next
   }
 
