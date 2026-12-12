@@ -355,6 +355,8 @@ Full guide: [Instances you can talk to](WORKERS-INSTANCES.md).
 
 A job asked for by an agent goes with a small read-only package of that agent: its instructions, skills, the card, the list of its MCP servers and the memory notes the rules pick. The worker checks the package hash before unpacking it.
 
+**Which notes and skills.** Notes the card links and notes marked `package: always` go first. The other notes `MEMORY.md` links are ordered by relevance to the job (word overlap between the job's brief and card title and description and each note's name, description and index line; `feedback` notes get a small boost; ties keep index order) and fill the rest of the byte and note limits. A skill whose front matter says `package: never` (or `metadata: package: never`) is never sent.
+
 **Standing worker instructions.** If the agent's folder has `jobs/WORKER.md` (plain markdown), its text goes into every package the agent sends, as `WORKER.md`, and the job sees it as standing instructions from its agent: after the agent's own instructions, before the task. An empty or missing file adds nothing. Up to 16 KB goes in; past that the file is cut at a line break and the package shows a warning. The Package tab lists it as "Standing worker instructions". Use it for whatever you want every worker to do right now, for example "end your answer with a Worker feedback section".
 
 Full guide: [The agent package](WORKERS-AGENT-PACKAGE.md).

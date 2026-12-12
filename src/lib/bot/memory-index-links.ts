@@ -7,11 +7,12 @@ const LINE_RETIRED = /🗄️|\b(?:SUPERSEDED|RETIRED|DEAD)\b|\([Hh]istorical\)/
 const HEADING_RETIRED = /^#{1,6}\s.*(historical|archive)/i
 const LINK_RE = /\[([^\]]*)\]\(([^)#?\s]+?)\.md\)|\[\[([^\]|#]+)\]\]/g
 
-export interface IndexLink { slug: string; retired: boolean }
+export interface IndexLink { slug: string; retired: boolean; /** The first index line that links it. */ line: string }
 
 /** Linked slugs in first-seen order. A note is retired only if every place the index links it marks it retired. */
 export function indexLinks(index: string): IndexLink[] {
   const found = new Map<string, boolean>()
+  const lines = new Map<string, string>()
   let inRetiredSection = false
   for (const line of index.split('\n')) {
     if (/^#{1,6}\s/.test(line)) inRetiredSection = HEADING_RETIRED.test(line)
@@ -23,7 +24,8 @@ export function indexLinks(index: string): IndexLink[] {
       const struck = m[1] !== undefined && /^\s*~~[\s\S]*~~\s*$/.test(m[1])
       const retired = lineRetired || struck
       found.set(slug, (found.get(slug) ?? true) && retired)
+      if (!lines.has(slug)) lines.set(slug, line)
     }
   }
-  return [...found].map(([slug, retired]) => ({ slug, retired }))
+  return [...found].map(([slug, retired]) => ({ slug, retired, line: lines.get(slug) ?? '' }))
 }

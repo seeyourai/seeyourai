@@ -14,7 +14,8 @@
 // The harness chooses what goes in, by rules, never a model:
 //   1. a note whose front matter says `package: always`
 //   2. a note the card links with [[slug]]
-//   3. unless `--memory none`: the notes the agent's MEMORY.md links, in its order, while they fit the memory limits
+//   3. unless `--memory none`: the notes the agent's MEMORY.md links (not the ones it marks retired), the most relevant to the job first
+//      (word overlap with the brief and the card; feedback notes get a small boost; ties keep index order), while they fit the memory limits
 //   4. a note named when the job is made (`--memory slug,slug`; `shared:slug` for the shared tier)
 // Never in: a restart handoff, a note marked `private: true`, anything outside the agent's folder
 // (the shared tier only when named), a link. The one exception: a SKILL is followed when it is a link to a skill folder
@@ -33,6 +34,7 @@
 // /agent-skills:<name> (verified on Claude Code 2.1.346 with --setting-sources ''). Another harness reads the text. A package is good for 3 hours (PACKAGE_TTL_MS) from the moment it is built.
 
 import { indexLinks } from '../bot/memory-index-links.ts'
+import { rankByRelevance, type RelevanceNote } from './memory-relevance.ts'
 import { createHash } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath } from 'node:fs/promises'
@@ -513,6 +515,12 @@ async function skillsOf(root: string, warnings: string[], o: { brainRoot?: strin
       src = f.real
     } else if (!st.isDirectory()) continue
     else src = await realpath(src)
+    // `package: never` (or `metadata.package: never`) in the skill's front matter keeps it out of a package.
+    const skillFile = (await readdir(src).catch(() => [] as string[])).find(isSkillFile)
+    if (skillFile) {
+      const head = await readFile(join(src, skillFile), 'utf8').catch(() => '')
+      if (/^never$/i.test((frontmatter(head).package ?? '').trim())) continue
+    }
     const mine: TarFile[] = []
     try { await walk(src, name, mine, 0, warnings, { root, agents, brain: brainDir, skillRoot: src, stack: [src], visited: new Set([src]), budget }); out.push(...mine) } catch (e) {
       if (!(e instanceof SkillRefused)) throw e
@@ -610,7 +618,7 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[] },
+  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[] },
 ): Promise<BuiltPackage> {
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
@@ -707,8 +715,9 @@ export async function buildAgentPackage(
     const idx = await readPlain(join(own, 'MEMORY.md'), PACKAGE_LIMITS.importBytes, 'memory/MEMORY.md').catch(() => null)
     const order: string[] = []
     const retiredSlugs = new Set<string>()
-    for (const { slug, retired } of indexLinks(idx?.toString('utf8') ?? '')) {
-      if (slug !== 'MEMORY' && SLUG_RE.test(slug) && !/^shared-/i.test(slug) && !order.includes(slug)) { order.push(slug); if (retired) retiredSlugs.add(slug) }
+    const lineOf = new Map<string, string>()
+    for (const { slug, retired, line } of indexLinks(idx?.toString('utf8') ?? '')) {
+      if (slug !== 'MEMORY' && SLUG_RE.test(slug) && !/^shared-/i.test(slug) && !order.includes(slug)) { order.push(slug); lineOf.set(slug, line); if (retired) retiredSlugs.add(slug) }
     }
     // Priority: the always/card-linked notes first (MEMORY.md order, notes it does not list after, then user > feedback > project > reference), then the other linked notes.
     const typeRank = (n: Note) => { const i = ['user', 'feedback', 'project', 'reference'].indexOf((n.fm.type ?? '').trim().toLowerCase()); return i < 0 ? 4 : i }
@@ -716,7 +725,15 @@ export async function buildAgentPackage(
     const firstOnes = [...wantedNotes.entries()].sort(([a, x], [b, y]) => pos(a) - pos(b) || typeRank(x) - typeRank(y) || a.localeCompare(b)).map(([k]) => k)
     // A note the index marks retired or historical takes no default slot (one named with --memory, or wanted by the card or `package: always`, still goes in).
     const retiredLeft = order.filter(x => retiredSlugs.has(x) && !wantedNotes.has(x) && !picked.has(x))
-    const queue = [...firstOnes, ...order.filter(x => !wantedNotes.has(x) && !retiredLeft.includes(x))]
+    // The rest by relevance to the job (brief + card title and description; feedback notes get a small boost; ties keep index order).
+    const rest = order.filter(x => !wantedNotes.has(x) && !retiredLeft.includes(x))
+    const jobText = [o.brief ?? '', card?.title ?? '', card?.description ?? ''].join('\n')
+    const cand: RelevanceNote[] = []
+    for (const slug of rest) {
+      const n = picked.get(slug) ?? await readNote(own, slug).catch(() => null)
+      cand.push({ slug, ...(n?.fm.name ? { name: n.fm.name } : {}), ...(n?.fm.description ? { description: n.fm.description } : {}), indexLine: lineOf.get(slug) ?? '', ...(n?.fm.type ? { type: n.fm.type } : {}) })
+    }
+    const queue = [...firstOnes, ...rankByRelevance(cand, jobText)]
     // Sized in bytes, the way the final check counts: each note, its real index line, the index header and the shared index.
     let used = memoryBytesOf([...picked.entries()], sharedIndex)
     const skipped: string[] = []
