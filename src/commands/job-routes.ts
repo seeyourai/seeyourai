@@ -41,6 +41,7 @@ import { cardBrief } from '../lib/jobs/job-card.ts'
 import { cardTier, cardWorker, inProgressLane } from '../lib/jobs/card-where.ts'
 import { buildAgentPackage, describePackage, PackageError, parseMemoryList, type BuiltPackage } from '../lib/jobs/agent-package.ts'
 import type { BoardTask } from '../lib/bot/board-model.ts'
+import { loadAllowedHosts, saveAllowedHosts, validateAllowHosts } from '../lib/jobs/allow-hosts.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
 import { parseTier, readTierRoutes, resolveTier, TIER_ROUTES, type TierRoutes } from '../lib/jobs/model-tiers.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
@@ -217,6 +218,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         id: got.job.id, prompt: got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
         ...(got.job.repo ? { repo: got.job.repo } : {}),
         ...(got.job.ref ? { ref: got.job.ref } : {}),
+        ...(got.job.allowHosts?.length ? { allowHosts: got.job.allowHosts } : {}),
         ...(got.job.harness ? { harness: got.job.harness } : {}),
         ...(got.job.model ? { model: got.job.model } : {}),
         ...(got.job.runner === 'agent-sdk' ? { runner: 'agent-sdk', ...(got.job.maxBudgetUsd ? { maxBudgetUsd: got.job.maxBudgetUsd } : {}), ...(got.job.maxTurns ? { maxTurns: got.job.maxTurns } : {}) } : {}),
@@ -541,6 +543,17 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'POST') return no('POST only', 405)
     return previewPlacement(req, o)
   }
+  if (p === '/api/jobs/allowed-hosts') {
+    // The hosts any agent may ask a job to reach; the owner's signed-in session changes the list.
+    if (req.method === 'GET') return Response.json({ hosts: await loadAllowedHosts(homeOf(o)) }, nostore)
+    if (req.method !== 'POST') return no('GET or POST only', 405)
+    const refused = requireOwnerSession(ctx)
+    if (refused) return refused
+    const v = validateAllowHosts((await body(req))?.hosts)
+    if (!v.ok) return no(v.error, 400)
+    await saveAllowedHosts(homeOf(o), v.hosts)
+    return Response.json({ hosts: v.hosts }, nostore)
+  }
   if (p === '/api/jobs/credit') {
     // Which tool is out of credit on which computer (from the meters already read): the pickers grey those out.
     if (req.method !== 'GET') return no('GET only', 405)
@@ -706,6 +719,9 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     if (!vf.ok) return no(vf.error, 400)
     ref = vf.ref
   }
+  const va = validateAllowHosts(b.allowHosts)
+  if (!va.ok) return no(va.error, 400)
+  const allowHosts = va.hosts
   let harness: JobHarness | undefined
   if (b.harness !== undefined) {
     if (typeof b.harness !== 'string') return no('harness must be a string', 400)
@@ -749,6 +765,16 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
       if (worker === LOCAL_WORKER) return no(`jobs on this computer run with ${LOCAL_HARNESSES.join(' or ')} only: use a worker computer for ${harness}`, 400)
       if (!grant) { const full = requireFullScope(ctx); if (full) return full }
     }
+  }
+  // Network hosts: only for the tools whose sandbox is the one that carries them, never for a job on outside input,
+  // and a host off the install-wide list needs the owner's signed-in session (an agent may ask only for listed ones).
+  if (allowHosts.length) {
+    const h = harness ?? 'claude'
+    if (h !== 'claude' && h !== 'ollama') return no(`--allow-host works for Claude Code and Ollama jobs only; ${h} runs under its own sandbox and would ignore it`, 400)
+    if (label) return no('a job on outside input (an outside label) cannot be given network hosts', 403)
+    const listed = await loadAllowedHosts(homeOf(o))
+    const extra = allowHosts.filter(x => !listed.includes(x))
+    if (extra.length && ownerSessionRefusal(ctx) !== null) return no(`only the owner's signed-in session may allow ${extra.join(', ')} (agents may ask for: ${listed.join(', ')}). Ask the owner, or start the job from the dashboard`, 403, { reason: 'owner-only' })
   }
   // A tool named (or implied) with no credit left on the computer it would run on: fail now with the meter's reason, not after a start.
   if (harness && !placed) {
@@ -802,6 +828,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
     ...(repo ? { repo } : {}),
     ...(ref ? { ref } : {}),
+    ...(allowHosts.length ? { allowHosts } : {}),
     ...(harness ? { harness } : {}),
     ...(model ? { model } : {}),
     ...(tier ? { tier } : {}),

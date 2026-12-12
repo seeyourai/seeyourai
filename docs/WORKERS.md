@@ -117,8 +117,13 @@ seeyourai job cancel <id>
 seeyourai job list [--card SYA-12]
 ```
 
-- `--repo URL [--ref BRANCH]` checks out a fresh `git worktree` for the job from a shared clone
-  under `<home>/worker/repos/` (fetched before the job starts, outside the sandbox). Only
+- `--repo URL [--ref BRANCH]` gives the job its own clone, made from a shared clone
+  under `<home>/worker/repos/` (fetched before the job starts, outside the sandbox). The job's
+  clone is self-contained (the objects are copied, nothing points back into the worker's private
+  folders), so `git log`, `git diff`, `git checkout origin/<branch>` (every branch of the repo is
+  fetched, so a pull request branch works) and `git commit` all run inside the job. Its `origin`
+  is the real repo URL, but the job has no credentials and no network by default, so it cannot
+  fetch or push on its own; anything it needs from the remote is fetched before it starts. Only
   `http(s)` and `ssh` URLs are allowed; `file://` and local paths are refused.
   The setup steps show in `job logs` ("Fetching git@github.com:org/app.git (first time: a full
   clone)", "Fetched in 48 s", "Checked out main at abc1234"), and the job keeps its heartbeat
@@ -127,7 +132,29 @@ seeyourai job list [--card SYA-12]
   prompts, and ssh runs in batch mode, so an unknown host key or a key with a passphrase fails at
   once with git's error as the reason. Add the host to the worker's `known_hosts` first. Each
   clone or fetch has its own 15-minute limit, apart from the job's. Every job gets a fresh
-  worktree, so dependencies are not cached between jobs.
+  clone, so dependencies are not cached between jobs.
+- `--allow-host HOST` (repeatable, for example `--allow-host github.com --allow-host pypi.org`) lets
+  the job's sandbox reach those hosts, and only those. The default is no network at all. A host is a
+  plain name with a dot (no address, wildcard, port or path), at most 20, and never a name that
+  reaches this computer or its private network (`localhost`, `.local`, `.internal`, `.home.arpa`,
+  `.ts.net`, wildcard-DNS services such as `nip.io`). Before the job starts, the worker resolves each
+  host and refuses the job if any address of it is loopback, private, link-local, shared (100.64/10),
+  unique-local or unspecified; the sandbox resolves again when the job connects, so this is a check,
+  not a pin. Any agent may ask for the hosts on the install-wide list (`GET /api/jobs/allowed-hosts`),
+  which is empty until the owner adds to it from a signed-in session
+  (`POST /api/jobs/allowed-hosts {"hosts": ["github.com", "pypi.org"]}`). Any other host needs the
+  owner's signed-in session. What listing a host opens: every job that asks for it can send out
+  whatever it can read to that host, and a Claude Code job holds the worker's sign-in token when the
+  worker uses one. Only list hosts you would let any agent's job write to. A job started on outside input
+  (an outside label such as `mail`) cannot be given hosts. Only Claude Code and Ollama jobs take it;
+  for the other tools the request is refused, since they run under their own sandbox. `job status`
+  shows the hosts ("network: github.com, pypi.org") and the job's log says it at the start. A job given hosts
+  also loses the rest of the worker user's home, except program and cache folders for toolchains
+  (`.bun`, `.nvm`, `.volta`, `.pyenv`, `.rustup`, `.deno`, `.sdkman`, `.asdf`, `.rbenv`, `.cache`, `.npm`, `go`,
+  `.local/bin`, `.cargo/bin`, `.cargo/registry`); shell histories, registry and cloud logins,
+  `~/Library` and other checkouts are unreadable. This lists what exists when the job starts. The
+  worker's ssh keys, tokens and git/npm/docker/kube settings are unreadable to every job, so a private
+  repo is fetched by the worker before the job starts.
 - `--harness claude|antigravity|grok|codex|ollama [--model M]` picks the agent tool for the job (default
   `claude`). If that harness is not installed on the worker, the job fails at the start.
 - Grok jobs use `--always-approve` with the job folder as the working directory, and their own Grok
@@ -473,12 +500,16 @@ A job **can**:
 
 A job **cannot**:
 
-- write anywhere outside its own folder,
+- write anywhere outside its own folder, or read the folders (and agent packages) of other jobs that
+  already exist when it starts; a job started later cannot be hidden from an older one,
 - read the worker's seeyourai home, its agents' folders, or the usual secret places (`~/.ssh`,
-  `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`),
+  `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`, `~/.gitconfig`, `~/.git-credentials`, `~/.netrc`,
+  `~/.npmrc`, `~/.docker`, `~/.kube`),
 - see the worker's environment, apart from a short list it needs to run (`HOME`, `PATH`, the
   locale, proxy settings, Claude Code's login). In particular, no agent tokens, no `SEEYOURAI_*`
-  settings, no `GH_TOKEN` and no API keys,
+  settings, no `GH_TOKEN` and no API keys. Claude Code's own login (`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR`) goes
+  only to Claude Code jobs, which need it to sign in (so a Claude Code job that is also given network hosts could send it out; give
+  such a job to a worker that signs in with its keychain login rather than a token). git in a job is told to run no hooks and no file-system monitor,
 - load `CLAUDE.md` or skills of the worker or its agents, or any plugins, hooks or MCP servers other than its own job tools (only the
   agent's own package, above, as text). That means no Telegram, no mail and no dashboard tools,
 - ask anyone for permission (anything not allowed is refused), use the web tools (WebFetch, WebSearch), or keep a session.

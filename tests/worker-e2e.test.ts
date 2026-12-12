@@ -8,9 +8,9 @@
 //   package job  : --bot --card --memory  -> what of the agent reached the job, ask-back, the result on the card
 //   repo job     : --repo (a local bare repo served over http) --card -> git log / checkout / commit inside the job's sandbox
 //
-// KNOWN FAILURES on main when this was written (test.failing, so the fix flips them and bun says so):
-//   - git in the sandbox: the job's .git points into <worker home>/worker/repos, which the sandbox denies reading
-//     ("not a git repository") and writing; fixed by PR fix/worker-jobs-work.
+// Git in the sandbox used to fail ("not a git repository": the job's .git pointed into <worker home>/worker/repos, which the sandbox
+// denies); a job now has its own self-contained clone, and those cases are ordinary tests (macOS only: the sandbox stand-in).
+// KNOWN FAILURES that remain (test.failing, so the fix flips them and bun says so):
 //   - ask-back: reported to fail with ECONNRESET; it does NOT reproduce on one machine (it passes here), so it stays a plain test.
 //   - what the agent package lacks (live skills, the agent's MCP config, a shared index): listed in the inventory table.
 //
@@ -50,8 +50,6 @@ const fakeVoice = {
 const REPO_ROOT = join(import.meta.dir, '..')
 const STEERING_ON_MAIN = /case 'say'/.test(await readFile(join(REPO_ROOT, 'src/commands/job-cli.ts'), 'utf8'))
 const HAS_SANDBOX = process.platform === 'darwin'
-// Bun cannot chain .skipIf on test.failing: pick the function up front (the sandbox stand-in is macOS only; elsewhere these skip).
-const failingOnMac = HAS_SANDBOX ? test.failing : test.skip
 
 // ---------------------------------------------------------------- the agent, invented
 
@@ -327,10 +325,9 @@ describe('2. git inside the job\'s real sandbox (repo job)', () => {
     expect(get<string[]>(world.report.repo, 'allowWrite')?.length).toBeGreaterThan(0)
     expect((get<string[]>(world.report.repo, 'denyRead') ?? []).some(d => d.endsWith('/worker'))).toBe(true)
   })
-  // KNOWN FAILURE on main: "fatal: not a git repository: <worker home>/worker/repos/<hash>/worktrees/<job>" (the job's .git points into a denied folder).
-  failingOnMac('git log works', () => { expect(step('git log')?.code).toBe(0) })
-  failingOnMac('git checkout <branch> works', () => { expect(step('git checkout feature-x')?.code).toBe(0) })
-  failingOnMac('a commit works', () => { expect(step('echo more')?.code).toBe(0) })
+  test.skipIf(!HAS_SANDBOX)('git log works', () => { expect(step('git log')?.code).toBe(0) })
+  test.skipIf(!HAS_SANDBOX)('git checkout <branch> works', () => { expect(step('git checkout feature-x')?.code).toBe(0) })
+  test.skipIf(!HAS_SANDBOX)('a commit works', () => { expect(step('echo more')?.code).toBe(0) })
   test('the checkout itself was made (outside the sandbox, from the http repo)', () => {
     expect(world.repoLogs).toMatch(/Checked out main at /)
   })

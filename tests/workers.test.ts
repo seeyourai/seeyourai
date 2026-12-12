@@ -12,17 +12,17 @@ import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
 // No real `claude`, Tailscale, daemon on 4300, or home: everything is a temp folder and a fake.
 
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir, digest, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
 import { createGate } from '../src/lib/access/gate.ts'
 import { createNodeIdentifier, type Tailnet, type TailnetNode } from '../src/lib/access/host-credential.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { buildJobCommand, jobArgs, jobEnv, jobSettings, JOB_TOOLS, normalizeJobHarness, privatePlaces, tmuxSocketDirs, validateJobModel } from '../src/lib/jobs/job-command.ts'
+import { buildJobCommand, jobArgs, jobEnv, jobSettings, JOB_TOOLS, normalizeJobHarness, privatePlaces, tmuxSocketDirs, validateAllowHosts, validateJobModel } from '../src/lib/jobs/job-command.ts'
 import { createJobService, type JobService } from '../src/lib/jobs/job-files.ts'
 import { NOTE_EVERY_MS } from '../src/lib/jobs/job-card.ts'
-import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, validateRepoRef, validateRepoUrl } from '../src/lib/jobs/repo.ts'
+import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, urlWithoutPassword, validateRepoRef, validateRepoUrl } from '../src/lib/jobs/repo.ts'
 import { commandAuditPath, commandProof, commandsDir, COMMAND_TIMEOUT_MS, createWorkerCommandService, WORKER_BUSY, type WorkerCommand, type WorkerCommandClaim, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
 import { createWorkerVerifier } from '../src/lib/jobs/worker-auth.ts'
 import { inviteWorker, workerBindHost, workerEndpoint, type WorkerEndpoint } from '../src/lib/jobs/worker-invite.ts'
@@ -666,7 +666,7 @@ describe('how a job runs', () => {
       GH_TOKEN: 'g', GITHUB_TOKEN: 'g', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'http://evil.example', ANTHROPIC_AUTH_TOKEN: 'a',
       BOT_NAME: 'helperbot', BOT_DIR: '/b', NOTIFY_CMD: 'x', TMUX: '/t', TMUX_PANE: '%1', SSH_AUTH_SOCK: '/agent', AWS_SECRET_ACCESS_KEY: 's', OPENAI_API_KEY: 'o',
     })
-    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_AUTOUPDATER', 'HOME', 'LANG', 'PATH', 'USER'])
+    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_AUTOUPDATER', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_VALUE_1', 'HOME', 'LANG', 'PATH', 'USER'])
   })
 
   test('settings: the sandbox is required, writes only in the job folder, private places unreadable', () => {
@@ -2048,10 +2048,85 @@ describe('code for the job: repo URL validation and shared worktrees', () => {
     expect(await readFile(join(job2Dir, 'hello.txt'), 'utf8')).toBe('v2-branch\n')
 
     // Cleanup removes the job worktree folders safely and leaves the shared clone intact.
+    expect((await stat(join(job1Dir, '.git'))).isDirectory()).toBe(true) // its own, not a link into the shared clone
     expect(await removeJobDir(workerHome, 'j-repo0001', [])).toEqual({ removed: true })
     expect(await removeJobDir(workerHome, 'j-repo0002', [])).toEqual({ removed: true })
     await pruneJobWorktree(wt1.cloneDir)
     expect((await stat(join(wt1.cloneDir, 'HEAD'))).isFile()).toBe(true)
+  })
+})
+
+describe('a repo job works with git inside its own checkout', () => {
+  test('log, another fetched branch, a commit; nothing points into the shared clone', async () => {
+    const workerHome = await temp('repo-self')
+    const srcRepo = await temp('src-self')
+    const git = (args: string[]) => execCapture(['git', ...args])
+    const who = ['-c', 'user.email=test@example.com', '-c', 'user.name=Test']
+    await git(['-C', srcRepo, 'init', '-b', 'main'])
+    await writeFile(join(srcRepo, 'a.txt'), 'main\n')
+    await git(['-C', srcRepo, 'add', 'a.txt'])
+    await git(['-C', srcRepo, ...who, 'commit', '-m', 'init'])
+    await git(['-C', srcRepo, 'checkout', '-b', 'pr/demo'])
+    await writeFile(join(srcRepo, 'a.txt'), 'pr\n')
+    await git(['-C', srcRepo, ...who, 'commit', '-am', 'pr work'])
+    await git(['-C', srcRepo, 'checkout', 'main'])
+
+    const dir = await makeJobDir(workerHome, 'j-self0001')
+    const other = await makeJobDir(workerHome, 'j-self0002')
+    const steps: string[] = []
+    const w = await prepareJobWorktree({ home: workerHome, jobDir: dir, repo: srcRepo, allowLocal: true, onStep: t => steps.push(t) })
+    expect(steps.some(t => /^Checked out the default branch at [0-9a-f]{7,}$/.test(t))).toBe(true) // a short hash, not 'its latest commit'
+    await prepareJobWorktree({ home: workerHome, jobDir: other, repo: srcRepo, ref: 'pr/demo', allowLocal: true })
+    // Hide the shared clone, as the job's sandbox does: git in the job must not need it.
+    await rename(w.cloneDir, `${w.cloneDir}.hidden`)
+    try {
+      expect((await git(['-C', dir, 'log', '--oneline'])).stdout).toContain('init')
+      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('main\n')
+      const co = await git(['-C', dir, 'checkout', '--quiet', 'origin/pr/demo'])
+      expect(co.code).toBe(0)
+      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('pr\n')
+      await writeFile(join(dir, 'b.txt'), 'new\n')
+      await git(['-C', dir, 'add', 'b.txt'])
+      expect((await git(['-C', dir, ...who, 'commit', '-m', 'job work'])).code).toBe(0)
+      expect((await git(['-C', dir, 'config', 'demo.key', 'v'])).code).toBe(0) // .git/config is writable
+      expect((await git(['-C', dir, 'remote', 'get-url', 'origin'])).stdout.trim()).toBe(srcRepo)
+      // Objects were copied, not hardlinked or borrowed: nothing in the job's .git names the shared clone.
+      expect((await readFile(join(dir, '.git', 'config'), 'utf8')).includes(w.cloneDir)).toBe(false)
+      expect(await stat(join(dir, '.git', 'objects', 'info', 'alternates')).then(() => true, () => false)).toBe(false)
+    } finally {
+      await rename(`${w.cloneDir}.hidden`, w.cloneDir)
+    }
+  })
+
+  test('the origin URL a job sees carries no password', () => {
+    expect(urlWithoutPassword('https://user:tok3n@git.example.com/org/app.git')).toBe('https://git.example.com/org/app.git')
+    expect(urlWithoutPassword('git@git.example.com:org/app.git')).toBe('git@git.example.com:org/app.git')
+  })
+})
+
+describe('--allow-host: the job network allowlist', () => {
+  test('hosts are plain names, lowercased, de-duplicated; addresses, wildcards, ports and paths are refused', () => {
+    expect(validateAllowHosts(['GitHub.com', 'pypi.org', 'github.com'])).toEqual({ ok: true, hosts: ['github.com', 'pypi.org'] })
+    expect(validateAllowHosts(undefined)).toEqual({ ok: true, hosts: [] })
+    for (const bad of ['127.0.0.1', '10.0.0.5', 'localhost', '*.example.com', '*', 'example.com:8080', 'https://example.com', 'example.com/x', 'a b.com', '', 'demo-host.local.1']) {
+      expect(validateAllowHosts([bad]).ok).toBe(false)
+    }
+    expect(validateAllowHosts('github.com').ok).toBe(false)
+    expect(validateAllowHosts(Array.from({ length: 21 }, (_, i) => `h${i}.example.com`)).ok).toBe(false)
+  })
+
+  test('only the named hosts land in the sandbox settings; none by default', () => {
+    const base = { jobDir: '/w/jobs/j-x', privateDirs: ['/w/worker'] }
+    expect(JSON.stringify(jobSettings(base))).not.toContain('allowedDomains')
+    expect(JSON.stringify(jobSettings({ ...base, allowHosts: [] }))).not.toContain('network')
+    const s = jobSettings({ ...base, allowHosts: ['github.com', 'pypi.org'] }) as { sandbox: { network: unknown } }
+    expect(s.sandbox.network).toEqual({ allowedDomains: ['github.com', 'pypi.org'] })
+  })
+
+  test("other jobs' folders are private places; this job's own is not", () => {
+    const p = privatePlaces({ jobDir: '/w/jobs/j-a', userHome: '/h', seeyouraiHome: '/w', homeEntries: ['jobs'], botDirs: [], otherJobDirs: ['/w/jobs/j-b', '/w/jobs/j-c'] })
+    expect(p).toContain('/w/jobs/j-b')
+    expect(p).not.toContain('/w/jobs/j-a')
   })
 })
 

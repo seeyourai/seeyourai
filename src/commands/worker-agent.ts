@@ -24,7 +24,8 @@ import { newWorkerKeys, parseJoinLink, peekCert, pinFingerprint, pinnedTls, prob
 import { normalizeShortCode } from '../lib/jobs/worker-tokens.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
 import { parseOllamaTags, runOllamaTags, sameOllamaModel } from '../lib/harness/ollama-models.ts'
-import { buildJobCommand, findHarnessBin, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
+import { buildJobCommand, findHarnessBin, homeDenyEntries, validateAllowHosts, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
+import { refusedHosts, type HostResolver } from '../lib/jobs/allow-hosts.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { checkInit, noticeNewCommands } from '../lib/jobs/init-guard.ts'
@@ -376,6 +377,8 @@ export interface RunDeps {
   botDirs: string[]
   /** Where this job's folder goes (default `<home>/jobs`); the runner for this computer's own jobs gives each slot its own root. */
   jobsRoot?: string
+  /** How hosts a job is allowed to reach are resolved before it starts (tests give their own). */
+  resolveHost?: HostResolver
   /** More places the job may not read (the local runner: the job store and the other slots' folders). */
   extraPrivate?: string[]
   /** Only these harnesses may run (the local runner: claude and ollama); any other fails the job. */
@@ -447,6 +450,9 @@ const WORKER_RETRY_MS = 1000
 
 /** How long past the long poll's own wait a poll may go unanswered before its connection is taken as dead. */
 export const POLL_GRACE_MS = 30_000
+/** The hosts a job may reach, as the primary sent them; anything not a plain host name is dropped (less network, never more). */
+const allowHostsOf = (raw: unknown): string[] => { const v = validateAllowHosts(raw); return v.ok ? v.hosts : [] }
+
 export const pollDeadlineMs = (waitS: number): number => waitS * 1000 + POLL_GRACE_MS
 
 function oneLine(s: string, max = 140): string {
@@ -478,6 +484,8 @@ export interface WorkerJobPayload {
   jobKey: string
   repo?: string
   ref?: string
+  /** Hosts the job's sandbox may reach; none when absent. */
+  allowHosts?: string[]
   harness?: JobHarness
   model?: string
   /** The runner the card or agent chose; absent = Claude Code (`claude -p`). */
@@ -578,7 +586,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -617,6 +625,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           jobKey: j.jobKey,
           ...(typeof j.repo === 'string' ? { repo: j.repo } : {}),
           ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
+          ...(allowHostsOf(j.allowHosts).length ? { allowHosts: allowHostsOf(j.allowHosts) } : {}),
           ...(harness ? { harness } : {}),
           ...(typeof j.model === 'string' ? { model: j.model } : {}),
           ...(j.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(typeof j.maxBudgetUsd === 'number' ? { maxBudgetUsd: j.maxBudgetUsd } : {}), ...(typeof j.maxTurns === 'number' ? { maxTurns: j.maxTurns } : {}) } : {}),
@@ -912,6 +921,17 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     log(`job ${job.id}: runner Agent SDK, billed to the API key from ${found.from}`)
   }
 
+  // Hosts the job may reach must not lead to this computer or its private network: resolved now, before anything is set up.
+  const wantHosts = allowHostsOf(job.allowHosts)
+  if (wantHosts.length) {
+    const bad = await refusedHosts(wantHosts, d.resolveHost)
+    if (bad.length) {
+      for (const b of bad) log(`job ${job.id}: refused host ${b.host}: ${b.why}`)
+      await failEarly(`the job asked for network hosts this worker refuses: ${bad.map(b => `${b.host} (${b.why})`).join('; ')}`)
+      return 'ok'
+    }
+  }
+
   let dir: string
   try {
     dir = await makeJobDir(d.home, job.id, d.jobsRoot)
@@ -988,9 +1008,25 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The run folder exists before the places a job may not read are listed from the home, so it is always among them.
     await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
     const real = async (p: string) => realpath(p).catch(() => p)
-    const privateDirs = privatePlaces({ jobDir: dir, userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')], tmuxDirs: await Promise.all(tmuxSocketDirs({ uid: process.getuid?.() ?? 0, platform: process.platform, tmuxTmpdir: d.env.TMUX_TMPDIR }).map(real)) })
+    // Other jobs' folders (their checkouts) are private to them: a job reads only its own.
+    const jobsRootReal = await real(d.jobsRoot ?? workerJobsRoot(d.home))
+    const otherJobs = (await readdir(jobsRootReal).catch(() => [] as string[])).filter(n => !n.startsWith('.') && !n.startsWith(job.id))
+    // Other jobs' agent packages too (this job's own is read through its own folder name).
+    const pkgRootReal = await real(pkgRoot)
+    const otherPackages = (await readdir(pkgRootReal).catch(() => [] as string[])).filter(n => n !== job.id)
+    const otherJobPaths = [...otherJobs.map(n => join(jobsRootReal, n)), ...otherPackages.map(n => join(pkgRootReal, n))]
+    const otherJobSet = new Set(otherJobPaths)
+    // A job that may reach the network gets the rest of the user's home closed too (homeDenyEntries).
+    const wantNet = allowHostsOf(job.allowHosts).length > 0
+    const userReal = await real(d.userHome)
+    const homeLs = wantNet ? await readdir(userReal).catch(() => [] as string[]) : []
+    const homeKids: Record<string, string[]> = {}
+    if (wantNet) for (const k of ['.local', '.cargo']) if (homeLs.includes(k)) homeKids[k] = await readdir(join(userReal, k)).catch(() => [] as string[])
+    const privateDirs = privatePlaces({ jobDir: dir, otherJobDirs: otherJobPaths, ...(wantNet ? { extraDirs: homeDenyEntries({ userHome: userReal, entries: homeLs, children: homeKids }) } : {}), userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')], tmuxDirs: await Promise.all(tmuxSocketDirs({ uid: process.getuid?.() ?? 0, platform: process.platform, tmuxTmpdir: d.env.TMUX_TMPDIR }).map(real)) })
     await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
-    const settings = jobSettings({ jobDir: dir, privateDirs, ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer })
+    const allowHosts = allowHostsOf(job.allowHosts)
+    if (allowHosts.length) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
+    const settings = jobSettings({ jobDir: dir, privateDirs, ...(allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer })
     // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
     if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
     await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile) : settings, null, 2), { mode: 0o600 })
@@ -1007,7 +1043,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const gh = await makeGrokHome({
         root: grokRoot, id: job.id,
         authSource: join(d.env.GROK_HOME || join(d.userHome, '.grok'), 'auth.json'),
-        deny: [...new Set([...privateDirs.filter(p => !wholeGrok.has(p)), ...grokEntries])].filter(p => !inside(dir, p) && !inside(grokRoot, p) && !inside(p, grokRoot)),
+        deny: [...new Set([...privateDirs.filter(p => !wholeGrok.has(p)), ...grokEntries])].filter(p => !inside(dir, p) && (!inside(grokRoot, p) || otherJobSet.has(p)) && !inside(p, grokRoot)),
       })
       grokMade = true
       if (!gh.signedIn) log(`job ${job.id}: no Grok sign-in found to copy; Grok will report being signed out`)

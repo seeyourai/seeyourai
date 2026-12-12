@@ -76,6 +76,8 @@ export interface Job {
   prompt: string
   repo?: string
   ref?: string
+  /** Hosts the job's sandbox may reach (none by default). */
+  allowHosts?: string[]
   harness?: JobHarness
   model?: string
   /** The model tier it was asked for (lib/jobs/model-tiers.ts); `model` is what that meant for this tool. Absent when a model (or nothing) was asked for. */
@@ -162,6 +164,7 @@ export function newJob(
     prompt: string
     repo?: string
     ref?: string
+    allowHosts?: string[]
     harness?: JobHarness
     model?: string
     tier?: string
@@ -190,6 +193,7 @@ export function newJob(
     seq: 0, events: 0, eventBytes: 0,
     ...(o.repo ? { repo: o.repo } : {}),
     ...(o.ref ? { ref: o.ref } : {}),
+    ...(o.allowHosts?.length ? { allowHosts: o.allowHosts } : {}),
     ...(o.harness ? { harness: o.harness } : {}),
     ...(o.model ? { model: o.model } : {}),
     ...(o.tier ? { tier: o.tier } : {}),

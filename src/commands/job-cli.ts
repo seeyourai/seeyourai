@@ -15,6 +15,7 @@ import { exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-s
 import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { placementLine, type Placement } from '../lib/jobs/placement.ts'
+import { validateAllowHosts } from '../lib/jobs/job-command.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
 import { boardBot } from './board-cli.ts'
 import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
@@ -87,7 +88,15 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   const api = await client(d)
   switch (verb) {
     case 'run': {
-      const f = flags(rest, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner'], ['detach', 'outside'])
+      // --allow-host may be repeated: taken out here, since flags() keeps one value per name.
+      const allowHosts: string[] = []
+      const restArgs: string[] = []
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === '--allow-host') { const v = rest[++i]; if (v === undefined) throw new Stop('--allow-host needs a host name'); allowHosts.push(v) } else restArgs.push(rest[i]!)
+      }
+      const hv = validateAllowHosts(allowHosts)
+      if (!hv.ok) throw new Stop(hv.error)
+      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner'], ['detach', 'outside'])
       const needs = !!(f.v.tier || f.v.model || f.v.harness)
       if (!f.v.on && !f.v.card && !needs) throw new Stop('which worker? --on <name> (seeyourai worker list), or say what it needs: --tier, --model or --harness')
       const prompt = f.pos.join(' ')
@@ -126,6 +135,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.timeout ? { timeoutSec: parseTimeout(f.v.timeout) } : {}),
         ...(f.v.repo ? { repo: f.v.repo } : {}),
         ...(f.v.ref ? { ref: f.v.ref } : {}),
+        ...(hv.hosts.length ? { allowHosts: hv.hosts } : {}),
         ...(f.v.harness ? { harness: f.v.harness } : {}),
         ...(f.v.model ? { model: f.v.model } : {}),
         ...(f.v.tier ? { tier: f.v.tier } : {}),
@@ -205,7 +215,8 @@ export function statusLine(j: Job): string {
   const open = (j.questions ?? []).filter(q => q.answer === undefined).length
   const why = (j.reason && j.status !== 'done' ? ` (${j.reason})` : '') + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
-  return `${j.id}  ${j.status}${why}  on ${j.worker}${card}  ${new Date(j.createdAt).toISOString().replace('T', ' ').slice(0, 16)}${pkg}`
+  const net = j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : ''
+  return `${j.id}  ${j.status}${why}  on ${j.worker}${card}  ${new Date(j.createdAt).toISOString().replace('T', ' ').slice(0, 16)}${pkg}${net}`
 }
 
 export type Api = (method: string, path: string, body?: unknown) => Promise<Record<string, unknown>>
