@@ -163,4 +163,27 @@ describe('each tool is provisioned with the filled-in instructions', () => {
     expect(readFileSync(join(botDir, 'AGENTS.md'), 'utf8')).toContain('demo-host backup')
     expect(readFileSync(join(botDir, 'CLAUDE.md'), 'utf8')).toBe('# helperbot\n@memory/MEMORY.md\n')
   })
+
+  test('grok reads CLAUDE.md itself, so its AGENTS.md holds the imported text only: each line of instructions is seen once', async () => {
+    const botDir = agent()
+    writeFileSync(join(botDir, 'CLAUDE.md'), '# helperbot\nbe kind\n@memory/MEMORY.md\n')
+    await provisionGrokFolder(ctxOf(botDir), async () => {}, { launcher: '/bin/seeyourai', home: join(dir, 'home') })
+    const agents = readFileSync(join(botDir, 'AGENTS.md'), 'utf8')
+    const claude = readFileSync(join(botDir, 'CLAUDE.md'), 'utf8')
+    expect(agents).toContain('demo-host backup')
+    for (const line of ['# helperbot', 'be kind']) { expect(claude).toContain(line); expect(agents).not.toContain(line) }
+    // antigravity keeps the full copy
+    expect(await assembleInstructions(botDir)).toContain('be kind')
+  })
+
+  test('grok: our own AGENTS.md link to CLAUDE.md (no imports) is removed, a hand-written AGENTS.md stays', async () => {
+    const log = async () => {}
+    put('CLAUDE.md', '# helperbot\nbe kind\n')
+    symlinkSync('CLAUDE.md', join(dir, 'AGENTS.md'))
+    expect(await provisionAssembledInstructions(dir, 'agents-imports-only', log)).toBeNull()
+    expect(lstatSync(join(dir, 'AGENTS.md'), { throwIfNoEntry: false })).toBeUndefined()
+    put('AGENTS.md', 'my own words\n')
+    expect(await provisionAssembledInstructions(dir, 'agents-imports-only', log)).toBeNull()
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe('my own words\n')
+  })
 })
