@@ -269,6 +269,29 @@ export function redactMcpConfig(raw: string): { text: string; servers: string[] 
 /** The front matter keys of a SKILL.md that stay: they describe the skill; none runs code or widens tools, model or agents. */
 const SKILL_KEYS = new Set(['name', 'description', 'when_to_use', 'argument-hint', 'version', 'license', 'disable-model-invocation', 'user-invocable'])
 
+/** Data-only keys: kept as a map of plain values (text, numbers, true/false, lists of those, maps of those), never run. */
+const DATA_KEYS = new Set(['metadata'])
+/** The most a data key may hold, written out, and how deep its maps and lists may nest. */
+export const SKILL_DATA_LIMITS = { bytes: 4096, depth: 3 } as const
+
+/** Why a removed key is removed, in the warning: it changes how the skill runs, and a worker runs only the skill's text. */
+export const REMOVED_KEY_WHY = 'it changes how the skill runs, and a worker runs only its text'
+
+/** A data value written as one line of JSON (which YAML reads the same), non-ASCII escaped; null when it is not plain data or too big. */
+function plainData(v: unknown): string | null {
+  const ok = (x: unknown, depth: number): boolean => {
+    if (typeof x === 'string' || typeof x === 'boolean' || x === null) return true
+    if (typeof x === 'number') return Number.isFinite(x)
+    if (depth >= SKILL_DATA_LIMITS.depth || typeof x !== 'object') return false
+    if (Array.isArray(x)) return x.every(i => ok(i, depth + 1))
+    if (Object.getPrototypeOf(x) !== Object.prototype && Object.getPrototypeOf(x) !== null) return false
+    return Object.entries(x as Record<string, unknown>).every(([k, i]) => /^[A-Za-z0-9_.-]{1,64}$/.test(k) && ok(i, depth + 1))
+  }
+  if (v === null || typeof v !== 'object' || Array.isArray(v) || !ok(v, 0)) return null
+  const s = JSON.stringify(v).replace(/[\u007f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return s.length <= SKILL_DATA_LIMITS.bytes ? s : null
+}
+
 /** A skill file that cannot be made safe: the skill is not packaged (at pack time) or the package is refused (at unpack). */
 export class SkillRefused extends Error {}
 
@@ -281,7 +304,8 @@ export const plainSkillName = (name: string): boolean => /^[\x20-\x7e]+$/.test(n
 /**
  * A SKILL.md made safe for a job. The front matter is PARSED (Bun's YAML parser, merge keys and flow style included) and
  * written back from scratch with ONLY the descriptive keys (name, description, when_to_use, argument-hint, version,
- * license, disable-model-invocation, user-invocable), each as one plain value: whatever else it held (`hooks`,
+ * license, disable-model-invocation, user-invocable), each as one plain value, and `metadata` as a small map of plain
+ * data written as one line of JSON (SKILL_DATA_LIMITS; anything else in it removes it): whatever else it held (`hooks`,
  * `allowed-tools`, `model`, `context`, `agent`, a quoted, indented, flow, merged or explicit-key `hooks`) cannot survive,
  * because the original text is never copied. A front matter that does not parse, or an allowed key holding a list or a
  * map, throws SkillRefused (fail closed). Inline shell in the text (a line of backticks after `!`, or a fenced block
@@ -303,7 +327,14 @@ export function sanitizeSkillMd(text: string): { text: string; removed: string[]
     if (typeof doc !== 'object' || Array.isArray(doc)) throw new SkillRefused('its front matter is not a set of keys')
     const kept: string[] = []
     for (const [k, v] of Object.entries(doc as Record<string, unknown>)) {
-      if (!SKILL_KEYS.has(k)) { removed.push(`front matter key '${k.slice(0, 40)}' removed`); continue }
+      if (DATA_KEYS.has(k)) {
+        if (v === null) continue
+        const data = plainData(v)
+        if (data === null) removed.push(`front matter key '${k}' removed: it is not plain data (a map of text, numbers and lists, ${SKILL_DATA_LIMITS.depth} levels deep and ${SKILL_DATA_LIMITS.bytes / 1024} KB at most)`)
+        else kept.push(`${k}: ${data}`)
+        continue
+      }
+      if (!SKILL_KEYS.has(k)) { removed.push(`front matter key '${k.slice(0, 40)}' removed: ${REMOVED_KEY_WHY}`); continue }
       if (v === null) continue
       if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new SkillRefused(`its '${k}' is not a plain value`)
       kept.push(`${k}: ${typeof v === 'string' ? JSON.stringify(v) : String(v)}`)

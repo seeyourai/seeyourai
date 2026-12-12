@@ -27,7 +27,8 @@ describe('instructionsLine', () => {
 
 describe('plain warnings', () => {
   test('a removed front matter key says what happened and why', () => {
-    expect(plainSkillNote("garden-log/SKILL.md: front matter key 'metadata' removed")).toBe("The garden-log skill: its 'metadata' setting was taken out, because workers don't run it.")
+    expect(plainSkillNote("garden-log/SKILL.md: front matter key 'allowed-tools' removed: it changes how the skill runs, and a worker runs only its text")).toBe("The garden-log skill: its 'allowed-tools' setting was taken out, because it changes how the skill runs and workers don't allow that.")
+    expect(plainSkillNote("garden-log/SKILL.md: front matter key 'metadata' removed: it is not plain data (a map of text, numbers and lists, 3 levels deep and 4 KB at most)")).toBe("The garden-log skill: its 'metadata' was taken out, because it is not plain data or is too big.")
     expect(plainSkillNote("garden-log/SKILL.md: front matter key 'hooks' removed; front matter key 'x' removed")).toContain("'x' setting")
   })
   test('general warnings are reworded, unknown ones are kept', () => {

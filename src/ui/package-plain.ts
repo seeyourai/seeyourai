@@ -31,8 +31,9 @@ export function plainSkillNote(note: string): string {
   const [, skill, file, what] = m
   const where = file === 'SKILL.md' ? `The ${skill} skill` : `${file} in the ${skill} skill`
   const parts = what!.split('; ').map(p => {
-    const k = /^front matter key '(.+)' removed$/.exec(p)
-    if (k) return `its '${k[1]}' setting was taken out, because workers don't run it`
+    const k = /^front matter key '([^']+)' removed(?:: (.*))?$/.exec(p)
+    if (k && k[2]?.startsWith('it is not plain data')) return `its '${k[1]}' was taken out, because it is not plain data or is too big`
+    if (k) return `its '${k[1]}' setting was taken out, because it changes how the skill runs and workers don't allow that`
     if (p.startsWith('inline shell')) return 'commands written inline in its text were turned into plain text, so nothing runs by itself'
     return p
   })
