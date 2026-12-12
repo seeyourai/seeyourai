@@ -173,6 +173,12 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
           </span>
         </UiCard>
       )}
+      {!!board.warnings?.length && (
+        <UiCard className="mb-3 border border-dashed border-border px-3.5 py-3 leading-[1.45] ring-0" data-testid="board-warnings">
+          <b>{board.hiddenCards ? `${board.hiddenCards} cards not shown: archive done cards` : 'Some card files are not shown'}</b>
+          <ul className="muted mt-1 list-disc pl-5">{board.warnings.map(w => <li key={w}>{w}</li>)}</ul>
+        </UiCard>
+      )}
       {!readOnly && <WorkQueueBox bot={bot} />}
       <Ideas ideas={ideas} act={act} readOnly={readOnly} />
       <div ref={lanesRef} className="mb-2 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-2 [-webkit-overflow-scrolling:touch] max-desk:overscroll-x-contain" data-testid="board-lanes">

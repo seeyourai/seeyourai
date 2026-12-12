@@ -10,6 +10,10 @@ export const scenes: Scene[] = [
   shot('boards-phone', 'The Boards overview on a phone: the shared board and the code board with prefixes, tasks to do, in progress and needing you, and the agents on each, and researchbot (still on its own list) as a board of its own', 'boards', {
     path: '/boards', size: [390, 760], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: overview, trim: true,
   }),
+  shot('board-warnings-phone', 'An agent\'s Board with a notice above the lanes naming the two card files it cannot show (one not a card, one over 256 KB) (phone)', 'boards', {
+    path: '/bot/researchbot/board', size: [390, 760], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    ready: `!!document.querySelector('[data-testid=board-warnings]') && !!document.querySelector('[data-testid=board-lanes]')`,
+  }),
   shot('boards-desktop', 'One board on a wide screen: the shared board as lanes, its tasks with the tasks waiting on you marked, and Boards at the top of the side list', 'boards', {
     path: '/boards?board=default', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: kanban,
   }),
