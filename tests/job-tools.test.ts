@@ -986,6 +986,44 @@ describe('a new bundled skill or agent (fails closed on anything else)', () => {
     expect(ok({}, ['Verify'])).toMatchObject({ ok: false, why: expect.stringContaining('built-in') })
     expect(ok({}, ['explore'])).toMatchObject({ ok: false })
   })
+  describe('skills synced from the user\'s claude.ai account (skills/synced/<bucket>/<skill>)', () => {
+    const scan = async (rel: string, name: string, front = name, trusted = true) => {
+      const dir = await mkdtemp(join(tmpdir(), 'local-synced-'))
+      await mkdir(join(dir, '.claude', 'skills', ...rel.split('/'), name), { recursive: true })
+      await writeFile(join(dir, '.claude', 'skills', ...rel.split('/'), name, 'SKILL.md'), `---\nname: ${front}\n---\nbody`)
+      const synced = new Set<string>()
+      const local = localExtensionNames([dir], [], synced, new Set(trusted ? [join(dir, '.claude', 'skills')] : []))!
+      return { dir, local, synced: [...synced] }
+    }
+    test('a synced skill with a built-in name does not stop the job', async () => {
+      const r = await scan('synced/bucket1', 'deep-research')
+      try {
+        expect(r.synced).toContain('deep-research')
+        expect(r.local).not.toContain('deep-research')
+        expect(checkInit({ ...goodInit(), skills: ['verify', 'deep-research'] }, { withTools: true, localNames: r.local, syncedNames: r.synced, managedPathsConfirmed: true })).toEqual({ ok: true })
+      } finally { await rm(r.dir, { recursive: true, force: true }) }
+    })
+    test('the same name outside synced still stops the job', async () => {
+      const r = await scan('', 'deep-research')
+      try {
+        expect(r.synced).toEqual([])
+        expect(checkInit({ ...goodInit(), skills: ['verify', 'deep-research'] }, { withTools: true, localNames: r.local, syncedNames: r.synced, managedPathsConfirmed: true })).toMatchObject({ ok: false, why: expect.stringContaining('built-in') })
+      } finally { await rm(r.dir, { recursive: true, force: true }) }
+    })
+    test('a synced folder in a project (not a sync root) gives no exemption', async () => {
+      const r = await scan('synced/b', 'deep-research', 'deep-research', false)
+      try {
+        expect(r.synced).toEqual([])
+        expect(checkInit({ ...goodInit(), skills: ['verify', 'deep-research'] }, { withTools: true, localNames: r.local, syncedNames: r.synced, managedPathsConfirmed: true })).toMatchObject({ ok: false, why: expect.stringContaining('built-in') })
+      } finally { await rm(r.dir, { recursive: true, force: true }) }
+    })
+    test('a synced skill whose name is not on the built-in lists, reported at init, stops the job', async () => {
+      const r = await scan('synced/bucket1', 'demo-synced-skill')
+      try {
+        expect(checkInit({ ...goodInit(), skills: ['verify', 'demo-synced-skill'] }, { withTools: true, localNames: r.local, syncedNames: r.synced, managedPathsConfirmed: true })).toMatchObject({ ok: false })
+      } finally { await rm(r.dir, { recursive: true, force: true }) }
+    })
+  })
   test('a repo with its own commands/review.md (a built-in command name) still runs', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'local-cmd-'))
     try {
