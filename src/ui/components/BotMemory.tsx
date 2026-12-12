@@ -22,11 +22,11 @@ const COUNTS = (inv: Inventory): [number, string][] => [
 
 const GRID = 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-3'
 
-export function InventoryBlocks({ inv }: { inv: Inventory }) {
+export function InventoryBlocks({ inv, held = 0 }: { inv: Inventory; /** Memory held for the owner (outside input): its own count, only when there is some. */ held?: number }) {
   return (
     <SectionStack>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))] gap-3" data-testid="inventory-counts">
-        {COUNTS(inv).map(([n, k]) => (
+        {(held > 0 ? [...COUNTS(inv), [held, 'held for you'] as [number, string]] : COUNTS(inv)).map(([n, k]) => (
           <Card key={k} size="sm" className="gap-0 px-4 py-3.5">
             <div className="font-mono text-2xl font-semibold tracking-tight">{n}</div>
             <div className="mt-0.75 text-[10px] tracking-[.09em] text-faint uppercase">{k}</div>

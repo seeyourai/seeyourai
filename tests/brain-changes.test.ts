@@ -317,7 +317,7 @@ describe('quarantine: memory from outside input is kept, never loaded', () => {
   const held = (t: Awaited<ReturnType<typeof setup>>, id: string) => join(t.home, 'data', 'helperbot', 'quarantine', `${id}.held`)
   const owner = { access: 'full', via: 'session', scope: 'owner', signIn: true } as never
   const post = (t: Awaited<ReturnType<typeof setup>>, path: string, body: unknown, ctx: unknown) =>
-    jobRoutes(new Request(`http://127.0.0.1:4300${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }), new URL(`http://127.0.0.1:4300${path}`), ctx as never, {
+    jobRoutes(new Request(`http://127.0.0.1:4300${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:4300', host: '127.0.0.1:4300' } }), new URL(`http://127.0.0.1:4300${path}`), ctx as never, {
       seeyouraiHome: t.home, botsDir: join(t.home, 'bots'), jobs: t.jobs, identify: async () => null, now: t.now, log: () => {}, fromJob: async () => false,
     })
 
@@ -357,6 +357,90 @@ describe('quarantine: memory from outside input is kept, never loaded', () => {
     expect(text).not.toContain('source: owner')
     expect(await lstat(held(t, id)).catch(() => null)).toBeNull()
     expect(await readChange(t.home, 'helperbot', id)).toMatchObject({ state: 'accepted' })
+  })
+
+  const held2 = (t: Awaited<ReturnType<typeof setup>>, path: string, ctx: unknown) => jobRoutes(new Request(`http://127.0.0.1:4300${path}`), new URL(`http://127.0.0.1:4300${path}`), ctx as never, {
+    seeyouraiHome: t.home, botsDir: join(t.home, 'bots'), jobs: t.jobs, identify: async () => null, now: t.now, log: () => {}, fromJob: async () => false,
+  })
+
+  test('the held list is metadata only (size, hidden count, no text); the text is one item at a time, the signed-in owner only', async () => {
+    const t = await setup()
+    const j = await outsideJob(t)
+    const body = 'SECRET-HELD-TEXT <script>x()</script>\nline two\n'
+    const id = await t.propose(j, { kind: 'note', name: 'peer-tip', content: body })
+    for (const ctx of [{ access: 'full', via: 'loopback' }, { access: 'full', via: 'session', scope: 'full', signIn: true }, { access: 'full', via: 'session', scope: 'chat', signIn: true }, { access: 'full', via: 'perimeter' }]) {
+      for (const path of ['/api/brain-changes/held?bot=helperbot', `/api/brain-changes/held?bot=helperbot&id=${id}`]) {
+        const r = (await held2(t, path, ctx))!
+        expect(r.status).toBe(403)
+        expect(await r.text()).not.toContain('SECRET-HELD-TEXT')
+      }
+    }
+    const list = (await held2(t, '/api/brain-changes/held?bot=helperbot', owner))!
+    const raw = await list.text()
+    expect(raw).not.toContain('SECRET-HELD-TEXT')
+    expect(JSON.parse(raw)).toMatchObject({ agent: 'helperbot', canRead: true, held: [{ id, kind: 'note', name: 'peer-tip', source: `job:${j.id}`, outside: 'mail', bytes: Buffer.byteLength(body), lines: 2, hidden: 0 }] })
+    const one = (await held2(t, `/api/brain-changes/held?bot=helperbot&id=${id}`, owner))!
+    expect(await one.json()).toEqual({ id, content: body })
+  })
+
+  test('an owner session with sign-in OFF sees the metadata (canRead false) and never the text', async () => {
+    const t = await setup()
+    const j = await outsideJob(t)
+    const id = await t.propose(j, { kind: 'note', name: 'peer-tip', content: 'SECRET-HELD-TEXT\u202E\n' })
+    const off = { access: 'full', via: 'session', scope: 'owner', signIn: false }
+    const list = (await held2(t, '/api/brain-changes/held?bot=helperbot', off))!
+    expect(list.status).toBe(200)
+    const raw = await list.text()
+    expect(raw).not.toContain('SECRET-HELD-TEXT')
+    expect(JSON.parse(raw)).toMatchObject({ canRead: false, held: [{ id, hidden: 1 }] })
+    const one = (await held2(t, `/api/brain-changes/held?bot=helperbot&id=${id}`, off))!
+    expect(one.status).toBe(403)
+    expect(await one.json()).toMatchObject({ reason: 'sign-in-off' })
+  })
+
+  test('through the scope table: a Chat, No-Terminal or Full session gets owner-only on promote and on the held reads', async () => {
+    const { scopeAllows, classifyRoute } = await import('../src/lib/access/scope-policy.ts')
+    for (const [m, path] of [['POST', '/api/brain-changes/c-0123abcd/promote'], ['GET', '/api/brain-changes/held']] as const) {
+      expect(classifyRoute(m, path)).toBe('owner')
+      for (const sc of ['chat', 'no-terminal', 'full'] as const) expect(scopeAllows(sc, m, path)).toBe(false)
+      expect(scopeAllows('owner', m, path)).toBe(true)
+    }
+  })
+
+  test('promote must come from one of our own pages: no Origin, a foreign Origin or a cross-site fetch is refused and nothing moves', async () => {
+    const t = await setup()
+    const j = await outsideJob(t)
+    const id = await t.propose(j, { kind: 'note', name: 'peer-tip', content: 'The port is 4300.\n' })
+    const go = (headers: Record<string, string>) => jobRoutes(new Request(`http://127.0.0.1:4300/api/brain-changes/${id}/promote`, { method: 'POST', body: JSON.stringify({ bot: 'helperbot' }), headers: { 'content-type': 'application/json', host: '127.0.0.1:4300', ...headers } }), new URL(`http://127.0.0.1:4300/api/brain-changes/${id}/promote`), owner as never, {
+      seeyouraiHome: t.home, botsDir: join(t.home, 'bots'), jobs: t.jobs, identify: async () => null, now: t.now, log: () => {}, fromJob: async () => false,
+    })
+    expect((await go({}))!.status).toBe(403)
+    expect((await go({ origin: 'http://evil.example' }))!.status).toBe(403)
+    expect((await go({ origin: 'http://127.0.0.1:4300', 'sec-fetch-site': 'cross-site' }))!.status).toBe(403)
+    expect(await readChange(t.home, 'helperbot', id)).toMatchObject({ state: 'quarantined' })
+  })
+
+  test('the held page draws the text escaped, never as markup; hidden characters are spelled out and warned; sign-in off shows no text or buttons', async () => {
+    const { createElement } = await import('react')
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const { HeldMemoryItem } = await import('../src/ui/components/HeldMemoryItem.tsx')
+    const item = { id: 'c-0123abcd', kind: 'skill' as const, name: 'tip', op: 'add', source: 'job:j-1', outside: 'mail', createdAt: 1_000_000, bytes: 1536, lines: 3, hidden: 0 }
+    const content = '# heading\n<img src=x onerror=alert(1)><script>bad()</script>\nevil\u202Etxt'
+    const html = renderToStaticMarkup(createElement(HeldMemoryItem, { now: 2_000_000, canRead: true, text: content, item: { ...item, hidden: 1 } }))
+    expect(html).not.toContain('<script>')
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain('\u202E')
+    expect(html).toContain('&lt;script&gt;bad()&lt;/script&gt;')
+    expect(html).toContain('⟨U+202E⟩')
+    expect(html).toContain('held-hidden')
+    expect(html).toContain('1.5 KB, 3 lines')
+    expect(html).toContain('<pre')
+    expect(html).toContain('job j-1, from outside input (mail)')
+    const off = renderToStaticMarkup(createElement(HeldMemoryItem, { now: 2_000_000, canRead: false, item }))
+    expect(off).not.toContain('<pre')
+    expect(off).not.toContain('Drop')
+    expect(off).not.toContain('Keep')
+    expect(off).toContain('1.5 KB, 3 lines')
   })
 
   test('the agent may drop; a job may not', async () => {

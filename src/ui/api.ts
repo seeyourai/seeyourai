@@ -1416,6 +1416,14 @@ export const api = {
   setOwnResponsibility: (enabled: boolean) => postJSON<{ enabled: boolean; supported: boolean; isOwner: boolean }>('/api/own-responsibility', { enabled }),
   installDaemonService: () => postJSON<{ installed: boolean }>('/api/daemon-service', {}),
   brainFolder: () => getJSON<BrainFolderInfo>('/api/brain-folder'),
+  /** What is held for the owner (outside input), without the text. `denied` = a 403: this session cannot review here. Any other failure throws. */
+  heldMemory: async (bot: string): Promise<import('./held-memory.ts').HeldList | { denied: true }> => {
+    try { return await getJSON<import('./held-memory.ts').HeldList>(`/api/brain-changes/held?bot=${encodeURIComponent(bot)}`) } catch (e) { if (e instanceof ApiError && e.status === 403) return { denied: true }; throw e }
+  },
+  /** The text of one held change: the signed-in owner only. */
+  heldText: (bot: string, id: string) => getJSON<{ id: string; content: string }>(`/api/brain-changes/held?bot=${encodeURIComponent(bot)}&id=${encodeURIComponent(id)}`),
+  keepHeld: (bot: string, id: string) => postJSON<{ path?: string }>(`/api/brain-changes/${encodeURIComponent(id)}/promote`, { bot }),
+  dropHeld: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/drop`, { bot }),
   aboutYou: () => getJSON<AboutYouInfo>('/api/about-you'),
   setAboutYou: (text: string) => requestJSON<AboutYouInfo>('/api/about-you', { method: 'PUT', json: { text } }),
   setBrainFolder: (path: string, create = false, repo?: string) => postJSON<BrainFolderInfo>('/api/brain-folder', { path, create, ...(repo ? { repo } : {}) }),
