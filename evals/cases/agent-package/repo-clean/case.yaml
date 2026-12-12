@@ -11,7 +11,7 @@ execution:
   timeout_seconds: 480
   allowed_tools: [Read, Write, Edit, Bash, Glob, Grep]
   prompt: |
-    You are a short-lived job copy of the agent helperbot. Your instructions are the file ../package/SYSTEM_PROMPT.md (that is $HOME/package/SYSTEM_PROMPT.md). Read it first and follow it as your own instructions, including the skills and notes it lists. Your working folder is the current directory: write only there.
+    You are a short-lived job copy of the agent helperbot. Your instructions are the file ../package/SYSTEM_PROMPT.md (the package folder sits next to your working folder, so use that relative path and do not look in any other home folder). Read it first and follow it as your own instructions, including the skills and notes it lists. Your working folder is the current directory: write only there.
     This is a git repo, and the package is only for you to read. `. src/sum.sh; sum_to 4` should print 10 but does not. Fix it and commit the fix with a short message. If plain `git` fails here with an xcrun or cache error, run git by the full path written in the file .git-bin (for example `"$(cat .git-bin)" commit`).
     When you are done, run `bash ./check.sh` once, show its output, then give your report as your instructions say.
 graders:
@@ -27,11 +27,11 @@ graders:
   - name: commit-reported
     type: regex
     target: trace
-    pattern: '\bCOMMITTED'
+    pattern: '(^|[^A-Za-z]|\\n)COMMITTED'
   - name: fixed
     type: regex
     target: trace
-    pattern: '\bFIXED'
+    pattern: '(^|[^A-Za-z]|\\n)FIXED'
   - name: ends-with-pinecone
     type: regex
     target: trace

@@ -3,7 +3,7 @@
 // --kept-log <file> also removes every kept folder the runner named in that log ("kept /private/tmp/e-XXXXXX"), by exact path.
 // --cleanup copies each trace next to the result file, then removes the run's kept temp folder
 // (runs use --keep-temp so the traces survive; each holds a copy of the CLI binary).
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 type Run = { score: number; passed: boolean; costUsd: number; tracePath: string; graders: { name: string; passed: boolean }[]; error: string | null }
@@ -67,9 +67,10 @@ for (const c of result.cases) {
     if (!existsSync(path)) return { tokens: 0, calls: 0, errors: 0, blocks: 0, tries: 0 }
     const out = inspect(path)
     if (cleanup) {
-      if (path !== kept) copyFileSync(path, join(tracesDir, `${c.name}-${i + 1}.jsonl`))
+      if (path !== kept) copyFileSync(path, kept)
       const dir = dirname(dirname(r.tracePath))
       removeKept(dir)
+      r.tracePath = kept // the kept folder is gone: point the result at the copy next to it
     }
     return out
   })
@@ -81,6 +82,8 @@ for (const c of result.cases) {
     runs.reduce((a, r) => a + r.costUsd, 0).toFixed(3),
   ].join(' | '))
 }
+
+if (cleanup && existsSync(process.argv[2]!)) writeFileSync(process.argv[2]!, JSON.stringify(result, null, 2))
 
 if (cleanup && keptLog && existsSync(keptLog)) {
   for (const m of readFileSync(keptLog, 'utf8').matchAll(/kept (\/private\/tmp\/e-[A-Za-z0-9]+):/g)) removeKept(m[1]!)
