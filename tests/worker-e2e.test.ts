@@ -124,7 +124,7 @@ const world: {
   cardNotes: Record<string, string>
   setupError?: string
   answerCode?: number; answerOut?: string
-  bgJob?: string; bgStatus?: string; bgPids?: number[]; bgAlive?: boolean[]; bgBefore?: boolean[]
+  bgJob?: string; bgStatus?: string; bgPids?: number[]; bgAlive?: boolean[]; bgBefore?: boolean[]; bystander?: number; bystanderAlive?: boolean
   steerJob?: string; steerStatus?: string; sayCode?: number; sayOut?: string
   fetch?: { code: number; out: string; again: number; jobSha: string; pushedSha: string; mainBefore: string; mainAfter: string; headBefore: string; headAfter: string; commits: string[]; refs: string; refused: number; refusedOut: string }
 } = { report: {}, packageJob: '', repoJob: '', packageStatus: '', repoStatus: '', packageLogs: '', repoLogs: '', cardNotes: {} }
@@ -285,6 +285,10 @@ beforeAll(async () => {
 
     // 4) cancel: background processes the job started must die with it.
     const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+    // A process outside every job: started here, standing in another folder. It must still be there afterwards.
+    const bystander = Bun.spawn(['sleep', '300'], { cwd: tmpdir(), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+    world.bystander = bystander.pid
+    cleanups.push(() => { try { bystander.kill('SIGKILL') } catch { /* gone */ } })
     world.bgJob = await submit(['--bot', 'helperbot', 'MODE:bg start background processes and wait'])
     await waitFor(world.bgJob, st => /\srunning\b/.test(st.split('\n')[0] ?? '') || finished(st), 30_000)
     for (let i = 0; i < 300 && !world.bgPids; i++) {
@@ -295,6 +299,7 @@ beforeAll(async () => {
     world.bgStatus = await waitFor(world.bgJob, finished, 20_000)
     for (let i = 0; i < 50 && (world.bgPids ?? []).some(alive); i++) await Bun.sleep(100)
     world.bgAlive = (world.bgPids ?? []).map(alive)
+    world.bystanderAlive = alive(bystander.pid)
     cleanups.push(() => { for (const p of world.bgPids ?? []) { try { process.kill(p, 'SIGKILL') } catch { /* gone */ } } })
 
     for (const [k, id] of [['package', world.packageJob], ['repo', world.repoJob]] as const) {
@@ -484,10 +489,15 @@ describe('4. steering (job say)', () => {
 
 describe('4b. cancel kills the whole process tree', () => {
   test('background processes the job started are gone after job cancel', () => {
-    expect(world.bgPids?.length).toBe(2)
-    expect(world.bgBefore).toEqual([true, true])
+    expect(world.bgPids?.length).toBe(3)
+    expect(world.bgBefore).toEqual([true, true, true])
     expect(world.bgStatus).toMatch(/\scancelled\b/)
-    expect(world.bgAlive).toEqual([false, false])
+    expect(world.bgAlive).toEqual([false, false, false])
+  })
+  test('the third is a double-forked setsid() process that left the job\'s group: it is gone too, and a process outside the job is not touched', () => {
+    expect(world.bgPids?.[2]).toBeGreaterThan(1)
+    expect(world.bgAlive?.[2]).toBe(false)
+    expect(world.bystanderAlive).toBe(true)
   })
 })
 

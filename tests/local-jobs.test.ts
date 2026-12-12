@@ -449,7 +449,7 @@ describe('running a job here', () => {
     for (const i of [1, 2, 3]) expect(deny).toContain(join(rh, 'local-jobs', `run-${i}`))
     expect(deny.some(d => d === join(t.home, 'local-jobs', 'run-0') || id && d.endsWith(id))).toBe(false)
     for (const a of ['-p', '--strict-mcp-config', '--no-session-persistence']) expect(seen).toContain(`ARG:${a}\n`)
-    for (const v of ['TELEGRAM_', 'SEEYOURAI_', 'GH_TOKEN', 'ANTHROPIC_', 'BOT_NAME']) expect([v, seen.includes(`ENV:${v}`)]).toEqual([v, false])
+    for (const v of ['TELEGRAM_', 'SEEYOURAI_', 'GH_TOKEN', 'ANTHROPIC_', 'BOT_NAME']) expect([v, seen.replace(/ENV:SEEYOURAI_JOB=j-[a-z0-9]+\n/, '').includes(`ENV:${v}`)]).toEqual([v, false])
     expect(seen).not.toContain('fake-')
     // Its folder and settings file are gone (only the job records stay in jobs/).
     expect((await readdir(join(t.home, 'jobs'))).filter(n => !n.startsWith('j-'))).toEqual([])

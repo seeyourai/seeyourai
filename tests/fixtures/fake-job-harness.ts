@@ -68,7 +68,12 @@ if (mode === 'bg') {
   // Starts background processes the way a job's Bash would (`sleep 300 &`, and one started by a shell), reports their pids, then waits to be cancelled.
   const direct = Bun.spawn(['sleep', '300'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
   const viaShell = Bun.spawnSync(['/bin/sh', '-c', 'sleep 300 >/dev/null 2>&1 & echo $!'])
-  writeFileSync(join(reportDir, 'bg.json'), JSON.stringify({ mode, pids: [direct.pid, Number(viaShell.stdout.toString().trim())] }))
+  // And one that double-forks and calls setsid(): it leaves the job's process group; it stands in the job's folder (this harness's cwd).
+  const pidFile = join(reportDir, 'escapee.pid')
+  Bun.spawnSync(['perl', '-e', 'use POSIX; fork and exit; POSIX::setsid(); fork and exit; open(F, ">", $ARGV[0]); print F $$; close F; exec "sleep", "300"', pidFile], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+  let escapee = 0
+  for (let i = 0; i < 100 && !escapee; i++) { escapee = Number(existsSync(pidFile) ? readFileSync(pidFile, 'utf8') : 0); if (!escapee) await Bun.sleep(50) }
+  writeFileSync(join(reportDir, 'bg.json'), JSON.stringify({ mode, pids: [direct.pid, Number(viaShell.stdout.toString().trim()), escapee] }))
   await Bun.sleep(120_000)
 }
 
