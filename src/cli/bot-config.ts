@@ -1,6 +1,7 @@
 // `seeyourai bot status|info|config|provider|access` and `idle-fit`: how a bot is set up, and
 // changing it.
 
+import { formatStaleLinks, staleRuntimeLinks } from '../lib/bot/skill-links-check.ts'
 import { SleepRefusedError } from '../lib/bot/sleep-rules.ts'
 import { readFile } from 'node:fs/promises'
 import { trackedGenerated } from '../lib/harness/assemble-instructions.ts'
@@ -78,7 +79,8 @@ const brainCheck: Command = {
       const ctx = await resolveBot(name)
       const tracked = await trackedGenerated(ctx.botDir)
       const warn = tracked.map(f => `${f} is generated at each launch but git still tracks it, so it churns every sync. It is untracked at the next launch, or run: git rm --cached ${f}\n`).join('')
-      process.stdout.write((names.length > 1 ? `${name}\n` : '') + formatHeld(await currentHeld(ctx)) + warn)
+      const stale = formatStaleLinks(await staleRuntimeLinks(ctx.seeyouraiHome, ctx.botDir))
+      process.stdout.write((names.length > 1 ? `${name}\n` : '') + formatHeld(await currentHeld(ctx)) + warn + stale)
     }
   },
 }

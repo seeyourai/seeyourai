@@ -76,7 +76,7 @@ describe('from a binary', () => {
     expect(worker).toBe(join(home, 'runtime', '2026.12.1-abc', 'src/lib/voice/kokoro-worker.py'))
     expect(readFileSync(worker, 'utf8')).toBe('print(1)\n')
     expect(statSync(join(home, 'runtime', '2026.12.1-abc', '.agents/skills/a/run.sh')).mode & 0o111).not.toBe(0)
-    expect(readdirSync(join(home, 'runtime'))).toEqual(['2026.12.1-abc']) // no half-written folder left
+    expect(readdirSync(join(home, 'runtime')).sort()).toEqual(['2026.12.1-abc', 'current']) // no half-written folder left
     expect(a.root()).toBe(join(home, 'runtime', '2026.12.1-abc'))
   })
 
