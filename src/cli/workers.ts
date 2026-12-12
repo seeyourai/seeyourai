@@ -70,7 +70,7 @@ const worker: Command = {
   help: [
     '  seeyourai worker invite NAME [--address HOST]   [whole computer] one-time join link (1 hour) for another of your computers to become a worker (needs: auth require on; owner at terminal)',
     '  seeyourai worker local [status | on [--max N] | off]   let this computer run jobs itself, no second computer needed (off by default; owner at terminal); then: seeyourai job run --on this-computer "PROMPT"',
-    '  seeyourai worker list | revoke NAME   the workers of this computer / stop one taking jobs from here',
+    '  seeyourai worker list | revoke NAME   the workers of this computer (connected or last seen, job, version, harnesses) / stop one taking jobs from here',
     '  seeyourai worker info NAME            show a worker instance\'s version, OS, hardware, harnesses, and agents (owner at terminal)',
     '  seeyourai worker update NAME          update a worker instance to the newest official release (owner at terminal)',
     '  seeyourai worker auto-update [on|off] workers follow this computer\'s release on their own, once idle (on by default; changing it: owner at terminal)',

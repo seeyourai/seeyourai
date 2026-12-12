@@ -14,8 +14,14 @@
 // in `mcp_servers`, and any skill (user, project or plugin) is also in `skills`. So a new command is
 // let through only when it is a bare name, it is not a skill, and nothing else unexpected loaded (no
 // outside plugin, MCP server, skill or agent); each one is reported back so the runner can tell the owner.
+// A new bundled SKILL or AGENT used to stop every job too, until this file was edited. They are treated the same
+// way, with one more check: a user or project skill looks exactly like a bundled one in the report (a bare name),
+// so the caller passes `localNames`, the names it finds as files in the job folder and the user's `.claude`
+// folders. A new skill or agent is let through only when its name is NOT one of those, it is a bare name, only a
+// few are new, and everything else above passed (no plugin, no extra MCP server, no extra tool).
+import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { JOB_TOOLS, JOB_TOOLS_SERVER_NAME, SKILLS_PLUGIN_NAME, SKILL_TOOL } from './job-command.ts'
 
@@ -40,13 +46,130 @@ export const MAX_NEW_COMMANDS = 6
 /** What a new built-in command looks like: a bare lower-case name, no `plugin:` namespace and no `mcp__` prefix. */
 const BARE_COMMAND = /^(?!mcp__)[a-z0-9_][a-z0-9_-]{0,63}$/
 
-/** `newCommands`: slash commands not on the list that were let through; the caller records them (see `firstSeen`). */
-export type InitCheck = { ok: true; newCommands?: string[] } | { ok: false; why: string }
+/** The most new bundled skills (and, separately, agents) one release is let through with. */
+export const MAX_NEW_SKILLS = 3
+const BARE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
+/**
+ * `newCommands`: slash commands not on the list that were let through; the caller records them (see `firstSeen`).
+ * `newSkills` / `newAgents`: bundled-looking ones not on the lists, let through for the same reason.
+ */
+export type InitCheck = { ok: true; newCommands?: string[]; newSkills?: string[]; newAgents?: string[] } | { ok: false; why: string }
+
+/**
+ * Where Claude Code reads a managed (organization) skill or agent folder: confirmed in its docs for macOS and Linux.
+ * On WSL, Windows managed settings can apply as well and are not scanned, so a newly bundled name stays refused there.
+ */
+export const MANAGED_PATHS_CONFIRMED = true
+export const MANAGED_DIRS = ['/Library/Application Support/ClaudeCode/.claude', '/etc/claude-code/.claude']
+const onWsl = (): boolean => { try { return /microsoft/i.test(readFileSync('/proc/version', 'utf8')) } catch { return false } }
+
+const MAX_FRONTMATTER_BYTES = 64 * 1024
+/** Deepest folder and most entries one scan walks; past either, the answer is "cannot tell" and the job stops. */
+export const MAX_SCAN_DEPTH = 8
+export const MAX_SCAN_ENTRIES = 5000
+
+/**
+ * A skill or agent file's `name:` from its frontmatter (Claude Code lists it by that name): a string, null when the file
+ * has no frontmatter or no name, undefined when it cannot be told (unreadable, no closing line within 64 KB, or a name
+ * spread over several lines).
+ */
+function frontmatterName(file: string): string | null | undefined {
+  let text: string
+  let fd: number | undefined
+  try {
+    // Non-blocking open and a regular-file check: a FIFO or a link to /dev/zero can neither hang the worker nor fill its memory.
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK)
+    if (!fstatSync(fd).isFile()) return undefined
+    const buf = Buffer.alloc(MAX_FRONTMATTER_BYTES + 1)
+    let n = 0
+    for (;;) {
+      const r = readSync(fd, buf, n, buf.length - n, null)
+      if (r <= 0) break
+      n += r
+      if (n >= buf.length) break
+    }
+    text = buf.subarray(0, n).toString('utf8')
+  } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR' ? null : undefined } finally { if (fd !== undefined) try { closeSync(fd) } catch { /* gone */ } }
+  text = text.replace(/^\uFEFF/, '')
+  if (!/^---[ \t]*\r?\n/.test(text)) return null
+  const close = /\r?\n---[ \t]*(\r?\n|$)/.exec(text.slice(3))
+  if (!close) return undefined
+  let name: string | null = null
+  for (const line of text.slice(3, 3 + close.index).split(/\r?\n/)) {
+    const strict = /^name:[ \t]*(["']?)([A-Za-z0-9][A-Za-z0-9_-]{0,63})\1[ \t]*$/.exec(line)
+    // Only a blank line, a comment, an indented line or a plain `key:` is understood; anything else (a flow mapping, an escaped or quoted key) cannot be told.
+    if (!(line.trim() === '' || line.startsWith('#') || /^\s/.test(line) || /^[A-Za-z0-9_-]+:/.test(line))) return undefined
+    if (strict) name = strict[2]!
+    else if (/^\s*["']?name["']?\s*:/.test(line)) return undefined
+  }
+  return name
+}
+
+/**
+ * Names (lower case) of user, project and managed skills, commands and agents that exist as files, found at any depth
+ * (agents are found recursively; synced skills sit in sub-folders). `roots` are folders that may hold `.claude/`;
+ * `direct` are skill/agent/command folders read as they are (such as $CLAUDE_CONFIG_DIR/skills). Both the file or
+ * skill-folder name and the frontmatter `name:` are returned. A folder that does not exist is fine; any other read
+ * error, a cap hit, or a frontmatter that cannot be read returns `undefined` so the caller stops the job (fail closed).
+ * Synchronous, so it can run when the report arrives.
+ */
+export function localExtensionNames(roots: readonly string[], direct: readonly string[] = []): string[] | undefined {
+  const out = new Set<string>()
+  let seen = 0
+  const walk = (d: string, depth: number, skillsOnly: boolean): boolean => {
+    if (depth > MAX_SCAN_DEPTH) return false
+    let list: import('node:fs').Dirent[]
+    try { list = readdirSync(d, { withFileTypes: true }) } catch (e) {
+      const c = (e as NodeJS.ErrnoException).code
+      return c === 'ENOENT' || c === 'ENOTDIR'
+    }
+    for (const f of list) {
+      if (++seen > MAX_SCAN_ENTRIES) return false
+      const path = join(d, f.name)
+      let isDir = f.isDirectory()
+      if (f.isSymbolicLink()) { try { isDir = statSync(path).isDirectory() } catch { return false } }
+      if (isDir) {
+        let skillFile: string | undefined
+        try { skillFile = readdirSync(path).find(n => /^skill\.md$/i.test(n)) } catch { return false }
+        if (skillFile) {
+          out.add(f.name.toLowerCase())
+          const n = frontmatterName(join(path, skillFile))
+          if (n === undefined) return false
+          if (n) out.add(n.toLowerCase())
+        }
+        if (!walk(path, depth + 1, skillsOnly)) return false
+      } else if (!skillsOnly && /\.md$/i.test(f.name) && f.name !== 'SKILL.md') {
+        out.add(f.name.replace(/\.md$/i, '').toLowerCase())
+        const n = frontmatterName(path)
+        if (n === undefined) return false
+        if (n) out.add(n.toLowerCase())
+      }
+    }
+    return true
+  }
+  const dirs = [...roots.flatMap(r => ['skills', 'commands', 'agents'].map(sub => join(r, '.claude', sub))), ...direct]
+  for (const d of dirs) if (!walk(d, 0, basename(d) === 'skills')) return undefined
+  return [...out]
+}
+
+/** The folders to scan for a job: every folder from the job's up to the user's home (and the top, if it is outside home), the home itself, the config dir, the managed dirs. */
+export function localScanPlaces(o: { jobDir: string; userHome: string; ambientHome?: string; configDir?: string }): { roots: string[]; direct: string[] } {
+  const roots = new Set<string>([o.userHome, ...(o.ambientHome ? [o.ambientHome] : []), ...MANAGED_DIRS.map(d => dirname(d))])
+  let d = o.jobDir
+  for (let i = 0; i < 64; i++) {
+    roots.add(d)
+    if (d === o.userHome || dirname(d) === d) break
+    d = dirname(d)
+  }
+  const direct = o.configDir ? ['skills', 'commands', 'agents'].map(x => join(o.configDir!, x)) : []
+  return { roots: [...roots], direct }
+}
 
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => (typeof x === 'string' ? x : String((x as { name?: unknown })?.name ?? '?'))) : [])
 
-/** Check a parsed init event. `withTools`: the job's own tool server is expected, and is the only server allowed. */
-export function checkInit(init: Record<string, unknown>, o: { withTools: boolean; /** An Agent SDK job: its key comes from the key helper the worker wrote, and from nowhere else. */ keyHelper?: boolean; /** The agent package's skills plugin (--plugin-dir) is expected: this one plugin, these skills, and the Skill tool. */ skillsPlugin?: { dir: string; skills: string[] } }): InitCheck {
+/** Check a parsed init event. `localNames`: user and project skill, command and agent names found on disk (see `localExtensionNames`). `withTools`: the job's own tool server is expected, and is the only server allowed. */
+export function checkInit(init: Record<string, unknown>, o: { withTools: boolean; localNames?: readonly string[]; /** Tests: stands in for MANAGED_PATHS_CONFIRMED. */ managedPathsConfirmed?: boolean; /** An Agent SDK job: its key comes from the key helper the worker wrote, and from nowhere else. */ keyHelper?: boolean; /** The agent package's skills plugin (--plugin-dir) is expected: this one plugin, these skills, and the Skill tool. */ skillsPlugin?: { dir: string; skills: string[] } }): InitCheck {
   const ver = typeof init.claude_code_version === 'string' ? init.claude_code_version.slice(0, 40) : 'this version'
   const added = (what: string, list: string[]): InitCheck => ({ ok: false, why: `Claude Code ${ver} added ${what} ${list.slice(0, 5).map(x => `'${x}'`).join(', ')}; update the allowlist in init-guard.ts` })
   const bad = (why: string): InitCheck => ({ ok: false, why })
@@ -68,13 +191,30 @@ export function checkInit(init: Record<string, unknown>, o: { withTools: boolean
   const allowed = new Set([...JOB_TOOLS.split(','), ...(sk ? [SKILL_TOOL] : [])])
   const extra = tools.filter(t => !allowed.has(t) && !(o.withTools && t.startsWith(`mcp__${JOB_TOOLS_SERVER_NAME}__`)))
   if (extra.length) return bad(`unexpected tools: ${extra.slice(0, 5).join(', ')}`)
-  const skills = names(init.skills).filter(s => !BUNDLED_SKILLS.has(s) && !mine.has(s))
-  if (skills.length) return added('the skill', skills)
-  const agents = names(init.agents).filter(s => !BUNDLED_AGENTS.has(s))
-  if (agents.length) return added('the agent', agents)
+  // A new skill or agent passes only if it is a bare name that is not a user/project file and there are only a few.
+  // `localNames` missing means the caller could not look, so nothing new is let through (fail closed).
+  const local = new Set((o.localNames ?? []).map(n => n.toLowerCase()))
+  // A user skill or agent with a bundled name can shadow the bundled one, so it stops the job. Built-in COMMAND names are not checked: a repo's own commands/review.md is common and cannot replace a skill.
+  const bundledLower = new Set([...BUNDLED_SKILLS, ...BUNDLED_AGENTS].map(n => n.toLowerCase()))
+  const shadow = [...local].filter(n => bundledLower.has(n))
+  if (shadow.length) return bad(`a user, project or managed skill, command or agent has the name of a built-in one: ${shadow.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}`)
+  const fresh = (list: string[], what: string): string[] | InitCheck => {
+    if (!list.length) return []
+    if (!o.localNames || !(o.managedPathsConfirmed ?? (MANAGED_PATHS_CONFIRMED && !onWsl()))) return added(what, list)
+    const mine2 = list.filter(n => local.has(n.toLowerCase()) || !BARE_NAME.test(n))
+    if (mine2.length) return added(what, mine2)
+    if (list.length > MAX_NEW_SKILLS) return added(`${list.length} ${what}s at once, more than a release adds, such as`, list)
+    return list
+  }
+  const newSkills = fresh(names(init.skills).filter(s => !BUNDLED_SKILLS.has(s) && !mine.has(s)), 'the skill')
+  if (!Array.isArray(newSkills)) return newSkills
+  const newAgents = fresh(names(init.agents).filter(s => !BUNDLED_AGENTS.has(s)), 'the agent')
+  if (!Array.isArray(newAgents)) return newAgents
   // Every check above has passed: no outside plugin, no MCP server but ours, no unknown skill or agent. Only now
   // may a new slash command be taken as one of Claude Code's own (see the top of this file).
   const cmds = names(init.slash_commands).filter(s => !BUNDLED_COMMANDS.has(s) && !mine.has(s))
+  const localCmd = cmds.filter(s => local.has(s.toLowerCase()) && !newSkills.includes(s))
+  if (localCmd.length) return bad(`a user or project command was loaded: ${localCmd.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}`)
   const shady = cmds.filter(s => !BARE_COMMAND.test(s))
   if (shady.length) return bad(`a slash command from a plugin or an MCP server was loaded: ${shady.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}`)
   if (cmds.length > MAX_NEW_COMMANDS) return added(`${cmds.length} slash commands at once, more than a release adds, such as`, cmds)
@@ -84,7 +224,7 @@ export function checkInit(init: Record<string, unknown>, o: { withTools: boolean
     // The job is billed to an API key; any other source (a plan login, an environment key) means the bill would go somewhere else.
     if (init.apiKeySource !== 'apiKeyHelper') return bad(`the API key did not come from the job's key file (source: ${String(init.apiKeySource).slice(0, 40)})`)
   } else if (init.apiKeySource === 'apiKeyHelper') return bad('the key came from a helper program')
-  return cmds.length ? { ok: true, newCommands: cmds } : { ok: true }
+  return { ok: true, ...(cmds.length ? { newCommands: cmds } : {}), ...(newSkills.length ? { newSkills } : {}), ...(newAgents.length ? { newAgents } : {}) }
 }
 
 /** The most names kept in the seen-names file. */

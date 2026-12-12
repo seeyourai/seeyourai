@@ -28,7 +28,7 @@ import { buildJobCommand, findHarnessBin, homeDenyEntries, validateAllowHosts, i
 import { refusedHosts, type HostResolver } from '../lib/jobs/allow-hosts.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
-import { checkInit, noticeNewCommands } from '../lib/jobs/init-guard.ts'
+import { checkInit, noticeNewCommands, localExtensionNames, localScanPlaces } from '../lib/jobs/init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS } from '../lib/jobs/job-runner.ts'
 import { findJobApiKey, KeyFileError, KeyRuleError, noKeyMessage } from '../lib/jobs/job-key.ts'
 import { sdkJobArgs, sdkJobEnv, withKeyHelper } from '../lib/jobs/job-sdk.ts'
@@ -1102,6 +1102,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           ollama: resolved.ollama ? { url: resolved.ollama.url, configDir: ollamaConfigDir } : undefined,
         })
     // The Agent SDK child starts in the run folder, which the job cannot write: a repo's own bunfig.toml or .env never meets it. Claude Code itself gets the job's folder as its working folder (--cwd).
+    // Scanned before the child starts and again when its report arrives; a file made in between counts, and either scan failing stops the job.
+    const scanPlaces = localScanPlaces({ jobDir: dir, userHome: d.userHome, ...(cmd.env.HOME ? { ambientHome: cmd.env.HOME } : {}), ...(cmd.env.CLAUDE_CONFIG_DIR ? { configDir: cmd.env.CLAUDE_CONFIG_DIR } : {}) })
+    const namesBefore = localExtensionNames(scanPlaces.roots, scanPlaces.direct)
     const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: sdk ? runDir(d.home) : dir, env: { ...cmd.env, [JOB_TAG_ENV]: job.id }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
     // Everything that stands in the job's folder or came from the harness is found again at the end: a process that left the group (setsid) is killed too.
     const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log }) : null
@@ -1181,18 +1184,22 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (o) {
           if (o.type === 'system' && o.subtype === 'init') {
             initSeen = true
-            const c = checkInit(o, { withTools: !!toolServer, ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}) })
+            // Scanned now, when the report arrives (after start-up), so a file made since the job began is seen; an unreadable folder gives undefined and stops the job.
+            const namesNow = localExtensionNames(scanPlaces.roots, scanPlaces.direct)
+            const localNames = namesBefore && namesNow ? [...new Set([...namesBefore, ...namesNow])] : undefined
+            if (!localNames) { guardStop('a skill, agent or command folder could not be read, so user files could not be ruled out'); return false }
+            const c = checkInit(o, { withTools: !!toolServer, localNames, ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}) })
             if (typeof o.model === 'string') modelUsed = o.model.slice(0, 120)
             if (typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
             if (!c.ok) { guardStop(c.why); return false }
             // A new bare command with nothing else unexpected is taken as Claude Code's own; say so once per name.
             // The owner sees it in the job's transcript (the same path as the Claude Code version line); the names told
             // so far are kept under the worker's own folder so a restart does not tell them again.
-            const cmds = c.newCommands ?? []
+            const cmds = [...(c.newCommands ?? []).map(n => `/${n}`), ...(c.newSkills ?? []).map(n => `skill ${n}`), ...(c.newAgents ?? []).map(n => `agent ${n}`)]
             if (cmds.length) {
               initNotice = noticeNewCommands(cmds, join(d.home, 'worker', 'seen-commands.json')).then(fresh => {
                 if (!fresh.length) return
-                const msg = `Claude Code ${oneLine(String(o.claude_code_version ?? '?'), 40)} has slash commands not on the built-in list, let through as its own (no plugin, skill or MCP server came with them): ${fresh.slice(0, 6).map(n => `/${n}`).join(', ')}; add them to init-guard.ts`
+                const msg = `Claude Code ${oneLine(String(o.claude_code_version ?? '?'), 40)} has slash commands, skills or agents not on the built-in list, let through as its own (no plugin, MCP server or user file came with them): ${fresh.slice(0, 6).join(', ')}; add them to init-guard.ts`
                 log(`job ${job.id}: ${msg}`)
                 queue.push({ type: 'text', text: msg })
               }).catch(() => {})

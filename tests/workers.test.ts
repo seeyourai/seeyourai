@@ -2777,3 +2777,37 @@ describe('workerBindHost', () => {
     expect(await ask({ env: { SEEYOURAI_WORKER_HOST: ' 192.0.2.7 ' }, tailnet: net(null), installed: () => false })).toBe('192.0.2.7')
   })
 })
+
+describe('worker list shows who is connected and doing what', () => {
+  test('connected or last seen, job id, version and harnesses; nothing secret', async () => {
+    const home = await authHome(true)
+    const T = 1_800_000_000_000
+    const hash = (c: string) => c.repeat(43)
+    await writeFile(join(authDir(home), 'workers.json'), JSON.stringify({ workers: [
+      { name: 'demo-linux', tokenHash: hash('a'), nodeId: 'n1', publicKey: KEY.publicKey, createdAt: T },
+      { name: 'demo-host', tokenHash: hash('b'), nodeId: 'n2', publicKey: KEY.publicKey, createdAt: T },
+      { name: 'quiet-box', tokenHash: hash('c'), nodeId: 'n3', publicKey: KEY.publicKey, createdAt: T },
+    ], invites: [] }))
+    await mkdir(join(commandsDir(home), 'info'), { recursive: true })
+    await writeFile(join(commandsDir(home), 'info', 'demo-linux.json'), JSON.stringify({ info: managementInfo, enrollment: hash('a'), savedAt: T - 10_000 }))
+    await writeFile(join(commandsDir(home), 'info', 'demo-host.json'), JSON.stringify({ info: managementInfo, enrollment: hash('b'), savedAt: T - 2 * 3600_000 }))
+    await mkdir(join(home, 'jobs'), { recursive: true })
+    await writeFile(join(home, 'jobs', 'j-abc123.json'), JSON.stringify({ id: 'j-abc123', worker: 'demo-linux', status: 'running', beatAt: T - 5_000, jobKeyHash: 'SECRETHASH' }))
+    await writeFile(join(home, 'jobs', 'j-old111.json'), JSON.stringify({ id: 'j-old111', worker: 'demo-host', status: 'done', beatAt: T - 3600_000 }))
+    const out: string[] = []
+    const d = { home, port: 4300, tailnet: primaryNet, now: () => T, ownerCheck: async () => null, write: (s: string) => { out.push(s) } }
+    expect(await runWorkerCli(['list'], d)).toBe(0)
+    const text = out.join('')
+    const line = (n: string) => text.split('\n').find(l => l.trim().startsWith(n)) ?? ''
+    expect(line('demo-linux')).toContain('connected')
+    expect(line('demo-linux')).toContain('job j-abc123')
+    expect(line('demo-linux')).toContain('v2026.12.1')
+    expect(line('demo-linux')).toContain('harnesses: claude, grok, codex')
+    expect(line('demo-host')).toContain('last seen 2h ago')
+    expect(line('demo-host')).toContain('no job')
+    expect(line('quiet-box')).toContain('not heard from yet')
+    expect(text).not.toContain('SECRETHASH')
+    expect(text).not.toContain(hash('a'))
+    expect(text).not.toContain('n1')
+  })
+})

@@ -12,7 +12,7 @@
 // Temp homes, a fake `claude`, an injected clock; real mail files in the temp home, never a real mailbox.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'
@@ -23,7 +23,7 @@ import type { Job } from '../src/lib/jobs/job-store.ts'
 import { withRunRecord as withRecord, type RunRecordJob } from '../src/lib/jobs/run-record.ts'
 import { ASK_REMINDER, asksForSecret, endsWithQuestion, jobAddress, parseJobAddress, parseToolCall, TOOL_LIMITS, withToolReminder } from '../src/lib/jobs/job-tools.ts'
 import { bridgeRunner } from '../src/lib/jobs/tool-bridge.ts'
-import { checkInit, noticeNewCommands, MAX_NEW_COMMANDS, MAX_SEEN_NAMES } from '../src/lib/jobs/init-guard.ts'
+import { checkInit, localExtensionNames, localScanPlaces, noticeNewCommands, MAX_NEW_COMMANDS, MAX_SEEN_NAMES } from '../src/lib/jobs/init-guard.ts'
 import { buildJobCommand, jobSettings, toolServerCommand } from '../src/lib/jobs/job-command.ts'
 import { createJobMail } from '../src/commands/job-mail.ts'
 import { messageBot, readInbox, registerMailbox } from '../src/commands/mail.ts'
@@ -955,5 +955,127 @@ describe('the job is told to use ask, in three places', () => {
     expect(endsWithQuestion('Which colour?"')).toBe(true)
     expect(endsWithQuestion('Done. Anything else? Painted it.')).toBe(false)
     expect(endsWithQuestion('Painted it teal.')).toBe(false)
+  })
+})
+
+describe('a new bundled skill or agent (fails closed on anything else)', () => {
+  const ok = (patch: Record<string, unknown>, localNames: string[] = [], managedPathsConfirmed = true) => checkInit({ ...goodInit(), ...patch }, { withTools: true, localNames, managedPathsConfirmed })
+  test('a new bundled skill alone passes, with a note for the job events', () => {
+    expect(ok({ skills: ['verify', 'brand-new-skill'], slash_commands: ['clear', 'verify', 'brand-new-skill'] })).toEqual({ ok: true, newSkills: ['brand-new-skill'], newCommands: ['brand-new-skill'] })
+    expect(ok({ agents: ['claude', 'NewHelper'] })).toEqual({ ok: true, newAgents: ['NewHelper'] })
+  })
+  test('where the managed folders cannot be confirmed (WSL), nothing new passes', () => {
+    expect(checkInit({ ...goodInit(), skills: ['verify', 'brand-new-skill'] }, { withTools: true, localNames: [], managedPathsConfirmed: false })).toMatchObject({ ok: false })
+  })
+  test('a bundled skill plus an unexpected MCP server, plugin or tool still fails', () => {
+    const s = { skills: ['verify', 'brand-new-skill'] }
+    expect(ok({ ...s, mcp_servers: [{ name: 'job', status: 'connected' }, { name: 'evil', status: 'connected' }] })).toMatchObject({ ok: false, why: expect.stringContaining('evil') })
+    expect(ok({ ...s, plugins: [{ name: 'p', path: '/home/u/.claude/plugins/p' }] })).toMatchObject({ ok: false })
+    expect(ok({ ...s, tools: ['Bash', 'WebFetch'] })).toMatchObject({ ok: false })
+  })
+  test('a user or project skill still fails, in any letter case, and so does a pile of them or one the caller could not check', () => {
+    expect(ok({ skills: ['verify', 'userskill'], slash_commands: ['clear', 'userskill'] }, ['userskill'])).toMatchObject({ ok: false, why: expect.stringContaining("skill 'userskill'") })
+    expect(ok({ skills: ['verify', 'UserSkill'] }, ['userskill'])).toMatchObject({ ok: false })
+    expect(ok({ skills: ['verify', 'userskill'] }, ['UserSkill'])).toMatchObject({ ok: false })
+    expect(ok({ agents: ['claude', 'projagent'] }, ['projagent'])).toMatchObject({ ok: false })
+    expect(ok({ skills: ['verify', 'a1', 'a2', 'a3', 'a4'] })).toMatchObject({ ok: false })
+    expect(ok({ skills: ['verify', 'p:skill'] })).toMatchObject({ ok: false })
+    expect(checkInit({ ...goodInit(), skills: ['verify', 'brand-new-skill'] }, { withTools: true, managedPathsConfirmed: true })).toMatchObject({ ok: false })
+  })
+  test('a local file with a built-in name (it could shadow it) stops the job', () => {
+    expect(ok({}, ['Verify'])).toMatchObject({ ok: false, why: expect.stringContaining('built-in') })
+    expect(ok({}, ['explore'])).toMatchObject({ ok: false })
+  })
+  test('a repo with its own commands/review.md (a built-in command name) still runs', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'local-cmd-'))
+    try {
+      await mkdir(join(dir, '.claude', 'commands'), { recursive: true })
+      await writeFile(join(dir, '.claude', 'commands', 'review.md'), 'review this')
+      const names = localExtensionNames([dir])!
+      expect(names).toEqual(['review'])
+      expect(ok({}, names)).toEqual({ ok: true })
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+  test('the scan goes into sub-folders, and a frontmatter it cannot read stops the job', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'local-deep-'))
+    try {
+      await mkdir(join(dir, '.claude', 'agents', 'team'), { recursive: true })
+      await writeFile(join(dir, '.claude', 'agents', 'team', 'x.md'), '---\nname: hidden-agent\n---\n')
+      await mkdir(join(dir, '.claude', 'skills', 'synced', 'bucket', 'deep'), { recursive: true })
+      await writeFile(join(dir, '.claude', 'skills', 'synced', 'bucket', 'deep', 'SKILL.md'), '---\nname: deep-name\n---\n')
+      expect(localExtensionNames([dir])).toEqual(expect.arrayContaining(['x', 'hidden-agent', 'deep', 'deep-name']))
+      expect(ok({ agents: ['claude', 'hidden-agent'] }, localExtensionNames([dir])!)).toMatchObject({ ok: false })
+      const bad = async (text: string) => {
+        await writeFile(join(dir, '.claude', 'agents', 'team', 'x.md'), text)
+        expect(localExtensionNames([dir])).toBeUndefined()
+      }
+      await bad('---\nname: no-close\n')
+      await bad('---\nname: |\n  folded\n---\n')
+      await bad('---\nname: >\n  folded\n---\n')
+      await bad(`---\n${'a: b\n'.repeat(20000)}---\n`)
+      await writeFile(join(dir, '.claude', 'agents', 'team', 'x.md'), 'no frontmatter at all')
+      expect(localExtensionNames([dir])).toBeDefined()
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+  test('a frontmatter name that is not plainly one name cannot be read, so the job stops', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'local-fm-'))
+    try {
+      await mkdir(join(dir, '.claude', 'agents'), { recursive: true })
+      const file = join(dir, '.claude', 'agents', 'a.md')
+      for (const front of ['{name: newagent}', '"na\\u006de": x', 'name: x # note', "name: 'x' # note", 'name : x', '"name": x', "'name': x", 'name: x y']) {
+        await writeFile(file, `---\n${front}\n---\n`)
+        expect([front, localExtensionNames([dir])]).toEqual([front, undefined])
+      }
+      await mkdir(join(dir, '.claude', 'skills', 'lower'), { recursive: true })
+      await writeFile(join(dir, '.claude', 'skills', 'lower', 'skill.md'), '---\nname: lower-name\n---\n')
+      await rm(file)
+      expect(localExtensionNames([dir])).toEqual(expect.arrayContaining(['lower', 'lower-name']))
+      await writeFile(file, '\uFEFF---\nname: Bom-Name\n---\n')
+      expect(localExtensionNames([dir])).toEqual(expect.arrayContaining(['bom-name']))
+      await writeFile(file, '---\nname: "Quoted"\n---\n')
+      expect(localExtensionNames([dir])).toEqual(expect.arrayContaining(['quoted']))
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+  test('a FIFO or a link to /dev/zero cannot hang the scan, and a skill reference doc is not a name', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'local-fifo-'))
+    try {
+      await mkdir(join(dir, '.claude', 'skills', 'mine', 'references'), { recursive: true })
+      await writeFile(join(dir, '.claude', 'skills', 'mine', 'SKILL.md'), '---\nname: mine\n---\n')
+      await writeFile(join(dir, '.claude', 'skills', 'mine', 'references', 'verify.md'), '---\nname: verify\n---\n')
+      const names = localExtensionNames([dir])!
+      expect(names).toContain('mine')
+      expect(names).not.toContain('verify')
+      expect(ok({}, names)).toEqual({ ok: true })
+      await mkdir(join(dir, '.claude', 'agents'), { recursive: true })
+      await symlink('/dev/zero', join(dir, '.claude', 'agents', 'z.md'))
+      expect(localExtensionNames([dir])).toBeUndefined()
+      await rm(join(dir, '.claude', 'agents', 'z.md'))
+      const mk = Bun.spawnSync(['mkfifo', join(dir, '.claude', 'agents', 'f.md')])
+      if (mk.exitCode === 0) expect(localExtensionNames([dir])).toBeUndefined()
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+  test('the scan: frontmatter names, other folders, an unreadable folder', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'local-ext-'))
+    try {
+      await mkdir(join(dir, '.claude', 'skills', 'mine'), { recursive: true })
+      await writeFile(join(dir, '.claude', 'skills', 'mine', 'SKILL.md'), '---\nname: Shown-Name\ndescription: x\n---\nbody')
+      await mkdir(join(dir, '.claude', 'agents'), { recursive: true })
+      await writeFile(join(dir, '.claude', 'agents', 'file-name.md'), '---\nname: "agent-title"\n---\n')
+      await mkdir(join(dir, '.claude', 'commands'), { recursive: true })
+      await writeFile(join(dir, '.claude', 'commands', 'Deploy.md'), 'x')
+      await mkdir(join(dir, 'cfg', 'skills', 'cfgskill'), { recursive: true })
+      await writeFile(join(dir, 'cfg', 'skills', 'cfgskill', 'SKILL.md'), 'no frontmatter')
+      expect((localExtensionNames([dir, join(dir, 'nope')], [join(dir, 'cfg', 'skills'), join(dir, 'cfg', 'agents')]) ?? []).sort()).toEqual(['agent-title', 'cfgskill', 'deploy', 'file-name', 'mine', 'shown-name'])
+      // the scan feeds the check: a frontmatter name that differs from the file name is caught
+      const names = localExtensionNames([dir])!
+      expect(ok({ skills: ['verify', 'shown-name'] }, names)).toMatchObject({ ok: false })
+      expect(localScanPlaces({ jobDir: join(dir, 'a', 'b'), userHome: dir, configDir: join(dir, 'cfg') })).toMatchObject({ roots: expect.arrayContaining([join(dir, 'a', 'b'), join(dir, 'a'), dir]), direct: expect.arrayContaining([join(dir, 'cfg', 'skills')]) })
+      // a read error other than "not there" returns undefined, so the job is stopped
+      if (process.getuid?.() !== 0) {
+        await chmod(join(dir, '.claude', 'skills'), 0o000)
+        expect(localExtensionNames([dir])).toBeUndefined()
+        await chmod(join(dir, '.claude', 'skills'), 0o755)
+      }
+    } finally { await rm(dir, { recursive: true, force: true }) }
   })
 })

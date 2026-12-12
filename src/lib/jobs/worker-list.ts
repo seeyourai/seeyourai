@@ -1,0 +1,56 @@
+// What `seeyourai worker list` shows per worker, read from the files the daemon already keeps: the last info report
+// the worker sent (worker-commands/info/<name>.json) and the jobs folder. Nothing here reads a key, a token hash or an
+// address; only a name, a time, a job id, a version and which tools are installed.
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { commandsDir, parseWorkerInfo } from './worker-commands.ts'
+import { jobsDir } from './job-files.ts'
+import { WORKER_NAME_RE } from './worker-tokens.ts'
+
+/** A worker heard from this recently counts as connected (the same window the dashboard uses). */
+export const CONNECTED_MS = 60_000
+
+export interface WorkerLine { connected: boolean; lastSeen: number | null; jobId: string | null; version: string | null; harnesses: string[] }
+
+const ACTIVE = new Set(['claimed', 'running'])
+
+export async function workerLines(home: string, workers: ReadonlyArray<{ name: string; tokenHash: string }>, now: number): Promise<Map<string, WorkerLine>> {
+  const out = new Map<string, WorkerLine>()
+  const jobs: Array<{ id: string; worker: string; status: string; beatAt: number }> = []
+  for (const n of await readdir(jobsDir(home)).catch(() => [] as string[])) {
+    const m = /^(j-[a-z0-9]+)\.json$/.exec(n)
+    if (!m) continue
+    try {
+      const j = JSON.parse(await readFile(join(jobsDir(home), n), 'utf8')) as { worker?: unknown; status?: unknown; beatAt?: unknown; claimedAt?: unknown }
+      if (typeof j.worker === 'string' && typeof j.status === 'string') jobs.push({ id: m[1]!, worker: j.worker, status: j.status, beatAt: typeof j.beatAt === 'number' ? j.beatAt : typeof j.claimedAt === 'number' ? j.claimedAt : 0 })
+    } catch { /* torn or unreadable: skip */ }
+  }
+  for (const w of workers) {
+    let version: string | null = null
+    let harnesses: string[] = []
+    let seen = 0
+    if (WORKER_NAME_RE.test(w.name)) {
+      try {
+        const p = JSON.parse(await readFile(join(commandsDir(home), 'info', `${w.name}.json`), 'utf8')) as { info?: unknown; enrollment?: unknown; savedAt?: unknown }
+        const info = p.enrollment === w.tokenHash ? parseWorkerInfo(p.info) : null
+        if (info) {
+          version = /^[0-9A-Za-z.+-]{1,40}$/.test(info.version) ? info.version : 'unknown'
+          harnesses = (Object.entries(info.harnesses) as [string, boolean][]).filter(([, ok]) => ok).map(([k]) => k === 'antigravity' ? 'agy' : k)
+          seen = typeof p.savedAt === 'number' ? p.savedAt : 0
+        }
+      } catch { /* never reported */ }
+    }
+    const active = jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status)).sort((a, b) => b.beatAt - a.beatAt)[0]
+    if (active) seen = Math.max(seen, active.beatAt)
+    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, version, harnesses })
+  }
+  return out
+}
+
+export function ago(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 90) return `${s}s ago`
+  if (s < 5400) return `${Math.round(s / 60)}m ago`
+  if (s < 129600) return `${Math.round(s / 3600)}h ago`
+  return `${Math.round(s / 86400)}d ago`
+}
