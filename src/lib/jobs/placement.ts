@@ -1,7 +1,8 @@
 // Where a job runs when nobody said: "go run this" finds the computer that fits. Pure: it is given what the job
 // needs and a snapshot of the computers (this one, and each worker), and answers with one computer plus the
 // tool and model to run, or the plain reason none fits. The rules, in order:
-//   - a named tool or model must be there on that computer;
+//   - a named tool or model must be there on that computer, and so must what the job needs (`needs: ['browser']`: only a
+//     computer whose info reports a usable browser);
 //   - a tier means a model per tool (modelForTier); it is a MINIMUM: the asked tier first, a more capable one only
 //     when no computer can run the asked one, so the cheapest that satisfies the request wins;
 //   - a computer that is off, full or not connected is never picked while one that can take it now fits; a worker away
@@ -43,9 +44,32 @@ export interface PlacementCandidate {
   lowCredit?: Partial<Record<JobHarness, string>>
   /** Tools installed there that are not signed in: a tier route never picks one (a tool named outright is still asked for). */
   signedOut?: Partial<Record<JobHarness, true>>
+  /** It reported a usable headless browser (lib/jobs/browser-check.ts); absent = not known, which is never taken for one. */
+  browser?: boolean
 }
 
-export interface PlacementRequest { tier?: string; model?: string; harness?: string }
+/** What a job may need of a computer besides its tool (`job run --needs`). */
+export type PlacementNeed = 'browser'
+
+export interface PlacementRequest { tier?: string; model?: string; harness?: string; needs?: readonly PlacementNeed[] }
+
+/** The words for what a computer lacks, when no computer has it. */
+export const NEED_WORDS: Record<PlacementNeed, string> = {
+  browser: 'a usable browser (Playwright\'s Chromium or chrome-headless-shell)',
+}
+/** How to give a computer what it lacks. */
+export const NEED_FIX: Record<PlacementNeed, string> = {
+  browser: 'install one on a worker (bunx playwright install chromium) and run the job again',
+}
+
+/** Does this computer have everything the job needs? */
+export const hasNeeds = (c: Pick<PlacementCandidate, 'browser'>, needs: readonly PlacementNeed[] = []): boolean =>
+  needs.every(n => n === 'browser' ? c.browser === true : false)
+
+/** The first need this computer lacks; null when it has them all. */
+export function missingNeed(c: Pick<PlacementCandidate, 'browser'>, needs: readonly PlacementNeed[] = []): PlacementNeed | null {
+  return needs.find(x => !hasNeeds(c, [x])) ?? null
+}
 
 export type Placement =
   | { ok: true; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; reason: string }
@@ -76,7 +100,20 @@ function askedWords(req: PlacementRequest, h: JobHarness | null): string {
   return h ? named(h) : 'that'
 }
 
-export function pickPlacement(req: PlacementRequest, candidates: readonly PlacementCandidate[], routes: Readonly<TierRoutes> = TIER_ROUTES): Placement {
+export function pickPlacement(req: PlacementRequest, all: readonly PlacementCandidate[], routes: Readonly<TierRoutes> = TIER_ROUTES): Placement {
+  // What the job needs of the computer: one that lacks it is never a candidate, whatever else it has. None has it: say what is missing, now.
+  const candidates = req.needs?.length ? all.filter(c => hasNeeds(c, req.needs)) : all
+  if (req.needs?.length && !candidates.length) {
+    const n = missingNeed({}, req.needs)!
+    return { ok: false, error: `No computer has ${NEED_WORDS[n]}, and the job needs one, so it was not started: ${NEED_FIX[n]}` }
+  }
+  const p = pickAmong(req, candidates, routes)
+  // Only the computers that have what it needs were looked at: a refusal says so.
+  if (!p.ok && !p.invalid && req.needs?.length) return { ...p, error: `${p.error} (only computers with ${req.needs.map(n => NEED_WORDS[n]).join(' and ')} were looked at: the job needs it)` }
+  return p
+}
+
+function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidate[], routes: Readonly<TierRoutes>): Placement {
   const harness = req.harness ? (req.harness as JobHarness) : null
   const tier = req.tier ? parseTier(req.tier) : null
   if (req.tier && !tier) return { ok: false, error: unknownTierText(req.tier), invalid: true }

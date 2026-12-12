@@ -7,6 +7,8 @@
 //   run [--on <worker>] [--card <id>] [--memory a,b] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
 //   run ... --repo <url> [--setup "CMD"]   (owner only) run CMD in the checkout before the agent, for a repo on the trusted list (docs/WORKERS.md)
 //   run ... [--queue-timeout 3h]   how long it may wait queued for a worker before it ends failed (default and most: 3h, the agent package's life)
+//   run ... [--web]                owner only: the job gets web search (WebSearch, run on Anthropic's side); --web-fetch is refused for now
+//   run ... [--needs browser]      only a computer whose info reports a usable headless browser takes it (lib/jobs/browser-check.ts)
 //   Ctrl-C on an attached run detaches (exit 130): the job keeps running; job status <id> / job cancel <id>.
 //   (--on forces a computer. Left out: the card's label on:<computer>; else the router picks a connected worker with a free slot
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
@@ -138,8 +140,9 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       }
       const hv = validateAllowHosts(allowHosts)
       if (!hv.ok) throw new Stop(hv.error)
-      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup'], ['detach', 'outside'])
-      const needs = !!(f.v.tier || f.v.model || f.v.harness)
+      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs'], ['detach', 'outside', 'web', 'web-fetch'])
+      const web = f.b.has('web')
+      const needs = !!(f.v.tier || f.v.model || f.v.harness || f.v.needs)
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
       if (f.v.tier && !parseTier(f.v.tier)) throw new Stop(unknownTierText(f.v.tier))
@@ -147,6 +150,10 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       if (f.v.setup !== undefined && !f.v.repo) throw new Stop('--setup requires --repo <url>: setup runs in the repo checkout')
       // A setup command runs on the worker with network: the owner's hand only (an agent is refused by the daemon, with the reason).
       if (f.v.setup !== undefined && (f.v.bot || d.env.BOT_NAME)) throw new Stop('only the owner can give a job a setup command (--setup): it runs on the worker with network, before the agent. Ask the owner, or put the command in the repo\'s .seeyourai/job.json (it runs for repos on the trusted list). No job was started.')
+      if (f.b.has('web-fetch')) throw new Stop('--web-fetch is not available yet: Claude Code fetches each page from the worker itself, outside the job\'s sandbox, so it could reach this computer, the LAN or the tailnet. Use --web (web search, which runs on Anthropic\'s side), or --allow-host for the hosts the job must reach. No job was started.')
+      // Web search is the owner's say: an agent is refused here (and by the daemon), with what to do instead.
+      if (web && (f.v.bot || d.env.BOT_NAME)) throw new Stop('only the owner can give a job web search (--web). Ask the owner to run it with --web, or to do the web part for you. No job was started.')
+      if (f.v.needs !== undefined && !/^browser(,browser)*$/i.test(f.v.needs.trim())) throw new Stop(`unknown --needs '${f.v.needs}' (browser)`)
       if (f.v.memory && !(f.v.bot ?? d.env.BOT_NAME)) throw new Stop('--memory needs the asking agent: --bot <name>')
       const queueTimeoutSec = f.v['queue-timeout'] !== undefined ? parseTimeout(f.v['queue-timeout'], '--queue-timeout') : undefined
       if (queueTimeoutSec !== undefined && (queueTimeoutSec < MIN_QUEUE_TIMEOUT_S || queueTimeoutSec * 1000 > QUEUE_TTL_MS)) throw new Stop(`--queue-timeout: between ${MIN_QUEUE_TIMEOUT_S}s and ${spanWords(QUEUE_TTL_MS)} (a queued job cannot outlive its agent package), not ${f.v['queue-timeout']}`)
@@ -167,7 +174,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       // Nobody named a computer: when it needs a tool, model or tier, the primary says which one fits (and why not this one).
       let placedLine = ''
       if (!on) {
-        const p = (await api('POST', '/api/jobs/placement', { ...(f.v.tier ? { tier: f.v.tier } : {}), ...(f.v.model ? { model: f.v.model } : {}), ...(f.v.harness ? { harness: f.v.harness } : {}) })) as unknown as Extract<Placement, { ok: true }> | { ok: false; why: string }
+        const p = (await api('POST', '/api/jobs/placement', { ...(f.v.needs ? { needs: f.v.needs } : {}), ...(f.v.tier ? { tier: f.v.tier } : {}), ...(f.v.model ? { model: f.v.model } : {}), ...(f.v.harness ? { harness: f.v.harness } : {}) })) as unknown as Extract<Placement, { ok: true }> | { ok: false; why: string }
         if (!p.ok) throw new Stop(p.why)
         on = p.computer
         placedLine = `${sentLine(p, computerLabel)}.\n`
@@ -186,6 +193,8 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.ref ? { ref: f.v.ref } : {}),
         ...(hv.hosts.length ? { allowHosts: hv.hosts } : {}),
         ...(f.v.setup !== undefined ? { setup: f.v.setup } : {}),
+        ...(web ? { web: true } : {}),
+        ...(f.v.needs ? { needs: f.v.needs } : {}),
         ...(f.v.harness ? { harness: f.v.harness } : {}),
         ...(f.v.model ? { model: f.v.model } : {}),
         ...(f.v.tier ? { tier: f.v.tier } : {}),
@@ -210,9 +219,9 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         const made = await d.createAsOwner(body)
         if (!made.ok) throw new Stop(`${made.error}${hostsNote ? `\n${hostsNote}` : ''}`)
         job = made.job
-      } else if ((hostsNote || f.v.setup !== undefined) && !f.v.bot && !d.env.BOT_NAME && d.asOwnerCall) {
+      } else if ((hostsNote || f.v.setup !== undefined || web) && !f.v.bot && !d.env.BOT_NAME && d.asOwnerCall) {
         // A person at the terminal is the owner: sign in here, as for a job on this computer.
-        const made = await d.asOwnerCall(hostsNote ? 'start a job with hosts off the allowed list' : 'start a job with a setup command', '/api/jobs', body)
+        const made = await d.asOwnerCall(hostsNote ? 'start a job with hosts off the allowed list' : f.v.setup !== undefined ? 'start a job with a setup command' : 'start a job with web search', '/api/jobs', body)
         if (!made.ok) throw new Stop(`${made.error}${hostsNote ? `\n${hostsNote}` : ''}`)
         job = made.body.job as Job
       } else if (hostsNote) {
@@ -429,7 +438,7 @@ export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: strin
   const waits = j.status === 'queued' ? (away ? ` (waiting for ${j.worker} to connect${seen})` : (j as Job & { waiting?: string }).waiting ? ` (${(j as Job & { waiting?: string }).waiting})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
   const why = (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
-  const net = (j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : '') + (j.setupRun || (j as { setup?: unknown }).setup ? '  setup: owner command' : '')
+  const net = (j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : '') + (j.setupRun || (j as { setup?: unknown }).setup ? '  setup: owner command' : '') + (j.web ? '  web: on' : '') + (j.needs?.length ? `  needs: ${j.needs.join(', ')}` : '')
   const from = j.startedAt ?? j.claimedAt
   const took = from !== undefined && (j.endedAt ?? o.now) !== undefined ? `  ${durationWords((j.endedAt ?? o.now!) - from)}` : ''
   const first = isFinal(j.status) && j.result ? squash(j.result.split('\n').find(l => l.trim()) ?? '') : ''

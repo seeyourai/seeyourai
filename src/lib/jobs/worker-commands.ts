@@ -43,6 +43,8 @@ export interface WorkerInfo {
   selfCheck?: { status: 'running' | 'passed' | 'failed'; version: string; reason?: string }
   /** The commands it knows beyond the first set (WORKER_EXTRA_COMMANDS); absent from an older worker. */
   commands?: string[]
+  /** A headless browser a job could drive is installed (lib/jobs/browser-check.ts); absent from an older worker (= not known, so none). */
+  browser?: boolean
 }
 
 /** The wire report comes from another machine. Validate it before rendering or caching it. */
@@ -54,7 +56,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands, browser } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -81,7 +83,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     ? commands as string[] : undefined
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
     harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
-    ...(known ? { commands: known } : {}) }
+    ...(known ? { commands: known } : {}), ...(typeof browser === 'boolean' ? { browser } : {}) }
 }
 
 export type WorkerCommandSpec =

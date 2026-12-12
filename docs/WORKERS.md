@@ -277,6 +277,23 @@ seeyourai job list [--card SYA-12]
   `~/Library` and other checkouts are unreadable. This lists what exists when the job starts. The
   worker's ssh keys, tokens and git/npm/docker/kube settings are unreadable to every job, so a private
   repo is fetched by the worker before the job starts.
+- `--web` gives the job **web search** (Claude Code's WebSearch tool). The search is made by Anthropic's API, not by
+  the worker, so no network is opened on the worker and the sandbox stays as it is. Only the owner's signed-in session
+  (or the owner at their own terminal, who signs in) may start one: an agent asking is refused with a message telling
+  it to ask the owner. A job on outside input cannot be given it; it works for Claude Code jobs run by `claude -p` only
+  (not Ollama or another tool, an instance or the API-key runner). What a search returns is outside input: the job's
+  instructions get one line saying it is untrusted data, and what the job can read could go out in a search, so a
+  `--web` job loses the rest of the worker user's home as a job with hosts does (above). `job status` shows
+  "web: on", and the job's log says it at the start. A worker too old to give web search ends the job with that reason.
+  **WebFetch is not given, and `--web-fetch` is refused:** Claude Code fetches a page from the worker itself, outside
+  the job's sandbox and its host list, so it could reach this computer, the LAN or the tailnet. It stays off until
+  those fetches can be held to public hosts. A job that must reach a known site uses `--allow-host`.
+- `--needs browser` runs the job only on a computer that reports a **usable headless browser**: a Chromium that
+  Playwright installed (in `PLAYWRIGHT_BROWSERS_PATH`, or Playwright's cache folder) or `chrome-headless-shell` on the
+  PATH. Each worker says so in its info report (`browser: true`). The router picks among those computers only, and a
+  named `--on` computer must report one too. When none does, the job is not started, and the refusal says what is
+  missing ("No computer has a usable browser ...: install one on a worker (bunx playwright install chromium)"). This is
+  a headless browser with no logins; a browser signed in to the owner's accounts is a separate thing.
 - **Repos trusted to install, and `.seeyourai/job.json`** (the setup step below uses them). The
   install-wide list of repos trusted to install works like the allowed-hosts list: any agent reads it
   (`GET /api/jobs/trusted-repos`, or `seeyourai job repos list`), and only the owner's signed-in session changes
@@ -658,7 +675,8 @@ A job **cannot** (these walls were checked with real jobs on macOS; on a Linux w
   such a job to a worker that signs in with its keychain login rather than a token). git in a job is told to run no hooks and no file-system monitor,
 - load `CLAUDE.md` or skills of the worker or its agents, or any plugins, hooks or MCP servers other than its own job tools (only the
   agent's own package, above, as text). That means no Telegram, no mail and no dashboard tools,
-- ask anyone for permission (anything not allowed is refused), use the web tools (WebFetch, WebSearch), or keep a session.
+- ask anyone for permission (anything not allowed is refused), use the web tools (WebFetch never; WebSearch only when the owner
+  started it with `--web`, above), or keep a session.
 
 A repo job's setup step (above, "Setup before the agent") has network to its listed hosts and runs the repo's own
 install scripts as the worker user. Its known limits are listed there: it runs as the worker user, files it opened for
