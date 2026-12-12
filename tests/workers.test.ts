@@ -666,7 +666,7 @@ describe('how a job runs', () => {
       GH_TOKEN: 'g', GITHUB_TOKEN: 'g', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'http://evil.example', ANTHROPIC_AUTH_TOKEN: 'a',
       BOT_NAME: 'helperbot', BOT_DIR: '/b', NOTIFY_CMD: 'x', TMUX: '/t', TMUX_PANE: '%1', SSH_AUTH_SOCK: '/agent', AWS_SECRET_ACCESS_KEY: 's', OPENAI_API_KEY: 'o',
     })
-    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_AUTOUPDATER', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_VALUE_1', 'HOME', 'LANG', 'PATH', 'USER'])
+    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_AUTOUPDATER', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_VALUE_1', 'HOME', 'LANG', 'PATH', 'USER'])
   })
 
   test('settings: the sandbox is required, writes only in the job folder, private places unreadable', () => {
