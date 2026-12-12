@@ -366,12 +366,51 @@ describe('done', () => {
     const j = await t.start()
     await t.tool(j, { tool: 'link', url: 'https://example.com/pr/42', label: 'the PR' })
     expect(await t.tool(j, { tool: 'done', summary: 'Fixed the login page. PR 42.' })).toEqual({ ok: true, ended: true, outcome: 'done' })
+    // The call alone ends nothing: the runner's finish does, after the commits are in.
+    expect((await t.jobs.get(j.id))!.status).toBe('claimed')
+    await t.jobs.finish(j.id, LOCAL_WORKER, j.key, { status: 'done', result: '', exitCode: 0 })
     const job = withRunRecord((await t.jobs.get(j.id))!)
     expect(job).toMatchObject({ status: 'done', outcome: 'done', result: 'Fixed the login page. PR 42.' })
     expect(job.jobKeyHash).toBeUndefined()
     const card = await t.cardText()
     expect(card).toContain('https://example.com/pr/42')
     expect(card).toContain('proposes this card is done')
+  })
+
+  test('a job that called done and whose worker then dies still ends done, with its summary', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await t.tool(j, { tool: 'done', summary: 'Which colour should I use?' })
+    expect((await t.jobs.get(j.id))!.status).toBe('claimed')
+    t.advance(10 * 60_000) // no heartbeat, no finish
+    await t.jobs.sweepAll()
+    const job = (await t.jobs.get(j.id))!
+    expect(job).toMatchObject({ status: 'done', outcome: 'done', exitCode: 0, unansweredQuestion: true })
+    expect(job.result).toContain('Which colour should I use?')
+    expect(job.reason).toBe('the worker disconnected')
+  })
+
+  test('a job that called done and keeps running is told to stop after the grace period, then still ends done with its summary', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await t.tool(j, { tool: 'done', summary: 'All done here.' })
+    const seq = ((await t.jobs.get(j.id))!.seq ?? 0) + 1
+    expect(await t.jobs.report(j.id, LOCAL_WORKER, j.key, seq, [])).toMatchObject({ ok: true, job: { cancel: false } })
+    t.advance(31_000)
+    expect(await t.jobs.report(j.id, LOCAL_WORKER, j.key, seq, [])).toMatchObject({ ok: true, job: { cancel: true } })
+    // The worker kills it, sends its commits, and reports a cancelled end: the call wins.
+    await t.jobs.finish(j.id, LOCAL_WORKER, j.key, { status: 'cancelled', result: '', exitCode: null })
+    expect(await t.jobs.get(j.id)).toMatchObject({ status: 'done', outcome: 'done', result: 'All done here.' })
+  })
+
+  test('a late bundle or report on an ended job is refused loudly, and said in the log', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await t.tool(j, { tool: 'done', summary: 'x' })
+    await t.jobs.finish(j.id, LOCAL_WORKER, j.key, { status: 'done', result: '', exitCode: 0 })
+    const again = await t.jobs.finish(j.id, LOCAL_WORKER, j.key, { status: 'failed', result: 'late', commitsLost: 'x' })
+    expect(again).toMatchObject({ ok: false })
+    expect((again as { error: string }).error).toContain('too late')
   })
 
   test('the model\'s final words after done are kept with the summary, once, up to the cap', async () => {
@@ -389,6 +428,7 @@ describe('done', () => {
     const t = await setup()
     const j = await t.start()
     await t.tool(j, { tool: 'done', summary: 'finished' })
+    await t.jobs.finish(j.id, LOCAL_WORKER, j.key, { status: 'done', result: '', exitCode: 0 })
     const r = await t.jobs.answer(j.id, { text: 'Bed two.', by: 'helperbot' })
     expect(r).toMatchObject({ ok: false, status: 409 })
     const msg = (r as { error: string }).error
@@ -401,6 +441,7 @@ describe('done', () => {
     const t = await setup()
     const j = await t.start()
     await t.tool(j, { tool: 'done', summary: 'Which colour should I use?' })
+    await t.jobs.finish(j.id, LOCAL_WORKER, j.key, { status: 'done', result: '', exitCode: 0 })
     const job = (await t.jobs.get(j.id))!
     expect(job.unansweredQuestion).toBe(true)
     expect(job.result).toContain('Ended with an unanswered question')
@@ -414,12 +455,15 @@ describe('done', () => {
     const a = await t.start()
     await t.tool(a, { tool: 'ask', question: 'Which colour?' })
     await t.tool(a, { tool: 'done', summary: 'Used teal. Anything else?' })
+    await t.jobs.finish(a.id, LOCAL_WORKER, a.key, { status: 'done', result: '', exitCode: 0 })
     expect((await t.jobs.get(a.id))!.unansweredQuestion).toBeUndefined()
     const b = await t.start()
     await t.tool(b, { tool: 'done', summary: 'Painted the shed teal.' })
+    await t.jobs.finish(b.id, LOCAL_WORKER, b.key, { status: 'done', result: '', exitCode: 0 })
     expect((await t.jobs.get(b.id))!.unansweredQuestion).toBeUndefined()
     const c = await t.start()
     await t.tool(c, { tool: 'done', summary: 'Stopped: which colour?', blocked: true })
+    await t.jobs.finish(c.id, LOCAL_WORKER, c.key, { status: 'done', result: '', exitCode: 0 })
     expect((await t.jobs.get(c.id))!.unansweredQuestion).toBeUndefined()
   })
 
@@ -428,6 +472,7 @@ describe('done', () => {
     const j = await t.start()
     await t.tool(j, { tool: 'ask', question: 'Which database?' })
     expect(await t.tool(j, { tool: 'done', summary: 'Stopped: needs to know which database.', blocked: true })).toMatchObject({ ok: true, outcome: 'blocked' })
+    await t.jobs.finish(j.id, LOCAL_WORKER, j.key, { status: 'done', result: '', exitCode: 0 })
     const job = withRunRecord((await t.jobs.get(j.id))!)
     expect(job).toMatchObject({ status: 'done', outcome: 'blocked' })
     expect(job.blocked).toBeUndefined() // ended: no longer "waiting"
@@ -482,6 +527,8 @@ describe('the tool server (MCP over stdio) through the runner\'s file bridge', (
 
     const done = await (await s.ask('tools/call', { name: 'done', arguments: { summary: 'All finished.' } })).done()
     expect(done.result.content[0].text).toContain('stop now')
+    expect(await t.jobs.get(j.id)).toMatchObject({ doneCall: { summary: 'All finished.' } })
+    await t.jobs.finish(j.id, LOCAL_WORKER, j.key, { status: 'done', result: '', exitCode: 0 })
     expect(await t.jobs.get(j.id)).toMatchObject({ status: 'done', result: 'All finished.' })
     const after = await (await s.ask('tools/call', { name: 'note', arguments: { text: 'late' } })).done()
     expect(after.result.isError).toBe(true)
@@ -572,7 +619,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Over."}'
     await until(async () => Bun.file(join(scratch, 'res.json')).exists(), 'the answer to reach the job')
     await runner.stop()
     const job = (await t.jobs.get(made.job.id))!
-    expect(job).toMatchObject({ status: 'done', outcome: 'done', result: 'All good, nothing left.' })
+    expect(job).toMatchObject({ status: 'done', outcome: 'done', result: 'All good, nothing left.\n\nOver.' })
     const seen = await readFile(join(scratch, 'seen.txt'), 'utf8')
     const mcp = JSON.parse(seen.split('\n')[seen.split('\n').indexOf('ARG:--mcp-config') + 1]!.slice(4))
     expect(Object.keys(mcp.mcpServers)).toEqual(['job'])

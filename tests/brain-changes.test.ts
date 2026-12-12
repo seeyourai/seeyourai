@@ -258,6 +258,7 @@ describe('decline, and who may', () => {
     expect((await t.route('POST', `/api/brain-changes/${id}/accept`, { bot: 'helperbot' }))!.status).toBe(409)
     const id2 = await t.propose(j, { kind: 'note', name: 'b-note', content: 'bye\n' })
     await t.tool(j, { tool: 'done', summary: 'finished' })
+    await t.jobs.finish(j.id, 'this-computer', j.key, { status: 'done', result: '', exitCode: 0 })
     const res2 = await t.route('POST', `/api/brain-changes/${id2}/decline`, { bot: 'helperbot', reason: 'no' })
     expect(await res2!.json()).toMatchObject({ told: 'card' })
     expect((await t.jobs.get(j.id))!.events).toBeGreaterThan(0)

@@ -91,6 +91,8 @@ export interface Job {
   steerable?: true
   /** The job's turn is over (its result came; its input is closed): a message now would be lost. */
   turnDone?: true
+  /** The job called its done tool; its worker has not reported the end yet. The worker's finish (or the lost-worker sweep) ends the job with this summary, so its commits can still arrive. */
+  doneCall?: { summary: string; blocked?: true; lost?: true; at: number }
   /** What the request itself named (`host`, `tier`, `model`, `tool`, `brain`); everything else was left to the router and defaulted. */
   asked?: string[]
   status: JobStatus
@@ -269,13 +271,17 @@ export function cleanEvent(raw: unknown): JobEvent | null {
  * its events are dropped, but it still counts as a heartbeat. Returns the events to store and
  * whether the worker should stop.
  */
+/** A job that called done has this long to exit by itself; after it the worker is told to stop it (it still sends its commits and finishes, ending done). */
+export const DONE_GRACE_MS = 30_000
+export const doneGraceOver = (job: Job, now: number): boolean => !!job.doneCall && now - job.doneCall.at > DONE_GRACE_MS
+
 export function takeEvents(job: Job, worker: string, seq: number, raw: unknown[], now: number): Step<{ job: Job; take: JobEvent[]; cancel: boolean }> {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return { ok: true, job: { job, take: [], cancel: true } }
   if (job.status === 'queued') return bad('the job was not claimed')
   const beat = { ...job, beatAt: now }
   if (!Number.isInteger(seq) || seq < 1) return bad('seq must be a whole number from 1', 400)
-  if (seq <= job.seq) return { ok: true, job: { job: beat, take: [], cancel: !!job.cancelRequested } }
+  if (seq <= job.seq) return { ok: true, job: { job: beat, take: [], cancel: !!job.cancelRequested || doneGraceOver(job, now) } }
   const take: JobEvent[] = []
   let bytes = job.eventBytes
   let truncated = job.truncated
@@ -292,7 +298,7 @@ export function takeEvents(job: Job, worker: string, seq: number, raw: unknown[]
     ...(truncated ? { truncated: true } : {}),
     ...(job.status === 'claimed' ? { status: 'running' as const, startedAt: now } : {}),
   }
-  return { ok: true, job: { job: next, take, cancel: !!job.cancelRequested } }
+  return { ok: true, job: { job: next, take, cancel: !!job.cancelRequested || doneGraceOver(job, now) } }
 }
 
 /** Stop it: a queued job ends now; a claimed or running one is told on its next heartbeat reply. */
@@ -316,16 +322,25 @@ export function cleanReason(v: unknown): string | undefined {
   return one ? (one.length > 200 ? `${one.slice(0, 199)}…` : one) : undefined
 }
 
+/** A done-tool summary, then the model's words after it (when new), as one result. */
+function withTail(summary: string, tail: unknown): string {
+  const t = typeof tail === 'string' ? tail.trim() : ''
+  return t && !summary.includes(t) ? `${summary}\n\n${t}` : summary
+}
+
 /** The worker reports the end. Asked to stop, anything short of done counts as cancelled. */
 /** Text from a worker or a job, safe to print: C0, DEL and C1 controls (an 8-bit CSI too) become spaces, and the length is capped. */
 export function cleanText(s: string, max = 6000): string {
   return s.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, max)
 }
 
-export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
-  if (isFinal(job.status)) return bad(`the job is already ${job.status}`)
+  if (isFinal(job.status)) return bad(`the job is already ${job.status}: this report (a result or commits) came too late and was refused`)
   if (job.status === 'queued') return bad('the job was not claimed')
+  // The job called its done tool: that summary is the result, and the job is done, whatever the process did on its way out.
+  const dc = job.doneCall
+  const o = dc ? { ...o0, status: 'done', result: withTail(dc.summary, o0.result), blocked: dc.blocked === true } : o0
   const said = o.status === 'done' || o.status === 'failed' || o.status === 'cancelled' ? o.status : 'failed'
   const status: JobStatus = job.cancelRequested && said !== 'done' ? 'cancelled' : said
   const result = typeof o.result === 'string' ? o.result.slice(0, MAX_RESULT_BYTES) : ''
@@ -337,7 +352,7 @@ export function finish(job: Job, worker: string, o: { status?: unknown; result?:
   const modelUsed = typeof o.modelUsed === 'string' && /^[\w.:/@+-]{1,120}$/.test(o.modelUsed) ? o.modelUsed : undefined
   const limitHit = o.limitHit === 'budget' || o.limitHit === 'turns' ? o.limitHit : undefined
   const commitsLost = typeof o.commitsLost === 'string' && o.commitsLost.trim() ? cleanText(o.commitsLost, 500).replace(/ +/g, ' ').trim() : undefined
-  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}) }
+  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost ? { unansweredQuestion: true } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 
@@ -347,6 +362,16 @@ export function finish(job: Job, worker: string, o: { status?: unknown; result?:
  * to stop and silent about it for a minute (ended anyway).
  */
 export function sweep(job: Job, now: number, workerEnrolled: boolean): Job {
+  const out = sweepInner(job, now, workerEnrolled)
+  // A job that called done and then lost its worker (or ran out of time) still ends done, with its summary.
+  const dc = job.doneCall
+  if (dc && !isFinal(job.status) && isFinal(out.status) && out.status !== 'done') {
+    return end(job, 'done', now, out.reason, { result: dc.summary.slice(0, MAX_RESULT_BYTES), exitCode: 0, ...(job.repo ? { commitsLost: 'the worker stopped before it sent the commits' } : {}), outcome: dc.blocked ? 'blocked' : 'done', ...(dc.lost ? { unansweredQuestion: true } : {}) })
+  }
+  return out
+}
+
+function sweepInner(job: Job, now: number, workerEnrolled: boolean): Job {
   if (isFinal(job.status)) return job
   if (!workerEnrolled) return end(job, 'failed', now, 'worker revoked')
   // A copy nobody took in time never starts later on a stale package (it is good for 3 hours): it ends, saying why.
