@@ -14,6 +14,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Panel, Stat } from '../components/basics.tsx'
 import { CostTimeline } from '../components/CostTimeline.tsx'
 import { Card, CardContent } from '@/components/ui/card'
+import { Bar } from '../components/Bar.tsx'
 import { Section } from '../components/Section.tsx'
 
 /** Input and output costs at list prices, as one proportional bar. */
@@ -76,18 +77,18 @@ function Ranked({ title, rows }: { title: string; rows: { label: string; value: 
   const max = Math.max(1, ...rows.map(r => r.value))
   return (
     <Card><CardContent>
-      <div className="tiny faint uppercase tracking-[.08em] mb-3">{title}</div>
-      <div className="list">
+      <div className="mb-3 text-[11px] text-faint uppercase tracking-[.08em]">{title}</div>
+      <div className="flex flex-col">
         {rows.map(r => (
           <div key={r.label} className="py-[7px]">
-            <div className="row between mb-[5px]">
-              <span className="small mono-sm overflow-hidden text-ellipsis whitespace-nowrap">{r.label}</span>
-              <span className="small mono-sm faint flex-none ml-2.5">
+            <div className="mb-[5px] flex items-center justify-between gap-2.5">
+              <span className="overflow-hidden font-mono text-xs text-ellipsis whitespace-nowrap">{r.label}</span>
+              <span className="ml-2.5 flex-none font-mono text-xs text-faint">
                 {r.sub && <span className="mr-2">{r.sub}</span>}
                 {money(r.value)}
               </span>
             </div>
-            <div className="bar"><i className="w-(--w)" style={{ '--w': `${Math.max(1.5, (r.value / max) * 100)}%` } as CSSProperties} /></div>
+            <Bar pct={(r.value / max) * 100} />
           </div>
         ))}
       </div>

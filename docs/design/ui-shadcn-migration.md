@@ -76,7 +76,12 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    theme toggle are ghost icon `Button`s, the four theme choices are `Button`s (`role="radio"`, the chosen one `outline`), Home's two
    offer rows are `Card size="sm"`, the "another computer" notes (`RemoteNote`, the old-version line) are Tailwind text. Not
    touched: the rows these pages show that were already `Card` + `Item` (reply sound, call speed, per-agent notify, About, the
-   app notice). `.ph`, `.grid.cols2`, `.small`, `.muted` and `.btn` stay: Home, Capacity, Usage and the chat still use them.
+   app notice). `.ph`, `.grid.cols2`, `.small`, `.muted` and `.btn` stay: Home and the chat still use them.
+   ✅ **Usage, Capacity and Insights** (done: `UsageView.tsx`, `CapacityView.tsx`; `InsightsSection.tsx` was already on `Card`, `Section`,
+   `Button` and `Progress`): the ranked rows, plan meters and headers are Tailwind flex and text instead of `.row`, `.list`, `.small`,
+   `.muted`, `.tiny`, `.faint` and `.mono-sm`, and the bars are one `Bar` (`components/Bar.tsx`) that keeps the data-driven `--w` width.
+   The `.bar` rules are gone. `.row`, `.list`, `.small`, `.muted`, `.tiny`, `.faint`, `.mono-sm`, `.chips`, `.grid.cols*`, `.stat` and `.dot`
+   stay: Home, the cost chart and the chat still use them. Pictures are unchanged by this step.
 4. ✅ **Home** (done: `HomeView.tsx`, `WorkSections.tsx`, `HomeUpdate.tsx`, `Disclosure.tsx`, and `PermissionNotice.tsx`, which shared the
    banner): every button is a `Button` (links as `Button asChild`), the broken mark a `Badge`, the "Needs you", "can update" and
    "skips all permission checks" banners one `AttentionCard` (a `Card` edged in the tone's colour, `components/AttentionCard.tsx`),

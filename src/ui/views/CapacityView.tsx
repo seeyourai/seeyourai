@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Bar } from '../components/Bar.tsx'
 import { Section } from '../components/Section.tsx'
 
 const WINDOWS: Array<{ id: CapacityWindow; label: string }> = [
@@ -37,7 +38,7 @@ function span(ms: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`
 }
 
-const label = (k: ReactNode) => <div className="tiny faint uppercase tracking-[.08em]">{k}</div>
+const label = (k: ReactNode) => <div className="text-[11px] text-faint uppercase tracking-[.08em]">{k}</div>
 
 function ModelDot({ model }: { model: string | null }) {
   return <span className="dot bg-(--c)" style={{ '--c': model ? modelColor(model) : '#555' } as CSSProperties} />
@@ -47,16 +48,16 @@ const resetTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium'
 
 function MeterRows({ rows }: { rows: Array<{ key: string; label: string; pct: number; resetsAt?: string | null }> }) {
   return (
-    <div className="list">
+    <div className="flex flex-col">
       {rows.map(r => (
         <div key={r.key} className="py-[5px]">
-          <div className="row between mb-1">
-            <span className="small">{r.label}</span>
-            <span className={`mono-sm ${r.pct >= 90 ? 'text-err' : r.pct >= 70 ? 'text-warn' : ''}`}>{Math.round(r.pct)}%</span>
+          <div className="mb-1 flex items-center justify-between gap-2.5">
+            <span className="text-xs">{r.label}</span>
+            <span className={`font-mono text-xs ${r.pct >= 90 ? 'text-err' : r.pct >= 70 ? 'text-warn' : ''}`}>{Math.round(r.pct)}%</span>
           </div>
-          <div className="bar"><i className="w-(--w)" style={{ '--w': `${Math.max(1.5, Math.min(100, r.pct))}%` } as CSSProperties} /></div>
+          <Bar pct={r.pct} />
           {r.resetsAt && Number.isFinite(Date.parse(r.resetsAt)) && (
-            <div className="tiny faint mt-1">Resets {resetTimeFormat.format(new Date(r.resetsAt))}</div>
+            <div className="mt-1 text-[11px] text-faint">Resets {resetTimeFormat.format(new Date(r.resetsAt))}</div>
           )}
         </div>
       ))}
@@ -72,9 +73,9 @@ const newestProvider = (a: ProviderPlanMeter | undefined, b: ProviderPlanMeter |
 function ProviderMeterSection({ name, meter }: { name: string; meter: ProviderPlanMeter }) {
   return (
     <div className="border-t border-line pt-2.5 mt-2.5">
-      <div className="row between mb-1.5">
-        <span className="tiny muted font-medium">{name}</span>
-        {meter.ok && <span className="tiny faint">read {ageText(meter.ageSeconds)}</span>}
+      <div className="mb-1.5 flex items-center justify-between gap-2.5">
+        <span className="text-[11px] font-medium text-dim">{name}</span>
+        {meter.ok && <span className="text-[11px] text-faint">read {ageText(meter.ageSeconds)}</span>}
       </div>
       {meter.ok ? (
         <MeterRows
@@ -86,7 +87,7 @@ function ProviderMeterSection({ name, meter }: { name: string; meter: ProviderPl
           }))}
         />
       ) : (
-        <div className="small muted">
+        <div className="text-xs text-dim">
           {meter.error.includes('cache-only')
             ? <>Not read yet. Run <code>seeyourai limits</code> on this machine, or press Refresh.</>
             : meter.error}
@@ -104,7 +105,7 @@ function PlanName({ plan }: { plan: Extract<PlanMeter, { ok: true }> }) {
   if (plan.planSource === 'live') return <> · {plan.plan}</>
   return (
     <span title="Saved when Claude Code was last signed in. Signing in again refreshes it.">
-      {' · '}{plan.plan} <span className="faint">(as of last sign-in; sign in again to refresh)</span>
+      {' · '}{plan.plan} <span className="text-faint">(as of last sign-in; sign in again to refresh)</span>
     </span>
   )
 }
@@ -137,7 +138,7 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, code
     }
   }
   const button = <Button variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>{busy ? 'Reading…' : 'Refresh'}</Button>
-  const foot = note && <div className="tiny faint mt-2">{note}</div>
+  const foot = note && <div className="mt-2 text-[11px] text-faint">{note}</div>
   const providers = [
     { name: 'Antigravity', meter: agyPlan },
     { name: 'Grok', meter: grokPlan },
@@ -157,11 +158,11 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, code
       return (
         <Card>
           <CardContent>
-            <div className="row between mb-2.5">
+            <div className="mb-2.5 flex items-center justify-between gap-2.5">
               {label('Plan meter')}
               {button}
             </div>
-            <div className="small muted">Not read yet. It fills in when an agent session starts, after <code>seeyourai limits</code> runs on this machine, or on Refresh.</div>
+            <div className="text-xs text-dim">Not read yet. It fills in when an agent session starts, after <code>seeyourai limits</code> runs on this machine, or on Refresh.</div>
             {foot}
           </CardContent>
         </Card>
@@ -169,10 +170,10 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, code
     }
     return (
       <Card><CardContent>
-        <div className="row between mb-2.5 gap-2">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
           {label(<>Plan meter<PlanName plan={plan} /></>)}
-          <span className="row gap-2">
-            <span className="tiny faint">read {ageText(plan.ageSeconds)}</span>
+          <span className="flex items-center gap-2">
+            <span className="text-[11px] text-faint">read {ageText(plan.ageSeconds)}</span>
             {button}
           </span>
         </div>
@@ -184,20 +185,20 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, code
 
   return (
     <Card><CardContent>
-      <div className="row between mb-2.5 gap-2">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
         {label('Plan meter')}
         {button}
       </div>
 
       <div>
-        <div className="row between mb-1.5">
-          <span className="tiny muted font-medium">Claude{plan.ok && <PlanName plan={plan} />}</span>
-          {plan.ok && <span className="tiny faint">read {ageText(plan.ageSeconds)}</span>}
+        <div className="mb-1.5 flex items-center justify-between gap-2.5">
+          <span className="text-[11px] font-medium text-dim">Claude{plan.ok && <PlanName plan={plan} />}</span>
+          {plan.ok && <span className="text-[11px] text-faint">read {ageText(plan.ageSeconds)}</span>}
         </div>
         {plan.ok ? (
           <MeterRows rows={claudeRows} />
         ) : (
-          <div className="small muted">Not read yet. It fills in when an agent session starts, after <code>seeyourai limits</code> runs on this machine, or on Refresh.</div>
+          <div className="text-xs text-dim">Not read yet. It fills in when an agent session starts, after <code>seeyourai limits</code> runs on this machine, or on Refresh.</div>
         )}
       </div>
 
@@ -217,18 +218,18 @@ function TokenSplit({ t }: { t: CapacityTokens }) {
   const sum = total(t) || 1
   return (
     <Card><CardContent>
-      <div className="row between mb-2.5">
+      <div className="mb-2.5 flex items-center justify-between gap-2.5">
         {label('Sub-agent tokens')}
-        <span className="mono-sm">{compact(total(t))}</span>
+        <span className="font-mono text-xs">{compact(total(t))}</span>
       </div>
       <div className="flex h-2.5 rounded-full overflow-hidden bg-raised">
         {parts.filter(p => p.v > 0).map(p => <div key={p.k} className={`w-(--w) ${p.c}`} style={{ '--w': `${(p.v / sum) * 100}%` } as CSSProperties} />)}
       </div>
       <div className="grid cols4 pairs mt-2.5 gap-2">
         {parts.map(p => (
-          <span key={p.k} className="tiny muted row gap-1.5">
+          <span key={p.k} className="flex items-center gap-1.5 text-[11px] text-dim">
             <span className={`dot ${p.c}`} />
-            {p.k} <span className="faint mono-sm">{compact(p.v)}</span>
+            {p.k} <span className="font-mono text-xs text-faint">{compact(p.v)}</span>
           </span>
         ))}
       </div>
@@ -241,15 +242,15 @@ function Ranked({ title, rows }: { title: string; rows: Array<{ key: string; nam
   return (
     <Card><CardContent>
       <div className="mb-2.5">{label(title)}</div>
-      {rows.length === 0 && <div className="small faint">None in this window.</div>}
-      <div className="list">
+      {rows.length === 0 && <div className="text-xs text-faint">None in this window.</div>}
+      <div className="flex flex-col">
         {rows.map(r => (
           <div key={r.key} className="py-1.5">
-            <div className="row between mb-[5px]">
-              <span className="small row gap-[7px] min-w-0">{r.name}</span>
-              <span className="small mono-sm faint flex-none ml-2.5">{r.sub} · {compact(r.tokens)}</span>
+            <div className="mb-[5px] flex items-center justify-between gap-2.5">
+              <span className="flex min-w-0 items-center gap-[7px] text-xs">{r.name}</span>
+              <span className="ml-2.5 flex-none font-mono text-xs text-faint">{r.sub} · {compact(r.tokens)}</span>
             </div>
-            <div className="bar"><i className="w-(--w)" style={{ '--w': `${Math.max(1.5, (r.tokens / max) * 100)}%` } as CSSProperties} /></div>
+            <Bar pct={(r.tokens / max) * 100} />
           </div>
         ))}
       </div>
@@ -265,13 +266,13 @@ function AgentRow({ n }: { n: CapacityAgentNode }) {
     <div>
       <div className="flex items-center gap-2 py-[5px] min-w-0 max-[601px]:flex-wrap max-[601px]:gap-y-0.5">
         <span className={`dot ${n.running ? 'ok' : 'off'}`} title={n.running ? 'running' : 'finished'} />
-        <span className="flex-none mono-sm">
-          {n.parentModel && n.model && n.parentModel !== n.model && <span className="faint">{shortModel(n.parentModel)} → </span>}
+        <span className="flex-none font-mono text-xs">
+          {n.parentModel && n.model && n.parentModel !== n.model && <span className="text-faint">{shortModel(n.parentModel)} → </span>}
           <span className={n.model ? 'text-(--c)' : ''} style={n.model ? ({ '--c': modelColor(n.model) } as CSSProperties) : undefined}>{shortModel(n.model ?? 'unknown')}</span>
         </span>
         {n.agentType && <Badge variant="dashed">{n.agentType}</Badge>}
-        {n.description && <span className="small muted flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap max-[601px]:basis-full max-[601px]:order-5 max-[601px]:whitespace-normal max-[601px]:pl-[15px]">{n.description}</span>}
-        <span className="flex-none ml-auto mono-sm faint">d{n.depth} · {span(n.runMs)} · {compact(total(n.tokens))}</span>
+        {n.description && <span className="text-xs text-dim flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap max-[601px]:basis-full max-[601px]:order-5 max-[601px]:whitespace-normal max-[601px]:pl-[15px]">{n.description}</span>}
+        <span className="ml-auto flex-none font-mono text-xs text-faint">d{n.depth} · {span(n.runMs)} · {compact(total(n.tokens))}</span>
       </div>
       {n.children.length > 0 && <div className={KIDS}>{n.children.map(c => <AgentRow key={c.id} n={c} />)}</div>}
     </div>
@@ -281,13 +282,13 @@ function AgentRow({ n }: { n: CapacityAgentNode }) {
 function SessionTree({ s }: { s: CapacitySession }) {
   return (
     <Card size="sm"><CardContent>
-      <div className="row flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className={`dot ${s.live ? 'ok' : 'off'}`} title={s.live ? 'live session' : 'not the live session'} />
-        <b className="small">{s.bot}</b>
-        <span className="mono-sm faint">{s.session}</span>
+        <b className="text-xs">{s.bot}</b>
+        <span className="font-mono text-xs text-faint">{s.session}</span>
         <Badge variant="outline"><ModelDot model={s.model} /> lead {shortModel(s.model ?? 'unknown')}</Badge>
         <span className="flex-1" />
-        <span className="tiny faint">{s.agents} sub-agent{s.agents === 1 ? '' : 's'}{s.running ? ` · ${s.running} running` : ''} · {compact(total(s.tokens))}</span>
+        <span className="text-[11px] text-faint">{s.agents} sub-agent{s.agents === 1 ? '' : 's'}{s.running ? ` · ${s.running} running` : ''} · {compact(total(s.tokens))}</span>
       </div>
       {s.tree.length > 0 && <div className={`${KIDS} mt-2`}>{s.tree.map(n => <AgentRow key={n.id} n={n} />)}</div>}
     </CardContent></Card>
@@ -301,7 +302,7 @@ function Body({ c }: { c: Capacity }) {
       {c.takeaways.length > 0 && (
         <Card className="border-l-[3px] border-l-accent-from">
           <CardContent className="flex flex-col gap-1.5">
-            {c.takeaways.map(t => <div key={t} className="small">{t}</div>)}
+            {c.takeaways.map(t => <div key={t} className="text-xs">{t}</div>)}
           </CardContent>
         </Card>
       )}
@@ -332,13 +333,13 @@ function Body({ c }: { c: Capacity }) {
       {(c.handoffs.length > 0 || c.byType.length > 0) && (
         <Card className="mt-3"><CardContent>
           <div className="mb-2.5">{label('Who spawned what')}</div>
-          <div className="chips">
+          <div className="flex flex-wrap items-center gap-1.5">
             {c.handoffs.map(h => (
               <Badge key={`${h.from}>${h.to}`} variant="outline"><ModelDot model={h.from} />{shortModel(h.from)} → <ModelDot model={h.to} />{shortModel(h.to)} <b>×{h.agents}</b></Badge>
             ))}
             {c.byType.map(t => <Badge key={t.type} variant="outline">{t.type} <b>×{t.agents}</b></Badge>)}
           </div>
-          <div className="tiny faint mt-2">Any model can start a sub-agent on any other. The tokens count against the sub-agent's model.</div>
+          <div className="mt-2 text-[11px] text-faint">Any model can start a sub-agent on any other. The tokens count against the sub-agent's model.</div>
         </CardContent></Card>
       )}
 

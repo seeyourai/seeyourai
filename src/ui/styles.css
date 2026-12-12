@@ -429,8 +429,6 @@ a.botrow:hover { background: var(--hover); }
 .list { display: flex; flex-direction: column; }
 button.chip { font: inherit; font-size: 12px; }
 
-.bar { height: 6px; border-radius: 999px; background: var(--raised); overflow: hidden; }
-.bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent-from), var(--accent-to)); }
 
 /* ---------- file browser ---------- */
 
