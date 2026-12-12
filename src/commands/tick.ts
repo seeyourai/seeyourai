@@ -30,6 +30,8 @@ import { typedMailNotice } from './typed-mail-notice.ts'
 import { idleSleep, unstickSleeping } from './idle-sleep.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { existsSync } from 'node:fs'
+import { restartPendingStep } from '../lib/bot/restart-after-update.ts'
+import { capturePane } from '../lib/system/tmux.ts'
 import { DREAMING_NAME, DREAMING_PROMPT } from '../lib/bot/built-in-dreaming.ts'
 import { dreamingPlan, noteDreamingSince } from './built-in-dreaming.ts'
 import { buildSchedulePrompt } from './run-schedule.ts'
@@ -41,6 +43,10 @@ export const ONE_TIME_GRACE_MS = 12 * 60 * 60_000
 export interface TickHooks {
   now?: () => number
   startCheck?: (job: WhenJob) => void | Promise<unknown>
+  /** Restarts this agent onto the new code (SYA-608). Absent = pending restarts wait. */
+  restart?: (ctx: BotContext) => Promise<void>
+  /** The agent's pane text; the real tmux one when absent. Only read when a restart is pending. */
+  pane?: (ctx: BotContext) => Promise<string | null>
 }
 
 export async function tickOne(
@@ -133,6 +139,22 @@ export async function tickOne(
     dreamed = await fireDreaming(ctx, deps, now)
   } catch (e) {
     await log(`built-in dreaming failed: ${e instanceof Error ? e.message : String(e)}`)
+  }
+
+  // An update asked this agent to restart onto the new code: do it when it is idle (SYA-608).
+  try {
+    if (awake && hooks?.restart) {
+      const restart = hooks.restart
+      await restartPendingStep({
+        stateDir: ctx.stateDir,
+        now: hooks.now ?? (() => now.getTime()),
+        pane: () => (hooks.pane ? hooks.pane(ctx) : capturePane(ctx.tmuxSession)),
+        restart: () => restart(ctx),
+        log,
+      })
+    }
+  } catch {
+    await log('restart-after-update failed')
   }
 
   let files: string[]

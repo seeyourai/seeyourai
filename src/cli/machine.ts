@@ -116,6 +116,10 @@ async function cmdUpdate(args: string[]): Promise<void> {
   if (positionals.length > 1 || [bools.latest, positionals.length > 0, tag !== undefined].filter(Boolean).length > 1) die(usage)
   if (values['run-id'] !== undefined && !RUN_ID_RE.test(values['run-id'])) die('update: bad --run-id')
   const runningBots = () => botsOnThisHarness(BOTS_DIR, SELF_HARNESS, hasSession)
+  const afterUpdate = async (bots: string[], version: string): Promise<string[]> => {
+    const { askRunningAgents } = await import('../commands/restart-after-update.ts')
+    return askRunningAgents(SEEYOURAI_HOME, BOTS_DIR, bots, version)
+  }
   const runId = values['run-id']
   const managed = runId && WORKER_CMD_ID_RE.test(runId)
   const maintenance = managed ? await import('../commands/worker-maintenance.ts') : undefined
@@ -133,7 +137,7 @@ async function cmdUpdate(args: string[]): Promise<void> {
     const code = await runBinaryUpdate(
       { ...frame, dir: binary, binary, current: harnessVersion(), tag, force: bools.force },
       {
-        daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS, binary }), runningBots, out, authorize,
+        daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS, binary }), runningBots, afterUpdate, out, authorize,
         app: async (rel, v, x) => describeAppOffer(await offerReleaseApp(rel, v, SEEYOURAI_HOME, x), v),
       },
     )
@@ -150,6 +154,7 @@ async function cmdUpdate(args: string[]): Promise<void> {
       check: dir => checkNewCode(dir),
       daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS }),
       runningBots,
+      afterUpdate,
       app: () => offerCheckoutApp(SELF_HARNESS, SEEYOURAI_HOME),
       vendored: (dir, r, superproject) => updateVendored(dir, r, superproject),
       out,

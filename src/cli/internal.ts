@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'job-sdk', 'exec-disclaimed'].includes(args[0] ?? ''),
+  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'job-sdk', 'exec-disclaimed'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -161,6 +161,17 @@ async function cmdInternal(args: string[]): Promise<void> {
     })
     if (r.stderr) process.stderr.write(r.stderr + '\n')
     process.exit(r.code)
+  }
+
+  // An agent says it is ready to be restarted onto new code (SYA-608): only writes the mark for the
+  // calling agent; the tick restarts it when it is idle (an agent cannot restart itself).
+  if (sub === 'ready-to-restart') {
+    const { markReady } = await import('../lib/bot/restart-after-update.ts')
+    const nctx = await resolveBotContext({ selfHarnessDir: SELF_HARNESS, botEnvPath: process.env.BOT_ENV, botDirArg: process.env.BOT_ENV ? undefined : process.cwd(), botNameOverride: process.env.BOT_NAME })
+    process.stdout.write((await markReady(nctx.stateDir, Date.now()))
+      ? `Marked ${nctx.botName} ready: it will be restarted onto the new code once it is idle.\n`
+      : `Nothing to do: no restart is pending for ${nctx.botName}.\n`)
+    return
   }
 
   // Run by a channel server inside its bot's own pane; names the tmux session.

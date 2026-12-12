@@ -51,6 +51,8 @@ export interface RunDeps extends ApplyDeps, FrameDeps {
   runningBots: () => Promise<string[]>
   /** After an update (or when already current): offer the release app of the checkout's release; the line is printed. It cannot fail the update. */
   app?: () => Promise<string>
+  /** After an update: ask the running agents to prepare for a restart onto the new code; the lines are printed (SYA-608). */
+  afterUpdate?: (bots: string[], version: string) => Promise<string[]>
   /** The checkout-and-print-instructions update of a harness vendored in a bot repo (updateVendored). */
   vendored: (dir: string, ref: string | undefined, superproject: string) => Promise<string[]>
 }
@@ -141,7 +143,9 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
     if (r.outcome === 'updated') {
       tail.push(`Updated: ${short(r.oldSha)} → ${short(r.newSha)}.`)
       if (r.todo) tail.push(r.todo)
-      tail.push(...botsLines(await d.runningBots().catch(() => [] as string[])))
+      const running = await d.runningBots().catch(() => [] as string[])
+      tail.push(...botsLines(running))
+      if (running.length && d.afterUpdate) tail.push(...await d.afterUpdate(running, short(r.newSha)).catch(() => [] as string[]))
     } else if (r.outcome === 'rolled-back') {
       tail.push(`UPDATE ROLLED BACK — the checkout is back at ${short(r.oldSha)}. Why: ${r.reason}`)
     } else if (r.outcome === 'rollback-unhealthy') {
