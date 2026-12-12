@@ -20,7 +20,7 @@ describe('albums', () => {
     expect(html.match(/class="chat-album n4"/g)).toHaveLength(1)
     expect(html.match(/chat-album-tile/g)).toHaveLength(4)
     expect(html).not.toContain('chat-album-more')
-    expect(html).not.toContain('class="chat-img"')
+    expect(html).not.toMatch(/class="[^"]*chat-img/)
   })
   test('7 pictures: 4 tiles and "+3" on the last', () => {
     const html = render([1, 2, 3, 4, 5, 6, 7].map(img).join('\n'))
@@ -34,7 +34,7 @@ describe('albums', () => {
   })
   test('a single picture is not an album', () => {
     const html = render(img(1))
-    expect(html).toContain('class="chat-img"')
+    expect(html).toMatch(/class="[^"]*chat-img/)
     expect(html).not.toContain('chat-album')
   })
 })

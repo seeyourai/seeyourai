@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Attachment } from '../../lib/channels/chat-markers.ts'
 import { albumLayout, type ImagePart } from '../chat-media.ts'
 import { capText, codeLang, collapsedText, extLabel, fileIcon, looksBinary, PREVIEW_MAX_BYTES, previewKind, safeDownloadName, type PreviewKind } from '../chat-files.ts'
+import { Button } from '@/components/ui/button'
 import { CodeBlock } from './CodeBlock.tsx'
 import { Markdown } from './Markdown.tsx'
 import { bytes } from '../format.ts'
@@ -45,9 +46,9 @@ export function PictureBlock({ part, onOpen, onLoad, onBroken }: { part: ImagePa
   if (bad) return <FileBubble part={part} />
   return (
     <div className="chat-picture min-w-0 max-w-full overflow-x-auto rounded-card">
-      <button type="button" className="chat-img" onClick={e => { e.stopPropagation(); onOpen?.(part.url) }} title="Tap to enlarge">
+      <Button type="button" variant="ghost" className="chat-img inline-block h-auto min-h-0 max-desk:min-h-0 pointer-coarse:min-h-0 cursor-zoom-in rounded-[10px] border-0 p-0 hover:bg-transparent" onClick={e => { e.stopPropagation(); onOpen?.(part.url) }} title="Tap to enlarge">
         <img src={part.url} alt={labelOf(part)} loading="lazy" onLoad={onLoad} onError={() => { setBad(true); onBroken?.(part.url) }} />
-      </button>
+      </Button>
     </div>
   )
 }
@@ -63,14 +64,14 @@ export function Album({ images, onOpen, onLoad, onBroken }: { images: readonly I
         const last = k === layout.tiles.length - 1 && layout.extra > 0
         const bad = broken.has(p.url)
         return (
-          <button key={t.index} type="button" className={`chat-album-tile${t.span === 2 ? ' wide' : ''}`}
+          <Button key={t.index} type="button" variant="ghost" className={`chat-album-tile${t.span === 2 ? ' wide' : ''} relative block h-auto min-h-0 max-desk:min-h-0 pointer-coarse:min-h-0 min-w-0 aspect-square cursor-zoom-in overflow-hidden rounded-none border-0 bg-surface p-0 text-foreground hover:bg-surface`}
             onClick={e => { e.stopPropagation(); onOpen?.(p.url) }} title={bad ? labelOf(p) : 'Tap to enlarge'}>
             {bad
               ? <span className="chat-album-bad tiny"><span aria-hidden="true">{fileIcon(labelOf(p))}</span> {labelOf(p)}</span>
               : <img src={p.url} alt={labelOf(p)} loading="lazy" onLoad={onLoad}
                   onError={() => { setBroken(cur => new Set(cur).add(p.url)); onBroken?.(p.url) }} />}
             {last && <span className="chat-album-more" aria-label={`${layout.extra} more`}>+{layout.extra}</span>}
-          </button>
+          </Button>
         )
       })}
     </div>
@@ -89,7 +90,7 @@ export function VideoBlock({ part, onOpen, onLoad, onBroken }: { part: Attachmen
         onLoadedMetadata={e => { setSoundOnly(e.currentTarget.videoWidth === 0); onLoad?.() }}
         onError={() => { setBad(true); onBroken?.(part.url) }} />
       {!soundOnly && onOpen && (
-        <button type="button" className="chat-video-open" onClick={() => onOpen(part.url)} aria-label="Open full screen" title="Open full screen">⤢</button>
+        <Button type="button" variant="ghost" size="icon-lg" className="chat-video-open absolute top-1.5 right-1.5 size-10 min-h-10 min-w-10 rounded-full bg-[rgba(0,0,0,.6)] p-0 text-xl leading-10 text-[#fff] hover:bg-[rgba(0,0,0,.6)] hover:text-[#fff]" onClick={() => onOpen(part.url)} aria-label="Open full screen" title="Open full screen">⤢</Button>
       )}
     </div>
   )
@@ -115,8 +116,8 @@ export function TextPreviewBody({ name, kind, text, cut, expanded, onToggle, own
       </div>
       {expanded && cut ? <div className="chat-textprev-cut tiny faint">Only the first {Math.round(PREVIEW_MAX_BYTES / 1024)} KB is shown. Download the file for the rest.</div> : null}
       {expandable ? (
-        <button type="button" className="chat-textprev-toggle" aria-expanded={expanded}
-          onClick={e => { e.stopPropagation(); onToggle?.() }}>{expanded ? 'Show less' : 'Show more'}</button>
+        <Button type="button" variant="link" className="chat-textprev-toggle mt-0.5 block h-auto min-h-9 w-full justify-start p-0 text-left text-sm font-semibold text-foreground underline underline-offset-[3px]" aria-expanded={expanded}
+          onClick={e => { e.stopPropagation(); onToggle?.() }}>{expanded ? 'Show less' : 'Show more'}</Button>
       ) : null}
     </div>
   )

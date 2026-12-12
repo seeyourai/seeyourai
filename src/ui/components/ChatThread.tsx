@@ -288,6 +288,15 @@ const FIELD = 'min-h-11 flex-1 resize-none overflow-y-hidden rounded-[22px] bord
 /** The remove (x) on a staged picture, in the corner of its thumbnail. */
 const STAGED_X = 'absolute top-0.5 right-0.5 size-6 min-h-6 min-w-6 max-desk:min-h-6 max-desk:min-w-6 pointer-coarse:min-h-6 pointer-coarse:min-w-6 rounded-full bg-[rgba(0,0,0,.7)] p-0 text-base leading-6 text-[#fff] hover:bg-[rgba(0,0,0,.7)] hover:text-[#fff]'
 
+/** Chat controls on the base `Button`: the sizes they had before. A reaction chip and an event line stay compact on a phone (no 44px floor), as they were. */
+const CHIP = 'h-auto min-h-6 max-desk:min-h-6 pointer-coarse:min-h-6 gap-[3px] rounded-full bg-surface px-2 py-px text-[13px] font-normal text-foreground hover:bg-surface'
+const CHIP_MINE = ' mine border-brand bg-[color-mix(in_srgb,var(--brand)_16%,var(--surface))] hover:bg-[color-mix(in_srgb,var(--brand)_16%,var(--surface))]'
+const PICK = 'rounded-full'
+const PICK_EMOJI = 'h-9 min-h-9 min-w-9 max-desk:min-h-9 max-desk:min-w-9 pointer-coarse:min-h-9 rounded-full px-1 text-xl leading-none font-normal text-foreground hover:bg-surface'
+const QUOTE = 'mb-1.5 h-auto min-h-11 w-full flex-col items-start justify-start gap-0 rounded-md border-0 border-l-[3px] border-l-brand bg-[color-mix(in_srgb,currentColor_10%,transparent)] px-2 py-1 text-left font-normal whitespace-normal text-inherit hover:bg-[color-mix(in_srgb,currentColor_16%,transparent)] hover:text-inherit disabled:pointer-events-auto disabled:cursor-default disabled:opacity-100'
+const REACT_BTN = 'size-7 min-h-0 rounded-full text-base leading-none text-faint hover:bg-raised hover:text-foreground'
+const EVENT_LINE = 'h-auto min-h-0 w-full max-desk:min-h-0 pointer-coarse:min-h-0 items-baseline justify-start gap-2 rounded-md px-1 py-0.5 text-left text-[12.5px] font-normal text-muted-foreground hover:bg-raised hover:text-muted-foreground'
+
 export function ChatComposerAction({ text, staged, mic, busy }: {
   text: string; staged: number; mic?: ReactNode; busy: boolean
 }) {
@@ -677,11 +686,11 @@ function ReactionChips({ reactions, youLabel, botLabel, onToggle }: {
         const own = r.by.includes('human')
         const who = chipTitle(r, youLabel, botLabel)
         return (
-          <button key={r.emoji} type="button" className={`chat-chip${own ? ' mine' : ''}`}
+          <Button key={r.emoji} type="button" variant="outline" size="xs" className={`chat-chip ${CHIP}${own ? CHIP_MINE : ''}`}
             aria-pressed={own} title={who} aria-label={`${r.emoji} from ${who}`}
             onClick={e => { e.stopPropagation(); onToggle(r.emoji) }}>
             <span className="chat-chip-emoji">{r.emoji}</span>{r.by.length > 1 && <span className="chat-chip-n">{r.by.length}</span>}
-          </button>
+          </Button>
         )
       })}
     </div>
@@ -715,14 +724,14 @@ function ReactionPicker({ reactions, onPick, onCopy, onReply, onEdit, onDelete, 
   }, [])
   return (
     <div ref={ref} className="chat-picker" role="menu" aria-label="Message actions" onClick={e => e.stopPropagation()}>
-      {onReply && <button type="button" role="menuitem" className="chat-picker-reply" onClick={onReply} title="Reply to this message">Reply</button>}
-      {onEdit && <button type="button" role="menuitem" className="chat-picker-edit" onClick={onEdit} title="Edit this message">Edit</button>}
+      {onReply && <Button type="button" variant="ghost" role="menuitem" className={`chat-picker-reply ${PICK} h-11 px-3.5 text-sm font-semibold text-brand`} onClick={onReply} title="Reply to this message">Reply</Button>}
+      {onEdit && <Button type="button" variant="ghost" role="menuitem" className={`chat-picker-edit ${PICK} h-11 px-3.5 text-sm font-semibold text-brand`} onClick={onEdit} title="Edit this message">Edit</Button>}
       {onPick && REACTION_PICKER.map(e => (
-        <button key={e} type="button" role="menuitemcheckbox" aria-checked={mine(reactions, e)}
-          className={mine(reactions, e) ? 'mine' : ''} onClick={() => onPick(e)}>{e}</button>
+        <Button key={e} type="button" variant="ghost" role="menuitemcheckbox" aria-checked={mine(reactions, e)}
+          className={`${PICK_EMOJI}${mine(reactions, e) ? ' mine bg-[color-mix(in_srgb,var(--brand)_22%,var(--raised))] hover:bg-[color-mix(in_srgb,var(--brand)_22%,var(--raised))]' : ''}`} onClick={() => onPick(e)}>{e}</Button>
       ))}
-      {onCopy && <button type="button" role="menuitem" className="chat-picker-copy" onClick={onCopy} title="Copy the text">Copy</button>}
-      {onDelete && <button type="button" role="menuitem" className="chat-picker-delete" onClick={onDelete} title="Delete this message">Delete</button>}
+      {onCopy && <Button type="button" variant="ghost" role="menuitem" className={`chat-picker-copy ${PICK} px-2.5 text-[13px] text-faint`} onClick={onCopy} title="Copy the text">Copy</Button>}
+      {onDelete && <Button type="button" variant="ghost" role="menuitem" className={`chat-picker-delete ${PICK} h-11 px-3 text-sm font-semibold text-err`} onClick={onDelete} title="Delete this message">Delete</Button>}
     </div>
   )
 }
@@ -817,11 +826,11 @@ export interface QuoteView { who: string; snippet: string | null; gone: boolean 
 function QuoteHeader({ quote, onTap }: { quote: QuoteView; onTap?: () => void }) {
   const text = quote.gone ? 'Original message not available' : quote.snippet ?? 'Earlier message'
   return (
-    <button type="button" className={`chat-quote${quote.gone ? ' gone' : ''}`} onClick={onTap} disabled={quote.gone || !onTap}
+    <Button type="button" variant="ghost" className={`chat-quote${quote.gone ? ' gone justify-center italic disabled:opacity-75' : ''} ${QUOTE}`} onClick={onTap} disabled={quote.gone || !onTap}
       aria-label={quote.gone ? text : `Go to the message this answers: ${quote.who}, ${text}`}>
       {!quote.gone && <span className="chat-quote-who">{quote.who}</span>}
       <span className="chat-quote-text">{text}</span>
-    </button>
+    </Button>
   )
 }
 
@@ -890,8 +899,8 @@ function MessageRow({
             </div>
           </div>
           {canMenu && (
-            <button type="button" className="chat-react-btn" aria-label={canReact ? 'Message actions' : 'Reply'} title={canReact ? 'Message actions' : 'Reply'}
-              aria-haspopup="menu" aria-expanded={picking} onClick={() => onPicker(!picking)}>☺</button>
+            <Button type="button" variant="ghost" size="icon-xs" className={`chat-react-btn ${REACT_BTN}`} aria-label={canReact ? 'Message actions' : 'Reply'} title={canReact ? 'Message actions' : 'Reply'}
+              aria-haspopup="menu" aria-expanded={picking} onClick={() => onPicker(!picking)}>☺</Button>
           )}
         </div>
         {canReact && reactions && reactions.length > 0 && (
@@ -976,12 +985,12 @@ function EventRow({ bot, item, you }: { bot: string; item: ChannelItem; you: str
   const p = partiesOf(item, bot, you)
   return (
     <div className={`chat-event src-${item.source}${open ? ' open' : ''}`}>
-      <button type="button" className="chat-event-line min-w-0 tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <Button type="button" variant="ghost" className={`chat-event-line min-w-0 tiny ${EVENT_LINE}`} aria-expanded={open} onClick={() => setOpen(o => !o)}>
         <span className="chat-src">{SOURCE_LABEL[item.source]}</span>
         <span className="chat-event-who min-w-0 truncate">{whoOf(item, bot, you)}</span>
         {!open && <span className="chat-event-text min-w-0 truncate">{previewOf(item)}</span>}
         <span className="chat-event-time">{timeOf(item.ts)}</span>
-      </button>
+      </Button>
       {open && (
         <div className="chat-event-body small wrap-anywhere">
           <div className="chat-event-between tiny faint">{p.from} → {p.to}</div>
@@ -1028,10 +1037,10 @@ function ScheduleRow({ bot, items }: { bot: string; items: readonly ChannelItem[
   }, [bot, name, remote])
   return (
     <div className={`chat-event chat-schedule src-schedule${open ? ' open' : ''}`} data-testid="chat-schedule-row">
-      <button type="button" className="chat-event-line min-w-0 tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <Button type="button" variant="ghost" className={`chat-event-line min-w-0 tiny ${EVENT_LINE}`} aria-expanded={open} onClick={() => setOpen(o => !o)}>
         <span aria-hidden="true">⏰</span>
         <span className="chat-event-who">{name} · {runsLine(items.map(i => timeOf(i.ts)))}</span>
-      </button>
+      </Button>
       {(cadence || !remote) && (
         <div className="chat-schedule-more tiny faint">
           {cadence && <span>{cadence}</span>}
@@ -1067,10 +1076,10 @@ function FoldRow({ bot, items, you }: { bot: string; items: readonly ChannelItem
   const [open, setOpen] = useState(false)
   return (
     <div className={`chat-fold${open ? ' open' : ''}`}>
-      <button type="button" className="chat-event-line chat-fold-line min-w-0 tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <Button type="button" variant="ghost" className={`chat-event-line chat-fold-line min-w-0 tiny ${EVENT_LINE}`} aria-expanded={open} onClick={() => setOpen(o => !o)}>
         <span className="chat-fold-sign" aria-hidden="true">{open ? '▾' : '▸'}</span>
         <span className="min-w-0 truncate">{foldLabel(items.length)}</span>
-      </button>
+      </Button>
       {open && items.map(it => <EventRow key={it.key} bot={bot} item={it} you={you} />)}
     </div>
   )
