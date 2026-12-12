@@ -211,7 +211,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (req.method !== 'GET') return no('GET only', 405)
     o.workerCommands?.touchWorker(enrollment)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer') }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer') }
     const got = await o.jobs.claimNext(worker, waitOf(url), 1, features)
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
     return Response.json({
@@ -859,11 +859,12 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     if (typeof b.billing !== 'string' || !(JOB_BILLINGS as readonly string[]).includes(b.billing)) return no(`billing must be one of ${JOB_BILLINGS.join(', ')}`, 400)
     billing = b.billing as JobBilling
   }
-  // The agent package: instructions, skills, card and chosen notes of the asking bot. A job with a
-  // repo, or run by another harness than Claude Code or Ollama, goes without one (the repo's own
-  // files would load too); asking for notes for such a job is refused rather than dropped.
-  const packable = !repo && (!harness || harness === 'claude' || harness === 'ollama')
-  if (!packable && memory.length) return no('--memory needs a job without a repo, run by Claude Code or Ollama', 400)
+  // The agent package: instructions, skills, card, MCP list and chosen notes of the asking bot. A job
+  // with a repo gets it too (read-only, outside the checkout: nothing of it can be committed). One run
+  // by another harness than Claude Code or Ollama goes without one; asking for notes for such a job
+  // is refused rather than dropped.
+  const packable = !harness || harness === 'claude' || harness === 'ollama'
+  if (!packable && memory.length) return no('--memory needs a job run by Claude Code or Ollama', 400)
   const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
   if (!agentRef && memory.length) return no('--memory needs the asking agent: send {bot}', 400)
   const buildPackage = agentRef

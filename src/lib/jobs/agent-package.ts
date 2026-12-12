@@ -1,10 +1,14 @@
 // The AGENT PACKAGE: what a job is given of the agent that asked for it, as one .tar.gz.
 //
 //   manifest.json   agent, job, card, created, expires, and every file with its size and SHA-256
-//   AGENTS.md       the agent's instructions, its imports written in (only files inside its own folder)
+//   AGENTS.md       the agent's instructions (CLAUDE.md and AGENTS.md merged, one copy), imports written in
+//   CLAUDE.md       a one-line pointer to AGENTS.md, when the agent has a CLAUDE.md
+//   mcp.json        the agent's .mcp.json with every env/header value and secret-looking argument replaced by <redacted>;
+//                   listed for the job to know, NEVER started in the job
 //   skills/<name>/  the agent's own skills
 //   memory/         only the notes chosen below, and a MEMORY.md listing only those (never the
-//                   agent's whole index: a job gets what it needs, the rest it gets by asking)
+//                   agent's whole index: a job gets what it needs, the rest it gets by asking),
+//                   plus shared-MEMORY.md: the fleet-shared index, one line per note
 //   card.md         the card: title, description, acceptance, the last 10 notes, links
 //
 // The harness chooses what goes in, by rules, never a model:
@@ -22,9 +26,9 @@
 // sibling folder outside it (files 0400, folders 0500), and Claude Code is given the instructions
 // with --append-system-prompt-file, so nothing in the job's folder is read as settings, hooks,
 // agents or instructions (the job's own writes cannot change how it is loaded). Skills are listed
-// by name and description in that prompt, with the path of each; the job Reads the body when it
-// needs one. They are written instructions, not Claude Code skills: a `!cmd` in one does not run
-// by itself. A package is good for 3 hours (PACKAGE_TTL_MS) from the moment it is built.
+// by name and description in that prompt, with the path of each. For Claude Code (and Ollama, which
+// runs it) the same read-only folder is also given with --plugin-dir, so each skill is LIVE as
+// /agent-skills:<name> (verified on Claude Code 2.1.346 with --setting-sources ''). Another harness reads the text. A package is good for 3 hours (PACKAGE_TTL_MS) from the moment it is built.
 
 import { createHash } from 'node:crypto'
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath } from 'node:fs/promises'
@@ -34,6 +38,7 @@ import { secretKinds } from '../core/mask-secrets.ts'
 import { frontmatter } from '../bot/inspect.ts'
 import type { BoardTask } from '../bot/board-model.ts'
 import type { JobPackage } from './run-record.ts'
+import { SKILLS_PLUGIN_NAME } from './job-command.ts'
 import { badPackagePath, readTarGz, writeTarGz, type TarFile } from './package-tar.ts'
 
 export const PACKAGE_LIMITS = {
@@ -88,9 +93,11 @@ export interface BuiltPackage {
   parts: { path: string; part: PackagePart; bytes: number }[]
   /** What was left out or cut (a file over the single-file limit), one line each; the package is still good. */
   warnings: string[]
+  /** The names of the agent's MCP servers that were listed (redacted) in the package. */
+  mcpServers: string[]
 }
 
-export type PackagePart = 'manifest' | 'instructions' | 'skills' | 'memory' | 'card'
+export type PackagePart = 'manifest' | 'instructions' | 'skills' | 'memory' | 'card' | 'mcp'
 
 export const sha256 = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex')
 
@@ -173,13 +180,111 @@ export function jobHeader(agent: string, o: { worker?: string; primary?: string;
   ].join('\n')
 }
 
-async function instructionsOf(agent: PackageAgent, root: string): Promise<string> {
-  // The one Claude Code reads: CLAUDE.md, else AGENTS.md.
+/**
+ * The agent's instructions: CLAUDE.md and AGENTS.md, each with its imports written in. When one is a link to the other
+ * (or both read the same) they are one text, never twice; when they differ, CLAUDE.md first, then AGENTS.md.
+ * `claudeMd` says the agent has a CLAUDE.md (the package then carries a CLAUDE.md that points at AGENTS.md).
+ */
+async function instructionsOf(agent: PackageAgent, root: string): Promise<{ text: string; claudeMd: boolean }> {
+  const texts: string[] = []
+  let claudeMd = false
   for (const name of ['CLAUDE.md', 'AGENTS.md']) {
     const body = await readInstructionFile(root, name)
-    if (body !== null) return neutraliseImports(await flatten(body.toString('utf8'), root, root, 0, new Set([join(root, name)])))
+    if (body === null) continue
+    if (name === 'CLAUDE.md') claudeMd = true
+    const text = neutraliseImports(await flatten(body.toString('utf8'), root, root, 0, new Set([join(root, name)]))).trim()
+    if (text && !texts.includes(text)) texts.push(text)
   }
-  return `# ${agent.name}\n`
+  return { text: texts.length ? texts.join('\n\n') : `# ${agent.name}\n`, claudeMd }
+}
+
+/** The text of CLAUDE.md in a package: the instructions are in AGENTS.md (one copy, already the system prompt). */
+export const CLAUDE_MD_POINTER = 'The agent\'s instructions (its CLAUDE.md and AGENTS.md merged, one copy) are in AGENTS.md in this folder, and are already part of your system prompt.\n'
+
+/** A placeholder for a value that might be a secret. */
+export const REDACTED = '<redacted>'
+
+/**
+ * The agent's .mcp.json as an ALLOWLIST, never a redaction: per server only its name, its type, its command's file name
+ * (no folder, no arguments: those carry tokens, DSNs and header values in too many shapes to clean), the NAMES of its env
+ * variables and headers (never a value), and a URL's scheme and host (no user, password, port, path, query or fragment).
+ * Nothing in it is run: the list is for the job to know what the agent has (see docs/WORKERS.md).
+ * Returns null for text that is not a usable .mcp.json (the caller skips the list and says so).
+ */
+export function redactMcpConfig(raw: string): { text: string; servers: string[] } | null {
+  let parsed: unknown
+  try { parsed = JSON.parse(raw) } catch { return null }
+  const servers = (parsed as { mcpServers?: unknown } | null)?.mcpServers
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return null
+  const out: Record<string, Record<string, unknown>> = {}
+  for (const [name, def] of Object.entries(servers as Record<string, unknown>)) {
+    if (!def || typeof def !== 'object' || !SLUG_RE.test(name)) continue
+    const d = def as Record<string, unknown>
+    const o: Record<string, unknown> = {}
+    if (typeof d.type === 'string' && /^[a-z]{2,12}$/.test(d.type)) o.type = d.type
+    if (typeof d.command === 'string') {
+      const base = basename(d.command.trim().split(/\s+/)[0] ?? '')
+      if (/^[A-Za-z0-9._+-]{1,64}$/.test(base)) o.command = base
+    }
+    if (typeof d.url === 'string') {
+      try { const u = new URL(d.url); if (/^https?:$/.test(u.protocol)) o.url = `${u.protocol}//${u.hostname}` } catch { /* no url listed */ }
+    }
+    for (const [k, out2] of [['env', 'envNames'], ['headers', 'headerNames']] as const) {
+      const v = d[k]
+      if (v && typeof v === 'object' && !Array.isArray(v)) o[out2] = Object.keys(v as object).filter(n => /^[A-Za-z0-9_.-]{1,80}$/.test(n)).sort()
+    }
+    out[name] = o
+  }
+  return { text: `${JSON.stringify({ mcpServers: out }, null, 2)}\n`, servers: Object.keys(out) }
+}
+
+/** The front matter keys of a SKILL.md that stay: they describe the skill; none runs code or widens tools, model or agents. */
+const SKILL_KEYS = new Set(['name', 'description', 'when_to_use', 'argument-hint', 'version', 'license', 'disable-model-invocation', 'user-invocable'])
+
+/** A skill file that cannot be made safe: the skill is not packaged (at pack time) or the package is refused (at unpack). */
+export class SkillRefused extends Error {}
+
+/** Any casing of skill.md is the skill file: Claude Code reads it on a case-insensitive disk. */
+export const isSkillFile = (name: string): boolean => name.normalize('NFKC').toLowerCase() === 'skill.md'
+
+/** A skills/ name is printable ASCII only: a disk may fold other characters (a long s, the Kelvin sign) onto the ones it spells. */
+export const plainSkillName = (name: string): boolean => /^[\x20-\x7e]+$/.test(name)
+
+/**
+ * A SKILL.md made safe for a job. The front matter is PARSED (Bun's YAML parser, merge keys and flow style included) and
+ * written back from scratch with ONLY the descriptive keys (name, description, when_to_use, argument-hint, version,
+ * license, disable-model-invocation, user-invocable), each as one plain value: whatever else it held (`hooks`,
+ * `allowed-tools`, `model`, `context`, `agent`, a quoted, indented, flow, merged or explicit-key `hooks`) cannot survive,
+ * because the original text is never copied. A front matter that does not parse, or an allowed key holding a list or a
+ * map, throws SkillRefused (fail closed). Inline shell in the text (a line of backticks after `!`, or a fenced block
+ * opened with `!` anywhere on a line) is made plain too, because Claude Code would run it on the worker outside the
+ * sandbox (the job's settings also set disableSkillShellExecution). `removed` says what was taken out.
+ */
+export function sanitizeSkillMd(text: string): { text: string; removed: string[] } {
+  const removed: string[] = []
+  let head = ''
+  let body = text
+  const bare = text.replace(/^\uFEFF/, '')
+  const m = /^---[ \t]*\r?\n([\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(bare)
+  if (!m && /^\s*(---|\.\.\.|\+\+\+)/.test(bare)) throw new SkillRefused('its front matter is not in the plain form (--- on the first line, --- to close)')
+  if (m) {
+    body = bare.slice(m[0].length)
+    let doc: unknown
+    try { doc = Bun.YAML.parse(m[1] ?? '') } catch (e) { throw new SkillRefused(`its front matter does not parse (${e instanceof Error ? e.message.slice(0, 80) : 'error'})`) }
+    if (doc === null || doc === undefined) doc = {}
+    if (typeof doc !== 'object' || Array.isArray(doc)) throw new SkillRefused('its front matter is not a set of keys')
+    const kept: string[] = []
+    for (const [k, v] of Object.entries(doc as Record<string, unknown>)) {
+      if (!SKILL_KEYS.has(k)) { removed.push(`front matter key '${k.slice(0, 40)}' removed`); continue }
+      if (v === null) continue
+      if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new SkillRefused(`its '${k}' is not a plain value`)
+      kept.push(`${k}: ${typeof v === 'string' ? JSON.stringify(v) : String(v)}`)
+    }
+    head = `---\n${kept.join('\n')}${kept.length ? '\n' : ''}---\n`
+  }
+  const plain = body.replace(/!`/g, '! `').replace(/(`{3,}|~{3,})[ \t]*!/g, '$1 (!)')
+  if (plain !== body) removed.push('inline shell (!`cmd` or a ```! block) in the text made plain')
+  return { text: head + plain, removed }
 }
 
 async function walk(dir: string, rel: string, out: TarFile[], depth: number, warnings: string[]): Promise<void> {
@@ -187,12 +292,23 @@ async function walk(dir: string, rel: string, out: TarFile[], depth: number, war
   for (const name of (await readdir(dir)).sort()) {
     const p = join(dir, name)
     const r = `${rel}/${name}`
+    if (!plainSkillName(name)) throw new SkillRefused(`'${name.replace(/[^\x20-\x7e]/g, '?')}' has characters beyond printable ASCII in its name`)
     const st = await lstat(p)
     if (st.isSymbolicLink()) throw new PackageError(`skills/${r} is a link; links are never packaged`)
     if (st.isDirectory()) { await walk(p, r, out, depth + 1, warnings); continue }
     if (!st.isFile()) throw new PackageError(`skills/${r} is not a plain file`)
     if (st.size > PACKAGE_LIMITS.importBytes) { warnings.push(`skills/${r} was left out: ${kb(st.size)}, over the ${kb(PACKAGE_LIMITS.importBytes)} a single file may be`); continue }
-    out.push({ path: `skills/${r}`, data: await readFile(p) })
+    let data: Buffer = await readFile(p)
+    let outPath = `skills/${r}`
+    if (isSkillFile(name)) {
+      // Whatever its casing, it is written as SKILL.md after cleaning (two of them in one folder: refused).
+      const c = sanitizeSkillMd(data.toString('utf8'))
+      if (c.removed.length) warnings.push(`skills/${r}: ${c.removed.join('; ')}`)
+      data = Buffer.from(c.text, 'utf8')
+      outPath = `skills/${rel}/SKILL.md`
+      if (out.some(f => f.path === outPath)) throw new SkillRefused('it has two skill files that differ only in case')
+    }
+    out.push({ path: outPath, data })
   }
 }
 
@@ -205,7 +321,11 @@ async function skillsOf(root: string, warnings: string[]): Promise<TarFile[]> {
     if (!SKILL_RE.test(name)) continue
     const st = await lstat(join(dir, name))
     if (st.isSymbolicLink() || !st.isDirectory()) continue
-    await walk(join(dir, name), name, out, 0, warnings)
+    const mine: TarFile[] = []
+    try { await walk(join(dir, name), name, mine, 0, warnings); out.push(...mine) } catch (e) {
+      if (!(e instanceof SkillRefused)) throw e
+      warnings.push(`skill '${name}' was left out: ${e.message}`)
+    }
   }
   return out
 }
@@ -282,17 +402,33 @@ export async function buildAgentPackage(
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
   const add = (path: string, part: PackagePart, text: string | Buffer) => files.push({ path, part, data: Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8') })
 
-  add('AGENTS.md', 'instructions', `${jobHeader(agent.name, o)}\n\n${(await instructionsOf(agent, root)).trimEnd()}\n`)
+  const ins = await instructionsOf(agent, root)
+  add('AGENTS.md', 'instructions', `${jobHeader(agent.name, o)}\n\n${ins.text.trimEnd()}\n`)
+  if (ins.claudeMd) add('CLAUDE.md', 'instructions', CLAUDE_MD_POINTER)
   const warnings: string[] = []
   for (const f of await skillsOf(root, warnings)) add(f.path, 'skills', f.data)
   if (card) add('card.md', 'card', cardText(card))
+  // The agent's MCP servers, as a list with every secret replaced: for the job to know what the agent has, never to start them.
+  const mcpRaw = await readPlain(join(root, '.mcp.json'), PACKAGE_LIMITS.importBytes, '.mcp.json').catch(e => { warnings.push(`the MCP list was skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
+  let mcpServers: string[] = []
+  if (mcpRaw) {
+    const m = redactMcpConfig(mcpRaw.toString('utf8'))
+    if (!m) warnings.push('the MCP list was skipped: .mcp.json is not a usable list of servers')
+    else if (secretKinds(m.text).length) warnings.push('the MCP list was skipped: something in it looks like a secret')
+    else if (m.servers.length) { mcpServers = m.servers; add('mcp.json', 'mcp', m.text) }
+  }
 
   // Memory: named notes first (they must exist and be allowed), then `package: always`, then the card's links.
   const own = await memoryDir(root)
   const picked = new Map<string, Note>()
+  // `shared:index` asks for the shared INDEX (below), not a note of that name.
+  let wantSharedIndex = false
   for (const n of memorySlugs) {
+    if (n === 'shared:index') { wantSharedIndex = true; continue }
     const shared = n.startsWith('shared:')
     const slug = shared ? n.slice(7) : n
+    // Shared notes are written as memory/shared-<slug>.md: an agent's own note of that name would collide with one.
+    if (!shared && /^shared-/i.test(slug)) throw new PackageError(`memory note '${n}' cannot go in: names starting with 'shared-' are kept for the shared tier (rename the note)`)
     const dir = shared ? (o.sharedMemoryDir ? await realpath(o.sharedMemoryDir).catch(() => null) : null) : own
     const note = dir ? await readNote(dir, slug) : null
     if (!note) throw new PackageError(`memory note '${n}' is not there${shared && !dir ? ' (this computer has no shared tier)' : ''}`)
@@ -306,6 +442,7 @@ export async function buildAgentPackage(
       const m = /^(.+)\.md$/.exec(f)
       const slug = m?.[1]
       if (!slug || slug === 'MEMORY' || !SLUG_RE.test(slug) || picked.has(slug)) continue
+      if (/^shared-/i.test(slug)) { warnings.push(`memory note '${slug}' was left out: names starting with 'shared-' are kept for the shared tier`); continue }
       const st = await lstat(join(own, f)).catch(() => null)
       if (!st?.isFile()) continue
       const note = await readNote(own, slug)
@@ -317,8 +454,32 @@ export async function buildAgentPackage(
   const bigNote = (n: Note) => `(cut: only the first ${kb(n.kept!)} of ${kb(n.big!)} is included; the rest stays on the primary)`
   for (const [key, n] of notes) if (n.big) warnings.push(`memory note '${key}' was cut: ${kb(n.big)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} a single note may be; the first ${kb(n.kept!)} went in`)
   if (notes.length > PACKAGE_LIMITS.memoryNotes) throw new PackageError(`the memory part has ${notes.length} notes, over the ${PACKAGE_LIMITS.memoryNotes} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
-  if (notes.length) {
-    const index = ['# Notes for this job', '', ...notes.map(([key, n]) => `- [${n.fm.name || n.slug}](${key.replace(/^shared:/, 'shared-')}.md)${n.big ? ` — ${bigNote(n)}` : n.fm.description ? ` — ${n.fm.description}` : ''}`)].join('\n') + '\n'
+  // The fleet-shared index, only when asked for (--memory shared:index): one line per note, without the notes marked
+  // private (or a restart handoff). The notes themselves go in only when named with shared:<slug>.
+  let sharedIndex: Buffer | null = null
+  if (wantSharedIndex) {
+    const sd = o.sharedMemoryDir ? await realpath(o.sharedMemoryDir).catch(() => null) : null
+    const raw = sd ? await readPlain(join(sd, 'MEMORY.md'), PACKAGE_LIMITS.importBytes, 'the shared memory index') : null
+    if (!sd || !raw) throw new PackageError('memory note \'shared:index\' is not there (this computer has no shared memory index)')
+    const kept: string[] = []
+    let dropped = 0
+    for (const line of raw.toString('utf8').split('\n')) {
+      const link = /\]\(([^)#?]+?)\.md\)/.exec(line)
+      if (link && SLUG_RE.test(basename(link[1]!))) {
+        const slug = basename(link[1]!)
+        const nb = await readPlain(join(sd, `${slug}.md`), PACKAGE_LIMITS.memoryBytes, `shared note '${slug}'`).catch(() => null)
+        if (nb && barred(slug, frontmatter(nb.toString('utf8')))) { dropped++; continue }
+        if (!nb && /^restart-handoff/i.test(slug)) { dropped++; continue }
+      }
+      kept.push(line)
+    }
+    if (dropped) warnings.push(`${dropped} line${dropped === 1 ? '' : 's'} of the shared index left out (private or handoff notes)`)
+    sharedIndex = Buffer.from(kept.join('\n'), 'utf8')
+  }
+  if (sharedIndex) add('memory/shared-MEMORY.md', 'memory', sharedIndex)
+  if (notes.length || sharedIndex) {
+    const index = ['# Notes for this job', '', ...notes.map(([key, n]) => `- [${n.fm.name || n.slug}](${key.replace(/^shared:/, 'shared-')}.md)${n.big ? ` — ${bigNote(n)}` : n.fm.description ? ` — ${n.fm.description}` : ''}`),
+      ...(sharedIndex ? ['', '- [Shared index](shared-MEMORY.md) — one line per note of the fleet-shared tier; only the ones listed above are here in full, ask for another'] : [])].join('\n') + '\n'
     for (const [key, n] of notes) add(`memory/${key.replace(/^shared:/, 'shared-')}.md`, 'memory', n.text)
     add('memory/MEMORY.md', 'memory', index)
   }
@@ -328,7 +489,7 @@ export async function buildAgentPackage(
   if (sum('memory') > PACKAGE_LIMITS.memoryBytes) throw new PackageError(`the memory part is ${kb(sum('memory'))}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
   const total = files.reduce((a, f) => a + f.data.length, 0)
   if (total > PACKAGE_LIMITS.totalBytes || files.length + 1 > PACKAGE_LIMITS.files) {
-    const parts = (['instructions', 'skills', 'memory', 'card'] as const).map(p => ({ p, n: sum(p) })).sort((a, b) => b.n - a.n)
+    const parts = (['instructions', 'skills', 'memory', 'card', 'mcp'] as const).map(p => ({ p, n: sum(p) })).sort((a, b) => b.n - a.n)
     throw new PackageError(`the package is ${kb(total)} in ${files.length + 1} files, over the ${kb(PACKAGE_LIMITS.totalBytes)} / ${PACKAGE_LIMITS.files} files allowed; the biggest part is ${parts[0]!.p} (${kb(parts[0]!.n)}); biggest files: ${[...files].sort((a, b) => b.data.length - a.data.length).slice(0, 3).map(f => `${f.path} ${kb(f.data.length)}`).join(', ')}`)
   }
 
@@ -358,6 +519,7 @@ export async function buildAgentPackage(
     record: { sha256: sha256(gz), files: all.length, bytes: total + manifestData.length },
     parts: [{ path: 'manifest.json', part: 'manifest', bytes: manifestData.length }, ...files.map(f => ({ path: f.path, part: f.part, bytes: f.data.length }))],
     warnings,
+    mcpServers,
   }
 }
 
@@ -375,7 +537,7 @@ export function packageWords(r: PackageRecord): string {
 
 // ---------------------------------------------------------------- unpacking
 
-const TOP = new Set(['manifest.json', 'AGENTS.md', 'card.md'])
+const TOP = new Set(['manifest.json', 'AGENTS.md', 'CLAUDE.md', 'card.md', 'mcp.json'])
 
 function allowedPath(p: string): boolean {
   if (TOP.has(p)) return true
@@ -397,14 +559,19 @@ async function ensureDir(dest: string, rel: string, forFile: string): Promise<vo
 }
 
 /** The first lines of a skill's front matter, for the list the job is given. */
-function skillLine(dest: string, name: string, skillMd: Buffer | undefined): string {
+/** The plugin Claude Code loads the package's skills from (--plugin-dir): its name, and so each skill's `/agent-skills:<name>`. */
+export const SKILLS_PLUGIN = SKILLS_PLUGIN_NAME
+
+function skillLine(dest: string, name: string, skillMd: Buffer | undefined, live: boolean): string {
   const fm = skillMd ? frontmatter(skillMd.toString('utf8')) : {}
   const desc = (fm.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 240)
-  return `- ${name}${desc ? `: ${desc}` : ''} (read ${join(dest, 'skills', name, 'SKILL.md')} before using it)`
+  return live
+    ? `- ${name}${desc ? `: ${desc}` : ''} (the skill ${SKILLS_PLUGIN}:${name}; its text is ${join(dest, 'skills', name, 'SKILL.md')})`
+    : `- ${name}${desc ? `: ${desc}` : ''} (read ${join(dest, 'skills', name, 'SKILL.md')} before using it)`
 }
 
 /** The text handed to Claude Code as extra system prompt: the agent's instructions, then where the rest of the package is. */
-export function composeSystemPrompt(entries: readonly TarFile[], dest: string): string {
+export function composeSystemPrompt(entries: readonly TarFile[], dest: string, live = false): string {
   const get = (p: string) => entries.find(e => e.path === p)?.data
   const out = [(get('AGENTS.md')?.toString('utf8') ?? '').trimEnd()]
   const skills = [...new Set(entries.filter(e => e.path.startsWith('skills/')).map(e => e.path.split('/')[1]!))].sort()
@@ -413,9 +580,13 @@ export function composeSystemPrompt(entries: readonly TarFile[], dest: string): 
     `This is a job for the agent whose instructions are above. What it was given is in ${dest} (read-only; do not try to change it). Your own working folder is the current directory: write only there.`,
     ...(get('card.md') ? [`- The task card: ${join(dest, 'card.md')}`] : []),
     ...(get('memory/MEMORY.md') ? [`- Notes the agent chose to share: ${join(dest, 'memory', 'MEMORY.md')} lists them; each is a file next to it.`] : []),
+    ...(get('memory/shared-MEMORY.md') ? [`- The shared index (one line per note of the team's shared memory): ${join(dest, 'memory', 'shared-MEMORY.md')}; a note is a file next to it only when it is listed in the notes index above.`] : []),
+    ...(get('mcp.json') ? [`- The agent's MCP servers, with every secret removed: ${join(dest, 'mcp.json')}. They are listed so you know what the agent has; none is running in this job, and you cannot use them. Ask if you need what one would give you.`] : []),
     ...(skills.length ? [
-      '- Skills (written instructions you may follow; nothing in them runs by itself, and a skill is not a tool):',
-      ...skills.slice(0, 50).map(n => `  ${skillLine(dest, n, get(`skills/${n}/SKILL.md`))}`),
+      live
+        ? '- Skills (loaded as skills for this session: use the Skill tool by the name shown; the written instructions are also files you may Read):'
+        : '- Skills (written instructions you may follow; nothing in them runs by itself, and a skill is not a tool):',
+      ...skills.slice(0, 50).map(n => `  ${skillLine(dest, n, get(`skills/${n}/SKILL.md`), live)}`),
     ] : []),
     'If something you need is not there, say so in your answer.',
   ]
@@ -454,7 +625,7 @@ export const SYSTEM_PROMPT_FILE = 'SYSTEM_PROMPT.md'
  * anything is written; a file is created new (never over another, never through a link).
  * Returns the file to give Claude Code with --append-system-prompt-file. Throws PackageError.
  */
-export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: string; destDir: string; now: number }): Promise<{ files: number; bytes: number; promptFile: string; dest: string }> {
+export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: string; destDir: string; now: number; liveSkills?: boolean }): Promise<{ files: number; bytes: number; promptFile: string; dest: string; pluginDir?: string; skills: string[]; mcp: string[]; parts: Record<string, number>; stripped: string[] }> {
   if (sha256(gz) !== o.sha256) throw new PackageError('the package does not match the hash the primary sent; it was not unpacked')
   let entries: TarFile[]
   try {
@@ -484,8 +655,32 @@ export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: stri
     const fh = await open(target, 'wx', 0o600).catch(() => { throw new PackageError(`could not create ${rel} (it is there already)`) })
     try { await fh.writeFile(data) } finally { await fh.close() }
   }
-  for (const e of entries) await writeNew(e.path, e.data)
-  await writeNew(SYSTEM_PROMPT_FILE, Buffer.from(composeSystemPrompt(entries, dest), 'utf8'))
+  // A skill file is made safe again here (a package from a worker's primary is not trusted to have done it): see sanitizeSkillMd.
+  const stripped: string[] = []
+  for (const e of entries) {
+    if (e.path.startsWith('skills/') && !plainSkillName(e.path)) throw new PackageError(`${e.path.replace(/[^\x20-\x7e]/g, '?')}: names under skills/ must be printable ASCII`)
+    if (e.path.startsWith('skills/') && isSkillFile(e.path.split('/').pop()!)) {
+      if (!e.path.endsWith('/SKILL.md')) throw new PackageError(`${e.path}: a skill file must be named SKILL.md exactly`)
+      try {
+        const c = sanitizeSkillMd(e.data.toString('utf8'))
+        if (c.removed.length) stripped.push(`${e.path}: ${c.removed.join('; ')}`)
+        e.data = Buffer.from(c.text, 'utf8')
+      } catch (x) {
+        if (x instanceof SkillRefused) throw new PackageError(`${e.path} was refused: ${x.message}`)
+        throw x
+      }
+    }
+    await writeNew(e.path, e.data)
+  }
+  // Claude Code loads the skills as a plugin from this folder (--plugin-dir): the plugin manifest is written here, not carried in the package.
+  const skills = [...new Set(entries.filter(e => e.path.startsWith('skills/')).map(e => e.path.split('/')[1]!))].sort()
+  const live = o.liveSkills === true && skills.length > 0
+  if (live) await writeNew('.claude-plugin/plugin.json', Buffer.from(`${JSON.stringify({ name: SKILLS_PLUGIN, description: 'The skills of the agent this job is for', version: '1.0.0' }, null, 2)}\n`, 'utf8'))
+  await writeNew(SYSTEM_PROMPT_FILE, Buffer.from(composeSystemPrompt(entries, dest, live), 'utf8'))
   await lockDown(dest)
-  return { files: entries.length, bytes, promptFile: join(dest, SYSTEM_PROMPT_FILE), dest }
+  let mcp: string[] = []
+  try { mcp = Object.keys((JSON.parse(entries.find(e => e.path === 'mcp.json')?.data.toString('utf8') ?? '{}') as { mcpServers?: object }).mcpServers ?? {}) } catch { /* listed as none */ }
+  const parts: Record<string, number> = {}
+  for (const e of rest) { const k = e.path.split('/')[0]!.replace(/\.(md|json)$/, ''); parts[k] = (parts[k] ?? 0) + e.data.length }
+  return { files: entries.length, bytes, promptFile: join(dest, SYSTEM_PROMPT_FILE), dest, ...(live ? { pluginDir: dest } : {}), skills, mcp, parts, stripped }
 }

@@ -17,7 +17,7 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
-import { JOB_TOOLS, JOB_TOOLS_SERVER_NAME } from './job-command.ts'
+import { JOB_TOOLS, JOB_TOOLS_SERVER_NAME, SKILLS_PLUGIN_NAME, SKILL_TOOL } from './job-command.ts'
 
 /** What Claude Code 2.1.x ships with. A name outside these lists means something came from outside. */
 export const BUNDLED_SKILLS = new Set([
@@ -46,7 +46,7 @@ export type InitCheck = { ok: true; newCommands?: string[] } | { ok: false; why:
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => (typeof x === 'string' ? x : String((x as { name?: unknown })?.name ?? '?'))) : [])
 
 /** Check a parsed init event. `withTools`: the job's own tool server is expected, and is the only server allowed. */
-export function checkInit(init: Record<string, unknown>, o: { withTools: boolean; /** An Agent SDK job: its key comes from the key helper the worker wrote, and from nowhere else. */ keyHelper?: boolean }): InitCheck {
+export function checkInit(init: Record<string, unknown>, o: { withTools: boolean; /** An Agent SDK job: its key comes from the key helper the worker wrote, and from nowhere else. */ keyHelper?: boolean; /** The agent package's skills plugin (--plugin-dir) is expected: this one plugin, these skills, and the Skill tool. */ skillsPlugin?: { dir: string; skills: string[] } }): InitCheck {
   const ver = typeof init.claude_code_version === 'string' ? init.claude_code_version.slice(0, 40) : 'this version'
   const added = (what: string, list: string[]): InitCheck => ({ ok: false, why: `Claude Code ${ver} added ${what} ${list.slice(0, 5).map(x => `'${x}'`).join(', ')}; update the allowlist in init-guard.ts` })
   const bad = (why: string): InitCheck => ({ ok: false, why })
@@ -59,19 +59,22 @@ export function checkInit(init: Record<string, unknown>, o: { withTools: boolean
   } else if (servers.length) return bad(`an MCP server was loaded: ${names(servers).join(', ')}`)
   const plugins = Array.isArray(init.plugins) ? init.plugins as Array<{ path?: unknown; name?: unknown }> : null
   if (!plugins) return bad('the start-up report has no plugin list')
-  const outside = plugins.filter(p => p?.path !== 'builtin')
+  const sk = o.skillsPlugin
+  const mine = new Set((sk?.skills ?? []).map(n => `${SKILLS_PLUGIN_NAME}:${n}`))
+  const sameDir = (p: unknown) => typeof p === 'string' && sk !== undefined && (p === sk.dir || p.replace(/^\/private/, '') === sk.dir.replace(/^\/private/, ''))
+  const outside = plugins.filter(p => p?.path !== 'builtin' && !(sk && p?.name === SKILLS_PLUGIN_NAME && sameDir(p.path)))
   if (outside.length) return bad(`a plugin that is not built in was loaded: ${names(outside).join(', ')}`)
   const tools = names(init.tools)
-  const allowed = new Set(JOB_TOOLS.split(','))
+  const allowed = new Set([...JOB_TOOLS.split(','), ...(sk ? [SKILL_TOOL] : [])])
   const extra = tools.filter(t => !allowed.has(t) && !(o.withTools && t.startsWith(`mcp__${JOB_TOOLS_SERVER_NAME}__`)))
   if (extra.length) return bad(`unexpected tools: ${extra.slice(0, 5).join(', ')}`)
-  const skills = names(init.skills).filter(s => !BUNDLED_SKILLS.has(s))
+  const skills = names(init.skills).filter(s => !BUNDLED_SKILLS.has(s) && !mine.has(s))
   if (skills.length) return added('the skill', skills)
   const agents = names(init.agents).filter(s => !BUNDLED_AGENTS.has(s))
   if (agents.length) return added('the agent', agents)
   // Every check above has passed: no outside plugin, no MCP server but ours, no unknown skill or agent. Only now
   // may a new slash command be taken as one of Claude Code's own (see the top of this file).
-  const cmds = names(init.slash_commands).filter(s => !BUNDLED_COMMANDS.has(s))
+  const cmds = names(init.slash_commands).filter(s => !BUNDLED_COMMANDS.has(s) && !mine.has(s))
   const shady = cmds.filter(s => !BARE_COMMAND.test(s))
   if (shady.length) return bad(`a slash command from a plugin or an MCP server was loaded: ${shady.slice(0, 5).map(x => `'${x.slice(0, 80)}'`).join(', ')}`)
   if (cmds.length > MAX_NEW_COMMANDS) return added(`${cmds.length} slash commands at once, more than a release adds, such as`, cmds)
