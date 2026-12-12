@@ -70,7 +70,7 @@ import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUp
 import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
-import { callerIsInstance, callerIsJob, isOwnAddress } from '../lib/jobs/job-caller.ts'
+import { callerInstance, callerIsJob, isOwnAddress, type CloneCaller, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
 import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
 import { cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
@@ -128,7 +128,9 @@ export interface JobRouteOpts {
   now?: () => number
   /** Is this request made from inside a job (lib/jobs/job-caller.ts)? Tests pass a fake. */
   fromJob?: (req: Request) => Promise<boolean>
-  /** Is this request made from inside an instance (lib/jobs/job-caller.ts)? Tests pass a fake. */
+  /** Process and pane lookups for tracing a clone caller. */
+  instanceCaller?: InstanceCallerDeps
+  /** Is this request made from inside an instance (lib/jobs/job-caller.ts)? Tests pass a fake; the jobs guard prefers instanceCaller, which also names the clone. */
   fromInstance?: (req: Request) => Promise<boolean>
   /** git for the change queue's stale check; tests pass a fake. */
   brainGit?: BrainChangeOpts['brainGit']
@@ -188,11 +190,19 @@ export async function jobRoutes(req: Request, url: URL, ctx: RouteCtx, o: JobRou
     // addresses is traced while a local job runs, and one that cannot be traced is refused too. Writes only: reads and long polls are not traced.
     // A signed-in browser session is not a job (a job holds no session cookie), so the owner's dashboard over HTTPS or
     // Tailscale Serve, which arrive from 127.0.0.1 with an untraceable peer, is never refused while a job runs.
-    if (req.method !== 'GET' && req.method !== 'HEAD' && ctx.via !== 'session' && (ctx.via === 'loopback' || isOwnAddress(ctx.peerIp)) && await (o.fromJob ?? (async r => (await callerIsJob(r, o.seeyouraiHome)) || (await callerIsInstance(r, o.seeyouraiHome))))(req)) {
-      ;(o.log ?? ((l: string) => console.error(l)))(`daemon: jobs: refused ${req.method} ${p} from inside a job (or a caller that could not be traced while one runs)`)
-      return no('a job or a copy cannot start jobs or manage workers', 403, { reason: 'from-job' })
+    let clone: CloneCaller | undefined
+    if (req.method !== 'GET' && req.method !== 'HEAD' && ctx.via !== 'session' && (ctx.via === 'loopback' || isOwnAddress(ctx.peerIp))) {
+      const job = await (o.fromJob ?? (r => callerIsJob(r, o.seeyouraiHome)))(req)
+      // A fake fromInstance (tests) answers yes/no without naming the clone: yes is refused like an untraceable caller.
+      const instance = job ? 'no' : o.fromInstance && !o.instanceCaller ? ((await o.fromInstance(req)) ? 'unknown' : 'no') : await callerInstance(req, o.seeyouraiHome, { ...(o.log ? { log: o.log } : {}), ...o.instanceCaller })
+      const cloneMayCall = req.method === 'POST' && (p === '/api/jobs' || p === '/api/jobs/placement')
+      if (job || instance === 'unknown' || (instance !== 'no' && !cloneMayCall)) {
+        ;(o.log ?? ((l: string) => console.error(l)))(`daemon: jobs: refused ${req.method} ${p} from a job, clone or untraceable caller`)
+        return no('jobs and untraceable callers cannot start jobs or manage workers. A traced copy may only start a one-shot job', 403, { reason: 'from-job' })
+      }
+      if (instance !== 'no') clone = instance
     }
-    return primarySide(req, url, ctx, o)
+    return primarySide(req, url, ctx, o, clone)
   }
   return null
 }
@@ -364,7 +374,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
 
 // ---------------------------------------------------------------- this computer's side
 
-async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts): Promise<Response | null> {
+async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts, clone?: CloneCaller): Promise<Response | null> {
   const denied = requireFull(ctx.access)
   if (denied) return denied
   if (ctx.via === 'host') return no('not for another computer', 403)
@@ -603,7 +613,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       return Response.json({ jobs: await withWorkerAway(jobs.map(jobView), o) }, nostore)
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
-    return createJob(req, ctx, o)
+    return createJob(req, ctx, o, { clone })
   }
   if (p === '/api/jobs/run-now') {
     // The Run now button: the owner's signed-in hand only. A bot starts a job with POST /api/jobs, and a worker never starts one.
@@ -613,7 +623,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     const b = await body(req)
     if (!b || typeof b.bot !== 'string' || typeof b.card !== 'string') return no('send {bot, card, on?}', 400)
     // The caps the page showed before the press ride along, so a job is never started on terms the owner did not see.
-    return createJob(req, ctx, o, {
+    return createJob(req, ctx, o, { parsed: {
       bot: b.bot, card: b.card, ...(typeof b.on === 'string' && b.on ? { on: b.on } : {}),
       // Run with: a tier or a model, checked by the same code as the CLI's --tier and --model.
       ...(typeof b.tier === 'string' && b.tier ? { tier: b.tier } : {}),
@@ -621,7 +631,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       ...(typeof b.runner === 'string' && b.runner ? { runner: b.runner } : b.harness === 'claude-agent-sdk' ? { runner: 'agent-sdk' } : {}),
       ...(typeof b.maxBudgetUsd === 'number' ? { shownBudgetUsd: b.maxBudgetUsd } : {}),
       ...(typeof b.maxTurns === 'number' ? { shownTurns: b.maxTurns } : {}),
-    })
+    } })
   }
   if (p === '/api/jobs/placement') {
     // Where a job would run, and why: nothing is made. The Run now box and `seeyourai job run` ask before they start one.
@@ -813,7 +823,7 @@ export interface QueueGrant { queue: string; apiKey: boolean; remainingUsd?: num
 
 /** One card of a queue run as a job, through the same checks as Run now (card, runner, where, package). */
 export async function startQueuedJob(o: JobRouteOpts, bot: string, card: string, grant: QueueGrant): Promise<{ ok: true; job: Job } | { ok: false; error: string }> {
-  const res = await createJob(new Request('http://127.0.0.1/api/jobs'), { access: 'full', via: 'loopback' }, o, { bot, card, ...(grant.runner ? { runner: grant.runner } : {}) }, grant)
+  const res = await createJob(new Request('http://127.0.0.1/api/jobs'), { access: 'full', via: 'loopback' }, o, { parsed: { bot, card, ...(grant.runner ? { runner: grant.runner } : {}) }, grant })
   const b = (await res.json().catch(() => null)) as { job?: Job; error?: string } | null
   return res.ok && b?.job ? { ok: true, job: b.job } : { ok: false, error: b?.error ?? `refused (${res.status})` }
 }
@@ -822,7 +832,7 @@ export async function startQueuedJob(o: JobRouteOpts, bot: string, card: string,
 export const outsideOf = (ctx: RouteCtx, queueRun: boolean, label?: string): string | undefined =>
   label ?? (queueRun || ownerSessionRefusal(ctx) === null ? undefined : OWNER_AGENT_OUTSIDE)
 
-async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: Record<string, unknown>, grant?: QueueGrant): Promise<Response> {
+async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed, grant, clone }: { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined } = {}): Promise<Response> {
   // A queue run's grant stands in for the owner's session it was started from (only for the API key, which asks for it).
   if (grant?.apiKey) ctx = { ...ctx, access: 'full', via: 'session', scope: 'owner', signIn: true }
   let b = parsed ?? await body(req)
@@ -831,12 +841,14 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   const timeoutSec = typeof b.timeoutSec === 'number' ? b.timeoutSec : DEFAULT_TIMEOUT_S
   const queueTimeoutSec = typeof b.queueTimeoutSec === 'number' && Number.isFinite(b.queueTimeoutSec) ? b.queueTimeoutSec : undefined
   const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
+  // A clone works for its own agent only: it may not carry another agent's brain or work another agent's card.
+  if (clone && askedBy !== undefined && clone.agent !== undefined && askedBy !== clone.agent) return no(`a clone of ${clone.agent} may only start jobs for ${clone.agent}`, 403, { reason: 'clone-other-agent' })
   // Who started it, apart from whose brain it carries (`bot`): the owner's session, or the agent that asked (self-declared, over
   // loopback, like `job answer`; an older caller names only `bot`, which then counts as both).
   // No agent named as the one asking (a terminal with no agent identity, or the dashboard) = the owner's hand, whichever brain `bot` carries.
   const namedStarter = typeof b.startedBy === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.startedBy) ? b.startedBy : undefined
-  const startedByOwner = !!grant || ownerSessionRefusal(ctx) === null || dashboardHand(ctx) || !namedStarter
-  const startedBy = startedByOwner ? undefined : namedStarter
+  const startedByOwner = !clone && (!!grant || ownerSessionRefusal(ctx) === null || dashboardHand(ctx) || !namedStarter)
+  const startedBy = clone ? clone.agent : startedByOwner ? undefined : namedStarter
   // Input from outside the owner: any job made without the owner's signed-in session is outside ('agent') unless it is a queue run
   // the owner started; a caller may only tighten it (a label of its own, for example mail). What such a job proposes is quarantined.
   // The owner's own Run now (a signed-in session) and an owner-started queue run are not outside.
@@ -907,7 +919,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   // computer: an agent on loopback). A limited or No Terminal device is still refused, and the Terminal switch still applies.
   if (worker === LOCAL_WORKER && !grant) {
     const trustedHere = await computerTrustedFor(homeOf(o), LOCAL_WORKER)
-    const agentHere = trustedHere && ctx.access === 'full' && ctx.via === 'loopback'
+    const agentHere = trustedHere && ctx.access === 'full' && (ctx.via === 'loopback' || (!!clone && fromThisComputer(ctx)))
     if (agentHere) {
       if (!terminalOn(await loadAuth(authDir(homeOf(o))))) return terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
     } else {
@@ -1083,6 +1095,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(askedBy ? { askedBy } : {}),
     ...(startedBy ? { startedBy } : {}),
     ...(startedByOwner ? { startedByOwner: true } : {}),
+    ...(clone ? { startedByClone: clone.id, ...(clone.job ? { parent: clone.job } : {}) } : {}),
     ...(outside ? { outside } : {}),
     ...(card ? { card } : {}),
     ...(grant ? { queue: grant.queue } : {}),

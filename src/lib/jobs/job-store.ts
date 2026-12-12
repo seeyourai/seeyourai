@@ -119,6 +119,9 @@ export interface Job {
   /** The agent that started this job (who may steer, answer and cancel it, with the owner), apart from `agent`, the brain it carries (--bot). Absent with `startedByOwner`: the owner. Neither (a job from before this was kept): `agent`. */
   startedBy?: string
   startedByOwner?: true
+  /** The clone that delegated this task, and its job when the clone has a job record. */
+  startedByClone?: string
+  parent?: string
   /** The worker said it reads this job's inbox (a Claude Code job): `job say` reaches it at its next turn. */
   steerable?: true
   /** The job's turn is over (its result came; its input is closed): a message now would be lost. */
@@ -266,6 +269,8 @@ export function newJob(
     asked?: string[]
     startedBy?: string
     startedByOwner?: boolean
+    startedByClone?: string
+    parent?: string
     timeoutSec?: number
     queueTimeoutSec?: number
     askedBy?: string
@@ -305,6 +310,8 @@ export function newJob(
     ...(o.asked ? { asked: o.asked } : {}),
     ...(o.startedBy ? { startedBy: o.startedBy } : {}),
     ...(o.startedByOwner ? { startedByOwner: true as const } : {}),
+    ...(o.startedByClone ? { startedByClone: o.startedByClone } : {}),
+    ...(o.parent ? { parent: o.parent } : {}),
     ...(o.askedBy ? { askedBy: o.askedBy } : {}),
     ...(o.askedBy || o.card ? { agent: o.askedBy ?? o.card!.bot } : {}),
     ...(runner ? { runner } : {}),

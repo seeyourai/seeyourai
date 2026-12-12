@@ -14,15 +14,20 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInstanceService, type InstanceTmux } from '../src/commands/instances.ts'
+import { runInstanceCli } from '../src/commands/instance-cli.ts'
 import { instanceRoutes } from '../src/commands/instance-routes.ts'
+import { runJobCli } from '../src/commands/job-cli.ts'
+import { jobRoutes } from '../src/commands/job-routes.ts'
 import { readThread } from '../src/commands/chat.ts'
 import type { JobMail } from '../src/commands/job-mail.ts'
+import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { callerIsInstance, notePeerPort, runningInstanceRoots } from '../src/lib/jobs/job-caller.ts'
+import { callerIsInstance, notePeerPort, runningInstanceRoots, type InstanceCallerDeps } from '../src/lib/jobs/job-caller.ts'
 import { dialsOf, HEARTBEAT_LOST_MS, MAX_TIMEOUT_S, type Job } from '../src/lib/jobs/job-store.ts'
 import { LOCAL_WORKER } from '../src/lib/jobs/run-record.ts'
 import { checkStall } from '../src/lib/jobs/stall-watchdog.ts'
 import { cloneEndStatus, cloneJobReader, instanceOfJob } from '../src/lib/jobs/clone-jobs.ts'
+import { saveTrustedComputers } from '../src/lib/jobs/trusted-computers.ts'
 
 const dirs: string[] = []
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }) })
@@ -68,7 +73,7 @@ async function fixture() {
     stallGraceMs: 60_000,
   })
   const jobFile = async (id: string) => JSON.parse(await readFile(join(home, 'jobs', `${id}.json`), 'utf8')) as Job
-  return { home, agentDir, svc, jobs, tmux, sent, jobFile, advance: (ms: number) => { clock += ms } }
+  return { home, agentDir, svc, jobs, tmux, sent, jobFile, now, advance: (ms: number) => { clock += ms } }
 }
 
 /** An old record, as a clone started before slice 4 left it in <home>/instances. */
@@ -230,7 +235,104 @@ describe('the stall watchdog on each tick', () => {
   })
 })
 
-describe('a clone cannot start a clone', () => {
+function callerInPane(session: string, pid: number | null): InstanceCallerDeps {
+  const tree: Record<number, { ppid: number; pgid: number }> = {
+    960: { ppid: 900, pgid: 960 }, 900: { ppid: 10, pgid: 900 },
+    550: { ppid: 500, pgid: 550 }, 500: { ppid: 10, pgid: 500 },
+    10: { ppid: 1, pgid: 10 },
+  }
+  return {
+    roots: h => runningInstanceRoots(h, async s => s === session ? [900] : []),
+    pidOfPort: async () => pid,
+    procInfo: async p => tree[p] ?? null,
+  }
+}
+
+describe('clone delegation', () => {
+  test('job run from a clone uses placement and queues a one-shot job', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    await saveTrustedComputers(f.home, [LOCAL_WORKER])
+    const ctx = { access: 'full', via: 'perimeter', signIn: false, atComputer: true, peerIp: '127.0.0.1' } as const
+    const paths: string[] = []
+    const fetch = async (url: string, init?: RequestInit) => {
+      const req = new Request(url, init)
+      const parsed = new URL(url)
+      paths.push(parsed.pathname)
+      notePeerPort(req, 41000, { ip: '127.0.0.1', local: 4300 })
+      return (await jobRoutes(req, parsed, ctx, {
+        jobs: f.jobs, seeyouraiHome: f.home, now: f.now, identify: async () => null,
+        localBrowser: async () => false, instanceCaller: callerInPane(r.instance.session, 960),
+      }))!
+    }
+    expect(await runJobCli(['run', '--detach', 'List the tomato varieties'], {
+      home: f.home, env: { BOT_NAME: 'helperbot' }, cwd: f.agentDir, port: 4300,
+      write: () => {}, owner: async () => 'ours', fetch,
+    })).toBe(0)
+    expect(paths).toContain('/api/jobs/placement')
+    const child = await f.jobs.claimNext(LOCAL_WORKER)
+    expect(child?.job).toMatchObject({
+      prompt: 'List the tomato varieties', startedBy: 'helperbot', startedByClone: r.instance.id,
+      parent: r.instance.job, createdAt: f.now(),
+    })
+    expect(dialsOf(child!.job)).toEqual({ interactive: false, lifetime: 'task', trust: 'sandboxed' })
+  })
+
+  test('the card names the traced clone, and attribution cannot be set by the request', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    await saveTrustedComputers(f.home, [LOCAL_WORKER])
+    await changeBoard(f.agentDir, { action: 'add', title: 'List the tomato varieties' }, new Date(f.now()))
+    const card = (await loadBoard(f.agentDir, 'helperbot')).tasks.find(c => c.title === 'List the tomato varieties')!
+    const post = async (path: string, pid: number | null, body: object) => {
+      const url = new URL(path, 'http://127.0.0.1:4300')
+      const req = new Request(url.href, { method: 'POST', body: JSON.stringify(body) })
+      notePeerPort(req, 41000, { ip: '127.0.0.1', local: 4300 })
+      return (await jobRoutes(req, url, { access: 'full', via: 'loopback' }, {
+        jobs: f.jobs, seeyouraiHome: f.home, botsDir: join(f.home, 'agents'), now: f.now, identify: async () => null,
+        log: () => {}, instanceCaller: callerInPane(r.instance.session, pid),
+      }))!
+    }
+    const body = { on: 'local', bot: 'helperbot', card: card.id, startedBy: 'otherbot', startedByClone: 'i-ffffffff', parent: 'j-ffffffff' }
+    expect((await post('/api/jobs', null, body)).status).toBe(403)
+    expect((await post('/api/jobs/trusted-computers', 960, {})).status).toBe(403)
+    expect((await post('/api/jobs', 960, body)).status).toBe(201)
+    const child = await f.jobs.claimNext(LOCAL_WORKER)
+    expect(await f.jobFile(child!.job.id)).toMatchObject({ startedBy: 'helperbot', startedByClone: r.instance.id, parent: r.instance.job })
+    const updated = (await loadBoard(f.agentDir, 'helperbot')).tasks.find(c => c.id === card.id)!
+    expect(updated.comments.some(c => c.body.includes(`Requested by clone ${r.instance.id}.`))).toBe(true)
+    const normal = await post('/api/jobs', 550, { on: 'local', prompt: 'Count the notes', startedByClone: r.instance.id, parent: r.instance.job })
+    expect(normal.status).toBe(201)
+    const { job } = await normal.json() as { job: Job }
+    expect(job.startedByClone).toBeUndefined()
+    expect(job.parent).toBeUndefined()
+  })
+
+  test('a clone may not start a job for another agent (its brain or its card)', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    await saveTrustedComputers(f.home, [LOCAL_WORKER])
+    const url = new URL('/api/jobs', 'http://127.0.0.1:4300')
+    const req = new Request(url.href, { method: 'POST', body: JSON.stringify({ on: 'local', bot: 'otherbot', prompt: 'Read the other notes' }) })
+    notePeerPort(req, 41000, { ip: '127.0.0.1', local: 4300 })
+    const res = (await jobRoutes(req, url, { access: 'full', via: 'loopback' }, {
+      jobs: f.jobs, seeyouraiHome: f.home, botsDir: join(f.home, 'agents'), now: f.now, identify: async () => null,
+      log: () => {}, instanceCaller: callerInPane(r.instance.session, 960),
+    }))!
+    expect(res.status).toBe(403)
+    expect(await f.jobs.claimNext(LOCAL_WORKER)).toBeNull()
+  })
+
+  test('a running clone on a worker does not block tracing here (its pane is not on this computer)', async () => {
+    const f = await fixture()
+    await mkdir(join(f.home, 'instances'), { recursive: true })
+    await writeFile(join(f.home, 'instances', 'i-0000abcd.json'), JSON.stringify({ id: 'i-0000abcd', agent: 'helperbot', state: 'running', session: 'demo-remote-session', remote: { worker: 'demo-host', job: 'j-0000abcd', after: 0 } }))
+    expect(await runningInstanceRoots(f.home, async () => [])).toEqual(new Map())
+  })
+
   test('runningInstanceRoots finds a clone job\'s pane, so a process inside it is an instance caller and the start is refused', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
@@ -238,10 +340,9 @@ describe('a clone cannot start a clone', () => {
     // No old instances/ record at all: only the clone job.
     expect(await readFile(join(f.home, 'instances', `${r.instance.id}.json`), 'utf8').catch(() => null)).toBeNull()
     const pids = async (s: string) => (s === r.instance.session ? [900] : [])
-    expect(await runningInstanceRoots(f.home, pids)).toEqual(new Set([900]))
+    expect(await runningInstanceRoots(f.home, pids)).toEqual(new Map([[900, { id: r.instance.id, agent: 'helperbot', job: r.instance.job }]]))
     // pid 960 runs under the clone's pane (900); 550 under the agent's own (500).
-    const tree: Record<number, { ppid: number; pgid: number }> = { 960: { ppid: 900, pgid: 900 }, 900: { ppid: 10, pgid: 900 }, 550: { ppid: 500, pgid: 500 }, 500: { ppid: 10, pgid: 500 }, 10: { ppid: 1, pgid: 10 } }
-    const fromPid = (pid: number) => async (req: Request) => callerIsInstance(req, f.home, { roots: h => runningInstanceRoots(h, pids), pidOfPort: async () => pid, procInfo: async p => tree[p] ?? null })
+    const fromPid = (pid: number) => (req: Request) => callerIsInstance(req, f.home, callerInPane(r.instance.session, pid))
     const start = () => { const q = new Request('http://127.0.0.1:4300/api/instances', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'helperbot', bot: 'helperbot', task: 'a clone of a clone', on: 'demo-host' }) }); notePeerPort(q, 41000, { ip: '127.0.0.1', local: 4300 }); return q }
     const inside = await instanceRoutes(start(), new URL('http://127.0.0.1:4300/api/instances'), { access: 'full', via: 'loopback' } as never, { instances: f.svc, home: f.home, log: () => {}, fromInside: fromPid(960) })
     expect(inside?.status).toBe(403)
@@ -251,7 +352,20 @@ describe('a clone cannot start a clone', () => {
     expect(own?.status).not.toBe(403)
     // Once it has ended, its pane no longer counts.
     await f.svc.end(r.instance.id)
-    expect(await runningInstanceRoots(f.home, pids)).toEqual(new Set())
+    expect(await runningInstanceRoots(f.home, pids)).toEqual(new Map())
+  })
+
+  test('the local instance CLI refuses a caller in a clone pane without relying on the environment', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    const trace = callerInPane(r.instance.session, 960)
+    const code = await runInstanceCli(['start', 'helperbot', '--task', 'start a copy'], {
+      home: f.home, env: {}, cwd: f.agentDir, write: () => {}, service: f.svc, now: f.now,
+      instanceCaller: { ...trace, procInfo: async () => ({ ppid: 900, pgid: 900 }) },
+    })
+    expect(code).toBe(1)
+    expect(await f.svc.list()).toHaveLength(1)
   })
 
   test('instanceOfJob reads only clone jobs', () => {

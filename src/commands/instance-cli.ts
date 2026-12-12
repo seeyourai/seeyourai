@@ -9,6 +9,7 @@
 
 import { INSTANCE_TOOL_LABEL } from '../lib/jobs/instance-tool.ts'
 import { instanceAge } from '../lib/jobs/instance.ts'
+import { callerInstance, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
 import { boardBot } from './board-cli.ts'
 import type { Instance } from '../lib/jobs/instance.ts'
 import type { InstanceService } from './instances.ts'
@@ -19,6 +20,7 @@ export interface InstanceCliDeps {
   cwd: string
   write: (s: string) => void
   service: InstanceService
+  instanceCaller?: InstanceCallerDeps
   /** Start one on a worker computer, as the owner signed in at the terminal: it goes through the dashboard service, which holds the jobs. */
   startRemoteAsOwner?: (body: { agent: string; task: string; on: string; tool?: string }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
   /** End its own copy on a worker, as the agent itself. */
@@ -52,6 +54,10 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
   const [verb, ...rest] = args
   const now = d.now ?? Date.now
   if (verb === 'start') {
+    // Advisory: the wall is the clone's sandbox (no tmux socket). This only gives a clear refusal.
+    const caller = d.env.SEEYOURAI_INSTANCE ? 'clone' : await callerInstance(process.pid, d.home, d.instanceCaller)
+    if (caller === 'unknown') { out('refused: a clone is running and this caller could not be traced (end it, or wait for the tick to notice it is gone)'); return 1 }
+    if (caller !== 'no') { out('a clone cannot start a clone'); return 1 }
     const p = parse(rest, ['task', 'fork-session', 'tool', 'tier', 'on'], [])
     if (typeof p === 'string') { out(p); return 2 }
     let agent = p.pos[0]
