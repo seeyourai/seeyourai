@@ -67,6 +67,8 @@ export interface BinaryUpdateDeps extends FrameDeps, ReleaseDeps {
   daemon: () => Promise<DaemonControl>
   /** Running bots on this install. */
   runningBots: () => Promise<string[]>
+  /** After an update: ask the running agents to prepare for a restart onto the new code; the lines are printed (SYA-608). */
+  afterUpdate?: (bots: string[], version: string) => Promise<string[]>
   /**
    * After the binary is updated, or found current: offer that release's Android app
    * (update-app.ts offerReleaseApp). Its line is printed; it cannot fail or roll back the update.
@@ -364,7 +366,9 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
       if (outcome === 'updated') {
         tail.push(plan.kind === 'change' && plan.direction === 'reinstall' ? `Reinstalled: ${target}.` : plan.kind === 'change' && plan.direction === 'downgrade' ? `Downgraded: ${o.current} → ${target}.` : `Updated: ${o.current} → ${target}.`)
         if (todo) tail.push(todo)
-        tail.push(...botsLines(await d.runningBots().catch(() => [] as string[])))
+        const running = await d.runningBots().catch(() => [] as string[])
+        tail.push(...botsLines(running))
+        if (running.length && d.afterUpdate) tail.push(...await d.afterUpdate(running, target).catch(() => [] as string[]))
         tail.push(`The folders older builds wrote in ${join(o.home, 'runtime')}/ can be deleted once nothing runs them.`)
       } else if (outcome === 'rolled-back') {
         tail.push(`UPDATE ROLLED BACK — ${o.binary} is ${o.current} again. Why: ${reason}`)

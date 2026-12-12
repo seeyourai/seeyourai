@@ -27,7 +27,7 @@ import { parseWhen, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import { checkApprovalStatus, recordCheckDecision } from '../lib/bot/schedule-check-approval.ts'
 import { formatSchedulesText } from '../lib/bot/schedule-view.ts'
 import { askOnce } from './prompt.ts'
-import { BOTS_DIR, die, pathIsDir, resolveBot, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN, SELF_SCRIPT, SELF_SHELL } from './context.ts'
+import { BOTS_DIR, WATCHDOG_COMMAND, die, pathIsDir, resolveBot, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN, SELF_SCRIPT, SELF_SHELL } from './context.ts'
 import type { Command } from './command.ts'
 
 const schedule: Command = {
@@ -216,7 +216,13 @@ async function cmdTick(): Promise<void> {
   // Alert if cron went silent since the last tick, so an outage is reported once ticks resume.
   await checkTickLiveness(SEEYOURAI_HOME, SELF_HARNESS, { log })
   try {
-    await tickAll(SEEYOURAI_HOME, SELF_HARNESS, log, ctx => autosync(ctx, log))
+    await tickAll(SEEYOURAI_HOME, SELF_HARNESS, log, ctx => autosync(ctx, log), {
+      // An update asked agents to restart onto the new code when idle (lib/bot/restart-after-update.ts).
+      restart: async ctx => {
+        const { restartService, freshly } = await import('../commands/restart.ts')
+        await restartService(ctx, { fresh: freshly(ctx, resolveBot), watchdogCommand: WATCHDOG_COMMAND }, makeLogger(ctx.logFile, false))
+      },
+    })
   } catch (err) {
     // Make a failing tick loud on the operator's channel, deduped so a per-minute failure alerts once per window.
     const msg = err instanceof Error ? err.message : String(err)

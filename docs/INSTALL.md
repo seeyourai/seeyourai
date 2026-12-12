@@ -365,6 +365,14 @@ seeyourai update                  # update immediately
 seeyourai agent restart mybot      # each agent, when it suits you
 ```
 
+After an update, each running agent is mailed (from `seeyourai`) to prepare for a restart: finish or
+pause, write down where it is (a board note or handoff note), and run
+`seeyourai internal ready-to-restart`. The minute tick then restarts it onto the new
+code once its pane is idle and it said it is ready, or 2 hours have passed since the ask. A busy
+agent is never restarted; after 6 hours the ask is dropped and logged. Set
+`RESTART_AGENTS_AFTER_UPDATE=off` in `~/.seeyourai/config` to turn this off. Workers are not
+covered yet.
+
 `--check` changes nothing and exits 0 when the check succeeds, whether or not an
 update is available. Scripts can still pass `--yes`.
 
