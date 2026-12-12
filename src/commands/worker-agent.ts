@@ -876,7 +876,8 @@ const clampTurns = (v: number | undefined): number => (typeof v === 'number' && 
  * wants the job (gone, worker revoked, or cancelled): setup stops and cleans up.
  */
 interface Setup {
-  /** The next batch number; the run goes on from here. */
+  /** The next batch number; the run goes on from here. Take it only after stop(): a setup report still queued
+   *  numbers itself when it is sent, and the primary drops a batch numbered below one it already has. */
   nextSeq(): number
   step(text: string): void
   stopped: null | 'gone' | 'revoked' | 'cancel'
@@ -906,8 +907,9 @@ function startSetup(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: s
   st.step = text => { log(`job ${job.id}: ${oneLine(text, 200)}`); send([{ type: 'progress', text: text.slice(0, 500) }]) }
   const stopBeat = (d.setupBeat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => send([]))
   // The claim itself is the first beat; the first report would also mark the job running before its child exists.
-  let done = false
-  st.stop = async () => { if (done) return; done = true; stopBeat(); await chain }
+  // Every caller waits for the reports already queued: the run numbers its batches after them (see nextSeq).
+  let stopping: Promise<void> | null = null
+  st.stop = () => (stopping ??= (async () => { stopBeat(); await chain })())
   return st
 }
 
@@ -1188,7 +1190,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let batch: { seq: number; events: JobEvent[] } | null = null
     let inFlight: Promise<void> | null = null
     const send = async (): Promise<void> => {
-      if (!batch) batch = { seq: setup.nextSeq(), events: queue.splice(0, 200) }
+      // The child can print before setup's last steps are sent: those go first, or a step would be lost.
+      if (!batch) { await setup.stop(); batch = { seq: setup.nextSeq(), events: queue.splice(0, 200) } }
       try {
         const res = await link.report(batch)
         lastHeard = now()
