@@ -99,16 +99,21 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    `components/form-parts.tsx`. The `.nb`, `.pick`, `.inset`, `.consent`, `.step*`, `.done-row`, `.answers`,
    `.field.wide`, `.field-err`, `.choice`, `.talk-explainer`, `.speech-*` (but the chat's sticky `.speech-do`) and
    `.bar.busy` rules are gone; `.field` stays for the Telegram panel.
-7. 🟡 **Chat controls** (done: the composer in `ChatThread.tsx`, and `MediaViewer.tsx`): the message box is `Textarea` (or
+7. ✅ **Chat controls** (done: `ChatThread.tsx`, `chat-media-parts.tsx`, `MediaViewer.tsx`): the message box is `Textarea` (or
    `Input` for the one-line Talk box, `field-sizing-fixed` because the composer sets the height itself), the paperclip, Send
    and "Cancel reply" round `Button`s (44px), the remove (x) on a staged file a small `Button`, the viewer's Save, Close
-   and arrows `Button`s (Save is `Button asChild` over the download link) in the viewer's own white-on-dark look. The
-   `.chat-input`, `.chat-send`, `.chat-attach`, `.chat-staged-x`, `.chat-replying-x`, `.chat-viewer-btn` and
-   `.chat-viewer-nav` rules are gone; those names stay as marker class names the media scenes look for, and `.chat-composer
-   .psdk-mini` (the talk kit's microphone) keeps its round size. **Still hand-made, by design:** the reaction picker (an inline
-   row over a bubble with its own press-outside handling, not a menu), the reaction chips, the react button, the quote header,
-   the event/fold lines and the album/video overlay buttons in `chat-media-parts.tsx`; they are the bubbles' own and move with
-   a later pass. Not moved: the bubbles and message layout.
+   and arrows `Button`s (Save is `Button asChild` over the download link) in the viewer's own white-on-dark look. Every
+   other control in a chat is a `Button` too: the reaction chips (`size="xs"`, `outline`, rounded full), the react button
+   (`icon-xs`, ghost), the picker's Reply, Edit, emoji, Copy and Delete (ghost), the quote header and the event/fold lines
+   (ghost, `h-auto`), the picture and album tiles, the video's full-screen button and the text preview's Show more.
+   The chips and the event lines keep their compact height on a phone (`min-h-6` / `min-h-0` over the Button's 44px
+   floor), as before; the other controls keep the floor. The rules of every converted control are gone from `styles.css`;
+   only the react button's hover/touch visibility, the quote and event line's layout inside a bubble and the `.chat-tap`
+   overrides stay there. The picker itself (an inline row over a bubble with its own press-outside handling, not a menu)
+   and the bubbles stay hand-made, by design. The `.chat-input`, `.chat-send`, `.chat-attach`, `.chat-staged-x`,
+   `.chat-replying-x`, `.chat-viewer-btn`, `.chat-viewer-nav`, `.chat-chip`, `.chat-react-btn`, `.chat-quote`,
+   `.chat-event-line`, `.chat-album-tile`, `.chat-video-open` and `.chat-img` names stay as marker class names the media
+   scenes and tests look for, and `.chat-composer .psdk-mini` (the talk kit's microphone) keeps its round size.
 8. ✅ **The app shell** (done: `AppLayout.tsx`, `NavMenu.tsx`; the phone Menu was already shadcn's `Sidebar`, which is a `Sheet`
    on a narrow screen, so it keeps closing on a pick, on Escape and on a tap outside, with focus back on the button): the Menu
    button is `Button` (`size="icon-lg"`, ghost), its "bots need you" count and a row's "waiting" count are `Badge variant="count"`
