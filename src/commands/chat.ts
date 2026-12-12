@@ -510,7 +510,7 @@ export async function appendReaction(
   home: string,
   bot: string,
   threadId: string,
-  r: { target: string; emoji: string; by: ReactionBy; remove?: boolean; fromHost?: string },
+  r: { target: string; emoji: string; by: ReactionBy; remove?: boolean; fromHost?: string; sender?: Sender },
 ): Promise<{ target: string; emoji: string; on: boolean; reactions: ReactionSummary[] }> {
   if (!isMessageId(r.target)) throw new ReactionError('bad target message id')
   if (!isReactionEmoji(r.emoji)) throw new ReactionError('emoji must be a single emoji')
@@ -518,7 +518,7 @@ export async function appendReaction(
   const target = msgs.find(m => m.id === r.target)
   if (!target) throw new ReactionError(`no message '${r.target}' in thread '${sanitizeId(threadId)}'`, 404)
   const remove = r.remove ?? hasReaction(target, r.emoji, r.by)
-  await appendThreadLine(home, bot, threadId, { ...reactionLine(r.target, r.emoji, r.by, remove), ...(r.fromHost ? { from_host: r.fromHost } : {}) })
+  await appendThreadLine(home, bot, threadId, { ...reactionLine(r.target, r.emoji, r.by, remove), ...(r.fromHost ? { from_host: r.fromHost } : {}), ...parseSender(r.sender) })
   const after = (await readThread(home, bot, threadId, 0)).find(m => m.id === r.target)
   return { target: r.target, emoji: r.emoji, on: !remove, reactions: after?.reactions ?? [] }
 }
@@ -588,7 +588,7 @@ function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
  * A card already answered (a tap, or anything they said after it) takes no second answer: 409.
  */
 export function answerCard(
-  home: string, bot: string, threadId: string, a: { card: unknown; choice: unknown; fromHost?: string; surface?: Surface },
+  home: string, bot: string, threadId: string, a: { card: unknown; choice: unknown; fromHost?: string; surface?: Surface; sender?: Sender },
 ): Promise<ChatMessage> {
   const thread = sanitizeId(threadId)
   return oneAtATime(`${bot}/${thread}`, async () => {
@@ -602,7 +602,7 @@ export function answerCard(
     if (cardState(msgs, line.id).answered) throw new ReactionError('that card is already answered', 409)
     const rec: ChatMessage = {
       direction: 'in', text: answerText(d, i), ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), replyTo: line.id, choice: i,
-      ...(a.fromHost ? { from_host: a.fromHost } : {}), ...(parseSurface(a.surface) ? { surface: parseSurface(a.surface) } : {}),
+      ...(a.fromHost ? { from_host: a.fromHost } : {}), ...(parseSurface(a.surface) ? { surface: parseSurface(a.surface) } : {}), ...parseSender(a.sender),
     }
     return appendThreadLine(home, bot, thread, rec)
   })

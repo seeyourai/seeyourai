@@ -168,6 +168,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
             by: 'human',
             remove: body.remove as boolean | undefined,
             fromHost,
+            sender: await senderFor(),
           })
           return Response.json({ ok: true, thread, ...r }, nostore)
         } catch (err) {
@@ -207,7 +208,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
         const body = (await req.json().catch(() => ({}))) as { card?: unknown; choice?: unknown; surface?: unknown }
         try {
-          const rec = await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface) })
+          const rec = await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface), sender: await senderFor() })
           return Response.json({ ok: true, id: rec.id, thread }, nostore)
         } catch (err) {
           if (err instanceof ReactionError) return Response.json({ error: err.message }, { status: err.status })

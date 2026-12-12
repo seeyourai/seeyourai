@@ -34,6 +34,10 @@ interface Reaction {
   ts: string
   remove?: boolean
   from_host?: unknown
+  device?: unknown
+  via?: unknown
+  auth?: unknown
+  device_id?: unknown
 }
 interface Message {
   direction: 'in' | 'out'
@@ -100,6 +104,8 @@ export interface ReactionDelivery {
   emoji: string
   text: string
   ts: string
+  /** The line's server-stamped sender fields, raw (the server cleans them). */
+  sender: { device?: unknown; via?: unknown; auth?: unknown; device_id?: unknown }
 }
 
 /**
@@ -124,7 +130,7 @@ export function reactionDeliveries(records: readonly unknown[], from: number): R
     if (!a.on || before.get(k) === true) continue
     const m = msgs.get(a.r.target)
     if (!m) continue
-    out.push({ index: a.index, target: a.r.target, emoji: a.r.emoji, text: hostNote(fromHost(a.r)) + reactionNote(a.r.emoji, m), ts: String(a.r.ts ?? '') })
+    out.push({ index: a.index, target: a.r.target, emoji: a.r.emoji, text: hostNote(fromHost(a.r)) + reactionNote(a.r.emoji, m), ts: String(a.r.ts ?? ''), sender: { device: a.r.device, via: a.r.via, auth: a.r.auth, device_id: a.r.device_id } })
   }
   return out.sort((x, y) => x.index - y.index)
 }
