@@ -195,9 +195,24 @@ address `<agent>+i-<hex>`, a dashboard thread of the same name, a card on the ag
 seeyourai instance start helperbot --task "sort the tomato notes"            # from anywhere
 seeyourai instance start --task "sort the tomato notes"                      # from the agent's own folder
 seeyourai instance start helperbot --task "continue the review" --fork-session <session id>
+seeyourai instance start helperbot --task "check the links" --tool codex       # Codex, Grok Build, Antigravity or Claude Code
+seeyourai instance start helperbot --task "check the links" --tier small       # the tool the "small" tier picks right now
 seeyourai instance list [--agent helperbot] [--all]
 seeyourai instance end i-3f9a1c20
 ```
+
+- **Which tool.** With no flag a copy runs on the tool its agent runs on. `--tool claude|codex|grok|antigravity` names one.
+  `--tier frontier|flagship|workhorse|small` uses the tier routes (`seeyourai tier pick`): the first tool on the list that is
+  installed, signed in and has plan left, with the model that route names. A tool whose plan is used up is skipped. A tier
+  never picks Fable. The `local` tier is not offered: an instance does not run on Ollama. Use `--tool` or `--tier`, not both.
+- **What a non-Claude copy gets.** The same header, task, card, mail address and thread. Claude Code reaches its agent through
+  the job tools; the other three tools cannot be given a tool server without writing into the agent's folder, so the header
+  gives them the same five calls as a shell command (`seeyourai internal job-call`, the call as JSON on its input). The
+  dashboard service answers both the same way, so `ask`, `propose`, `note`, `link` and `done` work on every tool.
+- **What a tool cannot do is refused, not half done.** `--fork-session` continues a Claude Code session, so with Codex, Grok
+  Build or Antigravity it is refused with a plain message (with `--tier` only Claude Code routes are tried).
+- **Trust.** seeyourai never writes a "trust this folder" answer for a copy. If a tool asks, the question shows in the copy's
+  pane and you answer it there (`tmux attach -t <session>`).
 
 - It starts in the agent's folder with the agent's own model, permission, `--settings`, `--add-dir` and tool flags (every one of
   each), **without** its channels (no Telegram, no mail channel, no remote control), so a copy never polls the agent's chat.
