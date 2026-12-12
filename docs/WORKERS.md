@@ -183,7 +183,7 @@ seeyourai job list [--card SYA-12]
   host and refuses the job if any address of it is loopback, private, link-local, shared (100.64/10),
   unique-local or unspecified; the sandbox resolves again when the job connects, so this is a check,
   not a pin. Any agent may ask for the hosts on the install-wide list (`GET /api/jobs/allowed-hosts`),
-  which is empty until the owner adds to it from a signed-in session
+  which is empty until the owner adds to it from a signed-in session (the dashboard: Computers, "Allowed hosts for jobs")
   (`POST /api/jobs/allowed-hosts {"hosts": ["github.com", "pypi.org"]}`). Any other host needs the
   owner's signed-in session. What listing a host opens: every job that asks for it can send out
   whatever it can read to that host, and a Claude Code job holds the worker's sign-in token when the
