@@ -114,7 +114,7 @@ const declare = (name: string, extra = '') => {
   writeFileSync(join(bh, 'bots', `${name}.env`), `BOT_DIR=${dir}\n${extra}`)
   return dir
 }
-const tree = () => [...new Bun.Glob('**/*').scanSync({ cwd: root, dot: true, onlyFiles: false })].filter(f => !/auth|daemon-key|\.watchdog|brain\.(json|lock)$/.test(f)).sort() // brain.*: the daemon's one-time migration, run in the background at start
+const tree = () => [...new Bun.Glob('**/*').scanSync({ cwd: root, dot: true, onlyFiles: false })].filter(f => !/auth|daemon-key|\.watchdog|brain\.(json|lock)$|\.brain\.json\.[^/]*\.tmp$/.test(f)).sort() // brain.*: the daemon's one-time migration, run in the background at start
 
 describe('who may', () => {
   test('only an Owner dashboard session pre-trusts an Antigravity agent', async () => {

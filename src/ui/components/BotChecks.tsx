@@ -13,6 +13,11 @@ const KIND: Record<BotCheckFinding['check'], string> = {
   overlap: 'Skill overlap',
   'dead-ref': 'Gone',
   schedule: 'Schedule',
+  machine: 'This computer',
+  unsaved: 'Not saved',
+  load: 'Start-up size',
+  index: 'Memory index',
+  fact: 'Memory note',
 }
 
 export function BotChecksList({ findings }: { findings: BotCheckFinding[] }) {

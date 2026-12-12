@@ -234,4 +234,108 @@ describe('skill and instruction checks', () => {
     expect(cliKnows('board', 'frobnicate')).toBe(false)
     expect(cliKnows('restart', 'helperbot')).toBe(true)
   })
+
+  describe('memory checks', () => {
+    const idx = (...lines: string[]) => lines.join('\n') + '\n'
+    const fact = (n: string) => `---\nname: ${n}\ndescription: d\nmetadata:\n  type: project\n---\nbody\n`
+
+    test('a tidy memory has no warnings', async () => {
+      await rig(async r => {
+        await r.put('memory/MEMORY.md', idx('- [Notes](notes.md) - short hook'))
+        await r.put('memory/notes.md', fact('notes'))
+        await r.put('AGENTS.md', 'Small.\n')
+        expect(await r.run()).toEqual([])
+      })
+    })
+
+    test('start-of-session load: instructions plus recursive @imports plus the auto-memory index, once each', async () => {
+      await rig(async r => {
+        await r.put('AGENTS.md', '@big.md\n@memory/MEMORY.md\nemail me at a@example.com\n')
+        await r.put('big.md', '@inner.md\n' + 'x'.repeat(30 * 1024))
+        await r.put('inner.md', 'y'.repeat(21 * 1024))
+        await r.put('memory/MEMORY.md', idx('- [Notes](notes.md) - hook'))
+        await r.put('memory/notes.md', fact('notes'))
+        const f = (await r.run()).filter(x => x.check === 'load')
+        expect(f).toHaveLength(1)
+        expect(f[0]!.text).toMatch(/reads 5\d\.\d KB/)
+        expect(f[0]!.text).toContain('big.md (30.0 KB)')
+        expect(f[0]!.text).toContain('inner.md (21.0 KB)')
+        expect(f[0]!.text).toContain('about 20.0 KB')
+        expect(f[0]!.fix.length).toBeGreaterThan(10)
+      })
+    })
+
+    test('a load under the limit is quiet, and an auto-memory index is cut at 200 lines', async () => {
+      await rig(async r => {
+        await r.put('AGENTS.md', 'a'.repeat(10 * 1024))
+        expect((await r.run()).filter(x => x.check === 'load')).toEqual([])
+        const key = r.botDir.replace(/[^A-Za-z0-9]/g, '-')
+        const auto = join(r.user, '.claude', 'projects', key, 'memory')
+        await mkdir(auto, { recursive: true })
+        await writeFile(join(auto, 'MEMORY.md'), Array.from({ length: 600 }, () => 'z'.repeat(150)).join('\n'))
+        // 10 KB + the first 25 KB of the index: still under 50 KB
+        expect((await r.run()).filter(x => x.check === 'load')).toEqual([])
+        await r.put('AGENTS.md', 'a'.repeat(30 * 1024))
+        const f = (await r.run()).filter(x => x.check === 'load')
+        expect(f[0]!.text).toContain('auto-memory MEMORY.md')
+      })
+    })
+
+    test('an index over 200 lines or 25 KB', async () => {
+      await rig(async r => {
+        await r.put('memory/MEMORY.md', idx(...Array.from({ length: 210 }, (_, i) => `- [N${i}](notes.md) - hook`)))
+        await r.put('memory/notes.md', fact('notes'))
+        const f = (await r.run()).filter(x => x.check === 'index')
+        expect(f).toHaveLength(1)
+        expect(f[0]!.text).toContain('211 lines')
+        expect(f[0]!.text).toContain('never seen')
+      })
+    })
+
+    test('an oversized index that the instructions @-import loads whole, and says so', async () => {
+      await rig(async r => {
+        await r.put('AGENTS.md', '@memory/MEMORY.md\n')
+        await r.put('memory/MEMORY.md', idx(...Array.from({ length: 210 }, (_, i) => `- [N${i}](notes.md) - hook`)))
+        await r.put('memory/notes.md', fact('notes'))
+        const f = (await r.run()).filter(x => x.check === 'index')
+        expect(f).toHaveLength(1)
+        expect(f[0]!.text).toContain('@-imported, so all of it loads every session')
+        expect(f[0]!.text).not.toContain('never seen')
+      })
+    })
+
+    test('long index lines are counted and the 3 longest named by line number', async () => {
+      await rig(async r => {
+        const long = (n: number) => `- [Notes](notes.md) - ${'w'.repeat(n)}`
+        await r.put('memory/MEMORY.md', idx(long(310), '- [Notes](notes.md) - ok', long(400), long(350), long(320), long(301)))
+        await r.put('memory/notes.md', fact('notes'))
+        const f = (await r.run()).filter(x => x.check === 'index')
+        expect(f).toHaveLength(1)
+        expect(f[0]!.text).toContain('has 5 lines over 300')
+        expect(f[0]!.text).toMatch(/line 3 \(\d+\), line 4 \(\d+\), line 5 \(\d+\)/)
+      })
+    })
+
+    test('a dead index link, a note missing from the index, and a note with no frontmatter', async () => {
+      await rig(async r => {
+        await r.put('memory/MEMORY.md', idx('- [Gone](gone.md) - hook', '- [Web](https://example.com/x.md) - fine', '- [Notes](notes.md) - hook'))
+        await r.put('memory/notes.md', 'just text, no frontmatter\n')
+        await r.put('memory/orphan.md', fact('orphan'))
+        const f = await r.run()
+        expect(f.find(x => x.check === 'index')!.text).toContain('gone.md')
+        expect(f.some(x => x.check === 'index' && x.text.includes('example.com'))).toBe(false)
+        expect(f.find(x => x.where === 'memory/orphan.md')!.text).toContain('not in the memory index')
+        expect(f.find(x => x.where === 'memory/notes.md')!.text).toContain('no frontmatter')
+        expect(f.every(x => x.fix.length > 10)).toBe(true)
+      })
+    })
+
+    test('a generated index and generated notes are never flagged', async () => {
+      await rig(async r => {
+        await r.put('memory/MEMORY.md', `<!-- Generated by seeyourai -->\n${'- [x](gone.md) - ' + 'q'.repeat(400)}\n`)
+        await r.put('memory/other.md', '<!-- Generated by seeyourai -->\nno frontmatter\n')
+        expect(await r.run()).toEqual([])
+      })
+    })
+  })
 })
