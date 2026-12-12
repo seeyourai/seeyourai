@@ -42,6 +42,7 @@ import { BrainFolderPanel } from '../components/BrainFolderPanel.tsx'
 import { AboutYouPanel } from '../components/AboutYouPanel.tsx'
 import { OldBuildsRow } from '../components/OldBuildsRow.tsx'
 import { AllowedHostsSection } from '../components/AllowedHostsSection.tsx'
+import { TrustedReposSection } from '../components/TrustedReposSection.tsx'
 import { OwnResponsibilityRow } from '../components/OwnResponsibilityRow.tsx'
 import { networkStats } from '../home-list.ts'
 
@@ -721,6 +722,7 @@ export function MachinesView() {
       <OldBuildsRow />
       <LocalJobsPanel />
       <AllowedHostsSection isOwner={isOwner} />
+      <TrustedReposSection isOwner={isOwner} />
 
       {(workerList.length > 0 || invites.length > 0 || workers.data !== null) && (
         <Section

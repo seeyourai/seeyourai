@@ -277,6 +277,18 @@ seeyourai job list [--card SYA-12]
   `~/Library` and other checkouts are unreadable. This lists what exists when the job starts. The
   worker's ssh keys, tokens and git/npm/docker/kube settings are unreadable to every job, so a private
   repo is fetched by the worker before the job starts.
+- **Repos trusted to install, and `.seeyourai/job.json`** (groundwork; nothing runs a setup command yet). The
+  install-wide list of repos trusted to install works like the allowed-hosts list: any agent reads it
+  (`GET /api/jobs/trusted-repos`, or `seeyourai job repos list`), and only the owner's signed-in session changes
+  it (`POST /api/jobs/trusted-repos {"repos": ["https://github.com/owner/repo"]}`, `seeyourai job repos allow URL`
+  / `remove URL` at the owner's terminal, or the dashboard: Computers, "Repos trusted to install"). It is empty
+  until the owner adds to it. Every spelling of a repo is one entry: the https and ssh forms of a GitHub repo
+  match, `.git` and a trailing slash are dropped, and GitHub names are not case-sensitive. A URL with
+  credentials, a port, a query or a local path is refused. A repo's `.seeyourai/job.json` describes its setup:
+  `{"setup": {"run": "bun install", "cache": {"key": ["bun.lock"], "paths": ["node_modules"]}, "hosts": ["registry.npmjs.org"], "timeout": "10m"}}`.
+  The file is at most 8 KB and an unknown key is refused. `run` is one non-empty line under 1000 characters;
+  cache `key` and `paths` are relative paths with no `..`; `hosts` follow the allowed-hosts rules above;
+  `timeout` is like `90s`, `10m` (default 15 minutes, at most 30).
 - `--harness claude|antigravity|grok|codex|ollama [--model M]` picks the agent tool for the job (default
   `claude`). If that harness is not installed on the worker, the job fails at the start.
 - Grok jobs use `--always-approve` with the job folder as the working directory, and their own Grok
