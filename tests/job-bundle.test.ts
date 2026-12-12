@@ -13,6 +13,7 @@ import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { BUNDLE_MAX_REFS, untrustedGitDir, bundleNote, checkBundleRefs, commitsReadyLine, fetchJobBundle, headOf, inspectBundle, jobRefName, bundleLostWhy, makeJobBundle, repoKey, sandboxedGit } from '../src/lib/jobs/job-bundle.ts'
 import { runSandboxed, sandboxKind } from '../src/lib/jobs/job-sandbox.ts'
 import { prepareJobWorktree } from '../src/lib/jobs/repo.ts'
+import { eventLine } from '../src/commands/job-cli.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { mkdtemp } from './tmp.ts'
 
@@ -498,5 +499,19 @@ describe('a lost bundle is said plainly, never "no commits"', () => {
     expect(bundleLostWhy({ kind: 'none' }, null)).toBeNull()
     expect(bundleLostWhy({ kind: 'ok', commits: 1, bytes: 1, file: 'f' }, { ok: true })).toBeNull()
     expect(bundleLostWhy({ kind: 'ok', commits: 1, bytes: 1, file: 'f' }, { ok: false, error: 'boom' })).toContain('boom')
+  })
+})
+
+describe('text from a job is printed clean', () => {
+  test('an 8-bit CSI and other control bytes become spaces in every kind of event line', () => {
+    expect(eventLine({ type: 'text', text: 'a\u009b31mred\u001b[0m\u007fz' })).toBe('a 31mred [0m z')
+    expect(eventLine({ type: 'error', text: 'x\u009by' })).toBe('[error] x y')
+    expect(eventLine({ type: 'tool', text: 'Bash\u0000' })).toBe('[tool] Bash ')
+  })
+  test('a job secret echoed in git\'s stderr does not reach the reason; controls are stripped there too', () => {
+    const why = bundleLostWhy({ kind: 'failed', why: 'fatal: bad object s3cr3t-token-value\u009b2J' }, null, ['s3cr3t-token-value'])
+    expect(why).not.toContain('s3cr3t-token-value')
+    expect(why).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/)
+    expect(why).toContain('the worker could not pack the commits')
   })
 })

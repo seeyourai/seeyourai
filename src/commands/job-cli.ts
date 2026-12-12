@@ -15,7 +15,7 @@
 
 import { resolve } from 'node:path'
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
-import { exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
+import { cleanText, exitCodeFor, isFinal, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { sentLine, type Placement } from '../lib/jobs/placement.ts'
@@ -83,10 +83,10 @@ export const frameEnd = (j: Pick<Job, 'id' | 'worker' | 'status'>) => `--- end o
 /** One event as a line of the stream. */
 export function eventLine(e: JobEvent): string {
   switch (e.type) {
-    case 'link': return `[link] ${e.url}${e.label ? ` (${e.label})` : ''}`
-    case 'tool': return `[tool] ${e.text}`
-    case 'error': return `[error] ${e.text}`
-    default: return e.text
+    case 'link': return cleanText(`[link] ${e.url}${e.label ? ` (${e.label})` : ''}`)
+    case 'tool': return cleanText(`[tool] ${e.text}`)
+    case 'error': return cleanText(`[error] ${e.text}`)
+    default: return cleanText(e.text)
   }
 }
 
