@@ -39,7 +39,12 @@ export interface RunningItem {
   who: string
   /** When it started (ms). */
   since: number
+  /** A job's id: tapping its row opens the run (components/JobDetail.tsx). Helpers have none. */
+  jobId?: string
 }
+
+/** The run a row opens when tapped: a job's id; null for a helper (not tappable yet). */
+export const openJobId = (i: RunningItem): string | null => (i.kind === 'job' && i.jobId ? i.jobId : null)
 
 /** One browser-wide key: the "Running now" list opened on this device (closed unless opened). */
 export const RUNNING_OPEN_KEY = 'sya:right-now-running'
@@ -59,7 +64,7 @@ export function runningOf(helpers: readonly HelperLike[] | null, jobs: readonly 
   }
   for (const j of jobs ?? []) {
     if (j.outcome || (j.status !== 'claimed' && j.status !== 'running')) continue
-    out.push({ id: `job:${j.id}`, kind: 'job', label: j.card ? `Job for ${j.card.id}` : 'Job', who: `on ${computerLabel(j.worker)}`, since: j.startedAt ?? j.claimedAt ?? j.createdAt })
+    out.push({ id: `job:${j.id}`, kind: 'job', jobId: j.id, label: j.card ? `Job for ${j.card.id}` : 'Job', who: `on ${computerLabel(j.worker)}`, since: j.startedAt ?? j.claimedAt ?? j.createdAt })
   }
   return out.sort((a, b) => a.since - b.since)
 }
