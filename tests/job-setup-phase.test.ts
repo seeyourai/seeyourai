@@ -761,13 +761,15 @@ describe('the worker runs setup before the agent', () => {
   })
 })
 
-// ------------------------------------------------------------------ real network (opt in: SEEYOURAI_NET_TESTS=1, macOS)
+// ------------------------------------------------------------------ real network (opt in: SYA_NET_TESTS=1, macOS)
 
 describe('real network, opt in', () => {
   test('bun install of one small public package through the proxy, in the sandbox', async () => {
-    if (!seatbelt || process.env.SEEYOURAI_NET_TESTS !== '1') return
+    if (!seatbelt || process.env.SYA_NET_TESTS !== '1') return
     const dir = await temp('net')
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'demo-app', dependencies: { 'is-number': '7.0.0' } }))
+    // A checkout, as a real job has: the step checks .git afterwards.
+    expect(Bun.spawnSync(['git', 'init', '-q', dir]).exitCode).toBe(0)
     const bun = Bun.which('bun')!
     const out = await runSetupStep({ jobId: 'j-setupnet', jobDir: dir, run: 'bun install', hosts: ['registry.npmjs.org'], timeoutSec: 120, readDeny: [], path: `${join(bun, '..')}:/usr/bin:/bin` })
     expect(out.ok).toBe(true)
