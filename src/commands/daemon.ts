@@ -92,6 +92,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   /** How an Owner grant is told (lib/access/owner-notice); tests pass their own so nothing real is sent. */
   ownerNoticeSend?: OwnerNoticeSend
   socketSweepClock?: IntervalClock
+  /** Where the gate and the worker verifier log refusals (default: stderr); tests pass a quiet one. */
+  log?: (line: string) => void
   /** Bun's idle limit in seconds (default 10). Tests lower it; per-request holds are in lib/core/hold-timeout. */
   idleTimeoutS?: number
   /** Told whenever a request is given a longer idle limit (tests; Bun's own timer needs ~5 s to show it). */
@@ -414,7 +416,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     peerAccess,
     loginOnly,
     verifyHost,
-    verifyWorker: createWorkerVerifier(authDir(opts.seeyouraiHome), identifyNode, { log: l => console.error(l) }),
+    verifyWorker: createWorkerVerifier(authDir(opts.seeyouraiHome), identifyNode, { log: opts.log ?? (l => console.error(l)) }),
+    ...(opts.log ? { log: opts.log } : {}),
     tokenOf: req => parseCookies(req.headers.get('cookie'))[SESSION_COOKIE],
     touched: token => deviceSeen.touch(token),
     logRefusal,

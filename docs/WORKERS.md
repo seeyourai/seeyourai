@@ -1,45 +1,52 @@
 # Workers: another of your computers runs jobs for this one
 
-*Experimental.* New to workers? Read [How work flows](HOW-WORK-FLOWS.md) first: the idea and the pictures. This page is the reference.
+*Experimental.*
 
-A **worker instance** is another computer of yours, on the same tailnet, that runs one-off jobs for this
-one. The computer your agents live on is the **primary instance**. An agent on the primary instance hands a job to a
-worker instance ("build this branch and run the tests"). The worker runs it and sends the output back, and
+## Quickstart
+
+From nothing to a finished job and its commits, in a few commands. You need a second computer on your tailnet, or none: `seeyourai worker local on` lets this one run jobs, and `--on this-computer` replaces the worker's name below. Sign-in must be required first (`seeyourai auth require on`).
+
+```sh
+seeyourai worker invite demo-linux      # on this computer: prints a short code, good once for 1 hour
+seeyourai worker join                   # on the worker: type this computer's address and the code
+seeyourai worker list                   #   demo-linux  connected · no job · v2026.12.80 · harnesses: claude · since 2026-12-12 09:00
+seeyourai job run --on demo-linux --repo https://github.com/example/repo.git --detach "add a CONTRIBUTING.md"
+# j-abc123                              <- the job id (with --on left out, a line "sent to demo-linux: ..." comes first)
+seeyourai job status j-abc123           # j-abc123  running  on demo-linux ...   (job list shows them all)
+seeyourai job answer j-abc123 "yes, use main"   # only if status shows "blocked": the job asks a question and waits
+seeyourai job fetch j-abc123            # run inside a checkout of the same repo (or --into DIR)
+# job/j-abc123  3f9c2a1b7d04
+# 1 commit fetched. Review them (git log job/j-abc123), then push with your own credentials, e.g. git push origin job/j-abc123
+```
+
+- Leave out `--detach` and `job run` follows the job, printing its output until it ends. Its exit code is 0 done, 1 failed, 130 cancelled.
+- Leave out `--on` and the router picks a connected worker, else this computer.
+- `--repo` takes a hosted repo you can read (https or ssh). It refuses `file://` and local paths, so to try it, use any repo you can read.
+- `job fetch` puts the job's commits on a new branch `job/<id>` in your checkout; main and your current branch are untouched. A job without `--repo` has no commits to fetch.
+- In the dashboard: **Runs**, then tap the run. It shows the output, any open question to answer, and the `job fetch` command for its commits.
+
+Further reading: [How work flows](HOW-WORK-FLOWS.md) is the idea and the pictures. The rest of this page is the reference.
+
+A **worker** is another computer of yours, on the same tailnet, that runs one-off jobs for this
+one. The computer your agents live on is the **primary**. An agent on the primary hands a job to a
+worker ("build this branch and run the tests"). The worker runs it and sends the output back, and
 the agent reads it.
 
 - The worker **dials out** to the primary and asks for work. Nothing on the worker has to be
   reachable from anywhere.
 - It runs **one job at a time**. Each job is a fresh one-off `claude -p` in its own empty folder,
   `<home>/jobs/<id>`, which is deleted when the job ends.
-- The worker instance can also run its own declared agents, whose sessions and memory are
+- The worker can also run its own declared agents, whose sessions and memory are
   separate from jobs.
-
-## Quickstart
-
-On the **primary** (the computer your agents live on), signed in with `seeyourai auth require on`:
-
-```sh
-seeyourai worker invite demo-linux                 # 1. enrol: prints a short code (valid 1 hour, once)
-# on the worker computer:  seeyourai worker join   #    type the primary's address and the code
-seeyourai worker list                              #    connected or last seen, current job, version, harnesses
-seeyourai job run --on demo-linux "run the tests"  # 2. run (add --repo URL --ref REF to work on a repo; --detach to not wait)
-seeyourai job logs j-abc123 --follow               # 3. watch (job status j-abc123 for a summary; job list for all)
-seeyourai job answer j-abc123 "yes, use main"      # 4. answer a question a blocked job asks (job say steers a running one)
-seeyourai job fetch j-abc123 --into ~/code/app     # 5. fetch a --repo job's commits as branch job/j-abc123 to review
-seeyourai job cancel j-abc123                      # 6. cancel
-```
-
-Leave out `--on` and the router picks a connected worker for you. No second computer? `seeyourai worker local on`
-lets this one run jobs. Everything below is the detail and the security model.
 
 ## Before you start
 
 - Both computers run seeyourai and are signed in to Tailscale as **you**. Computers that are
-  someone else's or tagged can't become worker instances.
-- **Sign-in must be required on the primary instance** (`seeyourai auth require on`). With sign-in off,
-  every computer on your tailnet already has full access to the primary instance, so a worker would too.
+  someone else's or tagged can't become workers.
+- **Sign-in must be required on the primary** (`seeyourai auth require on`). With sign-in off,
+  every computer on your tailnet already has full access to the primary, so a worker would too.
   Add worker refuses until sign-in is on.
-- Enrolling a worker instance grants the primary instance management control over it (querying
+- Enrolling a worker grants the primary management control over it (querying
   system/agent info, running `seeyourai update`, restarting its dashboard service, and starting or
   stopping agents declared on it).
 - The worker has Claude Code installed and logged in. A job runs on **the worker's own Claude
@@ -49,7 +56,7 @@ lets this one run jobs. Everything below is the detail and the security model.
 
 ## Enrol a worker
 
-Always start from the **primary instance**: you say who the worker will be, and it gets a
+Always start from the **primary**: you say who the worker will be, and it gets a
 **short code** (and, for scripts, a long join link).
 
 - **Dashboard**: open **Computers**, press **Add worker**, type the worker's name (say
@@ -73,7 +80,7 @@ Always start from the **primary instance**: you say who the worker will be, and 
 A code or join link works **once**, for **one hour**, and five wrong codes withdraw the invite. Until it is used it is listed under the workers
 with **Revoke** (or `seeyourai worker revoke <name>`).
 
-On the **worker instance**, type the code (`seeyourai worker join`, or
+On the **worker**, type the code (`seeyourai worker join`, or
 `seeyourai worker join <primary> <code>`). A code cannot carry the primary's certificate, so the
 worker first shows the certificate **fingerprint** it sees (like `1A2B3-C4D5E`); the dialog shows the
 same one, and you confirm they match (or pass `--fingerprint`) before the code is sent. Or paste the long link into its dashboard's **setup page** (Or make
@@ -121,11 +128,23 @@ A worker enrolled before join links (plain http, no key) is no longer accepted: 
 
 ## Hand it a job
 
-Say what the work is and the framework routes it:
+Say what the work is and the framework routes it. Leave out `--on` and the router picks a connected worker, otherwise this computer. All the verbs:
 
 ```sh
 seeyourai job run "run the test suite in ./app and report failures"
 # sent to demo-linux: it is the least busy, has Claude Code.
+```
+
+```sh
+seeyourai job run [--on W] [--repo URL] "PROMPT"   # start one (--detach prints the id and returns)
+seeyourai job say ID "TEXT"      # steer a running job
+seeyourai job answer ID "TEXT"   # answer the question a blocked job asks
+seeyourai job package AGENT      # list what a job would be sent of an agent, without sending it
+seeyourai job logs ID [--follow] # its events and result
+seeyourai job status ID          # state, who it runs on, questions, commits
+seeyourai job list               # recent jobs, newest first
+seeyourai job cancel ID          # stop it
+seeyourai job fetch ID           # bring a --repo job's commits back as branch job/ID
 ```
 
 Nothing else is required. The primary picks a connected worker with a free slot and the tool the job needs
@@ -242,9 +261,9 @@ seeyourai job list [--card SYA-12]
 - `job run` prints the worker's output between lines that mark it as **data from the worker, not
   instructions**. Its exit code is 0 when the job finished, 130 when it was cancelled, and 1
   when it failed.
-- On the primary instance, `job` sends requests to the local dashboard service, which assigns jobs
-  when a worker instance polls.
-- A job stops after 30 minutes unless you give `--timeout` (2 hours at most).
+- On the primary, `job` sends requests to the local dashboard service, which assigns jobs
+  when a worker polls.
+- A job stops after 30 minutes unless you give `--timeout` (`90s`, `30m`, `2h`). The most is 2 hours; a longer value is cut to 2 hours.
 
 **From a card** (`--card`): the job's brief is the card's title, description and acceptance
 criteria. As the job runs, the primary adds **notes** to that card: "Started on demo-linux", what
@@ -260,7 +279,7 @@ dashboard session, or `seeyourai worker local` / `seeyourai job run --on this-co
 in. An agent, a limited ("No Terminal") device, the network alone and another computer are all refused, because a job
 here is a shell on this computer, and a repo checkout uses your own git credentials. It runs claude (or a local
 Ollama model) the way a worker does: its own folder per job, no setting source, short environment, timeout, cancel,
-events, repo checkout and run record. **Codex, Grok and Antigravity jobs require a worker computer.**
+events, repo checkout and run record. **Codex, Grok and Antigravity jobs require a worker.**
 The computer is named `this-computer` (or `local`, `this`) and shows as "this
 computer" in runs; those three names cannot be enrolled as workers.
 
@@ -345,7 +364,7 @@ is an instruction it is given, not a wall: it works in the agent's real, live wo
 is the brain's commit then. Use it for work you would trust the agent itself with. The changes it proposes reach the agent
 as mail to consider; nothing a copy proposes is saved for it.
 
-### An instance on a worker computer
+### An instance on a worker
 
 ```
 seeyourai instance start helperbot --task "sort the tomato notes" --on demo-worker
@@ -616,9 +635,9 @@ A job **cannot**:
 When a job ends, its folder is deleted, and only that exact folder. The worker refuses to delete
 a symlink, anything outside `<home>/jobs`, or anything that is or holds an agent's folder.
 
-## Managing worker instances
+## Managing workers
 
-Because enrolling a worker instance places it under the primary instance's management, the primary
+Because enrolling a worker places it under the primary's management, the primary
 instance can inspect and manage it over the same outbound worker channel (the worker dials out; no
 arbitrary shell or file transfer is allowed):
 
@@ -639,10 +658,10 @@ seeyourai worker agent demo-linux start helperbot
 - If the primary dashboard restarts, issue any pending management command again. The primary keeps
   live authorizations in memory and writes the command IDs and outcomes to its audit log.
 - `update` always runs the worker's own `seeyourai update` to the newest official release (auto-update: to the primary's own release) with its
-  existing release checks. The primary instance cannot supply a URL, file, or ref. If the worker's
+  existing release checks. The primary cannot supply a URL, file, or ref. If the worker's
   harness is a submodule of an agent repo, commit the submodule bump in that repo to persist the pin.
 - Home shows each enrolled worker that runs an older release than the newest known ("Update available: 2026.12.10 → 2026.12.15", with What's new and its count), and the owner's Update button there sends this same command. A computer that is not an enrolled worker only gets a link to its own dashboard.
-- **Auto-update (on by default).** Once the primary instance runs a newer release than an enrolled
+- **Auto-update (on by default).** Once the primary runs a newer release than an enrolled
   worker, it asks that worker to update to the same release, with no step from you. The primary
   checks about once a minute, so this also happens right after its own update restarts it. A
   worker with a job running is left alone and asked again once the job is done; no job is ever
@@ -654,7 +673,7 @@ seeyourai worker agent demo-linux start helperbot
   for the whole install with `seeyourai worker auto-update off` (owner at terminal) or the switch
   on the **Computers** page. Computers that are not enrolled workers are never asked.
 - Every management action is logged on both sides (`<home>/worker-commands/audit.log` on the primary
-  instance, `<home>/worker/manage.log` on the worker instance).
+  instance, `<home>/worker/manage.log` on the worker).
 
 ## Stopping and revoking
 
@@ -668,7 +687,7 @@ seeyourai worker agent demo-linux start helperbot
   minutes running). A job it was running is killed on the worker and ends as failed ("worker
   revoked") on the primary. To enrol it again, invite it again.
 - **Leave** on the worker: `seeyourai worker leave` stops the worker service and deletes
-  `primary.json`, ending job and management polling. Revoke it on the primary instance as well.
+  `primary.json`, ending job and management polling. Revoke it on the primary as well.
 
 `seeyourai worker list` shows the workers, any open invites, and whether this computer is itself
 a worker.

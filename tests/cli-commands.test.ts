@@ -52,3 +52,17 @@ describe('the command table', () => {
     for (const verb of ['frobnicate', 'dashbord', 'stauts']) expect([verb, healsDaemon(verb, [])]).toEqual([verb, false])
   })
 })
+
+describe('job and worker help', () => {
+  const text = (n: string) => commandFor(n)!.help!.join('\n')
+  test('job lists every verb under headings, the exit codes and the timeout maximum', () => {
+    for (const v of ['run', 'say', 'answer', 'package', 'logs', 'status', 'list', 'cancel', 'fetch']) expect(text('job')).toContain(`seeyourai job ${v}`)
+    for (const h of ['Start', 'Follow', 'Steer', 'Results']) expect(text('job')).toContain(`   ${h}`)
+    expect(text('job')).toContain('done 0, failed 1, cancelled 130')
+    expect(text('job')).toContain('the most is 2h')
+  })
+  test('worker groups its verbs, and no help line is wider than 80 columns', () => {
+    for (const h of ['Enrol', 'Manage', 'This computer']) expect(text('worker')).toContain(`   ${h}`)
+    for (const n of ['job', 'worker']) for (const l of text(n).split('\n')) expect([l, l.length <= 80]).toEqual([l, true])
+  })
+})

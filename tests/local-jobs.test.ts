@@ -412,8 +412,18 @@ describe('the owner switch (/api/local-jobs)', () => {
     expect(out.join('')).toContain('OFF')
     expect(await cli(['local', 'on', '--max', '9'])).toBe(1)
     expect(await cli(['local', 'bogus'])).toBe(1)
-    // A bot may not even try.
+    // A bot may not even try to change it...
     expect(await cli(['local', 'on'], { BOT_NAME: 'helperbot' })).toBe(1)
+    expect(await cli(['local', 'off'], { BOT_NAME: 'helperbot' })).toBe(1)
+    // ...but it can read it: no sign-in, no prompt, no daemon call.
+    await saveLocalJobs(t.home, { enabled: true, max: 2 })
+    out.length = 0
+    seen.length = 0
+    for (const args of [['local'], ['local', 'status']]) {
+      expect(await cli(args, { BOT_NAME: 'helperbot' })).toBe(0)
+    }
+    expect(out.join('')).toContain('Jobs on this computer: ON, up to 2 at once')
+    expect(seen).toEqual([])
   })
 })
 

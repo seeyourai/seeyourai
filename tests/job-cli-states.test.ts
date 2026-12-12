@@ -2,7 +2,7 @@
 // one waits for, local time with a zone, no doubled or generic reasons, the commits line once. Invented names; the zone is
 // passed in and no test sleeps.
 import { describe, expect, test } from 'bun:test'
-import { aheadOf, blockedLines, durationWords, localTime, resultWithoutCommitsNote, runJobCli, statusLine } from '../src/commands/job-cli.ts'
+import { aheadOf, blockedLines, questionLines, durationWords, localTime, resultWithoutCommitsNote, runJobCli, statusLine } from '../src/commands/job-cli.ts'
 import { jobHeader } from '../src/lib/jobs/agent-package.ts'
 import { newJob, type Job } from '../src/lib/jobs/job-store.ts'
 
@@ -119,5 +119,16 @@ describe('the header of a repo job', () => {
     expect(h).toContain('every commit on its HEAD comes back')
     expect(h).toContain('detached')
     expect(jobHeader('helperbot', { now: T0 })).not.toContain('HEAD')
+  })
+})
+
+describe('questions when a job ends', () => {
+  test('an unanswered question is open while the job runs and closed once it is done, failed or cancelled', () => {
+    expect(questionLines(job({ status: 'running', questions: [ask] })).join('\n')).toContain('(open)')
+    for (const status of ['done', 'failed', 'cancelled'] as const) {
+      const text = questionLines(job({ status, questions: [ask] })).join('\n')
+      expect(text).toContain('(unanswered, job ended)')
+      expect(text).not.toContain('(open)')
+    }
   })
 })

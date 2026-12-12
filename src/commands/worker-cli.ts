@@ -14,7 +14,7 @@ import { COMMAND_TIMEOUT_MS, commandErrorWords, isCommandFinal, type WorkerComma
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
-import { LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
+import { LOCAL_WORKER, MAX_LOCAL_JOBS, loadLocalJobs } from '../lib/jobs/local-jobs.ts'
 import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
 import { SESSION_COOKIE } from './auth-routes.ts'
 import { ago, workerLines } from '../lib/jobs/worker-list.ts'
@@ -152,7 +152,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'local'].includes(verb) || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
+  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm'].includes(verb) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
@@ -252,6 +252,14 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
           (mi >= 0 && (action !== 'on' || !Number.isInteger(max) || max! < 1 || max! > MAX_LOCAL_JOBS))) {
         d.write(`usage: seeyourai worker local [status | on [--max 1-${MAX_LOCAL_JOBS}] | off]\n`)
         return 1
+      }
+      // Reading is for anyone on this computer (an agent too): the file, no sign-in. Changing it is the owner's.
+      if (action !== 'on' && action !== 'off') {
+        const cfg = await loadLocalJobs(d.home)
+        d.write(cfg.enabled
+          ? `Jobs on this computer: ON, up to ${cfg.max} at once. Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
+          : 'Jobs on this computer: OFF. Turn them on (the owner, at the terminal): seeyourai worker local on\n')
+        return 0
       }
       const r = await asOwner(d, aDir, 'change jobs on this computer', async call => {
         const reply = action === 'on' || action === 'off'
