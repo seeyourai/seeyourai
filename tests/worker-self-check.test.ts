@@ -200,9 +200,11 @@ describe('the worker loop', () => {
       if (new URL(url).pathname === '/api/worker/info') { bodies.push(JSON.parse(String(init?.body))); return Response.json({ ok: true }) }
       return f(url, init)
     } })
-    // The report is sent in the background and collects the machine's real info first: wait for the one that carries the check.
-    for (let i = 0; i < 2000 && !bodies.some(b => b.selfCheck); i++) await new Promise(r => setTimeout(r, 5))
+    // The report is sent in the background and collects the machine's real info first. The one sent at start can
+    // already see the check 'running' (Linux collects faster than macOS); wait for the one sent after it failed.
+    const failed = () => bodies.find(b => b.selfCheck?.status === 'failed')
+    for (let i = 0; i < 2000 && !failed(); i++) await new Promise(r => setTimeout(r, 5))
     ac.abort(); await done
-    expect(bodies.find(b => b.selfCheck)?.selfCheck).toMatchObject({ status: 'failed', version: '12.90.0', reason: 'boom' })
+    expect(failed()?.selfCheck).toMatchObject({ status: 'failed', version: '12.90.0', reason: 'boom' })
   })
 })
