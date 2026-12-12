@@ -14,6 +14,7 @@ import { cliOwnerTerminal } from './owner-terminal.ts'
 import { ensureDaemonRunning } from '../commands/daemon-service.ts'
 import type { WorkerServiceStatus } from '../commands/job-routes.ts'
 import { runJobCli } from '../commands/job-cli.ts'
+import { runTierCli } from '../commands/tier-cli.ts'
 import { runBrainCli } from '../commands/brain-changes-cli.ts'
 import { runQueueCli } from '../commands/queue-cli.ts'
 import { runInstanceCli } from '../commands/instance-cli.ts'
@@ -192,4 +193,16 @@ const instance: Command = {
   },
 }
 
-export const workerCommands: readonly Command[] = [worker, job, brain, queue, instance]
+const tier: Command = {
+  name: 'tier',
+  startsDaemon: false,
+  help: [
+    '  seeyourai tier pick frontier|flagship|workhorse|small|local   the tool and model a job of that tier would run on now, and why (starts nothing)',
+  ],
+  run: async args => {
+    const code = await runTierCli(args, { home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s) })
+    if (code) process.exitCode = code
+  },
+}
+
+export const workerCommands: readonly Command[] = [worker, job, brain, queue, instance, tier]

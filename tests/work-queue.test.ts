@@ -506,6 +506,16 @@ describe('a queue card is a normal Run now job', () => {
     expect(await startQueuedJob(t.o, 'helperbot', t.ids[0]!, { queue: 'q-1', apiKey: false })).toMatchObject({ ok: false })
   })
 
+  test('a queued card reads its tier: label, else it is a Workhorse job', async () => {
+    const t = await real()
+    await changeBoard(t.botDir, { action: 'add', title: 'Cheap card', labels: ['ready', 'tier:small'] }, new Date(), '@human')
+    const cheap = (await loadBoard(t.botDir, 'helperbot')).tasks.find(x => x.title === 'Cheap card')!.id
+    const plain = await startQueuedJob(t.o, 'helperbot', t.ids[0]!, { queue: 'q-1', apiKey: false })
+    expect(plain).toMatchObject({ ok: true, job: { tier: 'workhorse', model: 'sonnet' } })
+    const labelled = await startQueuedJob(t.o, 'helperbot', cheap, { queue: 'q-1', apiKey: false })
+    expect(labelled).toMatchObject({ ok: true, job: { tier: 'small', model: 'haiku' } })
+  })
+
   test('an API-key card is refused unless the run was started from an owner session', async () => {
     const t = await real()
     const no = await startQueuedJob(t.o, 'helperbot', t.ids[1]!, { queue: 'q-1', apiKey: false })

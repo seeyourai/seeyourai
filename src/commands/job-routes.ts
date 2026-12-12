@@ -31,17 +31,18 @@ import { readFile } from 'node:fs/promises'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
 import { agentAllowsJobsFrom, findJobApiKey } from '../lib/jobs/job-key.ts'
-import { chooseRunner, isRunnerChoice, jobLimits, RUNNER_CHOICES, type RunnerChoice } from '../lib/jobs/job-runner.ts'
+import { cardRunner, chooseRunner, isRunnerChoice, jobLimits, RUNNER_CHOICES, type RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { changeBoard, loadBoard, resolveCardId } from '../lib/bot/board.ts'
 import { HUMAN, isDone, isHuman } from '../lib/bot/board-model.ts'
 import { cardBrief } from '../lib/jobs/job-card.ts'
-import { cardWorker, inProgressLane } from '../lib/jobs/card-where.ts'
+import { cardTier, cardWorker, inProgressLane } from '../lib/jobs/card-where.ts'
 import { buildAgentPackage, describePackage, PackageError, parseMemoryList, type BuiltPackage } from '../lib/jobs/agent-package.ts'
 import type { BoardTask } from '../lib/bot/board-model.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
-import { resolveTier } from '../lib/jobs/model-tiers.ts'
+import { parseTier, readTierRoutes, resolveTier, TIER_ROUTES, type TierRoutes } from '../lib/jobs/model-tiers.ts'
+import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
-import { outOfCreditReason } from '../lib/ai-setup/credit.ts'
+import { lowCreditReason, outOfCreditReason } from '../lib/ai-setup/credit.ts'
 import { HARNESS_NAMES, pickPlacement, placedNote, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
@@ -573,7 +574,7 @@ export async function startQueuedJob(o: JobRouteOpts, bot: string, card: string,
 async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: Record<string, unknown>, grant?: QueueGrant): Promise<Response> {
   // A queue run's grant stands in for the owner's session it was started from (only for the API key, which asks for it).
   if (grant?.apiKey) ctx = { ...ctx, access: 'full', via: 'session', scope: 'owner', signIn: true }
-  const b = parsed ?? await body(req)
+  let b = parsed ?? await body(req)
   if (!b) return no('expected a JSON body', 400)
   const extra = typeof b.prompt === 'string' ? b.prompt : ''
   const timeoutSec = typeof b.timeoutSec === 'number' ? b.timeoutSec : DEFAULT_TIMEOUT_S
@@ -604,6 +605,12 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     cardBot = { dir: ref.dir, statuses: board.statuses }
     prompt = cardBrief(pick.card, extra)
   }
+  // What it needs: a card that asks for nothing reads its `tier:<id>` label; a queued one with no label is a Workhorse job
+  // (its runner label, the Agent SDK, is Claude Code only and keeps that).
+  if (cardTask && b.tier === undefined && b.model === undefined && b.harness === undefined) {
+    const t = cardTier(cardTask) ?? (grant && cardRunner(cardTask) === null ? 'workhorse' : null)
+    if (t) b = { ...b, tier: t }
+  }
   // Where: what was asked, else the card's own choice (a label `on:<computer>`), else this computer.
   let worker = typeof b.on === 'string' ? b.on.trim().toLowerCase() : ''
   if (!worker && cardTask) worker = cardWorker(cardTask) ?? ''
@@ -612,7 +619,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   let placed: Extract<Placement, { ok: true }> | undefined
   const askedWhat = placementRequest(b)
   if (!worker && (cardTask || askedWhat.tier || askedWhat.model || askedWhat.harness)) {
-    const pk = pickPlacement(askedWhat, await placementCandidates(o))
+    const pk = pickPlacement(askedWhat, await placementCandidates(o), tierRoutesOf(o))
     if (!pk.ok) return no(pk.error, pk.invalid ? 400 : 409, pk.invalid ? undefined : { reason: 'no-placement' })
     placed = pk
     worker = pk.computer
@@ -673,7 +680,9 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   let tier: string | undefined
   if (b.tier !== undefined) {
     if (typeof b.tier !== 'string') return no('tier must be a string', 400)
-    const rt = resolveTier(b.tier, harness)
+    const routes = tierRoutesOf(o)
+    // Placed: the route the placement chose. Not placed (a worker was named): the first route this tier has for the tool asked, else Claude Code's.
+    const rt = placed?.tier ? { ok: true as const, tier: parseTier(b.tier) ?? placed.tier, harness: placed.harness, model: placed.model } : resolveTier(b.tier, harness, undefined, routes)
     if (!rt.ok) return no(rt.error, 400)
     if (model && rt.model) return no('ask for a tier or a model, not both', 400)
     tier = rt.tier
@@ -752,6 +761,11 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   return Response.json({ job: jobView(r.job) }, { status: 201, ...nostore })
 }
 
+/** The owner's tier routes (install-wide, in the global config), or the defaults. */
+export function tierRoutesOf(o: JobRouteOpts): TierRoutes {
+  try { return readTierRoutes(loadGlobalConfig(homeOf(o))) } catch { return TIER_ROUTES }
+}
+
 function placementRequest(b: Record<string, unknown>): PlacementRequest {
   const h = typeof b.harness === 'string' && b.harness.trim() ? normalizeJobHarness(b.harness) ?? b.harness.trim() : undefined
   return {
@@ -774,16 +788,43 @@ export function creditOf(setup: AiSetup | null | undefined, now: number): Partia
   return out
 }
 
+/** The tools of a computer's AI setup with under 10% of their plan left, by job harness ("7% left"). */
+export function lowCreditOf(setup: AiSetup | null | undefined, now: number): Partial<Record<JobHarness, string>> {
+  const out: Partial<Record<JobHarness, string>> = {}
+  for (const t of setup?.tools ?? []) {
+    const key = t.id === 'claude-code' ? 'claude' : t.id
+    if (!(JOB_HARNESSES as readonly string[]).includes(key) || !t.installed) continue
+    const why = lowCreditReason(t.usage, now, setup!.readAt)
+    if (why) out[key as JobHarness] = why
+  }
+  return out
+}
+
+/** The installed tools of a computer's AI setup that say they are not signed in (an unknown state names nothing). */
+export function signedOutOf(setup: AiSetup | null | undefined): Partial<Record<JobHarness, true>> {
+  const out: Partial<Record<JobHarness, true>> = {}
+  for (const t of setup?.tools ?? []) {
+    const key = t.id === 'claude-code' ? 'claude' : t.id
+    if ((JOB_HARNESSES as readonly string[]).includes(key) && t.installed && t.signedIn === null) out[key as JobHarness] = true
+  }
+  return out
+}
+
 export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCandidate[]> {
   const out: PlacementCandidate[] = []
   const nowMs = (o.now ?? Date.now)()
-  const localCredit = creditOf(await o.readAiSetup?.().catch(() => null), nowMs)
-  const withCredit = <T extends PlacementCandidate>(c: T, credit: Partial<Record<JobHarness, string>>): T => Object.keys(credit).length ? { ...c, outOfCredit: credit } : c
+  const localSetup = await o.readAiSetup?.().catch(() => null)
+  const localCredit = creditOf(localSetup, nowMs)
+  const withCredit = <T extends PlacementCandidate>(c: T, credit: Partial<Record<JobHarness, string>>, setup?: AiSetup | null): T => {
+    const low = lowCreditOf(setup, nowMs)
+    const out = signedOutOf(setup)
+    return { ...c, ...(Object.keys(credit).length ? { outOfCredit: credit } : {}), ...(Object.keys(low).length ? { lowCredit: low } : {}), ...(Object.keys(out).length ? { signedOut: out } : {}) }
+  }
   const open = await o.jobs.list()
   const busyOn = (w: string) => open.filter(j => j.worker === w && (j.status === 'claimed' || j.status === 'running')).length
   if (!o.localJobs) {
     // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
-    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true }, localCredit))
+    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true }, localCredit, localSetup))
   } else {
     const st = await o.localJobs.status()
     const free = st.running.length < st.max
@@ -791,7 +832,7 @@ export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCan
       computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length,
       available: st.enabled && free,
       ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: 'has no free slot' } : {}),
-    }, localCredit))
+    }, localCredit, localSetup))
   }
   const aDir = authDir(o.seeyouraiHome)
   for (const w of (await loadWorkers(aDir)).workers) {
@@ -806,7 +847,7 @@ export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCan
     out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy: busyOn(w.name),
       available: cached.connected, ...(cached.connected ? {} : { unavailable: 'is not connected' }),
-    }, cached.connected ? creditOf(cached.info?.aiSetup, nowMs) : {}))
+    }, cached.connected ? creditOf(cached.info?.aiSetup, nowMs) : {}, cached.connected ? cached.info?.aiSetup : null))
   }
   return out
 }
@@ -825,7 +866,7 @@ async function previewPlacement(req: Request, o: JobRouteOpts): Promise<Response
     const label = cardWorker(pick.card)
     if (label) return Response.json({ ok: true, computer: label === 'local' || label === 'this' ? LOCAL_WORKER : label, label: true, reason: "the card's label says so" }, nostore)
   }
-  const pk = pickPlacement(placementRequest(b), await placementCandidates(o))
+  const pk = pickPlacement(placementRequest(b), await placementCandidates(o), tierRoutesOf(o))
   // A refusal is an answer, not an error: `why`, because a page treats any `error` field as a failed call.
   return Response.json(pk.ok ? pk : { ok: false, why: pk.error }, nostore)
 }

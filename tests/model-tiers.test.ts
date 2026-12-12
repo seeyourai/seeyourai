@@ -10,7 +10,7 @@ import { classifyRoute } from '../src/lib/access/scope-policy.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
-import { DEFAULT_TIER_NOTES, MAX_TIER_NOTE, modelForTier, parseTier, parseTierNotesPatch, readTierNotes, resolveTier, tierInfos, tierOfModel, TIERS } from '../src/lib/jobs/model-tiers.ts'
+import { DEFAULT_TIER_NOTES, harnessForTier, MAX_TIER_NOTE, modelForTier, parseTier, parseTierNotesPatch, parseTierRoutesPatch, readTierNotes, readTierRoutes, resolveTier, tierInfos, tierOfModel, TIER_ROUTES, TIERS } from '../src/lib/jobs/model-tiers.ts'
 import { modelWords, runLine } from '../src/ui/run-rows.ts'
 import { modelTierRoute } from '../src/commands/model-tier-routes.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
@@ -41,7 +41,8 @@ describe('tier resolution', () => {
   test('resolveTier: the tool a tier runs on, and the plain reason when it cannot', () => {
     expect(resolveTier('small')).toEqual({ ok: true, tier: 'small', harness: 'claude', model: 'haiku' })
     expect(resolveTier('local')).toEqual({ ok: true, tier: 'local', harness: 'ollama', model: null })
-    expect(resolveTier('flagship', 'codex')).toEqual({ ok: false, error: 'no Flagship model is known for codex: name one with --model' })
+    expect(resolveTier('flagship', 'codex')).toEqual({ ok: true, tier: 'flagship', harness: 'codex', model: null })
+    expect(resolveTier('frontier', 'codex')).toEqual({ ok: false, error: 'no Frontier model is known for codex: name one with --model' })
     expect(resolveTier('huge')).toEqual({ ok: false, error: 'unknown tier "huge" (frontier, flagship, workhorse, small, local)' })
   })
 })
@@ -170,5 +171,44 @@ describe('job run --tier', () => {
     const none = await run(['go'])
     expect(none.calls[0]!.body).not.toHaveProperty('tier')
     expect(none.calls[0]!.body).not.toHaveProperty('model')
+  })
+})
+
+describe('tier routes', () => {
+  test('defaults: routine tiers try other providers first, judgement tiers Claude first, Fable never', () => {
+    expect(TIER_ROUTES.workhorse.map(r => r.harness)).toEqual(['codex', 'grok', 'antigravity', 'claude'])
+    expect(TIER_ROUTES.small.map(r => r.harness)).toEqual(['grok', 'codex', 'antigravity', 'claude'])
+    expect(TIER_ROUTES.flagship[0]).toEqual({ harness: 'claude', model: 'opus' })
+    expect(TIER_ROUTES.frontier).toEqual([{ harness: 'claude', model: 'opus' }])
+    expect(JSON.stringify(TIER_ROUTES)).not.toContain('fable')
+  })
+
+  test('the first usable route is the one installed and signed in', () => {
+    const only = (h: string) => (r: { harness: string }) => r.harness === h
+    expect(harnessForTier('workhorse', only('grok'))).toBe('grok')
+    expect(harnessForTier('workhorse', only('claude'))).toBe('claude')
+    expect(modelForTier('workhorse', undefined, only('claude'))).toBe('sonnet')
+    expect(harnessForTier('workhorse')).toBe('claude') // nothing known: Claude Code, as before
+    expect(harnessForTier('local')).toBe('ollama')
+  })
+
+  test('the owner\'s order is read, a bad line reads as the default, and Fable is allowed only when the owner types it', () => {
+    expect(readTierRoutes({ TIER_ROUTES_SMALL: 'claude:haiku, agy' }).small).toEqual([{ harness: 'claude', model: 'haiku' }, { harness: 'antigravity', model: null }])
+    expect(readTierRoutes({ TIER_ROUTES_SMALL: 'nonsense' }).small).toEqual(TIER_ROUTES.small)
+    expect(parseTierRoutesPatch({ frontier: 'claude:fable' })).toEqual({ patch: { frontier: 'claude:fable' } }) // typed by the owner = asked for by name
+    expect(parseTierRoutesPatch({ small: ['codex', { harness: 'claude', model: 'haiku' }], local: null })).toEqual({ patch: { small: 'codex, claude:haiku', local: null } })
+    expect(parseTierRoutesPatch({ huge: 'codex' })).toEqual({ error: expect.stringContaining('not a tier') })
+  })
+
+  test('/api/model-tiers keeps the owner\'s routes next to the notes, install-wide', async () => {
+    const home = await tmp()
+    const route = (method: string, body?: unknown) => modelTierRoute(new Request('http://x/api/model-tiers', { method, ...(body ? { body: JSON.stringify(body) } : {}) }), new URL('http://x/api/model-tiers'), owner as never, { seeyouraiHome: home })
+    const put = await route('PUT', { routes: { small: 'claude:haiku, codex' } })
+    const small = ((await put!.json()) as { tiers: { id: string; routes: unknown[]; note: string }[] }).tiers.find(t => t.id === 'small')!
+    expect(small.routes).toEqual([{ harness: 'claude', model: 'haiku' }, { harness: 'codex', model: null }])
+    const bad = await route('PUT', { routes: { small: 'nonsense' } })
+    expect(bad!.status).toBe(400)
+    const back = await route('PUT', { routes: { small: null } })
+    expect(((await back!.json()) as { tiers: { id: string; routes: unknown[] }[] }).tiers.find(t => t.id === 'small')!.routes).toEqual(TIER_ROUTES.small)
   })
 })

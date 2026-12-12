@@ -40,3 +40,26 @@ export function outOfCreditReason(
   const p = (n: number) => String(n).padStart(2, '0')
   return `limit reached, back ${mon} ${back.getDate()} ${p(back.getHours())}:${p(back.getMinutes())}`
 }
+
+/** Under this share left, a tool still works but a tier route that names it goes to the back. */
+export const LOW_CREDIT_PCT = 10
+
+/**
+ * Why a tool is nearly out ("7% left"), or null: some window that stops the whole tool has under 10% left (and is not spent:
+ * that is outOfCreditReason). Unknown or old readings name nothing, as there.
+ */
+export function lowCreditReason(
+  usage: readonly ProviderLimitWindow[] | null | undefined,
+  now = Date.now(),
+  readAt?: string | number | null,
+): string | null {
+  if (!usage?.length || outOfCreditReason(usage, now, readAt)) return null
+  if (readAt !== undefined && readAt !== null) {
+    const at = typeof readAt === 'number' ? readAt : Date.parse(readAt)
+    if (Number.isFinite(at) && now - at > CREDIT_READING_MAX_AGE_MS) return null
+  }
+  const overall = usage.filter(w => !w.group)
+  const low = (overall.length ? overall : usage).filter(w => w.remainingPct > 0 && w.remainingPct < LOW_CREDIT_PCT)
+  if (!low.length) return null
+  return `${Math.round(Math.min(...low.map(w => w.remainingPct)))}% left`
+}
