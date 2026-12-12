@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import {
-  CANCEL_GRACE_MS, claim, cleanEvent, exitCodeFor, finish, HEARTBEAT_LOST_MS, MAX_EVENT_BYTES, MAX_JOB_EVENT_BYTES, newJob,
+  CANCEL_GRACE_MS, claim, cleanEvent, dialsOf, exitCodeFor, finish, HEARTBEAT_LOST_MS, MAX_EVENT_BYTES, MAX_JOB_EVENT_BYTES, newJob,
   requestCancel, sweep, takeEvents, type Job, type JobEvent,
 } from '../src/lib/jobs/job-store.ts'
 import { cardBrief, NOTE_EVERY_MS, planCard } from '../src/lib/jobs/job-card.ts'
@@ -255,5 +255,21 @@ describe('the card', () => {
   test('the brief a card job is sent', () => {
     expect(cardBrief({ id: 'TASK-7', title: 'Fix the login', description: 'It fails.\n', acceptance: [{ text: 'tests pass', checked: false }] }, ' and open a PR '))
       .toBe('Task TASK-7: Fix the login\n\nDescription:\nIt fails.\n\nAcceptance criteria:\n- [ ] tests pass\n\nand open a PR')
+  })
+})
+
+describe('job dials', () => {
+  test('defaults: not interactive, a task, sandboxed', () => {
+    expect(dialsOf(newJob({ id: 'j-dials001', worker: 'demo-linux', prompt: 'p' }, 0))).toEqual({ interactive: false, lifetime: 'task', trust: 'sandboxed' })
+  })
+  test('an instance job is open; explicit dials are kept', () => {
+    const j = newJob({ id: 'j-dials002', worker: 'demo-linux', prompt: 'p', instance: 'i-00000001' }, 0)
+    expect(j.lifetime).toBe('open')
+    expect(dialsOf({ ...j, interactive: true, trust: 'brain' })).toEqual({ interactive: true, lifetime: 'open', trust: 'brain' })
+  })
+  test("an old record that says 'persistent' reads as open", () => {
+    expect(dialsOf({ lifetime: 'persistent' }).lifetime).toBe('open')
+    const old = JSON.parse('{"lifetime":"persistent"}') as Job
+    expect(dialsOf(old).lifetime).toBe('open')
   })
 })

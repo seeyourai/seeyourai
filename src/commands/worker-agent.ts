@@ -9,7 +9,7 @@
 
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { randomBytes } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { processLauncher } from '../lib/jobs/launcher.ts'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { appendFile, mkdir, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
@@ -1293,7 +1293,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const syncedNames = new Set<string>()
     const syncRoots = new Set([join(d.userHome, '.claude', 'skills'), ...(cmd.env.HOME ? [join(cmd.env.HOME, '.claude', 'skills')] : []), ...(cmd.env.CLAUDE_CONFIG_DIR ? [join(cmd.env.CLAUDE_CONFIG_DIR, 'skills')] : [])])
     const namesBefore = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots)
-    const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: sdk ? runDir(d.home) : dir, env: { ...cmd.env, [JOB_TAG_ENV]: job.id }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = processLauncher.start({ argv: cmd.args, cwd: sdk ? runDir(d.home) : dir, env: { ...cmd.env, [JOB_TAG_ENV]: job.id } })
     // Everything that stands in the job's folder or came from the harness is found again at the end: a process that left the group (setsid) is killed too.
     const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log, ...(setupStartedAt !== undefined ? { since: setupStartedAt } : {}) }) : null
     // When the child exits, anything it left running in its group goes too; then the pipes close.
