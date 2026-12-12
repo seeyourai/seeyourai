@@ -831,7 +831,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     if (label) return no('a job on outside input (an outside label) cannot be given network hosts', 403)
     const listed = await loadAllowedHosts(homeOf(o))
     const extra = allowHosts.filter(x => !listed.includes(x))
-    if (extra.length && ownerSessionRefusal(ctx) !== null) return no(`only the owner's signed-in session may allow ${extra.join(', ')} (agents may ask for: ${listed.join(', ')}). Ask the owner, or start the job from the dashboard`, 403, { reason: 'owner-only' })
+    if (extra.length && ownerSessionRefusal(ctx) !== null) return no(`only the owner's signed-in session may allow ${extra.join(', ')} (on the owner's allowed list: ${listed.length ? listed.join(', ') : 'none'}). Ask the owner to add it to the allowed hosts list in the signed-in dashboard, or to run the job themselves`, 403, { reason: 'owner-only' })
   }
   // A tool named (or implied) with no credit left on the computer it would run on: fail now with the meter's reason, not after a start.
   if (harness && !placed) {

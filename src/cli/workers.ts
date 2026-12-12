@@ -120,7 +120,7 @@ const job: Command = {
   run: async args => {
     const terminal = { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden }
     const code = await runJobCli(args, {
-      home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s),
+      home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), writeErr: s => process.stderr.write(s),
       // Jobs on this computer: the owner signs in here, at the terminal (the same sign-in `worker local` uses).
       createAsOwner: async body => {
         const r = await asOwner<{ ok: true; job: Job } | { ok: false; error: string }>({ home: SEEYOURAI_HOME, port: DAEMON_PORT, tailnet: localTailnet, write: s => process.stdout.write(s), terminal }, authDir(SEEYOURAI_HOME), 'start a job on this computer', async call => {

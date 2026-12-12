@@ -30,6 +30,8 @@ export interface JobCliDeps {
   env: Record<string, string | undefined>
   cwd: string
   write: (s: string) => void
+  /** Where an error line goes (default: `write`). The command passes stderr, so a caller that reads only stderr still sees why. */
+  writeErr?: (s: string) => void
   fetch?: (url: string, init?: RequestInit) => Promise<Response>
   owner?: (port: number, home: string) => Promise<DaemonOwner>
   /** A job on this computer is the owner's hand only (a bot or a plain loopback call is refused): create it as the owner signed in at the terminal. */
@@ -38,6 +40,12 @@ export interface JobCliDeps {
   asOwnerCall?: (what: string, path: string, body: object) => Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; error: string }>
   /** Seconds each long poll waits (default 25; tests less). */
   waitS?: number
+}
+
+/** The plain refusal for hosts the owner has not allowed. */
+export function offListText(extra: string[], listed: string[]): string {
+  return `${extra.join(', ')} ${extra.length > 1 ? 'are' : 'is'} not on the owner's allowed hosts list (${listed.length ? listed.join(', ') : 'empty'}), and only the owner may allow another host. `
+    + `The owner can add it from the signed-in dashboard (POST /api/jobs/allowed-hosts with {"hosts":[...]}), or run this job at their own terminal with --allow-host. No job was started.`
 }
 
 export class Stop extends Error {
@@ -83,7 +91,7 @@ export async function runJobCli(args: string[], d: JobCliDeps): Promise<number> 
   try {
     return await dispatch(args, d)
   } catch (e) {
-    d.write(`seeyourai: ${e instanceof Error ? e.message : String(e)}\n`)
+    (d.writeErr ?? d.write)(`seeyourai: ${e instanceof Error ? e.message : String(e)}\n`)
     return e instanceof Stop ? e.code : 1
   }
 }
@@ -157,12 +165,27 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.runner ? { runner: f.v.runner } : {}),
       }
       if (placedLine) d.write(placedLine)
+      // A host off the owner's allowed list needs the owner's sign-in. Say so up front, in words, instead of
+      // letting a sign-in prompt (or a bare refusal) be the only sign of it.
+      let hostsNote = ''
+      if (hv.hosts.length) {
+        const listed = (((await api('GET', '/api/jobs/allowed-hosts')).hosts as string[] | undefined) ?? [])
+        const extra = hv.hosts.filter(h => !listed.includes(h))
+        if (extra.length) hostsNote = offListText(extra, listed)
+      }
       let job: Job
       if (['local', 'this', LOCAL_WORKER].includes(on.toLowerCase())) {
-        if (!d.createAsOwner) throw new Stop('a job on this computer is for the owner: run this at your own terminal')
+        if (!d.createAsOwner) throw new Stop(`a job on this computer is for the owner: run this at your own terminal${hostsNote ? `\n${hostsNote}` : ''}`)
         const made = await d.createAsOwner(body)
-        if (!made.ok) throw new Stop(made.error)
+        if (!made.ok) throw new Stop(`${made.error}${hostsNote ? `\n${hostsNote}` : ''}`)
         job = made.job
+      } else if (hostsNote && !f.v.bot && !d.env.BOT_NAME && d.asOwnerCall) {
+        // A person at the terminal is the owner: sign in here, as for a job on this computer.
+        const made = await d.asOwnerCall('start a job with hosts off the allowed list', '/api/jobs', body)
+        if (!made.ok) throw new Stop(`${made.error}\n${hostsNote}`)
+        job = made.body.job as Job
+      } else if (hostsNote) {
+        throw new Stop(hostsNote)
       } else job = (await api('POST', '/api/jobs', body)).job as Job
       if (f.b.has('detach')) {
         d.write(`${job.id}\n`)

@@ -160,6 +160,7 @@ beforeAll(async () => {
     const served = join(root, 'served')
     await mkdir(served)
     await git(root, 'clone', '--bare', work, join(served, 'app.git'))
+    await git(join(served, 'app.git'), 'config', 'http.receivepack', 'true')
     const gitServer = serveGit(served)
     cleanups.push(() => { gitServer.stop(true) })
 
@@ -198,6 +199,11 @@ beforeAll(async () => {
     if (await wcli(['invite', 'demo-worker', '--address', '127.0.0.1']) !== 0) throw new Error(`invite: ${out.join('')}`)
     const link = /\n {4}(seeyourai:\/\/join\?\S+)\n/.exec(out.join(''))?.[1]
     if (!link || await wcli(['join', link]) !== 0) throw new Error(`join: ${out.join('')}`)
+
+    // The worker's home folder holds a git config of its own that the job sandbox denies (a real one does): git in the job must not read it.
+    await writeFile(join(scratch, '.gitconfig'), '[user]\n\tname = Home Owner\n\temail = owner@example.com\n')
+    await mkdir(join(scratch, '.config', 'git'), { recursive: true })
+    await writeFile(join(scratch, '.config', 'git', 'config'), '[user]\n\tname = Home Owner\n')
 
     // The worker's job loop, as `worker run` runs it: its own home, the fake harness, an env a real worker would hand a job.
     const states: string[] = []
@@ -376,7 +382,11 @@ describe('2. git inside the job\'s real sandbox (repo job)', () => {
   })
   test.skipIf(!HAS_SANDBOX)('git log works', () => { expect(step('git log')?.code).toBe(0) })
   test.skipIf(!HAS_SANDBOX)('git checkout <branch> works', () => { expect(step('git checkout feature-x')?.code).toBe(0) })
-  test.skipIf(!HAS_SANDBOX)('a commit works', () => { expect(step('echo more')?.code).toBe(0) })
+  test.skipIf(!HAS_SANDBOX)('a commit works, as the neutral job identity, not the home folder\'s', () => {
+    expect(step('echo more')?.code).toBe(0)
+    expect(step('echo more')?.out).toContain('seeyourai job,job@seeyourai.invalid')
+  })
+  test.skipIf(!HAS_SANDBOX)('a push to the repo\'s http remote works', () => { expect(step('git push origin')?.code).toBe(0) })
   test('the checkout itself was made (outside the sandbox, from the http repo)', () => {
     expect(world.repoLogs).toMatch(/Checked out main at /)
   })

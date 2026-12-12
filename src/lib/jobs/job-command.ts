@@ -127,6 +127,14 @@ export function jobEnv(ambient: Record<string, string | undefined>, o: { claudeL
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     // git in the job never runs a repo's hooks or file-system monitor program (a job's clone is untrusted input).
+    // The sandbox denies the user's home, so git must not read ~/.gitconfig or ~/.config/git/config (it fails with "Operation
+    // not permitted"); GIT_CONFIG_GLOBAL set skips both, and the system file is skipped too: a job's git config is only what is here.
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    // With no global config a commit would need a name and email git can only guess from the host (and fails on many
+    // Linux hosts): every job commits as this neutral identity, never the user's own.
+    GIT_AUTHOR_NAME: 'seeyourai job', GIT_AUTHOR_EMAIL: 'job@seeyourai.invalid',
+    GIT_COMMITTER_NAME: 'seeyourai job', GIT_COMMITTER_EMAIL: 'job@seeyourai.invalid',
     GIT_CONFIG_COUNT: '2',
     GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false',
     GIT_CONFIG_KEY_1: 'core.hooksPath', GIT_CONFIG_VALUE_1: '/dev/null',
