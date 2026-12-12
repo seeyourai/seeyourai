@@ -31,7 +31,17 @@ export interface StageDef {
   port: number
   /** Extra environment for the dashboard's process, given the stage's folder. */
   env?: (root: string) => Record<string, string>
+  /** Requests every picture on this stage answers with this JSON (URL globs, as Shot.answer); a shot's own answer wins. */
+  answer?: Record<string, unknown>
   about: string
+}
+
+/**
+ * The Computers page's Brain folder card shows the stage's own home (~/bots, ~/.seeyourai/brain), which the media
+ * tool's private-path check rejects. Every stage that shows that page answers it with an invented folder instead.
+ */
+export const DEMO_BRAIN_FOLDER: Record<string, unknown> = {
+  '**/api/brain-folder': { path: '~/demo', source: 'config', exists: true, isGitRepo: true, remote: null, contents: { bots: 2, boards: 1, skills: 2 }, homes: [{ path: '~/demo', count: 2, isGitRepo: true, agents: ['helperbot', 'gardenbot'] }], canChange: true },
 }
 
 export const STAGES = {
@@ -60,16 +70,16 @@ export const STAGES = {
   'card-preview': { module: 'home', arg: 'card-preview', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's Chat names two cards (TASK-2, TASK-3): a click opens the card as a preview in the side pane" },
   'canvas-view': { module: 'home', arg: 'canvas-view', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's canvas shows its Board, a page of this dashboard" },
   'broken-bot': { host: 'demo-host', port: 4398, about: 'a crash loop, an agent signed out of Claude, a deaf one, a stopped one and a healthy one' },
-  computers: { host: 'demo-host', port: 4392, about: 'this computer, one that answers, one offline since 3h 5m, one hidden' },
-  'ai-setup': { module: 'computers', arg: 'ai-setup', host: 'demo-host', port: 4392, about: 'the Computers page with example AI tool inventory and plan usage' },
-  insights: { module: 'computers', arg: 'insights', host: 'demo-host', port: 4393, about: 'the Computers page with example specs, disk and the space seeyourai uses per agent' },
-  'worker-management': { module: 'computers', arg: 'workers', host: 'demo-host', port: 4392, about: 'the Computers page with an enrolled worker instance' },
-  'one-machine': { module: 'computers', arg: 'one-machine', host: 'demo-host', port: 4392, about: 'a computer that is also a worker (named laptop-worker): one card, the machine known by its node id' },
-  'two-cards': { module: 'computers', arg: 'two-cards', host: 'demo-host', port: 4392, about: 'the same machine from a computer that gives no machine id: a computer card and a worker card apart' },
-  'worker-busy': { module: 'computers', arg: 'worker-busy', host: 'demo-host', port: 4392, about: 'an example worker refusing maintenance while running a job' },
-  'worker-signin-off': { module: 'computers', arg: 'worker-signin-off', host: 'demo-host', port: 4392, about: 'sign-in is not required here, a PIN is set and the example owner is signed in: Add worker asks to require it' },
-  'worker-no-pin': { module: 'computers', arg: 'worker-no-pin', host: 'demo-host', port: 4392, about: 'sign-in is not required here and nothing to sign in with is set up: Add worker shows the terminal command for a PIN' },
-  'local-jobs': { module: 'computers', arg: 'local-jobs', host: 'demo-host', port: 4392, about: 'an example computer that runs jobs itself: switched on, two at once, two runs' },
+  computers: { answer: DEMO_BRAIN_FOLDER, host: 'demo-host', port: 4392, about: 'this computer, one that answers, one offline since 3h 5m, one hidden' },
+  'ai-setup': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'ai-setup', host: 'demo-host', port: 4392, about: 'the Computers page with example AI tool inventory and plan usage' },
+  insights: { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'insights', host: 'demo-host', port: 4393, about: 'the Computers page with example specs, disk and the space seeyourai uses per agent' },
+  'worker-management': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'workers', host: 'demo-host', port: 4392, about: 'the Computers page with an enrolled worker instance' },
+  'one-machine': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'one-machine', host: 'demo-host', port: 4392, about: 'a computer that is also a worker (named laptop-worker): one card, the machine known by its node id' },
+  'two-cards': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'two-cards', host: 'demo-host', port: 4392, about: 'the same machine from a computer that gives no machine id: a computer card and a worker card apart' },
+  'worker-busy': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'worker-busy', host: 'demo-host', port: 4392, about: 'an example worker refusing maintenance while running a job' },
+  'worker-signin-off': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'worker-signin-off', host: 'demo-host', port: 4392, about: 'sign-in is not required here, a PIN is set and the example owner is signed in: Add worker asks to require it' },
+  'worker-no-pin': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'worker-no-pin', host: 'demo-host', port: 4392, about: 'sign-in is not required here and nothing to sign in with is set up: Add worker shows the terminal command for a PIN' },
+  'local-jobs': { module: 'computers', answer: DEMO_BRAIN_FOLDER, arg: 'local-jobs', host: 'demo-host', port: 4392, about: 'an example computer that runs jobs itself: switched on, two at once, two runs' },
   'whats-new': { host: 'demo-host', port: 4392, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'two agents, an update on offer for this computer and for another, demo-mac' },
   fixes: { host: 'demo-host', port: 4398, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'a running agent and a stopped one, both on Telegram' },
   'talk-http': { host: 'demo-host', port: 4399, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'a Claude agent and a local-model agent, opened over plain http' },
