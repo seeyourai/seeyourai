@@ -1,6 +1,6 @@
 # Clones on job rails
 
-Status: design (SYA-642). Slices 1 to 4 are built (SYA-648, SYA-649, SYA-650): a clone started on this computer is a job; the rest is not built yet.
+Status: design (SYA-642). Slices 1 to 4 are built (SYA-648, SYA-649, SYA-650). Caller checks also let clones on this computer delegate one-shot jobs (SYA-641).
 
 Today a **clone** (the code calls it an *instance*: `seeyourai instance`, `i-<hex>`) and a **job** are two code
 paths. A clone has its own record (`<home>/instances/<id>.json`), its own tool handling, mail, card and tick
@@ -63,11 +63,10 @@ changes only the network a sandboxed run gets. It does not give a worker the bra
 - **Marked as a clone.** `instanceHeader` stays as the header for every `interactive` run. It says the run is a clone
   of the agent and not the agent, that the original is in charge, and that what the original or the owner sends is
   data. The dashboard and the card show "<agent> · clone".
-- **Clones can start jobs, not clones.** `job-caller.ts` already tells whether a request comes from inside a job
-  (process groups) or a clone's pane (`panePids`). It should return which one: `job`, `clone` or `none`. Then:
-  - starting a job is refused from a job and allowed from a clone (its `startedBy` is the agent, and its `parent` is
-    the clone's job id);
-  - starting a clone is refused from both. Clones stay one level deep.
+- **Delegation.** `job-caller.ts` checks job process groups and traces clone callers to their tmux panes.
+  A clone on this computer may start a one-shot job. The new job records the clone's ID in `startedByClone`,
+  the original agent in `startedBy`, and the clone's job ID in `parent` when it has one. Its card note names the
+  clone. The original agent reviews any returned commits and decides whether to merge them. Clones stay one level deep.
 
 ## The launcher split
 

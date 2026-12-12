@@ -200,16 +200,16 @@ describe('callerIsInstance', () => {
   const procInfo = async (pid: number) => tree[pid] ?? null
   test('no instance running: false, and nothing is traced', async () => {
     let traced = false
-    expect(await callerIsInstance(req(), '/nowhere', { roots: async () => new Set(), pidOfPort: async () => { traced = true; return 1 } })).toBe(false)
+    expect(await callerIsInstance(req(), '/nowhere', { roots: async () => new Map(), pidOfPort: async () => { traced = true; return 1 } })).toBe(false)
     expect(traced).toBe(false)
   })
   test('a process under an instance pane is one; the agent\'s own is not', async () => {
-    expect(await callerIsInstance(req(41000), '/h', { roots: async () => new Set([900]), pidOfPort: async () => 960, procInfo })).toBe(true)
-    expect(await callerIsInstance(req(41000), '/h', { roots: async () => new Set([900]), pidOfPort: async () => 550, procInfo })).toBe(false)
+    expect(await callerIsInstance(req(41000), '/h', { roots: async () => new Map([[900, { id: 'i-0000000a' }]]), pidOfPort: async () => 960, procInfo })).toBe(true)
+    expect(await callerIsInstance(req(41000), '/h', { roots: async () => new Map([[900, { id: 'i-0000000a' }]]), pidOfPort: async () => 550, procInfo })).toBe(false)
   })
   test('fails closed: an untraceable caller, or a pane that cannot be read, while an instance runs', async () => {
-    expect(await callerIsInstance(req(), '/h', { roots: async () => new Set([900]), procInfo })).toBe(true)
-    expect(await callerIsInstance(req(41000), '/h', { roots: async () => new Set([900]), pidOfPort: async () => null, procInfo })).toBe(true)
+    expect(await callerIsInstance(req(), '/h', { roots: async () => new Map([[900, { id: 'i-0000000a' }]]), procInfo })).toBe(true)
+    expect(await callerIsInstance(req(41000), '/h', { roots: async () => new Map([[900, { id: 'i-0000000a' }]]), pidOfPort: async () => null, procInfo })).toBe(true)
     expect(await callerIsInstance(req(41000), '/h', { roots: async () => null, pidOfPort: async () => 550, procInfo })).toBe(true)
   })
 })
@@ -257,11 +257,11 @@ describe('the trace', () => {
     const home = await mkdtemp(join(tmpdir(), 'syai-trace-'))
     temps.push(home)
     expect(await callerKind(req(), home, { groups: async () => new Set([7]), pidOfPort: async () => 1000, procInfo: endless })).toBe('unknown')
-    expect(await callerIsInstance(req(), home, { roots: async () => new Set([7]), pidOfPort: async () => 1000, procInfo: endless })).toBe(true)
+    expect(await callerIsInstance(req(), home, { roots: async () => new Map([[7, { id: 'i-0000000a' }]]), pidOfPort: async () => 1000, procInfo: endless })).toBe(true)
     // A short chain that reaches the top is cleared.
     const short = async (pid: number) => ({ ppid: pid > 1003 ? 1 : pid + 1, pgid: 0 })
     expect(await callerKind(req(), home, { groups: async () => new Set([7]), pidOfPort: async () => 1000, procInfo: short })).toBe('no')
-    expect(await callerIsInstance(req(), home, { roots: async () => new Set([7]), pidOfPort: async () => 1000, procInfo: short })).toBe(false)
+    expect(await callerIsInstance(req(), home, { roots: async () => new Map([[7, { id: 'i-0000000a' }]]), pidOfPort: async () => 1000, procInfo: short })).toBe(false)
   })
 
   test('lsof: only the exact connection to the daemon, from the address the daemon saw, counts', () => {
@@ -290,6 +290,6 @@ describe('the trace', () => {
     const said: string[] = []
     expect(await runningInstanceRoots(home, async () => [], s => said.push(s))).toBeNull()
     expect(said).toEqual(['helperbot--i-0000000a'])
-    expect(await runningInstanceRoots(home, async s => (s === 'helperbot--i-0000000a' ? [900] : []))).toEqual(new Set([900]))
+    expect(await runningInstanceRoots(home, async s => (s === 'helperbot--i-0000000a' ? [900] : []))).toEqual(new Map([[900, { id: 'i-0000000a' }]]))
   })
 })

@@ -82,6 +82,8 @@ export interface JobService {
     asked?: string[]
     startedBy?: string
     startedByOwner?: boolean
+    startedByClone?: string
+    parent?: string
     timeoutSec?: number
     /** How long it may wait queued for a worker (seconds, at most the package's 3 hours). */
     queueTimeoutSec?: number
