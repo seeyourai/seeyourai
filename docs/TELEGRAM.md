@@ -117,6 +117,14 @@ terminal. One difference in tool names: Claude Code prefixes a plugin's tools
 that names the old prefix needs the new one.
 On restart, seeyourai updates its Claude rule to name the reply tool for the configured channel.
 
+### Telegram is silent after a restart, and nothing in the log says why
+
+Claude Code remembers a failed MCP server start in `mcp-needs-auth-cache.json` in its config
+folder (`~/.claude`, or `$CLAUDE_CONFIG_DIR`) and, for about 15 minutes, every new session on the machine
+skips that server without trying. One failed Telegram start during a restart wave can deafen every agent that way.
+seeyourai removes the entries for an agent's own channels before each launch, and `seeyourai agent status` says when
+one is still cached. To clear it by hand, delete just the Telegram entry from that file and restart the agent.
+
 ## Access is per-agent (multi-agent isolation)
 
 Each agent runs its Telegram channel **isolated** — its own token and its own
