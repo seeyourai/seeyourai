@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { generateKeyPairSync } from 'node:crypto'
-import { link, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir, digest } from '../src/lib/access/auth-store.ts'
@@ -21,7 +21,7 @@ const ID = 'j-0123456789'
 const SHA = 'a'.repeat(40)
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
-  const r = await execCapture(['git', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', ...args], { cwd })
+  const r = await execCapture(['git', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', '-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', ...args], { cwd })
   if (r.code !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)
   return r.stdout
 }
@@ -176,6 +176,36 @@ describe('a job cannot make the worker bundle another repository (links planted 
     const text = (await readFile(w.out)).toString('latin1')
     expect(text).not.toContain('private-feature')
     expect(await git(v, 'rev-parse', 'private-feature')).not.toBe('')
+  })
+})
+
+describe('the walk of a job\'s .git survives git\'s own housekeeping', () => {
+  const noSleep = () => { const waits: number[] = []; return { waits, sleep: async (ms: number) => { waits.push(ms) } } }
+  /** An lstat that reports one named entry missing for its first `times` looks (a lock file git removed mid-walk). */
+  const flaky = (name: string, times: number) => { let n = 0; return (async (p: string, ...rest: unknown[]) => { if (p.endsWith(name) && n++ < times) throw new Error('ENOENT'); return (lstat as (...a: unknown[]) => unknown)(p, ...rest) }) as typeof lstat }
+  test('an entry that vanishes on the first walk and is back on the second passes', async () => {
+    const w = await world()
+    const gd = join(w.jobDir, '.git')
+    await writeFile(join(gd, 'maintenance.lock'), '')
+    const s = noSleep()
+    expect(await untrustedGitDir(gd, { sleep: s.sleep, lstat: flaky('maintenance.lock', 1) })).toBeNull()
+    expect(s.waits.length).toBe(1)
+  })
+  test('an entry that vanishes on every walk refuses after three attempts', async () => {
+    const w = await world()
+    const gd = join(w.jobDir, '.git')
+    await writeFile(join(gd, 'maintenance.lock'), '')
+    const s = noSleep()
+    expect(await untrustedGitDir(gd, { sleep: s.sleep, lstat: flaky('maintenance.lock', 99) })).toContain('maintenance.lock vanished while it was checked')
+    expect(s.waits.length).toBe(2)
+  })
+  test('a symbolic link refuses on the first attempt, with no wait', async () => {
+    const w = await world()
+    const gd = join(w.jobDir, '.git')
+    await symlink(w.root, join(gd, 'sneaky'))
+    const s = noSleep()
+    expect(await untrustedGitDir(gd, { sleep: s.sleep })).toContain('symbolic link')
+    expect(s.waits).toEqual([])
   })
 })
 
@@ -515,6 +545,8 @@ describe('a lost bundle is said plainly, never "no commits"', () => {
     expect(steps.some(t => /^Checked out main at [0-9a-f]{7,}$/.test(t))).toBe(true)
     const base = (await headOf(jobDir))!
     expect(base).toMatch(/^[0-9a-f]{40}$/)
+    // The job's checkout never starts detached housekeeping, and the bundler's config check accepts those keys.
+    expect((await git(jobDir, 'config', '--local', '--get-regexp', '^(gc|maintenance)\\.')).trim().split('\n').sort().join('|')).toBe('gc.auto 0|gc.autodetach false|maintenance.auto false')
     await commit(jobDir, 'b.txt', 'second')
     await commit(jobDir, 'c.txt', 'third')
     // The worker's private places include the folder that holds the jobs (the home); the job's own folder is allowed back in.

@@ -141,28 +141,43 @@ const MAX_GIT_ENTRIES = 500_000
  * Why a job's `.git` cannot be trusted to be only itself, or null. The job could write there, and git here runs OUTSIDE its sandbox,
  * so a link it planted (objects/pack or packed-refs to a folder the sandbox hid from it, commondir, alternates) would be followed
  * and could bring another repository's branches back as the job's own. Any symlink, any redirecting file, and any file with a second
- * hard link refuses the job's commits. Run only once nothing of the job is running (its whole process group is gone by then).
+ * hard link refuses the job's commits. Run only once nothing of the job is running (its whole process group is gone by then); a vanished entry restarts the walk (3 attempts).
  */
-export async function untrustedGitDir(gitDir: string): Promise<string | null> {
-  const top = await lstat(gitDir).catch(() => null)
+const GIT_WALK_ATTEMPTS = 3
+const GIT_WALK_RETRY_MS = 100
+export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number) => Promise<void>; lstat?: typeof lstat } = {}): Promise<string | null> {
+  const sleep = dep.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+  const stat1 = dep.lstat ?? lstat
+  const top = await stat1(gitDir).catch(() => null)
   if (!top) return 'there is no .git'
   if (!top.isDirectory()) return 'the checkout\'s .git is not a plain folder'
-  let seen = 0
-  const walk = async (dir: string, rel: string): Promise<string | null> => {
-    for (const name of await readdir(dir)) {
-      if (++seen > MAX_GIT_ENTRIES) return 'its .git is too large to check'
-      const path = join(dir, name)
-      const here = rel ? `${rel}/${name}` : name
-      const st = await lstat(path).catch(() => null)
-      if (!st) return `${here} vanished while it was checked`
-      if (st.isSymbolicLink()) return `${here} is a symbolic link`
-      if (REDIRECTS.has(name)) return `${here} points git elsewhere`
-      if (st.isDirectory()) { const why = await walk(path, here); if (why) return why } else if (st.isFile() && st.nlink > 1) return `${here} is a hard link`
-      else if (!st.isFile()) return `${here} is not a plain file`
+  // git's own housekeeping (auto-gc runs detached and outlives the job's process group) creates and removes lock files while
+  // we walk. An entry that vanishes restarts the whole walk, a few times; anything else refuses at once.
+  const VANISHED = Symbol('vanished')
+  for (let attempt = 1; ; attempt++) {
+    let seen = 0
+    let lost = ''
+    const walk = async (dir: string, rel: string): Promise<string | null | typeof VANISHED> => {
+      let names: string[]
+      try { names = await readdir(dir) } catch { lost = `${rel || '.git'} vanished while it was checked`; return VANISHED }
+      for (const name of names) {
+        if (++seen > MAX_GIT_ENTRIES) return 'its .git is too large to check'
+        const path = join(dir, name)
+        const here = rel ? `${rel}/${name}` : name
+        const st = await stat1(path).catch(() => null)
+        if (!st) { lost = `${here} vanished while it was checked`; return VANISHED }
+        if (st.isSymbolicLink()) return `${here} is a symbolic link`
+        if (REDIRECTS.has(name)) return `${here} points git elsewhere`
+        if (st.isDirectory()) { const why = await walk(path, here); if (why) return why } else if (st.isFile() && st.nlink > 1) return `${here} is a hard link`
+        else if (!st.isFile()) return `${here} is not a plain file`
+      }
+      return null
     }
-    return null
+    const r = await walk(gitDir, '')
+    if (r !== VANISHED) return r
+    if (attempt >= GIT_WALK_ATTEMPTS) return lost
+    await sleep(GIT_WALK_RETRY_MS * attempt)
   }
-  return walk(gitDir, '')
 }
 
 /** Config keys that make git run a program, fetch from somewhere, or read more config. None belongs in a job's plain clone. */

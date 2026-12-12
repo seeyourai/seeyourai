@@ -174,6 +174,12 @@ export async function prepareJobWorktree(o: {
   // (and every later job). The job's git then reads and writes only its own folder.
   const cl = await git(['git', 'clone', '--no-hardlinks', '--no-checkout', '--', cloneDir, o.jobDir], true)
   if (cl.code !== 0) throw gitFail('git clone (job checkout)', cl)
+  // No detached auto-gc/maintenance in the job's checkout: it daemonizes (setsid), outlives the job's process group, and
+  // creates and removes lock files in .git while the worker walks it to bundle the commits.
+  for (const [k, v] of [['gc.auto', '0'], ['gc.autoDetach', 'false'], ['maintenance.auto', 'false']] as const) {
+    const c = await git(['git', '-C', o.jobDir, 'config', '--local', k, v])
+    if (c.code !== 0) throw gitFail(`git config ${k}`, c)
+  }
   // Every branch the shared clone fetched (so a job can check out a PR branch), and the tags.
   const fe = await git(['git', '-C', o.jobDir, 'fetch', '--no-write-fetch-head', cloneDir, '+refs/remotes/origin/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
   if (fe.code !== 0) throw gitFail('git fetch (job checkout)', fe)
