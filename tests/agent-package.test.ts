@@ -189,24 +189,34 @@ describe('caps and the secret stop', () => {
     expect(PACKAGE_LIMITS.totalBytes).toBe(1 << 20)
   })
 
-  test('a note over 200 KB is left out and listed, its index line says so, and the package still builds', async () => {
+  test('a note over 200 KB goes in cut with a marker, is listed in the manifest, and the package still builds', async () => {
     const { agent } = await makeAgent()
-    await writeFile(join(agent.dir, 'memory', 'working-list.md'), note('working list', 'package: always\n', 'x'.repeat(263 * 1024)))
+    const lines = Array.from({ length: 9000 }, (_, i) => `line ${i} of the long list`).join('\n')
+    await writeFile(join(agent.dir, 'memory', 'working-list.md'), note('working list', 'package: always\n', lines))
     await writeFile(join(agent.dir, 'memory', 'big-private.md'), note('big private', 'private: true\npackage: always\n', 'x'.repeat(263 * 1024)))
-    await writeFile(join(agent.dir, 'memory', 'big-unwanted.md'), note('big unwanted', '', 'x'.repeat(263 * 1024)))
+    const size = (await stat(join(agent.dir, 'memory', 'working-list.md'))).size
+    expect(size).toBeGreaterThan(200 * 1024)
     const b = await build(agent, undefined)
-    expect(paths(b)).not.toContain('memory/working-list.md')
+    expect(paths(b)).toContain('memory/working-list.md')
     expect(paths(b)).toContain('memory/rules.md')
     expect(b.warnings).toHaveLength(1)
-    expect(b.warnings[0]).toMatch(/memory note 'working-list' was left out: 26\d KB, over the 200 KB/)
+    expect(b.warnings[0]).toMatch(/memory note 'working-list' was cut: 2\d\d KB, over the 200 KB/)
     const un = readTarGz(b.gz, { maxCompressed: 2 << 20, maxBytes: 2 << 20, maxFiles: 100 })
+    const cutText = Buffer.from(un.find(f => f.path === 'memory/working-list.md')!.data).toString('utf8')
+    expect(cutText.length).toBeLessThan(26 * 1024)
+    expect(cutText).toContain('line 0 of the long list')
+    expect(cutText).toMatch(/\[cut here: this note is \d+ KB, over the 200 KB limit, so only the first \d+ KB is included; the rest stays on the primary\]\n$/)
+    expect(cutText).not.toContain('line 8999')
+    const body = cutText.slice(0, cutText.indexOf('\n\n[cut here'))
+    expect(body.endsWith('of the long list')).toBe(true)
+    expect(b.manifest.cut).toEqual([{ path: 'memory/working-list.md', originalBytes: size, keptBytes: expect.any(Number) }])
     const index = Buffer.from(un.find(f => f.path === 'memory/MEMORY.md')!.data).toString('utf8')
-    expect(index).toContain('working-list.md) — (not included: 263 KB, over the 200 KB limit; ask the original agent)')
+    expect(index).toContain('working-list.md) — (cut: only the first')
     expect(index).not.toContain('big-private')
-    expect(describePackage(b)).toMatch(/Warning: memory note 'working-list'/)
-    // named on purpose: also left out, not fatal
-    const named = await build(agent, undefined, ['big-unwanted'])
-    expect(named.warnings.map(w => w.slice(0, 40)).join('|')).toContain("'big-unwanted'")
+    expect(describePackage(b)).toMatch(/Warning: memory note 'working-list' was cut/)
+    // small notes are unchanged and there is no cut list without a cut note
+    const small = await makeAgent()
+    expect((await build(small.agent, undefined)).manifest.cut).toBeUndefined()
   })
 
   test('a skill file over the single-file limit is left out with a warning', async () => {
