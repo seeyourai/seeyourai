@@ -336,7 +336,7 @@ export interface BotContextPart {
 }
 
 /** What `seeyourai agent brain-check` finds (lib/bot/skill-checks.ts). */
-export interface BotCheckFinding { check: 'shadow' | 'overlap' | 'dead-ref' | 'schedule' | 'machine' | 'unsaved' | 'load' | 'index' | 'fact'; where: string; text: string; fix: string }
+export interface BotCheckFinding { check: 'shadow' | 'overlap' | 'dead-ref' | 'schedule' | 'machine' | 'unsaved' | 'load' | 'index' | 'fact' | 'package'; where: string; text: string; fix: string; link?: 'package' }
 export interface BotChecks { agent: string; findings: BotCheckFinding[] }
 
 export interface BotContextBreakdown {

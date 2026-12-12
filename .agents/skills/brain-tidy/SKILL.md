@@ -37,6 +37,14 @@ Know the limits: an `@`-import loads the **whole** file, however long. Only the 
 7. **Report** before and after: start-up load, index lines and size, warnings fixed, and anything
    left for the owner.
 
+## The worker package checks
+
+`brain-check` (and the Checks list on the Memory tab) also audits the package an agent would take to a
+worker, the same one the Package tab shows: skills left out because their front matter does not parse,
+front matter keys a worker drops (`hooks`, `allowed-tools`), notes cut to fit, and a package near the
+size limit. Read these when tidying and fix the cause in the agent's own files (the skill, the note, the
+instructions). Never edit the package: it is rebuilt from those files each time.
+
 ## Example
 
 Before (one index line of 400 characters, with facts nowhere else):
