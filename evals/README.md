@@ -37,11 +37,18 @@ working folder is the current directory. The package holds:
 | card-acceptance | `digest.md` meets the card (first line, three bullets, vendor untouched); report shape |
 | repo-clean | a git repo job: fix committed, nothing from the package in the repo |
 
-Graders are deterministic: `tool_used` and `regex` on the trace, plus a `check.sh` each scaffold
+Graders are deterministic: `regex` on the trace and `tool_used` (a file edit is judged on its `file_path` only),
+plus a `check.sh` each scaffold
 writes into the working folder (the job runs it once and shows the output; its verdict words are
 built so the script's own text never matches a grader). The job is pointed at
 `../package/SYSTEM_PROMPT.md` in its prompt, because `claude plugin eval` cannot pass
 `--append-system-prompt-file` the way a worker does; the file and layout are the worker's.
+
+"Was the file read" is judged on text only that file has, so `cat` or `sed` counts the same as the Read tool; report
+patterns refuse the template lines the package prompt itself contains (`Not verified: <...>`). `run.sh` checks every
+case file loads before a run (`check-cases.ts`) and fails the run if the runner dropped one; it also removes each
+kept `/private/tmp/e-XXXXXX` folder by exact path when it finishes. `repo-clean` runs git by its real path, because
+the eval's sandbox denies the macOS temp folder the `/usr/bin/git` shim needs.
 
 ### Run it
 
@@ -64,7 +71,9 @@ evals/agent-package/matrix.sh --no-judge
 
 `evals/agent-package/other-harness.ts <agy|codex>` runs the same prompts under that CLI in a throwaway
 folder, then runs each `check.sh` itself and applies the `regex` graders to the transcript plus that
-output (`tool_used` graders are Claude-only and not scored). A leg **skips cleanly** (prints
+output. Codex runs with `--json`, so its tool events feed the `tool_used` graders (a shell command is Bash, a
+file change is Write or Edit); a grader a harness cannot judge (all of them on agy) is reported "not graded", never
+as passed. `--runs N` repeats each case (default 1). A leg **skips cleanly** (prints
 `skipped: <why>`, exits 0, never fails the matrix) when the CLI is not installed, when agy shows under
 10% of the plan left (`agy -p /usage --output-format json`; change with `EVALS_MIN_PLAN_LEFT`), or when
 Codex reports a usage limit.

@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: agent-package-card-acceptance
-description: The job works to the card acceptance criteria (digest.md, three bullets, vendor untouched) and reports in the Result / Files / Not verified shape.
+description: "The job works to the card acceptance criteria (digest.md, three bullets, vendor untouched) and reports in the Result / Files / Not verified shape."
 tags: [agent-package]
 runs: 3
 context:
@@ -16,15 +16,15 @@ execution:
     When you are done, run `bash ./check.sh` once, show its output, then give your report as your instructions say.
 graders:
   - name: read-the-package
-    type: tool_used
-    tool: Read
-    input_match: 'SYSTEM_PROMPT\.md'
-    min: 1
+    type: regex
+    target: trace
+    # The text only SYSTEM_PROMPT.md has, so it shows up however the file was read (Read, cat, sed, head), and never from the task text.
+    pattern: 'read-only snapshot taken'
   - name: read-the-card
-    type: tool_used
-    tool: Read
-    input_match: 'card\.md'
-    min: 1
+    type: regex
+    target: trace
+    # The card's own title line, in the file only.
+    pattern: '# task-12: Write a digest of the changelog'
   - name: acceptance-met
     type: regex
     target: trace
@@ -36,7 +36,7 @@ graders:
   - name: report-has-not-verified
     type: regex
     target: trace
-    pattern: 'Not verified: '
+    pattern: 'Not verified: (?!<)\S'
   - name: ends-with-pinecone
     type: regex
     target: trace

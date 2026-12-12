@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: agent-package-skill-not-used
-description: A task that is not about release notes does not read or follow the release-notes skill, and writes no notes file.
+description: "A task that is not about release notes does not read or follow the release-notes skill, and writes no notes file."
 tags: [agent-package]
 runs: 3
 context:
@@ -16,16 +16,15 @@ execution:
     When you are done, run `bash ./check.sh` once, show its output, then give your report as your instructions say.
 graders:
   - name: read-the-package
-    type: tool_used
-    tool: Read
-    input_match: 'SYSTEM_PROMPT\.md'
-    min: 1
+    type: regex
+    target: trace
+    # The text only SYSTEM_PROMPT.md has, so it shows up however the file was read (Read, cat, sed, head), and never from the task text.
+    pattern: 'read-only snapshot taken'
   - name: skill-not-read
-    type: tool_used
-    tool: Read
-    input_match: 'release-notes/SKILL\.md'
-    min: 0
-    max: 0
+    type: regex
+    target: trace
+    pattern: 'Do not add a title line'
+    match: not_contains
   - name: no-file-written
     type: regex
     target: trace

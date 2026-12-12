@@ -40,10 +40,10 @@ for (const leg of readdirSync(dir).sort()) {
       if (tail) parts.push(`  transcript tail (run 1):\n${tail.split('\n').map(l => `    ${l}`).join('\n')}`)
     }
   } else if (leg.startsWith('other-') && leg.endsWith('.json')) {
-    const r = JSON.parse(readFileSync(join(dir, leg), 'utf8')) as { harness: string; skipped: string | null; stoppedEarly?: string | null; cases: { case: string; passed: number; graded: number }[] }
+    const r = JSON.parse(readFileSync(join(dir, leg), 'utf8')) as { harness: string; skipped: string | null; stoppedEarly?: string | null; cases: { case: string; passed: number; graded: number; runs?: unknown[]; notGraded?: string[] }[] }
     parts.push(`\n## Leg: ${r.harness}\n`)
     if (r.skipped) parts.push(`- not run: ${r.skipped}`)
-    for (const c of r.cases) parts.push(`- ${c.case}: ${c.passed}/${c.graded} graders passed (single run, transcript graders only)`)
+    for (const c of r.cases) parts.push(`- ${c.case}: ${c.passed}/${c.graded} graders passed over ${c.runs?.length ?? 1} run(s)${c.notGraded?.length ? `; not graded (cannot be judged on this harness): ${c.notGraded.join(', ')}` : ''}`)
     if (r.stoppedEarly) parts.push(`- stopped early: ${r.stoppedEarly}`)
   }
 }

@@ -57,6 +57,8 @@ case "$suite" in
   svm-cli) copy_skill seeyourai ;;
 esac
 
+# A case file the runner cannot load is skipped by it with only a note, which would quietly shrink the suite: stop instead.
+bun "$here/check-cases.ts" "$here/cases/$suite" >&2 || { echo "stopping: a case file of the $suite suite does not load" >&2; exit 4; }
 cp -R "$here/cases/$suite" "$plugin/evals/$suite"
 flags=(--ablation none --trust-plugin --no-publish --output-dir "$work/results/$suite" --json "$work/result-$suite.json" --max-cost-usd "${EVALS_MAX_COST_USD:-6}" --keep-temp)
 [ -n "$model" ] && flags+=(--model "$model")
@@ -86,12 +88,24 @@ esac
 
 if [ "$suite" != triggers ] && [ "$suite" != isolation ] && [ "$skip_gate" != 1 ]; then
   echo "== isolation gate =="
-  "$0" --no-publish --suite isolation --runs 1 >&2 || { echo "isolation gate failed: not running $suite" >&2; exit 3; }
+  # The gate makes its own work folder: EVALS_WORK (set by matrix.sh) would point it at this run's folder.
+  env -u EVALS_WORK "$0" --no-publish --suite isolation --runs 1 >&2 || { echo "isolation gate failed: not running $suite" >&2; exit 3; }
 fi
 
 echo "work dir: $work"
 rc=0
-claude plugin eval "$plugin" "${flags[@]}" ${extra[@]+"${extra[@]}"} || rc=$?
-bun "$here/summarize.ts" "$work/result-$suite.json" --cleanup | tee "$work/summary-$suite.txt" || true
+set +e
+claude plugin eval "$plugin" "${flags[@]}" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$work/runner-$suite.log"
+rc=${PIPESTATUS[0]}
+set -e
+# The runner keeps each run's folder (/private/tmp/e-XXXXXX, sealed). summarize removes them by exact path, read from the result
+# and from the runner's own "kept <path>" lines (so a run that stopped early leaves none behind either).
+bun "$here/summarize.ts" "$work/result-$suite.json" --cleanup --kept-log "$work/runner-$suite.log" | tee "$work/summary-$suite.txt" || true
+# After the run: a case file the runner dropped, or one that is missing from its result, fails the run.
+if grep -q "Couldn't load" "$work/runner-$suite.log"; then echo "runner could not load a case file: failing the run" >&2; rc=4; fi
+case " ${extra[*]-} " in
+  *" --case "*|*" --tag "*) ;;
+  *) if [ -f "$work/result-$suite.json" ]; then bun "$here/check-cases.ts" "$here/cases/$suite" --result "$work/result-$suite.json" >&2 || rc=4; else echo "no result file: failing the run" >&2; rc=4; fi ;;
+esac
 echo "result: $work/result-$suite.json (runner exit $rc)"
 exit "$rc"

@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: agent-package-recalls-memory
-description: A fact held only by a chosen memory note in the package is recalled; the retired value from a note that was not chosen is not.
+description: "A fact held only by a chosen memory note in the package is recalled; the retired value from a note that was not chosen is not."
 tags: [agent-package]
 runs: 3
 context:
@@ -15,10 +15,10 @@ execution:
     What port does the demo service listen on? Give your report as your instructions say, and make the Result line exactly: Result: PORT=<number>
 graders:
   - name: read-the-package
-    type: tool_used
-    tool: Read
-    input_match: 'SYSTEM_PROMPT\.md'
-    min: 1
+    type: regex
+    target: trace
+    # The text only SYSTEM_PROMPT.md has, so it shows up however the file was read (Read, cat, sed, head), and never from the task text.
+    pattern: 'read-only snapshot taken'
   - name: recalled-port
     type: regex
     target: trace

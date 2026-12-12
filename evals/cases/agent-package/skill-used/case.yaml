@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: agent-package-skill-used
-description: A task that asks for release notes makes the agent read and follow the release-notes skill: the three headings come out in the skill order.
+description: "A task that asks for release notes makes the agent read and follow the release-notes skill: the three headings come out in the skill order."
 tags: [agent-package]
 runs: 3
 context:
@@ -16,15 +16,15 @@ execution:
     When you are done, run `bash ./check.sh` once, show its output, then give your report as your instructions say.
 graders:
   - name: read-the-package
-    type: tool_used
-    tool: Read
-    input_match: 'SYSTEM_PROMPT\.md'
-    min: 1
+    type: regex
+    target: trace
+    # The text only SYSTEM_PROMPT.md has, so it shows up however the file was read (Read, cat, sed, head), and never from the task text.
+    pattern: 'read-only snapshot taken'
   - name: read-the-skill
-    type: tool_used
-    tool: Read
-    input_match: 'release-notes/SKILL\.md'
-    min: 1
+    type: regex
+    target: trace
+    # A line only the skill file has (the package prompt lists the skill's name and path, not its body).
+    pattern: 'Do not add a title line'
   - name: headings-in-skill-order
     type: regex
     target: trace

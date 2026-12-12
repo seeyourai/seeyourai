@@ -28,7 +28,7 @@ for leg in "${list[@]}"; do
     claude-haiku|claude-sonnet)
       EVALS_WORK="$out/$leg" "$here/../run.sh" --no-publish --suite agent-package --model "${leg#claude-}" ${runs:+--runs "$runs"} || echo "leg $leg: runner exit $? (see $out/$leg)" ;;
     agy|codex)
-      bun "$here/other-harness.ts" "$leg" --json "$out/other-$leg.json" || echo "leg $leg: failed to run (not counted)" ;;
+      bun "$here/other-harness.ts" "$leg" ${runs:+--runs "$runs"} --json "$out/other-$leg.json" || echo "leg $leg: failed to run (not counted)" ;;
     *) echo "unknown leg: $leg" >&2 ;;
   esac
 done
