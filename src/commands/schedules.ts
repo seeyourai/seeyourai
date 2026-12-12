@@ -22,6 +22,8 @@ import { deliveryOf, describeRun, lastRuns, schedulerDir, type ScheduleRun } fro
 import { buildScheduleDetail, isPlainName, MAX_PROMPT_BYTES, MAX_RUNS, READ_MARGIN, scheduleFileOf, type ScheduleDetail } from '../lib/bot/schedule-detail.ts'
 import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import type { BotSchedules, ScheduleInfo } from '../lib/bot/schedule-view.ts'
+import { DREAMING_NAME, DREAMING_PROMPT } from '../lib/bot/built-in-dreaming.ts'
+import { dreamingPlan, dreamingSince } from './built-in-dreaming.ts'
 
 export interface GatherOpts extends RosterOpts {
   now?: Date
@@ -104,21 +106,39 @@ export async function gatherSchedules(opts: GatherOpts): Promise<BotSchedules[]>
   const refs = await botRefs(opts)
 
   const out: BotSchedules[] = []
+  const roster = refs.map(r => r.name)
   for (const ref of refs) {
-    out.push({
-      bot: ref.name,
-      dir: ref.dir,
-      running: await opts.hasSession(ref.session),
-      schedules: await readSchedules(
-        ref.dir,
-        now,
-        nextCount,
-        opts.seeyouraiHome && ref.followed ? lastRuns(schedulerDir(opts.seeyouraiHome, ref.followed)) : undefined,
-        opts.seeyouraiHome ? { dir: opts.seeyouraiHome, bot: ref.name } : undefined,
-      ),
-    })
+    const schedules = await readSchedules(
+      ref.dir,
+      now,
+      nextCount,
+      opts.seeyouraiHome && ref.followed ? lastRuns(schedulerDir(opts.seeyouraiHome, ref.followed)) : undefined,
+      opts.seeyouraiHome ? { dir: opts.seeyouraiHome, bot: ref.name } : undefined,
+    )
+    const builtIn = await builtInDreaming(ref, roster, now, nextCount, opts)
+    if (builtIn) schedules.push(builtIn)
+    out.push({ bot: ref.name, dir: ref.dir, running: await opts.hasSession(ref.session), schedules })
   }
   return out
+}
+
+/** The nightly memory pass, listed as the schedule it is, for a declared agent that keeps a memory folder (commands/built-in-dreaming.ts). */
+async function builtInDreaming(ref: { name: string; dir: string }, roster: string[], now: Date, nextCount: number, opts: GatherOpts): Promise<ScheduleInfo | null> {
+  if (!opts.seeyouraiHome) return null
+  const raw = await declaredEnv(ref.name, opts)
+  if (!raw) return null
+  const plan = dreamingPlan({ seeyouraiHome: opts.seeyouraiHome, bot: ref.name, botDir: ref.dir, raw, botCmd: raw.BOT_CMD || 'claude', roster })
+  if (plan.why === 'no-memory') return null
+  const t = describeTrigger({ cron: plan.cron, at: null, ran: null, missed: null, paused: !plan.enabled, now, nextCount })
+  return {
+    name: DREAMING_NAME,
+    cron: plan.cron,
+    human: t.human,
+    next: t.next,
+    ...(plan.enabled ? {} : { paused: true }),
+    body: DREAMING_PROMPT,
+    builtIn: { note: plan.note, enabled: plan.enabled },
+  }
 }
 
 // --- did they run? -------------------------------------------------------------------
@@ -154,6 +174,7 @@ export interface ScheduleRunsReport {
       human: string
       paused?: boolean
       checkStatus?: 'pending' | 'declined'
+      builtIn?: { note: string; enabled: boolean }
     })[]
   }[]
 }
@@ -200,7 +221,7 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
       repeat: s.paused || s.invalid || s.ended ? null : s.repeat,
       starts: s.starts,
       ends: s.ends,
-      bornMs: await bornAt(join(b.dir, 'schedules', `${s.name}.md`)),
+      bornMs: s.builtIn ? (opts.seeyouraiHome ? dreamingSince(opts.seeyouraiHome, b.bot) : null) ?? now.getTime() : await bornAt(join(b.dir, 'schedules', `${s.name}.md`)),
     })))
     const hist = scheduleHistory(specs, runs, now.getTime(), days, RECENT, checkMarks(opts.seeyouraiHome, b.bot, now.getTime()))
     out.push({
@@ -222,6 +243,7 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
           ...(s.invalid ? { invalid: s.invalid } : {}),
           human: s.human,
           ...(s.paused ? { paused: true } : {}),
+          ...(s.builtIn ? { builtIn: s.builtIn } : {}),
           ...(s.checkStatus ? { checkStatus: s.checkStatus } : {}),
         }
       }),
@@ -257,9 +279,12 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
   const ref = await resolveBotRef(opts.bot, opts)
   if (!ref) return { ok: false, status: 404, error: `unknown agent: ${opts.bot}` }
   const unknown = { ok: false, status: 404, error: `${ref.name} has no schedule named ${opts.name}` } as const
-  if (!(await scheduleFiles(ref.dir)).includes(`${opts.name}.md`)) return unknown
   const path = join(ref.dir, scheduleFileOf(opts.name))
-  const head = await readHead(path, MAX_PROMPT_BYTES + READ_MARGIN)
+  const isFile = (await scheduleFiles(ref.dir)).includes(`${opts.name}.md`)
+  // The built-in nightly memory pass has no file: its time and prompt are written out as one would be.
+  const builtIn = !isFile && opts.name === DREAMING_NAME ? await builtInDreaming(ref, (await botRefs(opts)).map(r => r.name), now, 3, opts) : null
+  if (!isFile && !builtIn) return unknown
+  const head = builtIn ? { text: `---\ncron: "${builtIn.cron}"\n${builtIn.paused ? 'enabled: false\n' : ''}---\n${builtIn.body}\n`, size: 0 } : await readHead(path, MAX_PROMPT_BYTES + READ_MARGIN)
   if (!head) return unknown
 
   const days = Math.min(HISTORY_DAYS, Math.max(1, Math.floor(opts.days ?? HISTORY_DAYS)))
@@ -281,7 +306,7 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
     repeat: quiet ? null : repeatRaw,
     starts: parseStartsFrontmatter(head.text),
     ends: parseEndsFrontmatter(head.text),
-    bornMs: await bornAt(path),
+    bornMs: builtIn ? (opts.seeyouraiHome ? dreamingSince(opts.seeyouraiHome, ref.name) : null) ?? now.getTime() : await bornAt(path),
   }], runs, now.getTime(), days, MAX_RUNS, checkMarks(opts.seeyouraiHome, ref.name, now.getTime()))
   const last = opts.seeyouraiHome && ref.followed ? lastRuns(schedulerDir(opts.seeyouraiHome, ref.followed)).get(opts.name) : undefined
   const whenCmd = parseWhen(head.text)
@@ -294,9 +319,7 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
       status: opts.seeyouraiHome ? checkApprovalStatus(opts.seeyouraiHome, ref.name, opts.name, whenCmd, timeoutSec) : 'pending' as const,
     }
     : undefined
-  return {
-    ok: true,
-    detail: buildScheduleDetail({
+  const detail = buildScheduleDetail({
       bot: ref.name,
       running: await opts.hasSession(ref.session),
       name: opts.name,
@@ -308,8 +331,8 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
       ...(last ? { lastRun: describeRun(last) } : {}),
       days,
       history: history!,
-    }),
-  }
+    })
+  return { ok: true, detail: builtIn ? { ...detail, file: 'built in (no file)', builtIn: builtIn.builtIn! } : detail }
 }
 
 export interface ListedScheduleCheck {

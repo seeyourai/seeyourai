@@ -449,6 +449,8 @@ export interface ScheduleRunHistory {
   /** `enabled: false`: it does not run by itself. An older daemon sends none. */
   paused?: boolean
   checkStatus?: 'pending' | 'declined'
+  /** A schedule seeyourai itself runs, not a file. */
+  builtIn?: { note: string; enabled: boolean }
   last: RunView | null
   counts: RunTally
   lastDay: RunTally
@@ -505,6 +507,8 @@ export interface ScheduleDetail {
   name: string
   /** Relative to the bot's folder. */
   file: string
+  /** A schedule seeyourai itself runs, not a file; `note` says why it is on, off or skipped. */
+  builtIn?: { note: string; enabled: boolean }
   /** The prompt's first line, when the prompt says more. */
   lead: string | null
   cron: string | null

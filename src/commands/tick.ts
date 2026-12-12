@@ -29,6 +29,9 @@ import { typedMailNotice } from './typed-mail-notice.ts'
 import { idleSleep, unstickSleeping } from './idle-sleep.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { existsSync } from 'node:fs'
+import { DREAMING_NAME, DREAMING_PROMPT } from '../lib/bot/built-in-dreaming.ts'
+import { dreamingPlan, noteDreamingSince } from './built-in-dreaming.ts'
+import { buildSchedulePrompt } from './run-schedule.ts'
 
 /** How late a one-time schedule may still fire (e.g. after sleep) before being marked missed. */
 export const ONE_TIME_GRACE_MS = 12 * 60 * 60_000
@@ -48,6 +51,8 @@ export async function tickOne(
     /** `prepared` is a prompt already written, such as the window's wrap-up. A 3-argument run still fits. */
     run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>
     graceMs?: number
+    /** Every declared agent, to give each its own minute of the nightly window. Absent = this one alone. */
+    roster?: readonly string[]
   },
   now = new Date(),
   hooks?: TickHooks,
@@ -121,13 +126,21 @@ export async function tickOne(
     await log(`schedule runs failed: ${e instanceof Error ? e.message : String(e)}`)
   }
 
+  // The built-in nightly dreaming run: no file, so it is decided here from the agent's folder and settings.
+  let dreamed = false
+  try {
+    dreamed = await fireDreaming(ctx, deps, now)
+  } catch (e) {
+    await log(`built-in dreaming failed: ${e instanceof Error ? e.message : String(e)}`)
+  }
+
   let files: string[]
   try {
     files = (await readdir(ctx.schedulesDir)).filter(f => f.endsWith('.md'))
   } catch {
     // No schedules: nothing fires, but an idle agent still sleeps.
     try {
-      if (awake) await idleSleep(ctx, log, { busyNow: runInFlight(ctx) })
+      if (awake) await idleSleep(ctx, log, { busyNow: runInFlight(ctx) || dreamed })
     } catch {
       await log('sleep check failed')
     }
@@ -314,13 +327,31 @@ export async function tickOne(
   try {
     if (!awake) return
     const inFlight = runInFlight(ctx)
-    const slept = await idleSleep(ctx, log, { busyNow: inFlight || due.length > 0 || closes.length > 0 })
+    const slept = await idleSleep(ctx, log, { busyNow: inFlight || dreamed || due.length > 0 || closes.length > 0 })
     if (slept.sleep) return
     if (inFlight) await noteActive(ctx)
     else await idleClear(ctx, log)
   } catch {
     await log('idle-clear failed')
   }
+}
+
+/** Types the nightly memory pass when this agent's minute has come. True = it was handed over (or tried). */
+async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>; roster?: readonly string[] }, now: Date): Promise<boolean> {
+  if (!ctx.botEnvPath) return false // a folder with no declaration is not an agent of this install
+  const plan = dreamingPlan({ seeyouraiHome: ctx.seeyouraiHome, bot: ctx.botName, botDir: ctx.botDir, raw: ctx.raw, botCmd: ctx.botCmd, roster: deps.roster ?? [] })
+  if (!plan.enabled) return false
+  noteDreamingSince(ctx.seeyouraiHome, ctx.botName, now.getTime())
+  if (!cronMatches(plan.cron, now)) return false
+  await deps.log(`firing: ${DREAMING_NAME} (${plan.cron}) for ${ctx.botName}`)
+  const prompt = buildSchedulePrompt(DREAMING_NAME, DREAMING_PROMPT, tickStamp(now))
+  const run = deps.run ?? ((c, n, l, prepared) => runSchedule(c, n, l, undefined, prepared?.prompt ? prepared : undefined))
+  try {
+    await run(ctx, DREAMING_NAME, deps.log, { prompt })
+  } catch (e) {
+    await deps.log(`schedule ${DREAMING_NAME} FAILED: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  return true
 }
 
 // Machine-level tick (one crontab line runs this every minute): walk every
@@ -357,7 +388,7 @@ export async function tickAll(
       }
       if (!isDir) continue // not cloned yet — skip, matching bash's `[ -d "$BOT_DIR" ] || exit 0`
 
-      await tickOne(ctx, { autosync: () => autosyncFn(ctx), log }, now, hooks)
+      await tickOne(ctx, { autosync: () => autosyncFn(ctx), log, roster: files.map(f => f.name) }, now, hooks)
     } catch (err) {
       // One bad bot must not stop the others' schedules; the caller still hears of it.
       const msg = `${name}: ${err instanceof Error ? err.message : String(err)}`

@@ -229,7 +229,7 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
         </div>
         {rows.length === 0 && <div className="text-xs text-faint">No schedule matches.</div>}
         <ItemGroup className="-mx-4 w-auto gap-0">
-          {rows.map(({ bot, name, last, paused, at, ran, missed, ended, invalid, human, checkStatus }) => {
+          {rows.map(({ bot, name, last, paused, at, ran, missed, ended, invalid, human, checkStatus, builtIn }) => {
             const d = last && describeRunView(last)
             const tone = invalid || missed ? RUN_TONE.err : ran ? RUN_TONE.ok : paused || ended || !d ? 'text-faint' : d.tone && RUN_TONE[d.tone]
             return (
@@ -239,7 +239,9 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex min-w-0 flex-wrap items-center gap-2">
                       <b className="run-name truncate">{name}</b>
-                      {paused && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
+                      {builtIn && <Badge variant="outline" data-testid="built-in-badge">built in</Badge>}
+                      {paused && !builtIn && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
+                      {paused && builtIn && <Badge variant="dashed" data-testid="paused-badge">{builtIn.note.startsWith('Skipped') ? 'skipped' : 'off'}</Badge>}
                       {!paused && ran && <Badge variant="outline" data-testid="done-badge">done</Badge>}
                       {!paused && missed && <Badge variant="destructive" data-testid="missed-badge">missed</Badge>}
                       {!paused && ended && <Badge variant="outline" data-testid="ended-badge">ended</Badge>}
@@ -250,7 +252,8 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                     <span className="text-xs text-faint">{botLabel(bot)}</span>
                   </div>
                   <div className={cn('run-last mt-0.5 text-xs [overflow-wrap:anywhere]', tone)}>
-                    {paused ? 'paused: it does not run by itself'
+                    {paused && builtIn ? builtIn.note
+                      : paused ? 'paused: it does not run by itself'
                       : invalid ? <><span className="run-mark inline-block w-[1em] text-center font-bold">✕</span> {invalid}</>
                         : ran ? <><span className="run-mark inline-block w-[1em] text-center font-bold">✓</span> done · {human ?? at}</>
                           : missed ? <><span className="run-mark inline-block w-[1em] text-center font-bold">○</span> missed · {human ?? at}</>
@@ -259,6 +262,7 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                                 : at && human ? human
                                   : `no runs in the last ${data.days} days`}
                   </div>
+                  {builtIn?.enabled && <div className="mt-0.5 text-xs text-faint" data-testid="built-in-note">{builtIn.note}</div>}
                 </div>
                 <Chevron bot={bot} />
               </ScheduleLink>

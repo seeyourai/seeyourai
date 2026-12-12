@@ -92,6 +92,8 @@ export interface ScheduleDetail {
   /** The file's size in bytes. */
   size: number
   lastRun?: LastRun
+  /** Not a file: a schedule seeyourai itself runs. `note` says why it is on, off or skipped. */
+  builtIn?: { note: string; enabled: boolean }
   /** The days the runs below cover. */
   days: number
   counts: Tally
