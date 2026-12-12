@@ -23,6 +23,7 @@
 // folds into "+N background events". `filter` is the chip chosen. The text from another channel
 // is plain (never markers, links or HTML) and attachments are names only.
 
+import { sendingLabel } from '../chat-composer-state.ts'
 import { useBotLabel } from '../useBotLabel.ts'
 import { namesVersion, registeredBotNames, subscribeNames } from '../bot-identity.ts'
 import { applyMention, filterMentionCandidates, mentionQueryAt, resolveMentionKey } from '../chat-mentions.ts'
@@ -605,7 +606,9 @@ export function ChatComposer({
                 aria-label={`Remove ${x.file.name}`} title="Remove">×</Button>
             </div>
           ))}
-          <span className="tiny faint">{busy ? 'Sending…' : composer ? 'Add a caption, then Send' : ''}</span>
+          {busy
+            ? <span className="tiny faint chat-sending" role="status" aria-live="polite"><span className="chat-spinner" aria-hidden="true" />{sendingLabel({ phase: 'sending', images: staged.filter(x => x.kind === 'image').length, files: staged.filter(x => x.kind !== 'image').length })}</span>
+            : <span className="tiny faint">{composer ? 'Add a caption, then Send' : ''}</span>}
         </div>
       )}
       {composer && mentionList.length > 0 && (

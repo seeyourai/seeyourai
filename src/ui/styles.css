@@ -1094,3 +1094,10 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 /* A picture in a document from another site: waits for a tap (or is only named). */
 .md-image-tap { display: block; width: 100%; min-height: 44px; margin: 4px 0; padding: 8px 10px; border: 1px dashed var(--border); border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .md-image-off { color: var(--text-dim); font-style: italic; }
+
+.chat-sending { display: inline-flex; align-items: center; gap: 6px; }
+.chat-spinner { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; animation: chat-spin .8s linear infinite; }
+@keyframes chat-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .chat-spinner { animation-duration: 2s; } }
+/* While a message is going out the box is read-only (not disabled, so it keeps focus): dim it so that shows. */
+textarea[aria-busy="true"], input[aria-busy="true"] { opacity: .55; cursor: progress; }
