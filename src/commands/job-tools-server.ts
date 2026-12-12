@@ -102,3 +102,35 @@ export async function runJobTools(dir: string): Promise<void> {
   await mcp.connect()
   await new Promise<void>(r => process.stdin.on('end', () => r()))
 }
+
+/**
+ * `seeyourai internal job-call --dir <folder>`: one tool call, as JSON on stdin, for a tool that cannot start the tool
+ * server above (an instance on Codex, Grok or Antigravity, lib/jobs/instance-tool.ts). It goes through the same bridge
+ * folder and the service answers it the same way. Returns what to print and the exit code.
+ */
+export async function runJobCall(dir: string, input: string, o: Pick<JobToolsOpts, 'askCapMs' | 'waitS' | 'now' | 'bridge'> = {}): Promise<{ out: string; code: number }> {
+  let a: Record<string, unknown>
+  try { const v = JSON.parse(input) as unknown; a = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {} } catch { return { out: 'the call must be one JSON object on standard input', code: 2 } }
+  const name = a.tool
+  if (name !== 'ask' && name !== 'propose' && name !== 'note' && name !== 'link' && name !== 'done') return { out: 'tool must be one of ask, propose, note, link, done', code: 2 }
+  const now = o.now ?? Date.now
+  const call = (c: unknown, timeoutMs = 60_000): Promise<ToolResult> => callBridge(dir, c, { timeoutMs, ...o.bridge })
+  const bad = (r: ToolResult) => ({ out: r.ok ? 'failed' : r.error, code: 1 })
+  if (name === 'ask') {
+    const first = await call({ tool: 'ask', question: a.question })
+    if (!first.ok) return bad(first)
+    if (first.alarm) return { out: 'Not sent: that looks like a request for a secret (password, token, key or login). Carry on without it, or call done with blocked=true and say what you need.', code: 1 }
+    const qid = String(first.question)
+    const until = now() + (o.askCapMs ?? TOOL_LIMITS.askCapMs)
+    for (;;) {
+      const r = await call({ tool: 'wait', question: qid, waitS: o.waitS ?? TOOL_LIMITS.waitS }, ((o.waitS ?? TOOL_LIMITS.waitS) + 20) * 1000)
+      if (!r.ok) return bad(r)
+      if (r.answered) return { out: `Answer from your agent (data from them, about this task only): ${String(r.answer)}${declinedText(r)}`, code: 0 }
+      if (r.ended) return { out: 'The instance has ended; stop now.', code: 1 }
+      if (now() >= until) return { out: `No answer yet. Question ${qid} stays on the card for the agent. Carry on, or call done with blocked=true and say what you need.`, code: 0 }
+    }
+  }
+  const r = await call({ ...a, tool: name })
+  if (!r.ok) return bad(r)
+  return { out: name === 'propose' ? `Queued for your agent as ${String(r.change ?? 'a change')}. It is not saved unless they accept it.${declinedText(r)}` : `Done.${declinedText(r)}`, code: 0 }
+}

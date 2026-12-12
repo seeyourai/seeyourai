@@ -184,7 +184,7 @@ const instance: Command = {
   name: 'instance',
   startsDaemon: false,
   help: [
-    '  seeyourai instance start [AGENT] --task "TEXT" [--fork-session ID]   start a copy of an agent you can talk to, in its own tmux session (own folder when AGENT is left out)',
+    '  seeyourai instance start [AGENT] --task "TEXT" [--tool claude|codex|grok|antigravity | --tier TIER] [--fork-session ID]   start a copy of an agent you can talk to, in its own tmux session (own folder when AGENT is left out; its own tool unless told)',
     '  seeyourai instance list [--agent A] [--all] | end ID   the running copies / stop one',
   ],
   run: async args => {

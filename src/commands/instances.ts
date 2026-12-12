@@ -19,7 +19,14 @@ import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, type Instance } from '../lib/jobs/instance.ts'
-import { toolServerCommand } from '../lib/jobs/job-command.ts'
+import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
+import { agentTool, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, otherToolArgs, otherToolEnv, parseInstanceTool, toolRefusal, type InstanceTool } from '../lib/jobs/instance-tool.ts'
+import { parseTier, readTierRoutes, TIER_ROUTES, unknownTierText } from '../lib/jobs/model-tiers.ts'
+import { pickPlacement, type Placement } from '../lib/jobs/placement.ts'
+import { loadGlobalConfig } from '../lib/channels/operator.ts'
+import type { AiSetup } from '../lib/ai-setup/types.ts'
+import { localAiSetupReader } from './ai-setup.ts'
+import { creditOf, lowCreditOf, signedOutOf } from './job-routes.ts'
 import { asksForSecret, parseToolCall, quoted, TOOL_LIMITS, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
@@ -58,6 +65,12 @@ export interface InstanceDeps {
   tmux?: InstanceTmux
   mail?: JobMail
   claudeBin?: string
+  /** The program of each other tool (default: found on PATH); tests name fakes. */
+  bins?: Partial<Record<Exclude<InstanceTool, 'claude'>, string>>
+  /** Which tool and model a tier means on this computer now (default: the tier routes, this computer's installed, signed-in tools with credit left). */
+  pickTier?: (tier: string, harness?: InstanceTool) => Promise<Placement>
+  /** This computer's tools and their meters, for the default pickTier. */
+  readAiSetup?: () => Promise<AiSetup>
   /** The launching process's environment, of which a copy gets an allowlist (default process.env). */
   env?: Record<string, string | undefined>
   /** How to run `seeyourai internal job-tools` (default: this program). */
@@ -68,7 +81,7 @@ export interface InstanceDeps {
 }
 
 export interface InstanceService {
-  start(o: { agent: string; task: string; forkSession?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
+  start(o: { agent: string; task: string; forkSession?: string; tool?: string; tier?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
   list(o?: { agent?: string; all?: boolean }): Promise<Instance[]>
   get(id: string): Promise<Instance | null>
   end(id: string, o?: { reason?: string; by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
@@ -80,6 +93,7 @@ export interface InstanceService {
   tick(): Promise<void>
 }
 
+interface StartArgs { agent: string; task: string; forkSession?: string; tool?: string; tier?: string }
 const TASK_MAX = 2000
 /** Ended records are kept this long, then removed. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
@@ -108,7 +122,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   }
 
   const botInfo = o.botInfo ?? (async (agent: string) => {
-    const ref = await resolveBotRef(agent, { botsDir, seeyouraiHome: o.home })
+    const ref = await resolveBotRef(agent, { botsDir: o.botsDir, seeyouraiHome: o.home, includeDeclared: true })
     if (!ref) return null
     const env = parseEnvFile(await readFile(botEnvPath(botsDir, ref.name), 'utf8').catch(() => ''))
     return { dir: ref.dir, ...(env.BOT_CMD ? { botCmd: env.BOT_CMD } : {}), restricted: isRestrictedBot(env, env.BOT_CMD ?? ''), declared: env as Record<string, string> }
@@ -143,6 +157,20 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   /** One line in the instance's thread, as the instance speaking. */
   const say1 = (i: Instance, text: string) => appendMessage(o.home, i.agent, i.thread, 'out', text).catch(e => log(`${i.id}: thread: ${e instanceof Error ? e.message : String(e)}`))
 
+  /** The tier's route on this computer: only the tools an instance can run on, installed, signed in, with plan left. */
+  const pickTier = o.pickTier ?? (async (tier: string, harness?: InstanceTool): Promise<Placement> => {
+    const setup = await (o.readAiSetup ?? localAiSetupReader({ home: o.home }))().catch(() => null)
+    const nowMs = now()
+    const claudeOnly = !setup
+    const installed = INSTANCE_TOOL_NAMES.filter(h => claudeOnly ? h === 'claude' : setup!.tools.some(t => (t.id === 'claude-code' ? 'claude' : t.id) === h && t.installed))
+    const credit = creditOf(setup, nowMs), low = lowCreditOf(setup, nowMs), out = signedOutOf(setup)
+    const routes = (() => { try { return readTierRoutes(loadGlobalConfig(o.home)) } catch { return TIER_ROUTES } })()
+    return pickPlacement({ tier, ...(harness ? { harness } : {}) }, [{
+      computer: 'this computer', local: true, available: true, harnesses: installed, busy: 0,
+      ...(Object.keys(credit).length ? { outOfCredit: credit } : {}), ...(Object.keys(low).length ? { lowCredit: low } : {}), ...(Object.keys(out).length ? { signedOut: out } : {}),
+    }], routes)
+  })
+
   const selfRun = (): readonly string[] => o.selfRun ?? (compiledBinary() ? [compiledBinary()!] : devCliRun(process.execPath, assets().root()))
 
   /** One start at a time per agent, across processes: a lock file around the cap check and the start. Stale after a minute. */
@@ -160,8 +188,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!held) return { ok: false, error: `another start of ${agent} is in progress: try again` }
     try { return await fn() } finally { await rm(lock, { force: true }) }
   }
-  const start = (a: { agent: string; task: string; forkSession?: string }) => withAgentLock(a.agent.trim() || '_', () => startLocked(a)) as ReturnType<typeof startLocked>
-  async function startLocked(a: { agent: string; task: string; forkSession?: string }) {
+  const start = (a: StartArgs) => withAgentLock(a.agent.trim() || '_', () => startLocked(a)) as ReturnType<typeof startLocked>
+  async function startLocked(a: StartArgs) {
     const agent = a.agent.trim()
     const task = oneLine(a.task)
     if (!agent) return { ok: false as const, error: 'name the agent: seeyourai instance start <agent> --task "…"' }
@@ -173,10 +201,31 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!info) return { ok: false as const, error: `no agent '${agent}' on this computer` }
     if (info.restricted) return { ok: false as const, error: `${agent} is a restricted agent: a copy of it would not be restricted. Instances are not made of restricted agents.` }
     if ((await all()).filter(i => i.agent === agent && i.state === 'running').length >= MAX_RUNNING_PER_AGENT) return { ok: false as const, error: `${agent} already has ${MAX_RUNNING_PER_AGENT} instances running: end one first` }
+    // The tool: named (--tool), or by tier (--tier: the tier's route, skipping a tool with no plan left), or the agent's own.
+    if (a.tool !== undefined && a.tier !== undefined) return { ok: false as const, error: 'name a tool (--tool) or a tier (--tier), not both' }
+    let tool: InstanceTool
+    let model: string | null = null
+    let tierName: string | undefined
+    if (a.tool !== undefined) {
+      const t = parseInstanceTool(a.tool)
+      if (!t) return { ok: false as const, error: `unknown tool ${JSON.stringify(a.tool)} (${INSTANCE_TOOL_NAMES.join(', ')})` }
+      tool = t
+    } else if (a.tier !== undefined) {
+      const tier = parseTier(a.tier)
+      if (!tier) return { ok: false as const, error: unknownTierText(a.tier) }
+      // A forked session is Claude Code's: only its routes are tried.
+      const pk = await pickTier(tier, a.forkSession ? 'claude' : undefined)
+      if (!pk.ok) return { ok: false as const, error: pk.error }
+      const t = parseInstanceTool(pk.harness)
+      if (!t) return { ok: false as const, error: `the ${tier} tier runs on ${pk.harness}, which an instance cannot use: pick another tier or name a tool` }
+      tool = t; model = pk.model; tierName = tier
+    } else tool = agentTool(info.declared)
+    const refused = toolRefusal(tool, { ...(a.forkSession ? { forkSession: a.forkSession } : {}) })
+    if (refused) return { ok: false as const, error: refused }
     const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const session = instanceSession(agent, id)
-    const inst: Instance = { id, agent, task, base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), questions: [] }
+    const inst: Instance = { id, agent, task, base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), tool, ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), questions: [] }
 
     // The card: on the agent's own board, in In Progress when the board has it.
     try {
@@ -189,16 +238,19 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
 
     await mkdir(dir, { recursive: true, mode: 0o700 })
     const headerFile = join(dir, `${id}.header.md`)
-    await writeFile(headerFile, instanceHeader(inst), { mode: 0o600 })
     const bridge = join(dir, `${id}.bridge`)
+    await writeFile(headerFile, instanceHeader(inst, tool === 'claude' ? undefined : { selfRun: selfRun(), bridgeDir: bridge }), { mode: 0o600 })
     await mkdir(bridge, { recursive: true, mode: 0o700 })
     await registerMailbox(o.home, inst.address)
     await createThread(o.home, agent, inst.thread)
     await appendMessage(o.home, agent, inst.thread, 'out', `Instance ${id} started for: ${task}`).catch(() => {})
 
     const toolServer = toolServerCommand({ runDir: dir, argv: [...selfRun(), 'internal', 'job-tools'], bridgeDir: bridge })
-    const args = instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, ...(a.forkSession ? { forkSession: a.forkSession } : {}) })
+    const args = tool === 'claude'
+      ? instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, ...(a.forkSession ? { forkSession: a.forkSession } : {}), model })
+      : otherToolArgs({ tool, bin: o.bins?.[tool] ?? findHarnessBin(tool === 'antigravity' ? 'agy' : tool, (o.env ?? process.env).PATH) ?? (tool === 'antigravity' ? 'agy' : tool), model, prompt: await readFile(headerFile, 'utf8') })
     const env = instanceEnv(o.env ?? process.env, info.declared ?? {}, { home: o.home, ...(process.env.SEEYOURAI_PORT ? { port: process.env.SEEYOURAI_PORT } : {}), agentDir: info.dir, agent })
+    Object.assign(env, otherToolEnv(tool))
     // The environment goes in a 0600 file the copy's shell sources and deletes: not in argv, where ps could read it.
     const envFile = join(dir, `${id}.env`)
     await writeFile(envFile, instanceEnvFile(env), { mode: 0o600 })
@@ -212,7 +264,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     }
     // Saved only now: the tick never sees a running record whose session is not up yet.
     await save(inst)
-    await cardNote(inst, `Started instance ${id}${a.forkSession ? ` (forked from session ${a.forkSession})` : ''} on brain ${base.slice(0, 12)}. Talk to it: ${inst.address}, or its thread in the dashboard. It must not write the brain.`)
+    await cardNote(inst, `Started instance ${id} on ${INSTANCE_TOOL_LABEL[tool]}${tierName ? ` (${tierName} tier${model ? `, model ${model}` : ''})` : ''}${a.forkSession ? ` (forked from session ${a.forkSession})` : ''} on brain ${base.slice(0, 12)}. Talk to it: ${inst.address}, or its thread in the dashboard. It must not write the brain.`)
     return { ok: true as const, instance: inst, command }
   }
 

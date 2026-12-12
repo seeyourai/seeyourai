@@ -1,12 +1,13 @@
 // `seeyourai instance <verb>`: copies of an agent you can talk to (lib/jobs/instance.ts).
 //
-//   start [AGENT] --task "…" [--fork-session ID]   start one (AGENT is taken from the folder you are in when left out)
+//   start [AGENT] --task "…" [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID]   start one (AGENT is taken from the folder you are in when left out)
 //   list [--agent A] [--all]                        the running ones (--all: ended too)
 //   end ID                                          stop its pane and mark it ended
 //
 // It works on this computer's own files and tmux, like `seeyourai board`: whoever can run it has the shell
 // already. The dashboard's End button is the owner-gated route (commands/instance-routes.ts).
 
+import { INSTANCE_TOOL_LABEL } from '../lib/jobs/instance-tool.ts'
 import { instanceAge } from '../lib/jobs/instance.ts'
 import { boardBot } from './board-cli.ts'
 import type { InstanceService } from './instances.ts'
@@ -40,16 +41,17 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
   const [verb, ...rest] = args
   const now = d.now ?? Date.now
   if (verb === 'start') {
-    const p = parse(rest, ['task', 'fork-session'], [])
+    const p = parse(rest, ['task', 'fork-session', 'tool', 'tier'], [])
     if (typeof p === 'string') { out(p); return 2 }
     let agent = p.pos[0]
     if (!agent) {
       try { agent = (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name } catch { out('name the agent, or run this from the agent\'s own folder: seeyourai instance start AGENT --task "…"'); return 2 }
     }
-    const r = await d.service.start({ agent, task: p.v.task ?? '', ...(p.v['fork-session'] ? { forkSession: p.v['fork-session'] } : {}) })
+    const r = await d.service.start({ agent, task: p.v.task ?? '', ...(p.v['fork-session'] ? { forkSession: p.v['fork-session'] } : {}), ...(p.v.tool ? { tool: p.v.tool } : {}), ...(p.v.tier ? { tier: p.v.tier } : {}) })
     if (!r.ok) { out(r.error); return 1 }
     const i = r.instance
     out(`Started instance ${i.id} of ${i.agent}.`)
+    out(`  tool:    ${INSTANCE_TOOL_LABEL[i.tool ?? 'claude']}${i.tier ? ` (${i.tier} tier${i.model ? `, ${i.model}` : ''})` : ''}`)
     out(`  task:    ${i.task}`)
     out(`  base:    ${i.base}`)
     out(`  mail:    ${i.address}`)
@@ -75,6 +77,6 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     out(`Ended instance ${id}.`)
     return 0
   }
-  out('usage: seeyourai instance start [AGENT] --task "…" [--fork-session ID] | list [--agent A] [--all] | end ID')
+  out('usage: seeyourai instance start [AGENT] --task "…" [--tool T | --tier T] [--fork-session ID] | list [--agent A] [--all] | end ID')
   return verb ? 2 : 0
 }

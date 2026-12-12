@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-sdk', 'exec-disclaimed'].includes(args[0] ?? ''),
+  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'job-sdk', 'exec-disclaimed'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -51,6 +51,17 @@ async function cmdInternal(args: string[]): Promise<void> {
     if (!dir) die('usage: seeyourai internal job-tools --dir <folder>')
     const { runJobTools } = await import('../commands/job-tools-server.ts')
     await runJobTools(dir)
+    return
+  }
+
+  // One tool call of an instance on a tool with no MCP tool server: JSON on stdin, the answer on stdout.
+  if (sub === 'job-call') {
+    const dir = args[1] === '--dir' ? args[2] : undefined
+    if (!dir) die('usage: seeyourai internal job-call --dir <folder>  (the call as JSON on standard input)')
+    const { runJobCall } = await import('../commands/job-tools-server.ts')
+    const r = await runJobCall(dir, await new Response(Bun.stdin.stream()).text())
+    process.stdout.write(`${r.out}\n`)
+    if (r.code) process.exitCode = r.code
     return
   }
 
