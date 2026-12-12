@@ -6,7 +6,10 @@
 //   - is the name exactly one of the job's hosts? (no addresses, no other names, no other ports)
 //   - does every address the name resolves to lie outside this computer and its private network (allow-hosts.ts)?
 // and then connects to the address it checked (never resolving the name a second time), so a name that changes its answer
-// between the check and the connection cannot lead the job inside. Every refusal is recorded: the caller fails the setup.
+// between the check and the connection cannot lead the job inside. Once the tunnel is open it reads the client's first TLS
+// message (the ClientHello) before passing a byte on, and requires its server name to be the host it was asked for, so a
+// tunnel to a listed host cannot carry a TLS session for another site behind the same address (domain fronting), and a
+// hidden (encrypted) name is refused. Every refusal is recorded: the caller fails the setup.
 
 import { createServer, connect, type Server, type Socket } from 'node:net'
 import { isInternalAddress, type HostResolver } from './allow-hosts.ts'
@@ -31,6 +34,123 @@ const MAX_HEAD = 8 * 1024
 const MAX_OPEN = 64
 const IDLE_MS = 5 * 60_000
 const CONNECT_MS = 10_000
+/** The most of a ClientHello the proxy holds before deciding (a real one is well under this). */
+export const MAX_HELLO = 16 * 1024
+/** How long a client has, after the tunnel opens, to send its ClientHello. */
+const HELLO_MS = 10_000
+/** encrypted_client_hello (RFC 9849), and the older encrypted_server_name draft: both hide the name the proxy must check. */
+const ECH_EXTENSIONS = new Set([0xfe0d, 0xffce])
+
+export type ClientHello =
+  | { kind: 'more' } // not all of it yet: read on
+  | { kind: 'hello'; sni: string | null; ech: boolean }
+  | { kind: 'bad'; why: string }
+
+/**
+ * Read the start of a TLS stream: the ClientHello, which may be split over several handshake records, and from it the
+ * server_name (host_name) and whether it carries encrypted_client_hello. Pure; anything malformed is 'bad', and anything
+ * bigger than MAX_HELLO is 'bad' too (the caller then refuses, it never waits on).
+ */
+export function readClientHello(buf: Uint8Array): ClientHello {
+  // Join the handshake fragments of the leading records.
+  const parts: Uint8Array[] = []
+  let have = 0
+  let need = -1 // the whole handshake message, header included, once known
+  let at = 0
+  while (need < 0 || have < need) {
+    if (buf.length - at < 5) return buf.length > MAX_HELLO ? { kind: 'bad', why: 'ClientHello too large' } : { kind: 'more' }
+    if (buf[at] !== 22) return { kind: 'bad', why: at === 0 ? 'not a TLS handshake' : 'record other than a handshake inside the ClientHello' }
+    if (buf[at + 1] !== 3) return { kind: 'bad', why: 'not a TLS record' }
+    const len = (buf[at + 3]! << 8) | buf[at + 4]!
+    if (len === 0 || len > 16384) return { kind: 'bad', why: 'bad TLS record length' }
+    if (at + 5 + len > MAX_HELLO) return { kind: 'bad', why: 'ClientHello too large' }
+    if (buf.length < at + 5 + len) return { kind: 'more' }
+    parts.push(buf.subarray(at + 5, at + 5 + len))
+    have += len
+    at += 5 + len
+    if (need < 0 && have >= 4) {
+      const head = joined(parts, 4)
+      if (head[0] !== 1) return { kind: 'bad', why: 'first handshake message is not a ClientHello' }
+      need = 4 + ((head[1]! << 16) | (head[2]! << 8) | head[3]!)
+      if (need > MAX_HELLO) return { kind: 'bad', why: 'ClientHello too large' }
+    }
+  }
+  if (have > need) return { kind: 'bad', why: 'more than the ClientHello in its records' }
+  return parseHelloBody(joined(parts, need).subarray(4))
+}
+
+function joined(parts: Uint8Array[], n: number): Uint8Array {
+  const out = new Uint8Array(n)
+  let o = 0
+  for (const p of parts) { if (o >= n) break; const take = p.subarray(0, n - o); out.set(take, o); o += take.length }
+  return out
+}
+
+function parseHelloBody(b: Uint8Array): ClientHello {
+  const bad = (why: string): ClientHello => ({ kind: 'bad', why })
+  let i = 2 + 32 // legacy_version, random
+  if (b.length < i + 1) return bad('ClientHello cut short')
+  i += 1 + b[i]! // session id
+  if (b.length < i + 2) return bad('ClientHello cut short')
+  i += 2 + ((b[i]! << 8) | b[i + 1]!) // cipher suites
+  if (b.length < i + 1) return bad('ClientHello cut short')
+  i += 1 + b[i]! // compression methods
+  if (i > b.length) return bad('ClientHello cut short')
+  if (i === b.length) return { kind: 'hello', sni: null, ech: false } // no extensions at all
+  if (b.length < i + 2) return bad('ClientHello cut short')
+  const extEnd = i + 2 + ((b[i]! << 8) | b[i + 1]!)
+  if (extEnd !== b.length) return bad('ClientHello extensions do not fill it')
+  i += 2
+  const seen = new Set<number>()
+  let sni: string | null = null
+  let ech = false
+  while (i < extEnd) {
+    if (extEnd - i < 4) return bad('ClientHello extension cut short')
+    const type = (b[i]! << 8) | b[i + 1]!
+    const len = (b[i + 2]! << 8) | b[i + 3]!
+    const body = b.subarray(i + 4, i + 4 + len)
+    if (i + 4 + len > extEnd) return bad('ClientHello extension cut short')
+    if (seen.has(type)) return bad('a ClientHello extension appears twice')
+    seen.add(type)
+    if (ECH_EXTENSIONS.has(type)) ech = true
+    if (type === 0) {
+      const got = serverName(body)
+      if (typeof got !== 'string') return bad(got.why)
+      sni = got
+    }
+    i += 4 + len
+  }
+  return { kind: 'hello', sni, ech }
+}
+
+/** The one host_name of a server_name extension. */
+function serverName(b: Uint8Array): string | { why: string } {
+  if (b.length < 2 || ((b[0]! << 8) | b[1]!) !== b.length - 2) return { why: 'malformed server_name' }
+  let name: string | null = null
+  for (let i = 2; i < b.length;) {
+    if (b.length - i < 3) return { why: 'malformed server_name' }
+    const type = b[i]!
+    const len = (b[i + 1]! << 8) | b[i + 2]!
+    if (i + 3 + len > b.length) return { why: 'malformed server_name' }
+    if (type === 0) {
+      if (name !== null) return { why: 'more than one server name' }
+      const raw = b.subarray(i + 3, i + 3 + len)
+      if (!len || raw.some(c => c <= 0x20 || c >= 0x7f)) return { why: 'server name is not a plain host name' }
+      name = Buffer.from(raw).toString('latin1')
+    }
+    i += 3 + len
+  }
+  return name ?? { why: 'no host name in server_name' }
+}
+
+/** Why this ClientHello may not go to `host`, or null when its server name is that host. */
+export function helloRefusal(hello: { sni: string | null; ech: boolean }, host: string): string | null {
+  if (hello.ech) return 'the TLS ClientHello hides its server name (encrypted_client_hello)'
+  if (hello.sni === null) return 'the TLS ClientHello names no server'
+  const norm = (h: string) => h.toLowerCase().replace(/\.$/, '')
+  if (norm(hello.sni) !== norm(host)) return `the TLS ClientHello names ${hello.sni.slice(0, 120)}, not ${host}`
+  return null
+}
 const systemResolver: HostResolver = async host => (await lookup(host, { all: true })).map(a => a.address)
 
 /**
@@ -121,9 +241,35 @@ export async function startEgressProxy(o: { hosts: readonly string[]; resolve?: 
         sock.on('close', () => up.destroy())
         up.setTimeout(IDLE_MS, () => up.destroy())
         sock.write('HTTP/1.1 200 Connection established\r\n\r\n')
-        if (rest.length) up.write(rest)
-        sock.pipe(up)
-        up.pipe(sock)
+        // Nothing goes on until the ClientHello is read and names this host.
+        let hello = Buffer.from(rest)
+        const shut = (why: string) => {
+          sock.removeListener('data', onHello)
+          clearTimeout(late)
+          refused.push({ host, why })
+          o.onEvent?.(`refused ${host}: ${why}`)
+          sock.destroy()
+          up.destroy()
+        }
+        const check = () => {
+          const r = readClientHello(hello)
+          if (r.kind === 'more') { if (hello.length > MAX_HELLO) shut('not a TLS ClientHello it can check (ClientHello too large)'); return }
+          if (r.kind === 'bad') { shut(`not a TLS ClientHello it can check (${r.why})`); return }
+          const no = helloRefusal(r, host)
+          if (no) { shut(no); return }
+          sock.removeListener('data', onHello)
+          clearTimeout(late)
+          sock.pause()
+          up.write(hello)
+          sock.pipe(up)
+          up.pipe(sock)
+          sock.resume()
+        }
+        const onHello = (chunk: Buffer) => { hello = Buffer.concat([hello, chunk]); check() }
+        const late = setTimeout(() => shut('no TLS ClientHello in time'), HELLO_MS)
+        sock.once('close', () => clearTimeout(late))
+        sock.on('data', onHello)
+        if (hello.length) check()
         sock.resume()
       })
     }
