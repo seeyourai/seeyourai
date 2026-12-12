@@ -11,6 +11,8 @@ export interface InstallDefaults {
   startAtLogin: boolean | null
   /** On: no agent syncs the claude.ai skills and plugins down from the account. Not set = Claude Code's own (syncs). */
   stopAccountSync: boolean | null
+  /** The nightly memory pass (lib/bot/built-in-dreaming.ts). Not set = on for agents with a memory folder, off for locked-down ones. */
+  dreaming: boolean | null
 }
 
 /** What GET /api/install-defaults answers. */

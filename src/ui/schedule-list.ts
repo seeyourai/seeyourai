@@ -19,6 +19,7 @@ export interface ListRow {
   invalid?: string | null
   human?: string
   checkStatus?: 'pending' | 'declined'
+  builtIn?: { note: string; enabled: boolean }
 }
 
 /** The part of GET /api/schedules/runs read here (api.ts ScheduleRuns has it). */
@@ -38,6 +39,7 @@ interface RunsShape {
       invalid?: string | null
       human?: string
       checkStatus?: 'pending' | 'declined'
+      builtIn?: { note: string; enabled: boolean }
     }[]
   }[]
 }
@@ -64,6 +66,7 @@ export function listRows(data: RunsShape): ListRow[] {
       ...(s.invalid ? { invalid: s.invalid } : {}),
       ...(s.human ? { human: s.human } : {}),
       ...(s.checkStatus ? { checkStatus: s.checkStatus } : {}),
+      ...(s.builtIn ? { builtIn: s.builtIn } : {}),
     })),
   )
 }

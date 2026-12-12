@@ -77,6 +77,7 @@ export const STAGES = {
   'new-agent-signed-out': { module: 'new-bot', arg: 'signed-out', host: 'demo-host', port: 4393, about: 'no agent yet, not signed in to Claude' },
   'new-agent-codex': { module: 'new-bot', arg: 'codex', host: 'demo-host', port: 4393, about: 'no agent yet, Codex available in Runs on' },
   'schedule-runs': { host: 'demo-host', port: 4394, about: 'two agents with twelve schedules: ran, no reply, an error, never reached, a quiet check, a check error, one paused, one ended, and two one-time; one has a prompt and options' },
+  'schedule-dreaming': { host: 'demo-host', port: 4394, about: 'four agents with a memory folder: the built-in nightly memory pass on (one pass finished, one hit a logged-out error), skipped for an agent with its own, and off for a locked-down one' },
   'schedule-timeline': { host: 'demo-host', port: 4394, about: 'two agents whose schedules fired this afternoon: a morning brief, a sprinkler check every five minutes, a compost reminder that was skipped' },
   'calendar-events': { host: 'demo-host', port: 4395, about: "helperbot's week: desk hours 9 to 5, a club meeting on the first Wednesday, bins every two weeks" },
   'talk-open': { host: 'demo-host', port: 4397, about: 'three agents, one on another computer, and a chat beside Telegram, mail and schedules' },

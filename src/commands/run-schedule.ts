@@ -31,6 +31,7 @@ import { windowNote } from '../lib/bot/schedule-repeat.ts'
 import { runTag } from '../lib/bot/schedule-runs.ts'
 import { mapImagePaths } from '../../channels/web/inject.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
+import { DREAMING_NAME } from '../lib/bot/built-in-dreaming.ts'
 
 export { tickStamp }
 
@@ -151,7 +152,9 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     return true
   }
   const schedFile = join(ctx.schedulesDir, `${name}.md`)
-  if (!(await Bun.file(schedFile).exists())) {
+  // The built-in nightly dreaming run has no file: it brings its own prompt.
+  const haveFile = await Bun.file(schedFile).exists()
+  if (!haveFile && !(name === DREAMING_NAME && prepared?.prompt)) {
     await log(`no schedule file: ${schedFile}`)
     return true
   }
@@ -186,7 +189,7 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     return true
   }
 
-  const text = await Bun.file(schedFile).text()
+  const text = haveFile ? await Bun.file(schedFile).text() : ''
   const body = scheduleBody(text)
   const atDate = parseAtDate(parseAtFrontmatter(text) ?? '')
   const start = atDate ?? due ?? new Date()

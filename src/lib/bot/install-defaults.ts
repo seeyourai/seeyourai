@@ -25,13 +25,14 @@ export const DEFAULT_KEYS = {
   remoteControl: 'DEFAULT_REMOTE_CONTROL',
   startAtLogin: 'DEFAULT_START_AT_LOGIN',
   stopAccountSync: 'DEFAULT_STOP_ACCOUNT_SYNC',
+  dreaming: 'DEFAULT_DREAMING',
 } as const
 
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 /** An agent's own switch to stay off while the computer's default is on. */
 export const REMOTE_CONTROL_KEY = 'BOT_REMOTE_CONTROL'
 
-export const NO_DEFAULTS: InstallDefaults = { model: null, effort: null, permissionMode: null, remoteControl: null, startAtLogin: null, stopAccountSync: null }
+export const NO_DEFAULTS: InstallDefaults = { model: null, effort: null, permissionMode: null, remoteControl: null, startAtLogin: null, stopAccountSync: null, dreaming: null }
 
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:\-[\]]{0,63}$/
 const onOff = (v: string | undefined): boolean | null => {
@@ -51,6 +52,7 @@ export function readInstallDefaults(config: Readonly<Record<string, string | und
     remoteControl: onOff(config[DEFAULT_KEYS.remoteControl]),
     startAtLogin: onOff(config[DEFAULT_KEYS.startAtLogin]),
     stopAccountSync: onOff(config[DEFAULT_KEYS.stopAccountSync]),
+    dreaming: onOff(config[DEFAULT_KEYS.dreaming]),
   }
 }
 
@@ -76,7 +78,7 @@ export function parseDefaultsPatch(body: unknown): { patch: DefaultsPatch } | { 
     if (b.permissionMode !== null && b.permissionMode !== 'auto' && b.permissionMode !== 'bypass') return { error: 'permissionMode is auto, bypass or null' }
     patch.permissionMode = b.permissionMode as PermissionChoice | null
   }
-  for (const k of ['remoteControl', 'startAtLogin', 'stopAccountSync'] as const) {
+  for (const k of ['remoteControl', 'startAtLogin', 'stopAccountSync', 'dreaming'] as const) {
     if (k in b) {
       if (b[k] !== null && typeof b[k] !== 'boolean') return { error: `${k} is true, false or null` }
       patch[k] = b[k] as boolean | null

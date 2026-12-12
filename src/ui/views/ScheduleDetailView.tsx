@@ -205,9 +205,15 @@ export function Detail({ d, actions, onChanged }: { d: ScheduleDetail; actions?:
 
       <Section title="Where it is">
         <Card className="gap-0 px-4">
-          <div className="text-xs text-dim">The file in {d.bot}'s folder (you can also edit it by hand):</div>
-          <code className={cn(MONO, 'mt-1.5 block text-fg [overflow-wrap:anywhere]')} data-testid="file">{d.file}</code>
-          <div className="mt-2 text-xs"><Link to={botTabHref(d.bot, 'memory', 'schedules')}>Open the schedules folder</Link></div>
+          {d.builtIn ? (
+            <div className="text-xs text-dim" data-testid="built-in-where">{d.builtIn.note} It is part of seeyourai, so there is no file to edit. Turn it off for this agent with BOT_DREAMING=off in its settings, or for every agent in the computer's defaults.</div>
+          ) : (
+            <>
+              <div className="text-xs text-dim">The file in {d.bot}'s folder (you can also edit it by hand):</div>
+              <code className={cn(MONO, 'mt-1.5 block text-fg [overflow-wrap:anywhere]')} data-testid="file">{d.file}</code>
+              <div className="mt-2 text-xs"><Link to={botTabHref(d.bot, 'memory', 'schedules')}>Open the schedules folder</Link></div>
+            </>
+          )}
         </Card>
       </Section>
     </SectionStack>
@@ -234,7 +240,7 @@ export function ScheduleDetailView({ bot, name }: { bot: string; name: string })
   return (
     <>
       {state.error && <div className="mb-2.5"><ErrorBox error="Can't reach the computer right now, retrying… (showing what was loaded before)" title={state.error} /></div>}
-      <Detail d={state.data} onChanged={state.reload} actions={<ScheduleActions d={state.data} onChanged={state.reload} onRemoved={setRemoved} />} />
+      <Detail d={state.data} onChanged={state.reload} actions={state.data.builtIn ? undefined : <ScheduleActions d={state.data} onChanged={state.reload} onRemoved={setRemoved} />} />
     </>
   )
 }

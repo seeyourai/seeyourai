@@ -43,6 +43,8 @@ export interface ScheduleInfo {
   check?: { words: string; payload?: string }
   /** Owner approval status when this schedule has an unapproved `when:` check. */
   checkStatus?: 'pending' | 'declined'
+  /** Not a file in the agent's folder: a schedule that seeyourai itself runs. `note` says why it is on, off or skipped. */
+  builtIn?: { note: string; enabled: boolean }
 }
 
 export interface BotSchedules {

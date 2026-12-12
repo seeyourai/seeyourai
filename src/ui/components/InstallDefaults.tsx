@@ -50,6 +50,7 @@ export function InstallDefaultsCard({ defaults, isOwner, busy, error, onSet }: {
           <Switch label="Remote Control" value={defaults.remoteControl} on="On" off="Off" disabled={busy} onChange={v => onSet({ remoteControl: v })} />
           <Switch label="Start at login" value={defaults.startAtLogin} on="On" off="Off" disabled={busy} onChange={v => onSet({ startAtLogin: v })} />
           <Switch label="Stop claude.ai skills and plugins syncing into agents" value={defaults.stopAccountSync} on="On" off="Off" disabled={busy} onChange={v => onSet({ stopAccountSync: v })} />
+          <Switch label="Nightly memory pass (dreaming) for agents with a memory folder" value={defaults.dreaming} on="On" off="Off" disabled={busy} onChange={v => onSet({ dreaming: v })} />
         </div>
         {locked && <span className="text-xs text-warn">Every agent without its own setting skips all permission checks.</span>}
         {error && <ErrorBox error={error} />}
