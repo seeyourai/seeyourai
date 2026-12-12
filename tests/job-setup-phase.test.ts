@@ -6,9 +6,11 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
+import { connect as tlsConnect } from 'node:tls'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'
+import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
 import { saveAllowedHosts } from '../src/lib/jobs/allow-hosts.ts'
 import { startEgressProxy, type Dial } from '../src/lib/jobs/egress-proxy.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
@@ -170,9 +172,11 @@ describe('the setup environment carries nothing of the worker', () => {
 
 // ------------------------------------------------------------------ the proxy
 
-/** A stand-in for a registry: plain HTTP on loopback, reached only through `dial`. */
+/** A stand-in for a registry: HTTPS on loopback (its own throwaway certificate), reached only through `dial`. The proxy
+ *  reads the ClientHello's server name, so what goes through a tunnel is real TLS. */
+const upCert = generateSelfSignedCert({ commonName: 'registry.example.org', dnsNames: ['registry.example.org'], ipAddresses: [] })
 function upstream() {
-  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: req => new Response(`package index for ${new URL(req.url).pathname}\n`) })
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', tls: { cert: upCert.cert, key: upCert.key }, fetch: req => new Response(`package index for ${new URL(req.url).pathname}\n`) })
   const dial: Dial = () => connect({ host: '127.0.0.1', port: server.port! })
   return { server, dial }
 }
@@ -180,22 +184,30 @@ function upstream() {
 const PUBLIC = '203.0.113.10' // a documentation address: not internal, never dialled (the stand-in dial ignores it)
 const resolver = (table: Record<string, string[]>) => async (h: string) => { const v = table[h]; if (!v) throw new Error('ENOTFOUND'); return v }
 
-/** Send one raw request to the proxy; the whole answer. */
-async function rawAsk(p: { port: number; url: string }, request: string, o: { auth?: boolean; host?: string } = {}): Promise<string> {
+/** Send one raw request to the proxy; the whole answer. Through a tunnel it speaks TLS naming `sni` (the CONNECT host by
+ *  default), asks the stand-in for /pkg, and adds its answer. */
+async function rawAsk(p: { port: number; url: string }, request: string, o: { auth?: boolean; host?: string; sni?: string } = {}): Promise<string> {
   // The job's credentials go in, as a client given the proxy URL sends them (unless the test is of a stranger).
   const u = new URL(p.url)
   const auth = `proxy-authorization: Basic ${Buffer.from(`${u.username}:${u.password}`).toString('base64')}\r\n`
   const nl = request.indexOf('\r\n') + 2
   const sent = o.auth === false ? request : request.slice(0, nl) + auth + request.slice(nl)
+  const sni = o.sni ?? /^CONNECT ([^\s:]+)/.exec(request)?.[1] ?? 'x'
   return await new Promise<string>((res, rej) => {
     const s = connect({ host: o.host ?? '127.0.0.1', port: p.port }, () => s.write(sent))
     let got = ''
-    s.on('data', c => {
+    const onData = (c: Buffer) => {
       got += c.toString()
-      // Through a tunnel: ask the stand-in, then read its answer.
-      if (got.startsWith('HTTP/1.1 200 Connection established\r\n\r\n') && !got.includes('package index')) s.write('GET /pkg HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n')
-    })
+      if (!got.startsWith('HTTP/1.1 200 Connection established\r\n\r\n')) return
+      s.removeListener('data', onData)
+      const t = tlsConnect({ socket: s, servername: sni, rejectUnauthorized: false }, () => t.write('GET /pkg HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n'))
+      t.on('data', d => { got += d.toString() })
+      t.on('error', () => res(got))
+      t.on('close', () => res(got))
+    }
+    s.on('data', onData)
     s.on('end', () => res(got))
+    s.on('close', () => res(got))
     s.on('error', rej)
   })
 }
@@ -313,7 +325,7 @@ describe('the setup sandbox', () => {
     if (!seatbelt) return
     const r = await rig({ hosts: ['registry.example.org'] })
     try {
-      const ok = await r.run('/usr/bin/curl -sS -p --max-time 10 http://registry.example.org:443/pkg')
+      const ok = await r.run('/usr/bin/curl -sS -k --max-time 10 https://registry.example.org/pkg')
       expect(ok.ok).toBe(true)
       expect(r.lines).toContain('package index for /pkg')
       const bad = await r.run('/usr/bin/curl -sS -p --max-time 10 http://evil.example.com:443/x; exit 0')
@@ -493,7 +505,9 @@ describe('the setup sandbox', () => {
       // Nothing of it is left: a second sweep finds nothing, and the heartbeat has stopped (read twice, a sweep apart).
       const size = () => Bun.file(join(jobDir, 'hb')).size
       const before = size()
-      expect(await killSandboxedWriters(jobDir, since)).toBe(0)
+      // A second sweep may find a PARALLEL test's sandboxed process that can write the temp folder (correctly killed), so
+      // no exact count: the proof is that the heartbeat stopped and no hopper is left.
+      await killSandboxedWriters(jobDir, since)
       expect(size()).toBe(before)
       expect(Bun.spawnSync(['pgrep', '-f', 'POSIX::setsid\\(\\); chdir']).stdout.toString().trim()).toBe('')
     }
