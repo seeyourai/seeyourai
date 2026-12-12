@@ -54,13 +54,14 @@ import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { lowCreditReason, outOfCreditReason } from '../lib/ai-setup/credit.ts'
 import { placedWords } from '../lib/jobs/run-record.ts'
-import { HARNESS_NAMES, pickPlacement, placedNote, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
+import { HARNESS_NAMES, missingNeed, NEED_FIX, NEED_WORDS, pickPlacement, placedNote, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { typedMessage } from '../lib/jobs/instance.ts'
 import { ago, BRIEFLY_AWAY_MS } from '../lib/jobs/worker-list.ts'
-import { DEFAULT_TIMEOUT_S, isFinal, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
+import { DEFAULT_TIMEOUT_S, isFinal, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, JOB_NEEDS, withRunRecord, type Job, type JobBilling, type JobHarness, type JobNeed } from '../lib/jobs/job-store.ts'
+import { hasUsableBrowser } from '../lib/jobs/browser-check.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
-import { hostname } from 'node:os'
+import { homedir, hostname, platform } from 'node:os'
 import { isWorkerPath, verifiedBodies, WORKER_API } from '../lib/jobs/worker-auth.ts'
 import { alertSelfCheckOnce, selfCheckWords } from '../lib/jobs/worker-self-check.ts'
 import { resolveAlertContext } from './ops-alert.ts'
@@ -131,6 +132,8 @@ export interface JobRouteOpts {
   fromInstance?: (req: Request) => Promise<boolean>
   /** git for the change queue's stale check; tests pass a fake. */
   brainGit?: BrainChangeOpts['brainGit']
+  /** Does this computer have a usable browser (lib/jobs/browser-check.ts)? Tests pass a fake; absent = look. */
+  localBrowser?: () => Promise<boolean>
 }
 
 /** The longest a long poll is held, in seconds. */
@@ -234,7 +237,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer') }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools') }
     const got = await o.jobs.claimNext(worker, waitOf(url), 1, features)
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
     return Response.json({
@@ -243,6 +246,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.repo ? { repo: got.job.repo } : {}),
         ...(got.job.ref ? { ref: got.job.ref } : {}),
         ...(got.job.allowHosts?.length ? { allowHosts: got.job.allowHosts } : {}),
+        ...(got.job.web ? { web: true } : {}),
         // Decided here and now, from this computer's lists: is the repo trusted to run a setup step, and which hosts may setup ask for.
         // A mark counts only for the enrollment it was made for (a name enrolled again is not trusted) and never for a job on outside input.
         ...(got.job.repo ? { setup: await setupGrantFor(homeOf(o), got.job, enrollment) } : {}),
@@ -878,6 +882,9 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   // Still nothing said: the SERVER picks (lib/jobs/placement.ts): a connected worker with a free slot and the tool the job needs
   // (Claude Code unless told), the least busy first; this computer only when no worker can take it. Naming `on` still forces one.
   let placed: Extract<Placement, { ok: true }> | undefined
+  const vn = needsOf(b.needs)
+  if (!vn.ok) return no(vn.error, 400)
+  const needs = vn.needs
   const askedWhat = placementRequest(b)
   if (!worker) {
     const pk = pickPlacement(askedWhat, await placementCandidates(o), tierRoutesOf(o))
@@ -887,6 +894,12 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   }
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
   if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}, or leave it out and the dashboard picks one', 400)
+  // A computer named outright must still have what the job needs (the placement only ever picks one that has it).
+  if (needs.length && !placed) {
+    const c = (await placementCandidates(o)).find(x => x.computer === worker)
+    const lack = missingNeed(c ?? {}, needs)
+    if (lack) return no(`${worker === LOCAL_WORKER ? 'this computer' : worker} does not report ${NEED_WORDS[lack]}, and the job needs one, so it was not started: ${NEED_FIX[lack]}, or leave out --on and a computer that has one is picked`, 409, { reason: 'no-placement' })
+  }
   // A job on this computer is a shell here, with the owner's own git credentials: the owner's hand
   // only. A bot on loopback, a no-terminal or limited device are refused (the network alone, sign-in off, is not a session and is refused here too);
   // jobs for other workers keep the full-access rule above.
@@ -1008,10 +1021,22 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   const agentHarness = harness === 'ollama' ? undefined : agentDecl?.BOT_HARNESS
   const pick = chooseRunner({ ...(asked ? { asked } : {}), ...(cardTask ? { card: cardTask } : {}), ...(agentHarness ? { agentHarness } : {}) })
   if (!pick.ok) return no(pick.error, 400)
+  // Web search (`--web`): the owner's say only, as a setup command is. It runs on Anthropic's side (no network is opened on the
+  // worker), but what the job reads could go out in a search, and what comes back is outside input. Claude Code by `claude -p` only.
+  // WebFetch is never given (Claude Code fetches the page from the worker, which could reach this computer or the LAN).
+  if (b.webFetch !== undefined && b.webFetch !== false) return no('web fetch (--web-fetch) is not available yet: Claude Code fetches each page from the worker itself, outside the job\'s sandbox, so it could reach this computer, the LAN or the tailnet. Use --web (web search, which runs on Anthropic\'s side), or --allow-host for the hosts the job must reach', 400, { reason: 'web-fetch-off' })
+  if (b.web !== undefined && typeof b.web !== 'boolean') return no('web must be true or false', 400)
+  const web = b.web === true
+  if (web) {
+    if (harness && harness !== 'claude') return no(`--web works for Claude Code jobs only: web search is a tool of Anthropic's API, and ${HARNESS_NAMES[harness]} would not have it`, 400)
+    if (label) return no('a job on outside input (an outside label) cannot be given web search', 403)
+    if (ownerSessionRefusal(ctx) !== null) return no('only the owner\'s signed-in session may give a job web search (--web). Ask the owner to run the job with --web, or to do the web part for you. No job was started', 403, { reason: 'owner-only' })
+  }
   // An API key pays for this job. Who is asking is self-declared for an agent (`bot`), so only the owner's own signed-in
   // session may start one: an agent cannot bill its own key, another agent's, or this computer's jobs key by asking.
   if (pick.runner === 'agent-sdk' && ownerSessionRefusal(ctx) !== null) return no('a job billed to an API key can only be started from the owner\'s signed-in session (the Run now button, or the dashboard): an agent cannot start one. An agent whose Runs on is the Agent SDK must send runner: claude-code to start its own jobs', 403)
   if (pick.runner === 'agent-sdk' && harness && harness !== 'claude') return no(`the Agent SDK runner runs Claude Code jobs only, not ${harness}`, 400)
+  if (pick.runner === 'agent-sdk' && web) return no('--web is not available with the Agent SDK runner: run the job with runner claude-code', 400)
   let billing: JobBilling | undefined
   if (b.billing !== undefined) {
     if (typeof b.billing !== 'string' || !(JOB_BILLINGS as readonly string[]).includes(b.billing)) return no(`billing must be one of ${JOB_BILLINGS.join(', ')}`, 400)
@@ -1026,7 +1051,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
   const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
   if (!agentRef && memory.length) return no('--memory needs the asking agent: send {bot}', 400)
   const buildPackage = agentRef
-    ? (jobId: string) => buildAgentPackage({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, primary: primaryName(), tools: JOB_TOOL_NAMES, ...(repo ? { repo: true } : {}) })
+    ? (jobId: string) => buildAgentPackage({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, primary: primaryName(), tools: JOB_TOOL_NAMES, ...(repo ? { repo: true } : {}), ...(web ? { web: true } : {}) })
     : undefined
   // An API-key job the owner pressed Run now on: refused if its caps are now higher than the ones the page showed.
   const limits = pick.runner === 'agent-sdk' ? jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}), owner: await readOwnerLimits(homeOf(o)) }) : undefined
@@ -1047,6 +1072,8 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, parsed?: 
     ...(ref ? { ref } : {}),
     ...(allowHosts.length ? { allowHosts } : {}),
     ...(setupRun ? { setupRun } : {}),
+    ...(web ? { web: true } : {}),
+    ...(needs.length ? { needs } : {}),
     ...(harness ? { harness } : {}),
     ...(model ? { model } : {}),
     ...(tier ? { tier } : {}),
@@ -1072,9 +1099,25 @@ export function tierRoutesOf(o: JobRouteOpts): TierRoutes {
   try { return readTierRoutes(loadGlobalConfig(homeOf(o))) } catch { return TIER_ROUTES }
 }
 
+/** What a job needs of its computer (`needs`: one name or a list, each one of JOB_NEEDS); none when absent. */
+export function needsOf(raw: unknown): { ok: true; needs: JobNeed[] } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, needs: [] }
+  const list = typeof raw === 'string' ? raw.split(',') : Array.isArray(raw) ? raw : null
+  if (!list || list.length > JOB_NEEDS.length * 2) return { ok: false, error: `needs must be one of ${JOB_NEEDS.join(', ')}, or a list of them` }
+  const out: JobNeed[] = []
+  for (const x of list) {
+    const n = typeof x === 'string' ? x.trim().toLowerCase() : ''
+    if (!(JOB_NEEDS as readonly string[]).includes(n)) return { ok: false, error: `unknown need '${typeof x === 'string' ? x.trim().slice(0, 40) : String(x)}' (${JOB_NEEDS.join(', ')})` }
+    if (!out.includes(n as JobNeed)) out.push(n as JobNeed)
+  }
+  return { ok: true, needs: out }
+}
+
 function placementRequest(b: Record<string, unknown>): PlacementRequest {
   const h = typeof b.harness === 'string' && b.harness.trim() ? normalizeJobHarness(b.harness) ?? b.harness.trim() : undefined
+  const vn = needsOf(b.needs)
   return {
+    ...(vn.ok && vn.needs.length ? { needs: vn.needs } : {}),
     ...(typeof b.tier === 'string' && b.tier.trim() ? { tier: b.tier.trim() } : {}),
     ...(typeof b.model === 'string' && b.model.trim() ? { model: b.model.trim() } : {}),
     ...(h ? { harness: h } : {}),
@@ -1126,17 +1169,18 @@ export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCan
     const out = signedOutOf(setup)
     return { ...c, ...(Object.keys(credit).length ? { outOfCredit: credit } : {}), ...(Object.keys(low).length ? { lowCredit: low } : {}), ...(Object.keys(out).length ? { signedOut: out } : {}) }
   }
+  const localBrowser = await (o.localBrowser ?? (() => hasUsableBrowser({ env: process.env, userHome: homedir(), platform: platform() })))().catch(() => false)
   const open = await o.jobs.list()
   const busyOn = (w: string) => open.filter(j => j.worker === w && (j.status === 'claimed' || j.status === 'running')).length
   if (!o.localJobs) {
     // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
-    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true }, localCredit, localSetup))
+    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, browser: localBrowser }, localCredit, localSetup))
   } else {
     const st = await o.localJobs.status()
     // Auto: room on the machine now (null: it could not be read, so one job at a time).
     const free = st.room === null || st.room === undefined ? st.running.length === 0 : st.room > 0
     out.push(withCredit({
-      computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length,
+      computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length, browser: localBrowser,
       available: st.enabled && free,
       ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: 'has no room now (memory or CPU)' } : {}),
     }, localCredit, localSetup))
@@ -1160,6 +1204,7 @@ export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCan
     // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
     out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy,
+      ...(cached.info?.browser === true ? { browser: true } : {}),
       available: cached.connected, ...(away ? { unavailable: away } : {}), ...(queueable ? { queueable: true } : {}),
     }, known ? creditOf(cached.info?.aiSetup, nowMs) : {}, known ? cached.info?.aiSetup : null))
   }

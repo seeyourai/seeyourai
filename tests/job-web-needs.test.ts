@@ -1,0 +1,252 @@
+// Research jobs (SYA-619): `job run --web` gives a job web search on the owner's say only, and `job run --needs browser`
+// places it only on a computer that reports a usable headless browser. Invented names, temp homes, no network, no ports.
+
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { authDir } from '../src/lib/access/auth-store.ts'
+import { jobHeader, WEB_UNTRUSTED_LINE } from '../src/lib/jobs/agent-package.ts'
+import { hasUsableBrowser, isPlaywrightChromium, playwrightBrowserDirs } from '../src/lib/jobs/browser-check.ts'
+import { checkInit } from '../src/lib/jobs/init-guard.ts'
+import { buildJobCommand, jobArgs, jobSettings, jobToolList, JOB_TOOLS, WEB_TOOLS } from '../src/lib/jobs/job-command.ts'
+import { createJobService } from '../src/lib/jobs/job-files.ts'
+import { newJob } from '../src/lib/jobs/job-store.ts'
+import { pickPlacement, type PlacementCandidate } from '../src/lib/jobs/placement.ts'
+import { parseWorkerInfo } from '../src/lib/jobs/worker-commands.ts'
+import { consumeInvite, createInvite } from '../src/lib/jobs/worker-tokens.ts'
+import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
+import { jobRoutes, needsOf } from '../src/commands/job-routes.ts'
+import { runJobCli, statusLine } from '../src/commands/job-cli.ts'
+
+const temps: string[] = []
+const temp = async (tag: string) => { const d = await realpath(await mkdtemp(join(tmpdir(), `syai-webneeds-${tag}-`))); temps.push(d); return d }
+afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
+
+const owner = { access: 'full', via: 'session', signIn: true, scope: 'owner' } as const
+const agent = { access: 'full', via: 'loopback' } as const
+const toolsOf = (args: string[]) => args[args.indexOf('--tools') + 1]
+
+// ------------------------------------------------------------------ the tools a job gets
+
+describe('the tools list with and without --web', () => {
+  test('without --web: the base set, no web tool at all', () => {
+    expect(toolsOf(jobArgs('/bin/claude', '/run/s.json'))).toBe(JOB_TOOLS)
+    expect(toolsOf(jobArgs('/bin/claude', '/run/s.json', undefined, undefined, undefined, false, '/pkg'))).toBe(`${JOB_TOOLS},Skill`)
+    const allow = (jobSettings({ jobDir: '/w/j', privateDirs: [] }) as { permissions: { allow: string[] } }).permissions.allow
+    expect(allow.some(a => a.startsWith('Web'))).toBe(false)
+  })
+
+  test('with --web: WebSearch is added to --tools and to the allow list; WebFetch never', () => {
+    expect(WEB_TOOLS).toEqual(['WebSearch'])
+    expect(jobToolList({ web: true })).toBe(`${JOB_TOOLS},WebSearch`)
+    expect(toolsOf(jobArgs('/bin/claude', '/run/s.json', undefined, undefined, undefined, false, '/pkg', true))).toBe(`${JOB_TOOLS},Skill,WebSearch`)
+    const cmd = buildJobCommand({ harness: 'claude', bin: '/bin/claude', prompt: 'x', settingsFile: '/run/s.json', ambient: {}, web: true })
+    expect(toolsOf(cmd.args)).toBe(`${JOB_TOOLS},WebSearch`)
+    expect(cmd.args.join(' ')).not.toContain('WebFetch')
+    const st = jobSettings({ jobDir: '/w/j', privateDirs: [], web: true }) as { permissions: { allow: string[] }; sandbox: Record<string, unknown> }
+    expect(st.permissions.allow).toContain('WebSearch')
+    expect(st.permissions.allow).not.toContain('WebFetch')
+    // No network is opened for it: the Bash sandbox keeps no host list.
+    expect(st.sandbox.network).toBeUndefined()
+  })
+
+  test('an Ollama job is never given web search (a local model has no such tool)', () => {
+    expect(() => buildJobCommand({ harness: 'ollama', bin: '/bin/claude', prompt: 'x', settingsFile: '/s', model: 'm', ambient: {}, ollama: { url: 'http://127.0.0.1:11434', configDir: '/c' }, web: true })).toThrow('Claude Code jobs only')
+  })
+
+  test('the start-up check lets WebSearch through only for a --web job, and WebFetch never', () => {
+    const base = { type: 'system', subtype: 'init', mcp_servers: [], tools: ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Write', 'WebSearch'], sandbox_enabled: true, permissionMode: 'dontAsk', apiKeySource: 'none', claude_code_version: '2.1.346', plugins: [], agents: [], slash_commands: [], skills: [] }
+    expect(checkInit(base, { withTools: false, localNames: [] })).toMatchObject({ ok: false, why: expect.stringContaining('WebSearch') })
+    expect(checkInit(base, { withTools: false, localNames: [], web: true }).ok).toBe(true)
+    expect(checkInit({ ...base, tools: [...base.tools, 'WebFetch'] }, { withTools: false, localNames: [], web: true })).toMatchObject({ ok: false, why: expect.stringContaining('WebFetch') })
+  })
+
+  test('the standing instructions say web content is untrusted data, only for a --web job', () => {
+    expect(jobHeader('helperbot', { now: 0, web: true })).toContain(WEB_UNTRUSTED_LINE)
+    expect(WEB_UNTRUSTED_LINE).toContain('untrusted data')
+    expect(jobHeader('helperbot', { now: 0 })).not.toContain('web search')
+  })
+
+  test('job status says web: on, and what the job needs', () => {
+    const j = newJob({ id: 'j-web001', worker: 'demo-linux', prompt: 'x', web: true, needs: ['browser'] }, 0)
+    expect(statusLine(j, { tz: 'UTC' })).toContain('web: on')
+    expect(statusLine(j, { tz: 'UTC' })).toContain('needs: browser')
+    expect(statusLine(newJob({ id: 'j-web002', worker: 'demo-linux', prompt: 'x' }, 0), { tz: 'UTC' })).not.toContain('web:')
+  })
+})
+
+// ------------------------------------------------------------------ who may ask for --web
+
+async function routes(o: { browsers?: Record<string, boolean>; localBrowser?: boolean } = {}) {
+  const home = await temp('routes')
+  const aDir = authDir(home)
+  for (const name of ['demo-linux', 'demo-mac']) {
+    const inv = await createInvite(aDir, name, Date.now())
+    if (!inv.ok) throw new Error(inv.error)
+    const en = await consumeInvite(aDir, inv.token, { nodeId: name, publicKey: newWorkerKeys().publicKey }, Date.now())
+    if (!en.ok) throw new Error(en.error)
+  }
+  const jobs = createJobService({ home, authDirPath: aDir, botDir: async () => null, localEnabled: async () => true })
+  // Both workers connected, each with Claude Code; the browser is what each one's info report says.
+  const workerCommands = o.browsers ? {
+    cachedInfo: async (name: string) => ({ info: { harnesses: { claude: true, antigravity: false, grok: false, codex: false, ollama: false }, ...(name in o.browsers! ? { browser: o.browsers![name] } : {}) }, lastSeen: Date.now(), connected: true }),
+  } : undefined
+  const call = async (method: string, path: string, body: object | undefined, ctx: object) => {
+    const req = new Request(`http://x${path}`, { method, ...(body ? { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } } : {}) })
+    const r = (await jobRoutes(req, new URL(req.url), ctx, { seeyouraiHome: home, jobs, identify: async () => null, fromJob: async () => false, localBrowser: async () => o.localBrowser ?? false, ...(workerCommands ? { workerCommands: workerCommands as never } : {}) }))!
+    return { status: r.status, body: (await r.json()) as Record<string, unknown> }
+  }
+  return { home, aDir, jobs, post: (path: string, body: object, ctx: object) => call('POST', path, body, ctx) }
+}
+
+describe('--web is the owner\'s', () => {
+  test('the owner\'s signed-in session: accepted and recorded; an agent: refused, told to ask the owner', async () => {
+    const t = await routes()
+    const job = { on: 'demo-linux', prompt: 'find public fares for a trip' }
+    const byAgent = await t.post('/api/jobs', { ...job, web: true }, agent)
+    expect([byAgent.status, byAgent.body.reason]).toEqual([403, 'owner-only'])
+    expect(String(byAgent.body.error)).toContain('Ask the owner')
+    const ok = await t.post('/api/jobs', { ...job, web: true }, owner)
+    expect(ok.status).toBe(201)
+    expect((ok.body.job as { web?: boolean }).web).toBe(true)
+    // Without --web nothing is recorded, and an agent may start it.
+    const plain = await t.post('/api/jobs', job, agent)
+    expect(plain.status).toBe(201)
+    expect((plain.body.job as { web?: boolean }).web).toBeUndefined()
+    expect((await t.post('/api/jobs', { ...job, web: false }, agent)).status).toBe(201)
+  })
+
+  test('never for outside input, another tool or the API-key runner; WebFetch is refused for everyone', async () => {
+    const t = await routes()
+    const job = { on: 'demo-linux', prompt: 'x' }
+    expect((await t.post('/api/jobs', { ...job, web: true, outside: 'mail' }, owner)).status).toBe(403)
+    expect((await t.post('/api/jobs', { ...job, web: true, harness: 'codex' }, owner)).status).toBe(400)
+    expect((await t.post('/api/jobs', { ...job, web: true, harness: 'ollama' }, owner)).status).toBe(400)
+    expect((await t.post('/api/jobs', { ...job, web: 'yes' }, owner)).status).toBe(400)
+    expect((await t.post('/api/jobs', { ...job, web: true, runner: 'agent-sdk' }, owner)).status).toBe(400)
+    const fetch = await t.post('/api/jobs', { ...job, web: true, webFetch: true }, owner)
+    expect([fetch.status, fetch.body.reason]).toEqual([400, 'web-fetch-off'])
+    expect(String(fetch.body.error)).toContain('LAN')
+  })
+
+  test('a worker too old to give web search ends the job with that reason instead of running it without', async () => {
+    const t = await routes()
+    const made = await t.post('/api/jobs', { on: 'demo-linux', prompt: 'x', web: true }, owner)
+    const id = (made.body.job as { id: string }).id
+    expect(await t.jobs.claimNext('demo-linux', 0, 1, { package: true, packageV2: true, tools: true, sdk: true, instance: true, steer: true, web: false })).toBeNull()
+    const ended = await t.jobs.get(id)
+    expect(ended?.status).toBe('failed')
+    expect(ended?.result).toContain('too old to give it')
+  })
+
+  test('a worker that says it gives web search gets the job, with web on', async () => {
+    const t = await routes()
+    await t.post('/api/jobs', { on: 'demo-linux', prompt: 'x', web: true }, owner)
+    const got = await t.jobs.claimNext('demo-linux', 0, 1, { package: true, packageV2: true, tools: true, sdk: true, instance: true, steer: true, web: true })
+    expect(got?.job.web).toBe(true)
+  })
+
+  test('the CLI refuses --web from an agent before asking, and --web-fetch from anyone', async () => {
+    for (const [args, env, words] of [
+      [['--web'], { BOT_NAME: 'helperbot' }, 'only the owner can give a job web search'],
+      [['--web-fetch'], {}, '--web-fetch is not available yet'],
+    ] as const) {
+      const out: string[] = []
+      const code = await runJobCli(['run', '--on', 'demo-linux', ...args, '--detach', 'x'], {
+        home: await temp('cli'), port: 1, env, cwd: '/', write: (s: string) => { out.push(s) }, owner: async () => 'ours' as const,
+        fetch: async () => { throw new Error('the daemon must not be asked') },
+      } as never)
+      expect(code).not.toBe(0)
+      expect(out.join('')).toContain(words)
+      expect(out.join('')).toContain('No job was started')
+    }
+  })
+})
+
+// ------------------------------------------------------------------ needs: browser
+
+const cand = (computer: string, o: Partial<PlacementCandidate> = {}): PlacementCandidate => ({ computer, harnesses: ['claude'], busy: 0, available: true, ...o })
+
+describe('placement with needs browser', () => {
+  test('only a computer that reports a browser is picked, even when it is busier', () => {
+    const p = pickPlacement({ needs: ['browser'] }, [cand('demo-linux'), cand('demo-mac', { busy: 3, browser: true }), cand('this', { local: true })])
+    expect(p).toMatchObject({ ok: true, computer: 'demo-mac' })
+    // Without the need, the least busy wins as before.
+    expect(pickPlacement({}, [cand('demo-linux'), cand('demo-mac', { busy: 3, browser: true })])).toMatchObject({ ok: true, computer: 'demo-linux' })
+  })
+
+  test('none has one: refused at once, saying what is missing and how to add it', () => {
+    const p = pickPlacement({ needs: ['browser'] }, [cand('demo-linux'), cand('demo-mac', { browser: false })])
+    expect(p.ok).toBe(false)
+    expect((p as { error: string }).error).toContain('No computer has a usable browser')
+    expect((p as { error: string }).error).toContain('playwright install chromium')
+  })
+
+  test('the one with a browser is away for a moment: the job waits in its queue for it', () => {
+    const p = pickPlacement({ needs: ['browser'] }, [cand('demo-linux'), cand('demo-mac', { browser: true, available: false, queueable: true, unavailable: 'is not connected (last seen 1m ago)' })])
+    expect(p).toMatchObject({ ok: true, computer: 'demo-mac' })
+    expect((p as { reason: string }).reason).toContain('waits in its queue')
+  })
+
+  test('the one with a browser lacks the tool asked for: the refusal says only browser computers were looked at', () => {
+    const p = pickPlacement({ needs: ['browser'], harness: 'codex' }, [cand('demo-linux', { harnesses: ['claude', 'codex'] }), cand('demo-mac', { browser: true })])
+    expect(p.ok).toBe(false)
+    expect((p as { error: string }).error).toContain('only computers with a usable browser')
+  })
+
+  test('needs is checked: one name or a list of known ones', () => {
+    expect(needsOf(undefined)).toEqual({ ok: true, needs: [] })
+    expect(needsOf('browser')).toEqual({ ok: true, needs: ['browser'] })
+    expect(needsOf(['browser', 'Browser'])).toEqual({ ok: true, needs: ['browser'] })
+    expect(needsOf('gpu').ok).toBe(false)
+    expect(needsOf(3).ok).toBe(false)
+  })
+
+  test('through the API: placed on the worker with a browser; a named one without is refused; none = refused with the reason', async () => {
+    const t = await routes({ browsers: { 'demo-mac': true } })
+    const placed = await t.post('/api/jobs', { prompt: 'x', needs: 'browser' }, agent)
+    expect(placed.status).toBe(201)
+    expect(placed.body.job).toMatchObject({ worker: 'demo-mac', needs: ['browser'] })
+    const named = await t.post('/api/jobs', { on: 'demo-linux', prompt: 'x', needs: ['browser'] }, agent)
+    expect([named.status, named.body.reason]).toEqual([409, 'no-placement'])
+    expect(String(named.body.error)).toContain('demo-linux does not report a usable browser')
+    expect((await t.post('/api/jobs', { on: 'demo-mac', prompt: 'x', needs: 'browser' }, agent)).status).toBe(201)
+    expect((await t.post('/api/jobs', { prompt: 'x', needs: 'gpu' }, agent)).status).toBe(400)
+
+    const none = await routes({ browsers: { 'demo-mac': false } })
+    const r = await none.post('/api/jobs', { prompt: 'x', needs: 'browser' }, agent)
+    expect([r.status, r.body.reason]).toEqual([409, 'no-placement'])
+    expect(String(r.body.error)).toContain('No computer has a usable browser')
+  })
+})
+
+describe('the worker reports a usable browser', () => {
+  test('Playwright\'s Chromium or headless shell in its browsers folder, or chrome-headless-shell on the PATH', async () => {
+    const at = (names: Record<string, string[]>, bin: string | null = null) => hasUsableBrowser({
+      env: {}, userHome: '/home/demo', platform: 'linux', list: async d => { if (!(d in names)) throw new Error('ENOENT'); return names[d]! }, which: () => bin,
+    })
+    expect(await at({})).toBe(false)
+    expect(await at({ '/home/demo/.cache/ms-playwright': ['ffmpeg-1011', 'firefox-1466'] })).toBe(false)
+    expect(await at({ '/home/demo/.cache/ms-playwright': ['chromium_headless_shell-1179'] })).toBe(true)
+    expect(await at({ '/home/demo/.cache/ms-playwright': ['chromium-1179'] })).toBe(true)
+    expect(await at({}, '/usr/local/bin/chrome-headless-shell')).toBe(true)
+    expect(isPlaywrightChromium('chromium-tip-of-tree-1')).toBe(false)
+  })
+
+  test('where Playwright keeps them, per system and by PLAYWRIGHT_BROWSERS_PATH', () => {
+    expect(playwrightBrowserDirs({ env: {}, userHome: '/Users/demo', platform: 'darwin' })).toEqual(['/Users/demo/Library/Caches/ms-playwright'])
+    expect(playwrightBrowserDirs({ env: { XDG_CACHE_HOME: '/x/cache' }, userHome: '/home/demo', platform: 'linux' })).toEqual(['/x/cache/ms-playwright'])
+    expect(playwrightBrowserDirs({ env: { PLAYWRIGHT_BROWSERS_PATH: '/opt/pw' }, userHome: '/home/demo', platform: 'linux' })).toEqual(['/opt/pw'])
+    expect(playwrightBrowserDirs({ env: { PLAYWRIGHT_BROWSERS_PATH: '0' }, userHome: '/home/demo', platform: 'linux' })).toEqual(['/home/demo/.cache/ms-playwright'])
+  })
+
+  test('the info report keeps browser when it is a boolean, and an older report without it still reads', () => {
+    const report = { version: '1.0.0', os: { platform: 'Linux', release: '1', arch: 'x64' }, cpuCores: 4, memory: { totalBytes: 1, freeBytes: 1 }, disk: null, harnesses: { claude: true, antigravity: false, grok: false, codex: false, ollama: false }, agents: [], uptimeSec: 1, collectedAt: 1 }
+    expect(parseWorkerInfo({ ...report, browser: true })?.browser).toBe(true)
+    expect(parseWorkerInfo({ ...report, browser: false })?.browser).toBe(false)
+    expect(parseWorkerInfo(report)).not.toBeNull()
+    expect(parseWorkerInfo(report)?.browser).toBeUndefined()
+    expect(parseWorkerInfo({ ...report, browser: 'yes' })?.browser).toBeUndefined()
+  })
+})

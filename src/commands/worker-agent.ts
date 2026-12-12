@@ -40,7 +40,8 @@ import type { JobTokens, RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { redactSecrets } from '../lib/harness/sdk.ts'
 import { withToolReminder, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPackage } from '../lib/jobs/job-store.ts'
-import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '../lib/jobs/agent-package.ts'
+import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../lib/jobs/agent-package.ts'
+import { hasUsableBrowser } from '../lib/jobs/browser-check.ts'
 import { clearSelfCheck, ensureSelfCheck, readSelfCheck, type SelfCheckRun } from '../lib/jobs/worker-self-check.ts'
 import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, WORKER_EXTRA_COMMANDS, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, type WorkerInspect } from '../lib/jobs/worker-inspect.ts'
@@ -536,6 +537,8 @@ export interface WorkerJobPayload {
   ref?: string
   /** Hosts the job's sandbox may reach; none when absent. */
   allowHosts?: string[]
+  /** The owner's `job run --web`: the job has web search (WEB_TOOLS), a Claude Code job only. */
+  web?: boolean
   /** A repo job: whether the computer that queued it trusts the repo to run a setup step, and with what (lib/jobs/setup-phase.ts). */
   setup?: SetupGrant
   /** The primary says the owner marked this computer trusted (lib/jobs/trusted-computers.ts): the agent gets normal network. Never decided here. */
@@ -635,7 +638,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools' } })
       } catch (e) {
         d.onJobLoop?.('failed')
         if (loopAc.signal.aborted) return
@@ -661,7 +664,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; web?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -701,6 +704,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           ...(typeof j.repo === 'string' ? { repo: j.repo } : {}),
           ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
           ...(allowHostsOf(j.allowHosts).length ? { allowHosts: allowHostsOf(j.allowHosts) } : {}),
+          ...(j.web === true ? { web: true } : {}),
           ...(typeof j.repo === 'string' && setupGrantOf(j.setup) ? { setup: setupGrantOf(j.setup)! } : {}),
           ...(trustedComputerOf(j.trustedComputer) ? { trustedComputer: true as const } : {}),
           ...(harness ? { harness } : {}),
@@ -1035,6 +1039,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await failEarly('a live instance runs on Claude Code from an agent package only (no repo, no API-key runner)')
     return 'ok'
   }
+  // Web search is a tool of Anthropic's API, given to Claude Code by `claude -p` only: never dropped without a word.
+  if (job.web && (harness !== 'claude' || sdk || persistent)) {
+    await failEarly('web search (--web) is for Claude Code jobs run with claude -p only (not an instance, the API-key runner or another tool)')
+    return 'ok'
+  }
   if (persistent && !link.inbox) {
     await failEarly('a live instance needs an inbox to be sent messages through')
     return 'ok'
@@ -1212,10 +1221,13 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (openProxy) setup.step('Network: normal for this job (trusted computer): any public host over HTTPS, nothing on this computer or its network')
     } else if (job.trustedComputer === true) setup.step(`Trusted computer, but ${harness} jobs keep a closed network (only Claude Code's sandbox can be opened)`)
     // A job that may reach the network gets the rest of the user's home closed too (homeDenyEntries).
+    // So does a job with web search: what it reads could go out in a search, so it reads as little of the home as one with network.
+    const web = job.web === true
     const allowHosts = allowHostsOf(job.allowHosts)
-    const { privateDirs, otherJobSet, closedRoots, denyGlobs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null)
+    const { privateDirs, otherJobSet, closedRoots, denyGlobs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null || web)
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
-    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}) })
+    if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
+    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}) })
     // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
     if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
     await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile) : settings, null, 2), { mode: 0o600 })
@@ -1246,7 +1258,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     }
 
     // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
-    const taskText = toolServer && !persistent ? withToolReminder(job.prompt) : job.prompt
+    // A web job with no agent package (whose instructions say it) is told in its task that what the web returns is data.
+    const prompt = web && !pkgDir ? `${WEB_UNTRUSTED_LINE}\n\n${job.prompt}` : job.prompt
+    const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
     // The job's own temp folder, inside its folder (the only place its sandbox writes): TMPDIR, TMP and TEMP point there, so a
     // repo's own tests can make temp files. Made after the checkout, which needs an empty folder.
@@ -1267,6 +1281,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           promptFile,
           ...(pluginDir ? { pluginDir } : {}),
           ...(persistent || steer ? { streamInput: true } : {}),
+          ...(web ? { web: true } : {}),
           ...(toolServer ? { toolServer } : {}),
           ...(grok ? { grok } : {}),
           tmpDir,
@@ -1362,7 +1377,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
             const namesNow = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots)
             const localNames = namesBefore && namesNow ? [...new Set([...namesBefore, ...namesNow])] : undefined
             if (!localNames) { guardStop('a skill, agent or command folder could not be read, so user files could not be ruled out'); return false }
-            const c = checkInit(o, { withTools: !!toolServer, localNames, syncedNames: [...syncedNames], ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}) })
+            const c = checkInit(o, { withTools: !!toolServer, localNames, syncedNames: [...syncedNames], ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}), ...(web ? { web: true } : {}) })
             if (typeof o.model === 'string') modelUsed = o.model.slice(0, 120)
             if (typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
             if (!c.ok) { guardStop(c.why); return false }
@@ -1644,6 +1659,7 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
     collectedAt: now(),
     ...await readSelfCheck(d.home).then(r => r ? { selfCheck: { status: r.status, version: r.version, ...(r.reason ? { reason: r.reason } : {}) } } : {}),
     commands: [...WORKER_EXTRA_COMMANDS],
+    browser: await hasUsableBrowser({ env: d.env, userHome: d.userHome, platform: platform() }),
   }
 }
 

@@ -204,6 +204,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         ...(job.repo ? { repo: job.repo } : {}),
         ...(job.ref ? { ref: job.ref } : {}),
         ...(job.allowHosts?.length ? { allowHosts: job.allowHosts } : {}),
+        ...(job.web ? { web: true } : {}),
         // This computer's trust, for a job the owner or the owner's agents started (never one on outside input).
         ...(job.repo ? { setup: await setupGrantFor(o.home, job) } : {}),
         ...(await jobTrustedComputer(o.home, { worker: LOCAL_WORKER, ...(job.outside ? { outside: job.outside } : {}) }) ? { trustedComputer: true as const } : {}),

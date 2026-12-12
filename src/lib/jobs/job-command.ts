@@ -32,8 +32,15 @@ export const JOB_TOOLS_SERVER_NAME = 'job'
 
 export { MAX_ALLOW_HOSTS, validateAllowHosts } from './allow-hosts.ts'
 
-/** The tools a job gets. No WebFetch/WebSearch in step 1 (owner's call to widen). */
+/** The tools a job gets. Web search only when the owner starts it with --web (WEB_TOOLS); WebFetch never, for now. */
 export const JOB_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
+/**
+ * What `job run --web` adds: WebSearch, which runs on Anthropic's side (the search is made by the API, not by the worker), so
+ * no network is opened on the worker. NOT WebFetch: Claude Code fetches that page from the worker itself, outside the Bash
+ * sandbox and its host list, so it could reach this computer, the LAN or the tailnet. It stays off until its fetches can be
+ * held to public hosts (docs/WORKERS.md, "Web search").
+ */
+export const WEB_TOOLS: readonly string[] = ['WebSearch']
 /** Added to the list only when the agent's skills plugin is given (--plugin-dir): the model needs it to use a skill. */
 export const SKILL_TOOL = 'Skill'
 /** The name of the plugin the agent package's skills are loaded from; each skill is `<this>:<skill>`. */
@@ -90,7 +97,12 @@ export function findHarnessBin(bin: string, pathEnv: string | undefined = proces
  * (lib/jobs/agent-package.ts) is given the one safe way: `--append-system-prompt-file` naming a file in a READ-ONLY
  * folder outside the job's folder.
  */
-export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string, toolServer?: JobToolServer, streamInput?: boolean, pluginDir?: string): string[] {
+/** The `--tools` list of a Claude Code job: the base set, the Skill tool with the agent's skills, web search with --web. */
+export function jobToolList(o: { skills?: boolean; web?: boolean } = {}): string {
+  return [JOB_TOOLS, ...(o.skills ? [SKILL_TOOL] : []), ...(o.web ? WEB_TOOLS : [])].join(',')
+}
+
+export function jobArgs(claudeBin: string, settingsFile: string, model?: string, promptFile?: string, toolServer?: JobToolServer, streamInput?: boolean, pluginDir?: string, web?: boolean): string[] {
   return [
     claudeBin, '-p',
     // An instance keeps its stdin open and is sent turns as stream-json messages; a job's prompt is all of its input.
@@ -100,7 +112,7 @@ export function jobArgs(claudeBin: string, settingsFile: string, model?: string,
     '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: toolServer ? { [JOB_TOOLS_SERVER_NAME]: { command: toolServer.command, args: toolServer.args } } : {} }),
     '--setting-sources', '', // none: only the file below
     '--settings', settingsFile,
-    '--tools', pluginDir ? `${JOB_TOOLS},${SKILL_TOOL}` : JOB_TOOLS,
+    '--tools', jobToolList({ skills: !!pluginDir, web: !!web }),
     '--permission-mode', 'dontAsk',
     '--permission-prompts', 'none',
     '--no-session-persistence',
@@ -294,8 +306,10 @@ const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
  * allow rule names it (the job's folder and package), and in `dontAsk` mode everything else is refused. So Glob and Grep are
  * never allowed bare: a bare allow let Grep read a later job's checkout.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean }): Record<string, unknown> {
   const deny = o.privateDirs.flatMap(d => [`Read(${abs(d)})`, `Edit(${abs(d)})`, `Write(${abs(d)})`])
+  // WebFetch fetches from the worker itself (it could reach this computer or its network): never given, and denied by name too.
+  deny.push('WebFetch')
   // The agent package: readable, never writable (permissions and sandbox both say so).
   if (o.packageDir) deny.push(`Edit(${abs(o.packageDir)})`, `Write(${abs(o.packageDir)})`)
   // The checkout's git settings, hooks and pointers elsewhere: never written by the job (git and the worker read them later).
@@ -308,7 +322,7 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
   return {
     permissions: {
       defaultMode: 'dontAsk',
-      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : []), ...(o.skills ? [`Skill(${SKILLS_PLUGIN_NAME}:*)`] : [])],
+      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : []), ...(o.skills ? [`Skill(${SKILLS_PLUGIN_NAME}:*)`] : []), ...(o.web ? WEB_TOOLS : [])],
       deny,
     },
     sandbox: {
@@ -385,6 +399,8 @@ export function buildJobCommand(o: {
   grok?: { home: string; profile: string }
   /** An instance (claude only): turns come in on stdin as stream-json. */
   streamInput?: boolean
+  /** `job run --web` (claude only): the job also gets WEB_TOOLS. */
+  web?: boolean
   /** The job's own temp folder (jobTmpDir): TMPDIR, TMP and TEMP point there, for every harness. */
   tmpDir?: string
 }): { args: string[]; env: Record<string, string>; stdin?: string } {
@@ -395,8 +411,10 @@ export function buildJobCommand(o: {
 function harnessCommand(o: Parameters<typeof buildJobCommand>[0]): { args: string[]; env: Record<string, string>; stdin?: string } {
   switch (o.harness) {
     case 'claude':
-      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer, o.streamInput, o.pluginDir), env: jobEnv(o.ambient), stdin: o.prompt }
+      return { args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer, o.streamInput, o.pluginDir, o.web), env: jobEnv(o.ambient), stdin: o.prompt }
     case 'ollama':
+      // Web search is a tool of Anthropic's API: a local model has none, so an Ollama job never gets it.
+      if (o.web) throw new Error('web search (--web) is for Claude Code jobs only')
       if (!o.ollama || !o.model) throw new Error('An Ollama job needs a worker endpoint and an installed model')
       return {
         args: jobArgs(o.bin, o.settingsFile, o.model, o.promptFile, o.toolServer, false, o.pluginDir),

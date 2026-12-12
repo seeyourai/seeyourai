@@ -151,6 +151,8 @@ const job: Command = {
     '     detaches, exit 130, the job keeps running). A job no worker takes in',
     '     --queue-timeout (default and most 3h) ends failed.',
     '     `job status ID` shows what you gave and what defaulted.',
+    '     --web (yours only) gives the job web search; --needs browser runs it',
+    '     only on a computer that reports a usable headless browser.',
     '  seeyourai job package AGENT [--card ID] [--memory a,b]   list what a job',
     '     would be sent of the agent (instructions, skills, card, notes), no send',
     '   Follow',

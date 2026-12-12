@@ -27,7 +27,7 @@ import type { BuiltPackage } from './agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import {
   claim, finish, isFinal, JOB_ID_RE, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
-  type Job, type JobBilling, type JobEvent, type JobHarness, type JobRunner, type Step,
+  type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type Step,
 } from './job-store.ts'
 
 /** How the owner and the main agent hear a job ended (commands/job-notice-send.ts); tests pass fakes. */
@@ -71,6 +71,10 @@ export interface JobService {
     allowHosts?: string[]
     /** The owner's setup command (a repo on the trusted list only; job-routes checks both). */
     setupRun?: string
+    /** The owner's `job run --web` (job-routes checks who asked). */
+    web?: boolean
+    /** What the computer must have (`job run --needs`); the placement chose one that has it. */
+    needs?: JobNeed[]
     harness?: JobHarness
     model?: string
     tier?: string
@@ -104,7 +108,7 @@ export interface JobService {
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   cancel(id: string, reason?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean }): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean }): Promise<{ job: Job; jobKey: string } | null>
   /** Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full. */
   message(id: string, text: string): Promise<boolean>
   /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
@@ -639,6 +643,12 @@ export function createJobService(o: JobServiceOpts): JobService {
       // The Agent SDK runner is new: an older worker would run the job with `claude -p` and the record would say otherwise.
       if (step.job.runner === 'agent-sdk' && features.sdk === false) {
         const ended = finish(step.job, worker, { status: 'failed', result: 'this job asks for the Agent SDK runner, and this worker is too old to run it: update it (seeyourai update) and run the job again, or set the runner to claude-code', exitCode: null }, now())
+        if (ended.ok) { await save(ended.job); wake() }
+        return null
+      }
+      // A worker that does not say it gives web search would run a --web job without it, and the job would fail looking for it.
+      if (step.job.web && features.web === false) {
+        const ended = finish(step.job, worker, { status: 'failed', result: 'this job was started with web search (--web), and this worker is too old to give it: update it (seeyourai update) and run the job again', exitCode: null }, now())
         if (ended.ok) { await save(ended.job); wake() }
         return null
       }

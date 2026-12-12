@@ -23,7 +23,7 @@ import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, r
 import { mkdir, readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
-import { JOB_TOOLS, JOB_TOOLS_SERVER_NAME, SKILLS_PLUGIN_NAME, SKILL_TOOL } from './job-command.ts'
+import { JOB_TOOLS, JOB_TOOLS_SERVER_NAME, SKILLS_PLUGIN_NAME, SKILL_TOOL, WEB_TOOLS } from './job-command.ts'
 
 /** What Claude Code 2.1.x ships with. A name outside these lists means something came from outside. */
 export const BUNDLED_SKILLS = new Set([
@@ -173,7 +173,7 @@ export function localScanPlaces(o: { jobDir: string; userHome: string; ambientHo
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => (typeof x === 'string' ? x : String((x as { name?: unknown })?.name ?? '?'))) : [])
 
 /** Check a parsed init event. `localNames`: user and project skill, command and agent names found on disk (see `localExtensionNames`). `withTools`: the job's own tool server is expected, and is the only server allowed. */
-export function checkInit(init: Record<string, unknown>, o: { withTools: boolean; localNames?: readonly string[]; /** Names found under `skills/synced/` (the user's claude.ai skills): not shadows of built-in names, but still local when not on the built-in lists. */ syncedNames?: readonly string[]; /** Tests: stands in for MANAGED_PATHS_CONFIRMED. */ managedPathsConfirmed?: boolean; /** An Agent SDK job: its key comes from the key helper the worker wrote, and from nowhere else. */ keyHelper?: boolean; /** The agent package's skills plugin (--plugin-dir) is expected: this one plugin, these skills, and the Skill tool. */ skillsPlugin?: { dir: string; skills: string[] } }): InitCheck {
+export function checkInit(init: Record<string, unknown>, o: { withTools: boolean; localNames?: readonly string[]; /** Names found under `skills/synced/` (the user's claude.ai skills): not shadows of built-in names, but still local when not on the built-in lists. */ syncedNames?: readonly string[]; /** Tests: stands in for MANAGED_PATHS_CONFIRMED. */ managedPathsConfirmed?: boolean; /** An Agent SDK job: its key comes from the key helper the worker wrote, and from nowhere else. */ keyHelper?: boolean; /** The agent package's skills plugin (--plugin-dir) is expected: this one plugin, these skills, and the Skill tool. */ skillsPlugin?: { dir: string; skills: string[] }; /** `job run --web`: WEB_TOOLS are expected too, and nothing else of the web. */ web?: boolean }): InitCheck {
   const ver = typeof init.claude_code_version === 'string' ? init.claude_code_version.slice(0, 40) : 'this version'
   const added = (what: string, list: string[]): InitCheck => ({ ok: false, why: `Claude Code ${ver} added ${what} ${list.slice(0, 5).map(x => `'${x}'`).join(', ')}; update the allowlist in init-guard.ts` })
   const bad = (why: string): InitCheck => ({ ok: false, why })
@@ -192,7 +192,7 @@ export function checkInit(init: Record<string, unknown>, o: { withTools: boolean
   const outside = plugins.filter(p => p?.path !== 'builtin' && !(sk && p?.name === SKILLS_PLUGIN_NAME && sameDir(p.path)))
   if (outside.length) return bad(`a plugin that is not built in was loaded: ${names(outside).join(', ')}`)
   const tools = names(init.tools)
-  const allowed = new Set([...JOB_TOOLS.split(','), ...(sk ? [SKILL_TOOL] : [])])
+  const allowed = new Set([...JOB_TOOLS.split(','), ...(sk ? [SKILL_TOOL] : []), ...(o.web ? WEB_TOOLS : [])])
   const extra = tools.filter(t => !allowed.has(t) && !(o.withTools && t.startsWith(`mcp__${JOB_TOOLS_SERVER_NAME}__`)))
   if (extra.length) return bad(`unexpected tools: ${extra.slice(0, 5).join(', ')}`)
   // A new skill or agent passes only if it is a bare name that is not a user/project file and there are only a few.
