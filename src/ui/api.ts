@@ -1425,6 +1425,9 @@ export const api = {
   setChannelsDelivery: (delivery: 'auto' | 'channels' | 'typed') => postJSON<unknown>('/api/channels-check', { delivery }),
   installDefaults: () => getJSON<import('../lib/bot/install-defaults-types.ts').InstallDefaultsState>('/api/install-defaults'),
   /** The five model tiers, each with its one-line note (GET), and the notes changed (PUT; null puts a default back). */
+  /** Install-wide: the hosts any agent may ask a job to reach. Anyone signed in reads it; only the owner's session changes it (the server refuses a name it will not allow, with the reason). */
+  allowedJobHosts: () => getJSON<{ hosts: string[] }>('/api/jobs/allowed-hosts'),
+  setAllowedJobHosts: (hosts: string[]) => postJSON<{ hosts: string[] }>('/api/jobs/allowed-hosts', { hosts }),
   oldBuilds: () => getJSON<{ isOwner: boolean; total: number; count: number; bytes: number; keeping: { build: string; why: string }[] }>('/api/runtime/old-builds'),
   removeOldBuilds: () => postJSON<{ removed: number; bytes: number; words: string }>('/api/runtime/old-builds', { confirm: true }),
   modelTiers: () => getJSON<{ tiers: import('../lib/jobs/model-tiers.ts').TierInfo[] }>('/api/model-tiers'),

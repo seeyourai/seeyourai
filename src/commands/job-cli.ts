@@ -45,7 +45,7 @@ export interface JobCliDeps {
 /** The plain refusal for hosts the owner has not allowed. */
 export function offListText(extra: string[], listed: string[]): string {
   return `${extra.join(', ')} ${extra.length > 1 ? 'are' : 'is'} not on the owner's allowed hosts list (${listed.length ? listed.join(', ') : 'empty'}), and only the owner may allow another host. `
-    + `The owner can add it from the signed-in dashboard (POST /api/jobs/allowed-hosts with {"hosts":[...]}), or run this job at their own terminal with --allow-host. No job was started.`
+    + `The owner can add it in the dashboard (Computers, "Allowed hosts for jobs", signed in; the route is POST /api/jobs/allowed-hosts with {"hosts":[...]}), or run this job at their own terminal with --allow-host. No job was started.`
 }
 
 export class Stop extends Error {
