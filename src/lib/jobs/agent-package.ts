@@ -49,6 +49,8 @@ export const PACKAGE_LIMITS = {
   /** The memory part: bytes, or notes, whichever is reached first. */
   memoryBytes: 200 * 1024,
   memoryNotes: 40,
+  /** In the default selection one note may use at most this share of memoryBytes (a note named with --memory is exempt). */
+  defaultNoteShare: 0.25,
   /** A note over memoryBytes goes in cut to about this much (at a line break), with a marker line. */
   noteHeadBytes: 24 * 1024,
   /** The newest notes of the card that go in. */
@@ -409,6 +411,24 @@ export function parseMemoryList(raw: string): string[] {
   return names
 }
 
+const SHARED_INDEX_LINE = '- [Shared index](shared-MEMORY.md) — one line per note of the fleet-shared tier; only the ones listed above are here in full, ask for another'
+
+function indexLine(key: string, n: Note): string {
+  const cut = n.big ? ` — (cut: only the first ${kb(n.kept!)} of ${kb(n.big)} is included; the rest stays on the primary)` : n.fm.description ? ` — ${n.fm.description}` : ''
+  return `- [${n.fm.name || n.slug}](${key.replace(/^shared:/, 'shared-')}.md)${cut}`
+}
+
+/** The generated memory/MEMORY.md: one line per note (and the shared index, when asked for). */
+function indexText(notes: readonly [string, Note][], sharedIndex: Buffer | null): string {
+  return ['# Notes for this job', '', ...notes.map(([k, n]) => indexLine(k, n)), ...(sharedIndex ? ['', SHARED_INDEX_LINE] : [])].join('\n') + '\n'
+}
+
+/** The bytes the memory part will hold for these notes: the one measure the fit loop and the final check share. */
+function memoryBytesOf(notes: readonly [string, Note][], sharedIndex: Buffer | null): number {
+  const sorted = [...notes].sort(([a], [b]) => a.localeCompare(b))
+  return sorted.reduce((a, [, n]) => a + Buffer.byteLength(n.text, 'utf8'), 0) + (sharedIndex?.length ?? 0) + Buffer.byteLength(indexText(sorted, sharedIndex), 'utf8')
+}
+
 function cardText(card: BoardTask): string {
   const parts = [`# ${card.id}: ${card.title}`]
   if (card.description.trim()) parts.push(card.description.trim())
@@ -470,6 +490,8 @@ export async function buildAgentPackage(
     if (why) throw new PackageError(`memory note '${n}' cannot go in: ${why}`)
     picked.set(shared ? n : slug, note)
   }
+  // `package: always` and card-linked notes are wanted, not required: they go in by priority up to the limit (below).
+  const wantedNotes = new Map<string, Note>()
   if (own && !noMemory) {
     const wanted = new Set(linkedSlugs(card))
     for (const f of (await readdir(own)).sort()) {
@@ -481,36 +503,9 @@ export async function buildAgentPackage(
       if (!st?.isFile()) continue
       const note = await readNote(own, slug)
       if (!note || barred(slug, note.fm)) continue
-      if (/^always$/i.test((note.fm.package ?? '').trim()) || wanted.has(slug)) picked.set(slug, note)
+      if (/^always$/i.test((note.fm.package ?? '').trim()) || wanted.has(slug)) wantedNotes.set(slug, note)
     }
   }
-  // The default: the notes MEMORY.md links, in its order, as many as fit the memory limits (the rest are named in a warning).
-  if (own && !noMemory) {
-    const idx = await readPlain(join(own, 'MEMORY.md'), PACKAGE_LIMITS.importBytes, 'memory/MEMORY.md').catch(() => null)
-    const order: string[] = []
-    for (const line of (idx?.toString('utf8') ?? '').split('\n')) {
-      for (const m of line.matchAll(/\]\(([^)#?\s]+?)\.md\)|\[\[([^\]|#]+)\]\]/g)) {
-        const slug = basename(m[1] ?? m[2] ?? '')
-        if (slug && slug !== 'MEMORY' && SLUG_RE.test(slug) && !/^shared-/i.test(slug) && !order.includes(slug)) order.push(slug)
-      }
-    }
-    let used = [...picked.values()].reduce((a, n) => a + n.text.length, 0)
-    const skipped: string[] = []
-    for (const slug of order) {
-      if (picked.has(slug)) continue
-      const note = await readNote(own, slug).catch(() => null)
-      if (!note || barred(slug, note.fm)) continue
-      // Leave room for the generated index of the notes (about 200 bytes a line).
-      if (picked.size >= PACKAGE_LIMITS.memoryNotes || used + note.text.length + (picked.size + 1) * 200 > PACKAGE_LIMITS.memoryBytes) { skipped.push(slug); continue }
-      picked.set(slug, note)
-      used += note.text.length
-    }
-    if (skipped.length) warnings.push(`${skipped.length} memory note${skipped.length === 1 ? '' : 's'} left out to fit the memory limit (${kb(PACKAGE_LIMITS.memoryBytes)}, ${PACKAGE_LIMITS.memoryNotes} notes): ${skipped.join(', ').slice(0, 200)}; the job can ask for them`)
-  }
-  const notes = [...picked.entries()].sort(([a], [b]) => a.localeCompare(b))
-  const bigNote = (n: Note) => `(cut: only the first ${kb(n.kept!)} of ${kb(n.big!)} is included; the rest stays on the primary)`
-  for (const [key, n] of notes) if (n.big) warnings.push(`memory note '${key}' was cut: ${kb(n.big)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} a single note may be; the first ${kb(n.kept!)} went in`)
-  if (notes.length > PACKAGE_LIMITS.memoryNotes) throw new PackageError(`the memory part has ${notes.length} notes, over the ${PACKAGE_LIMITS.memoryNotes} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
   // The fleet-shared index, only when asked for (--memory shared:index): one line per note, without the notes marked
   // private (or a restart handoff). The notes themselves go in only when named with shared:<slug>.
   let sharedIndex: Buffer | null = null
@@ -533,10 +528,46 @@ export async function buildAgentPackage(
     if (dropped) warnings.push(`${dropped} line${dropped === 1 ? '' : 's'} of the shared index left out (private or handoff notes)`)
     sharedIndex = Buffer.from(kept.join('\n'), 'utf8')
   }
+  // The default: the notes MEMORY.md links, in its order, as many as fit the memory limits (the rest are named in a warning).
+  if (own && !noMemory) {
+    const idx = await readPlain(join(own, 'MEMORY.md'), PACKAGE_LIMITS.importBytes, 'memory/MEMORY.md').catch(() => null)
+    const order: string[] = []
+    for (const line of (idx?.toString('utf8') ?? '').split('\n')) {
+      for (const m of line.matchAll(/\]\(([^)#?\s]+?)\.md\)|\[\[([^\]|#]+)\]\]/g)) {
+        const slug = basename(m[1] ?? m[2] ?? '')
+        if (slug && slug !== 'MEMORY' && SLUG_RE.test(slug) && !/^shared-/i.test(slug) && !order.includes(slug)) order.push(slug)
+      }
+    }
+    // Priority: the always/card-linked notes first (MEMORY.md order, notes it does not list after, then user > feedback > project > reference), then the other linked notes.
+    const typeRank = (n: Note) => { const i = ['user', 'feedback', 'project', 'reference'].indexOf((n.fm.type ?? '').trim().toLowerCase()); return i < 0 ? 4 : i }
+    const pos = (slug: string) => { const i = order.indexOf(slug); return i < 0 ? order.length : i }
+    const firstOnes = [...wantedNotes.entries()].sort(([a, x], [b, y]) => pos(a) - pos(b) || typeRank(x) - typeRank(y) || a.localeCompare(b)).map(([k]) => k)
+    const queue = [...firstOnes, ...order.filter(x => !wantedNotes.has(x))]
+    // Sized in bytes, the way the final check counts: each note, its real index line, the index header and the shared index.
+    let used = memoryBytesOf([...picked.entries()], sharedIndex)
+    const skipped: string[] = []
+    const tooBig: string[] = []
+    for (const slug of queue) {
+      if (picked.has(slug)) continue
+      const note = wantedNotes.get(slug) ?? await readNote(own, slug).catch(() => null)
+      if (!note || barred(slug, note.fm)) continue
+      const own1 = note.big ?? Buffer.byteLength(note.text, 'utf8')
+      if (own1 > PACKAGE_LIMITS.memoryBytes * PACKAGE_LIMITS.defaultNoteShare) { tooBig.push(`${slug} (${kb(own1)})`); continue }
+      const add1 = Buffer.byteLength(note.text, 'utf8') + Buffer.byteLength(indexLine(slug, note) + '\n', 'utf8')
+      if (picked.size >= PACKAGE_LIMITS.memoryNotes || used + add1 > PACKAGE_LIMITS.memoryBytes) { skipped.push(slug); continue }
+      picked.set(slug, note)
+      used += add1
+    }
+    if (tooBig.length) warnings.push(`${tooBig.join(', ').slice(0, 300)} left out: one note may use at most ${PACKAGE_LIMITS.defaultNoteShare * 100}% of the memory limit (${kb(PACKAGE_LIMITS.memoryBytes * PACKAGE_LIMITS.defaultNoteShare)}); name ${tooBig.length === 1 ? 'it' : 'them'} with --memory to include ${tooBig.length === 1 ? 'it' : 'them'}`)
+    if (queue.length && skipped.includes(queue[0]!)) warnings.push(`the highest-priority memory note '${queue[0]}' does not fit the memory limit even on its own (${kb(PACKAGE_LIMITS.memoryBytes)}); name what the job needs with --memory`)
+    if (skipped.length) warnings.push(`${skipped.length} memory note${skipped.length === 1 ? '' : 's'} left out to fit the memory limit (${kb(PACKAGE_LIMITS.memoryBytes)}, ${PACKAGE_LIMITS.memoryNotes} notes): ${skipped.join(', ').slice(0, 200)}; the job can ask for them`)
+  }
+  const notes = [...picked.entries()].sort(([a], [b]) => a.localeCompare(b))
+  for (const [key, n] of notes) if (n.big) warnings.push(`memory note '${key}' was cut: ${kb(n.big)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} a single note may be; the first ${kb(n.kept!)} went in`)
+  if (notes.length > PACKAGE_LIMITS.memoryNotes) throw new PackageError(`the memory part has ${notes.length} notes, over the ${PACKAGE_LIMITS.memoryNotes} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
   if (sharedIndex) add('memory/shared-MEMORY.md', 'memory', sharedIndex)
   if (notes.length || sharedIndex) {
-    const index = ['# Notes for this job', '', ...notes.map(([key, n]) => `- [${n.fm.name || n.slug}](${key.replace(/^shared:/, 'shared-')}.md)${n.big ? ` — ${bigNote(n)}` : n.fm.description ? ` — ${n.fm.description}` : ''}`),
-      ...(sharedIndex ? ['', '- [Shared index](shared-MEMORY.md) — one line per note of the fleet-shared tier; only the ones listed above are here in full, ask for another'] : [])].join('\n') + '\n'
+    const index = indexText(notes, sharedIndex)
     for (const [key, n] of notes) add(`memory/${key.replace(/^shared:/, 'shared-')}.md`, 'memory', n.text)
     add('memory/MEMORY.md', 'memory', index)
   }

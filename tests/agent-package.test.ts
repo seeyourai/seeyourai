@@ -206,10 +206,12 @@ describe('caps and the secret stop', () => {
   test('over 40 notes, or 200 KB of notes, or 1 MB in all: refused, naming the part', async () => {
     const { agent } = await makeAgent()
     for (let i = 0; i < 41; i++) await writeFile(join(agent.dir, 'memory', `n${String(i).padStart(2, '0')}.md`), note(`n${i}`, 'package: always\n'))
-    await expect(build(agent, undefined)).rejects.toThrow(/memory part has 4\d notes, over the 40 allowed/)
+    // Always-included notes are trimmed to the limit, never refused; notes NAMED with --memory are required.
+    expect(paths(await build(agent, undefined)).filter(p => /^memory\/n\d\d\.md$/.test(p)).length).toBeLessThanOrEqual(PACKAGE_LIMITS.memoryNotes)
+    await expect(build(agent, undefined, Array.from({ length: 41 }, (_, i) => `n${String(i).padStart(2, '0')}`))).rejects.toThrow(/memory part has 4\d notes, over the 40 allowed/)
     for (let i = 0; i < 41; i++) await rm(join(agent.dir, 'memory', `n${String(i).padStart(2, '0')}.md`))
     for (let i = 0; i < 5; i++) await writeFile(join(agent.dir, 'memory', `big${i}.md`), note(`big${i}`, 'package: always\n', 'x'.repeat(60 * 1024)))
-    await expect(build(agent, undefined)).rejects.toThrow(/memory part is \d+ KB, over the 200 KB allowed/)
+    await expect(build(agent, undefined, ['big0', 'big1', 'big2', 'big3', 'big4'])).rejects.toThrow(/memory part is \d+ KB, over the 200 KB allowed/)
     for (let i = 0; i < 5; i++) await rm(join(agent.dir, 'memory', `big${i}.md`))
     for (let i = 0; i < 6; i++) await writeFile(join(agent.dir, '.claude', 'skills', 'garden-log', `data${i}.bin`), Buffer.alloc(200 * 1024, 'a'))
     await expect(build(agent, undefined)).rejects.toThrow(/over the 1024 KB.*biggest part is skills/)
@@ -223,7 +225,7 @@ describe('caps and the secret stop', () => {
     await writeFile(join(agent.dir, 'memory', 'big-private.md'), note('big private', 'private: true\npackage: always\n', 'x'.repeat(263 * 1024)))
     const size = (await stat(join(agent.dir, 'memory', 'working-list.md'))).size
     expect(size).toBeGreaterThan(200 * 1024)
-    const b = await build(agent, undefined)
+    const b = await build(agent, undefined, ['working-list'])
     expect(paths(b)).toContain('memory/working-list.md')
     expect(paths(b)).toContain('memory/rules.md')
     expect(b.warnings).toHaveLength(1)
@@ -1015,6 +1017,95 @@ describe('memory by default, skills in the wrong place', () => {
     const b = await build(agent)
     expect(paths(b).filter(p => /^memory\/n-/.test(p)).length).toBe(PACKAGE_LIMITS.memoryNotes)
     expect(b.warnings.join('\n')).toMatch(/5 memory notes left out to fit the memory limit/)
+  })
+
+  // Sized in bytes: 3-byte characters make a note small by characters and big by bytes.
+  const sizedNotes = (count: number, bodyChars: number, ch: string) => {
+    const notes: Record<string, string> = {}
+    let index = ''
+    for (let i = 0; i < count; i++) { const k = `big-${String(i).padStart(2, '0')}`; notes[k] = note(`big${i}`, '', ch.repeat(bodyChars)); index += `- [big${i}](${k}.md)\n` }
+    return { notes, index }
+  }
+  const memBytes = (b: BuiltPackage) => b.parts.filter(p => p.part === 'memory').reduce((a, p) => a + p.bytes, 0)
+
+  test('non-ASCII notes under the limit by characters but over it by bytes: the rest are left out and named, the package builds', async () => {
+    const { notes, index } = sizedNotes(20, 8000, '€')
+    const chars = Object.values(notes).reduce((a, t) => a + t.length, 0)
+    expect(chars).toBeLessThan(PACKAGE_LIMITS.memoryBytes)
+    expect(Object.values(notes).reduce((a, t) => a + Buffer.byteLength(t), 0)).toBeGreaterThan(PACKAGE_LIMITS.memoryBytes)
+    const { agent } = await agentWith(notes, index)
+    const b = await build(agent)
+    const inPkg = paths(b).filter(p => /^memory\/big-/.test(p))
+    expect(inPkg.length).toBeGreaterThan(0)
+    expect(inPkg.length).toBeLessThan(20)
+    expect(memBytes(b)).toBeLessThanOrEqual(PACKAGE_LIMITS.memoryBytes)
+    const left = 20 - inPkg.length
+    expect(b.warnings.join('\n')).toMatch(new RegExp(`${left} memory notes? left out to fit the memory limit`))
+    expect(b.warnings.join('\n')).toContain('big-19')
+  })
+
+  test('ASCII notes just under the limit all go in; the memory part never passes the limit', async () => {
+    const { notes, index } = sizedNotes(10, 15000, 'a')
+    const { agent } = await agentWith(notes, index)
+    const b = await build(agent)
+    expect(paths(b).filter(p => /^memory\/big-/.test(p)).length).toBe(10)
+    expect(b.warnings.join('\n')).not.toMatch(/left out to fit/)
+    expect(memBytes(b)).toBeLessThanOrEqual(PACKAGE_LIMITS.memoryBytes)
+  })
+
+  test('always-included notes over the limit are trimmed by MEMORY.md order, then type; the job is never refused for the default selection', async () => {
+    const notes: Record<string, string> = {}
+    let index = ''
+    // 60 notes of ~4 KB marked package: always, a mix of types; far over 200 KB together.
+    for (let i = 0; i < 60; i++) {
+      const k = `rule-${String(i).padStart(2, '0')}`
+      notes[k] = note(`rule${i}`, `package: always\ntype: ${i % 2 ? 'feedback' : 'reference'}\n`, `word${i} `.repeat(700))
+      index += `- [rule${i}](${k}.md)\n`
+    }
+    const { agent } = await agentWith(notes, index)
+    const b = await build(agent)
+    const inPkg = paths(b).filter(p => /^memory\/rule-/.test(p))
+    expect(inPkg.length).toBeGreaterThan(10)
+    expect(inPkg.length).toBeLessThan(60)
+    expect(memBytes(b)).toBeLessThanOrEqual(PACKAGE_LIMITS.memoryBytes)
+    // MEMORY.md order wins: the first notes in, the last left out and named.
+    expect(inPkg).toContain('memory/rule-00.md')
+    expect(inPkg).not.toContain('memory/rule-59.md')
+    expect(b.warnings.join('\n')).toMatch(/memory notes left out to fit the memory limit .*rule-59/)
+  })
+
+  test('a large high-priority note still beats many smaller low-priority ones', async () => {
+    const notes: Record<string, string> = { 'top-big': note('top big', 'type: feedback\n', 'w '.repeat(24000)) }
+    let index = '- [top](top-big.md)\n'
+    for (let i = 0; i < 40; i++) { const k = `small-${String(i).padStart(2, '0')}`; notes[k] = note(`small${i}`, 'type: user\n', 'z '.repeat(2700)); index += `- [s${i}](${k}.md)\n` }
+    const { agent } = await agentWith(notes, index)
+    const b = await build(agent)
+    const inPkg = paths(b)
+    expect(inPkg).toContain('memory/top-big.md')
+    expect(inPkg).toContain('memory/small-00.md')
+    expect(inPkg).not.toContain('memory/small-39.md')
+    expect(memBytes(b)).toBeLessThanOrEqual(PACKAGE_LIMITS.memoryBytes)
+    expect(b.warnings.join('\n')).toMatch(/left out to fit the memory limit .*small-39/)
+  })
+
+  test('a default note over a quarter of the memory limit is left out and named with its size; named with --memory it goes in', async () => {
+    const notes: Record<string, string> = { huge: note('huge', '', 'h '.repeat(30000)) }
+    let index = '- [huge](huge.md)\n'
+    for (let i = 0; i < 5; i++) { notes[`s-${i}`] = note(`s${i}`, '', 'z '.repeat(500)); index += `- [s${i}](s-${i}.md)\n` }
+    const { agent } = await agentWith(notes, index)
+    const b = await build(agent)
+    expect(paths(b)).not.toContain('memory/huge.md')
+    expect(paths(b)).toContain('memory/s-0.md')
+    expect(b.warnings.join('\n')).toMatch(/huge \(\d+ KB\) left out: one note may use at most 25% of the memory limit .*name it with --memory/)
+    expect(paths(await build(agent, ['huge']))).toContain('memory/huge.md')
+  })
+
+  test('notes named with --memory that cannot fit still refuse the job', async () => {
+    const notes: Record<string, string> = {}
+    let index = ''
+    for (let i = 0; i < 12; i++) { notes[`pick-${i}`] = note(`pick${i}`, '', 'x'.repeat(20000)); index += `- [pick${i}](pick-${i}.md)\n` }
+    const { agent } = await agentWith(notes, index)
+    await expect(build(agent, Object.keys(notes))).rejects.toThrow(/over the 200 KB allowed/)
   })
 
   test('a skills/<name>/SKILL.md at the top of the agent folder is a warning (and a brain-check finding), not silently dropped', async () => {

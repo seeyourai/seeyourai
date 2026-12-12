@@ -22,7 +22,10 @@ links, in its order, as many as fit the limits below; the ones left out are name
 memory out. A `skills/<name>/SKILL.md` at the top of the agent folder is not a place skills are loaded from: it is
 not sent, and the package warns (and `agent brain-check` says) to move it to `.claude/skills/<name>`. Never a restart handoff, never a note marked `private: true`, never a link (`CLAUDE.md` may be a link
 to `AGENTS.md` beside it) or a file outside the agent's folder.
-Limits: 1 MB in all, and 200 KB or 40 notes of memory. Over a limit, or a file that looks like a secret
+Limits: 1 MB in all, and 200 KB (counted in bytes, notes and their index together) or 40 notes of memory. Notes that are
+included by default (`package: always`, linked by the card or by MEMORY.md) go in by priority until the limit (always and card-linked
+first, each in MEMORY.md order, then user, feedback, project, reference); the rest are left out and named in a warning. A default note over a quarter of the
+memory limit (50 KB) is left out and named with its size, so one huge note cannot starve the rest; name it with `--memory` to include it; a note you name with `--memory` that does not fit is an error. Over a limit, or a file that looks like a secret
 (token patterns), and the job does not start: the error names the part or the file, never the secret.
 
 ```
