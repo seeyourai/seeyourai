@@ -66,6 +66,8 @@ export const PACKAGE_LIMITS = {
   files: 400,
   /** One imported file, bytes. */
   importBytes: 256 * 1024,
+  /** jobs/WORKER.md: past this it goes in cut, with a warning. */
+  workerBytes: 16 * 1024,
 } as const
 
 /** How long a package may be unpacked after it was made. */
@@ -116,6 +118,10 @@ export const sha256 = (b: Buffer | string): string => createHash('sha256').updat
 const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 /** `--memory none`: leave the agent's own memory out of the package. */
 export const NO_MEMORY = 'none'
+
+/** Where the agent keeps its standing worker instructions, and where they sit in the package. */
+export const WORKER_FILE = 'jobs/WORKER.md'
+export const WORKER_PATH = 'WORKER.md'
 const SKILL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const kb = (n: number) => (n < 1024 ? `${n} bytes` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`)
 
@@ -607,6 +613,18 @@ export async function buildAgentPackage(
   add('AGENTS.md', 'instructions', `${jobHeader(agent.name, o)}\n\n${ins.text.trimEnd()}\n`)
   if (ins.claudeMd) add('CLAUDE.md', 'instructions', CLAUDE_MD_POINTER)
   const warnings: string[] = []
+  // Standing worker instructions: jobs/WORKER.md in the agent's folder, for every job it sends. Empty or missing adds nothing.
+  const standing = await readPlain(join(root, WORKER_FILE), PACKAGE_LIMITS.importBytes, WORKER_FILE).catch(e => { warnings.push(`the standing worker instructions were skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
+  if (standing) {
+    let text = standing.toString('utf8')
+    if (Buffer.byteLength(text) > PACKAGE_LIMITS.workerBytes) {
+      const cut = Buffer.from(text).subarray(0, PACKAGE_LIMITS.workerBytes).toString('utf8').replace(/\uFFFD$/, '')
+      const at = cut.lastIndexOf('\n')
+      warnings.push(`the standing worker instructions (${WORKER_FILE}) are ${kb(Buffer.byteLength(text))}, over the ${kb(PACKAGE_LIMITS.workerBytes)} allowed; the first part went in`)
+      text = at > 0 ? cut.slice(0, at) : cut
+    }
+    if (text.trim()) add(WORKER_PATH, 'worker', `${neutraliseImports(text).trimEnd()}\n`)
+  }
   for (const f of await skillsOf(root, warnings, { brainRoot: o.brainRoot ?? defaultBrainRoot(), skipDirs: o.skipDirs ?? defaultSkipDirs(), agentDirs: o.agentDirs })) add(f.path, 'skills', f.data)
   if (card) add('card.md', 'card', cardText(card))
   // The agent's MCP servers, as a list with every secret replaced: for the job to know what the agent has, never to start them.
@@ -726,7 +744,7 @@ export async function buildAgentPackage(
   if (sum('memory') > PACKAGE_LIMITS.memoryBytes) throw new PackageError(`the memory part is ${kb(sum('memory'))}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
   const total = files.reduce((a, f) => a + f.data.length, 0)
   if (total > PACKAGE_LIMITS.totalBytes || files.length + 1 > PACKAGE_LIMITS.files) {
-    const parts = (['instructions', 'skills', 'memory', 'card', 'mcp'] as const).map(p => ({ p, n: sum(p) })).sort((a, b) => b.n - a.n)
+    const parts = (['instructions', 'worker', 'skills', 'memory', 'card', 'mcp'] as const).map(p => ({ p, n: sum(p) })).sort((a, b) => b.n - a.n)
     throw new PackageError(`the package is ${kb(total)} in ${files.length + 1} files, over the ${kb(PACKAGE_LIMITS.totalBytes)} / ${PACKAGE_LIMITS.files} files allowed; the biggest part is ${parts[0]!.p} (${kb(parts[0]!.n)}); biggest files: ${[...files].sort((a, b) => b.data.length - a.data.length).slice(0, 3).map(f => `${f.path} ${kb(f.data.length)}`).join(', ')}`)
   }
 
@@ -823,7 +841,7 @@ export function packageWords(r: PackageRecord): string {
 
 // ---------------------------------------------------------------- unpacking
 
-const TOP = new Set(['manifest.json', 'AGENTS.md', 'CLAUDE.md', 'card.md', 'mcp.json'])
+const TOP = new Set(['manifest.json', 'AGENTS.md', 'WORKER.md', 'CLAUDE.md', 'card.md', 'mcp.json'])
 
 function allowedPath(p: string): boolean {
   if (TOP.has(p)) return true
@@ -860,6 +878,8 @@ function skillLine(dest: string, name: string, skillMd: Buffer | undefined, live
 export function composeSystemPrompt(entries: readonly TarFile[], dest: string, live = false): string {
   const get = (p: string) => entries.find(e => e.path === p)?.data
   const out = [(get('AGENTS.md')?.toString('utf8') ?? '').trimEnd()]
+  const standing = (get(WORKER_PATH)?.toString('utf8') ?? '').trim()
+  if (standing) out.push(`Standing instructions from your agent, for every job it sends:\n\n${standing}`)
   const skills = [...new Set(entries.filter(e => e.path.startsWith('skills/')).map(e => e.path.split('/')[1]!))].sort()
   const lines = [
     '---',
@@ -876,7 +896,7 @@ export function composeSystemPrompt(entries: readonly TarFile[], dest: string, l
     ] : []),
     'If something you need is not there, say so in your answer.',
   ]
-  return `${out[0]}\n\n${lines.join('\n')}\n`
+  return `${out.join('\n\n')}\n\n${lines.join('\n')}\n`
 }
 
 /** Make a folder and everything in it read-only (files 0400, folders 0500), deepest first. */
