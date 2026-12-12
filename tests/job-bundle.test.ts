@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { authDir, digest } from '../src/lib/access/auth-store.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { BUNDLE_MAX_REFS, untrustedGitDir, bundleNote, checkBundleRefs, commitsReadyLine, fetchJobBundle, headOf, inspectBundle, jobRefName, bundleLostWhy, makeJobBundle, repoKey, sandboxedGit } from '../src/lib/jobs/job-bundle.ts'
+import { BUNDLE_MAX_REFS, untrustedGitDir, bundleNote, checkBundleRefs, commitsReadyLine, fetchFromRemote, fetchJobBundle, headOf, inspectBundle, jobRefName, bundleLostWhy, makeJobBundle, repoKey, sandboxedGit } from '../src/lib/jobs/job-bundle.ts'
 import { runSandboxed, sandboxKind } from '../src/lib/jobs/job-sandbox.ts'
 import { prepareJobWorktree } from '../src/lib/jobs/repo.ts'
 import { eventLine } from '../src/commands/job-cli.ts'
@@ -214,8 +214,48 @@ describe('a hostile or broken bundle is refused', () => {
     await git(w.jobDir, 'bundle', 'create', w.out, jobRefName(ID), '--not', lost)
     const r = await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: w.mine })
     expect(r.ok).toBe(false)
-    expect(!r.ok && r.error).toContain('does not fit this checkout')
+    expect(!r.ok && r.error).toContain('does not have the commit the job started from: run git fetch in this checkout first')
     expect(await git(w.mine, 'for-each-ref', 'refs/heads/job')).toBe('')
+  })
+  test('a checkout that is only behind its remote is fetched once, and then the commits land', async () => {
+    const w = await world()
+    // The repo moved on after this checkout was cloned; the job started from the newer commit.
+    await commit(w.origin, 'b.txt', 'published later')
+    await git(w.jobDir, 'pull', '-q', '--ff-only')
+    const start = (await git(w.jobDir, 'rev-parse', 'HEAD')).trim()
+    await commit(w.jobDir, 'c.txt', 'job work')
+    const tip = (await git(w.jobDir, 'rev-parse', 'HEAD')).trim()
+    expect((await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: start, outFile: w.out })).kind).toBe('ok')
+    const calls: string[] = []
+    const r = await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: w.mine, expectRepo: w.origin, remoteFetch: async (cwd, remote) => { calls.push(remote); return fetchFromRemote(cwd, remote) } })
+    expect(r.ok).toBe(true)
+    expect(calls).toEqual(['origin'])
+    expect((await git(w.mine, 'rev-parse', `job/${ID}`)).trim()).toBe(tip)
+  })
+  test('still missing after one fetch: it says to run git fetch first, and fetches only once', async () => {
+    const w = await world()
+    await commit(w.jobDir, 'b.txt', 'unpublished base')
+    const lost = (await git(w.jobDir, 'rev-parse', 'HEAD')).trim()
+    await commit(w.jobDir, 'c.txt', 'on top')
+    await git(w.jobDir, 'update-ref', jobRefName(ID), 'HEAD')
+    await git(w.jobDir, 'bundle', 'create', w.out, jobRefName(ID), '--not', lost)
+    let calls = 0
+    const r = await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: w.mine, remoteFetch: async (cwd, remote) => { calls++; return fetchFromRemote(cwd, remote) } })
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.error).toBe('this checkout does not have the commit the job started from (it is still missing after git fetch origin): run git fetch in this checkout first, then try again')
+    expect(calls).toBe(1)
+    expect(await git(w.mine, 'for-each-ref', 'refs/heads/job')).toBe('')
+  })
+  test('a fetch that fails says so, and what to do', async () => {
+    const w = await world()
+    await commit(w.jobDir, 'b.txt', 'unpublished base')
+    const lost = (await git(w.jobDir, 'rev-parse', 'HEAD')).trim()
+    await commit(w.jobDir, 'c.txt', 'on top')
+    await git(w.jobDir, 'update-ref', jobRefName(ID), 'HEAD')
+    await git(w.jobDir, 'bundle', 'create', w.out, jobRefName(ID), '--not', lost)
+    const r = await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: w.mine, remoteFetch: async () => ({ code: 128, stdout: '', stderr: 'fatal: could not read from remote repository' }) })
+    expect(!r.ok && r.error).toContain('git fetch origin failed: fatal: could not read from remote repository')
+    expect(!r.ok && r.error).toContain('run git fetch in this checkout first')
   })
   test('a cut-off bundle', async () => {
     const w = await world()
