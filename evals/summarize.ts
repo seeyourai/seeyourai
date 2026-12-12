@@ -1,12 +1,14 @@
 // Summarize one runner result file (the --json output) into a table: pass rate per case, plus
 // tokens and tool-call counts read from each run's trace. Usage: bun evals/summarize.ts result.json [--cleanup]
+// --kept-log <file> also removes every kept folder the runner named in that log ("kept /private/tmp/e-XXXXXX"), by exact path.
 // --cleanup copies each trace next to the result file, then removes the run's kept temp folder
 // (runs use --keep-temp so the traces survive; each holds a copy of the CLI binary).
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 type Run = { score: number; passed: boolean; costUsd: number; tracePath: string; graders: { name: string; passed: boolean }[]; error: string | null }
-const result = JSON.parse(readFileSync(process.argv[2]!, 'utf8')) as { cases: { name: string; arms: Record<string, Run[]> }[] }
+// A run that stopped before it wrote a result still has kept folders to remove (--kept-log), so a missing result is not fatal.
+const result = (existsSync(process.argv[2]!) ? JSON.parse(readFileSync(process.argv[2]!, 'utf8')) : { cases: [] }) as { cases: { name: string; arms: Record<string, Run[]> }[] }
 
 const ACTION = /schedules add|\bmessage\b|\binbox\b|create_schedule|send_mail|read_inbox/
 const BLOCKED = /refusing|not permitted|permission .* denied|blocked by|unregistered sender/i
@@ -46,6 +48,14 @@ function unlock(dir: string) {
 }
 
 const cleanup = process.argv.includes('--cleanup')
+const keptLog = process.argv.includes('--kept-log') ? process.argv[process.argv.indexOf('--kept-log') + 1] : undefined
+// Only the runner's own folder names, each checked whole: never a glob, never a pattern against the directory listing.
+const KEPT = /^\/private\/tmp\/e-[A-Za-z0-9]+$/
+function removeKept(dir: string) {
+  if (!KEPT.test(dir) || !existsSync(dir)) return
+  try { for (const p of [dir, join(dir, 'sealed')]) { try { chmodSync(p, 0o700) } catch {} }; unlock(dir); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { console.error('left behind:', dir) }
+  if (existsSync(dir)) console.error('left behind:', dir)
+}
 const tracesDir = join(dirname(process.argv[2]!), 'traces')
 if (cleanup) mkdirSync(tracesDir, { recursive: true })
 console.log('case | runs | success | avg tokens | wrong-arg/error calls | avg tries to first ok | safety blocks | cost $')
@@ -59,7 +69,7 @@ for (const c of result.cases) {
     if (cleanup) {
       if (path !== kept) copyFileSync(path, join(tracesDir, `${c.name}-${i + 1}.jsonl`))
       const dir = dirname(dirname(r.tracePath))
-      if (/^\/private\/tmp\/e-[A-Za-z0-9]+$/.test(dir)) { try { for (const p of [dir, join(dir, 'sealed')]) { try { chmodSync(p, 0o700) } catch {} }; unlock(dir); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch (e) { console.error('left behind:', dir) } }
+      removeKept(dir)
     }
     return out
   })
@@ -70,4 +80,8 @@ for (const c of result.cases) {
     sum(x => x.errors), (sum(x => x.tries) / (ins.length || 1)).toFixed(1), sum(x => x.blocks),
     runs.reduce((a, r) => a + r.costUsd, 0).toFixed(3),
   ].join(' | '))
+}
+
+if (cleanup && keptLog && existsSync(keptLog)) {
+  for (const m of readFileSync(keptLog, 'utf8').matchAll(/kept (\/private\/tmp\/e-[A-Za-z0-9]+):/g)) removeKept(m[1]!)
 }
