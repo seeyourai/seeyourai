@@ -183,3 +183,11 @@ export function failureText(e: unknown, offline = false): string {
   if (isOfflineError(e, offline) || !msg) return 'Not sent. Check your connection.'
   return `Not sent: ${msg}`
 }
+
+/** Waiting messages are retried on their own: after 5 s, 10 s, 30 s, then every 30 s (attempt counts from 0). */
+export const RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 30_000]
+export const retryDelay = (attempt: number): number =>
+  RETRY_DELAYS_MS[Math.min(Math.max(0, Math.floor(attempt) || 0), RETRY_DELAYS_MS.length - 1)]!
+
+/** Retry now? Whenever anything waits. The browser's online flag is never a reason to hold back (it can stick after a network change); a failed attempt just keeps the message waiting. */
+export const shouldRetryWaiting = (list: readonly Pending[]): boolean => waitingItems(list).length > 0

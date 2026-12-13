@@ -82,8 +82,8 @@ import { DecisionCard } from './DecisionCard.tsx'
 import { isRefreshMessage } from '../canvas/fresh.ts'
 import {
   NO_WORK_SEEN, awaiting, awaitingKey, discard, isOfflineError, markFailed, markRetry, markSent, markWaiting,
-  pendingLine, resolvePending, seeWork, showsWorking, startSend, startWaiting, stateWord, timersWanted,
-  failureText, waitingItems, type Pending,
+  pendingLine, resolvePending, seeWork, showsWorking, startSend, stateWord, timersWanted,
+  failureText, waitingItems, retryDelay, shouldRetryWaiting, type Pending,
 } from '../chat-status.ts'
 import { deviceKV } from '../chat-seen.ts'
 import { readOutbox, writeOutbox } from '../chat-outbox.ts'
@@ -1268,10 +1268,7 @@ export function ChatThread({
     retries.current.get(cid) ?? (() => (sender ? sender.text(text) : api.chatSend(botThreadRef.current.bot, botThreadRef.current.thread, text, replyTo)))
   const attempt = (cid: string, run: () => Promise<{ id: string }>) => {
     chain.current = chain.current.then(async () => {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        commitPending(cur => markWaiting(cur, cid))
-        return
-      }
+      // navigator.onLine === false is not final (it can stick in a WebView): still try; a failed try keeps it waiting.
       try {
         const r = await run()
         const sentText = pendingRef.current.find(p => p.cid === cid)?.text ?? ''
@@ -1291,7 +1288,6 @@ export function ChatThread({
     })
   }
   const flushWaiting = () => {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
     const queued = waitingItems(pendingRef.current)
     if (!queued.length) return
     const before = linesRef.current.map(l => l.id)
@@ -1322,17 +1318,21 @@ export function ChatThread({
   useEffect(() => {
     if (live !== false) flushRef.current()
   }, [live, bot, thread])
+  // Retry waiting messages on a backoff timer, and after any read that brought lines, without the 'online' event.
+  const anyWaiting = shouldRetryWaiting(pending)
+  const retryTries = useRef(0)
+  useEffect(() => {
+    if (!anyWaiting) { retryTries.current = 0; return }
+    const t = setTimeout(() => { retryTries.current++; flushRef.current() }, retryDelay(retryTries.current))
+    return () => clearTimeout(t)
+  }, [anyWaiting, pending])
+  useEffect(() => { flushRef.current() }, [lines])
   const outbox: Outbox = {
     begin: m => {
       setReplyingTo(null) // the run closure already holds what it answers
       const cid = `sending-${++counter.current}-${Date.now().toString(36)}`
       retries.current.set(cid, m.run)
       pinned.current = true
-      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-      if (offline) {
-        commitPending(cur => startWaiting(cur, { cid, text: m.text, files: m.files, at: Date.now(), before: linesRef.current.map(l => l.id), replyTo: m.replyTo }))
-        return
-      }
       flushWaiting()
       commitPending(cur => startSend(cur, { cid, text: m.text, files: m.files, at: Date.now(), before: linesRef.current.map(l => l.id), replyTo: m.replyTo }))
       attempt(cid, m.run)
