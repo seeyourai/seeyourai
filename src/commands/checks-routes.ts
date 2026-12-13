@@ -7,6 +7,7 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { agentChecks, builtInSkills, type KnowsCommand } from '../lib/bot/skill-checks.ts'
 import { harnessSkillsDir } from '../lib/bot/skills-dir.ts'
 import { stableHarnessDir } from '../lib/core/runtime-current.ts'
+import { harnessOf } from '../lib/harness/harness.ts'
 import { botFromPath, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 
 export interface ChecksRouteOpts {
@@ -36,7 +37,8 @@ export async function checksRoutes(req: Request, url: URL, ctx: RouteCtx, o: Che
     const gitSync = env.GIT_SYNC || 'auto'
     const knows = o.knows ?? (await import('../cli.ts')).cliKnows
     const builtIn = await builtInSkills(await harnessSkillsDir(stableHarnessDir(home, o.harnessDir)))
-    return Response.json({ agent: ref.name, findings: await agentChecks({ home, botDir: ref.dir, builtIn, knows, gitSync }) }, nostore)
+    const harness = harnessOf(env).harness.kind
+    return Response.json({ agent: ref.name, findings: await agentChecks({ home, botDir: ref.dir, harness, builtIn, knows, gitSync }) }, nostore)
   } catch {
     return no('failed to run the checks', 500)
   }

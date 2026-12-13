@@ -91,7 +91,7 @@ async function syncNote(ctx: { botDir: string; gitSync: string; botName: string 
 const brainCheck: Command = {
   name: 'brain-check',
   botVerb: true,
-  help: ['  seeyourai agent brain-check [agent]  [this agent\'s folder] new files the brain sync is holding back (media, archives, big files), and own skills or notes that clash with built-in skills or name things that are gone'],
+  help: ['  seeyourai agent brain-check [agent]  [this agent\'s folder] check brain sync, start load, memory indexes, skills and references'],
   async run(args) {
     const names = args[0] ? [args[0]] : (await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)).map(e => e.name)
     for (const name of names) {
@@ -103,6 +103,7 @@ const brainCheck: Command = {
       const checks = formatFindings(await agentChecks({
         home: ctx.seeyouraiHome,
         botDir: ctx.botDir,
+        harness: ctx.harness,
         agent: ctx.botName,
         builtIn: await builtInSkills(await harnessSkillsDir(stableHarnessDir(ctx.seeyouraiHome, ctx.harnessDir))),
         knows: cliKnows,
