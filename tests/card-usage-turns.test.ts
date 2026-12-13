@@ -7,8 +7,8 @@ import { join } from 'node:path'
 import { BUCKET_MS, createScanCache } from '../src/lib/claude/agent-scan.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import type { FeedEvent } from '../src/lib/bot/board-feed-event.ts'
-import { readUsageLines } from '../src/lib/bot/board-usage.ts'
-import { openCards, recordTurnUsage, turnSlices, workIntervals } from '../src/lib/bot/board-usage-turns.ts'
+import { appendUsageBatch, readUsageLines } from '../src/lib/bot/board-usage.ts'
+import { boardView, openCards, rebuildTurnUsage, recordTurnUsage, turnSlices, workIntervals } from '../src/lib/bot/board-usage-turns.ts'
 import { mkdtemp } from './tmp'
 
 const T0 = Date.UTC(2026, 11, 5, 10, 0)
@@ -73,6 +73,54 @@ describe('recording from transcripts', () => {
       expect(await recordTurnUsage(botDir, 'helperbot', { ...o, cache: createScanCache() })).toBe(0)
       const lines = await readUsageLines(botDir)
       expect(lines.map(l => l.card)).toEqual(['T-1', 'T-1'])
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('prefix rename', () => {
+  const view = (status: Record<string, string>) => boardView({ prefix: 'HB', prefixAliases: ['OLD'], tasks: Object.entries(status).map(([id, st]) => ({ id, status: st })) })
+  test('a card that entered as OLD-12 and left as HB-12 is one closed interval', () => {
+    const v = view({ 'HB-12': 'Done' })
+    const iv = workIntervals([ev(0, 'OLD-12', 'status', 'To Do', 'In Progress'), ev(10, 'HB-12', 'status', 'In Progress', 'Done')], NOW, v)
+    expect(iv).toEqual([{ card: 'HB-12', start: T0, end: T0 + 10 * 60_000 }])
+  })
+  test('a Done card never receives later turns, even if its leaving line is missing', () => {
+    const v = view({ 'HB-12': 'Done' })
+    const iv = workIntervals([ev(0, 'OLD-12', 'status', 'To Do', 'In Progress'), ev(3, 'OLD-12', 'note')], NOW, v)
+    expect(iv).toEqual([{ card: 'HB-12', start: T0, end: T0 + 3 * 60_000 }])
+    expect(turnSlices('helperbot', iv, [session([[30, 1000]])], NOW, T0).map(l => l.card)).toEqual([''])
+  })
+  test('a card gone from the board closes at its last event; one still In Progress runs to now', () => {
+    const v = view({ 'HB-2': 'In Progress' })
+    const iv = workIntervals([ev(0, 'OLD-1', 'status', 'To Do', 'In Progress'), ev(0, 'OLD-2', 'status', 'To Do', 'In Progress'), ev(4, 'OLD-1', 'note')], NOW, v)
+    expect(iv.map(i => [i.card, i.end - T0])).toEqual([['HB-1', 4 * 60_000], ['HB-2', 60 * 60_000]])
+  })
+})
+
+describe('rebuild turn lines', () => {
+  test('replaces only this agent\'s turn lines, and is idempotent', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'syai-turns-'))
+    try {
+      const botDir = join(dir, 'helperbot')
+      const root = join(dir, 'projects')
+      await mkdir(botDir, { recursive: true })
+      await mkdir(join(root, escapeCwd(botDir)), { recursive: true })
+      const line = (min: number, id: string) => JSON.stringify({ type: 'assistant', timestamp: at(min), message: { id, model: 'claude-sonnet-4-6', usage: { input_tokens: 1000, output_tokens: 100 } } })
+      await Bun.write(join(root, escapeCwd(botDir), 's1.jsonl'), [line(1, 'm1'), line(30, 'm2')].join('\n') + '\n')
+      const base = { tokens: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 }, model: null, costUsd: 1, at: at(0) }
+      await appendUsageBatch(botDir, [
+        { ...base, key: 'job:j1', card: 'HB-1', agent: 'helperbot', kind: 'job' },
+        { ...base, key: 'turns:other:s:0:HB-1', card: 'HB-1', agent: 'otherbot', kind: 'turns' },
+        { ...base, key: 'turns:helperbot:s1:wrong:OLD-9', card: 'OLD-9', agent: 'helperbot', kind: 'turns', costUsd: 5 },
+      ])
+      const o = { now: new Date(NOW), root, events: [ev(0, 'HB-2', 'status', 'To Do', 'In Progress'), ev(10, 'HB-2', 'status', 'In Progress', 'Done')] }
+      const r1 = await rebuildTurnUsage(botDir, 'helperbot', o)
+      expect(r1.before.topCards[0]).toMatchObject({ card: 'OLD-9', costUsd: 5 })
+      const first = await readUsageLines(botDir)
+      expect(first.filter(l => l.kind === 'job' || l.agent === 'otherbot').map(l => l.key)).toEqual(['job:j1', 'turns:other:s:0:HB-1'])
+      expect(first.filter(l => l.agent === 'helperbot' && l.kind === 'turns').map(l => l.card).sort()).toEqual(['', 'HB-2'])
+      await rebuildTurnUsage(botDir, 'helperbot', o)
+      expect((await readUsageLines(botDir)).map(l => l.key).sort()).toEqual(first.map(l => l.key).sort())
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
 })

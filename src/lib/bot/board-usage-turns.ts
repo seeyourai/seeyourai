@@ -7,14 +7,16 @@
 // keyed `turns:<agent>:<sessionId>:<bucketStart>:<card>`, so a re-scan writes nothing it wrote before.
 // Only buckets from the feed's first line on are written: before it nothing is known about the board.
 
-import { readdir, stat } from 'node:fs/promises'
+import { readdir, rename, stat, writeFile, mkdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { BUCKET_MS, createScanCache, type ScanCache, type Tokens } from '../claude/agent-scan.ts'
 import { breakTotal, costParts } from '../claude/pricing.ts'
 import { projectsRoot, transcriptDir } from '../claude/transcript.ts'
-import { loadFeed } from './board.ts'
+import { loadBoard, loadFeed } from './board.ts'
+import { canonicalId } from './board-model.ts'
+import { boardDir } from './board-spaces.ts'
 import type { FeedEvent } from './board-feed-event.ts'
-import { appendUsageBatch, type UsageLine } from './board-usage.ts'
+import { appendUsageBatch, readUsageLines, USAGE_LEDGER, type UsageLine } from './board-usage.ts'
 
 export interface Interval { card: string; start: number; end: number }
 /** One transcript's per-bucket tokens, with the model that answered. */
@@ -23,12 +25,34 @@ export interface SessionTokens { sessionId: string; model: string | null; bucket
 const IN_PROGRESS = 'in progress'
 const isIn = (s: string | undefined): boolean => (s ?? '').trim().toLowerCase() === IN_PROGRESS
 
-/** When each card was In Progress, from the feed's lines (any order). A card still open ends at `now`. */
-export function workIntervals(events: readonly FeedEvent[], now: number): Interval[] {
+/** What the board says now, so ids can be canonical and a card that is no longer In Progress is not left open. */
+export interface BoardView {
+  prefix?: string
+  aliases: string[]
+  /** Current status by canonical id (lower case); a card missing from the map is gone from the board. */
+  status: ReadonlyMap<string, string>
+  /** False when the board has no cards at all (not there yet): nothing is known, so no card is closed for being absent. */
+  known: boolean
+}
+
+/** The view of a loaded board (tasks and ideas). */
+export function boardView(b: { prefix?: string; prefixAliases?: string[]; tasks: { id: string; status: string }[]; ideas?: { id: string; status: string }[] }): BoardView {
+  const status = new Map<string, string>()
+  for (const t of [...b.tasks, ...(b.ideas ?? [])]) status.set(canonicalId(t.id, b.prefix, b.prefixAliases ?? []).toLowerCase(), t.status)
+  return { prefix: b.prefix, aliases: b.prefixAliases ?? [], status, known: status.size > 0 }
+}
+
+/**
+ * When each card was In Progress, from the feed's lines (any order). A card is keyed by its canonical id
+ * (an old prefix and the current one are the same card). With the board's view, a card still open at the
+ * end that the board no longer has In Progress (or at all) ends at its last feed line; otherwise at `now`.
+ */
+export function workIntervals(events: readonly FeedEvent[], now: number, view?: BoardView): Interval[] {
   const sorted = events.map(e => ({ e, t: Date.parse(e.ts) })).filter(x => Number.isFinite(x.t)).sort((a, b) => a.t - b.t)
   if (!sorted.length) return []
   const first = sorted[0]!.t
   const open = new Map<string, { card: string; start: number }>()
+  const lastSeen = new Map<string, number>()
   const out: Interval[] = []
   const close = (key: string, t: number) => {
     const o = open.get(key)
@@ -37,18 +61,20 @@ export function workIntervals(events: readonly FeedEvent[], now: number): Interv
     out.push({ card: o.card, start: o.start, end: Math.max(t, o.start) })
   }
   for (const { e, t } of sorted) {
-    const key = e.id.toLowerCase()
-    if (e.kind === 'added' && isIn(e.to)) { if (!open.has(key)) open.set(key, { card: e.id, start: t }) }
+    const card = view ? canonicalId(e.id, view.prefix, view.aliases) : e.id
+    const key = card.toLowerCase()
+    lastSeen.set(key, t)
+    if (e.kind === 'added' && isIn(e.to)) { if (!open.has(key)) open.set(key, { card, start: t }) }
     else if (e.kind === 'status') {
-      if (isIn(e.to)) { if (!open.has(key)) open.set(key, { card: e.id, start: t }) }
+      if (isIn(e.to)) { if (!open.has(key)) open.set(key, { card, start: t }) }
       else if (isIn(e.from)) {
         // A card first seen leaving In Progress was open before the feed began.
-        if (!open.has(key)) open.set(key, { card: e.id, start: first })
+        if (!open.has(key)) open.set(key, { card, start: first })
         close(key, t)
       }
     } else if (e.kind === 'removed') close(key, t)
   }
-  for (const key of [...open.keys()]) close(key, now)
+  for (const key of [...open.keys()]) close(key, view?.known && !isIn(view.status.get(key)) ? lastSeen.get(key) ?? now : now)
   return out
 }
 
@@ -109,7 +135,54 @@ export async function recordTurnUsage(botDir: string, agent: string, o: RecordTu
   if (!events.length) return 0
   const since = Math.min(...events.map(e => Date.parse(e.ts)).filter(Number.isFinite))
   const sessions = await readSessions(botDir, o.cache ?? sharedScanCache(), o.root)
-  return appendUsageBatch(botDir, turnSlices(agent, workIntervals(events, now.getTime()), sessions, now.getTime(), Math.floor(since / BUCKET_MS) * BUCKET_MS))
+  const board = await loadBoard(botDir, agent)
+  const view = boardView(board)
+  return appendUsageBatch(botDir, turnSlices(agent, workIntervals(events, now.getTime(), view), sessions, now.getTime(), Math.floor(since / BUCKET_MS) * BUCKET_MS))
+}
+
+export interface TurnTotals { unattributedUsd: number; topCards: { card: string; costUsd: number }[] }
+export interface RebuildResult { agent: string; before: TurnTotals; after: TurnTotals; removed: number; written: number }
+
+/** Unattributed cost and the five dearest cards among an agent's turn lines. */
+export function turnTotals(lines: readonly UsageLine[]): TurnTotals {
+  let un = 0
+  const by = new Map<string, number>()
+  for (const l of lines) {
+    if (l.kind !== 'turns' || l.costUsd === null) continue
+    if (!l.card) un += l.costUsd
+    else by.set(l.card.toLowerCase(), (by.get(l.card.toLowerCase()) ?? 0) + l.costUsd)
+  }
+  const topCards = [...by].map(([card, costUsd]) => ({ card: card.toUpperCase(), costUsd })).sort((a, b) => b.costUsd - a.costUsd || a.card.localeCompare(b.card)).slice(0, 5)
+  return { unattributedUsd: un, topCards }
+}
+
+/**
+ * Rewrite the agent's `turns` lines in the board's ledger from its transcripts, with the current
+ * attribution. Job lines and other agents' lines are kept as they are. Written to a temp file and renamed.
+ * Turn lines whose transcripts are gone are not regenerated, so they are dropped.
+ */
+export async function rebuildTurnUsage(botDir: string, agent: string, o: RecordTurnsOpts = {}): Promise<RebuildResult> {
+  const now = o.now ?? new Date()
+  const all = await readUsageLines(botDir)
+  const mine = (l: UsageLine) => l.kind === 'turns' && l.agent === agent
+  const before = turnTotals(all.filter(mine))
+  const events = o.events ?? await feedHistory(botDir, agent, now)
+  let fresh: UsageLine[] = []
+  if (events.length) {
+    const since = Math.min(...events.map(e => Date.parse(e.ts)).filter(Number.isFinite))
+    const sessions = await readSessions(botDir, o.cache ?? createScanCache(), o.root)
+    const board = await loadBoard(botDir, agent)
+  const view = boardView(board)
+    fresh = turnSlices(agent, workIntervals(events, now.getTime(), view), sessions, now.getTime(), Math.floor(since / BUCKET_MS) * BUCKET_MS)
+  } else fresh = all.filter(mine)
+  const kept = all.filter(l => !mine(l))
+  const dir = boardDir(botDir)
+  await mkdir(dir, { recursive: true })
+  const file = join(dir, USAGE_LEDGER)
+  const tmp = `${file}.${process.pid}.tmp`
+  await writeFile(tmp, [...kept, ...fresh].map(l => `${JSON.stringify(l)}\n`).join(''))
+  await rename(tmp, file)
+  return { agent, before, after: turnTotals(fresh), removed: all.length - kept.length, written: fresh.length }
 }
 
 /** The agent's whole kept feed (the file keeps the newest ~2000 lines), paged back from the newest. */

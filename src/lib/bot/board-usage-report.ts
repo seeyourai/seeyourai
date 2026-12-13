@@ -3,6 +3,7 @@
 // `gatherReport` reads the boards, brings each agent's turn slices up to date, and calls it.
 
 import { loadBoard } from './board.ts'
+import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
 import { mayUse } from './board-access.ts'
 import { cardUsage, readUsageLines, type CardUsage, type UsageLine, type UsageTokens } from './board-usage.ts'
@@ -168,14 +169,20 @@ export async function gatherReport(o: GatherOpts, boardAgents: (ref: BotDirRef) 
   }
   if (o.refresh !== false) for (const r of scopeRefs(o, boardAgents)) await recordTurnUsage(r.dir, r.name, { now, ...o.turns }).catch(() => 0)
   if (o.id) {
-    for (const r of refs) { const u = await cardUsage(r.dir, o.id); if (u) return { id: o.id, usage: u } }
+    for (const r of refs) {
+      const b = await loadBoard(r.dir, r.name)
+      const u = await cardUsage(r.dir, canonicalId(o.id, b.prefix, b.prefixAliases ?? []), b)
+      if (u) return { id: o.id, usage: u }
+    }
     return { id: o.id, usage: null }
   }
   const lines: UsageLine[] = []
   const labels = new Map<string, string[]>()
   for (const r of refs) {
-    lines.push(...await readUsageLines(r.dir))
-    for (const t of (await loadBoard(r.dir, r.name)).tasks) labels.set(t.id.toLowerCase(), t.labels)
+    const b = await loadBoard(r.dir, r.name)
+    const canon = (id: string) => (id ? canonicalId(id, b.prefix, b.prefixAliases ?? []) : id)
+    lines.push(...(await readUsageLines(r.dir)).map(l => ({ ...l, card: canon(l.card) })))
+    for (const t of b.tasks) labels.set(canon(t.id).toLowerCase(), t.labels)
   }
   return buildReport(lines, c => labels.get(c.toLowerCase()) ?? [], { by: o.by, since: o.since, now: now.getTime() })
 }

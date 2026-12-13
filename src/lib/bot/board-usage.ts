@@ -9,6 +9,7 @@
 
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
 import { breakTotal, costParts } from '../claude/pricing.ts'
 import type { Job } from '../jobs/job-store.ts'
@@ -116,9 +117,11 @@ function total(card: string, lines: UsageLine[]): CardUsage {
 }
 
 /** What one card cost; null when the ledger has nothing for it. `id` matches without regard to case. */
-export async function cardUsage(botDir: string, id: string): Promise<CardUsage | null> {
-  const want = id.toLowerCase()
-  const lines = (await readUsageLines(botDir)).filter(l => l.card && l.card.toLowerCase() === want)
+export async function cardUsage(botDir: string, id: string, board?: { prefix?: string; prefixAliases?: string[] }): Promise<CardUsage | null> {
+  // With the board, an id under an earlier prefix is the same card as under the current one.
+  const canon = (x: string) => (board ? canonicalId(x, board.prefix, board.prefixAliases ?? []) : x).toLowerCase()
+  const want = canon(id)
+  const lines = (await readUsageLines(botDir)).filter(l => l.card && canon(l.card) === want)
   return lines.length ? total(id, lines) : null
 }
 
