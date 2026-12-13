@@ -373,7 +373,7 @@ export async function sleepBot(name: string, deps: LifecycleDeps, o: { now?: num
   const now = o.now ?? Date.now()
   clearWakeRequest(bot.dir)
   writeSleepState(bot.dir, { state: 'sleeping', at: now, activeUntil: now, why: SLEPT_BY_HAND })
-  return [`${name} is going to sleep (${SLEPT_BY_HAND}). A web chat message, mail or a schedule wakes it; Stop would keep it off.`]
+  return [`${name} is going to sleep (${SLEPT_BY_HAND}). A web chat message, mail or a schedule wakes it; Stop would keep it off. If it is in the middle of work, it stays awake: try again when it is done.`]
 }
 
 // --- stop --------------------------------------------------------------------

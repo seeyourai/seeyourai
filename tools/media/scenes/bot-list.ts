@@ -26,6 +26,11 @@ export const scenes: Scene[] = [
     act: `document.querySelector('[data-testid="sidebar-sleeping-toggle"]').click()`,
     then: `!!document.querySelector('[data-testid="sidebar-sleeping-list"]')`,
     clip: '[data-sidebar="sidebar"]',
+  shot('bot-row-menu-sleep-desktop', 'An agent\'s row menu with Put to sleep (a message wakes it; Stop keeps it off), above Restart', 'board', {
+    path: '/bot/researchbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    ready: listed,
+    act: async page => { await page.locator('[data-testid="sidebar-bot"]').first().click({ button: 'right' }) },
+    then: `!!document.querySelector('[data-testid="menu-sleep"]')`,
   }),
   shot('bot-list-desktop', 'The agent list down the left of a wide screen: Everything with "3 need you", the agents that need you first, then those working, each with one line; the open agent marked', 'board', {
     path: '/bot/researchbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
