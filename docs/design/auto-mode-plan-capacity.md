@@ -1,29 +1,32 @@
 # Auto mode: spreading jobs across plans by capacity and pace
 
-Status: design (SYA-646). Nothing is built yet.
+Status: opt-in placement is implemented. See the remaining slices below.
 
 An owner often pays for several AI plans at once: a Claude plan on each computer or account, Codex, Gemini through
 Antigravity, Grok, and sometimes credit on an Anthropic API key. Capacity a plan does not use before it resets is
-lost. Today the router (`src/lib/jobs/placement.ts`) tries each tier's routes in a **fixed order** (`TIER_ROUTES`
+lost. With auto mode off, the router (`src/lib/jobs/placement.ts`) tries each tier's routes in a **fixed order** (`TIER_ROUTES`
 in `model-tiers.ts`, which the owner can reorder). It also moves a route to the back when its tool is low
 (`lowCredit`, under 10% left) and skips it when the tool is out (`outOfCredit`, from `ai-setup/credit.ts`). It does
 not look at how much room a plan has, when the plan resets, or whether a small plan should be left alone.
 
-**Auto mode** keeps that same router and the same tiers. The difference is the order of routes within a tier: it
-comes from the owner's plan order and the plans' meters, not from a fixed list. There is still one way to pick:
-`pickPlacement`. Auto mode adds one sort key and one skip rule to it.
+**Auto mode** uses the same tiers and the same `pickPlacement` function. Within a tier, it ranks eligible routes
+by the owner's plan order, plan preferences, and available meter data.
 
 ## The rules (owner's words, as defaults)
 
-1. **Keep the best plan for hard work.** Flagship and Frontier jobs go to it first. Workhorse and Small jobs use it
-   only when nothing else has room, or when it is far enough behind its pace that the capacity would otherwise be
-   wasted (see the scoring section).
+1. **Prefer the best plans for hard work.** Flagship and Frontier jobs prefer plans marked for hard work among
+   usable plans at the same owner rank. When the tier has a known meter, Workhorse and Small prefer other plans
+   at the same rank unless a best plan is far enough behind pace to have spare capacity.
 2. **Use plans that reset soonest first**, weighted by how much room they still have.
-3. **Never drain small plans.** A small plan has a low default cap, so some of it is always left for the owner's own
-   use.
+3. **Use all plan sizes up to 100% by default.** For Small and Workhorse, use small plans with known meters
+   first at equal owner rank. The owner holds these plans for a month and wants to use their capacity before it
+   expires.
 4. **The owner's order wins over the meters.** The owner can give a list from "use first" to "use last" (for
    example, "use up Codex before Grok"), and a cap for each plan. The router decides only within those. A primary
    agent can still name a tool, model or tier for a job. That is its judgement, and the placement line shows it.
+5. **Save API-key credit for last.** Hold the `api-key` plan while a subscription can run the tier. If every
+   eligible subscription is held, out of credit, or unavailable, the key can run. During the last 24 hours
+   or last 20% of the budget window, whichever is longer, use the key first if it has room under its cap.
 
 ## What a plan is, and what it reports
 
@@ -45,13 +48,13 @@ Everything below is already read today, through each computer's AI setup report 
 
 ## How a pick is scored
 
-The new code is a pure function, `planStanding(plan, routeModel, openJobs, settings, now)`, in a new
+The scoring is a pure function, `planStanding(plan, routeModel, openJobs, settings, now)`, in
 `src/lib/jobs/plan-capacity.ts`. Like `placement.ts` and `credit.ts`, it has no Node imports. For each window `w`
 that counts:
 
 - `used` is the window's percent used. Each job already open on the plan adds a fixed step (3 points), because
   meters are read about once a minute and lag behind a burst of jobs.
-- `room = cap − used`. The cap is the plan's cap, or the default for its size: **big 95, normal 90, small 50**.
+- `room = cap − used`. Owner caps override the **100% default** for all sizes.
 - `hoursLeft = max(0.5, hours until resetsAt)`.
 - `behind = percent of the window elapsed − used`. A positive number means the plan is behind its pace and has
   spare capacity.
@@ -71,16 +74,22 @@ Order of tries in `pickAmong` with auto mode on:
 1. **The tier ladder, unchanged.** The cheapest tier that satisfies the job wins, and Frontier is used only when it
    is asked for.
 2. **Eligible routes are the tier's routes.** `TIER_ROUTES` becomes the set of tools that are good enough for a
-   tier. Its order is used only when auto mode is off.
-3. Each (route, computer) pair maps to a plan, and the pairs are sorted by:
+   tier. Its order also breaks ties when every meter in the tier is unknown.
+3. Before sorting a tier, hold API-key routes if any subscription route is usable in the same availability
+   pass and the key is outside its deadline window. The placement reason says “api-key is kept until the
+   subscription plans for this tier are used up”.
+4. Each (route, computer) pair maps to a plan, and the pairs are sorted by:
    1. not held;
-   2. routes with a plan before routes without a plan when the tier has a known meter;
-   3. the owner's rank: their position in the plan order. Plans not in the list take the place of `*`, or go at the
+   2. API-key routes inside the deadline window;
+   3. routes with a plan before routes without a plan when the tier has a known meter;
+   4. the owner's rank: their position in the plan order. Plans not in the list take the place of `*`, or go at the
       end when there is no `*`;
-   4. for Small and Workhorse: a best plan goes last unless it is a spare best plan;
-   5. known before unknown;
-   6. urgency, highest first;
-   7. today's computer rules: a worker before this computer, the least busy, then by name.
+   5. for Small and Workhorse, known small plans first. Flagship and Frontier prefer best plans. When the
+      tier has a known meter, Small and Workhorse reserve the remaining best plans for hard work unless
+      they have spare capacity. Small plans with unknown meters go last at their rank;
+   6. if the tier has a known meter, known before unknown, then urgency, highest first;
+   7. if every meter is unknown, fixed route order;
+   8. a worker before this computer, the least busy, then by name.
 
 The existing `lowCredit` reshuffle is replaced by the cap. One rule now covers "nearly out" and "keep some back".
 
@@ -90,10 +99,10 @@ at 16:40 with 40% to use; work-claude is kept for hard work".
 ## When meters are unknown
 
 Unknown never means empty, the same rule as `credit.ts`. An unknown plan (never read, a reading older than 15
-minutes, or a tool that cannot report, such as some Grok accounts) is still usable. It sorts after plans with known
-room at the same owner rank, it is never treated as a spare best plan, and it takes **one job at a time** so it
-cannot be drained without anyone seeing it. A small plan with an unknown meter is used only when no other route
-fits. If every plan is unknown, auto mode falls back to the fixed route order, which is today's behaviour.
+minutes, or a tool that cannot report, such as some Grok accounts) is still usable. It takes **one job at a time**
+and cannot qualify as a spare best plan. At equal rank and plan preference, known meters come first. When every
+meter in a tier is unknown, owner rank still applies and small plans with unknown meters still go last at their
+rank. The fixed route order breaks ties after those rules and the Flagship or Frontier best-plan preference.
 
 A route without a plan, such as an API-key tool with no budget meter, takes one open job per computer and
 tool. Queued jobs count toward that slot. When it is occupied, the reason names the tool and computer,
@@ -121,7 +130,10 @@ The `api-key` plan uses the existing Claude Agent SDK runner. It competes on tie
 when a signed-in owner starts a job without a runner choice, card runner label, or Agent SDK agent default.
 The primary checks for a key it can use locally, and workers can advertise that they have a jobs key.
 The budget is a placement cap based on reported job costs and the existing open-job reservation. Explicit runner
-choices and starts pinned to a computer use their existing runner and limits.
+choices and starts pinned to a computer use their existing runner and limits. The deadline is reached when
+the hours to expiry are at most `max(24, 0.2 × budget window hours)`. A deadline pick reports the expiry and
+the percentage of the original budget left, for example “api-key expires at 2026-12-02 00:00 UTC with 75% left,
+so it is used now”.
 
 Anything above this floor is the primary agent's judgement, which it shows on the card.
 
@@ -161,26 +173,32 @@ Every function takes `now`. No test reads a real meter. Fixtures build windows r
 `NOW`, as `tests/tool-credit.test.ts` does. Cases:
 
 - Urgency order: a plan with 40% room resetting in 2h comes before one with 60% room resetting in 5 days.
-- A plan at its cap is held. The default caps are big 95, normal 90 and small 50. An owner cap overrides them.
+- Every size is usable just below its default cap of 100% and held at the cap. Owner caps override the default.
+- For Small and Workhorse, a known small plan goes first at equal owner rank even with less urgency. Holds and
+  owner rank still take precedence.
 - The owner's order beats urgency. `*` places the plans that are not listed. An unknown name in `PLAN_ORDER` is
   reported, not ignored.
-- A best plan is last for Workhorse, first for Flagship, and moves forward for Workhorse when it is 15 or more
-  points behind pace. Advancing the clock changes that answer.
+- Best plans win for Flagship and Frontier after holds and owner rank, even against a more urgent small plan. For
+  Workhorse and Small, best plans can move forward when they fall at least 15 points behind pace. Advancing the
+  clock changes that answer.
 - Open jobs add their step, so a burst of five jobs does not all go to one plan.
-- A reading older than 15 minutes is unknown: one job at a time, a small plan only as a last resort, and all unknown
-  falls back to the fixed order.
+- A reading older than 15 minutes is unknown and allows one job at a time. With all meters unknown, holds and
+  owner rank still apply, small plans go last at equal rank, and the fixed route order breaks ties.
 - A route without a plan allows one open job per computer and tool. Two starts see each other's saved jobs even
   when one package build is paused.
 - The same account on two computers counts as one plan, and only the plan's id and name appear in output, never the
   account.
 - API-key budget: the money spent comes from jobs' `costUsd`, the expiry acts as the reset, and the plan is held
-  once the budget is spent.
+  once the budget is spent or capped.
+- The API key is held while a subscription can run the tier. It can run when the subscriptions for that tier
+  are all out of credit, held, or unavailable. It takes precedence at the deadline, including the 24-hour
+  minimum and the 20% cutoff for longer windows. A pick just outside the deadline still uses a subscription.
 - Auto mode off gives exactly today's `placement.test.ts` results.
 
-## Slices
+## Implementation slices
 
 1. **`plan-capacity.ts`**, pure: plans from the AI setup reports (one per account), `planStanding`, the settings
-   parsers, and their tests. Nothing uses it yet.
+   parsers, and their tests.
 2. **Placement**: `pickAmong` sorts the tries by plan standing when `AUTO_MODE=on` (default off), held plans are
    skipped, the reason lines are updated, and the cap replaces `lowCredit`. `placementCandidates` attaches each
    tool's plan id to the candidate.

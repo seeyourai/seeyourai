@@ -86,8 +86,8 @@ describe('plans from AI setup', () => {
 
 describe('plan standing', () => {
   test('40 points with two hours left is more urgent than 60 points with five days left', () => {
-    const soon = planStanding(plan([win(50, 2)]), null, 0, {}, NOW)
-    const later = planStanding(plan([win(30, 5 * 24)]), null, 0, {}, NOW)
+    const soon = planStanding(plan([win(60, 2)]), null, 0, {}, NOW)
+    const later = planStanding(plan([win(40, 5 * 24)]), null, 0, {}, NOW)
     expect(soon.urgency).toBe(20)
     expect(later.urgency).toBe(0.5)
   })
@@ -96,27 +96,32 @@ describe('plan standing', () => {
     const short = win(80, 3, '5-hour')
     const long = win(50, 0.25, '10080-minute', 'Codex')
     expect(planStanding(plan([short, long]), null, 0, {}, NOW)).toMatchObject({
-      room: 10, urgency: 80, tightestWindow: short, longestWindow: long,
+      room: 20, urgency: 100, tightestWindow: short, longestWindow: long,
     })
     const monthly = win(20, 50, 'Monthly')
     expect(planStanding(plan([long, monthly]), null, 0, {}, NOW).longestWindow).toEqual(monthly)
   })
 
   test('uses the provider plan name for size and holds at each default cap or the owner cap', () => {
-    for (const [name, cap] of [['Max', 95], ['Pro', 90], ['Free', 50], ['Plus', 90], ['Demo tier', 90]] as const) {
-      expect(planStanding(plan([win(cap, 24)], { size: planSize(name) }), null, 0, {}, NOW))
-        .toMatchObject({ cap, room: 0, held: true, outOfCredit: false })
+    for (const [name, size] of [['Max', 'big'], ['Pro', 'normal'], ['Free', 'small'], ['Plus', 'normal'], ['Demo tier', 'normal']] as const) {
+      expect(planSize(name)).toBe(size)
+      expect(planStanding(plan([win(99, 24)], { size }), null, 0, {}, NOW))
+        .toMatchObject({ cap: 100, room: 1, held: false, outOfCredit: false })
+      expect(planStanding(plan([win(100, 24)], { size }), null, 0, {}, NOW))
+        .toMatchObject({ cap: 100, room: 0, held: true, outOfCredit: true })
     }
     expect(planStanding(plan([win(55, 24)]), null, 0, { caps: { 'spare-codex': 45 } }, NOW))
       .toMatchObject({ cap: 45, room: -10, held: true })
     expect(planStanding(plan([win(10, 24)]), null, 0, { caps: { 'spare-codex': 0 } }, NOW))
       .toMatchObject({ cap: 0, room: -10, held: true })
+    expect(planStanding(plan([win(60, 24)], { size: 'small' }), null, 0, { caps: { 'spare-codex': 60 } }, NOW))
+      .toMatchObject({ cap: 60, room: 0, held: true, outOfCredit: false })
   })
 
   test('exposes owner rank ahead of urgency, including the wildcard and the implicit end', () => {
-    const slow = plan([win(30, 120)])
-    const fast = plan([win(50, 2)], { name: 'work-claude' })
-    const other = plan([win(50, 2)], { name: 'grok' })
+    const slow = plan([win(40, 120)])
+    const fast = plan([win(60, 2)], { name: 'work-claude' })
+    const other = plan([win(60, 2)], { name: 'grok' })
     const settings = { order: ['spare-codex', '*', 'work-claude'] }
     const standings = [slow, other, fast].map(p => planStanding(p, null, 0, settings, NOW))
     expect(standings.map(s => s.rank)).toEqual([0, 1, 2])
@@ -136,7 +141,7 @@ describe('plan standing', () => {
   })
 
   test('reserves three points per open job across every window of the plan', () => {
-    const running = plan([win(70, 2, '5-hour'), win(75, 24)])
+    const running = plan([win(80, 2, '5-hour'), win(85, 24)])
     expect(planStanding(running, null, 0, {}, NOW)).toMatchObject({ room: 15, urgency: 15 / 24, held: false })
     expect(planStanding(running, null, 4, {}, NOW)).toMatchObject({ room: 3, held: false })
     expect(planStanding(running, null, 5, {}, NOW)).toMatchObject({ room: 0, urgency: 0, held: true, outOfCredit: false })
@@ -157,9 +162,9 @@ describe('plan standing', () => {
     const overall = win(40, 24)
     const claude = plan([overall, win(100, 24, '7-day', 'Claude Opus 4.5')], { tool: 'claude-code' })
     expect(planStanding(claude, 'claude-opus-4-5', 0, {}, NOW)).toMatchObject({ held: true, outOfCredit: true })
-    expect(planStanding(claude, 'sonnet', 0, {}, NOW)).toMatchObject({ room: 50, held: false, outOfCredit: false })
+    expect(planStanding(claude, 'sonnet', 0, {}, NOW)).toMatchObject({ room: 60, held: false, outOfCredit: false })
     const agy = plan([overall, win(100, 2, '5-hour', 'Claude Models'), win(65, 24, '7-day', 'Gemini Models')], { tool: 'antigravity' })
-    expect(planStanding(agy, null, 0, {}, NOW)).toMatchObject({ room: 25, held: false, outOfCredit: false })
+    expect(planStanding(agy, null, 0, {}, NOW)).toMatchObject({ room: 35, held: false, outOfCredit: false })
     const grok = plan([win(100, 24, 'Monthly', 'SuperGrok')], { tool: 'grok' })
     expect(planStanding(grok, null, 0, {}, NOW)).toMatchObject({ known: true, held: true, outOfCredit: true })
   })
@@ -167,7 +172,7 @@ describe('plan standing', () => {
   test('drops a reset window and still honors a spent reading that has no reset time', () => {
     const fresh = win(20, 24)
     const reset = win(100, 0, '5-hour')
-    expect(planStanding(plan([reset, fresh]), null, 0, {}, NOW)).toMatchObject({ room: 70, outOfCredit: false })
+    expect(planStanding(plan([reset, fresh]), null, 0, {}, NOW)).toMatchObject({ room: 80, outOfCredit: false })
     const noReset = win(100, null)
     expect(planStanding(plan([noReset]), null, 0, {}, NOW))
       .toMatchObject({ known: true, held: true, outOfCredit: true, urgency: null, behind: null })

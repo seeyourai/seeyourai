@@ -44,7 +44,6 @@ export interface PlanStanding {
   longestWindow: PlanWindow | null
 }
 
-const DEFAULT_CAPS: Record<PlanSize, number> = { big: 95, normal: 90, small: 50 }
 const SIZE_RANK: Record<PlanSize, number> = { big: 2, normal: 1, small: 0 }
 const HOUR_MS = 3_600_000
 
@@ -154,7 +153,7 @@ export const unmeteredPlanKey = (computer: string, harness: string): string => `
 export function planStanding(
   plan: Plan, routeModel: string | null, openJobs: number, settings: PlanSettings, now: number,
 ): PlanStanding {
-  const cap = ownValue(settings.caps, plan.name) ?? DEFAULT_CAPS[plan.size]
+  const cap = ownValue(settings.caps, plan.name) ?? 100
   const best = settings.hardWork?.includes(plan.name) ?? plan.best
   const rank = planOrderRank(plan.name, settings.order ?? [])
   const readAt = Date.parse(plan.readAt ?? '')
