@@ -54,6 +54,7 @@ import { sessionHandleOf } from './session-handle.ts'
 import { botEnvPath, botRefs, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
+import { peopleRoutes } from './people-routes.ts'
 import { insightRoutes } from './insight-routes.ts'
 import { historyRoutes } from './history-routes.ts'
 import { loginPage } from './login-page.ts'
@@ -290,6 +291,11 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // How locked this computer is, and the owner's switches (access-routes.ts).
     {
       const r = await accessRoutes(req, url, ctx, { terminals: opts.terminals, ownerNotices: opts.ownerNotices, seeyouraiHome: opts.seeyouraiHome, peerAccess: opts.peerAccess, tlsServing: opts.tlsServing, pinGuard, placeIp: clientAddress(req, ctx.peerIp) })
+      if (r) return r
+    }
+    // People the owner lets in (people-routes.ts): owner only.
+    {
+      const r = await peopleRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, seen: opts.deviceSeen, terminals: opts.terminals, extraHosts })
       if (r) return r
     }
     // Device approval: request/status (login surface) and the owner's side.

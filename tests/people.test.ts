@@ -90,7 +90,7 @@ describe('addPerson', () => {
     if (!dup.ok) expect(dup.status).toBe(409)
     // too many agents
     const many: BotNames[] = Array.from({ length: MAX_PERSON_AGENTS + 1 }, (_, i) => ({ name: `bot${i}`, id: id32((i % 10).toString()) + String(i), username: `bot${i}` }))
-    const tooMany = await addPerson(dir, { name: 'Sam', agents: many.map(b => b.name) }, many)
+    const tooMany = await addPerson(dir, { name: 'Casey', agents: many.map(b => b.name) }, many)
     expect(tooMany.ok).toBe(false)
     // too many people
     await updateAuth(dir, s => ({ ...s, people: Object.fromEntries(Array.from({ length: MAX_PEOPLE }, (_, i) => { const id = newPersonId(); return [id, { id, name: `P${i}`, role: 'member' as const, agents: [], createdAt: 1, updatedAt: 1 }] })) }))

@@ -32,7 +32,10 @@ import {
   withoutPinSessions,
   ENROLL_TTL_MS,
   type AccessProfile,
+  type PersonRecord,
 } from '../lib/access/auth-store.ts'
+import { SIGN_IN_OFF_FOR_PERSON } from '../lib/access/people.ts'
+import { personByRef } from './people.ts'
 import { inAgentSession } from '../lib/bot/lead-bot.ts'
 import { addListedHost, removeListedHost, type Tailnet } from '../lib/access/host-credential.ts'
 import { createLocalLink } from '../lib/access/local-link.ts'
@@ -538,23 +541,36 @@ export async function authDevices(deps: AuthCliDeps = {}): Promise<string> {
 }
 
 /** `seeyourai auth devices approve|deny <code|id>`. ok = it was done. */
-export async function authDeviceDecide(what: string, verdict: 'approved' | 'denied', deps: AuthCliDeps = {}, scope?: SessionScope): Promise<{ ok: boolean; text: string }> {
+export async function authDeviceDecide(what: string, verdict: 'approved' | 'denied', deps: AuthCliDeps = {}, scope?: SessionScope, person?: string): Promise<{ ok: boolean; text: string }> {
   if (verdict === 'approved' && scope !== undefined && !isSessionScope(scope)) {
     return { ok: false, text: `Unknown scope '${scope}' — use owner, full, no-terminal, or chat.\n` }
   }
+  if (person !== undefined && (verdict !== 'approved' || scope !== undefined)) return { ok: false, text: "A person's device has no level of its own: give --person or --scope, not both (and --person only with approve).\n" }
   const store = createDeviceRequestStore(authDir(deps.seeyouraiHome))
   const now = deps.now ?? Date.now()
+  // Approving for a person: the person must exist as a member with agents, and sign-in must be required (else the network, not the person's agents, holds the device).
+  let forPerson: PersonRecord | undefined
+  if (person !== undefined) {
+    const state = await loadAuth(authDir(deps.seeyouraiHome))
+    const p = personByRef(state, person)
+    if (!p.ok) return p
+    if (p.person.role !== 'member') return { ok: false, text: `${p.person.name} is not a member: only a member can have a device approved for them.\n` }
+    if (!p.person.agents.length) return { ok: false, text: `${p.person.name} has no agents yet: add one first (seeyourai people agents ${JSON.stringify(p.person.name)} --add helperbot).\n` }
+    if (signInMode(state) !== 'on') return { ok: false, text: SIGN_IN_OFF_FOR_PERSON + '\n' }
+    forPerson = p.person
+  }
   const asked = what.trim().toUpperCase()
-  const found = (await store.list(now)).filter(r => r.id === what || ((r.status === 'pending' || (verdict === 'denied' && r.status === 'approved')) && r.code.toUpperCase() === asked))
+  const found = (await store.list(now)).filter(r => r.id === what || ((r.status === 'pending' || (verdict === 'denied' && (r.status === 'approved' || r.status === 'approved-member'))) && r.code.toUpperCase() === asked))
   if (found.length !== 1) return { ok: false, text: found.length ? `More than one request has that code; give its id.\n` : `No pending request ${what.slice(0, 40)}  (see: seeyourai auth devices)\n` }
   const r = found[0]!
-  const chosen = verdict === 'approved' ? (scope ?? DEFAULT_DEVICE_SCOPE) : undefined
-  const d = await store.decide(r.id, verdict, now, chosen)
+  const chosen = verdict === 'approved' && !forPerson ? (scope ?? DEFAULT_DEVICE_SCOPE) : undefined
+  const d = forPerson ? await store.decide(r.id, 'approved-member', now, undefined, undefined, { personId: forPerson.id }) : await store.decide(r.id, verdict, now, chosen)
   if (d.kind === 'not-found') return { ok: false, text: 'That request is gone.\n' }
   if (d.kind === 'expired') return { ok: false, text: 'That request has expired.\n' }
   if (d.kind === 'already') return { ok: false, text: `It is already ${d.status}.\n` }
   if (d.kind === 'not-https') return { ok: false, text: 'Not changed: that request was made over plain http, so it cannot be approved as Owner. Have the person ask again from the https address, then approve it with --scope owner.\n' }
   const who = `${d.request.code}: ${d.request.name ? `"${d.request.name}" ` : ''}${d.request.device} from ${d.request.ip}`
+  if (forPerson) return { ok: true, text: `Approved ${who} for ${forPerson.name}, who may talk with ${forPerson.agents.map(x => x.name).join(', ')} and nothing else. That browser is let in when its page next asks.\n` }
   return { ok: true, text: verdict === 'approved' ? `Approved ${who} (${SCOPE_LABELS[chosen!]}). That browser is let in when its page next asks.${chosen === 'owner' ? '\nOwner is granted only on the https address, for 30 days, and the other Owner devices are told.' : ''}\n` : `Denied ${who}.\n` }
 }
 

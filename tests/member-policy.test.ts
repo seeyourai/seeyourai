@@ -10,7 +10,7 @@ import { copyOutboundFiles } from '../channels/web/outbound.ts'
 import { cleanAttachmentId } from '../src/lib/channels/thread-id.ts'
 
 const ALEX = 'per_aaaaaaaaaaaaaaaaaaaaaaaaaa'
-const SAM = 'per_bbbbbbbbbbbbbbbbbbbbbbbbbb'
+const ROBIN = 'per_bbbbbbbbbbbbbbbbbbbbbbbbbb'
 const alex: MemberCtx = { personId: ALEX, agents: ['helperbot'] }
 const U = (p: string) => new URL(`http://demo-host:4300${p}`)
 const T = `${ALEX}-a1b2c3d4`
@@ -47,8 +47,8 @@ const rows: Row[] = [
   ['GET', `/ws/chat/gardenbot/${ALEX}`, false],
   ['GET', '/api/bot/gardenbot/picture-image', false],
   // thread ids
-  ['GET', `/api/chat/helperbot/threads/${SAM}`, false],
-  ['GET', `/api/chat/helperbot/threads/${SAM}-a1b2c3d4`, false],
+  ['GET', `/api/chat/helperbot/threads/${ROBIN}`, false],
+  ['GET', `/api/chat/helperbot/threads/${ROBIN}-a1b2c3d4`, false],
   ['GET', '/api/chat/helperbot/threads/main', false],
   ['GET', '/api/chat/helperbot/threads/voice', false],
   ['GET', '/api/chat/helperbot/threads/i-0123abcd', false],
@@ -63,7 +63,7 @@ const rows: Row[] = [
   ['GET', '/api/chat/helperbot/threads/%', false],
   ['POST', '/api/chat/helperbot/threads/main/send', false],
   ['GET', '/ws/chat/helperbot/main', false],
-  ['GET', `/ws/chat/helperbot/${SAM}`, false],
+  ['GET', `/ws/chat/helperbot/${ROBIN}`, false],
   // the `main` aliases are not on the list
   ['GET', '/api/chat/helperbot', false],
   ['POST', '/api/chat/helperbot/send', false],
@@ -72,7 +72,7 @@ const rows: Row[] = [
   ['GET', `/api/chat/helperbot/attachments/${T}-0a1b2c3d.webm`, true],
   ['GET', `/api/chat/helperbot/attachments/${T}-out-0a1b2c3d.pdf`, true],
   ['GET', `/api/chat/helperbot/attachments/${T}-0a1b2c3d.html?view=1`, true],
-  ['GET', `/api/chat/helperbot/attachments/${SAM}-0a1b2c3d.png`, false],
+  ['GET', `/api/chat/helperbot/attachments/${ROBIN}-0a1b2c3d.png`, false],
   ['GET', '/api/chat/helperbot/attachments/main-0a1b2c3d.png', false],
   ['GET', `/api/chat/helperbot/attachments/${ALEX}.png`, false],
   ['GET', `/api/chat/helperbot/attachments/${ALEX}-..%2F..%2Fx.png`, false],
@@ -168,9 +168,9 @@ describe('memberAllows', () => {
   })
 
   test("one person never reaches another's prefix", () => {
-    const sam: MemberCtx = { personId: SAM, agents: ['helperbot'] }
-    expect(memberAllows(sam, 'GET', U(`/api/chat/helperbot/threads/${ALEX}`))).toBe(false)
-    expect(memberAllows(sam, 'GET', U(`/api/chat/helperbot/threads/${SAM}`))).toBe(true)
+    const robin: MemberCtx = { personId: ROBIN, agents: ['helperbot'] }
+    expect(memberAllows(robin, 'GET', U(`/api/chat/helperbot/threads/${ALEX}`))).toBe(false)
+    expect(memberAllows(robin, 'GET', U(`/api/chat/helperbot/threads/${ROBIN}`))).toBe(true)
   })
 
   test('every rule has a label, and the refusal is one fixed 403', async () => {
@@ -187,7 +187,7 @@ describe("the 'member' level in scope-policy", () => {
   const examples: [string, string][] = [
     ['terminal API', '/api/terminal'], ['terminal access check', '/api/terminal-access'], ['terminal websocket', '/ws/terminal/x'],
     ['agent send-command (tmux)', '/api/bot/helperbot/send-command'], ['instances list', '/api/instances'], ['end an instance', '/api/instances/i-0123abcd/end'],
-    ['computers let in', '/api/access/hosts'], ['access trust settings', '/api/access/pin'], ['device management', '/api/devices/approve'],
+    ['computers let in', '/api/access/hosts'], ['people the owner lets in', '/api/people'], ['access trust settings', '/api/access/pin'], ['device management', '/api/devices/approve'],
     ["the agent's brain changes", '/api/brain-changes/c-0123abcd/accept'], ['memory held for the owner', '/api/brain-changes/held'], ['passkey enrolment', '/auth/register/begin'],
     ['MCP endpoint', '/mcp'], ['agent browser live view websocket', '/ws/browser/x'], ['agent browser routes', '/api/bot/helperbot/browser'],
     ['agent context breakdown', '/api/bot/helperbot/context'], ['agent full history (chat, channels and work sessions)', '/api/bot/helperbot/history'],

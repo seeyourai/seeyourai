@@ -21,6 +21,7 @@ import { skillsCommands } from './cli/skills-cli.ts'
 import { boardsCommands } from './cli/boards-cli.ts'
 import { dashboardCommands } from './cli/dashboard.ts'
 import { authCommands } from './cli/auth.ts'
+import { peopleCommands } from './cli/people.ts'
 import { appCommands } from './cli/apps.ts'
 import { planCommands } from './cli/plan.ts'
 import { machineCommands } from './cli/machine.ts'
@@ -53,6 +54,7 @@ export const COMMANDS: readonly Command[] = [
   ...boardsCommands,
   ...dashboardCommands,
   ...authCommands,
+  ...peopleCommands,
   ...appCommands,
   ...planCommands,
   ...machineCommands,
@@ -83,7 +85,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Claude Code notes: seeyourai memory-inbox <verb>', ['memory-inbox']],
   ['Mail', ['mail', 'inbox', 'discover']],
   ['Dashboard and daemon', ['dashboard', 'daemon', 'tls', 'browser']],
-  ['Sign-in and operator', ['auth', 'admin']],
+  ['Sign-in and operator', ['auth', 'admin', 'people']],
   ['Apps', ['app', 'provision']],
   ['Worker computers and jobs', ['worker', 'job', 'brain', 'queue', 'tier', 'instance']],
   ['Usage and plan', ['usage', 'limits']],

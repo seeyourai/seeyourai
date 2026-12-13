@@ -21,6 +21,10 @@ export const MAX_PEOPLE = 50
 export const MAX_PERSON_AGENTS = 20
 export const PERSON_NAME_MAX = DEVICE_NAME_MAX
 
+/** Why approving a device for a person needs sign-in on: without it, the network lets anyone in and a person's device would not be held to their agents. */
+export const SIGN_IN_OFF_FOR_PERSON = "Turn on Require sign-in first: without it, any device on your network gets in without signing in, so a person's device would not be held to their agents."
+
+
 const B32 = 'abcdefghijklmnopqrstuvwxyz234567'
 
 /** A fresh person id: "per_" and 26 base32 characters, 128 random bits. THE generator: nothing else makes one. */
@@ -138,6 +142,8 @@ export type RemovedPerson = {
   endedSessions: number
   /** The keys (token digests) of those sessions: what a push subscription or an open socket is tied to. */
   endedKeys: string[]
+  /** Their public handles (the request ids): what an open chat or terminal is tied to. */
+  endedHandles: string[]
   /** The device records removed with them. */
   removedDevices: string[]
 }
@@ -156,7 +162,7 @@ export async function removePerson(dir: string, id: string): Promise<RemovedPers
     const sessions = Object.entries(s.personSessions ?? {})
     const ended = sessions.filter(([, v]) => v.personId === id || deviceIds.has(v.deviceId))
     for (const [, v] of ended) deviceIds.add(v.deviceId)
-    out = { endedSessions: ended.length, endedKeys: ended.map(([k]) => k), removedDevices: [...deviceIds] }
+    out = { endedSessions: ended.length, endedKeys: ended.map(([k]) => k), endedHandles: ended.map(([, v]) => v.requestId), removedDevices: [...deviceIds] }
     return {
       ...s,
       people,

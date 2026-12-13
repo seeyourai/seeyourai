@@ -71,6 +71,7 @@ import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SH
 import { inspectTlsSummary, type TlsSummary } from '../lib/access/tls-cert.ts'
 import type { Throttle } from '../lib/access/throttle.ts'
 import { parseAppReport, reportAppVersion } from '../lib/access/device-app-version.ts'
+import { SIGN_IN_OFF_FOR_PERSON } from '../lib/access/people.ts'
 import { parseCookies, SESSION_COOKIE, sessionCookie } from './auth-routes.ts'
 import { hasFullAccess, NO_STORE, requireFreshProof, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
@@ -154,6 +155,8 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
       device: summarizeUserAgent(req.headers.get('user-agent')),
       shortSignIn: await shortSignInFor(deps.authDirPath, ip),
       https: deps.secure,
+      // A browser that already holds a person's sign-in says so (from its cookie, via the gate: never from the body): the owner's card then offers that person first.
+      ...(ctx.person ? { heldPerson: ctx.person.id } : {}),
     }, now())
     if (out.kind === 'limited') {
       log(`daemon: DEVICE REQUEST refused from ${ip} — ${out.scope === 'ip' ? 'this address' : 'everyone'} hit the hourly limit`)
@@ -315,7 +318,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     return notOwner
   }
   if (!isJson(req)) return json({ error: 'send JSON' }, 415)
-  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown; scope?: unknown; reason?: unknown } | null
+  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown; scope?: unknown; reason?: unknown; person?: unknown } | null
 
   if (p === '/api/devices/rename') {
     const devId = body?.id
@@ -357,6 +360,26 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   if (p === '/api/devices/approve' || p === '/api/devices/deny') {
     if (!ID_RE.test(id)) return json({ error: 'not a request id' }, 400)
     const verdict = p.endsWith('/approve') ? 'approved' : 'denied'
+    // For a person: no level (a person's device is always a member); the person must be a member with agents; sign-in must be required.
+    if (body?.person !== undefined) {
+      if (verdict !== 'approved') return json({ error: 'person goes with approve only' }, 400)
+      if (body.scope !== undefined) return json({ error: "a person's device has no level of its own: send person or scope, not both" }, 400)
+      if (typeof body.person !== 'string') return json({ error: 'person must be a person id' }, 400)
+      const state = await loadAuth(deps.authDirPath)
+      const person = Object.hasOwn(state.people ?? {}, body.person) ? state.people![body.person] : undefined
+      if (!person) return json({ error: 'no such person' }, 400)
+      if (person.role !== 'member') return json({ error: `${person.name} is not a member: only a member can have a device approved for them` }, 400)
+      if (!person.agents.length) return json({ error: `${person.name} has no agents yet: give them one first` }, 400)
+      if (signInMode(state) !== 'on') return json({ error: SIGN_IN_OFF_FOR_PERSON, reason: 'sign-in-off' }, 409)
+      const d = await deps.store.decide(id, 'approved-member', now(), undefined, sanitizeReason(body?.reason), { personId: person.id })
+      if (d.kind === 'not-found') return json({ error: 'no such request' }, 404)
+      if (d.kind === 'expired') return json({ error: 'that request has expired' }, 410)
+      if (d.kind === 'already') return json({ error: `already ${d.status}`, status: d.status }, 409)
+      if (d.kind !== 'ok') return json({ error: 'not approved' }, 409)
+      log(`daemon: DEVICE ${d.request.code} APPROVED-MEMBER by ${ip ?? 'local'} (request from ${d.request.ip}, for person ${person.id})`)
+      void Promise.resolve(deps.notifier.notifyOutcome?.(d.request, 'approved')).catch(() => {})
+      return json({ ok: true, id, code: d.request.code, status: 'approved', person: person.id })
+    }
     if (verdict === 'approved' && body?.scope !== undefined && !isSessionScope(body.scope)) {
       return json({ error: "scope must be 'owner', 'full', 'no-terminal', or 'chat'" }, 400)
     }
