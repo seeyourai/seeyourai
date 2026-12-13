@@ -672,9 +672,9 @@ export function SummaryCard({ row, newest, trusted, onChanged }: { row: Computer
       <CardContent>
         <Link to={computerHref(row.to)} className="block no-underline hover:no-underline" data-testid="computer-link">
           <div className="row between">
-            <div className="row gap-2 min-w-0">
+            <div className="row gap-x-2 gap-y-1 min-w-0 flex-wrap">
               <span className={`dot ${row.online ? 'ok' : 'err'}`} />
-              <b className="[overflow-wrap:anywhere]">{row.name}</b>
+              <b className="whitespace-nowrap">{row.name}</b>
               {row.self && <span className="tiny faint">this computer</span>}
               {trusted && <Badge variant="ok" data-testid="computer-trusted">trusted</Badge>}
             </div>
@@ -771,7 +771,7 @@ export function MachinesView() {
 
       {(workerList.length > 0 || invites.length > 0 || workers.data !== null) && (
         <Section
-          title="Worker instances"
+          title="Workers"
           note={workerList.length > 0 ? `${workerList.filter(w => w.connected).length} / ${workerList.length} connected` : undefined}
           action={<Button variant="outline" size="sm" onClick={() => setAdding(true)}>Add worker</Button>}
           testid="worker-instances"
