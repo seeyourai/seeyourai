@@ -374,6 +374,12 @@ describe('sleeping agents', () => {
     expect(r.awake).toEqual([awake])
   })
 
+  test('an agent on an offline computer is Not running, never Idle', () => {
+    const far = bot({ bot: 'testbot' })
+    const r = splitSleeping([far], () => facts({ kind: 'offline' }), () => 0, NOW)
+    expect(r.idle).toEqual([]); expect(r.stopped).toEqual([far])
+  })
+
   test('an idle agent says how long ago it was talked to', () => {
     expect(idleLine(bot({ lastChat: { direction: 'in', text: '', ts: ago(9 * DAY + 3600_000) } }), NOW)).toBe('idle · last talked 9d ago')
     expect(idleLine(bot(), NOW)).toBe('idle · nobody has talked to it')

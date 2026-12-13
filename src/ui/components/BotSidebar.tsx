@@ -272,15 +272,15 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                 <SidebarGroup className="pt-0 pb-1" data-testid="sidebar-sleeping">
                   <div className="group-data-[collapsible=icon]:hidden">
                     <button type="button" aria-expanded={sleepOpen} onClick={toggleSleep} data-testid="sidebar-sleeping-toggle"
-                      className="flex min-h-11 w-full items-center gap-1.5 rounded-md px-3 text-left text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+                      className="flex min-h-11 w-full appearance-none items-center gap-1.5 rounded-md border-0 bg-transparent px-3 text-left font-[inherit] text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
                       {sleepOpen ? <ChevronDownIcon className="size-3.5 flex-none" aria-hidden /> : <ChevronRightIcon className="size-3.5 flex-none" aria-hidden />}
                       <span>{sleepingLabel(sleeping.length)}</span>
                     </button>
                   </div>
                   {sleepShown && (
                     <div data-testid="sidebar-sleeping-list">
-                      {([['Idle', idle], ['Stopped', stopped]] as const).filter(([, l]) => l.length > 0).map(([title, list]) => (
-                        <div key={title} data-testid={`sidebar-sleeping-${title.toLowerCase()}`}>
+                      {([['Idle', idle, 'idle'], ['Not running', stopped, 'stopped']] as const).filter(([, l]) => l.length > 0).map(([title, list, key]) => (
+                        <div key={key} data-testid={`sidebar-sleeping-${key}`}>
                           <p className="m-0 px-3 pt-1 text-[11px] text-faint group-data-[collapsible=icon]:hidden">{title}</p>
                           <SidebarMenu aria-label={`${title} agents`}>
                             {list.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} dim line={title === 'Idle' ? idleLine(b, Date.now()) : undefined} />)}

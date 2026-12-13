@@ -207,7 +207,7 @@ export function lastTalkTs(b: Pick<ListBot, 'lastChat' | 'lastActivity'>): numbe
 
 /**
  * The list split: the agents awake, and the ones sleeping, the sleepers in two groups. `idle` is running but nobody
- * has talked to it for 7 days (it keeps its green dot); `stopped` is stopped or put to sleep. `sleeping` is both together, order kept.
+ * has talked to it for 7 days (it keeps its green dot); `stopped` is not running: stopped, put to sleep, or on a computer that is offline (shown as "Not running"). `sleeping` is both together, order kept.
  */
 export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b: B) => RowFacts, unreadOf: (b: B) => number, now: number, isOpen: (b: B) => boolean = () => false): { awake: B[]; sleeping: B[]; idle: B[]; stopped: B[] } {
   const awake: B[] = [], sleeping: B[] = [], idle: B[] = [], stopped: B[] = []
@@ -216,7 +216,8 @@ export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b
     const f = factsOf(b)
     if (isOpen(b) || !isSleeping(b, f, unreadOf(b), now)) { awake.push(b); continue }
     sleeping.push(b)
-    ;(f.kind === 'stopped' || f.kind === 'sleeping' ? stopped : idle).push(b)
+    // Idle only when it is really running here or on a reachable computer; stopped, asleep or on an offline computer is not running.
+    ;(f.kind === 'stopped' || f.kind === 'sleeping' || f.kind === 'offline' ? stopped : idle).push(b)
   }
   return { awake, sleeping, idle, stopped }
 }
