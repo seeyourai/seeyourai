@@ -56,7 +56,7 @@ const ROW = 'h-auto min-h-14 gap-3 py-2 group-has-data-[sidebar=menu-action]/men
 /** A running clone of an agent: an indented row under it, marked a clone, that opens the clone's own chat. Folded to pictures, it is not shown. */
 function CloneItem({ c, route, onPick }: { c: InstanceBrief; route: SidebarRoute & { clone?: string }; onPick: () => void }) {
   const name = cloneName(c)
-  // Under its agent's row the agent's name says nothing new: the row reads as its task, and a quiet line says it is a clone and where it runs.
+  // Under its agent's row the agent's name says nothing new: the row reads as its task, a badge on the dot says it is a clone, and a quiet line says where it runs (only when elsewhere).
   const title = cloneLine(c) || name
   const where = c.on ? computerLabel(c.on) : ''
   const current = route.kind === 'clone' && route.bot === c.agent && route.clone === c.id
@@ -64,15 +64,16 @@ function CloneItem({ c, route, onPick }: { c: InstanceBrief; route: SidebarRoute
     <SidebarMenuItem data-testid="sidebar-clone" data-clone={c.id} className="group-data-[collapsible=icon]:hidden">
       <SidebarMenuButton asChild isActive={current} tooltip={`${name}${where ? ` on ${where}` : ''}: ${title}`} className="ml-6 h-auto min-h-11 w-auto gap-2 py-1.5 data-active:shadow-[inset_2px_0_0_var(--brand)]">
         <Link to={cloneHref(c.agent, c.id)} current={current} aria-label={`${name}, running${where ? ` on ${where}` : ''}`} onClick={onPick}>
-          <span aria-hidden className="size-2 flex-none rounded-full bg-ok" data-testid="sidebar-clone-dot" />
+          {/* The indented row is always a clone: its copy icon is its mark, green while it runs (the status dot's job). */}
+          <CopyIcon aria-hidden className="size-3.5 flex-none text-ok" data-testid="sidebar-clone-dot" />
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-[13px] font-medium text-fg">{title}</span>
-            <span className="flex min-w-0 items-center gap-1 text-[12px] text-dim">
-              <CopyIcon aria-hidden className="size-3 flex-none" />
-              <span className="flex-none">Clone</span>
-              {/* Only a clone on another computer says where; the clone's own page links to that computer. */}
-              {where && <><span aria-hidden className="flex-none">·</span><LaptopIcon aria-hidden className="size-3 flex-none" /><span className="truncate" data-testid="sidebar-clone-computer">{where}</span></>}
-            </span>
+            <span className="truncate text-[13px] font-medium text-fg">{title}<span className="sr-only">, clone</span></span>
+            {/* Only a clone on another computer says where; the clone's own page links to that computer. */}
+            {where && (
+              <span className="flex min-w-0 items-center gap-1 text-[12px] text-dim">
+                <LaptopIcon aria-hidden className="size-3 flex-none" /><span className="truncate" data-testid="sidebar-clone-computer">{where}</span>
+              </span>
+            )}
           </span>
         </Link>
       </SidebarMenuButton>
