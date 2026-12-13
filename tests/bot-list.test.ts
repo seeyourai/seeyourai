@@ -9,6 +9,7 @@ import {
   hostTag, isOpenBot, lastLine, listOrder, oneList, needYouCount, needYouText, rowFacts, rowLine, rowMark, rowWord,
   sidebarOpenFrom, switchHref, type ListBot, type RowFacts,
 } from '../src/ui/bot-list.ts'
+import * as sleepApi from '../src/ui/bot-list.ts'
 import { stripMarkdown } from '../src/ui/chat-code.ts'
 import { homeGroups } from '../src/ui/home-list.ts'
 import type { Verdict } from '../src/ui/bot-status.ts'
@@ -238,7 +239,11 @@ describe('the column, drawn', () => {
     const [pathname, search = ''] = href.split('?')
     const had = Object.getOwnPropertyDescriptor(globalThis, 'location')
     Object.defineProperty(globalThis, 'location', { value: { pathname, search: search ? `?${search}` : '' }, configurable: true, writable: true })
+    // The fixtures' times are fixed around T0, so "now" is too (nobody is idle for 7 days).
+    const realNow = Date.now
+    Date.now = () => T0
     try { return fn() } finally {
+      Date.now = realNow
       if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location
     }
   }
@@ -285,6 +290,16 @@ describe('the column, drawn', () => {
     expect(html).toContain('opacity-60')
   })
 
+  test('agents nobody talks to fold into a closed Sleeping group at the bottom of the list', () => {
+    prime()
+    pollStore.prime('bots', { bots: [...bots, { bot: 'notesbot', running: true, channels: [], emoji: '📝', lastChat: { direction: 'in', text: 'Old note', ts: iso(60 * 24 * 10), replies: 0 } }] })
+    const html = draw('/')
+    expect(html).toContain('Sleeping · 1')
+    expect(html).toContain('data-testid="sidebar-sleeping-toggle"')
+    expect(html).toContain('aria-expanded="false"')
+    expect([...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1])).toEqual(['gardenbot', 'helperbot', 'researchbot'])
+  })
+
   test('Boards is a page in Other, below the bots, not at the top', () => {
     prime()
     const html = draw('/boards')
@@ -301,5 +316,49 @@ describe('the column, drawn', () => {
     expect(home).toMatch(/aria-current="page"[^>]*data-testid="sidebar-everything"|data-testid="sidebar-everything"[^>]*aria-current="page"/)
     expect(draw('/setup')).not.toContain('data-slot="sidebar"')
     expect(draw('/bot/helperbot', true)).not.toContain('data-slot="sidebar"')
+  })
+})
+
+describe('sleeping agents', () => {
+  const { isSleeping, splitSleeping, sleepingLabel, readSleepingOpen, writeSleepingOpen, IDLE_MS } = sleepApi
+  const facts = (o: Partial<RowFacts> = {}): RowFacts => ({ kind: 'online', working: false, needsYou: false, waiting: 0, nowTitle: null, ...o })
+  const NOW = Date.parse('2026-12-13T12:00:00Z')
+  const ago = (ms: number) => new Date(NOW - ms).toISOString()
+  const bot = (o: Partial<ListBot> = {}): ListBot => ({ bot: 'helperbot', running: true, ...o })
+  const DAY = 86_400_000
+
+  test('idle for 7 days or never written to sleeps', () => {
+    expect(isSleeping(bot({ lastChat: { direction: 'in', text: 'x', ts: ago(IDLE_MS + 1) } }), facts(), 0, NOW)).toBe(true)
+    expect(isSleeping(bot(), facts(), 0, NOW)).toBe(true)
+    expect(isSleeping(bot({ lastChat: { direction: 'in', text: 'x', ts: ago(2 * DAY) } }), facts(), 0, NOW)).toBe(false)
+  })
+  test('talk by web or Telegram keeps it awake; mail between agents and schedules do not', () => {
+    const old = { direction: 'in' as const, text: 'x', ts: ago(30 * DAY) }
+    const b = bot({ lastChat: old, lastActivity: { source: 'telegram', direction: 'in', text: 'y', ts: ago(DAY) } })
+    expect(isSleeping(b, facts(), 0, NOW)).toBe(false)
+    expect(isSleeping(bot({ lastChat: old, lastActivity: { source: 'mail', direction: 'in', text: 'Prepare for a restart', ts: ago(DAY) } }), facts(), 0, NOW)).toBe(true)
+    expect(isSleeping(bot({ lastActivity: { source: 'schedule', direction: 'out', text: 'digest', ts: ago(DAY) } }), facts(), 0, NOW)).toBe(true)
+  })
+  test('the agent open on screen stays in view', () => {
+    const z = bot({ bot: 'notesbot' })
+    expect(splitSleeping([z], () => facts(), () => 0, NOW, b => b.bot === 'notesbot').awake).toEqual([z])
+  })
+  test('stopped sleeps even after a recent message', () => {
+    const b = bot({ running: false, lastChat: { direction: 'in', text: 'x', ts: ago(DAY) } })
+    expect(isSleeping(b, facts({ kind: 'stopped' }), 0, NOW)).toBe(true)
+  })
+  test('needs you, unread, working or the lead never sleep', () => {
+    expect(isSleeping(bot(), facts({ kind: 'stopped', needsYou: true }), 0, NOW)).toBe(false)
+    expect(isSleeping(bot(), facts({ kind: 'stopped' }), 2, NOW)).toBe(false)
+    expect(isSleeping(bot(), facts({ working: true }), 0, NOW)).toBe(false)
+    expect(isSleeping(bot({ lead: true }), facts({ kind: 'stopped' }), 0, NOW)).toBe(false)
+  })
+  test('splitSleeping keeps order; the label and the saved choice', () => {
+    const a = bot({ bot: 'gardenbot', lastChat: { direction: 'in', text: '', ts: ago(DAY) } }), z = bot({ bot: 'notesbot' })
+    const r = splitSleeping([z, a], () => facts(), () => 0, NOW)
+    expect(r.awake).toEqual([a]); expect(r.sleeping).toEqual([z])
+    expect(sleepingLabel(3)).toBe('Sleeping · 3')
+    const m = new Map<string, string>(); const kv = { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v) }
+    expect(readSleepingOpen(kv)).toBe(false); writeSleepingOpen(kv, true); expect(readSleepingOpen(kv)).toBe(true)
   })
 })

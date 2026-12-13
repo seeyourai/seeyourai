@@ -180,3 +180,44 @@ export function sidebarOpenFrom(cookie: string): boolean {
   const m = new RegExp(`(?:^|;\\s*)${SIDEBAR_COOKIE}=([^;]*)`).exec(cookie)
   return m?.[1] !== 'false'
 }
+
+/** How long nobody writes to an agent before it counts as idle: 7 days. */
+export const IDLE_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * Is this agent sleeping, for the list? It is stopped (or already put to sleep), or nobody has written to it for 7 days
+ * (or ever); AND it does not need you, has no unread messages, is not working now, and is not the pinned lead.
+ * Only talk counts: its web chat, or a newest message that came by web or Telegram. Mail between agents and
+ * schedules do not keep it awake. Pure, so Home can reuse it.
+ */
+export function isSleeping(b: ListBot, f: Pick<RowFacts, 'kind' | 'working' | 'needsYou'>, unread: number, now: number): boolean {
+  if (f.needsYou || f.working || unread > 0 || isLead(b)) return false
+  if (f.kind === 'stopped' || f.kind === 'sleeping') return true
+  const ts = lastTalkTs(b)
+  return ts === null || now - ts >= IDLE_MS
+}
+
+/** When someone last talked with it: the newest of its web chat and a web or Telegram newest message; null when never. */
+export function lastTalkTs(b: Pick<ListBot, 'lastChat' | 'lastActivity'>): number | null {
+  const a = b.lastActivity
+  const times = [b.lastChat?.ts, a && (a.source === 'web' || a.source === 'telegram') ? a.ts : undefined]
+    .map(t => Date.parse(t ?? '')).filter(Number.isFinite)
+  return times.length ? Math.max(...times) : null
+}
+
+/** The list split in two, order kept: the agents awake, and the ones sleeping. */
+export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b: B) => RowFacts, unreadOf: (b: B) => number, now: number, isOpen: (b: B) => boolean = () => false): { awake: B[]; sleeping: B[] } {
+  const awake: B[] = [], sleeping: B[] = []
+  // The agent open on screen always stays in view.
+  for (const b of bots) (!isOpen(b) && isSleeping(b, factsOf(b), unreadOf(b), now) ? sleeping : awake).push(b)
+  return { awake, sleeping }
+}
+
+/** The label of the folded group: "Sleeping · 3". */
+export const sleepingLabel = (n: number): string => `Sleeping · ${n}`
+
+/** Where the open/closed choice of the Sleeping group is kept on this device (closed unless "open"). */
+export const SLEEP_OPEN_KEY = 'sya:sleeping-open'
+interface KVLike { get(key: string): string | null; set(key: string, value: string): void }
+export const readSleepingOpen = (kv: KVLike): boolean => kv.get(SLEEP_OPEN_KEY) === 'open'
+export const writeSleepingOpen = (kv: KVLike, open: boolean): void => kv.set(SLEEP_OPEN_KEY, open ? 'open' : 'closed')

@@ -9,13 +9,13 @@
 //
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
 
-import { useEffect } from 'react'
-import { BellIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { BellIcon, ChevronDownIcon, ChevronRightIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
 import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
-import { isLead, isOpenBot, hostTag, pinLead, sidebarOpenFrom, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
+import { isLead, isOpenBot, hostTag, pinLead, readSleepingOpen, sidebarOpenFrom, sleepingLabel, splitSleeping, writeSleepingOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
@@ -173,6 +173,9 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   const unreadPage = route.kind === 'tab' && route.tab === 'unread'
   const unreadN = useUnreadCount()
   const need = needYouText(needCount)
+  // Agents nobody talks to fold into one group at the bottom of the list (bot-list.ts isSleeping), closed unless opened here (kept on this device).
+  const [sleepOpen, setSleepOpen] = useState(() => readSleepingOpen(deviceKV))
+  const toggleSleep = () => setSleepOpen(o => { writeSleepingOpen(deviceKV, !o); return !o })
   // The lead bot stands alone above the rest, with a divider under it.
   const pinned = pinLead([{ bots }])
 
@@ -230,7 +233,9 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
         )}
         {(() => {
           // ONE list: every computer's bots together, a bot elsewhere tagged with its computer (the tag, not a heading).
-          const rest = pinned.groups[0]!.bots
+          const { awake: rest, sleeping } = splitSleeping(pinned.groups[0]!.bots, factsOf, b => unreadCount(b.lastChat, seen[b.bot]), Date.now(), b => isOpenBot(b, route))
+          // Folded to pictures, the sleepers show too (a hidden group would hide its pictures).
+          const sleepShown = sleepOpen || (!isMobile && !open)
           const parts = groupSections(rest, bg.groups)
           const grouped = bg.groups.length > 0
           const row = (b: BotBrief) => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} />
@@ -263,6 +268,18 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                   </SidebarGroup>
                 )
               })}
+              {sleeping.length > 0 && (
+                <SidebarGroup className="pt-0 pb-1" data-testid="sidebar-sleeping">
+                  <div className="group-data-[collapsible=icon]:hidden">
+                    <button type="button" aria-expanded={sleepOpen} onClick={toggleSleep} data-testid="sidebar-sleeping-toggle"
+                      className="flex min-h-11 w-full items-center gap-1.5 rounded-md px-3 text-left text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:text-fg">
+                      {sleepOpen ? <ChevronDownIcon className="size-3.5 flex-none" aria-hidden /> : <ChevronRightIcon className="size-3.5 flex-none" aria-hidden />}
+                      <span>{sleepingLabel(sleeping.length)}</span>
+                    </button>
+                  </div>
+                  {sleepShown && <SidebarMenu aria-label="Sleeping agents">{sleeping.map(row)}</SidebarMenu>}
+                </SidebarGroup>
+              )}
             </div>
           )
         })()}
