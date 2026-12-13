@@ -57,7 +57,7 @@ export const scenes: Scene[] = [
   }),
   ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-thread-sides-${kind}`, `A clone's thread with three parties (${kind}): the owner and the clone as normal bubbles, and the clone and its original (helperbot) as compact side rows, "Asked helperbot" and "helperbot answered", with the clone's reply after`, 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [...size],
-    ready: `!!document.querySelector('[data-testid="clone-task"]') && document.querySelectorAll('[data-testid="clone-side-row"]').length === 2`,
+    ready: `!!document.querySelector('[data-testid="clone-task"]') && document.querySelectorAll('[data-testid="clone-side-row"]').length === 1 && !!document.querySelector('[data-testid="clone-avatar"]')`,
     answer: {
       '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES,
       '**/api/chat/helperbot/threads/i-3f9a1c20*': { messages: [
