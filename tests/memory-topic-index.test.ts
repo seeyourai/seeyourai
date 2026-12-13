@@ -1,0 +1,58 @@
+// brain-check: notes listed in a topic index linked from MEMORY.md count as indexed; the length rule is for pointer lines only.
+
+import { afterAll, expect, test } from 'bun:test'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { memoryChecks } from '../src/lib/bot/memory-checks.ts'
+
+const temps: string[] = []
+afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
+
+const FACT = '---\nname: n\ndescription: d\nmetadata:\n  type: project\n---\nBody\n'
+
+async function run(files: Record<string, string>): Promise<{ where: string; text: string }[]> {
+  const dir = await mkdtemp(join(tmpdir(), 'syai-topic-'))
+  temps.push(dir)
+  await mkdir(join(dir, 'memory'))
+  for (const [name, text] of Object.entries(files)) await writeFile(join(dir, 'memory', name), text)
+  return memoryChecks({ home: dir, botDir: dir, builtIn: [], knows: () => false, userHome: dir })
+}
+const unindexed = (f: { text: string; where: string }[]) => f.filter(x => /not in the memory index/.test(x.text))
+
+for (const [label, link] of [
+  ['a markdown link', '- [Topics](index-demo.md) - demo notes'],
+  ['a backticked ./memory path', 'Demo notes: `./memory/index-demo.md`'],
+  ['a backticked memory/ path', 'Demo notes: `memory/index-demo.md`'],
+  ['a bare relative path', 'See index-demo.md'],
+  ['a history index', '- [Old](history-index.md) - closed notes'],
+]) {
+  test(`a note in a topic index linked by ${label} counts as indexed`, async () => {
+    const topic = label === 'a history index' ? 'history-index.md' : 'index-demo.md'
+    const found = await run({ 'MEMORY.md': `${link}\n`, [topic]: '- [Alpha](alpha.md) - helperbot fact\n', 'alpha.md': FACT, 'orphan.md': FACT })
+    expect(unindexed(found).map(f => f.where)).toEqual(['memory/orphan.md'])
+  })
+}
+
+test('a note named in no index is still warned about', async () => {
+  const found = await run({ 'MEMORY.md': '- [Topics](index-demo.md) - x\n', 'index-demo.md': '# Index\n', 'lonely.md': FACT })
+  expect(unindexed(found).map(f => f.where)).toEqual(['memory/lonely.md'])
+})
+
+const longLine = (target: string) => `- [Title](${target}) — ${'word '.repeat(70)}`
+const longWarn = (f: { text: string }[]) => f.filter(x => /over 300 characters/.test(x.text))
+
+test('the 300-character rule skips headers, paragraphs and lines pointing at an index file', async () => {
+  const found = await run({
+    'MEMORY.md': ['# ' + 'H'.repeat(400), 'P'.repeat(400), longLine('index-demo.md'), longLine('history-index.md')].join('\n') + '\n',
+    'index-demo.md': '# Index\n',
+    'history-index.md': '# Index\n',
+  })
+  expect(longWarn(found)).toEqual([])
+})
+
+test('the 300-character rule still flags a long fact-pointer line', async () => {
+  const found = await run({ 'MEMORY.md': longLine('alpha.md') + '\n', 'alpha.md': FACT })
+  expect(longWarn(found).length).toBe(1)
+  expect(longWarn(found)[0]!.text).toContain('line 1')
+})
