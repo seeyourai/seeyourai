@@ -19,6 +19,7 @@ import { callBridge } from '../src/lib/jobs/tool-bridge.ts'
 import { chatRoutes } from '../src/commands/chat-routes.ts'
 import { createRemoteServices } from '../src/commands/remote-services.ts'
 import { mailRoutes } from '../src/commands/mail-routes.ts'
+import { staleCloneLine } from '../src/lib/jobs/instance-version.ts'
 import { instanceRoutes } from '../src/commands/instance-routes.ts'
 import { runInstanceCli } from '../src/commands/instance-cli.ts'
 import { createInstanceService, realInstanceTmux, type InstanceService, type InstanceTmux } from '../src/commands/instances.ts'
@@ -45,7 +46,7 @@ const fakeTmux = (failStart = false): Fake => {
   }
 }
 
-async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail } = {}) {
+async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail; version?: string } = {}) {
   const home = await temp()
   const agentDir = join(home, 'agents', 'helperbot')
   await mkdir(join(agentDir, 'backlog'), { recursive: true })
@@ -56,7 +57,7 @@ async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail } = {}) {
   const mail: JobMail = o.mail ?? { send: async m => { sent.push(m) }, replies: async () => [] }
   const tmux = (o.tmux ?? fakeTmux()) as Fake
   const svc = createInstanceService({
-    home, tmux, mail, now: () => clock, claudeBin: 'claude', selfRun: ['seeyourai'], waitS: 0, log: () => {},
+    home, tmux, mail, now: () => clock, claudeBin: 'claude', selfRun: ['seeyourai'], waitS: 0, log: () => {}, version: () => o.version ?? '2026.12.9',
     newId: () => `i-${(++n).toString(16).padStart(8, '0')}`,
     botInfo: async a => (a === 'helperbot' ? { dir: agentDir, botCmd: BOT_CMD } : null),
     brainHead: async () => '3b18e42c0ffee',
@@ -608,5 +609,91 @@ describe('review fixes', () => {
       expect(res?.status).toBe(404)
       expect(f.tmux.typed.length).toBe(0)
     })
+  })
+})
+
+describe('a clone started on an older version (SYA-736)', () => {
+  const owner = { access: 'full' as const, via: 'session' as const, signIn: true }
+  const loopback = { access: 'full' as const, via: 'loopback' as const, signIn: true }
+  const restartReq = (id: string) => [new Request(`http://x/api/instances/${id}/restart`, { method: 'POST' }), new URL(`http://x/api/instances/${id}/restart`)] as const
+
+  test('a new clone records the version it started on; the list says so and names the running one', async () => {
+    const f = await fixture({ version: '2026.12.4' })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    expect(r.instance.startedOn).toBe('2026.12.4')
+    expect((await f.svc.get(r.instance.id))?.startedOn).toBe('2026.12.4')
+    const url = new URL('http://x/api/instances?agent=helperbot')
+    const res = await instanceRoutes(new Request(url.href), url, loopback, { instances: f.svc })
+    const body = (await res!.json()) as { version: string; instances: { startedOn?: string }[] }
+    expect(body.version).toBe('2026.12.4')
+    expect(body.instances[0]!.startedOn).toBe('2026.12.4')
+  })
+
+  test('an older record has no startedOn, and says nothing', async () => {
+    expect(staleCloneLine(undefined, '2026.12.9')).toBeNull()
+  })
+
+  test('the line shows only when the running version is newer', () => {
+    expect(staleCloneLine('2026.12.4', '2026.12.9')).toBe('Started on v2026.12.4; restart it to get newer fixes')
+    expect(staleCloneLine('2026.12.9', '2026.12.9')).toBeNull()
+    expect(staleCloneLine('2026.12.10', '2026.12.9')).toBeNull()
+    expect(staleCloneLine('2026.12.4', undefined)).toBeNull()
+    expect(staleCloneLine('2026.12.2', '2026.12.10')).not.toBeNull()
+  })
+
+  test('restart ends the clone and starts a new one: same task, title and card, forked from its session, the old thread linking to the new', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes', title: 'Tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    const old = r.instance
+    const sid = '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d'
+    const rec = (await f.svc.get(old.id))!
+    rec.sessionId = sid
+    // the Stop hook's write
+    const jobFile = join(f.home, 'jobs', `${old.job}.json`)
+    const job = JSON.parse(await readFile(jobFile, 'utf8'))
+    job.clone.sessionId = sid
+    await writeFile(jobFile, JSON.stringify(job))
+    const res = await f.svc.restart(old.id)
+    if (!res.ok) throw new Error(res.error)
+    expect(res.forked).toBe(true)
+    expect(res.instance.id).not.toBe(old.id)
+    expect(res.instance).toMatchObject({ task: 'sort the tomato notes', title: 'Tomato notes', forkSession: sid, card: old.card })
+    expect((await f.svc.get(old.id))).toMatchObject({ state: 'ended', restartedAs: res.instance.id })
+    const cmd = f.tmux.sessions.get(res.instance.session)!.command.join(' ')
+    expect(cmd).toContain(`--resume ${sid} --fork-session`)
+    expect((await readThread(f.home, 'helperbot', old.thread)).map(m => m.text).join('\n')).toContain(`/bot/helperbot/clone/${res.instance.id}`)
+    expect((await readThread(f.home, 'helperbot', res.instance.thread)).map(m => m.text).join('\n')).toContain('with its conversation')
+  })
+
+  test('without a recorded session, restart still works, without a fork, and says so', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error(r.error)
+    const res = await f.svc.restart(r.instance.id)
+    if (!res.ok) throw new Error(res.error)
+    expect(res.forked).toBe(false)
+    expect(res.instance.forkSession).toBeUndefined()
+    expect(f.tmux.sessions.get(res.instance.session)!.command.join(' ')).not.toContain('--fork-session')
+    expect((await readThread(f.home, 'helperbot', res.instance.thread)).map(m => m.text).join('\n')).toContain('without its conversation')
+  })
+
+  test('the restart route is the owner\'s alone', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error(r.error)
+    const [req, url] = restartReq(r.instance.id)
+    const refused = await instanceRoutes(req, url, loopback, { instances: f.svc, log: () => {} })
+    expect(refused?.status).toBe(403)
+    // The agent naming itself is not enough either.
+    const own = await instanceRoutes(new Request(url.href, { method: 'POST', body: JSON.stringify({ bot: 'helperbot' }) }), url, loopback, { instances: f.svc, log: () => {}, fromInside: async () => false })
+    expect(own?.status).toBe(403)
+    expect((await f.svc.get(r.instance.id))?.state).toBe('running')
+    const ok = await instanceRoutes(...restartReq(r.instance.id), owner, { instances: f.svc, log: () => {} })
+    expect(ok?.status).toBe(200)
+    const body = (await ok!.json()) as { ok: boolean; instance: string }
+    expect(body.instance).not.toBe(r.instance.id)
+    expect((await f.svc.get(r.instance.id))?.state).toBe('ended')
   })
 })

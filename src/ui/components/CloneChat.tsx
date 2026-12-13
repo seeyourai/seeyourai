@@ -12,6 +12,7 @@ import { cloneName, cloneSpeaker } from '../clones.ts'
 import { cloneComputer, computerHref } from '../computer-page.ts'
 import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { cloneTitle } from '../../lib/jobs/instance-title.ts'
+import { staleCloneLine } from '../../lib/jobs/instance-version.ts'
 import { instanceAge } from '../../lib/jobs/instance-age.ts'
 import { isCloneDiagnostic, waitingOnOriginal } from '../../lib/jobs/clone-chat.ts'
 import type { ChatSender } from './ChatThread.tsx'
@@ -44,6 +45,11 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
     setBusy(true); setError(null)
     try { await api.endInstance(id); setEnding(false); navigate(botTabHref(bot, 'chat')) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
+  const stale = clone && clone.state === 'running' ? staleCloneLine(clone.startedOn, q.data?.version) : null
+  const restart = async () => {
+    setBusy(true); setError(null)
+    try { const r = await api.restartInstance(id); navigate(`/bot/${encodeURIComponent(bot)}/clone/${encodeURIComponent(r.instance)}`) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
   const title = cloneName({ agent: bot, id })
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="clone-chat">
@@ -56,6 +62,13 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
             A clone of <Link to={botTabHref(bot, 'chat')}>{bot}</Link>, which is in charge.
             {clone && <> {instanceAge(clone, q.data!.now)} old · on <Link to={computerHref(cloneComputer(clone))} data-testid="clone-computer">{computerLabel(cloneComputer(clone))}</Link>{clone.card && <> · <Link to={taskHref(bot, clone.card)}>card {clone.card}</Link></>}</>}
           </p>
+          {stale && owner && (
+            <p className="m-0 mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="clone-stale">
+              {stale}
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void restart()} data-testid="clone-restart">{busy ? '…' : 'Restart'}</Button>
+            </p>
+          )}
+          {error && !ending && <ErrorBox error={error} />}
           {clone && <p className="m-0 mt-0.5 truncate text-sm font-medium" data-testid="clone-title" title={cloneTitle(clone)}>{cloneTitle(clone)}</p>}
           {clone && clone.task.trim() && cloneTitle(clone) !== clone.task.trim() && (
             <details className="mt-1 text-xs text-muted-foreground" data-testid="clone-brief">

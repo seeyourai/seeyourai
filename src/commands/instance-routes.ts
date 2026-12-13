@@ -4,6 +4,7 @@
 //   POST /api/instances {agent, task, on?, tier?}  start one: on a worker (`seeyourai instance start --on`), or on this computer when `on` is left out (the dashboard's Start a copy, with an optional tier): the owner's signed-in session only (an agent: its own copy, on a worker)
 //   GET  /api/instances/<id>/terminal        a running local clone's pane as text, read only: the owner's signed-in session only
 //   POST /api/instances/<id>/end             stop one: the owner's signed-in session only
+//   POST /api/instances/<id>/restart         end a clone and start a new one with its task and card, forked from its session: the owner's signed-in session only
 // The list is read-only for any admitted caller of the dashboard; ending is a shell-level action
 // (it stops a process), so it is the owner's hand and no one else's.
 
@@ -64,7 +65,7 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (req.method !== 'GET') return no('GET only', 405)
     const agent = url.searchParams.get('agent') ?? undefined
     const list = await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1', recent: url.searchParams.get('recent') === '1' })
-    return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), instances: list.map(i => ({ id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
+    return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), version: o.instances.version(), instances: list.map(i => ({ id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
   }
   const term = /^\/api\/instances\/([^/]+)\/terminal$/.exec(p)
   if (term) {
@@ -81,7 +82,7 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     }
     return Response.json({ id, text: r.text }, nostore)
   }
-  const m = /^\/api\/instances\/([^/]+)\/(end|say)$/.exec(p)
+  const m = /^\/api\/instances\/([^/]+)\/(end|say|restart)$/.exec(p)
   if (!m) return no('not found', 404)
   if (req.method !== 'POST') return no('POST only', 405)
   const id = decodeURIComponent(m[1]!)
@@ -95,6 +96,14 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     return no(`only ${inst.agent} (the agent it is a copy of) or the owner may steer or end instance ${id}`, 403)
   }
   const log = o.log ?? ((l: string) => console.error(l))
+  if (m[2] === 'restart') {
+    // A restart ends a process and starts another: the owner's hand only, not the agent's.
+    if (!owner) return no('only the owner may restart a clone', 403)
+    const r = await o.instances.restart(id, { by: 'the owner' })
+    if (!r.ok) return no(r.error, r.status)
+    log(`daemon: INSTANCE ${id} restarted as ${r.instance.id} by the owner from ${ctx.peerIp ?? 'this computer'}`)
+    return Response.json({ ok: true, id, instance: r.instance.id, forked: r.forked }, nostore)
+  }
   if (m[2] === 'say') {
     const text = typeof b?.text === 'string' ? b.text : ''
     if (!text.trim()) return no('send {text}', 400)

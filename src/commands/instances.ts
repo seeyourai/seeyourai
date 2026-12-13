@@ -41,6 +41,7 @@ import { asksForSecret, cloneMail, cloneMailRefusal, parseToolCall, proposalMail
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { assets, compiledBinary } from '../lib/core/assets.ts'
+import { repoVersion } from '../lib/core/release-version.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import * as realTmux from '../lib/system/tmux.ts'
 import { appendMessage, appendSide, createThread } from './chat.ts'
@@ -119,6 +120,8 @@ export interface InstanceDeps {
   git?: Git
   /** How long a clone's pane may wait on a prompt before it fails (default STALL_GRACE_MS). */
   stallGraceMs?: number
+  /** The version of this program, recorded on each clone as `startedOn` (default: the build's own). */
+  version?: () => string
   log?: (line: string) => void
 }
 
@@ -133,11 +136,15 @@ export interface InstanceService {
   get(id: string): Promise<Instance | null>
   /** A running clone's pane, read only (the dashboard's Terminal tab). Refuses an unknown, ended or remote clone, or one whose session is gone. */
   pane(id: string): Promise<{ ok: true; text: string; session: string } | { ok: false; status: number; error: string }>
+  /** The version of this program now (what a clone's `startedOn` is compared with). */
+  version(): string
+  /** End a clone and start a new one with the same task, title and card, forked from its Claude session when that is known. */
+  restart(id: string, o?: { by?: string }): Promise<{ ok: true; instance: Instance; forked: boolean } | { ok: false; error: string; status: number }>
   /** Serve tool calls, hand over mail, end what is gone. Called by the daemon every half second. */
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string }
+interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string }
 const TASK_MAX = 2000
 /** Ended instances keep their run files and appear in the CLI's list for one day. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
@@ -151,6 +158,7 @@ async function defaultBrainHead(dir: string): Promise<string> {
 
 export function createInstanceService(o: InstanceDeps): InstanceService {
   const dir = dirOf(o.home)
+  const version = o.version ?? (() => assets().build()?.version ?? repoVersion(assets().root()).version)
   const now = o.now ?? Date.now
   const log = o.log ?? ((l: string) => process.stderr.write(`instances: ${l}\n`))
   const tmux = o.tmux ?? realInstanceTmux
@@ -282,7 +290,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const limits = runner === 'agent-sdk' ? jobLimits({ decl: info.declared, owner: await readOwnerLimits(o.home) }) : undefined
     const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
-    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, tool: 'claude', remote: { worker: on, job: '', after: 0 }, questions: [] }
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', remote: { worker: on, job: '', after: 0 }, questions: [] }
     await openCard(inst, info.dir)
     // The record is saved BEFORE the job exists: a job is never open without an instance that owns it (the tick cancels any that is).
     let jobId = ''
@@ -382,12 +390,13 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     } else tool = agentTool(info.declared)
     const refused = toolRefusal(tool, { ...(a.forkSession ? { forkSession: a.forkSession } : {}) })
     if (refused) return { ok: false as const, error: refused }
-    const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
+    const id = a.id ?? o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const session = instanceSession(agent, id)
-    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), tool, ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), questions: [] }
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), startedOn: version(), tool, ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), questions: [] }
 
-    await openCard(inst, info.dir)
+    if (a.card) inst.card = a.card
+    else await openCard(inst, info.dir)
 
     await mkdir(dir, { recursive: true, mode: 0o700 })
     const headerFile = join(dir, `${id}.header.md`)
@@ -397,6 +406,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     await registerMailbox(o.home, inst.address)
     await createThread(o.home, agent, inst.thread)
     await appendMessage(o.home, agent, inst.thread, 'out', cloneStartedLine(cloneTitle(inst))).catch(() => {})
+    if (a.restartOf) await appendMessage(o.home, agent, inst.thread, 'out', `Restarted from ${a.restartOf}${a.forkSession ? ', with its conversation' : ', without its conversation (its session was not recorded)'}.`).catch(() => {})
 
     const toolServer = toolServerCommand({ runDir: dir, argv: [...selfRun(), 'internal', 'job-tools'], bridgeDir: bridge })
     const args = tool === 'claude'
@@ -839,8 +849,38 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     }
   }
 
+  /** Restart a clone: end it, then start a new one with its task, title and card, forked from its Claude session when that is known. */
+  async function restart(id: string, e: { by?: string } = {}) {
+    const old = await read(id)
+    if (!old) return { ok: false as const, error: `no instance '${id}'`, status: 404 }
+    if (old.state !== 'running') return { ok: false as const, error: `instance ${id} has ended: start a new one`, status: 409 }
+    if (old.remote) return { ok: false as const, error: 'a clone on another computer cannot be restarted from here yet', status: 409 }
+    // Only Claude Code has a session to fork; its id is recorded by the clone's Stop hook with its first reply.
+    const fork = (old.tool ?? 'claude') === 'claude' && old.sessionId && FORK_ID_RE.test(old.sessionId) ? old.sessionId : undefined
+    // The old record names its successor before it ends: a finished clone's record is read once and kept.
+    const newId = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
+    old.restartedAs = newId
+    await save(old)
+    const ended = await end(id, { by: e.by ?? 'the owner', reason: 'restarted' })
+    if (!ended.ok) return ended
+    const r = await start({
+      agent: old.agent, task: old.task, ...(old.title ? { title: old.title } : {}),
+      ...(old.tier ? { tier: old.tier } : old.tool ? { tool: old.tool } : {}),
+      ...(fork ? { forkSession: fork } : {}), ...(old.card ? { card: old.card } : {}), restartOf: id, id: newId,
+    })
+    if (!r.ok) {
+      await say1(old, `It was ended to restart, but the new clone could not start: ${r.error}`)
+      return { ok: false as const, error: `the old clone ended but the new one could not start: ${r.error}`, status: 409 }
+    }
+    await say1(old, `Restarted as ${r.instance.id}${fork ? ', with its conversation' : ' (its conversation could not be kept: its session was not recorded)'}. Continue in ${cloneHref(old.agent, r.instance.id)}`)
+    await cardNote(r.instance, `Instance ${id} was restarted as ${r.instance.id}${fork ? ' (forked from its session)' : ' without its conversation'}.`)
+    return { ok: true as const, instance: r.instance, forked: Boolean(fork) }
+  }
+
   return {
     start,
+    restart,
+    version,
     list: async f => {
       const records = (await all()).filter(i => !f?.agent || i.agent === f.agent)
       const endedAt = (i: Instance) => i.ended ?? i.created

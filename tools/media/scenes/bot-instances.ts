@@ -15,6 +15,9 @@ const INSTANCES = {
   ],
 }
 
+// The same clones after an update: the first started on an older version, so its chat says so, with a Restart.
+const INSTANCES_UPDATED = { ...INSTANCES, version: '2026.12.9', instances: INSTANCES.instances.map((i, n) => (n === 0 ? { ...i, startedOn: '2026.12.4' } : i)) }
+
 const ARCHIVED = {
   isOwner: true, now: NOW,
   instances: [
@@ -71,6 +74,18 @@ export const scenes: Scene[] = [
         { id: 'c1', direction: 'out', ts: '2026-12-02T14:42:00Z', text: 'Hi, I am a clone of helperbot, working on the tomato notes plan. Where would you like to start?' },
         { id: 'c2', direction: 'in', ts: '2026-12-02T14:47:00Z', text: 'Which beds are you planning first?' },
         { id: 'c3', direction: 'out', ts: '2026-12-02T14:48:00Z', text: 'The two sunny beds by the fence. Helperbot decides anything beyond that.' },
+      ] },
+    },
+  }),
+  shot('clone-stale-phone', 'One clone\'s chat on a phone after an update: under its name, a quiet line "Started on v2026.12.4; restart it to get newer fixes" with a Restart button (the owner\'s)', 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [390, 844],
+    ready: `!!document.querySelector('[data-testid="clone-stale"]') && !!document.querySelector('[data-testid="clone-restart"]') && document.body.innerText.includes('sunny beds')`,
+    answer: {
+      '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES_UPDATED,
+      '**/api/chat/helperbot/threads/i-3f9a1c20*': { messages: [
+        { id: 'c0', direction: 'out', ts: '2026-12-02T14:41:00Z', text: 'Clone started: Tomato notes: one plan for the spring beds' },
+        { id: 'c1', direction: 'in', ts: '2026-12-02T14:47:00Z', text: 'Which beds are you planning first?' },
+        { id: 'c2', direction: 'out', ts: '2026-12-02T14:48:00Z', text: 'The two sunny beds by the fence. Helperbot decides anything beyond that.' },
       ] },
     },
   }),
