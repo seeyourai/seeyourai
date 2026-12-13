@@ -260,7 +260,8 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const admitSession = (signIn: boolean): GateResult => {
       // Signing in, confirming it is you and the one-time link from \`seeyourai auth browser\` work whatever session the
       // browser already has: they are how a session that is too old, or too low, is replaced.
-      if (isSignInRoute(url.pathname, directLocal, auth)) return stamp({ access: 'full', via: 'session', signIn })
+      // (A member is not let by this widening: their own list names the sign-in surface, with its methods, and nothing else of it.)
+      if (!member && isSignInRoute(url.pathname, directLocal, auth)) return stamp({ access: 'full', via: 'session', signIn })
       if (member) {
         if (memberAllows({ personId: member.id, agents: member.agents }, req.method, url)) return stamp({ access: 'full', via: 'session', signIn })
         // A page loaded in the address bar goes to the messenger, never to JSON or the sign-in page.
