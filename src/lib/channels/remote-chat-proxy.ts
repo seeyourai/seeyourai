@@ -7,7 +7,7 @@
 // scheduleRuns, events), each a GET to the peer's own route for the bare bot. And the still of a
 // bot's own avatar (`GET /api/bot/<bot>@<host>/avatar-still`, still()), the picture every page draws for it.
 
-import { MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
+import { contentDisposition, MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
 import { parseSurface, type Surface } from './surface.ts'
 import { parseSource, SourceError, sourceThreadId, type MessageSource } from './message-source.ts'
 import { senderHeader, type Sender } from './sender.ts'
@@ -312,6 +312,8 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
           const v = res.headers.get(h)
           if (v) out.set(h, v)
         }
+        const disp = contentDisposition(url.searchParams.get('name'))
+        if (disp) out.set('content-disposition', disp)
         if (m === 'HEAD') await res.body?.cancel().catch(() => {})
         return new Response(m === 'HEAD' ? null : capStream(res.body, maxDownload), { status: res.status, headers: out })
       }

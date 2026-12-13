@@ -34,6 +34,17 @@ export function safeDownloadName(name: string | undefined, fallback = 'file'): s
   return clean(String(name ?? '')) || clean(fallback) || 'file'
 }
 
+/**
+ * The attachment URL with `?name=<label>` when the marker gave a display name, so the server
+ * sends `Content-Disposition: attachment` with that name instead of the stored id.
+ */
+export function attachmentDownloadUrl(url: string, label?: string): string {
+  if (!label) return url
+  const clean = safeDownloadName(label, '')
+  const sep = url.includes('?') ? '&' : '?'
+  return `${url}${sep}name=${encodeURIComponent(clean)}`
+}
+
 // ---- previewing a text file inline
 
 /** The most of a text file the chat fetches and shows: the first 64 KB, then it says so. */

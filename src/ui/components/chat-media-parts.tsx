@@ -9,7 +9,7 @@ import { FileCodeIcon, XIcon } from 'lucide-react'
 import type { Attachment } from '../../lib/channels/chat-markers.ts'
 import { HTML_ATTACHMENT_QUERY, isHtmlAttachment } from '../../lib/channels/html-attachment.ts'
 import { albumLayout, type ImagePart } from '../chat-media.ts'
-import { capText, codeLang, collapsedText, extLabel, fileIcon, looksBinary, PREVIEW_MAX_BYTES, previewKind, safeDownloadName, type PreviewKind } from '../chat-files.ts'
+import { attachmentDownloadUrl, capText, codeLang, collapsedText, extLabel, fileIcon, looksBinary, PREVIEW_MAX_BYTES, previewKind, safeDownloadName, type PreviewKind } from '../chat-files.ts'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { CodeBlock } from './CodeBlock.tsx'
@@ -25,7 +25,7 @@ export const labelOf = (p: { label?: string; name: string }) => p.label ?? p.nam
 export function FileBubble({ part }: { part: FilePart }) {
   const label = labelOf(part)
   return (
-    <a className="chat-fileb" href={part.url} download={safeDownloadName(label, part.name)}
+    <a className="chat-fileb" href={attachmentDownloadUrl(part.url, part.label)} download={safeDownloadName(label, part.name)}
       onClick={e => e.stopPropagation()} title={`Download ${label}`}>
       <span className="chat-fileb-icon" aria-hidden="true">{fileIcon(label)}</span>
       <span className="chat-fileb-text">

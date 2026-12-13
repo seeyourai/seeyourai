@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { moveIndex, type MediaItem } from '../chat-media.ts'
-import { safeDownloadName } from '../chat-files.ts'
+import { attachmentDownloadUrl, safeDownloadName } from '../chat-files.ts'
 import { useViewerGestures } from '../useViewerGestures.ts'
 import { Button } from '@/components/ui/button'
 
@@ -85,7 +85,7 @@ export function MediaViewer({ items, index, onIndex, onClose, over }: MediaViewe
       <div className="chat-viewer-bar">
         <span className="chat-viewer-count tiny" aria-live="polite">{items.length > 1 ? `${index! + 1} of ${items.length}` : ''}</span>
         <Button asChild variant="ghost" className={`chat-viewer-btn ${BAR_BTN}`}>
-          <a href={item.url} download={safeDownloadName(label, item.name)} title="Save">Save</a>
+          <a href={attachmentDownloadUrl(item.url, item.label)} download={safeDownloadName(label, item.name)} title="Save">Save</a>
         </Button>
         <Button type="button" variant="ghost" className={`chat-viewer-btn ${BAR_BTN}`} onClick={onClose} aria-label="Close" title="Close (Esc)">✕ Close</Button>
       </div>

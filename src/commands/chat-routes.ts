@@ -240,7 +240,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
           if (!peerCall && !isHtmlAttachmentFrame(req.headers)) return no('open this HTML attachment in the dashboard viewer', 400)
           return htmlAttachmentResponse(home, botName, abs, id)
         }
-        return attachmentResponse(abs, req.headers.get('range'))
+        return attachmentResponse(abs, req.headers.get('range'), url.searchParams.get('name'))
       }
 
       const tMatch = rest.match(/^threads\/([^/]+)(?:\/(send|attach|react|edit|delete|answer|search))?$/)
