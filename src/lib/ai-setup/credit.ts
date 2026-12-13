@@ -15,22 +15,30 @@ function spent(w: ProviderLimitWindow, now: number): boolean {
 }
 
 /**
- * Why the tool cannot take work now, or null (it can, or this is not known). The tool-wide windows (no model group) each
- * stop the whole tool; with none of those, the tool is out only when every window is spent (one model's own cap is
- * not the whole tool's).
+ * The windows stopping the whole tool. Tool-wide windows (no model group) each stop it. Without those,
+ * the tool is out only when every window is spent.
  */
+export function outOfCreditWindows(
+  usage: readonly ProviderLimitWindow[] | null | undefined,
+  now = Date.now(),
+  readAt?: string | number | null,
+): readonly ProviderLimitWindow[] {
+  if (!usage?.length) return []
+  if (readAt !== undefined && readAt !== null) {
+    const at = typeof readAt === 'number' ? readAt : Date.parse(readAt)
+    if (Number.isFinite(at) && now - at > CREDIT_READING_MAX_AGE_MS) return []
+  }
+  const overall = usage.filter(w => !w.group)
+  return overall.length ? overall.filter(w => spent(w, now)) : usage.every(w => spent(w, now)) ? usage : []
+}
+
+/** Why the tool cannot take work now, or null when it can or the meter is unknown. */
 export function outOfCreditReason(
   usage: readonly ProviderLimitWindow[] | null | undefined,
   now = Date.now(),
   readAt?: string | number | null,
 ): string | null {
-  if (!usage?.length) return null
-  if (readAt !== undefined && readAt !== null) {
-    const at = typeof readAt === 'number' ? readAt : Date.parse(readAt)
-    if (Number.isFinite(at) && now - at > CREDIT_READING_MAX_AGE_MS) return null
-  }
-  const overall = usage.filter(w => !w.group)
-  const stops = overall.length ? overall.filter(w => spent(w, now)) : usage.every(w => spent(w, now)) ? [...usage] : []
+  const stops = outOfCreditWindows(usage, now, readAt)
   if (!stops.length) return null
   const resets = stops.map(w => (w.resetsAt ? Date.parse(w.resetsAt) : NaN)).filter(Number.isFinite)
   if (!resets.length || resets.length < stops.length) return 'out of credit'

@@ -42,6 +42,7 @@ export interface PlanStanding {
   behind: number | null
   tightestWindow: PlanWindow | null
   longestWindow: PlanWindow | null
+  blockingWindows: readonly PlanWindow[]
 }
 
 const SIZE_RANK: Record<PlanSize, number> = { big: 2, normal: 1, small: 0 }
@@ -164,7 +165,7 @@ export function planStanding(
   if (!windows.length) {
     return {
       cap, rank, best, known: false, held: openJobs > 0, outOfCredit: false, spareBestPlan: false,
-      room: null, longestRoom: null, urgency: null, behind: null, tightestWindow: null, longestWindow: null,
+      room: null, longestRoom: null, urgency: null, behind: null, tightestWindow: null, longestWindow: null, blockingWindows: [],
     }
   }
 
@@ -193,6 +194,7 @@ export function planStanding(
     outOfCredit: windows.some(window => window.remainingPct <= 0),
     room, longestRoom, urgency, behind, spareBestPlan: best && behind !== null && behind >= 15,
     tightestWindow: tightest, longestWindow: longest,
+    blockingWindows: windows.filter(window => window.remainingPct <= 0 || cap - window.pct - reserved <= 0),
   }
 }
 
