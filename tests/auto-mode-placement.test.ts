@@ -1,12 +1,15 @@
 import { expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { jobRoutes, placementCandidates } from '../src/commands/job-routes.ts'
+import { readThread } from '../src/commands/chat.ts'
+import { jobRoutes, placementCandidates, startQueuedJob } from '../src/commands/job-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
 import type { ProviderLimitWindow } from '../src/lib/harness/provider-limit-window.ts'
+import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
+import { alertClock } from '../src/lib/claude/auth-health.ts'
 import { buildAgentPackage } from '../src/lib/jobs/agent-package.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { computerKeyFile } from '../src/lib/jobs/job-key.ts'
@@ -14,7 +17,8 @@ import type { Job } from '../src/lib/jobs/job-store.ts'
 import { LOCAL_WORKER } from '../src/lib/jobs/local-jobs.ts'
 import { readAutoMode, TIER_ROUTES } from '../src/lib/jobs/model-tiers.ts'
 import { pickPlacement, type AutoPlacement, type PlacementCandidate, type PlacementRequest } from '../src/lib/jobs/placement.ts'
-import { apiKeyPlan, parseApiKeyBudget, planStanding, unmeteredPlanKey, type Plan } from '../src/lib/jobs/plan-capacity.ts'
+import { apiKeyPlan, parseApiKeyBudget, plansFromAiSetup, planStanding, unmeteredPlanKey, type Plan } from '../src/lib/jobs/plan-capacity.ts'
+import { planNotices } from '../src/lib/jobs/plan-notice.ts'
 import { parseWorkerInfo, type WorkerCommandService } from '../src/lib/jobs/worker-commands.ts'
 import { consumeInvite, createInvite } from '../src/lib/jobs/worker-tokens.ts'
 import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
@@ -75,6 +79,139 @@ test('the cap blocks even the first-ranked plan, while a spent window remains ou
   expect(place([capped], options)).toMatchObject({ ok: false, error: expect.stringContaining('work-claude kept at its cap of 95%') })
   expect(place([{ ...claude, windows: [window(100, 2, 'Opus')] }], {}, { tier: 'frontier' }))
     .toMatchObject({ ok: false, error: expect.stringContaining('work-claude is out of credit') })
+})
+
+test('plan notices use the last blocking reset, dedupe shared pools, and describe a waiting fallback', () => {
+  const spent = { ...codex, windows: [window(100, 1), window(100, 2)] }
+  const ready = { ...claude, windows: [window(30, 2)] }
+  const candidates = [on(spent, 'demo-host'), on(spent, 'demo-mac'), on(ready, 'demo-linux', { available: false, queueable: true })]
+  const pick = pickPlacement(workhorse, candidates, TIER_ROUTES, state([spent, ready]))
+  const clock = alertClock({ ALERT_TIMEZONE: 'America/Denver' })
+  const [notice, ...extra] = planNotices(pick, new Set(), NOW, clock)
+  expect(extra).toEqual([])
+  expect(notice).toMatchObject({
+    reset: NOW + 2 * HOUR,
+    text: 'Plan limit — spare-codex is out of credit. The plan is due back Tue 12/1 9:40am MT. The job is waiting for work-claude on demo-linux instead.',
+  })
+  expect(planNotices(pick, new Set([notice!.key]), NOW, clock)).toEqual([])
+  expect(planNotices(pick, new Set(), NOW + 2 * HOUR, clock)).toEqual([])
+  const unknown = { ...ready, windows: [] }
+  const mixed = place([spent, unknown], { openJobs: new Map([[unknown.id, 1]]) })
+  expect(mixed.ok).toBe(false)
+  expect(planNotices(mixed, new Set(), NOW, clock)).toEqual([])
+})
+
+test('a model-specific limit explains the fallback within the same plan', () => {
+  const limited = { ...claude, windows: [window(30, 3), { ...window(100, 1, 'Sonnet'), resetsAt: null }] }
+  const pick = pickPlacement(workhorse, [on(limited)], {
+    ...TIER_ROUTES, workhorse: [{ harness: 'claude', model: 'sonnet' }],
+  }, state([limited]))
+  expect(planNotices(pick, new Set(), NOW, alertClock())).toMatchObject([{
+    reset: null,
+    text: 'Plan limit — work-claude is out of credit for sonnet. The meter did not report a reset time. The job was routed to work-claude (opus) on demo-linux instead.',
+  }])
+})
+
+test('real auto starts notify the agent and card once per window across job service restarts', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'syai-plan-notice-'))
+  try {
+    const bot = 'helperbot'
+    const botDir = join(home, 'checkouts', bot)
+    await mkdir(join(home, 'bots'))
+    await mkdir(botDir, { recursive: true })
+    await writeFile(join(botDir, 'AGENTS.md'), '# helperbot\n')
+    await writeFile(join(home, 'bots', `${bot}.env`), 'ALERT_TIMEZONE=America/Denver\n')
+    await changeBoard(botDir, { action: 'add', title: 'Example work' }, new Date(NOW), undefined, { bot })
+    await changeBoard(botDir, { action: 'add', title: 'Example queued work' }, new Date(NOW), undefined, { bot })
+    const board = () => loadBoard(botDir, bot)
+    const first = (await board()).tasks.find(t => t.title === 'Example work')!.id
+    const second = (await board()).tasks.find(t => t.title === 'Example queued work')!.id
+    let now = NOW
+    let codexWindow = window(90, 2)
+    let claudeWindow = window(30, 5)
+    const report = (computer: string): AiSetup => ({
+      computer, readAt: iso(now),
+      tools: AI_TOOLS.map(id => ({
+        id, installed: { version: null },
+        signedIn: id === (computer === LOCAL_WORKER ? 'claude-code' : 'codex') ? { account: null, plan: 'Plus' } : null,
+        usage: id === 'codex' ? [codexWindow] : id === 'claude-code' ? [claudeWindow] : null, models: [],
+      })),
+    })
+    const plans = await plansFromAiSetup([report(LOCAL_WORKER), report('demo-linux')])
+    const codexId = plans.find(p => p.tool === 'codex')!.id
+    const claudeId = plans.find(p => p.tool === 'claude-code')!.id
+    const configure = (mode: 'on' | 'off') => writeFile(join(home, 'config'), [
+      `AUTO_MODE=${mode}`, 'TIER_ROUTES_WORKHORSE=claude:sonnet,codex',
+      `PLAN_NAMES=${codexId}=spare-codex,${claudeId}=work-claude`, 'PLAN_CAPS=spare-codex=90',
+    ].join('\n'))
+    const clock = () => now
+    const auth = authDir(home)
+    const invite = await createInvite(auth, 'demo-linux', now)
+    if (!invite.ok) throw new Error(invite.error)
+    const enrolled = await consumeInvite(auth, invite.token, { nodeId: 'demo-linux', publicKey: newWorkerKeys().publicKey }, now)
+    if (!enrolled.ok) throw new Error(enrolled.error)
+    const workerCommands = {
+      cachedInfo: async () => ({
+        connected: true, lastSeen: now, info: parseWorkerInfo({
+          version: 'demo', os: { platform: 'Linux', release: 'demo', arch: 'x64' }, cpuCores: 1,
+          memory: { totalBytes: 100, freeBytes: 50 }, disk: null, agents: [], uptimeSec: 0, collectedAt: now,
+          harnesses: { claude: false, antigravity: false, grok: false, codex: true, ollama: false }, aiSetup: report('demo-linux'),
+        }),
+      }),
+    } as unknown as WorkerCommandService
+    const service = () => createJobService({ home, authDirPath: auth, botDir: async () => botDir, now: clock, localEnabled: async () => true })
+    const opts = {
+      seeyouraiHome: home, jobs: service(), identify: async () => null, now: clock,
+      readAiSetup: async () => report(LOCAL_WORKER), localBrowser: async () => false, workerCommands,
+    }
+    const start = async (path: string, card?: string) => {
+      const req = new Request(`http://demo-host${path}`, {
+        method: 'POST', body: JSON.stringify({ bot, card, tier: 'workhorse', prompt: 'example task' }),
+      })
+      return (await jobRoutes(req, new URL(req.url), { via: 'session', access: 'full', signIn: true }, opts))!
+    }
+    const chat = () => readThread(home, bot, 'main', 0)
+    const notes = async (id: string) => (await board()).tasks.find(t => t.id === id)!.comments.filter(c => c.author === 'Auto mode')
+    const statePath = join(home, 'plan-notices.json')
+    await configure('off')
+    expect((await start('/api/jobs')).status).toBe(201)
+    expect(await Bun.file(statePath).exists()).toBe(false)
+
+    await configure('on')
+    expect(await (await start('/api/jobs/placement', first)).json()).toMatchObject({
+      ok: true, harness: 'claude', reason: expect.stringContaining('spare-codex kept at its cap of 90%'),
+    })
+    expect(await Bun.file(statePath).exists()).toBe(false)
+    expect((await start('/api/jobs/run-now', first)).status).toBe(201)
+    const [notice] = await chat()
+    expect(notice).toMatchObject({
+      id: expect.stringMatching(/^[a-f0-9]{16}$/), direction: 'out', ts: iso(NOW),
+      text: 'Plan limit — spare-codex is at its 90% cap. The plan is due back Tue 12/1 9:40am MT. The job was routed to work-claude on this computer instead.',
+    })
+    expect(await notes(first)).toMatchObject([{ body: notice!.text }])
+
+    opts.jobs = service()
+    expect((await start('/api/jobs')).status).toBe(201)
+    expect(await chat()).toEqual([notice!])
+
+    now += 2 * HOUR
+    codexWindow = window(100, 4)
+    claudeWindow = window(100, 5)
+    const queue = () => startQueuedJob(opts, bot, second, { queue: 'q-example', apiKey: false })
+    const refusals = await Promise.all([queue(), queue()])
+    expect(refusals.every(r => !r.ok)).toBe(true)
+    const messages = await chat()
+    expect(messages).toHaveLength(3)
+    expect(messages.slice(1).map(m => m.text)).toEqual(expect.arrayContaining([
+      expect.stringContaining('work-claude is out of credit'),
+      expect.stringContaining('spare-codex is out of credit'),
+    ]))
+    expect(messages.slice(1).every(m => m.text.includes('The job was refused because all eligible plans'))).toBe(true)
+    expect((await notes(second)).map(c => c.body)).toEqual(messages.slice(1).map(m => m.text))
+    expect(Object.keys(JSON.parse(await readFile(statePath, 'utf8')))).toHaveLength(2)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 })
 
 test('Small and Workhorse reserve a best plan unless it is at least 15 points behind pace', () => {

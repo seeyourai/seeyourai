@@ -31,7 +31,8 @@ import { repoVersion } from '../lib/core/release-version.ts'
 import { authDir, loadAuth, terminalOn } from '../lib/access/auth-store.ts'
 import { localTailnet, type NodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
-import { botEnvPath, resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { botEnvPath, botRefs, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { LEAD_KEY } from '../lib/bot/lead-bot.ts'
 import { readFile } from 'node:fs/promises'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
@@ -67,6 +68,7 @@ import { isWorkerPath, verifiedBodies, WORKER_API } from '../lib/jobs/worker-aut
 import { alertSelfCheckOnce, selfCheckWords } from '../lib/jobs/worker-self-check.ts'
 import { resolveAlertContext } from './ops-alert.ts'
 import { notify } from './notify.ts'
+import { sendPlanNotices } from './plan-notice-send.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
@@ -935,9 +937,35 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed,
   const askedWhat = placementRequest(b)
   const agentDecl = await jobAgentDecl(o, askedBy)
   if (ownerCanPlaceApiKey && allowsApiKeyPlacement(b, cardTask, agentDecl?.BOT_HARNESS)) askedWhat.allowApiKey = true
+  const tellPlanLimits = async (placement: Placement) => {
+    if (!auto || !placement.planSkips?.length) return
+    const home = homeOf(o)
+    const log = o.log ?? ((line: string) => console.error(line))
+    try {
+      const agents = card ? [] : await botRefs(knownBots({ botsDir: o.botsDir, seeyouraiHome: home }))
+      const agent = card && cardBot ? { name: card.bot, dir: cardBot.dir }
+        : agents.find(r => r.name === (askedBy ?? startedBy)) ?? agents.find(r => r.name === config[LEAD_KEY]?.trim()) ?? agents[0]
+      if (!agent) {
+        log('auto mode: no agent has a main chat for the plan notice')
+        return
+      }
+      const declared = await readFile(botEnvPath(botsDirOf(home), agent.name), 'utf8').then(parseEnvFile, () => undefined)
+      const raw = declared ?? await readFile(join(agent.dir, 'config', 'bot.env'), 'utf8').then(parseEnvFile, () => undefined)
+      await sendPlanNotices({
+        home, agent: agent.name, placement, now: (o.now ?? Date.now)(), log,
+        config: { ALERT_TIMEZONE: raw?.ALERT_TIMEZONE ?? config.ALERT_TIMEZONE },
+        ...(card && cardBot ? { card: { ...card, dir: cardBot.dir } } : {}),
+      })
+    } catch (e) {
+      log(`auto mode: plan notice failed: ${String(e)}`)
+    }
+  }
   if (!worker) {
     const pk = await placeJob(o, askedWhat, config, askedBy)
-    if (!pk.ok) return refusePlacement(pk)
+    if (!pk.ok) {
+      await tellPlanLimits(pk)
+      return refusePlacement(pk)
+    }
     placed = pk
   }
   const finish = async (result: Awaited<ReturnType<JobService['create']>>) =>
@@ -960,20 +988,28 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed,
       delete start.buildPackage
     }
     const result = await serialAutoStart(o.jobs, async () => {
+      let final = placed
       if (placed && askedWhat.tier) {
         const fresh = await placeJob(o, askedWhat, config.API_KEY_BUDGET?.trim() ? configOf(o) : config, askedBy)
-        if (!fresh.ok) return { refusal: refusePlacement(fresh) }
+        if (!fresh.ok) return { refusal: fresh }
         // A different route can change permissions, runner, and package contents. Prepare it outside the chain.
         if (fresh.computer !== placed.computer || fresh.harness !== placed.harness || fresh.model !== placed.model || fresh.tier !== placed.tier
           || fresh.runner !== placed.runner) {
           return { retry: fresh }
         }
         start.placed = placedWords(placedNote(fresh))
+        final = fresh
       }
-      return { created: await o.jobs.create(start) }
+      return { created: await o.jobs.create(start), final }
     })
-    if (result.refusal) return result.refusal
-    if (result.created) return finish(result.created)
+    if (result.refusal) {
+      await tellPlanLimits(result.refusal)
+      return refusePlacement(result.refusal)
+    }
+    if (result.created) {
+      if (result.created.ok && result.final) await tellPlanLimits(result.final)
+      return finish(result.created)
+    }
     placed = result.retry
   }
 }
@@ -1430,7 +1466,10 @@ async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts): P
   }
   const pk = await placeJob(o, request, config, askedBy)
   // A refusal is an answer, not an error: `why`, because a page treats any `error` field as a failed call.
-  return Response.json(pk.ok ? pk : { ok: false, why: pk.error }, nostore)
+  const { planSkips: _skips, ...preview } = pk
+  if (!preview.ok) return Response.json({ ok: false, why: preview.error }, nostore)
+  const { fallback: _fallback, ...pick } = preview
+  return Response.json(pick, nostore)
 }
 
 /**

@@ -12,7 +12,7 @@
 // No imports of Node: the dashboard uses it too.
 
 import { computerLabel } from './run-record.ts'
-import { outOfCreditReason } from '../ai-setup/credit.ts'
+import { outOfCreditReason, outOfCreditWindows } from '../ai-setup/credit.ts'
 import { parseTier, resolveTier, TIER_NAMES, TIER_ROUTES, TIERS, tierOfModel, unknownTierText, type Tier, type TierRoutes } from './model-tiers.ts'
 import { API_KEY_PLAN_ID, planOrderRank, planStanding, unmeteredPlanKey, type Plan, type PlanSettings, type PlanStanding } from './plan-capacity.ts'
 
@@ -86,10 +86,21 @@ export function missingNeed(c: Pick<PlacementCandidate, 'browser'>, needs: reado
   return needs.find(x => !hasNeeds(c, [x])) ?? null
 }
 
-export type Placement =
-  | { ok: true; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; runner?: 'agent-sdk'; reason: string }
+export interface PlanSkip {
+  planId: string
+  name: string
+  cause: 'out of credit' | 'at cap'
+  cap: number
+  resetsAt: string | null
+  model?: string
+}
+
+export type Placement = (
+  | { ok: true; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; runner?: 'agent-sdk'; reason: string
+      fallback?: { planName?: string; waiting: boolean } }
   /** `invalid`: the request itself is wrong (an unknown tier), not a matter of which computers are there. */
   | { ok: false; error: string; invalid?: true }
+) & { planSkips?: readonly PlanSkip[] }
 
 /**
  * The tiers that satisfy an asked one, cheapest first: itself, then each more capable (Local stands alone).
@@ -163,6 +174,17 @@ function planReason(rated: RatedPlan, useApiKeyNow: boolean): string {
     : `${plan.name} resets at ${at.slice(11, 16)} UTC with ${room}% to use`
 }
 
+function planSkip({ plan, standing }: RatedPlan, spent: boolean, now: number, model: string | null): PlanSkip {
+  const windows = [...standing.blockingWindows, ...(spent ? outOfCreditWindows(plan.windows, now, plan.readAt) : [])]
+  const resets = windows.map(w => Date.parse(w.resetsAt ?? ''))
+  return {
+    planId: plan.id, name: plan.name, cap: standing.cap,
+    cause: spent || standing.outOfCredit ? 'out of credit' : 'at cap',
+    resetsAt: resets.length && resets.every(Number.isFinite) ? new Date(Math.max(...resets)).toISOString() : null,
+    ...(model && plan.tool === 'claude-code' && !spent && windows.every(w => w.group.trim()) ? { model } : {}),
+  }
+}
+
 function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidate[], routes: Readonly<TierRoutes>, auto?: AutoPlacement): Placement {
   const harness = req.harness ? (req.harness as JobHarness) : null
   const tier = req.tier ? parseTier(req.tier) : null
@@ -221,6 +243,8 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
   }
 
   const blocked = new Set<string>()
+  const planSkips: PlanSkip[] = []
+  let onlyCapacityBlocks = true
   // Computers that can take it now first; only then a worker that is away for a moment, where the job waits in the queue.
   for (const usable of [(c: PlacementCandidate) => c.available, (c: PlacementCandidate) => !c.local && !!c.queueable]) {
     const pairs = tries.flatMap((t, routeIndex) => candidates.filter(usable).flatMap(c => {
@@ -239,6 +263,8 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       // Use the same meter on every computer in a pool, including for the spent check.
       const spent = t.runner === 'agent-sdk' ? null
         : plan && auto ? outOfCreditReason(plan.windows, auto.now, plan.readAt) : c.outOfCredit?.[h]
+      const capacityBlocked = !!spent || !!standing?.outOfCredit || !!(standing?.known && standing.held)
+      const skip = auto && rated && capacityBlocked ? planSkip(rated, !!spent, auto.now, t.model) : undefined
       let reason: string | undefined
       if (spent || standing?.outOfCredit) {
         if (rated) reason = `${rated.plan.name} is out of credit${spent ? ` (${spent})` : ''}`
@@ -247,7 +273,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
         ? `${rated.plan.name} kept at its cap of ${standing.cap}%`
         : `${rated.plan.name} has an unknown meter and a job already open`
       else if (unmeteredHeld) reason = `${unmetered} and a job already open`
-      return [{ t, c, h, routeIndex, rated, unmetered, reason, held: !!spent || !!standing?.outOfCredit || !!standing?.held || unmeteredHeld }]
+      return [{ t, c, h, routeIndex, rated, unmetered, reason, capacityBlocked, skip, held: capacityBlocked || !!standing?.held || unmeteredHeld }]
     }))
     const tierOrder = tier ? ladder(tier) : [null]
     for (const level of tierOrder) {
@@ -277,9 +303,15 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
             || (b.rated?.standing.urgency ?? -Infinity) - (a.rated?.standing.urgency ?? -Infinity)
           : a.routeIndex - b.routeIndex)
         || computerOrder(a.c, b.c))
-      for (const p of group) if (p.reason) blocked.add(p.reason)
+      for (const p of group) {
+        if (p.reason) blocked.add(p.reason)
+        if (p.skip) planSkips.push(p.skip)
+      }
       const chosen = group[0]
-      if (!chosen || chosen.held) continue
+      if (!chosen || chosen.held) {
+        onlyCapacityBlocks &&= group.every(p => p.capacityBlocked)
+        continue
+      }
       const { t, c, h, rated } = chosen
       // Why this one: what pushed the job off the computer it would otherwise have used.
       const local = candidates.find(x => x.local)
@@ -312,12 +344,18 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
         }
         reason = [...details, ...blocked, ...(!rated || !c.available || (!next && !blocked.size) ? [reason] : [])].join('; ')
       } else if (blocked.size) reason = [...blocked, reason].join('; ')
-      return { ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, ...(t.runner ? { runner: t.runner } : {}), reason }
+      return {
+        ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, ...(t.runner ? { runner: t.runner } : {}), reason,
+        ...(planSkips.length ? { planSkips, fallback: { planName: rated?.plan.name, waiting: !c.available } } : {}),
+      }
     }
   }
 
   // Nothing fits. Say why, plainly.
-  if (blocked.size) return { ok: false, error: `No computer is available to run ${askedWords(req, harness)}: ${[...blocked].join('; ')}` }
+  if (blocked.size) return {
+    ok: false, error: `No computer is available to run ${askedWords(req, harness)}: ${[...blocked].join('; ')}`,
+    ...(onlyCapacityBlocks && planSkips.length ? { planSkips } : {}),
+  }
   const t0 = tries.find(t => candidates.some(c => fitsWith(c, t, false) !== null)) ?? tries[0]!
   const wanted = t0.h ?? 'claude'
   const holders = candidates.filter(c => fitsWith(c, t0, false) !== null)
