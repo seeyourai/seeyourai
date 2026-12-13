@@ -581,8 +581,10 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           // Card notes follow the job card's rules: one line each, nothing that looks like a secret, joined, one write a minute.
           const t = oneLine(ev.text)
           if (!t) continue
-          if (ev.type === 'note') await say1(inst, t.slice(0, 1500))
-          notes.push(secretKinds(t).length ? 'A note that looked like it held a secret was not written.' : t.slice(0, 600))
+          const secret = secretKinds(t).length > 0
+          // Nothing a clone says to its owner is card-only: notes and progress both show in its thread too (same secret filter as the card).
+          await say1(inst, secret ? 'A note that looked like it held a secret was not shown.' : t.slice(0, 1500))
+          notes.push(secret ? 'A note that looked like it held a secret was not written.' : t.slice(0, 600))
         }
         else if (ev.type === 'link') await cardAct(inst, { action: 'link', id: inst.card?.id ?? '', url: ev.url, label: ev.label ?? `instance ${inst.id}` })
         else if (ev.type === 'error') await say1(inst, `Error: ${ev.text.slice(0, 500)}`)

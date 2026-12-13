@@ -464,6 +464,19 @@ describe('events reach the instance in full, with the job card rules', () => {
     expect(board).toContain('looked like it held a secret')
   })
 
+  test('progress events of a remote clone show in its thread too, secrets filtered', async () => {
+    const p = await primary()
+    const r = await p.svc.start({ agent: 'helperbot', task: 'sort notes', on: 'worker-box' } as never)
+    if (!r.ok) throw new Error(r.error)
+    const c = (await p.jobs.claimNext('worker-box', 0, 1, NEW))!
+    await p.jobs.report(c.job.id, 'worker-box', c.jobKey, 1, [{ type: 'progress', text: 'the answer is forty-two' }, { type: 'progress', text: 'my key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' }])
+    await p.svc.end(r.instance.id, { by: 'the owner' })
+    const thread = JSON.stringify(await readThread(p.home, 'helperbot', r.instance.thread))
+    expect(thread).toContain('the answer is forty-two')
+    expect(thread).not.toContain('sk-ant-api03')
+    expect(thread).toContain('looked like it held a secret')
+  })
+
   test('a failed start moves its card back and leaves no record', async () => {
     const p = await primary()
     const r = await p.svc.start({ agent: 'helperbot', task: 't', on: 'nobody-box' } as never)

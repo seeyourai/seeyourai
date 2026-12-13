@@ -107,6 +107,14 @@ describe('the CLI', () => {
     expect(s2.text).toContain('failed (tests failed)')
   })
 
+  test('status and logs take a clone id and show its job', async () => {
+    const j = job({ status: 'running', startedAt: T0 })
+    const routes = { '/api/instances': () => ({ instances: [{ id: 'i-0a1b2c3d', agent: 'gardenbot', job: 'j-abc123' }, { id: 'i-00000000', agent: 'gardenbot' }] }), '/api/jobs/j-abc123': () => ({ job: j }), '/api/jobs/j-abc123/events': () => ({ job: j, events: [], next: 0 }) }
+    expect((await run(['status', 'i-0a1b2c3d'], routes)).text).toContain('j-abc123  running')
+    expect((await run(['logs', 'i-0a1b2c3d'], routes)).text).toContain('j-abc123')
+    expect((await run(['status', 'i-00000000'], routes)).code).toBe(1)
+  })
+
   test('a finished repo job says "commits ready" and the failure reason once', async () => {
     const done = job({ status: 'done', bundle: { bytes: 1, commits: 2, sha256: 'x', branches: [], at: T0 }, result: 'All set.\n\n[2 commits came back with this job: seeyourai job fetch j-abc123]' })
     expect(resultWithoutCommitsNote(done)).toBe('All set.')
