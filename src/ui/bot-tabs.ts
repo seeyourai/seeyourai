@@ -13,6 +13,7 @@ export const BOT_TABS = [
   { id: 'memory', label: 'Memory' },
   { id: 'package', label: 'Package' },
   { id: 'about', label: 'About' },
+  { id: 'rules', label: 'Rules' },
   { id: 'settings', label: 'Settings' },
 ] as const
 

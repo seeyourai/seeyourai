@@ -6,7 +6,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArchiveIcon, CheckIcon, ClockIcon, CopyPlusIcon, EllipsisIcon, FolderIcon,
-  PackageIcon, HistoryIcon, ImagesIcon, InfoIcon, KanbanIcon, ListIcon,
+  PackageIcon, ShieldCheckIcon, HistoryIcon, ImagesIcon, InfoIcon, KanbanIcon, ListIcon,
   LayoutPanelLeftIcon, MessageSquareIcon, MoonIcon, PanelRightIcon, ScrollTextIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
 } from 'lucide-react'
 import { useCanvas } from '../canvas/useCanvas.ts'
@@ -103,6 +103,7 @@ const TAB_ICON: Record<BotTab, typeof KanbanIcon> = {
   memory: FolderIcon,
   package: PackageIcon,
   about: InfoIcon,
+  rules: ShieldCheckIcon,
   settings: SettingsIcon,
 }
 

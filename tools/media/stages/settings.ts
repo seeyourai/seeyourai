@@ -54,6 +54,20 @@ const ABOUT_MD = [
   '',
 ].join('\n')
 
+/** arg 'rules': helperbot's AGENTS.md carries plain rules, and helperbot has its own Telegram allow list (invented ids). */
+const RULES_MD = [
+  '# helperbot',
+  '',
+  '## Rules',
+  '',
+  '- You may water the plants and update the garden log without asking.',
+  '- Ask first before ordering seeds or spending any money.',
+  '- Confirm with the owner before deleting a bed from the plan.',
+  '- Never share the garden plans outside the household.',
+  '- Do not message the neighbours.',
+  '',
+].join('\n')
+
 /** arg 'own-avatar': each bot's picture (BOT_PICTURE); helperbot's avatar is its own model. */
 const OWN_PICTURES: Record<string, string> = { alphabot: 'avatar', betabot: 'emoji:🦊:amber', gammabot: 'text:GB:teal', helperbot: 'avatar' }
 
@@ -112,7 +126,7 @@ function examplePng(size = 128): Buffer {
   return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))])
 }
 
-function exampleMachine(root: string, host: string, now: number, startedFrom: boolean, own: boolean, renamed = false, about = false, pictured = false): void {
+function exampleMachine(root: string, host: string, now: number, startedFrom: boolean, own: boolean, renamed = false, about = false, pictured = false, rules = false): void {
   const home = join(root, '.seeyourai')
   const botsDir = join(home, 'bots')
   mkdirSync(botsDir, { recursive: true })
@@ -120,7 +134,7 @@ function exampleMachine(root: string, host: string, now: number, startedFrom: bo
   for (const b of BOTS) {
     const dir = join(root, 'demo', 'bots', b.name)
     mkdirSync(join(dir, 'memory'), { recursive: true })
-    writeFileSync(join(dir, 'AGENTS.md'), about && b.name === 'helperbot' ? ABOUT_MD : `# ${b.name}\n`)
+    writeFileSync(join(dir, 'AGENTS.md'), about && b.name === 'helperbot' ? ABOUT_MD : rules && b.name === 'helperbot' ? RULES_MD : `# ${b.name}\n`)
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'seeyourai', args: ['internal', 'channel', 'web'] } } }))
     writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, ...b.env, ...(own ? [`BOT_PICTURE=${OWN_PICTURES[b.name]}`] : []), ...(pictured && b.name === 'alphabot' ? ['BOT_PICTURE=image'] : []), ...(renamed && b.name === 'helperbot' ? [RENAMED] : []), ...(about && b.name === 'helperbot' ? [ABOUT_DESC] : [])].join('\n') + '\n')
     const started = STARTED[b.name as keyof typeof STARTED]
@@ -131,6 +145,12 @@ function exampleMachine(root: string, host: string, now: number, startedFrom: bo
   const tg = join(home, 'channels', 'alphabot', 'telegram')
   mkdirSync(tg, { recursive: true })
   writeFileSync(join(tg, 'access.json'), JSON.stringify({ dmPolicy: 'allowlist', allowFrom: ['111111111', '222222222'], groups: {}, pending: {} }, null, 2))
+
+  if (rules) {
+    const own = join(home, 'channels', 'helperbot', 'telegram')
+    mkdirSync(own, { recursive: true })
+    writeFileSync(join(own, 'access.json'), JSON.stringify({ dmPolicy: 'allowlist', allowFrom: ['333333333'], groups: {}, pending: {} }, null, 2))
+  }
 
   const running = BOTS.filter(b => b.pane)
   sh('tmux', `args="$*"
@@ -154,7 +174,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const startedFrom = ctx.arg === 'started-from'
   const own = ctx.arg === 'own-avatar'
   const pictured = ctx.arg === 'picture-image'
-  exampleMachine(ctx.root, ctx.host, ctx.now, startedFrom, own, ctx.arg === 'renamed', ctx.arg === 'about', pictured)
+  exampleMachine(ctx.root, ctx.host, ctx.now, startedFrom, own, ctx.arg === 'renamed', ctx.arg === 'about', pictured, ctx.arg === 'rules')
   if (own) writeFileSync(join(ctx.root, 'demo', 'bots', 'helperbot', AVATAR_FILE), await skeletonVrm())
   if (pictured) {
     writeFileSync(join(ctx.root, 'demo', 'bots', 'alphabot', 'picture.png'), examplePng())
