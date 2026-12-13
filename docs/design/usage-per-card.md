@@ -78,10 +78,11 @@ Cards are read only for their own board (existing `mayUse` access check); a stew
 5. **Usage page tables.** Component tests with invented data (helperbot, gardenbot).
 6. **Backfill** from existing jobs and transcripts, run once; idempotent by key.
 
-## Open questions for the owner
+## Decided by the owner (2026-12-13)
 
-1. Is an equal split between simultaneously In Progress cards fair enough to start with?
-2. Plan-billed work shown as equivalent API cost (labelled), as on Usage today. OK?
-3. Outlier rule: above p90 of the label, min 10 cards, min $0.50. Right thresholds?
-4. Should the steward agent see every board's usage, or only boards it may already read?
-5. Are unattributed turns (chat, upkeep) worth showing as their own line per agent?
+The defaults above are accepted as they stand:
+1. Time is split evenly between cards that are In Progress at the same time.
+2. Plan-billed work is shown as equivalent API cost at list price, labelled.
+3. Outliers are cards above the p90 of their label, with at least 10 cards in the group and over $0.50.
+4. A steward agent can read every board's usage.
+5. Unattributed turns (chat, upkeep) are shown as their own line for each agent.
