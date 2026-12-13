@@ -113,3 +113,26 @@ describe('a re-render keeps the DOM (a text selection in a bubble survives a pol
     expect(stableComponents('helperbot', 'tap')).not.toBe(a)
   })
 })
+
+describe('bare host names in a message', () => {
+  test('link to https, opening a new tab safely; punctuation stays outside', () => {
+    const h = chat('sign up at example-agent.com and open filings.example.gov.', true)
+    expect(h).toContain('<a class="chat-link" href="https://example-agent.com/" target="_blank" rel="noopener noreferrer">example-agent.com</a>')
+    expect(h).toContain('href="https://filings.example.gov/"')
+    expect(h).toContain('filings.example.gov</a>.')
+  })
+  test('not file names, versions, emails, inline code, code blocks or text already in a link', () => {
+    const h = chat('edit index.ts and README.md, v2026.12.97, me@example.com, `example.com`, [docs.example.org](https://example.net/x)\n\n```\nexample.org\n```', true)
+    expect(h).not.toContain('href="https://index.ts')
+    expect(h).not.toContain('href="https://readme.md')
+    expect(h).not.toContain('href="https://v2026')
+    expect(h).not.toContain('href="https://example.com/"')
+    expect(h).not.toContain('href="https://example.org/"')
+    expect(h).not.toContain('href="https://docs.example.org')
+    expect(h).toContain('href="mailto:me@example.com"')
+    expect((h.match(/<a /g) ?? []).length).toBe(2)
+  })
+  test('Markdown without a bot links them too', () => {
+    expect(draw('visit example.com')).toContain('href="https://example.com/"')
+  })
+})

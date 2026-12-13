@@ -72,8 +72,8 @@ function Picture({ src, alt, remote }: { src: string; alt: string; remote: 'load
 
 /** Text runs get the chat's card-id links when the bot is known; everything else passes. */
 function withCards(kids: ReactNode, bot: string | undefined): ReactNode {
-  if (!bot) return kids
-  return Children.map(kids, k => (typeof k === 'string' ? <LinkedText text={k} links bot={bot} /> : k))
+  // Bare host names (example.com) link here too; with no bot the text runs still pass through for that alone.
+  return Children.map(kids, k => (typeof k === 'string' ? <LinkedText text={k} links bot={bot} bare /> : k))
 }
 
 function codeOf(pre: ReactNode): { code: string; lang?: string } | null {

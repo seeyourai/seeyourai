@@ -165,3 +165,33 @@ describe('LinkedText (shared with the Mail view)', () => {
 describe("the 'links' capability", () => {
   test('the owner page links', () => { expect(hasCapability(PROFILES.owner, 'links')).toBe(true) })
 })
+
+describe('splitLinks: bare host names (bare = true)', () => {
+  const bareLinks = (t: string) => splitLinks(t, false, true).filter((p): p is Extract<LinkPart, { kind: 'link' }> => p.kind === 'link')
+  const bareTexts = (t: string) => bareLinks(t).map(p => p.text)
+
+  test('a host with a known TLD links to https, trailing punctuation outside', () => {
+    expect(bareLinks('sign up at example-agent.com and open filings.example.gov.')).toEqual([
+      { kind: 'link', text: 'example-agent.com', href: 'https://example-agent.com/' },
+      { kind: 'link', text: 'filings.example.gov', href: 'https://filings.example.gov/' },
+    ])
+    expect(bareTexts('(see docs.example.org/guide?x=1), ok')).toEqual(['docs.example.org/guide?x=1'])
+    expect(bareTexts('try example.io: it works')).toEqual(['example.io'])
+    expect(bareTexts('bbc.co.uk and example.com:8080/x')).toEqual(['bbc.co.uk', 'example.com:8080/x'])
+    expect(splitLinks('a example.com b', false, true).map(p => p.text).join('')).toBe('a example.com b')
+  })
+  test('off by default', () => {
+    expect(links('open example.com now')).toEqual([])
+  })
+  test('no false hits: file names, code, versions', () => {
+    for (const t of ['index.ts', 'README.md', 'package.json', 'foo.test.ts', 'see src/app.js', 'v2026.12.97', '1.2.3', 'e.g. this', 'done.Next', 'example.com.json', 'x.dev.ts'])
+      expect(bareTexts(t)).toEqual([])
+  })
+  test('emails stay plain; a full URL links once, whole', () => {
+    expect(bareTexts('mail me@example.com or me@mail.example.com or sam.io@example.org')).toEqual([])
+    expect(bareLinks('go https://example.com/a and example.org')).toEqual([
+      { kind: 'link', text: 'https://example.com/a', href: 'https://example.com/a' },
+      { kind: 'link', text: 'example.org', href: 'https://example.org/' },
+    ])
+  })
+})
