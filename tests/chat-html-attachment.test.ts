@@ -167,7 +167,7 @@ test.each(['garden.html', 'garden.htm'])('agent-sent %s shows a card before open
 test.each(['garden.html', 'garden.htm'])('an owner upload of %s uses the text preview and download chip', name => {
   const html = drawMessage(name, 'in')
   expect(html).toContain('class="chat-textfile"')
-  expect(html).toContain(`class="chat-fileb" href="/api/chat/helperbot/attachments/${name}"`)
+  expect(html).toContain(`class="chat-fileb" href="/api/chat/helperbot/attachments/${name}?name=Garden%20notes.${name.split('.').pop()}"`)
   expect(html).not.toContain('Open page')
   expect(html).not.toContain('View source')
 })

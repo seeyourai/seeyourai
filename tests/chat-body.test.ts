@@ -51,7 +51,7 @@ describe('file bubbles', () => {
   test('a file shows its own name, its size, and downloads under that name', () => {
     const html = render(`[attached file: ${DIR}/main-1.pdf | Quarterly report.pdf | 20480 bytes]`)
     expect(html).toContain('class="chat-fileb"')
-    expect(html).toContain('href="/api/chat/helperbot/attachments/main-1.pdf"')
+    expect(html).toContain('href="/api/chat/helperbot/attachments/main-1.pdf?name=Quarterly%20report.pdf"')
     expect(html).toContain('download="Quarterly report.pdf"')
     expect(html).toContain('>Quarterly report.pdf<')
     expect(html).toContain('20.0 KB')

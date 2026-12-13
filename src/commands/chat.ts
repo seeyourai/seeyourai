@@ -796,7 +796,42 @@ export function parseRange(header: string | null | undefined, size: number): { s
  * Chrome's media document has an opaque origin and never loads the file. That
  * token is only dangerous with allow-scripts, which is never granted.
  */
-export async function attachmentResponse(abs: string, range: string | null): Promise<Response> {
+const DISP_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g
+const DISP_NAME_MAX = 120
+
+/**
+ * Clean a display name for `Content-Disposition: attachment`: strips path separators,
+ * traversal dots, quotes, control/bidi characters and CR/LF, and caps length (keeping the extension).
+ * Returns `''` when nothing usable is left.
+ */
+export function sanitizeDispositionName(raw: unknown): string {
+  const s = String(raw ?? '')
+    .replace(DISP_CONTROL_RE, ' ')
+    .replace(/[\\/"]/g, '')
+    .replace(/\.\.+/g, '.')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+  if (!s) return ''
+  if (s.length <= DISP_NAME_MAX) return s
+  const ext = /\.[A-Za-z0-9]{1,8}$/.exec(s)?.[0] ?? ''
+  return `${s.slice(0, DISP_NAME_MAX - ext.length).trimEnd()}${ext}`
+}
+
+/**
+ * `Content-Disposition: attachment` with a safe ASCII `filename="..."` and
+ * `filename*=UTF-8''<percent-encoded>`, or `undefined` when no usable name is given.
+ */
+export function contentDisposition(raw: unknown): string | undefined {
+  const name = sanitizeDispositionName(raw)
+  if (!name) return undefined
+  const asciiRaw = name.replace(/[^\x20-\x7e]|[";\\]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '')
+  const ext = /\.[A-Za-z0-9]{1,8}$/.exec(name)?.[0]?.replace(/[^\x20-\x7e]|[";\\]/g, '') ?? ''
+  const ascii = asciiRaw || `file${ext}`
+  const encoded = encodeURIComponent(name).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`
+}
+
+export async function attachmentResponse(abs: string, range: string | null, downloadName?: string | null): Promise<Response> {
   const f = Bun.file(abs)
   if (!(await f.exists())) return Response.json({ error: 'no such attachment' }, { status: 404 })
   const size = f.size
@@ -804,12 +839,14 @@ export async function attachmentResponse(abs: string, range: string | null): Pro
   const sniffed = sniffAudioType(new Uint8Array(await f.slice(0, 16).arrayBuffer()))
   // A sniffed audio type wins over the extension, except that a .webm/.mp4 video keeps its own.
   const type = sniffed && !extType.startsWith('video/') ? sniffed : extType
+  const disp = downloadName ? contentDisposition(downloadName) : undefined
   const headers: Record<string, string> = {
     'content-type': type,
     'accept-ranges': 'bytes',
     'cache-control': 'private, max-age=3600',
     'x-content-type-options': 'nosniff',
     'content-security-policy': `${/^(audio|video)\//.test(type) ? 'sandbox allow-same-origin' : 'sandbox'}; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'`,
+    ...(disp ? { 'content-disposition': disp } : {}),
   }
   const r = parseRange(range, size)
   if (r === 'unsatisfiable') {

@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { GlobeIcon, ImagesIcon, MessageSquareIcon, PlayIcon } from 'lucide-react'
 import type { ChatLine } from '../api.ts'
-import { extLabel, fileIcon, safeDownloadName } from '../chat-files.ts'
+import { attachmentDownloadUrl, extLabel, fileIcon, safeDownloadName } from '../chat-files.ts'
 import { dayLabel, type MoreState } from '../chat-history.ts'
 import { extractShared } from '../chat-shared.ts'
 import { bytes, clock } from '../format.ts'
@@ -153,7 +153,7 @@ export function ChatSharedSheet({
                       const dateText = formatWhen(f.ts, now)
                       return (
                         <div key={`${f.lineId}:${f.url}`} className="flex items-center justify-between gap-2 py-2.5">
-                          <a href={f.url} download={safeDownloadName(displayName, f.name)}
+                          <a href={attachmentDownloadUrl(f.url, f.label)} download={safeDownloadName(displayName, f.name)}
                             className="flex min-w-0 flex-1 items-center gap-2.5 text-inherit no-underline hover:opacity-85">
                             <span className="shrink-0 text-xl leading-none" aria-hidden="true">{fileIcon(displayName)}</span>
                             <div className="min-w-0 flex-1">

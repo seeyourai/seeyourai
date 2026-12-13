@@ -1,7 +1,7 @@
 // File bubbles and downloads: the icon, and the name a file is saved under. The name is untrusted.
 
 import { describe, expect, test } from 'bun:test'
-import { capText, codeLang, collapsedText, extLabel, looksBinary, fileIcon, PREVIEW_COLLAPSED_LINES, PREVIEW_MAX_BYTES, previewKind, safeDownloadName } from '../src/ui/chat-files.ts'
+import { attachmentDownloadUrl, capText, codeLang, collapsedText, extLabel, looksBinary, fileIcon, PREVIEW_COLLAPSED_LINES, PREVIEW_MAX_BYTES, previewKind, safeDownloadName } from '../src/ui/chat-files.ts'
 
 describe('fileIcon', () => {
   test('by extension, any case', () => {
@@ -121,5 +121,15 @@ describe('looksBinary', () => {
     expect(looksBinary(new Uint8Array())).toBe(false)
     expect(looksBinary(new Uint8Array([104, 105, 0, 106]))).toBe(true)
     expect(looksBinary(new Uint8Array(200).fill(0xff))).toBe(true)
+  })
+})
+
+describe('attachmentDownloadUrl', () => {
+  test('unchanged when no label is given; appends ?name= when given', () => {
+    const base = '/api/chat/helperbot/attachments/voice-00000011.pdf'
+    expect(attachmentDownloadUrl(base)).toBe(base)
+    expect(attachmentDownloadUrl(base, '')).toBe(base)
+    expect(attachmentDownloadUrl(base, 'Ferry timetable.pdf')).toBe(`${base}?name=Ferry%20timetable.pdf`)
+    expect(attachmentDownloadUrl(`${base}?v=1`, 'Ferry timetable.pdf')).toBe(`${base}?v=1&name=Ferry%20timetable.pdf`)
   })
 })

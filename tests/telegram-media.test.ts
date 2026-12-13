@@ -202,7 +202,7 @@ describe('the bubble', () => {
     expect(html).toContain('src="/api/chat/helperbot/attachments/tg-aa.png"')
     expect(html).toContain('src="/api/chat/helperbot/attachments/tg-bb.png"')
     expect(html).toMatch(/<video[^>]*src="\/api\/chat\/helperbot\/attachments\/tg-cc\.mp4"/)
-    expect(html).toContain('href="/api/chat/helperbot/attachments/tg-dd.pdf"')
+    expect(html).toContain('href="/api/chat/helperbot/attachments/tg-dd.pdf?name=plan.pdf"')
     expect(html).toContain('plan.pdf')
   })
 

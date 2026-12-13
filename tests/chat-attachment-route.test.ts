@@ -191,3 +191,44 @@ describe('chat attach — any file, with its name and size', () => {
     expect(((await res.json()) as { error: string }).error).toBe('upload is 26MB; the limit is 25MB')
   })
 })
+
+describe('chat attachment route — Content-Disposition', () => {
+  const put = (name: string, b: Uint8Array | string) => writeFile(join(attachmentsDir(home, 'weatherbot'), name), b)
+  const get = (query = '') =>
+    route()(new Request(`http://h/api/chat/weatherbot/attachments/voice-00000011.pdf${query}`)) as Promise<Response>
+
+  test('no name given leaves Content-Disposition unset', async () => {
+    await put('voice-00000011.pdf', '%PDF-1.4')
+    expect((await get()).headers.get('content-disposition')).toBeNull()
+    expect((await get('?name=')).headers.get('content-disposition')).toBeNull()
+  })
+
+  test('plain name sets ASCII filename and UTF-8 filename*', async () => {
+    await put('voice-00000011.pdf', '%PDF-1.4')
+    const disp = (await get(`?name=${encodeURIComponent('Ferry timetable.pdf')}`)).headers.get('content-disposition')
+    expect(disp).toBe(`attachment; filename="Ferry timetable.pdf"; filename*=UTF-8''Ferry%20timetable.pdf`)
+  })
+
+  test('unicode name keeps safe ASCII fallback and percent-encoded UTF-8 filename*', async () => {
+    await put('voice-00000011.pdf', '%PDF-1.4')
+    const disp = (await get(`?name=${encodeURIComponent('Résumé café.pdf')}`)).headers.get('content-disposition')
+    expect(disp).toBe(`attachment; filename="R_sum_ caf_.pdf"; filename*=UTF-8''R%C3%A9sum%C3%A9%20caf%C3%A9.pdf`)
+  })
+
+  test('hostile name strips quotes, CR/LF, path separators and traversal, and caps length', async () => {
+    await put('voice-00000011.pdf', '%PDF-1.4')
+    const hostile = '../../bad"name\r\nX-Injected: 1.pdf'
+    const disp = (await get(`?name=${encodeURIComponent(hostile)}`)).headers.get('content-disposition')!
+    expect(disp).toStartWith('attachment; filename="')
+    expect(disp).not.toMatch(/[\r\n/\\]/)
+    expect(disp).not.toContain('..')
+    // Only the two framing quotes around filename="...".
+    expect(disp.match(/"/g)).toHaveLength(2)
+
+    const long = `${'a'.repeat(300)}.pdf`
+    const longDisp = (await get(`?name=${encodeURIComponent(long)}`)).headers.get('content-disposition')!
+    const m = /^attachment; filename="([^"]+)";/.exec(longDisp)
+    expect(m?.[1]!.length).toBeLessThanOrEqual(120)
+    expect(m?.[1]).toEndWith('.pdf')
+  })
+})
