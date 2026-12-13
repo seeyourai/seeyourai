@@ -1,0 +1,87 @@
+# LLM usage on every card
+
+Goal: every card shows what it cost in tokens and dollars (its jobs plus its agent's own turns),
+and an agent can ask for averages and outliers by agent, kind of task and model. Design only;
+nothing here is built yet.
+
+## 1. What is recorded today
+
+| Where | What | Notes |
+| --- | --- | --- |
+| Job record (`Job` in `lib/jobs/job-store.ts`, `finish()`) | `tokens` {input, output, cacheRead, cacheCreation}, `costUsd`, `modelUsed`, `model`, `tier`, `runner`, `billing`, `agent`, `card {bot,id}` | Set once when the job ends, from the runner's final `result` line (`stream-events.ts`, `usageOf` in `job-runner.ts`). `costUsd` is the runner's own number, never a guess; dropped for local models. Runners that report nothing (Antigravity) leave both absent. |
+| Agent transcripts (`~/.claude/projects/<cwd>/*.jsonl`) | Per assistant message: model, `usage` block, timestamp | Read by `commands/usage.ts` and `lib/claude/telemetry.ts`; priced by `lib/claude/pricing.ts` at list prices (by message timestamp). Sub-agent files are summed per 5-minute bucket in `lib/claude/agent-scan.ts` (`Tokens`, `BUCKET_MS`). |
+
+So jobs already carry usage keyed to a card. An agent's own turns carry usage keyed only to a time and a session; nothing ties them to a card.
+
+## 2. Attribution to a card
+
+- **Jobs:** exact. A job started with `--card` has `card {bot,id}`; its `tokens`/`costUsd` belong to that card. Jobs without a card count toward their `agent` only.
+- **Clones:** a clone is a job on the same rails (`docs/design/clones-on-job-rails.md`), so its usage is a job's usage. It goes to the card the clone was started for (`card` on the clone's job, or `startedByClone` for jobs it spawns, which roll up to the clone's card).
+- **Agent turns:** the board feed already logs `start`/`move`/`done` with a time. Build **work intervals** per agent: `[started, left In Progress)` for each card. A turn at time *t* is attributed to the cards whose interval contains *t*:
+  - none: "unattributed" (chat, maintenance), counted for the agent only;
+  - one: that card;
+  - several: **split the turn equally** among them. Simple, explainable, and totals always add up. (Better later: a card named in the turn's tool calls, e.g. `board note SYA-12`, takes the whole turn.)
+- Attribution is computed from the feed and transcripts, never by asking the model to tag its turns.
+
+## 3. Where the total lives
+
+A **separate ledger, not the card file**. Card files are hand-editable Backlog.md markdown that sync and merge; a number rewritten every turn would churn them and conflict.
+
+`<board dir>/usage.jsonl` (append-only, one line per *closed slice*):
+`{key, card, agent, kind:"job"|"turns", at, model, tokens:{input,output,cacheRead,cacheWrite}, costUsd}`
+
+- **No double counting:** `key` is unique per source: `job:<jobId>` or `turns:<agent>:<sessionId>:<bucketStart>:<card>`. Writing a key that exists replaces nothing. Turn slices are written per closed 5-minute bucket (reuse the `agent-scan` cache), so a re-scan only adds buckets after its offset.
+- A card's total = sum of its lines. A job's turns are inside the job's own `costUsd`, and a job's transcript is not in the agent's, so the two sources never overlap.
+- Cost for turns is computed from tokens with `pricing.ts`; for jobs use the reported `costUsd`, else price the tokens, else leave it `null` (shown as "n/a", not $0).
+- Plan-billed work has no real bill; every number is **equivalent API cost at list prices**, labelled as the Usage page already labels it.
+- The card file gets only a one-line `usage:` summary in the *show* output, derived, never stored.
+- The ledger is rebuildable from jobs and transcripts, so a lost or wrong file is repaired by one rescan.
+
+## 4. Averages and outliers
+
+Group by **agent**, **label** (the card's kind of task: `bug`, `docs`, `design`…; a card with several labels counts once under each, a card with none under `unlabeled`) and **model**.
+
+For each group: cards, mean, median, p90, total (tokens and USD). An **outlier** is a card whose cost is above the p90 of its label group, with at least 10 cards in the group (otherwise no outliers are flagged, to avoid noise), and above a floor of $0.50 so cheap cards never show. Output also states the ratio to the group median ("6.2x").
+
+## 5. How an agent reads it
+
+One CLI command, same style as `board summary`:
+
+```
+seeyourai board usage [<id>] [--by agent|label|model] [--since 7d] [--outliers] [--json]
+```
+
+- `board usage SYA-12`: one card: tokens, cost, split jobs vs own turns vs model.
+- `--by` gives the grouped table; `--outliers` lists only flagged cards; `--json` is the machine form.
+
+One API/MCP shape, the same data: `GET /api/board/usage?by=label&since=7d&outliers=1` and an MCP tool `board_usage` taking `{id?, by?, since?, outliers?}`, returning:
+
+```json
+{ "since": "7d", "by": "label", "unattributed": {"costUsd": 3.1},
+  "groups": [{ "key": "docs", "cards": 14, "meanUsd": 0.42, "medianUsd": 0.31, "p90Usd": 0.95, "totalUsd": 5.9, "tokens": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0} }],
+  "outliers": [{ "id": "SYA-12", "agent": "helperbot", "label": "docs", "costUsd": 4.8, "xMedian": 15.5 }] }
+```
+
+Cards are read only for their own board (existing `mayUse` access check); a steward agent uses the fleet-wide variant the same way `board summary` does.
+
+## 6. Dashboard
+
+- **Card:** a small `$0.42 · 38k tok` chip on the card and its detail view, with the jobs/own-turns split on hover. Outliers get a mark. No chip when there is no data.
+- **Usage page:** a table "By kind of task" and "By agent" (cards, median, p90, total) beside `CostTimeline`, with the outliers list under it; rows link to the cards.
+
+## 7. Slices, in order
+
+1. **Ledger + job slices.** Write `job:` lines when a job with a card finishes; reader function `cardUsage(id)`. Tests: finish a job twice, one line; job without card is not on any card; absent cost stays `null`.
+2. **`board usage <id>` CLI and card chip** (jobs only). Tests: text and `--json` output; chip hidden with no data.
+3. **Work intervals + turn slices.** Intervals from the feed; split among simultaneous cards. Tests: 0, 1, 2 open cards; a card left and re-entered; re-scan adds nothing; clone jobs roll up.
+4. **Grouping + outliers** (`--by`, `--outliers`, the API route and MCP tool). Tests: percentiles on fixed data, the 10-card and $0.50 floors, multi-label cards.
+5. **Usage page tables.** Component tests with invented data (helperbot, gardenbot).
+6. **Backfill** from existing jobs and transcripts, run once; idempotent by key.
+
+## Open questions for the owner
+
+1. Is an equal split between simultaneously In Progress cards fair enough to start with?
+2. Plan-billed work shown as equivalent API cost (labelled), as on Usage today. OK?
+3. Outlier rule: above p90 of the label, min 10 cards, min $0.50. Right thresholds?
+4. Should the steward agent see every board's usage, or only boards it may already read?
+5. Are unattributed turns (chat, upkeep) worth showing as their own line per agent?
