@@ -15,7 +15,6 @@ const listed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-bot
   && ${tabOpen()} && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
 
 /** The list holds bots from other computers, each tagged, and no per-computer heading. */
-const sleepingToggle = `!!document.querySelector('[data-testid="sidebar-sleeping-toggle"]')`
 const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-host"]').length >= 2
   && !document.querySelector('[data-testid="sidebar-section"]')?.textContent.includes('Agents ·')
   && [...document.querySelectorAll('[data-testid="sidebar-host"]')].some(e => e.textContent.includes('offline'))`
