@@ -683,6 +683,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (typeof j.instance === 'string' && INSTANCE_ID_RE.test(j.instance)) {
         const ip: WorkerJobPayload = {
           id: j.id, prompt: j.prompt, timeoutSec: 0, jobKey: j.jobKey, instance: j.instance,
+          ...(trustedComputerOf(j.trustedComputer) ? { trustedComputer: true as const } : {}),
           ...(harness ? { harness } : {}), ...(typeof j.model === 'string' ? { model: j.model } : {}),
           ...(typeof j.agent === 'string' ? { agent: j.agent } : {}), ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
         }
@@ -1052,8 +1053,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     return 'ok'
   }
   // Web search is a tool of Anthropic's API, given to Claude Code by `claude -p` only: never dropped without a word.
-  if (job.web && (harness !== 'claude' || sdk || persistent)) {
-    await failEarly('web search (--web) is for Claude Code jobs run with claude -p only (not an instance, the API-key runner or another tool)')
+  if (job.web && (harness !== 'claude' || sdk)) {
+    await failEarly('web search (--web) is for Claude Code jobs only (not the API-key runner or another tool)')
     return 'ok'
   }
   if (persistent && !link.inbox) {
@@ -1249,7 +1250,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     } else if (job.trustedComputer === true) setup.step(`Trusted computer, but ${harness} jobs keep a closed network (only Claude Code's sandbox can be opened)`)
     // A job that may reach the network gets the rest of the user's home closed too (homeDenyEntries).
     // So does a job with web search: what it reads could go out in a search, so it reads as little of the home as one with network.
-    const web = job.web === true
+    // A clone (instance) on a trusted computer gets web search too, by default (it is a Claude Code run; an untrusted computer's clone stays without).
+    const web = job.web === true || (persistent && job.trustedComputer === true && harness === 'claude' && !sdk)
     const allowHosts = allowHostsOf(job.allowHosts)
     const { privateDirs, otherJobSet, closedRoots, denyGlobs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null || web)
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
@@ -1320,7 +1322,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
 
     // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
     // A web job with no agent package (whose instructions say it) is told in its task that what the web returns is data.
-    const prompt = [!pkgDir && web ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, job.prompt]
+    // So is a clone that has web search from its computer's trust: its package was built without --web, so it does not say it.
+    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, job.prompt]
       .filter((part): part is string => part !== undefined).join('\n\n')
     const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')

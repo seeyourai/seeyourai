@@ -233,6 +233,7 @@ async function fakeClaude(dir: string): Promise<string> {
   await writeFile(p, `#!/bin/bash
 echo '{"type":"system","subtype":"init","model":"claude-example-1","mcp_servers":[],"plugins":[],"tools":["Bash"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"none","claude_code_version":"2.1.337"}'
 printf 'ARGS:%s\\n' "$*" >> ${JSON.stringify(join(dir, 'args.txt'))}
+prev=''; for a in "$@"; do [ "$prev" = "--settings" ] && cp "$a" ${JSON.stringify(join(dir, 'settings.json'))}; prev="$a"; done
 while IFS= read -r line; do
   echo "$line" >> ${JSON.stringify(join(dir, 'turns.txt'))}
   echo '{"type":"assistant","message":{"content":[{"type":"text","text":"heard you"}]}}'
@@ -242,7 +243,7 @@ done
   return p
 }
 
-async function workerRig(inbox: NonNullable<JobLink['inbox']>, dep: Partial<RunDeps> = {}, down = false) {
+async function workerRig(inbox: NonNullable<JobLink['inbox']>, dep: Partial<RunDeps> = {}, down = false, extra: Partial<WorkerJobPayload> = {}) {
   const home = await temp()
   const scratch = await temp()
   const bin = await fakeClaude(scratch)
@@ -254,7 +255,7 @@ async function workerRig(inbox: NonNullable<JobLink['inbox']>, dep: Partial<RunD
     inbox,
   }
   const d = { home, tailnet: {} as never, claudeBin: bin, userHome: scratch, botDirs: [], toolServer: null, env: { PATH: process.env.PATH, HOME: scratch }, beat: () => () => {}, waitS: 0, ...dep } as unknown as RunDeps
-  const job: WorkerJobPayload = { id: 'j-inst00001', prompt: 'be a copy', timeoutSec: 60, jobKey: 'k', agent: 'helperbot', instance: 'i-00000001', lifetime: 'persistent' } as never
+  const job: WorkerJobPayload = { id: 'j-inst00001', prompt: 'be a copy', timeoutSec: 60, jobKey: 'k', agent: 'helperbot', instance: 'i-00000001', lifetime: 'persistent', ...extra } as never
   return { run: () => runJob(job, link, d, () => {}), events, finished, scratch }
 }
 const wait = async (cond: () => boolean) => { const end = Date.now() + 10_000; while (!cond() && Date.now() < end) await new Promise(r => setTimeout(r, 20)) }
@@ -275,6 +276,22 @@ describe('the worker runs an instance', () => {
     expect(rig.events.filter(e => e.text === 'heard you').length).toBeGreaterThanOrEqual(2)
     expect(rig.events.some(e => e.text === 'Claude Code 2.1.337')).toBe(false)
     expect(rig.finished[0]).toMatchObject({ status: expect.stringMatching(/done|failed|cancelled/) })
+  }, 20_000)
+
+  test.each([true, false])('a clone on a computer with trust=%s: network and web search only when trusted', async trusted => {
+    const rig = await workerRig(async () => { await wait(() => rig.events.some(e => e.text === 'heard you')); return { messages: [], ended: true } }, {}, false, trusted ? { trustedComputer: true } : {})
+    await rig.run()
+    const args = await Bun.file(join(rig.scratch, 'args.txt')).text()
+    const settings = await Bun.file(join(rig.scratch, 'settings.json')).text()
+    expect(args.includes('WebSearch')).toBe(trusted)
+    expect(settings.includes('WebSearch')).toBe(trusted)
+    expect(settings.includes('httpProxyPort')).toBe(trusted)
+    expect(args).not.toContain('WebFetch')
+    // WebFetch is denied by name, and a clone with network has the rest of the home closed like any network job.
+    const parsed = JSON.parse(settings) as { permissions: { deny: string[] } }
+    expect(parsed.permissions.deny).toContain('WebFetch')
+    // Its package was built without --web, so the task itself says that what the web returns is data.
+    expect((await Bun.file(join(rig.scratch, 'turns.txt')).text()).includes('untrusted data')).toBe(trusted)
   }, 20_000)
 
   test('an ordinary steerable job takes a said message as its next turn, then ends when its turn is done', async () => {
