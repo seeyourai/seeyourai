@@ -10,12 +10,17 @@
 //   - 'no-terminal' : everything except Terminal (and owner-only trust changes)
 //   - 'chat'        : view the dashboard and chat with agents; no settings, no restarts,
 //                     no config/BOT_CMD/schedules/file writes, no Terminal
+//   - 'member'      : a person the owner approved a device for (lib/access/people): their own chats with
+//                     their own agents and nothing else. DERIVED by the gate from the person, never
+//                     stored on a session and never accepted from disk. Its allowlist is not this file's
+//                     but lib/access/member-policy; scopeAllows() here refuses a member everything.
 //
 // Limited scopes ('no-terminal' and 'chat') are enforced with an ALLOWLIST:
 // any route not explicitly classified here is DENIED by default.
 
-export type SessionScope = 'owner' | 'full' | 'no-terminal' | 'chat'
+export type SessionScope = 'owner' | 'full' | 'no-terminal' | 'chat' | 'member'
 
+/** The levels a session can be stored with. 'member' is deliberately not here: it is only ever derived from a person. */
 export const SESSION_SCOPES: readonly SessionScope[] = ['owner', 'full', 'no-terminal', 'chat']
 /** What a plain level change may set. Owner is not here: a device becomes Owner only through the grant flow (lib/access/owner-grant), which asks for a fresh proof. */
 export const GRANTABLE_SCOPES: readonly SessionScope[] = ['full', 'no-terminal', 'chat']
@@ -26,6 +31,7 @@ export const SCOPE_LABELS: Record<SessionScope, string> = {
   full: 'Full',
   'no-terminal': 'No Terminal',
   chat: 'Chat only',
+  member: 'Member',
 }
 
 /** GitHub's name for each level, shown in grey beside ours. */
@@ -34,6 +40,7 @@ export const SCOPE_GITHUB_NAMES: Record<SessionScope, string> = {
   full: 'Maintain',
   'no-terminal': 'Write',
   chat: 'Read',
+  member: 'Triage',
 }
 
 /** One line on what each level means, for the Access page and wherever a level is picked. */
@@ -42,9 +49,11 @@ export const SCOPE_MEANINGS: Record<SessionScope, string> = {
   full: 'Everything an agent can do: Terminal, launch command, secrets, permission prompts',
   'no-terminal': 'Runs agents and changes settings, but has no Terminal',
   chat: 'Talks to agents and reads the dashboard, nothing else',
+  member: 'Talks with the agents the owner chose, in their own chats, and nothing else',
 }
 
-export function isSessionScope(v: unknown): v is SessionScope {
+/** A level a session may be stored with. NOT 'member': that is derived from a person, and a stored 'member' is refused (it reads as the lowest level). */
+export function isSessionScope(v: unknown): v is Exclude<SessionScope, 'member'> {
   return v === 'owner' || v === 'full' || v === 'no-terminal' || v === 'chat'
 }
 
@@ -182,6 +191,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
 ]
 
 const SCOPE_RANK: Record<SessionScope, number> = {
+  member: -1,
   chat: 0,
   'no-terminal': 1,
   full: 2,
@@ -199,6 +209,8 @@ export function classifyRoute(method: string, pathname: string): SessionScope | 
 
 export function scopeAllows(scope: SessionScope, method: string, pathname: string): boolean {
   if (scope === 'owner') return true
+  // A member's allowlist is lib/access/member-policy (it names the agent in every path). Nothing here is theirs.
+  if (scope === 'member') return false
   const required = classifyRoute(method, pathname)
   if (!required) return false // default-deny
   return SCOPE_RANK[scope] >= SCOPE_RANK[required]

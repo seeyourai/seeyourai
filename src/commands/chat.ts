@@ -11,6 +11,7 @@ import { constants, readFileSync, statSync } from 'node:fs'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
+import { cleanAttachmentId, sanitizeId } from '../lib/channels/thread-id.ts'
 import {
   foldThread, hasReaction, isMessageId, isMessageLine, isReactionEmoji, reactionLine,
   type ReactionBy, type ReactionSummary,
@@ -119,9 +120,7 @@ export async function withThreadStore<T>(home: string, bot: string, fn: () => Pr
   return h ? h.locked(fn) : fn()
 }
 // Thread ids are used as path segments — restrict to a safe charset.
-export function sanitizeId(id: string): string {
-  return id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'main'
-}
+export { sanitizeId, cleanAttachmentId }
 export function threadPath(home: string, bot: string, threadId: string): string {
   return join(threadsDir(home, bot), `${sanitizeId(threadId)}.jsonl`)
 }
@@ -939,9 +938,8 @@ export async function saveAttachment(
 /** Resolve an attachment id to a path, refusing anything but a plain filename in the bot's attachments dir. */
 export function attachmentPath(home: string, bot: string, id: string): string | null {
   const dir = attachmentsDir(home, bot)
-  // Keep the dot for the extension, drop everything else path-ish.
-  const clean = id.replace(/[^a-zA-Z0-9._-]/g, '').replace(/\.\.+/g, '.')
-  if (!clean || clean.startsWith('.')) return null
+  const clean = cleanAttachmentId(id)
+  if (!clean) return null
   const abs = join(dir, clean)
   return abs.startsWith(dir + '/') ? abs : null
 }

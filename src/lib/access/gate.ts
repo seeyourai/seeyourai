@@ -128,7 +128,7 @@ const toLogin = (url: URL, o: { confirm?: boolean } = {}) =>
 
 /** What a session that is too old at localhost keeps at the computer itself: everything but Terminal-level and Owner. */
 export const STALE_LOCAL_SCOPE: SessionScope = 'no-terminal'
-const RANK: Record<SessionScope, number> = { chat: 0, 'no-terminal': 1, full: 2, owner: 3 }
+const RANK: Record<SessionScope, number> = { member: -1, chat: 0, 'no-terminal': 1, full: 2, owner: 3 }
 const lowerOf = (a: SessionScope, b: SessionScope): SessionScope => (RANK[a] <= RANK[b] ? a : b)
 
 /** Signing in and confirming it is you: never refused for the session a browser already holds. The one-time link and its passkey steps only at this computer itself. */

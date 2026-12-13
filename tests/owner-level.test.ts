@@ -23,7 +23,7 @@ afterEach(async () => { await Promise.all(dirs.splice(0).map(d => rm(d, { recurs
 
 const NOW = 1_700_000_000_000
 const session = (scope: SessionScope, over: Partial<RouteCtx> = {}): RouteCtx => ({ access: 'full', via: 'session', signIn: true, scope, peerIp: '100.64.0.7', ...over })
-const EXPECT_OWNER: Record<SessionScope, boolean> = { owner: true, full: false, 'no-terminal': false, chat: false }
+const EXPECT_OWNER: Record<SessionScope, boolean> = { owner: true, full: false, 'no-terminal': false, chat: false, member: false }
 
 describe('levels', () => {
   test('four levels; Owner is raised by Make Owner, not by the plain scope picker', () => {
