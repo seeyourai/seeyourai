@@ -139,8 +139,17 @@ const MARKDOWN_LINK = /\[[^\]\n]*\]\(\s*<?([^)>\s#]+)>?(?:#[^)\s]*)?(?:[ \t]+(?:
 const AGENT_RELATIVE = /\b(?:relative to|from)\s+(?:the\s+)?agent(?:'s)?\s+(?:folder|root|directory)\b|\bagent(?: folder| root)?[ -]relative\b/i
 const POINTER = /(?:→|⇒|⟶|->|=>|\b(?:see|read|open|look in|(?:points?|links?) to|pointer|path)(?:\s+|:\s*)|^\s*(?:(?:[-*+]|\d+\.)\s+)?)[ \t]*[`'"]?((?:~?\/|\.{1,2}\/)?(?:(?:[\w.-]+\/)+[\w-]+\.[A-Za-z]{1,5}|[\w.-]+\.md))(?=[\s`'"),;:!?#]|\.?\s*$)/gi
 
+// A topic index named anywhere in a line: bare, relative, or in backticks.
+const INDEX_PATH = /(?<![\w./~-])(?:~?\/|\.{1,2}\/)?(?:[\w.-]+\/)*(?:index-[\w.-]+|[\w.-]+-index)\.md(?![\w-])/gi
+
 function pointersIn(line: string): string[] {
   return [...line.replace(MARKDOWN_LINK, ' ').matchAll(POINTER)].map(m => m[1]!.replace(/\.+$/, ''))
+}
+
+/** `- [Title](file.md) — hook`, where file.md is a fact and not another index. */
+function isFactPointer(line: string): boolean {
+  const m = /^\s*[-*+]\s+\[[^\]]*\]\(\s*<?([^)>\s#]+)/.exec(line)
+  return !!m && !TOPIC_INDEX.test(basename(m[1]!))
 }
 
 function pointerFindings(o: CheckOpts, doc: Document): Finding[] {
@@ -218,8 +227,9 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
         targets.add(target)
         if (isMain && !(await stat(target).catch(() => null))) dead.add(link)
       }
-      for (const path of pointersIn(line).filter(p => TOPIC_INDEX.test(basename(p)))) {
-        const agentBased = AGENT_RELATIVE.test(line) || path.startsWith('memory/')
+      const named = [...line.replace(MARKDOWN_LINK, ' ').matchAll(INDEX_PATH)].map(m => m[0])
+      for (const path of new Set([...pointersIn(line), ...named].filter(p => TOPIC_INDEX.test(basename(p))))) {
+        const agentBased = AGENT_RELATIVE.test(line) || path.replace(/^\.\//, '').startsWith('memory/')
         const target = path.startsWith('~/') ? join(o.userHome ?? homedir(), path.slice(2))
           : resolve(agentBased ? o.botDir : dirname(doc.file), path)
         targets.add(target)
@@ -244,7 +254,7 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
   const where = MAIN_INDEX
   const index = main.text
   const lines = index.split('\n')
-  const long = lines.map((l, i) => ({ n: i + 1, len: l.length })).filter(l => l.len > INDEX_LINE_MAX_CHARS).sort((a, b) => b.len - a.len)
+  const long = lines.map((l, i) => ({ n: i + 1, len: l.length, l })).filter(l => l.len > INDEX_LINE_MAX_CHARS && isFactPointer(l.l)).sort((a, b) => b.len - a.len)
   if (long.length) {
     out.push({ check: 'index', where, text: `has ${long.length} line${long.length === 1 ? '' : 's'} over ${INDEX_LINE_MAX_CHARS} characters; the longest: ${long.slice(0, 3).map(l => `line ${l.n} (${l.len})`).join(', ')}.`, fix: `Move the detail of each long line into the note it links to, then leave one line of under 200 characters in ${where}.` })
   }
