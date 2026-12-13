@@ -110,10 +110,10 @@ describe('a computer\'s dashboard', () => {
     expect(html).toContain('target="_blank"')
     expect(html).toContain('href="https://demo-mac.example.ts.net:4303/"')
   })
-  test('a pure worker says it has none and offers the Terminal page', () => {
+  test('a pure worker says it has no dashboard and links nowhere else', () => {
     const html = renderToStaticMarkup(h(DashboardLine, { offer: { kind: 'none' } }))
-    expect(html).toContain('This computer runs jobs only; it has no dashboard.')
-    expect(html).toContain('href="/terminal"')
+    expect(html).toContain('This computer runs jobs only; it has no dashboard of its own.')
+    expect(html).not.toContain('href="/terminal"')
     expect(html).not.toContain('Open its dashboard')
   })
 })

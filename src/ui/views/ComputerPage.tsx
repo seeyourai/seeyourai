@@ -68,7 +68,7 @@ export function DashboardLine({ offer }: { offer: ReturnType<typeof dashboardOff
   if (offer.kind === 'none') {
     return (
       <div className="tiny faint" data-testid="computer-no-dashboard">
-        This computer runs jobs only; it has no dashboard. <Link to="/terminal">Terminal</Link>
+        This computer runs jobs only; it has no dashboard of its own. Its jobs and clones are listed on this page.
       </div>
     )
   }
