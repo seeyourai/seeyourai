@@ -1322,7 +1322,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
 
     // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
     // A web job with no agent package (whose instructions say it) is told in its task that what the web returns is data.
-    const prompt = [!pkgDir && web ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, job.prompt]
+    // So is a clone that has web search from its computer's trust: its package was built without --web, so it does not say it.
+    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, job.prompt]
       .filter((part): part is string => part !== undefined).join('\n\n')
     const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')

@@ -279,7 +279,7 @@ describe('the worker runs an instance', () => {
   }, 20_000)
 
   test.each([true, false])('a clone on a computer with trust=%s: network and web search only when trusted', async trusted => {
-    const rig = await workerRig(async () => { await wait(() => rig.events.length > 0); return { messages: [], ended: true } }, {}, false, trusted ? { trustedComputer: true } : {})
+    const rig = await workerRig(async () => { await wait(() => rig.events.some(e => e.text === 'heard you')); return { messages: [], ended: true } }, {}, false, trusted ? { trustedComputer: true } : {})
     await rig.run()
     const args = await Bun.file(join(rig.scratch, 'args.txt')).text()
     const settings = await Bun.file(join(rig.scratch, 'settings.json')).text()
@@ -287,6 +287,8 @@ describe('the worker runs an instance', () => {
     expect(settings.includes('WebSearch')).toBe(trusted)
     expect(settings.includes('httpProxyPort')).toBe(trusted)
     expect(args).not.toContain('WebFetch')
+    // Its package was built without --web, so the task itself says that what the web returns is data.
+    expect((await Bun.file(join(rig.scratch, 'turns.txt')).text()).includes('untrusted data')).toBe(trusted)
   }, 20_000)
 
   test('an ordinary steerable job takes a said message as its next turn, then ends when its turn is done', async () => {
