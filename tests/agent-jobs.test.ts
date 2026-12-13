@@ -55,3 +55,23 @@ test('a clone is not counted as a job, and a job line carries the start of its p
   expect(titleOf(undefined)).toBeNull()
   expect(titleOf('x'.repeat(100))!.length).toBe(80)
 })
+
+describe('clones are left out', () => {
+  const base = { worker: 'demo-linux', status: 'running', createdAt: 1, agent: 'helperbot' }
+  test('each way a job marks itself a clone is not counted', () => {
+    const m = runningJobsByAgent([
+      { ...base, id: 'a', instance: 'i-0000abcd' } as never,
+      { ...base, id: 'b', clone: { id: 'i-0000abcd' } } as never,
+      { ...base, id: 'c', interactive: true } as never,
+    ])
+    expect(m.size).toBe(0)
+  })
+  test('1 clone and 2 work jobs read "2 jobs running"', () => {
+    const m = runningJobsByAgent([
+      { ...base, id: 'a', instance: 'i-0000abcd' } as never,
+      { ...base, id: 'b' } as never,
+      { ...base, id: 'c', interactive: false } as never,
+    ])
+    expect(jobsRunningText(m.get('helperbot')!.length)).toBe('2 jobs running')
+  })
+})
