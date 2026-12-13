@@ -2,7 +2,8 @@
 // the person can always do about it: "It's me: unlock full access" (sign in again, in place) and Sign out.
 // Pure and import-free, so the tests compile it. The hook is in hooks.ts.
 
-export type Scope = 'owner' | 'full' | 'no-terminal' | 'chat'
+/** `member`: a device approved for a person (SYA-749): the messenger and nothing else. Derived by the server, never chosen. */
+export type Scope = 'owner' | 'full' | 'no-terminal' | 'chat' | 'member'
 
 export interface AccessState {
   /** False until /api/access answered: nothing is offered on a guess. */
@@ -22,6 +23,8 @@ export interface AccessState {
   signedInWith?: string
   /** This page is on the computer itself (loopback), for the line when there is no session. */
   local?: boolean
+  /** A member session: whose it is. */
+  person?: { id: string; name: string }
 }
 
 /** Until /api/access answers: every page shown, as before; no unlock, no sign out. */
@@ -30,12 +33,13 @@ export const ACCESS_UNKNOWN: AccessState = { loaded: false, scope: 'owner', owne
 /** Sent on window when a sign-in changed what this browser may do, so every reader asks again (no reload). */
 export const ACCESS_CHANGED = 'sya:access-changed'
 
-const isScope = (v: unknown): v is Scope => v === 'owner' || v === 'full' || v === 'no-terminal' || v === 'chat'
+const isScope = (v: unknown): v is Scope => v === 'owner' || v === 'full' || v === 'no-terminal' || v === 'chat' || v === 'member'
 
 export function accessFrom(d: unknown): AccessState {
   if (typeof d !== 'object' || d === null) return ACCESS_UNKNOWN
   const b = d as Record<string, unknown>
   const rs = b.remoteSignIn as { pin?: unknown; password?: unknown } | undefined
+  const pr = b.person as { id?: unknown; name?: unknown } | undefined
   return {
     loaded: true,
     scope: isScope(b.scope) ? b.scope : 'full',
@@ -45,6 +49,7 @@ export function accessFrom(d: unknown): AccessState {
     password: b.password === true,
     passkeys: typeof b.passkeys === 'number' ? b.passkeys : 0,
     atComputer: b.atComputer === true,
+    ...(pr && typeof pr.id === 'string' && typeof pr.name === 'string' ? { person: { id: pr.id, name: pr.name } } : {}),
     ...(typeof b.signedInWith === 'string' ? { signedInWith: b.signedInWith } : {}),
     ...(rs ? { remoteSignIn: { pin: rs.pin === true, password: rs.password === true } } : {}),
   }
@@ -58,8 +63,11 @@ export function accountLine(a: AccessState): string {
   return a.local || a.atComputer ? 'This computer' : 'Not signed in'
 }
 
+/** This browser is a person's device: it is shown the messenger and never an admin page. */
+export const isMember = (a: Pick<AccessState, 'loaded' | 'scope'>): boolean => a.loaded && a.scope === 'member'
+
 /** "Unlock owner actions": whenever this browser is not the owner right now. */
-export const showUnlock = (a: AccessState): boolean => a.loaded && !a.owner
+export const showUnlock = (a: AccessState): boolean => a.loaded && !a.owner && a.scope !== 'member'
 
 /** Sign out: whenever there is a session to end. */
 export const showSignOut = (a: AccessState): boolean => a.loaded && a.session

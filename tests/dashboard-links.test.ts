@@ -76,6 +76,9 @@ describe('links in the code', () => {
   test('every one is a page, never the fallback and never an old address', () => {
     const dead = links
       .filter(l => !notAPage(l.href))
+      // The member messenger (src/ui/messenger.ts) has its own addresses, /m/<agent>: checked by its own router
+      // (tests/messenger.test.tsx). Not imported here: it is a browser module.
+      .filter(l => !(l.at.startsWith('src/ui/messenger') && /^\/m\/[^/?#]+$/.test(l.href)))
       .filter(l => { const r = parseRoute(l.href); return r.unknown || r.kind === 'moved' })
       .map(l => `${l.at} ${l.href}`)
     expect(dead).toEqual([])

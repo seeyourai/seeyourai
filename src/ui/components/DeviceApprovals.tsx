@@ -17,6 +17,8 @@ import { outcomeStore } from '../permission-outcomes.ts'
 import { Button } from './ui/button.tsx'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from './ui/card.tsx'
 import { Input } from './ui/input.tsx'
+import { Link } from './bot-parts.tsx'
+import { heldPersonNote, heldPersonOf } from '../people-ui.ts'
 
 export interface DeviceApprovalCardProps {
   bot: string
@@ -49,6 +51,8 @@ export function DeviceApprovalCard({ bot, request, reason, busy = false, error, 
           <dd className="m-0 font-mono tracking-[.14em]">{displayText(request.code)}</dd>
         </dl>
         <p className="text-sm text-dim">Check the code matches the screen that is asking. The name was typed by that device.</p>
+        {heldPersonOf(request) && <p role="note" data-testid="held-person-note" className="text-sm text-err">{heldPersonNote(heldPersonOf(request)!.name)}</p>}
+        <p className="text-sm text-dim"><Link to={`/approve?id=${encodeURIComponent(request.id)}`} data-testid="device-for-person">For a person…</Link> lets it in for one person's agents only.</p>
         <Input
           aria-label="Reason (optional)"
           placeholder="Reason (optional)"
