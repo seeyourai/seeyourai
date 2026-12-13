@@ -1,6 +1,6 @@
 // Jobs running for an agent right now: the line under each agent in the sidebar ("3 jobs running") and the list it opens.
 // Pure, with no React in it. A job counts while it is claimed or running and has no outcome, on a worker or this computer.
-// Clones and the agent's own session are not jobs and are not counted here.
+// Only work jobs ("go do this work"): clones and the agent's own session are not counted here.
 
 import { computerLabel, type RunRecordJob } from '../lib/jobs/run-record.ts'
 import { durationWords } from './run-rows.ts'
@@ -23,13 +23,18 @@ export interface AgentJob {
   since: number
 }
 
+/** A clone runs as a job underneath (an instance id, a clone record, or an interactive job); it has its own sidebar row, so it is not a work job. */
+export function isCloneJob(j: object): boolean {
+  const c = j as { instance?: string; clone?: unknown; interactive?: boolean }
+  return !!c.instance || !!c.clone || c.interactive === true
+}
+
 /** The running jobs, by agent. Finished, queued-but-unclaimed and agentless jobs are left out; the longest-running first. */
 export function runningJobsByAgent(jobs: readonly RunRecordJob[] | null | undefined): Map<string, AgentJob[]> {
   const out = new Map<string, AgentJob[]>()
   for (const j of jobs ?? []) {
     if (j.outcome || (j.status !== 'claimed' && j.status !== 'running')) continue
-    // A clone runs as a job underneath; it has its own row, so it is not counted twice.
-    if ((j as { instance?: string }).instance) continue
+    if (isCloneJob(j)) continue
     const agent = j.agent ?? j.card?.bot
     if (!agent) continue
     const list = out.get(agent) ?? []
