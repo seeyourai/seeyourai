@@ -98,6 +98,7 @@ async function setup(ollama?: RunDeps['ollama']) {
   const claude = await fakeClaude(scratch)
   const states: string[] = []
   let beatFn: () => void = () => {}
+  let beatSet = false
   let machine = ROOMY
   const runner = createLocalJobRunner({
     home, jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [botDir], machine: async () => machine,
@@ -106,13 +107,13 @@ async function setup(ollama?: RunDeps['ollama']) {
       env: { PATH: process.env.PATH, HOME: scratch, TELEGRAM_BOT_TOKEN: 'fake-telegram', SEEYOURAI_HOME: '/nowhere', GH_TOKEN: 'fake-gh', ANTHROPIC_API_KEY: 'fake-key', BOT_NAME: 'helperbot' },
       ollama,
       now: () => now,
-      beat: fn => { beatFn = fn; return () => { beatFn = () => {} } },
+      beat: fn => { beatFn = fn; beatSet = true; return () => { beatFn = () => {}; beatSet = false } },
       onState: s => { states.push(`${s.job}:${s.state}`) },
     },
   })
   await saveLocalJobs(home, { enabled: true })
   return {
-    home, scratch, botDir, cardId, jobs, runner, states, now: () => now, beat: () => beatFn(), advance: (ms: number) => { now += ms },
+    home, scratch, botDir, cardId, jobs, runner, states, now: () => now, beat: () => beatFn(), beatReady: () => beatSet, advance: (ms: number) => { now += ms },
     /** No room for another job: the runner stops asking for work (so a clock jump is not taken for a lost job), and waits. */
     full: async () => { machine = { ...ROOMY, availableMemBytes: 0 }; await new Promise(r => setTimeout(r, 50)) },
   }
@@ -564,6 +565,10 @@ describe('running a job here', () => {
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'HANG forever', timeoutSec: 60 })
     if (!made.ok) throw new Error(made.error)
     await until(() => t.states.includes(`${made.job.id}:started`), 'the job to start')
+    // 'started' is sent when the child spawns, before the run's heartbeat is hooked up and before the child's
+    // start-up report is read; a clock jump before both would hit a missing heartbeat or the start-up guard instead.
+    await until(() => t.beatReady(), 'the heartbeat')
+    await until(() => t.states.includes(`${made.job.id}:reported`), 'the child\'s first report')
     await t.full()
     t.advance(61_000)
     t.beat()
