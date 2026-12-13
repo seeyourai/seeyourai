@@ -15,12 +15,18 @@ Know the limits: an `@`-import loads the **whole** file, however long. Only the 
 
 1. **Measure.** Run `seeyourai agent brain-check <agent>` and read each warning (start-up size,
    memory index, memory note, plus the skill and reference checks). Note the sizes: `wc -c` on the
-   instructions file, each import, and `memory/MEMORY.md`. This is the "before".
-2. **Shorten the indexes and preserve every fact.** Keep only always-true rules in the core index,
-   along with links to the topic indexes. Put new facts in the right topic index, one line per
-   fact under 200 characters, using `- [Title](file.md) - one-line hook`. For a plain-text pointer,
-   name its path relative to the agent folder and say so, as in `→ memory/index-ops.md (relative to
-   the agent folder)`. For each longer line:
+   instructions file, each import, `memory/MEMORY.md`, and any `memory/index-*.md` or `*-index.md`.
+   This is the "before".
+2. **Shorten the indexes and preserve every fact.** Keep only always-true rules, trigger lines, and
+   links to topic indexes in the core index (`memory/MEMORY.md`), including one sentence like
+   `Never answer from general knowledge: look in the index before you answer or act.` Put fact lines
+   in the right topic index (`memory/index-<topic>.md`), never the core, one line per fact under 200
+   characters using `- [Title](file.md) - one-line hook`. If a fact was missed, sharpen its topic's
+   trigger keywords in the core instead of moving the fact's line there. Suggest splitting into core
+   plus topic indexes when the core is over about 6 KB or start-up load is over about 20 KB. For a
+   plain-text pointer, name its path relative to the agent folder and say so, as in
+   `→ memory/index-ops.md (relative to the agent folder)` or `./memory/index-travel.md`. For each
+   longer line:
    - Open the note it links to (make one with frontmatter if the line links to nothing).
    - Move every detail from the line that is not already in the note into the note's body, with its date.
      Search for the idea, not the exact sentence; finding nothing means "open the note and read it".
@@ -28,10 +34,12 @@ Know the limits: an `@`-import loads the **whole** file, however long. Only the 
 3. **Mark stale notes as stale.** A handoff or status note for work that is done: say so in the hook
    ("stale since 03-02, see the board"), or move it off the index if the owner agrees. Do not delete
    what git does not already hold.
-4. **Fix the rest of the warnings.** Delete links to missing notes or write those notes. Add missing
-   fact links to the right topic index and link that topic from the core index. Move superseded,
-   completed and retired entries flagged in a shared index to a history note. Add `name`,
-   `description` and `metadata.type` (user, feedback, project or reference) to notes without frontmatter.
+4. **Fix the rest of the warnings.** Treat `memory/MEMORY.md` plus every `memory/index-*.md` and
+   `*-index.md` as one index for dead-link and unindexed-file checks. Delete links to missing notes
+   or write those notes. Add missing fact links to the right topic index and link that topic from
+   the core index. Move superseded, completed and retired entries flagged in a shared index to a
+   history note. Add `name`, `description` and `metadata.type` (user, feedback, project or reference)
+   to notes without frontmatter.
 5. **Keep the start-up load under target.** Replace an `@`-import of a big file with a plain mention of
    its name; the agent reads it when needed. Move rarely used rules out of the instructions into a
    skill or a note.
