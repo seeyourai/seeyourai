@@ -77,6 +77,12 @@ export function runWhat(j: Job, hide: RunHide): string[] {
   return out
 }
 
+/** The same facts as `runWhat`, with the computer kept apart so a page can link it: `computer` is the worker's name. */
+export function runWhatParts(j: Job, hide: RunHide): { text: string[]; computer?: { name: string; label: string } } {
+  const text = runWhat(j, 'computer')
+  return hide === 'computer' ? { text } : { text, computer: { name: j.worker, label: computerLabel(j.worker) } }
+}
+
 /** Why a queued run has not started: its worker is not connected. Null when that is not the reason (or not known). */
 export function awayLine(j: Job, now = Date.now()): string | null {
   // This computer, Auto: no room on the machine yet, and why.

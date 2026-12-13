@@ -11,6 +11,7 @@ import { HomeView } from './views/HomeView.tsx'
 import { ScheduleDetailView } from './views/ScheduleDetailView.tsx'
 import { ActivityView } from './views/ActivityView.tsx'
 import { UsageView } from './views/UsageView.tsx'
+import { ComputerPage } from './views/ComputerPage.tsx'
 import { MachinesView } from './views/MachinesView.tsx'
 import { TerminalView } from './views/TerminalView.tsx'
 import { SchedulesPage } from './views/SchedulesPage.tsx'
@@ -43,7 +44,7 @@ import { canvasViewHref } from './canvas/navigation.ts'
 
 export interface Route {
   /** `moved`: an old address, sent on to `to`. */
-  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule' | 'approve' | 'browser' | 'clone'
+  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule' | 'approve' | 'browser' | 'clone' | 'computer'
   /** The page (nav.ts PAGES). A bot's page and New bot are under Home. */
   tab: PageId
   to?: string
@@ -52,6 +53,8 @@ export interface Route {
   bot?: string
   /** A clone's chat: the clone's id (its agent is `bot`). */
   clone?: string
+  /** A computer's page: its name (a worker's name, or `this-computer`). */
+  computer?: string
   /** A card's page: the card's id (its bot is `bot`). */
   task?: string
   /** A schedule's page: the schedule's name (its bot is `bot`). */
@@ -91,6 +94,9 @@ export function parseRoute(pathname: string): Route {
   // /schedules/<bot>/<name>: one schedule (links.ts scheduleHref). /schedules/week is an old address, sent on below.
   const sched = /^\/schedules\/([^/]+)\/([^/]+)\/?$/.exec(p)
   if (sched) return { kind: 'schedule', tab: 'schedules', bot: decodeURIComponent(sched[1]!), schedule: decodeURIComponent(sched[2]!) }
+  // /machines/<name>: one computer (computer-page.ts computerHref).
+  const computer = /^\/machines\/([^/]+)\/?$/.exec(p)
+  if (computer) return { kind: 'computer', tab: 'machines', computer: decodeURIComponent(computer[1]!) }
   // `made` = a bot made here a moment ago, whose start is being watched.
   if (/^\/new\/?$/.test(p)) return { kind: 'new', tab: 'home', bot: query.get('made') ?? undefined }
   if (/^\/setup\/?$/.test(p)) return { kind: 'setup', tab: 'setup', on: query.get('on') ?? undefined, model: query.get('model') ?? undefined, bot: query.get('bot') ?? undefined }
@@ -156,6 +162,7 @@ export function App() {
           : route.kind === 'clone' && route.bot && route.clone ? <CloneChat key={`${route.bot}/${route.clone}`} bot={route.bot} id={route.clone} />
           : route.kind === 'task' && route.bot && route.task ? <TaskPage key={`${route.bot}/${route.task}`} bot={route.bot} id={route.task} />
           : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
+          : route.kind === 'computer' && route.computer ? <ComputerPage key={route.computer} name={route.computer} />
           : route.kind === 'new' ? <NewBotView made={route.bot} />
           : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
           : route.kind === 'approve' ? <ApproveView requestId={route.requestId} />

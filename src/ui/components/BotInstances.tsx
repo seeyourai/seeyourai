@@ -12,6 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { COPY_TIER_CHOICES, EMPTY_COPY_FORM, copyFormProblem, copyPlaces, copyRequest, type CopyForm } from '../start-copy.ts'
 import { AGENT_SDK_HINT, claudeHarnessOptions } from '../harness-choices.ts'
 import { cloneFormText, cloneFormTitle, cloneHref, cloneLine, cloneName, clonesRunning } from '../clones.ts'
+import { cloneComputer, computerHref } from '../computer-page.ts'
+import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { ErrorBox } from './basics.tsx'
 
 // Radix Select cannot hold an empty value, so the "this computer" / "agent's own" choices go by a word.
@@ -102,6 +104,9 @@ export function CloneLinks({ bot, running, archivedCount }: { bot: string; runni
   return (
     <div className="flex flex-wrap items-center gap-x-4 text-xs text-muted-foreground" data-testid="bot-instances">
       {running[0] && <Link to={cloneHref(bot, running[0].id)} className="inline-flex min-h-11 items-center underline-offset-2 hover:underline" data-testid="instances-toggle">{clonesRunning(running.length)}</Link>}
+      {[...new Set(running.map(cloneComputer))].map(name => (
+        <Link key={name} to={computerHref(name)} className="inline-flex min-h-11 items-center underline-offset-2 hover:underline" data-testid="instances-computer">on {computerLabel(name)}</Link>
+      ))}
       <DialogTrigger asChild>
         <Button variant="link" className="min-h-11 px-0 text-xs font-normal text-muted-foreground">Archived clones</Button>
       </DialogTrigger>

@@ -9,6 +9,8 @@ import { navigate, usePoll } from '../hooks.ts'
 import { useChatThread } from '../useChatThread.ts'
 import { botTabHref, taskHref } from '../bot-tabs.ts'
 import { cloneLine, cloneName, cloneSpeaker } from '../clones.ts'
+import { cloneComputer, computerHref } from '../computer-page.ts'
+import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { instanceAge } from '../../lib/jobs/instance-age.ts'
 import { isCloneDiagnostic } from '../../lib/jobs/clone-chat.ts'
 import type { ChatSender } from './ChatThread.tsx'
@@ -47,7 +49,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
           </h1>
           <p className="m-0 mt-0.5 text-xs text-muted-foreground" data-testid="clone-sub">
             A clone of <Link to={botTabHref(bot, 'chat')}>{bot}</Link>, which is in charge.
-            {clone && <> {instanceAge(clone, q.data!.now)} old · on {clone.on ?? 'this computer'}{clone.card && <> · <Link to={taskHref(bot, clone.card)}>card {clone.card}</Link></>}</>}
+            {clone && <> {instanceAge(clone, q.data!.now)} old · on <Link to={computerHref(cloneComputer(clone))} data-testid="clone-computer">{computerLabel(cloneComputer(clone))}</Link>{clone.card && <> · <Link to={taskHref(bot, clone.card)}>card {clone.card}</Link></>}</>}
           </p>
           {clone && <p className="m-0 mt-0.5 text-sm [overflow-wrap:anywhere]" data-testid="clone-task">{cloneLine({ task: clone.task })}</p>}
         </div>

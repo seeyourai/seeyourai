@@ -4,12 +4,14 @@
 
 import { api, relative } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { awayLine, packageLine, runLine, runsOf, runState, runWhat, type RunHide } from '../run-rows.ts'
+import { awayLine, packageLine, runLine, runsOf, runState, runWhatParts, type RunHide } from '../run-rows.ts'
 import { Badge } from '@/components/ui/badge'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item'
 import { Section } from './Section.tsx'
 import { JobDetail } from './JobDetail.tsx'
 import { useState } from 'react'
+import { Link } from './bot-parts.tsx'
+import { computerHref } from '../computer-page.ts'
 import { placedWords } from '../../lib/jobs/run-record.ts'
 
 const SHOWN = 20
@@ -32,13 +34,17 @@ export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { fi
         <ItemGroup className="gap-1.5">
           {runs.slice(0, SHOWN).map(j => {
             const st = runState(j)
+            const what = runWhatParts(j, hide)
             return (
               <Item key={j.id} id={`run-${j.id}`} role="listitem" variant="muted" size="sm" data-testid={`run-${j.id}`} className="cursor-pointer hover:bg-muted/70" onClick={() => setOpen(j.id)}
                 tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(j.id) } }}>
                 <ItemContent>
                   <ItemTitle className="flex-wrap">
                     <Badge variant={st.tone}>{st.text}</Badge>
-                    <span className="min-w-0 [overflow-wrap:anywhere]">{runWhat(j, hide).join(' · ')}</span>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      {what.text.join(' · ')}
+                      {what.computer && <>{what.text.length > 0 && ' · '}<Link to={computerHref(what.computer.name)} className="linkish inline-flex min-h-6 items-center" data-testid="run-computer" onClick={e => e.stopPropagation()}>on {what.computer.label}</Link></>}
+                    </span>
                   </ItemTitle>
                   <ItemDescription className="text-xs" data-testid="run-line">{runLine(j)}</ItemDescription>
                   {awayLine(j) && <ItemDescription className="text-xs text-warn" data-testid="run-away">{awayLine(j)}</ItemDescription>}

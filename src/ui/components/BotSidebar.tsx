@@ -21,6 +21,8 @@ import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { api, type InstanceBrief } from '../api.ts'
+import { computerHref } from '../computer-page.ts'
+import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { cloneHref, cloneLine, cloneName, groupClones } from '../clones.ts'
 import { useBotNames } from '../useBotLabel.ts'
 import { botLabel, botUsername } from '../bot-identity.ts'
@@ -71,6 +73,8 @@ function CloneItem({ c, route, onPick }: { c: InstanceBrief; route: SidebarRoute
           </span>
         </Link>
       </SidebarMenuButton>
+      {/* Where it runs: a link of its own (a link cannot sit inside the row's link). Only a clone on another computer says so. */}
+      {c.on && <Link to={computerHref(c.on)} className="linkish ml-6 flex min-h-11 items-center px-2 text-[12px]" data-testid="sidebar-clone-computer" onClick={onPick}>on {computerLabel(c.on)}</Link>}
     </SidebarMenuItem>
   )
 }

@@ -1,0 +1,101 @@
+// One computer on a page of its own (/machines/<name>): what is running there now (jobs and clones), then the same card the
+// Computers list shows for it (version, auto-update, the Trusted mark, harnesses, self-check, Update/Restart, its recent runs).
+// Every "on <computer>" in the dashboard (a job, a clone, a card) opens this. Read-only data from the calls the list already makes.
+
+import { useState } from 'react'
+import { api, relative } from '../api.ts'
+import { usePoll } from '../hooks.ts'
+import { resolveComputer, clonesOn } from '../computer-page.ts'
+import { cloneHref, cloneLine, cloneName } from '../clones.ts'
+import { newestKnown } from '../update-home.ts'
+import { runsOf, runState, runWhat } from '../run-rows.ts'
+import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
+import { useSelfUpdate } from '../components/HomeUpdate.tsx'
+import { JobDetail } from '../components/JobDetail.tsx'
+import { Link } from '../components/bot-parts.tsx'
+import { Section, SectionStack } from '../components/Section.tsx'
+import { Empty, Loading } from '../components/basics.tsx'
+import { Badge } from '@/components/ui/badge'
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item'
+import { ComputerCard, LocalJobsPanel, WorkerCard } from './MachinesView.tsx'
+
+/** Jobs not ended and clones running on this computer. */
+function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
+  const jobs = usePoll(() => api.jobs({ worker: jobWorker }), 10_000, [jobWorker])
+  const clones = usePoll(api.allInstances, 10_000)
+  const [open, setOpen] = useState<string | null>(null)
+  const running = runsOf(jobs.data?.jobs ?? []).filter(j => j.worker === jobWorker && !j.outcome)
+  const here = clonesOn({ names }, clones.data?.instances ?? [])
+  return (
+    <Section title="Running here now" note={jobs.data || clones.data ? `${running.length} ${running.length === 1 ? 'job' : 'jobs'}, ${here.length} ${here.length === 1 ? 'clone' : 'clones'}` : undefined} testid="computer-now">
+      {running.length === 0 && here.length === 0 ? (
+        <div className="text-sm text-muted-foreground" data-testid="computer-now-empty">Nothing is running here.</div>
+      ) : (
+        <ItemGroup className="gap-1.5">
+          {running.map(j => {
+            const st = runState(j)
+            return (
+              <Item key={j.id} role="listitem" variant="muted" size="sm" data-testid={`now-job-${j.id}`} className="min-h-11 cursor-pointer hover:bg-muted/70" tabIndex={0}
+                onClick={() => setOpen(j.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(j.id) } }}>
+                <ItemContent>
+                  <ItemTitle className="flex-wrap"><Badge variant={st.tone}>{st.text}</Badge><span className="min-w-0 [overflow-wrap:anywhere]">{runWhat(j, 'computer').join(' · ') || 'Job'}</span></ItemTitle>
+                  <ItemDescription className="text-xs text-faint">{relative(new Date(j.startedAt ?? j.claimedAt ?? j.createdAt).toISOString())}</ItemDescription>
+                </ItemContent>
+              </Item>
+            )
+          })}
+          {here.map(c => (
+            <Item key={c.id} asChild variant="outline" size="sm" className="min-h-11">
+              <Link to={cloneHref(c.agent, c.id)}>
+                <ItemContent className="min-w-0" data-testid={`now-clone-${c.id}`}>
+                  <ItemTitle className="flex-wrap"><Badge variant="outline">clone</Badge><span className="min-w-0 [overflow-wrap:anywhere]">{cloneName(c)}</span></ItemTitle>
+                  <ItemDescription className="line-clamp-2 text-xs wrap-anywhere">{cloneLine(c)}</ItemDescription>
+                </ItemContent>
+              </Link>
+            </Item>
+          ))}
+        </ItemGroup>
+      )}
+      <JobDetail id={open} onClose={() => setOpen(null)} />
+    </Section>
+  )
+}
+
+export function ComputerPage({ name }: { name: string }) {
+  const peers = usePoll(api.peers, 60_000)
+  const workers = usePoll(api.workers, 15_000)
+  const localSetup = usePoll(signal => api.aiSetup(undefined, signal), 60_000)
+  const selfUpdate = useSelfUpdate()
+  const workerList = workers.data?.workers ?? []
+  const peerList = peers.data?.peers ?? []
+  const isOwner = workers.data?.isOwner === true
+  const newest = newestKnown([...peerList, ...workerList.map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
+  const ref = resolveComputer(name, peerList, workerList)
+  const settled = (peers.data || peers.error) && (workers.data || workers.error)
+  return (
+    <SectionStack>
+      <h1 className="page m-0 [overflow-wrap:anywhere]" data-testid="computer-title">{ref?.peer?.name ?? ref?.worker?.name ?? (name === LOCAL_WORKER ? 'This computer' : name)}</h1>
+      {!ref ? (
+        !settled ? <Loading what="Looking for this computer" /> : (
+          <Empty>
+            <span data-testid="computer-missing">No computer called {name} is known here. It may have been forgotten or renamed. </span>
+            <Link to="/machines">All computers</Link>
+          </Empty>
+        )
+      ) : (
+        <>
+          <Now jobWorker={ref.worker?.name ?? LOCAL_WORKER} names={ref.names} />
+          {ref.peer ? (
+            <ComputerCard here peer={ref.peer} localSetup={localSetup} onChanged={peers.reload} worker={ref.worker} isOwner={isOwner} newest={newest} onWorkerChanged={workers.reload} />
+          ) : ref.worker ? (
+            <WorkerCard here worker={ref.worker} isOwner={isOwner} newest={newest} onChanged={workers.reload} />
+          ) : null}
+          {ref.self && <LocalJobsPanel />}
+          {ref.peer && !ref.worker && !ref.self && (
+            <div className="tiny faint" data-testid="computer-not-worker">This computer is not enrolled as a worker, so no jobs run here.</div>
+          )}
+        </>
+      )}
+    </SectionStack>
+  )
+}

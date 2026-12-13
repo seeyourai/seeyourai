@@ -18,7 +18,7 @@ describe('JobDetailView', () => {
   test('a running job with an open question: state, computer, time, live log, an Answer box, Say (steerable) and Cancel', () => {
     const html = draw({ ...base, steerable: true, questions: [{ id: 'q1', text: 'Which branch should I use?', askedAt: NOW - 1000 }] })
     expect(html).toContain('Running')
-    expect(html).toContain('on demo-linux')
+    expect(html).toContain('href="/machines/demo-linux">demo-linux</a>')
     expect(html).toContain('running 9m')
     expect(html).toContain('Log (live)')
     expect(html).toContain('tool: Bash: bun test')
