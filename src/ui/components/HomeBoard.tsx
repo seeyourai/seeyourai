@@ -11,6 +11,8 @@ import type { BoardWork, Peer } from '../api.ts'
 import type { BoardTask } from '../../lib/bot/board-model.ts'
 import { botKey, botsOnBoard, cardsOf, homeLanes, hostNotes, LANE_TITLE, waitingCount, type BoardBot, type HomeCard, type Lane } from '../home-board.ts'
 import { navigate } from '../hooks.ts'
+import { Link } from './bot-parts.tsx'
+import { computerHref } from '../computer-page.ts'
 import { cardUrl } from '../work-links.ts'
 import { Button } from '@/components/ui/button'
 import { Card as UiCard } from '@/components/ui/card'
@@ -33,7 +35,7 @@ function Owner({ c }: { c: Pick<HomeCard, 'bot' | 'host'> }) {
     <div className="mb-1.5 flex items-center gap-1.5 text-[12px] text-dim" data-testid="card-bot">
       <BotPicture bot={c.bot} host={c.host} size="xs" />
       <b className="min-w-0 truncate font-semibold text-fg" title={name !== c.bot ? c.bot : undefined}>{name}</b>
-      {c.host && <span className="truncate text-faint">on {c.host}</span>}
+      {c.host && <span className="truncate text-faint">on <Link to={computerHref(c.host)} className="linkish" data-testid="card-computer" onClick={e => e.stopPropagation()}>{c.host}</Link></span>}
     </div>
   )
 }

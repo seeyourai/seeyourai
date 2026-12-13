@@ -13,6 +13,7 @@ import { useEffect, type ReactNode } from 'react'
 import type { Route } from '../App.tsx'
 import { botTabHref } from '../bot-tabs.ts'
 import { pageOf } from '../nav.ts'
+import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { isSoftwareKeyboardOpen, visibleViewportBox } from '../visible-viewport.ts'
 import { useBotList } from '../useBotList.ts'
 import { useReplyAlert } from '../useReplyAlert.ts'
@@ -36,6 +37,7 @@ function currentLabel(route: Route): string {
   if (route.kind === 'bot') return route.bot ?? 'Agent'
   if (route.kind === 'task') return route.task ?? 'Card'
   if (route.kind === 'schedule') return route.schedule ?? 'Schedule'
+  if (route.kind === 'computer') return route.computer ? computerLabel(route.computer) : 'Computer'
   return pageOf(route.tab).label
 }
 /** Above a page: a schedule says which bot it is on. (The way back to Bots is the Menu
@@ -49,6 +51,15 @@ function PageHead({ route }: { route: Route }) {
         <Link to={botTabHref(route.bot, 'schedules')}>{route.bot}</Link>
         <span aria-hidden>›</span>
         <span aria-current="page">{route.schedule}</span>
+      </nav>
+    )
+  }
+  if (route.kind === 'computer') {
+    return (
+      <nav className="page-crumb" aria-label="Breadcrumb">
+        <Link to={pageOf('machines').path}>Computers</Link>
+        <span aria-hidden>›</span>
+        <span aria-current="page">{route.computer ? computerLabel(route.computer) : 'Computer'}</span>
       </nav>
     )
   }

@@ -1,0 +1,91 @@
+// One computer's page: its address, the name resolver, and the "on <computer>" labels that link to it.
+
+import { describe, expect, test } from 'bun:test'
+import { createElement as h, type ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { JobFull } from '../src/lib/jobs/run-record.ts'
+import { runWhat, runWhatParts } from '../src/ui/run-rows.ts'
+
+const ui = (f: string) => import(`../src/ui/${f}`)
+type Peer = Record<string, unknown> & { name: string }
+type WorkerInstance = Record<string, unknown> & { name: string }
+type InstanceBrief = Record<string, unknown> & { id: string }
+const { clonesOn, cloneComputer, computerHref, resolveComputer } = (await ui('computer-page.ts')) as {
+  clonesOn(r: { names: string[] }, c: InstanceBrief[]): InstanceBrief[]; cloneComputer(c: InstanceBrief): string; computerHref(n: string): string
+  resolveComputer(n: string, p: Peer[], w: WorkerInstance[]): { peer?: Peer; worker?: WorkerInstance; self: boolean; names: string[] } | null
+}
+const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Record<string, unknown> }
+const { JobDetailView } = (await ui('components/JobDetail.tsx')) as { JobDetailView: (p: Record<string, unknown>) => ReactElement }
+const { CloneLinks } = (await ui('components/BotInstances.tsx')) as { CloneLinks: (p: Record<string, unknown>) => ReactElement }
+const { Dialog } = (await ui('components/ui/dialog.tsx')) as { Dialog: (p: Record<string, unknown>) => ReactElement }
+
+const peer = (name: string, o: Partial<Peer> = {}): Peer => ({ name, ip: '100.64.0.1', os: 'linux', online: true, reachable: true, self: false, version: '1.0.0', hostname: name, port: 3000, bots: [], ...o })
+const worker = (name: string, o: Partial<WorkerInstance> = {}): WorkerInstance => ({ name, createdAt: 0, job: null, connected: true, lastSeen: null, info: null, ...o })
+const clone = (id: string, o: Partial<InstanceBrief> = {}): InstanceBrief => ({ id, agent: 'helperbot', task: 'tidy', state: 'running', created: 0, address: 'a', thread: 't', ...o })
+
+describe('the computer route', () => {
+  test('/machines/<name> is one computer, under the Computers page; /machines is still the list', () => {
+    expect(parseRoute('/machines/demo-worker')).toEqual({ kind: 'computer', tab: 'machines', computer: 'demo-worker' })
+    expect(parseRoute('/machines/this-computer/')).toEqual({ kind: 'computer', tab: 'machines', computer: 'this-computer' })
+    expect(parseRoute(computerHref('demo host')).computer).toBe('demo host')
+    expect(parseRoute('/machines')).toEqual({ kind: 'tab', tab: 'machines' })
+  })
+  test('the address encodes the name', () => {
+    expect(computerHref('demo-worker')).toBe('/machines/demo-worker')
+    expect(computerHref('demo host')).toBe('/machines/demo%20host')
+  })
+})
+
+describe('which computer a name is', () => {
+  const peers = [peer('demo-host', { self: true, nodeId: 'n1' }), peer('demo-mac', { nodeId: 'n2' })]
+  const workers = [worker('mac-worker', { nodeId: 'n2' }), worker('loose-worker')]
+  test('this-computer is the self peer, and its jobs and clones carry that name', () => {
+    const r = resolveComputer('this-computer', peers, workers)!
+    expect(r.self).toBe(true)
+    expect(r.peer?.name).toBe('demo-host')
+    expect(r.names).toContain('this-computer')
+    expect(r.names).toContain('demo-host')
+  })
+  test('a worker name finds its computer, and the computer name finds its worker', () => {
+    for (const asked of ['mac-worker', 'DEMO-MAC']) {
+      const r = resolveComputer(asked, peers, workers)!
+      expect(r.peer?.name).toBe('demo-mac')
+      expect(r.worker?.name).toBe('mac-worker')
+      expect(r.self).toBe(false)
+      expect(r.names).toEqual(expect.arrayContaining(['demo-mac', 'mac-worker']))
+    }
+  })
+  test('a worker that is no listed computer stands alone; an unknown name is null', () => {
+    const r = resolveComputer('loose-worker', peers, workers)!
+    expect(r.peer).toBeUndefined()
+    expect(r.worker?.name).toBe('loose-worker')
+    expect(resolveComputer('nowhere', peers, workers)).toBeNull()
+  })
+  test('clones: one with no worker is on this computer; the rest are on theirs', () => {
+    const all = [clone('i-1'), clone('i-2', { on: 'mac-worker' }), clone('i-3', { on: 'mac-worker', state: 'ended' })]
+    expect(cloneComputer(all[0]!)).toBe('this-computer')
+    expect(clonesOn(resolveComputer('this-computer', peers, workers)!, all).map(c => c.id)).toEqual(['i-1'])
+    expect(clonesOn(resolveComputer('demo-mac', peers, workers)!, all).map(c => c.id)).toEqual(['i-2'])
+  })
+})
+
+describe('"on <computer>" is a link', () => {
+  const job: JobFull = { id: 'j-aa11bb', worker: 'demo-worker', status: 'running', createdAt: 1, startedAt: 2, agent: 'helperbot', runner: 'claude-code', billing: 'plan' }
+  test('a run row keeps the computer apart so it can be linked, and drops it where the page names it', () => {
+    expect(runWhatParts(job, 'card+agent').computer).toEqual({ name: 'demo-worker', label: 'demo-worker' })
+    expect(runWhatParts({ ...job, worker: 'this-computer' }, 'agent').computer).toEqual({ name: 'this-computer', label: 'this computer' })
+    expect(runWhatParts(job, 'computer').computer).toBeUndefined()
+    expect(runWhatParts(job, 'card').text).toEqual(runWhat(job, 'computer'))
+  })
+  test('the job view links its computer; a local job links this computer', () => {
+    const draw = (j: JobFull) => renderToStaticMarkup(h(JobDetailView, { job: j, events: [], actions: { answer: async () => {}, say: async () => {}, cancel: async () => {}, copy: async () => {} }, now: 10 }))
+    expect(draw(job)).toContain('on <a class="linkish" href="/machines/demo-worker">demo-worker</a>')
+    expect(draw({ ...job, worker: 'this-computer' })).toContain('href="/machines/this-computer">this computer</a>')
+  })
+  test('the agent page says where each running clone is, and links it', () => {
+    const html = renderToStaticMarkup(h(Dialog, { open: false }, h(CloneLinks, { bot: 'helperbot', running: [clone('i-1'), clone('i-2', { on: 'demo-worker' })], archivedCount: 0 })))
+    expect(html).toContain('href="/machines/this-computer"')
+    expect(html).toContain('href="/machines/demo-worker"')
+    expect(html).toContain('on demo-worker')
+  })
+})

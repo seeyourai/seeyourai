@@ -6,6 +6,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, relative, type JobFull, type JobEventView } from '../api.ts'
 import { usePoll } from '../hooks.ts'
+import { Link } from './bot-parts.tsx'
+import { computerHref } from '../computer-page.ts'
 import { copyText } from '../copy-text.ts'
 import { canSay, commitsWords, eventText, fetchCommandFor, jobEnded, openQuestions } from '../job-detail.ts'
 import { computerLabel, withRunRecord } from '../../lib/jobs/run-record.ts'
@@ -87,7 +89,7 @@ export function JobDetailView({ job: raw, events, actions, now = Date.now() }: {
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={st.tone} data-testid="job-state">{st.text}</Badge>
-          <span className="text-sm" data-testid="job-worker">on {computerLabel(job.worker)}</span>
+          <span className="text-sm" data-testid="job-worker">on <Link to={computerHref(job.worker)} className="linkish">{computerLabel(job.worker)}</Link></span>
           {dur && <span className="text-sm text-muted-foreground" data-testid="job-duration">{ended ? 'took' : 'running'} {dur}</span>}
         </div>
         <span className="text-xs text-muted-foreground">{runLine(job, now)}</span>

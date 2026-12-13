@@ -12,7 +12,10 @@
 // that by default here, and that default is the point — it is not to be
 // replaced with dangerouslySetInnerHTML for formatting's sake.
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { Link } from '../components/bot-parts.tsx'
+import { computerHref } from '../computer-page.ts'
+import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
 import { mergeWorkers, workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerInspectResult, type WorkerInstance } from '../api.ts'
 import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
@@ -95,7 +98,11 @@ const HIDE_ASK = (name: string) =>
 
 // One computer: online, or offline with when it was last seen and its last-known bots
 // greyed. Any other computer can be hidden; an offline one can also be forgotten.
-function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = false, newest = null, onWorkerChanged }: { peer: Peer; localSetup: Async<AiSetup>; onChanged: () => void; worker?: WorkerInstance; isOwner?: boolean; newest?: string | null; onWorkerChanged?: () => void }) {
+/** A computer's name: on the list it opens the computer's own page; on that page it is plain. */
+const NameLink = ({ to, children, here }: { to: string; children: ReactNode; here?: boolean }) =>
+  here ? <b>{children}</b> : <Link to={to} className="font-semibold hover:underline" data-testid="computer-link">{children}</Link>
+
+export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = false, newest = null, onWorkerChanged, here = false }: { here?: boolean; peer: Peer; localSetup: Async<AiSetup>; onChanged: () => void; worker?: WorkerInstance; isOwner?: boolean; newest?: string | null; onWorkerChanged?: () => void }) {
   const { busy, error, run } = useComputerAction(onChanged)
   return (
     <Card data-testid={peer.self ? "local-computer-card" : undefined}>
@@ -103,7 +110,7 @@ function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = false, ne
         <div className="row between">
           <div className="row gap-2">
             <span className={`dot ${peer.reachable ? 'ok' : 'err'}`} />
-            <b>{peer.name}</b>
+            <NameLink to={computerHref(peer.self ? LOCAL_WORKER : peer.name)} here={here}>{peer.name}</NameLink>
             {peer.self && <span className="tiny faint">this computer</span>}
           </div>
           <Badge variant="dashed">{peer.os}</Badge>
@@ -127,7 +134,7 @@ function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = false, ne
         {peer.self ? <AiSetupSection setup={localSetup.data} pending={localSetup.loading} tiers />
           : peer.reachable ? <PeerAiSetup computer={peer.name} />
           : <AiSetupSection />}
-        {worker && <WorkerCard worker={worker} isOwner={isOwner} newest={newest} onChanged={onWorkerChanged ?? onChanged} embedded alias={workerAlias(peer, worker)} />}
+        {worker && <WorkerCard worker={worker} isOwner={isOwner} newest={newest} onChanged={onWorkerChanged ?? onChanged} embedded here={here} alias={workerAlias(peer, worker)} />}
         {!peer.self && (
           <div className="row mt-3 gap-2 flex-wrap">
             {!peer.reachable && (
@@ -225,7 +232,7 @@ function InspectPanel({ inspect: i, onClose }: { inspect: WorkerInspectResult; o
  * A worker. On its own it is a card; `embedded` (the same machine is listed as a computer) it is the
  * Worker section of that computer's card, and `alias` is the name the owner gave it when it differs.
  */
-export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded = false, alias = null }: { worker: WorkerInstance; isOwner: boolean; newest?: string | null; onChanged: () => void; embedded?: boolean; alias?: string | null }) {
+export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded = false, alias = null, here = false }: { worker: WorkerInstance; isOwner: boolean; newest?: string | null; onChanged: () => void; embedded?: boolean; alias?: string | null; here?: boolean }) {
   const [confirmKind, setConfirmKind] = useState<'update' | 'restart' | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [auditWarning, setAuditWarning] = useState(false)
@@ -319,7 +326,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
             <span className={`dot ${worker.connected ? 'ok' : 'err'}`} />
-            {embedded ? <b>Worker</b> : <b>{worker.name}</b>}
+            {embedded ? <b>Worker</b> : <NameLink to={computerHref(worker.name)} here={here}>{worker.name}</NameLink>}
             {embedded && alias && <span className="tiny faint" data-testid="worker-alias">worker name: {alias}</span>}
             {info && <span className="tiny faint mono-sm">v{info.version}</span>}
           </div>
@@ -700,7 +707,7 @@ export function MachinesView() {
         {!peers.data?.peers.some(p => p.self) && (
           <Card data-testid="local-computer-card">
             <CardContent>
-              <b>{localSetup.data?.computer ?? 'This computer'}</b>
+              <NameLink to={computerHref(LOCAL_WORKER)}>{localSetup.data?.computer ?? 'This computer'}</NameLink>
               {localSetup.data && <span className="ml-2 text-xs text-dim">this computer</span>}
               <InsightsSection />
               <AiSetupSection setup={localSetup.data} pending={localSetup.loading} tiers />
