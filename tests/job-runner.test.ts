@@ -14,7 +14,7 @@ import { jobArgs, jobSettings, JOB_TOOLS } from '../src/lib/jobs/job-command.ts'
 import { parseSdkJobFlags, sdkJobArgs, sdkJobEnv, sdkJobOptions, withKeyHelper } from '../src/lib/jobs/job-sdk.ts'
 import { checkInit } from '../src/lib/jobs/init-guard.ts'
 import { parseStreamLine } from '../src/lib/jobs/stream-events.ts'
-import { agentAllowsJobsFrom, computerKeyFile, findJobApiKey, KeyFileError, KeyRuleError } from '../src/lib/jobs/job-key.ts'
+import { agentAllowsJobsFrom, computerKeyFile, computerWorkspaceFile, findJobApiKey, KeyFileError, KeyRuleError, WorkspaceIdError } from '../src/lib/jobs/job-key.ts'
 import { ownerLimitsFile, readOwnerLimits } from '../src/lib/jobs/job-limits.ts'
 import { finish, newJob } from '../src/lib/jobs/job-store.ts'
 import { runLine } from '../src/ui/run-rows.ts'
@@ -128,6 +128,13 @@ describe('the SDK job keeps exactly the claude -p limits', () => {
     expect(rest).toEqual(base)
     expect(JSON.stringify(s)).not.toContain(FAKE_KEY)
   })
+  test('the workspace header is in the settings env only when there is a workspace id', () => {
+    const base = jobSettings({ jobDir: '/jobs/j-1', privateDirs: ['/home/x/.ssh'], withTools: true })
+    const s = withKeyHelper(base, '/run/j.key', 'wrkspc_example123') as { env?: Record<string, string> }
+    expect(s.env?.ANTHROPIC_CUSTOM_HEADERS).toBe('anthropic-workspace-id: wrkspc_example123')
+    expect((withKeyHelper(base, '/run/j.key') as { env?: unknown }).env).toEqual((base as { env?: unknown }).env)
+    expect(JSON.stringify(withKeyHelper(base, '/run/j.key'))).not.toContain('anthropic-workspace-id')
+  })
   test('the start-up check wants the key helper for an SDK job and refuses it otherwise', () => {
     const init = { mcp_servers: [], plugins: [], tools: ['Bash', 'Read'], skills: [], slash_commands: [], agents: [], sandbox_enabled: true, permissionMode: 'dontAsk', apiKeySource: 'apiKeyHelper', claude_code_version: '2.1.337' }
     expect(checkInit(init, { withTools: false, keyHelper: true })).toEqual({ ok: true })
@@ -161,6 +168,34 @@ describe('the key stays on the computer it was given to', () => {
     await expect(findJobApiKey({ home: home2, agent: 'helperbot' })).rejects.toBeInstanceOf(KeyFileError)
     // A hostile agent name never reaches a path.
     expect((await findJobApiKey({ home, agent: '../../etc', local: true }))?.from).toBe('this computer')
+  })
+})
+
+describe('the workspace id for an organization key', () => {
+  test('the jobs key takes its companion file; the agent\'s own key takes the agent\'s own id', async () => {
+    const home = await temp('ws')
+    await mkdir(join(home, 'job-credentials'), { recursive: true })
+    await writeFile(computerKeyFile(home), `${FAKE_KEY}\n`, { mode: 0o600 })
+    expect(await findJobApiKey({ home })).toEqual({ key: FAKE_KEY, from: 'this computer' })
+    await writeFile(computerWorkspaceFile(home), 'wrkspc_example123\n', { mode: 0o600 })
+    expect(await findJobApiKey({ home })).toEqual({ key: FAKE_KEY, from: 'this computer', workspaceId: 'wrkspc_example123' })
+    await mkdir(join(home, 'bots'), { recursive: true })
+    await writeFile(join(home, 'bots', 'helperbot.env'), 'BOT_HARNESS=claude-code\nBOT_ANTHROPIC_API_KEY=sk-ant-fake-agent-key-0002\nBOT_SDK_WORKSPACE_ID=wrkspc_agent456\n')
+    expect(await findJobApiKey({ home, agent: 'helperbot', local: true })).toEqual({ key: 'sk-ant-fake-agent-key-0002', from: 'agent billing key', workspaceId: 'wrkspc_agent456' })
+    // An agent with no id of its own does not borrow the computer's id for its own key.
+    await writeFile(join(home, 'bots', 'helperbot.env'), 'BOT_HARNESS=claude-code\nBOT_ANTHROPIC_API_KEY=sk-ant-fake-agent-key-0002\n')
+    expect(await findJobApiKey({ home, agent: 'helperbot', local: true })).toEqual({ key: 'sk-ant-fake-agent-key-0002', from: 'agent billing key' })
+  })
+  test('a bad workspace id is refused with the reason', async () => {
+    const home = await temp('ws-bad')
+    await mkdir(join(home, 'job-credentials'), { recursive: true })
+    await writeFile(computerKeyFile(home), `${FAKE_KEY}\n`, { mode: 0o600 })
+    await writeFile(computerWorkspaceFile(home), 'not a valid id!\n', { mode: 0o600 })
+    await expect(findJobApiKey({ home })).rejects.toBeInstanceOf(WorkspaceIdError)
+    await writeFile(computerWorkspaceFile(home), 'wrkspc_example123\n', { mode: 0o600 })
+    await mkdir(join(home, 'bots'), { recursive: true })
+    await writeFile(join(home, 'bots', 'helperbot.env'), 'BOT_ANTHROPIC_API_KEY=sk-ant-fake-agent-key-0002\nBOT_SDK_WORKSPACE_ID=bad id\n')
+    await expect(findJobApiKey({ home, agent: 'helperbot', local: true })).rejects.toBeInstanceOf(WorkspaceIdError)
   })
 })
 
@@ -303,6 +338,22 @@ describe('the worker runs an Agent SDK job', () => {
     expect(String(r.finished[0]!.result)).toContain('API key file was refused')
     expect(existsSync(join(r.scratch, 'sdk-seen.txt'))).toBe(false)
   })
+  test('a bad workspace id fails the job with the reason and nothing runs', async () => {
+    const r = await runSdkJob({ apiKey: async () => { throw new WorkspaceIdError('the workspace id file can be read by other users of this computer') } })
+    expect(r.finished[0]).toMatchObject({ status: 'failed' })
+    expect(String(r.finished[0]!.result)).toContain('workspace id was refused')
+    expect(existsSync(join(r.scratch, 'sdk-seen.txt'))).toBe(false)
+  })
+  test('a workspace id reaches Claude Code as a header in the settings, not in the environment or the record', async () => {
+    const r = await runSdkJob({ apiKey: async () => ({ key: FAKE_KEY, from: 'this computer', workspaceId: 'wrkspc_example123' }) })
+    expect(r.finished[0]).toMatchObject({ status: 'done' })
+    const settings = JSON.parse(await readFile(join(r.scratch, 'settings-copy.json'), 'utf8')) as { env?: Record<string, string> }
+    expect(settings.env?.ANTHROPIC_CUSTOM_HEADERS).toBe('anthropic-workspace-id: wrkspc_example123')
+    expect(await readFile(join(r.scratch, 'sdk-seen.txt'), 'utf8')).not.toContain('wrkspc_example123')
+    expect(JSON.stringify([r.events, r.finished])).not.toContain('wrkspc_example123')
+    const plain = await runSdkJob({ apiKey: async () => ({ key: FAKE_KEY, from: 'this computer' }) })
+    expect(await readFile(join(plain.scratch, 'settings-copy.json'), 'utf8')).not.toContain('anthropic-workspace-id')
+  })
   test('no key on this computer: the job is refused with the reason, nothing runs', async () => {
     const r = await runSdkJob({ apiKey: async () => null })
     expect(r.finished[0]).toMatchObject({ status: 'failed' })
@@ -383,4 +434,22 @@ describe.skipIf(!realClaude || !sandboxReady)('a hostile job folder under the re
       expect(out).not.toContain('PLANTED')
     } finally { srv.stop(true) }
   }, 60_000)
+})
+
+describe('seeyourai job key workspace', () => {
+  test('writes the companion file (mode 600), validates the id, clears it, and is not for an agent', async () => {
+    const { runJobCli } = await import('../src/commands/job-cli.ts')
+    const { stat } = await import('node:fs/promises')
+    const home = await temp('ws-cli')
+    const out: string[] = []
+    const run = (args: string[], env: Record<string, string> = {}) => runJobCli(args, { home, port: 1, env, owner: async () => "ours" as const, cwd: '/', write: (s: string) => { out.push(s) }, writeErr: (s: string) => { out.push(s) } } as never)
+    expect(await run(["key", "workspace", "wrkspc_example123"])).toBe(0)
+    expect((await readFile(computerWorkspaceFile(home), 'utf8'))).toBe('wrkspc_example123\n')
+    expect((await stat(computerWorkspaceFile(home))).mode & 0o777).toBe(0o600)
+    expect(await run(['key', 'workspace', 'bad id!'])).not.toBe(0)
+    expect((await readFile(computerWorkspaceFile(home), 'utf8'))).toBe('wrkspc_example123\n')
+    expect(await run(['key', 'workspace', 'wrkspc_other'], { BOT_NAME: 'helperbot' })).not.toBe(0)
+    expect(await run(['key', 'workspace', '--clear'])).toBe(0)
+    expect(existsSync(computerWorkspaceFile(home))).toBe(false)
+  })
 })

@@ -10,22 +10,29 @@
 // allows (`BOT_JOBS_FROM` in its declaration: a list of main-computer ids); otherwise only the jobs key (3).
 // A key file that is refused (others can read it) fails the job with the reason: it never falls through to another key.
 
-import { readFile } from 'node:fs/promises'
+import { chmod, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { botEnvPath, botsDirOf } from '../bot/bot-roster.ts'
 import { API_KEY_KEY, keyProblem } from '../bot/billing.ts'
 import { parseEnvFile } from '../bot/env-file.ts'
 import { readSdkKey, sdkAuthFileOf } from '../harness/sdk-auth.ts'
+import { isWorkspaceId, SDK_WORKSPACE_KEY } from '../harness/sdk.ts'
 
 /** This computer's own key for Agent SDK jobs. */
 export const computerKeyFile = (home: string): string => join(home, 'job-credentials', 'anthropic-api-key')
 
+/** This computer's workspace id for the jobs key (an organization-scoped key needs it): one line, mode 600. Optional. */
+export const computerWorkspaceFile = (home: string): string => join(home, 'job-credentials', 'anthropic-workspace-id')
+
 const AGENT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
-export type FoundKey = { key: string; from: 'agent sdk key' | 'agent billing key' | 'this computer' }
+export type FoundKey = { key: string; from: 'agent sdk key' | 'agent billing key' | 'this computer'; /** The workspace id to send with the key (an organization key needs it). Not a secret, but kept out of logs and the record. */ workspaceId?: string }
 
 /** A key file that exists but may not be used (others can read it): the job fails with this, it does not look further. */
 export class KeyFileError extends Error {}
+
+/** A workspace id (file or agent setting) that may not be used: the job fails with this reason. */
+export class WorkspaceIdError extends KeyFileError {}
 
 /** A rule of the agent's declaration that is not accepted (said as it is; the job fails with it, nothing falls back to another key). */
 export class KeyRuleError extends Error {}
@@ -40,21 +47,47 @@ export function agentAllowsJobsFrom(decl: Record<string, string>, primaryNodeId:
   return !!primaryNodeId && list.includes(primaryNodeId)
 }
 
+const wsOf = (id: string | null | undefined): { workspaceId?: string } => (id ? { workspaceId: id } : {})
+
 const readKeyFile = (file: string): Promise<string | null> =>
   readSdkKey(file).catch(e => { throw new KeyFileError(e instanceof Error ? e.message : String(e)) })
+
+/** The jobs workspace id file: null when there is none; refuses one others can read (after trying to put it back to 600) or that is not a valid id. */
+export async function readWorkspaceIdFile(file: string): Promise<string | null> {
+  let st
+  try { st = await stat(file) } catch { return null }
+  if (!st.isFile()) throw new WorkspaceIdError('the workspace id file is not a file')
+  if ((st.mode & 0o077) !== 0) {
+    await chmod(file, 0o600).catch(() => {})
+    if (((await stat(file)).mode & 0o077) !== 0) throw new WorkspaceIdError('the workspace id file can be read by other users of this computer')
+  }
+  const id = (await readFile(file, 'utf8')).trim()
+  if (!id) return null
+  if (!isWorkspaceId(id)) throw new WorkspaceIdError('the workspace id file does not hold a workspace id (letters, digits, - and _)')
+  return id
+}
+
+/** The agent's own configured workspace id, if it has one. */
+function agentWorkspaceId(raw: Record<string, string>): string | undefined {
+  const id = (raw[SDK_WORKSPACE_KEY] ?? '').trim()
+  if (!id) return undefined
+  if (!isWorkspaceId(id)) throw new WorkspaceIdError(`the agent's workspace id (${SDK_WORKSPACE_KEY}) is not a valid workspace id (letters, digits, - and _)`)
+  return id
+}
 
 export async function findJobApiKey(o: { home: string; agent?: string; /** the job comes from this computer's own runner */ local?: boolean; primaryNodeId?: string }): Promise<FoundKey | null> {
   if (o.agent && AGENT_NAME_RE.test(o.agent)) {
     const raw = await readFile(botEnvPath(botsDirOf(o.home), o.agent), 'utf8').then(parseEnvFile, () => null)
     if (raw && (o.local || agentAllowsJobsFrom(raw, o.primaryNodeId))) {
       const sdk = await readKeyFile(sdkAuthFileOf(o.home, o.agent, raw))
-      if (sdk) return { key: sdk, from: 'agent sdk key' }
+      if (sdk) return { key: sdk, from: 'agent sdk key', ...wsOf(agentWorkspaceId(raw)) }
       const billed = (raw[API_KEY_KEY] ?? '').trim()
-      if (billed && !keyProblem(billed)) return { key: billed, from: 'agent billing key' }
+      if (billed && !keyProblem(billed)) return { key: billed, from: 'agent billing key', ...wsOf(agentWorkspaceId(raw)) }
     }
   }
   const own = await readKeyFile(computerKeyFile(o.home))
-  return own ? { key: own, from: 'this computer' } : null
+  if (!own) return null
+  return { key: own, from: 'this computer', ...wsOf(await readWorkspaceIdFile(computerWorkspaceFile(o.home))) }
 }
 
 /** Why a job cannot run for want of a key: no key on this computer, said without naming one. */

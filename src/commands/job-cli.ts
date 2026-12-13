@@ -14,11 +14,16 @@
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
 //   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
 //   logs <id> [--follow]     status <id> [--json]     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
+//   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
 //
 // Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
 
-import { resolve } from 'node:path'
+import { chmod, mkdir, rm } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
+import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { isWorkspaceId } from '../lib/harness/sdk.ts'
+import { computerWorkspaceFile } from '../lib/jobs/job-key.ts'
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { cleanText, exitCodeFor, isFinal, MIN_QUEUE_TIMEOUT_S, QUEUE_TTL_MS, seenWords, spanWords, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
 import { displayStatus, placedWords, statusWords } from '../lib/jobs/run-record.ts'
@@ -329,6 +334,25 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       d.write(`${isFinal(job.status) ? `${job.id} is ${job.status}` : `${job.id}: asked ${job.worker} to stop it`}\n`)
       return 0
     }
+    case 'key': {
+      // The workspace id sent with this computer's jobs key (`job-credentials/anthropic-workspace-id`, mode 600). Local file; the key itself is never handled here.
+      const [sub, ...more] = rest
+      if (sub !== 'workspace') throw new Stop(`job key: unknown '${sub ?? ''}' (workspace <id>|--clear)`)
+      if (d.env.BOT_NAME) throw new Stop('only the owner sets the jobs key\'s workspace id, at their own terminal. Nothing was changed.')
+      const file = computerWorkspaceFile(d.home)
+      if (more[0] === '--clear' && more.length === 1) {
+        await rm(file, { force: true })
+        d.write('this computer sends no workspace id with the jobs key\n')
+        return 0
+      }
+      const id = more.length === 1 ? more[0]! : ''
+      if (!isWorkspaceId(id)) throw new Stop('usage: seeyourai job key workspace <id> | --clear   (an id is letters, digits, - and _, as the Console shows it, wrkspc_…)')
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      await chmod(dirname(file), 0o700).catch(() => {})
+      await writeFileAtomic(file, `${id}\n`, { mode: 0o600 })
+      d.write(`jobs on this computer send anthropic-workspace-id: ${id} with the jobs key\n`)
+      return 0
+    }
     case 'repos': {
       // The install-wide list of repos trusted to install. Anyone reads; only the owner (signed in at a terminal) changes it.
       const [sub, ...more] = rest
@@ -365,7 +389,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
   }
-  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|fetch|repos|list)`)
+  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|fetch|key|repos|list)`)
 }
 
 /** Which values the request gave and which the router chose: "given: tier. defaulted: host (demo-linux), tool (Claude Code), model, brain". */
