@@ -188,7 +188,7 @@ function Body({ id }: { id: string }) {
   const job = poll.data?.job
   useEffect(() => { if (job) setLive(!jobEnded(job)) }, [job?.status])
   const clone = job?.clone
-  const thread = usePoll(async () => (clone && job?.agent ? (await api.chatThread(job.agent, clone.thread ?? '', { limit: 20 })).messages : []), 10_000, [id, clone?.thread, job?.agent])
+  const thread = usePoll(async () => (clone?.thread && job?.agent ? (await api.chatThread(job.agent, clone.thread, { limit: 20 })).messages : []), 10_000, [id, clone?.thread, job?.agent])
   if (!job) return <p className="m-0 px-4 text-sm text-muted-foreground">{poll.error ?? 'Loading…'}</p>
   const actions: JobDetailActions = {
     answer: async (q, text) => { await api.answerJob(id, text, q); poll.reload() },
