@@ -423,6 +423,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       wake()
     }),
     cachedInfo: async (worker, enrollment) => {
+      await seenChain // a read sees the queued last-seen writes, not the file from before them
       const cached = await loadCachedInfo(worker, enrollment)
       const onDisk = (await readSeen(o.home))[enrollment]
       const seen = lastSeen.get(enrollment) ?? (onDisk !== undefined || cached ? Math.max(onDisk ?? 0, cached?.savedAt ?? 0) : null)
