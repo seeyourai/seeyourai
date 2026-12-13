@@ -12,7 +12,9 @@
 // No imports of Node: the dashboard uses it too.
 
 import { computerLabel } from './run-record.ts'
+import { outOfCreditReason } from '../ai-setup/credit.ts'
 import { parseTier, resolveTier, TIER_NAMES, TIER_ROUTES, TIERS, tierOfModel, unknownTierText, type Tier, type TierRoutes } from './model-tiers.ts'
+import { planOrderRank, planStanding, type Plan, type PlanSettings, type PlanStanding } from './plan-capacity.ts'
 
 type JobHarness = 'claude' | 'antigravity' | 'grok' | 'codex' | 'ollama'
 
@@ -38,6 +40,8 @@ export interface PlacementCandidate {
   models?: Partial<Record<JobHarness, readonly string[]>>
   /** Jobs open on it now. */
   busy: number
+  /** The billable pool for each tool, shared by computers signed in to the same account. */
+  planIds?: Partial<Record<JobHarness, string>>
   /** Tools installed there whose usage meter shows no credit left, each with its short reason ("out of credit", "limit reached, back Dec 15 22:34"). A tool not listed is available or its meter is unknown. */
   outOfCredit?: Partial<Record<JobHarness, string>>
   /** Tools with under 10% of their plan left ("7% left"): still usable, but a tier route that names one goes to the back unless it was named. */
@@ -52,6 +56,13 @@ export interface PlacementCandidate {
 export type PlacementNeed = 'browser'
 
 export interface PlacementRequest { tier?: string; model?: string; harness?: string; needs?: readonly PlacementNeed[] }
+
+export interface AutoPlacement {
+  plans: ReadonlyMap<string, Plan>
+  openJobs: ReadonlyMap<string, number>
+  settings: PlanSettings
+  now: number
+}
 
 /** The words for what a computer lacks, when no computer has it. */
 export const NEED_WORDS: Record<PlacementNeed, string> = {
@@ -88,6 +99,8 @@ export function ladder(tier: Tier): Tier[] {
 const has = (c: PlacementCandidate, h: JobHarness, model: string | null): boolean =>
   c.harnesses.includes(h) && (!model || !c.models?.[h] || c.models[h]!.includes(model))
 const credit = (c: PlacementCandidate, h: JobHarness): boolean => !c.outOfCredit?.[h]
+const computerOrder = (a: PlacementCandidate, b: PlacementCandidate) =>
+  Number(!!a.local) - Number(!!b.local) || a.busy - b.busy || a.computer.localeCompare(b.computer)
 
 const named = (h: JobHarness) => HARNESS_NAMES[h]
 /** The short name a fallback sentence uses: "Codex plan used up, using Grok". */
@@ -100,20 +113,39 @@ function askedWords(req: PlacementRequest, h: JobHarness | null): string {
   return h ? named(h) : 'that'
 }
 
-export function pickPlacement(req: PlacementRequest, all: readonly PlacementCandidate[], routes: Readonly<TierRoutes> = TIER_ROUTES): Placement {
+export function pickPlacement(req: PlacementRequest, all: readonly PlacementCandidate[], routes: Readonly<TierRoutes> = TIER_ROUTES, auto?: AutoPlacement): Placement {
   // What the job needs of the computer: one that lacks it is never a candidate, whatever else it has. None has it: say what is missing, now.
   const candidates = req.needs?.length ? all.filter(c => hasNeeds(c, req.needs)) : all
   if (req.needs?.length && !candidates.length) {
     const n = missingNeed({}, req.needs)!
     return { ok: false, error: `No computer has ${NEED_WORDS[n]}, and the job needs one, so it was not started: ${NEED_FIX[n]}` }
   }
-  const p = pickAmong(req, candidates, routes)
+  const p = pickAmong(req, candidates, routes, auto)
   // Only the computers that have what it needs were looked at: a refusal says so.
   if (!p.ok && !p.invalid && req.needs?.length) return { ...p, error: `${p.error} (only computers with ${req.needs.map(n => NEED_WORDS[n]).join(' and ')} were looked at: the job needs it)` }
   return p
 }
 
-function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidate[], routes: Readonly<TierRoutes>): Placement {
+type RatedPlan = { plan: Plan; standing: PlanStanding }
+
+function planPriority(rated: RatedPlan | undefined, tier: Tier): number {
+  if (!rated) return 0
+  const { plan, standing } = rated
+  if (!standing.known && plan.size === 'small') return 2
+  return (tier === 'small' || tier === 'workhorse') && standing.best && !standing.spareBestPlan ? 1 : 0
+}
+
+function planReason(rated: RatedPlan): string {
+  const { plan, standing } = rated
+  if (!standing.known) return `${plan.name} has an unknown meter`
+  const window = standing.longestWindow!
+  const reset = Date.parse(window.resetsAt ?? '')
+  if (!Number.isFinite(reset)) return `${plan.name} has ${Math.round(standing.room!)}% to use`
+  const room = Math.round(standing.longestRoom!)
+  return `${plan.name} resets at ${new Date(reset).toISOString().slice(11, 16)} UTC with ${room}% to use`
+}
+
+function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidate[], routes: Readonly<TierRoutes>, auto?: AutoPlacement): Placement {
   const harness = req.harness ? (req.harness as JobHarness) : null
   const tier = req.tier ? parseTier(req.tier) : null
   if (req.tier && !tier) return { ok: false, error: unknownTierText(req.tier), invalid: true }
@@ -151,7 +183,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
   // Why a route was passed over, in the order the owner wrote them: "Codex plan used up", "Codex is low on credit (7% left)".
   const passed = new Map<Try, string>()
   const origin = [...tries]
-  if (tier) {
+  if (tier && !auto) {
     for (const t of origin) {
       const can = candidates.filter(c => c.available && fitsWith(c, t, false))
       if (!can.length) continue
@@ -167,29 +199,79 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
     }
   }
 
+  const blocked = new Set<string>()
   // Computers that can take it now first; only then a worker that is away for a moment, where the job waits in the queue.
-  for (const usable of [(c: PlacementCandidate) => c.available, (c: PlacementCandidate) => !c.local && !!c.queueable]) for (const t of tries) {
-    const ok = candidates.filter(c => usable(c) && fits(c, t))
-    if (!ok.length) continue
-    ok.sort((a, b) => Number(!!a.local) - Number(!!b.local) || a.busy - b.busy || a.computer.localeCompare(b.computer))
-    const c = ok[0]!
-    const h = fits(c, t)!
-    // Why this one: what pushed the job off the computer it would otherwise have used.
-    const local = candidates.find(x => x.local)
-    let reason: string
-    if (!c.available) reason = `it ${c.unavailable ?? 'is not connected right now'}, so the job waits in its queue until it is back`
-    else if (c.local) reason = candidates.some(x => !x.local) ? 'no worker can take it' : 'this computer can run it'
-    else if (local && !local.available) reason = `this computer ${local.unavailable ?? 'is not available'}`
-    else if (local && !fits(local, t)) reason = `this computer cannot run ${askedWords(req, h)}`
-    else if (local) reason = 'a worker is preferred over this computer'
-    else reason = ok.length > 1 ? 'it is the least busy' : 'it is the one that fits'
-    // A route before this one in the owner's order was passed over: say why this one runs instead.
-    const before = origin.slice(0, origin.indexOf(t)).filter(x => x.tier === t.tier && passed.has(x))
-    if (t.route && before.length) reason = `${passed.get(before[0]!)}, using ${shortName(h)}; ${reason}`
-    return { ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, reason }
+  for (const usable of [(c: PlacementCandidate) => c.available, (c: PlacementCandidate) => !c.local && !!c.queueable]) {
+    const pairs = tries.flatMap((t, routeIndex) => candidates.filter(usable).flatMap(c => {
+      const h = fitsWith(c, t, false)
+      if (!h) return []
+      const id = c.planIds?.[h]
+      const plan = auto && tier && id ? auto.plans.get(id) : undefined
+      let rated: RatedPlan | undefined
+      if (plan && auto) {
+        const openJobs = auto.openJobs.get(plan.id) ?? 0
+        rated = { plan, standing: planStanding(plan, t.model, openJobs, auto.settings, auto.now) }
+      }
+      const standing = rated?.standing
+      // Use the same meter on every computer in a pool, including for the spent check.
+      const spent = plan && auto ? outOfCreditReason(plan.windows, auto.now, plan.readAt) : c.outOfCredit?.[h]
+      let reason: string | undefined
+      if (spent || standing?.outOfCredit) {
+        if (rated) reason = `${rated.plan.name} is out of credit${spent ? ` (${spent})` : ''}`
+        else if (auto && t.route) reason = `${shortName(h)} plan used up`
+      } else if (rated && standing?.held) reason = standing.known
+        ? `${rated.plan.name} kept at its cap of ${standing.cap}%`
+        : `${rated.plan.name} has an unknown meter and a job already open`
+      return [{ t, c, h, routeIndex, rated, reason, held: !!spent || !!standing?.outOfCredit || !!standing?.held }]
+    }))
+    const tierOrder = tier ? ladder(tier) : [null]
+    for (const level of tierOrder) {
+      const group = pairs.filter(p => !tier || p.t.tier === level)
+      const known = group.some(p => p.rated?.standing.known)
+      const unlistedRank = planOrderRank('', auto?.settings.order ?? [])
+      const rank = (p: (typeof group)[number]) => p.rated?.standing.rank ?? unlistedRank
+      group.sort((a, b) => Number(a.held) - Number(b.held) || (known && level ?
+        rank(a) - rank(b)
+        || planPriority(a.rated, level) - planPriority(b.rated, level)
+        || Number(!!b.rated?.standing.known) - Number(!!a.rated?.standing.known)
+        || (b.rated?.standing.urgency ?? -Infinity) - (a.rated?.standing.urgency ?? -Infinity)
+        || computerOrder(a.c, b.c)
+        : a.routeIndex - b.routeIndex || computerOrder(a.c, b.c)))
+      for (const p of group) if (p.reason) blocked.add(p.reason)
+      const chosen = group[0]
+      if (!chosen || chosen.held) continue
+      const { t, c, h, rated } = chosen
+      // Why this one: what pushed the job off the computer it would otherwise have used.
+      const local = candidates.find(x => x.local)
+      let reason: string
+      if (!c.available) reason = `it ${c.unavailable ?? 'is not connected right now'}, so the job waits in its queue until it is back`
+      else if (c.local) reason = candidates.some(x => !x.local) ? 'no worker can take it' : 'this computer can run it'
+      else if (local && !local.available) reason = `this computer ${local.unavailable ?? 'is not available'}`
+      else if (local && !fits(local, t)) reason = `this computer cannot run ${askedWords(req, h)}`
+      else if (local) reason = 'a worker is preferred over this computer'
+      else reason = group.some(p => p !== chosen && p.t === t && !p.held) ? 'it is the least busy' : 'it is the one that fits'
+      // A route before this one in the owner's order was passed over: say why this one runs instead.
+      const before = origin.slice(0, origin.indexOf(t)).filter(x => x.tier === t.tier && passed.has(x))
+      if (t.route && before.length) reason = `${passed.get(before[0]!)}, using ${shortName(h)}; ${reason}`
+      if (rated && level) {
+        const details = [planReason(rated)]
+        const next = group.find(p => !p.held && p.rated && p.rated.plan.id !== rated.plan.id)
+        if (!known) details.push('using the fixed route order')
+        else if (next && rank(chosen) < rank(next)) details.push(`${rated.plan.name} comes first in the plan order`)
+        else if (next?.rated && planPriority(next.rated, level) > planPriority(rated, level)) {
+          const { plan, standing } = next.rated
+          details.push(!standing.known && plan.size === 'small' ? `${plan.name} is a small plan with an unknown meter` : `${plan.name} is kept for hard work`)
+        } else if (rated.standing.spareBestPlan && (level === 'small' || level === 'workhorse')) {
+          details.push(`${rated.plan.name} has spare capacity`)
+        }
+        reason = [...details, ...blocked, ...(!c.available || (!next && !blocked.size) ? [reason] : [])].join('; ')
+      } else if (blocked.size) reason = [...blocked, reason].join('; ')
+      return { ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, reason }
+    }
   }
 
   // Nothing fits. Say why, plainly.
+  if (blocked.size) return { ok: false, error: `No computer is available to run ${askedWords(req, harness)}: ${[...blocked].join('; ')}` }
   const t0 = tries.find(t => candidates.some(c => fitsWith(c, t, false) !== null)) ?? tries[0]!
   const wanted = t0.h ?? 'claude'
   const holders = candidates.filter(c => fitsWith(c, t0, false) !== null)
