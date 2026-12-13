@@ -33,7 +33,7 @@ export const scenes: Scene[] = [
       await page.waitForFunction(`document.body.innerText.includes('rain barrels') && document.getAnimations().every(a => a.playState !== 'running')`)
     },
   }),
-  shot('clones-sidebar-phone', 'The phone\'s Menu open: the agent with two clones as indented rows under it, each its card and task, with a quiet "Clone" line that names the computer when it runs on another one (demo-linux)', 'chat-ticks', {
+  shot('clones-sidebar-phone', 'The phone\'s Menu open: the agent with two clones as indented rows under it, each its task with a small clone badge on its dot, and a quiet line naming the computer only when it runs on another one (demo-linux)', 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [390, 844], ready: drawn,
     answer: { '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES },
     act: async page => {
