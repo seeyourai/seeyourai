@@ -18,6 +18,7 @@
 //   link <id> <url> [--label L] [--remove]   attach a web link (a pull request, a doc) to the card, or take it off
 //   add and done may take --link <url> (repeat for more)
 //   summary [--json]                     what is going on across EVERY bot's board (all computers): in progress, done in the last 24h, waiting on the person
+//   usage --rebuild-turns [--bot NAME]                                                     rewrite an agent's turn lines from its transcripts with the current card attribution (owner, or the agent itself)
 //   usage [<id>] [--by agent|label|model] [--since 7d] [--outliers] [--json]                  what a card cost in LLM use: tokens and dollars, summed over its jobs
 //   prefix [NEW] [--dry-run]             show the board's id prefix, or rename it (task-12 becomes sya-12; the old ids keep working)
 //   edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]
@@ -37,7 +38,8 @@ import { loadSpaces } from '../lib/bot/board-all.ts'
 import { boardDir, boardFor, boardsRootOf, noteBot, setBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { renameBoardPrefix, type PrefixResult } from '../lib/bot/board-prefix.ts'
 import { cardUsage } from '../lib/bot/board-usage.ts'
-import { reportText, usageJson, usageText } from './board-usage-text.ts'
+import { rebuildTurnUsage } from '../lib/bot/board-usage-turns.ts'
+import { rebuildText, reportText, usageJson, usageText } from './board-usage-text.ts'
 import { runUsage, type UsageAsk } from './board-usage-run.ts'
 import type { UsageReport } from '../lib/bot/board-usage-report.ts'
 import { accessRefusal, mayUse } from '../lib/bot/board-access.ts'
@@ -214,7 +216,19 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
     const s = await gatherSummary({ home: d.home, now: d.now, remote: d.remote, asAgent: d.env.BOT_NAME?.trim() || undefined })
     return sp.flags.has('json') ? JSON.stringify(summaryJson(s), null, 2) : summaryText(s)
   }
-  const up = verb === 'usage' ? parseFlags(rest, ['bot', 'by', 'since'], ['json', 'outliers']) : null
+  const up = verb === 'usage' ? parseFlags(rest, ['bot', 'by', 'since'], ['json', 'outliers', 'rebuild-turns']) : null
+  if (up?.flags.has('rebuild-turns')) {
+    if (up.pos.length) throw new CliError("--rebuild-turns takes no card id")
+    const caller = d.env.BOT_NAME?.trim() || undefined
+    const name = one(up, 'bot') ?? caller
+    const refs = await botRefs({ seeyouraiHome: d.home, includeDeclared: true })
+    const ref = name ? refs.find(r => r.name.toLowerCase() === name.toLowerCase()) : undefined
+    if (!name) throw new CliError('--rebuild-turns needs --bot NAME')
+    if (!ref) throw new CliError(`no agent named '${name}'`)
+    if (caller && caller.toLowerCase() !== ref.name.toLowerCase()) throw new CliError('an agent may rebuild only its own turn lines')
+    const r = await rebuildTurnUsage(ref.dir, ref.name, { now: d.now(), ...d.turns })
+    return rebuildText(r)
+  }
   if (up && !up.pos.length) {
     // Grouped usage across boards: --by, --since, --outliers, --json. A card id (below) is one card's.
     const caller = d.env.BOT_NAME?.trim() || undefined
@@ -252,7 +266,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
     case 'usage': {
       extra(1)
       const t = cardIn(board, p.pos[0])
-      const u = await cardUsage(bot.dir, t.id)
+      const u = await cardUsage(bot.dir, t.id, board)
       return p.flags.has('json') ? JSON.stringify(usageJson(t.id, u), null, 2) : usageText(t.id, u)
     }
     case 'add': {

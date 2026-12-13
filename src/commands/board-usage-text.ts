@@ -2,10 +2,17 @@
 // Every dollar figure is the equivalent API cost at list prices (the Usage page says the same); "n/a" is no data, never $0.
 
 import type { CardUsage } from '../lib/bot/board-usage.ts'
+import type { RebuildResult } from '../lib/bot/board-usage-turns.ts'
 import { OUTLIER_MIN_CARDS, OUTLIER_MIN_USD, type UsageReport } from '../lib/bot/board-usage-report.ts'
 import { money, usageLabel } from '../ui/format.ts'
 
 const dollars = (n: number | null): string => (n === null ? 'n/a' : money(n))
+
+/** What `board usage --rebuild-turns` prints: the agent's turn lines before and after. */
+export function rebuildText(r: RebuildResult): string {
+  const side = (t: RebuildResult['before']) => `unattributed ${dollars(t.unattributedUsd)}; top cards ${t.topCards.length ? t.topCards.map(c => `${c.card} ${dollars(c.costUsd)}`).join(', ') : 'none'}`
+  return [`Rebuilt the turn lines of ${r.agent}: ${r.removed} replaced by ${r.written}.`, `  before: ${side(r.before)}`, `  after:  ${side(r.after)}`].join('\n')
+}
 
 export function usageText(id: string, u: CardUsage | null): string {
   if (!u) return `${id}: no LLM usage recorded.`

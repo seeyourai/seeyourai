@@ -54,6 +54,18 @@ seeyourai board usage [<id>] [--by agent|label|model] [--since 7d] [--outliers] 
 - `board usage SYA-12`: one card: tokens, cost, split jobs vs own turns vs model.
 - `--by` gives the grouped table; `--outliers` lists only flagged cards; `--json` is the machine form.
 
+### Card ids, prefix renames, and rebuilding turn lines
+
+A feed line or ledger line may carry an id under an earlier prefix of the board (`OLD-12` after `seeyourai board prefix HB`). Everything that matches ids to cards (work intervals, `board usage <id>`, the report's label lookup) first maps the id to its canonical form with the board's prefix and `prefix_aliases` (`canonicalId`, the same resolver the board uses), so `OLD-12` and `HB-12` are one card. A card still open at the end of the feed is closed at its last feed line when the board's current status for it is not In Progress, or the card is gone; only a card that is still In Progress runs to now.
+
+The turn lines in `usage.jsonl` are append-only by key, so lines written under a wrong attribution stay. To redo them:
+
+```
+seeyourai board usage --rebuild-turns [--bot NAME]
+```
+
+This rewrites that agent's `kind: "turns"` lines from its transcripts with the current attribution. Job lines and other agents' lines are untouched. The file is written to a temp file and renamed, and it is idempotent. It prints the unattributed total and the top cards before and after. Turn lines that cannot be made again (their transcript is gone, or their bucket is older than the kept feed) are kept as they were. The owner may rebuild any agent; an agent only its own.
+
 One API/MCP shape, the same data: `GET /api/board/usage?by=label&since=7d&outliers=1` and an MCP tool `board_usage` taking `{id?, by?, since?, outliers?}`, returning:
 
 ```json
