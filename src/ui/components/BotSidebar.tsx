@@ -64,12 +64,8 @@ function CloneItem({ c, route, onPick }: { c: InstanceBrief; route: SidebarRoute
     <SidebarMenuItem data-testid="sidebar-clone" data-clone={c.id} className="group-data-[collapsible=icon]:hidden">
       <SidebarMenuButton asChild isActive={current} tooltip={`${name}${where ? ` on ${where}` : ''}: ${title}`} className="ml-6 h-auto min-h-11 w-auto gap-2 py-1.5 data-active:shadow-[inset_2px_0_0_var(--brand)]">
         <Link to={cloneHref(c.agent, c.id)} current={current} aria-label={`${name}, running${where ? ` on ${where}` : ''}`} onClick={onPick}>
-          {/* The indented row is always a clone, so the dot wears a small clone badge instead of a word. */}
-          <span aria-hidden className="relative size-2 flex-none rounded-full bg-ok" data-testid="sidebar-clone-dot">
-            <span className="absolute -right-2 -bottom-2 flex size-3.5 items-center justify-center rounded-full bg-bg text-dim ring-1 ring-border" data-testid="sidebar-clone-badge">
-              <CopyIcon className="size-2" />
-            </span>
-          </span>
+          {/* The indented row is always a clone: its copy icon is its mark, green while it runs (the status dot's job). */}
+          <CopyIcon aria-hidden className="size-3.5 flex-none text-ok" data-testid="sidebar-clone-dot" />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[13px] font-medium text-fg">{title}<span className="sr-only">, clone</span></span>
             {/* Only a clone on another computer says where; the clone's own page links to that computer. */}
