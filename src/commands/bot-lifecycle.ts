@@ -9,7 +9,8 @@
 // service file is left in place: at the next login (or `seeyourai bot restart`)
 // the bot comes back, and every caller says so.
 
-import { clearWakeRequest, requestWake, sleepStateOf, writeSleepState } from '../lib/bot/sleep-state.ts'
+import { SleepRefusedError, sleepRefusal } from '../lib/bot/sleep-rules.ts'
+import { clearWakeRequest, requestWake, sleepStateOf, sleepWatcherAlive, writeSleepState } from '../lib/bot/sleep-state.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { existsSync, rmSync } from 'node:fs'
 import { harnessOf, launchCmdOf } from '../lib/harness/harness.ts'
@@ -348,6 +349,31 @@ export async function wakeBot(name: string, deps: LifecycleDeps): Promise<string
   if (state === 'waking') return [`${name} is waking up.`]
   requestWake(bot.dir, 'woken by its owner')
   return [`${name} was asleep; it is waking up and answers in a few seconds.`]
+}
+
+/** What a hand sleep records as its reason (sleep record `why`, the watchdog log). */
+export const SLEPT_BY_HAND = 'put to sleep by hand'
+
+/**
+ * Put a running agent to sleep now, as the idle timer would, without SLEEP_AFTER_MINUTES. It writes the same
+ * `sleeping` record the tick does; the watchdog stops it (after the same busy check) and wakes it on a web
+ * message, mail or schedule. Refused with sleepRefusal's reason for Telegram or Remote Control.
+ */
+export async function sleepBot(name: string, deps: LifecycleDeps, o: { now?: number; watcher?: (dir: string) => boolean } = {}): Promise<string[]> {
+  const d = fill(deps)
+  const bot = await mustBe(name, deps)
+  const harness = harnessOf(bot.raw).harness
+  const refusal = sleepRefusal(bot.botCmd, harness.kind)
+  if (refusal) throw new SleepRefusedError(refusal)
+  if (!(await d.hasSession(bot.session))) return [`${name} is not running, so there is nothing to put to sleep. Start it first.`]
+  const state = sleepStateOf(bot.dir)
+  if (state === 'asleep' || state === 'sleeping') return [`${name} is already asleep.`]
+  if (state === 'waking') return [`${name} is waking up; try again in a few seconds.`]
+  if (!(o.watcher ?? sleepWatcherAlive)(bot.dir)) throw new Error(`${name}'s watchdog runs older code that cannot put it to sleep: restart it first`)
+  const now = o.now ?? Date.now()
+  clearWakeRequest(bot.dir)
+  writeSleepState(bot.dir, { state: 'sleeping', at: now, activeUntil: now, why: SLEPT_BY_HAND })
+  return [`${name} is going to sleep (${SLEPT_BY_HAND}). A web chat message, mail or a schedule wakes it; Stop would keep it off. If it is in the middle of work, it stays awake: try again when it is done.`]
 }
 
 // --- stop --------------------------------------------------------------------

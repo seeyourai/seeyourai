@@ -87,8 +87,14 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   const toggleSidePanel = () => setSideCollapsed(c => { writeCollapsed(!c); return !c })
   const [cloning, setCloning] = useState(false)
   const [archiveFor, setArchiveFor] = useState<string | null>(null)
+  const [sleepErr, setSleepErr] = useState<string | null>(null)
+  const sleepKind = mine?.running ? (!mine.sleep ? 'sleep' as const : mine.sleep === 'asleep' ? 'wake' as const : undefined) : undefined
+  const sleepItem: BotMenuConfig['sleepItem'] = sleepKind
+    ? { kind: sleepKind, ...(sleepKind === 'sleep' && mine?.sleepRefusal ? { refusal: mine.sleepRefusal } : {}), run: () => { setSleepErr(null); (sleepKind === 'sleep' ? api.sleepBot(bot) : api.wakeBot(bot)).then(() => list.reload(), e => setSleepErr(e instanceof Error ? e.message : String(e))) } }
+    : undefined
   const menuConfig: BotMenuConfig = {
     bot,
+    sleepItem,
     onStartClone: () => setCloning(true),
     onArchivedClones: () => setArchiveFor(bot),
     tab,
@@ -113,6 +119,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           <BotPageTitle bot={bot} name={inv?.bot ?? bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state, live.state.stuck)] : undefined}
             description={mine?.description} runs={<BotRuns bot={mine} />} menu={<ConnectedBotPageMenu {...menuConfig} />} />
           {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
+          {sleepErr && <div className="small text-warn wrap" role="alert" data-testid="sleep-error">{sleepErr}</div>}
           <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
           <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
           <BotInstances key={bot} bot={bot} showLine={tab === 'chat'} open={archiveFor === bot} onOpenChange={open => setArchiveFor(open ? bot : null)} />

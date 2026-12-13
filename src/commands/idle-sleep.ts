@@ -367,7 +367,7 @@ export async function watchForSleep(o: {
         noteSleepActive(o.botDir, (o.now ?? Date.now)())
         await o.log(`sleep: called off, ${why}`).catch(() => {})
       } else {
-        await o.log('sleep: stopping the agent; it wakes on a message, mail, a schedule, or Wake').catch(() => {})
+        await o.log(`sleep: stopping the agent${rec.why ? ` (${rec.why})` : ''}; it wakes on a message, mail, a schedule, or Wake`).catch(() => {})
         await o.stop()
         return 'stopped'
       }
@@ -381,7 +381,7 @@ export async function watchForSleep(o: {
 export function settleExit(botDir: string, now = Date.now()): 'asleep' | 'exited' {
   const rec = readSleepRecord(botDir)
   if (rec.state !== 'sleeping' && rec.state !== 'asleep') return 'exited'
-  writeSleepState(botDir, { state: 'asleep', at: now, activeUntil: rec.activeUntil ?? rec.at })
+  writeSleepState(botDir, { state: 'asleep', at: now, activeUntil: rec.activeUntil ?? rec.at, ...(rec.why ? { why: rec.why } : {}) })
   return 'asleep'
 }
 
