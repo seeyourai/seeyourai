@@ -17,6 +17,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Bar } from '../components/Bar.tsx'
 import { CardUsageTables } from '../components/CardUsageTables.tsx'
 import { Section } from '../components/Section.tsx'
+import { PlansSection } from '../components/PlansSection.tsx'
 
 /** Input and output costs at list prices, as one proportional bar. */
 export function CostSplit({ breakdown }: { breakdown: Usage['breakdown'] }) {
@@ -99,8 +100,18 @@ function Ranked({ title, rows }: { title: string; rows: { label: string; value: 
 
 /** Card usage is its own read: a failure shows its own error and the rest of the page still shows. */
 function CardUsage() {
-  const state = usePoll(async () => ({ byLabel: await api.boardUsage('label'), byAgent: await api.boardUsage('agent') }), 60_000)
-  return <Panel state={state} what="Reading card usage">{r => <CardUsageTables byLabel={r.byLabel} byAgent={r.byAgent} />}</Panel>
+  // The plan meter is a bonus: when it cannot be read the tables show without the share of the week.
+  const state = usePoll(async () => ({
+    byLabel: await api.boardUsage('label'), byAgent: await api.boardUsage('agent'),
+    plans: (await api.planMeter().catch(() => null))?.accounts ?? [],
+  }), 60_000)
+  return <Panel state={state} what="Reading card usage">{r => <CardUsageTables byLabel={r.byLabel} byAgent={r.byAgent} plans={r.plans} />}</Panel>
+}
+
+/** The plan meter per Claude account. Its own read: a failure shows its own error. */
+function Plans() {
+  const state = usePoll(() => api.planMeter(), 60_000)
+  return <Panel state={state} what="Reading the plan meter">{r => <PlansSection accounts={r.accounts} />}</Panel>
 }
 
 function SpendTab() {
@@ -122,6 +133,10 @@ function SpendTab() {
             <Stat n={compact(u.totals.tokens.cacheRead)} k="cache reads" />
             <Stat n={compact(u.totals.messages)} k="messages" />
           </div>
+
+          <Section title="Plans" note="estimates from the meter's history" className="mt-6">
+            <Plans />
+          </Section>
 
           <Section title="Cost over time" className="mt-6">
             <CostTimeline usage={u} />

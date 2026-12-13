@@ -1,0 +1,154 @@
+// The plan meter history and its maths (lib/claude/plan-meter.ts). Invented accounts, an injected clock.
+
+import { describe, expect, test } from 'bun:test'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  burnAndPace, calibrate, downsample, formatHistory, meterFile, pruneFile, pruneSamples, readSamples, recordSample, reportAccounts, shareOfWeek, shareText,
+  type CostBuckets, type MeterSample,
+} from '../src/lib/claude/plan-meter.ts'
+import { recordPlanMeter } from '../src/commands/plan-meter-record.ts'
+import { mkdtempSync } from './tmp'
+
+const H = 3_600_000
+const T0 = Date.parse('2026-03-02T00:00:00Z')
+const RESET = '2026-03-09T00:00:00Z'
+const ACCT = 'ow•••er@example.com · 1a2b'
+const at = (ms: number) => new Date(ms).toISOString()
+const sample = (ms: number, pct: number, o: Partial<MeterSample> = {}): MeterSample => ({ at: at(ms), account: ACCT, computer: 'demo-host', fiveHourPct: 10, sevenDayPct: pct, sevenDayResetsAt: RESET, ...o })
+/** $1 of work in every 10-minute bucket across [from, to). */
+const flatCost = (from: number, to: number, perBucket = 1): CostBuckets => {
+  const b: CostBuckets = {}
+  for (let k = Math.floor(from / 600_000) * 600_000; k < to; k += 600_000) b[String(k)] = perBucket
+  return b
+}
+
+describe('calibrate', () => {
+  // 12 hours, the meter rises 10 points; 72 buckets of $1 = $72 → $7.2 per 1%
+  const samples = [sample(T0, 5), sample(T0 + 6 * H, 10), sample(T0 + 12 * H, 15)]
+  const costs = { 'demo-host': flatCost(T0, T0 + 12 * H + 1) }
+
+  test('dollars per 1% = cost over the window / the meter rise over it', () => {
+    const { calibration } = calibrate(samples, costs)
+    expect(calibration?.risePts).toBe(10)
+    expect(calibration?.hours).toBe(12)
+    expect(calibration?.samples).toBe(3)
+    expect(calibration!.dollarsPer1Pct).toBeCloseTo(73 / 10, 5) // 73 buckets: both end buckets count
+  })
+
+  test('hidden under 6 hours of samples, with the reason', () => {
+    const r = calibrate([sample(T0, 5), sample(T0 + 5 * H, 20)], costs)
+    expect(r.calibration).toBeNull()
+    expect(r.note).toContain('Not enough yet')
+  })
+
+  test('hidden under a 5-point rise', () => {
+    const r = calibrate([sample(T0, 5), sample(T0 + 8 * H, 9)], costs)
+    expect(r.calibration).toBeNull()
+    expect(r.note).toContain('5 points')
+  })
+
+  test('windows never cross a reset: two periods are measured on their own', () => {
+    const next = '2026-03-16T00:00:00Z'
+    const s = [sample(T0, 5), sample(T0 + 7 * H, 15), sample(T0 + 8 * H, 1, { sevenDayResetsAt: next }), sample(T0 + 15 * H, 11, { sevenDayResetsAt: next })]
+    const { calibration } = calibrate(s, { 'demo-host': flatCost(T0, T0 + 16 * H) })
+    expect(calibration?.risePts).toBe(20) // the drop at the reset is not a negative rise
+    expect(calibration?.hours).toBe(14)
+  })
+
+  test('a computer whose usage cannot be seen withholds the estimate and says so', () => {
+    const r = calibrate([...samples, sample(T0 + 3 * H, 8, { computer: 'demo-worker' })], costs)
+    expect(r.calibration).toBeNull()
+    expect(r.note).toContain('demo-worker')
+  })
+})
+
+describe('burn rate, projection and pace', () => {
+  test('a day of 6 points a day projects to the reset', () => {
+    const now = T0 + 3 * 86_400_000 // 3 days into the week, 4 to go
+    const s = [sample(now - 24 * H, 12), sample(now - 12 * H, 15), sample(now, 18)]
+    const r = burnAndPace(s, now)
+    expect(r.burnPerDay).toBeCloseTo(6, 5)
+    expect(r.projectedAtReset).toBeCloseTo(18 + 6 * 4, 5)
+    expect(r.pace?.weekGonePct).toBeCloseTo((3 / 7) * 100, 5)
+    expect(r.pace?.ratio).toBeCloseTo(18 / ((3 / 7) * 100), 5)
+  })
+  test('under an hour of samples has no burn rate, but still a pace', () => {
+    const now = T0 + 86_400_000
+    const r = burnAndPace([sample(now - 600_000, 4), sample(now, 5)], now)
+    expect(r.burnPerDay).toBeNull()
+    expect(r.projectedAtReset).toBeNull()
+    expect(r.pace?.usedPct).toBe(5)
+  })
+  test('samples from before the last reset are not in the rate', () => {
+    const now = T0 + 6 * H
+    const old = sample(now - 20 * H, 90, { sevenDayResetsAt: '2026-03-02T00:00:00Z' })
+    const r = burnAndPace([old, sample(now - 4 * H, 0), sample(now, 2)], now)
+    expect(r.burnPerDay).toBeCloseTo(12, 5)
+  })
+})
+
+describe('reportAccounts', () => {
+  test('one report per account, others untouched; accounts stay apart', () => {
+    const now = T0 + 12 * H
+    const other = 'ot•••er@example.com · 9z9z'
+    const all = [sample(T0, 5), sample(now, 15), sample(T0, 50, { account: other, computer: 'demo-worker' }), sample(now, 60, { account: other, computer: 'demo-worker' })]
+    const rs = reportAccounts(all, { 'demo-host': flatCost(T0, now + 1) }, now)
+    expect(rs.map(r => r.account).sort()).toEqual([ACCT, other].sort())
+    const mine = rs.find(r => r.account === ACCT)!
+    const theirs = rs.find(r => r.account === other)!
+    expect(mine.calibration).not.toBeNull()
+    expect(theirs.calibration).toBeNull()
+    expect(theirs.calibrationNote).toContain('demo-worker')
+    expect(formatHistory(rs)).toContain('estimate')
+  })
+  test('shares of the week come from the calibration', () => {
+    const cal = { dollarsPer1Pct: 5, from: '', to: '', hours: 12, risePts: 10, dollars: 50, samples: 3 }
+    expect(shareOfWeek(15, cal)).toBe(3)
+    expect(shareOfWeek(15, null)).toBeNull()
+    expect(shareText(3)).toBe('≈ 3.0% of week')
+  })
+  test('downsample keeps the ends', () => {
+    const d = downsample(Array.from({ length: 1000 }, (_, i) => i), 10)
+    expect(d.length).toBe(10)
+    expect(d[0]).toBe(0)
+    expect(d[9]).toBe(999)
+  })
+})
+
+describe('the history file', () => {
+  const home = () => mkdtempSync('plan-meter-')
+
+  test('a line is written only when something changed, and again after the heartbeat', () => {
+    const h = home()
+    expect(recordSample(h, sample(T0, 5))).toBe(true)
+    expect(recordSample(h, sample(T0 + 60_000, 5))).toBe(false)
+    expect(recordSample(h, sample(T0 + 120_000, 6))).toBe(true)
+    expect(recordSample(h, sample(T0 + 120_000 + 2 * H, 6))).toBe(true) // heartbeat
+    expect(readSamples(h).length).toBe(3)
+  })
+
+  test('keeps 60 days: older lines go, newer stay', () => {
+    const h = home()
+    mkdirSync(join(h, 'usage'), { recursive: true })
+    const now = T0 + 100 * 86_400_000
+    writeFileSync(meterFile(h), [sample(T0, 1), sample(now - 30 * 86_400_000, 2)].map(s => JSON.stringify(s)).join('\n') + '\n{torn')
+    recordSample(h, sample(now, 3), now)
+    expect(readSamples(h).map(s => s.sevenDayPct)).toEqual([2, 3])
+    expect(pruneSamples([sample(T0, 1), sample(now, 3)], now).length).toBe(1)
+    pruneFile(h, now) // nothing left to drop
+    expect(readFileSync(meterFile(h), 'utf8').trim().split('\n').length).toBe(2)
+  })
+
+  test('the tick hook records the cached reading under the masked account, never an address', async () => {
+    const h = home()
+    const limits = async () => ({ ok: true as const, fetchedAt: at(T0), fiveHour: { pct: 12, resetsAt: null }, sevenDay: { pct: 33, resetsAt: RESET }, stale: false }) as never
+    const wrote = await recordPlanMeter({ home: h, computer: async () => 'demo-host', email: async () => 'owner@example.com', limits, now: () => T0 })
+    expect(wrote).toBe(true)
+    const text = readFileSync(meterFile(h), 'utf8')
+    expect(text).not.toContain('owner@example.com')
+    expect(readSamples(h)[0]).toMatchObject({ computer: 'demo-host', sevenDayPct: 33, fiveHourPct: 12 })
+    // a stale or failed reading writes nothing
+    expect(await recordPlanMeter({ home: h, computer: async () => 'demo-host', limits: async () => ({ ok: false, error: 'x' }) as never, now: () => T0 })).toBe(false)
+  })
+})

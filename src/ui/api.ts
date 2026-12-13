@@ -973,6 +973,23 @@ export interface CardUsageReport {
   outliers: { id: string; agent: string; label: string; costUsd: number; xMedian: number | null }[]
 }
 
+/** One Claude account's plan meter history (GET /api/plan-meter, lib/claude/plan-meter.ts). Every derived number is an estimate. */
+export interface PlanMeterAccount {
+  account: string
+  computers: string[]
+  agents: string[]
+  nowPct: number
+  resetsAt: string | null
+  burnPerDay: number | null
+  projectedAtReset: number | null
+  pace: { usedPct: number; weekGonePct: number; ratio: number | null } | null
+  calibration: { dollarsPer1Pct: number; from: string; to: string; hours: number; risePts: number; dollars: number; samples: number } | null
+  calibrationNote: string | null
+  spark: { at: string; pct: number }[]
+  samples: number
+}
+export interface PlanMeterReport { computer: string; generatedAt: string; accounts: PlanMeterAccount[] }
+
 /** A bot's board (GET /api/bot/<name>/board), and the tasks waiting on the person (GET /api/board/waiting). */
 export type BotBoard = Board & { bot: string }
 export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
@@ -1320,6 +1337,7 @@ export const api = {
     return getJSON<HistoryPage>(`/api/bot/${encodeURIComponent(bot)}/history${qs ? `?${qs}` : ''}`)
   },
   usage: () => getJSON<Usage>('/api/usage'),
+  planMeter: () => getJSON<PlanMeterReport>('/api/plan-meter'),
   /** What cards cost in LLM use, grouped by label, agent or model (GET /api/board/usage). */
   boardUsage: (by: 'label' | 'agent' | 'model') => getJSON<CardUsageReport>(`/api/board/usage?by=${by}`),
   /** Which of this computer's bots notify the person (commands/notify-settings.ts); changing one needs the owner's own signed-in session. */

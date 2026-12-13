@@ -29,6 +29,7 @@ const limits: Command = {
   name: 'limits',
   startsDaemon: false,
   help: [
+    '  seeyourai limits --history [--account A] [--json]   [whole computer] the 7-day meter per Claude account over time: burn rate, pace, projection, $ per 1% (estimates)',
     '  seeyourai limits [--json] [--fresh] [--advice]   [whole computer] how much of the Claude, Antigravity, Grok and Codex plans is left',
     '        (--advice adds the model-facing steer; an agent asks for this itself via its claude-plan-limits skill)',
     '        (agents are told it at session start by default; PLAN_LIMIT_CONTEXT=off|session|on per agent changes that)',
@@ -37,7 +38,14 @@ const limits: Command = {
 }
 
 async function cmdLimits(args: string[]): Promise<void> {
-  const { bools } = parseArgs(args, { boolFlags: ['json', 'fresh', 'advice'] })
+  const { bools, values } = parseArgs(args, { boolFlags: ['json', 'fresh', 'advice', 'history'], valueFlags: ['account', 'bots-dir'] })
+  if (bools.history) {
+    const { gatherPlanMeter } = await import('../commands/plan-meter-run.ts')
+    const { formatHistory } = await import('../lib/claude/plan-meter.ts')
+    const report = await gatherPlanMeter({ home: SEEYOURAI_HOME, bots: { botsDir: values['bots-dir'], seeyouraiHome: SEEYOURAI_HOME, includeDeclared: true }, account: values.account })
+    process.stdout.write((bools.json ? JSON.stringify(report, null, 2) : formatHistory(report.accounts)) + '\n')
+    return
+  }
   const [r, agy, grok, codex] = await Promise.all([
     planLimits({ fresh: bools.fresh }),
     agyLimits({ fresh: bools.fresh }),

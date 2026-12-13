@@ -47,6 +47,8 @@ export interface TickHooks {
   restart?: (ctx: BotContext) => Promise<void>
   /** The agent's pane text; the real tmux one when absent. Only read when a restart is pending. */
   pane?: (ctx: BotContext) => Promise<string | null>
+  /** Once per machine tick: records the plan meter sample (SYA-708). Absent = none, so tests touch no network. */
+  planMeter?: () => Promise<unknown>
 }
 
 export async function tickOne(
@@ -420,5 +422,10 @@ export async function tickAll(
     }
   }
   await alertsSent() // the bots did not wait for these
+  try {
+    await hooks?.planMeter?.()
+  } catch {
+    await log('plan meter sample failed')
+  }
   if (failed.length) throw new Error(failed.join('; '))
 }
