@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   GRACE_MS, MAX_MS, NO_WORK_SEEN, awaiting, awaitingKey, discard, isOfflineError, markFailed, markRetry, markSent, markWaiting,
-  pendingLine, resolvePending, seeWork, showsWorking, startSend, startWaiting, stateWord, timersWanted, failureText, waitingItems,
+  pendingLine, resolvePending, seeWork, showsWorking, startSend, startWaiting, stateWord, timersWanted, failureText, waitingItems, retryDelay, shouldRetryWaiting,
   type Pending, type Seen,
 } from '../src/ui/chat-status.ts'
 
@@ -216,5 +216,24 @@ describe('offline queue: waiting to send', () => {
     expect(isOfflineError(new TypeError('Failed to fetch'))).toBe(true)
     expect(isOfflineError(new Error('HTTP 500'), true)).toBe(true)
     expect(isOfflineError(new Error('HTTP 500'), false)).toBe(false)
+  })
+})
+
+describe('waiting messages retry on their own', () => {
+  test('backoff is 5 s, 10 s, 30 s, then 30 s for good', () => {
+    expect([0, 1, 2, 3, 9].map(retryDelay)).toEqual([5_000, 10_000, 30_000, 30_000, 30_000])
+    expect(retryDelay(-1)).toBe(5_000)
+  })
+  test('retry whenever anything waits, in order, and not when nothing does', () => {
+    let l = startWaiting(startWaiting([], { cid: 'a', text: 'one', at: T0, before: [] }), { cid: 'b', text: 'two', at: T0 + 1, before: [] })
+    expect(shouldRetryWaiting(l)).toBe(true)
+    expect(waitingItems(l).map(p => p.cid)).toEqual(['a', 'b'])
+    l = markSent(markSent(l, 'a', 'm1'), 'b', 'm2')
+    expect(shouldRetryWaiting(l)).toBe(false)
+    expect(shouldRetryWaiting(markWaiting(one(), 'p1'))).toBe(true)
+  })
+  test('a waiting message whose line arrived is dropped, so a retry cannot duplicate it', () => {
+    const l = startWaiting([], { cid: 'a', text: 'hi helperbot', at: T0, before: [] })
+    expect(resolvePending(l, [line('m1', 'in', 'hi helperbot', T0 + 5)])).toEqual([])
   })
 })
