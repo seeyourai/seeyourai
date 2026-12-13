@@ -2,4 +2,5 @@
 <paths>
     <!-- Pictures taken from the attach menu (cacheDir/camera). -->
     <cache-path name="camera" path="camera/" />
+    <cache-path name="attachment-pdfs" path="attachment-pdfs/" />
 </paths>

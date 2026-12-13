@@ -190,6 +190,7 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                 setAcceptCookie(true)
                 setAcceptThirdPartyCookies(this@webView, false)
             }
+            installAttachmentDownloads(this, url) { openOutside(context, it) }
             installBridge(this, url, dispatcher, onHello = { proxy ->
                 // A new document while a call is on: the page that owned the call is gone.
                 if (call.state != CallState.Idle) call.endedNatively(EndReason.PAGE_RELOADED)
