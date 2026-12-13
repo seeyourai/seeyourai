@@ -10,7 +10,7 @@
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
 
 import { useEffect, useState } from 'react'
-import { BellIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, LaptopIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
+import { BellIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, CpuIcon, LaptopIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
 import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
@@ -23,6 +23,8 @@ import { useSharedPoll } from '../shared-poll.ts'
 import { api, type InstanceBrief } from '../api.ts'
 import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { cloneHref, cloneLine, cloneName, groupClones } from '../clones.ts'
+import { jobListOf, jobsRunningText, jobWhereLine, runningJobsByAgent, type AgentJob } from '../agent-jobs.ts'
+import { JobDetail } from './JobDetail.tsx'
 import { useBotNames } from '../useBotLabel.ts'
 import { botLabel, botUsername } from '../bot-identity.ts'
 
@@ -81,8 +83,43 @@ function CloneItem({ c, route, onPick }: { c: InstanceBrief; route: SidebarRoute
   )
 }
 
+/** "N jobs running" under an agent: tap to list them; a line opens that job. Jobs only (clones have their own rows). Folded to pictures, it is not shown. */
+function JobsRow({ agent, jobs, onPick }: { agent: string; jobs: AgentJob[]; onPick: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [job, setJob] = useState<string | null>(null)
+  const { shown, more, boardHref } = jobListOf(agent, jobs)
+  const now = Date.now()
+  return (
+    <>
+      <SidebarMenuItem data-testid="sidebar-jobs" className="group-data-[collapsible=icon]:hidden">
+        <SidebarMenuButton onClick={() => setOpen(o => !o)} aria-expanded={open} className="ml-6 h-auto min-h-11 w-auto gap-2 py-1.5">
+          <CpuIcon aria-hidden className="size-3.5 flex-none text-brand" />
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg" data-testid="sidebar-jobs-text">{jobsRunningText(jobs.length)}</span>
+          {open ? <ChevronDownIcon aria-hidden className="size-3.5 flex-none text-faint" /> : <ChevronRightIcon aria-hidden className="size-3.5 flex-none text-faint" />}
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+      {open && (
+        <li className="ml-10 mr-2 list-none group-data-[collapsible=icon]:hidden" data-testid="sidebar-jobs-list">
+          <ul className="flex flex-col">
+            {shown.map(j => (
+              <li key={j.id}>
+                <button type="button" className="flex min-h-11 w-full min-w-0 flex-col items-start justify-center py-1 text-left" data-testid="sidebar-job" onClick={() => setJob(j.id)}>
+                  <span className="max-w-full truncate text-[13px] font-medium text-fg">{j.label}{j.title ? <span className="font-normal text-dim"> · {j.title}</span> : null}</span>
+                  <span className="max-w-full truncate text-[12px] text-dim">{jobWhereLine(j, now)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {more > 0 && <div className="py-1 text-[12px] text-dim">and {more} more · <Link to={boardHref} className="linkish" onClick={onPick}>Board</Link></div>}
+        </li>
+      )}
+      <JobDetail id={job} onClose={() => setJob(null)} />
+    </>
+  )
+}
+
 /** One bot's row. */
-function BotItem({ b, f, route, seenTs, onPick, groups, clones = [], line: lineOverride, dim }: { line?: string; dim?: boolean; b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void; groups?: BotGroupsApi; clones?: InstanceBrief[] }) {
+function BotItem({ b, f, route, seenTs, onPick, groups, clones = [], jobs = [], line: lineOverride, dim }: { line?: string; dim?: boolean; b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void; groups?: BotGroupsApi; clones?: InstanceBrief[]; jobs?: AgentJob[] }) {
   const id = b.remote?.bot ?? b.bot
   const name = botLabel(b.bot, id)
   const handle = b.username || botUsername(b.bot, id)
@@ -126,6 +163,7 @@ function BotItem({ b, f, route, seenTs, onPick, groups, clones = [], line: lineO
             : <span aria-label={label} aria-disabled title={`${name} cannot be reached now`}>{body}</span>}
         </SidebarMenuButton>
       </BotRowMenu>
+      {!b.remote && jobs.length > 0 && <JobsRow agent={b.bot} jobs={jobs} onPick={onPick} />}
       {!b.remote && clones.map(c => <CloneItem key={c.id} c={c} route={route} onPick={onPick} />)}
     </>
   )
@@ -169,6 +207,9 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   const bg = useBotGroups()
   // The running clones, by agent: indented rows under it. A failed read just shows none.
   const cloneList = useSharedPoll('clones', api.allInstances, 5000)
+  // The running jobs (this computer's and workers'), by agent, polled slowly.
+  const jobList = useSharedPoll('jobs-all', () => api.jobs({}), 15_000)
+  const jobsOf = runningJobsByAgent(jobList.data?.jobs)
   const clonesOf = groupClones((cloneList.data?.instances ?? []).filter(i => i.state === 'running'))
   // A change of page (a pick, Back, a link in the page) closes the phone's sheet.
   const path = usePathname()
@@ -233,7 +274,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
           <>
             <SidebarGroup className="pb-0" data-testid="sidebar-lead">
               <SidebarMenu aria-label="Lead agent">
-                <BotItem b={pinned.lead} f={factsOf(pinned.lead)} route={route} seenTs={seen[pinned.lead.bot]} onPick={close} clones={clonesOf.get(pinned.lead.bot)} />
+                <BotItem b={pinned.lead} f={factsOf(pinned.lead)} route={route} seenTs={seen[pinned.lead.bot]} onPick={close} clones={clonesOf.get(pinned.lead.bot)} jobs={jobsOf.get(pinned.lead.bot)} />
               </SidebarMenu>
             </SidebarGroup>
             <SidebarSeparator className="mx-3 w-auto" data-testid="sidebar-lead-divider" />
@@ -248,7 +289,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
           const stoppedUnread = stopped.reduce((n, b) => n + unreadCount(b.lastChat, seen[b.bot]), 0)
           const parts = groupSections(rest, bg.groups)
           const grouped = bg.groups.length > 0
-          const row = (b: BotBrief) => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} />
+          const row = (b: BotBrief) => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} jobs={jobsOf.get(b.bot)} />
           return (
             <div data-testid="sidebar-section">
               {/* The list's own line: its name, New bot and New group. */}
@@ -290,7 +331,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                   {sleepShown && (
                     <div data-testid="sidebar-sleeping-list">
                       <SidebarMenu aria-label="Sleeping agents">
-                        {sleeping.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} dim line={factsOf(b).kind === 'sleeping' ? undefined : idleLine(b, Date.now())} />)}
+                        {sleeping.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} jobs={jobsOf.get(b.bot)} dim line={factsOf(b).kind === 'sleeping' ? undefined : idleLine(b, Date.now())} />)}
                       </SidebarMenu>
                     </div>
                   )}
@@ -308,7 +349,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                   {stoppedShown && (
                     <div data-testid="sidebar-stopped-list">
                       <SidebarMenu aria-label="Stopped agents">
-                        {stopped.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} dim />)}
+                        {stopped.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} jobs={jobsOf.get(b.bot)} dim />)}
                       </SidebarMenu>
                     </div>
                   )}

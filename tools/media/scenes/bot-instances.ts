@@ -64,6 +64,22 @@ export const scenes: Scene[] = [
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),
+  shot('sidebar-jobs-phone', 'The phone\'s Menu open: under the agent a row "2 jobs running" with a chip icon, opened to two lines, each a card id with where it runs (demo-linux, this computer) and how long', 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [390, 844], ready: drawn,
+    answer: {
+      '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES,
+      '**/api/jobs*': { jobs: [
+        { id: 'j-a1', worker: 'demo-linux', status: 'running', createdAt: NOW - 30 * 60_000, startedAt: NOW - 25 * 60_000, agent: 'helperbot', card: { bot: 'helperbot', id: 'HELP-7' } },
+        { id: 'j-b2', worker: 'this-computer', status: 'running', createdAt: NOW - 8 * 60_000, startedAt: NOW - 7 * 60_000, agent: 'helperbot', card: { bot: 'helperbot', id: 'HELP-9' } },
+      ] },
+    },
+    act: async page => {
+      await page.locator('.menu-btn').click()
+      await page.locator('[data-testid="sidebar-jobs"] button').click()
+      await page.waitForFunction(`document.querySelectorAll('[data-testid="sidebar-job"]').length === 2 && document.getAnimations().every(a => a.playState !== 'running')`)
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    },
+  }),
   shot('clone-chat-phone', 'One clone\'s own chat on a phone: named "helperbot · clone i-3f9a" with a clone badge, "A clone of helperbot, which is in charge", its short title, and a closed Brief disclosure (the long brief stays out of the way)', 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [390, 844],
     ready: `!!document.querySelector('[data-testid="clone-brief"]') && document.querySelector('[data-testid="clone-brief"]').open === false && document.body.innerText.includes('sunny beds')`,
