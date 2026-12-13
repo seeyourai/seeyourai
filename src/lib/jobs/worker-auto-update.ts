@@ -96,7 +96,7 @@ export function autoUpdateWords(r: AutoUpdateRecord | undefined, words: (error: 
   if (!r) return null
   switch (r.status) {
     case 'queued': return `updating to v${r.target}…`
-    case 'waiting': return `will update to v${r.target}: ${r.reason === WAITING_CLONES ? (r.clonesToldAt ? 'its clones were told they will end for the update' : 'waiting for its clones; they end for the update if they have not by then') : r.reason === WORKER_BUSY ? 'waiting for its job to finish' : r.reason === 'worker_not_connected' ? 'waiting for it to connect' : 'waiting'}`
+    case 'waiting': return `will update to v${r.target}: ${r.reason === WAITING_CLONES ? (r.clonesToldAt ? 'its clones were told they will end for the update' : 'waiting for its clones; they end for the update if they have not by then') : r.reason === WORKER_BUSY ? 'waiting for its job to finish' : r.reason === 'worker_not_connected' ? 'waiting for it to connect' : r.reason === 'worker_paused' ? 'it is paused' : 'waiting'}`
     case 'done': return `updated to v${r.reached ?? r.target}${r.from ? ` (from v${r.from})` : ''}`
     case 'held': return `not updated to v${r.target}: ${r.reason ?? 'held'}`
     case 'failed': return `update to v${r.target} failed: ${words(r.reason ?? 'command_failed')}${r.attempts >= MAX_ATTEMPTS ? ' (gave up for this release; update it by hand)' : ''}`
@@ -180,8 +180,8 @@ export function createWorkerAutoUpdater(o: WorkerAutoUpdaterOpts): WorkerAutoUpd
         continue
       }
       const error = cmd.error ?? 'command_failed'
-      if (error === WORKER_BUSY || error === 'worker_not_connected') {
-        state[name] = { ...r, status: 'waiting', reason: error, at: ts, nextAt: ts + (error === WORKER_BUSY ? BUSY_RETRY_MS : 0) }
+      if (error === WORKER_BUSY || error === 'worker_not_connected' || error === 'worker_paused') {
+        state[name] = { ...r, status: 'waiting', reason: error, at: ts, nextAt: ts + (error === 'worker_not_connected' ? 0 : BUSY_RETRY_MS) }
         continue
       }
       const attempts = r.attempts + 1

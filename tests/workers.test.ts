@@ -1259,7 +1259,7 @@ describe('the primary instance manages its worker instances', () => {
       })
       try {
         const finished = await fetch(base + `/commands/${id}?wait=2`, { headers: { cookie } })
-        expect(await finished.json()).toMatchObject({ command: { status: 'failed', error: 'authorization_failed' } })
+        expect(await finished.json()).toMatchObject({ command: { status: 'failed', error: 'worker_paused' } })
         const next = await primaryFetch(primary)(primary.url + '/api/worker/commands/next')
         expect(next.status).toBe(204)
       } finally { ac.abort(); await worker.done }

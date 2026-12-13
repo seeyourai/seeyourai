@@ -762,6 +762,15 @@ seeyourai worker agent demo-linux start helperbot
   `seeyourai worker start` on that computer. Both do the same: clear the pause and the failure and
   check again. A worker you paused yourself with `seeyourai worker stop` is not running, so it is
   resumed on that computer only.
+  A worker paused by a failed self-check also takes `update` (the way out when a newer release
+  carries a better check): the official-source and no-older-release rules still apply, and after the
+  update the new release's self-check runs again. A paused worker takes only `resume`, `info`,
+  `inspect` and, in that case, `update`; anything else is refused as `worker_paused` ("<worker> is
+  paused (its self-check failed); it takes only resume, info and inspect"), which is different from
+  `authorization_failed` (the computer could not confirm the command). The primary's auto-update
+  waits on a paused worker and asks again later; it does not count that as a failed attempt.
+  If Claude Code fails to start at all (signed out, no sandbox tools), the check's reason is that
+  error's own text, not "loaded more than it was asked to".
 - Every management action is logged on both sides (`<home>/worker-commands/audit.log` on the primary
   instance, `<home>/worker/manage.log` on the worker).
 

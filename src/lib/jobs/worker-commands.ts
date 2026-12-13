@@ -166,7 +166,7 @@ export function isCommandFinal(s: WorkerCommandStatus): boolean {
 
 export type WorkerCommandClaim = { id: string } & WorkerCommandSpec
 export const WORKER_BUSY = 'busy, a job is running'
-const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled'] as const
+const commandErrors = ['command_failed', 'invalid_info', 'worker_revoked', 'command_timed_out', 'worker_not_connected', 'authorization_failed', 'worker_paused', WORKER_BUSY, 'downgrade_refused', 'foreign_release_source', 'command_cancelled'] as const
 export type WorkerCommandError = typeof commandErrors[number]
 
 export function workerCommandError(value: unknown): WorkerCommandError {
@@ -397,7 +397,7 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       if (!c.deliveryNonce || c.deliveryNonce !== body.nonce) return { ok: false, error: 'command nonce does not match', status: 409 }
       if (isCommandFinal(c.status)) return { ok: true, command: c }
       // An enrolled worker can refuse this specific offer before acknowledging it.
-      if (c.status !== 'running' && !(body.ok === false && body.error === 'authorization_failed')) {
+      if (c.status !== 'running' && !(body.ok === false && (body.error === 'authorization_failed' || body.error === 'worker_paused'))) {
         return { ok: false, error: 'command has not been claimed', status: 409 }
       }
       const info = c.kind === 'info' && body.ok === true ? parseWorkerInfo(body.result) : null

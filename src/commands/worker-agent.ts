@@ -227,6 +227,11 @@ function refusals(now: () => number) {
   }
 }
 
+/** Thrown when a paused worker is asked for something it does not take while paused. */
+export class WorkerPausedError extends Error {
+  constructor() { super('worker is paused') }
+}
+
 /** A claim may have changed in transit or been revoked while the worker was preparing it. */
 export async function authorizeWorkerCommand(
   home: string, primary: PrimaryFile, claim: WorkerCommandClaim, deliveryNonce: string,
@@ -238,7 +243,11 @@ export async function authorizeWorkerCommand(
       throw new Error('worker enrollment changed')
     }
     // A paused worker still hears `resume` (its way out), and `info` and `inspect` (read-only, so the owner sees why).
-    if (claim.kind !== 'resume' && claim.kind !== 'info' && claim.kind !== 'inspect' && await isWorkerPaused(home)) throw new Error('worker is paused')
+    // A worker paused by a failed self-check also hears `update`: a newer release is its way out (the official-source and no-downgrade checks still apply).
+    if (claim.kind !== 'resume' && claim.kind !== 'info' && claim.kind !== 'inspect' && await isWorkerPaused(home)) {
+      const failedCheck = claim.kind === 'update' && (await readSelfCheck(home).catch(() => null))?.status === 'failed'
+      if (!failedCheck) throw new WorkerPausedError()
+    }
     d.signal?.throwIfAborted()
   }
   await checkLocal()
@@ -1462,6 +1471,12 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
                 queue.push({ type: 'text', text: msg })
               }).catch(() => {})
             }
+          } else if (o.type === 'result' && o.is_error === true) {
+            // Claude Code failed to start (sign-in, sandbox, a missing tool): say what it said, not that it loaded too much.
+            const text = typeof o.result === 'string' ? o.result : ''
+            guardStop(missingSandboxTool(n => (d.which ?? Bun.which)(n, { PATH: d.env.PATH ?? '' }), d.platform ?? platform()) ??
+              `Claude Code did not start: ${oneLine(redactSecrets(text, [secret]), 200) || 'it reported an error'}`, true)
+            return false
           } else if (o.type !== 'system') {
             guardStop(missingSandboxTool(n => (d.which ?? Bun.which)(n, { PATH: d.env.PATH ?? '' }), d.platform ?? platform()) ?? describeFirstEvent(o), true)
             return false
@@ -1868,8 +1883,8 @@ async function runManagementCommand(
   const audited = await auditManagement(d.home, cmd, 'started', (d.now ?? Date.now)(), log)
   const finish = (result: ManagementResult) => finishManagement(d.home, primary, cmd, nonce, result, d, log, !audited)
   try { await authorizeWorkerCommand(d.home, primary, cmd, nonce, d) }
-  catch {
-    const outcome = await finish({ ok: false, error: 'authorization_failed' })
+  catch (e) {
+    const outcome = await finish({ ok: false, error: e instanceof WorkerPausedError ? 'worker_paused' : 'authorization_failed' })
     // After leaving, or when talking to an older primary, the refusal may not be recorded.
     if (outcome !== 'revoked') await retry(WORKER_RETRY_MS, d.signal, d.pause)
     return outcome

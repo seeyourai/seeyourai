@@ -371,3 +371,9 @@ describe('a queued job says why it has not started', () => {
     } finally { workerCommands.close() }
   })
 })
+
+describe('worker_paused words', () => {
+  test('the refusal says the worker is paused and what it still takes', () => {
+    expect(commandErrorWords('worker_paused', 'worker-box')).toBe('worker-box is paused (its self-check failed); it takes only resume, info and inspect')
+  })
+})
