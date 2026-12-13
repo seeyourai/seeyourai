@@ -51,3 +51,16 @@ export function sleepSummary(raw: string | undefined, refusal: string | null): s
 
 /** configSet refused SLEEP_AFTER_MINUTES: the message says why (sleepRefusal). */
 export class SleepRefusedError extends Error {}
+
+/**
+ * Who may put which agent to sleep from a command line. `caller` is the agent whose session runs the
+ * command (null: the owner at a terminal). An agent may sleep itself; only the lead may sleep another.
+ * The caller comes from the session's BOT_NAME, which any process can set: this is a rule for agents
+ * that behave, not a lock against one that does not.
+ */
+export function sleepPermission(caller: string | null, target: string, lead: string | null): { ok: true; self: boolean } | { ok: false; reason: string } {
+  if (!caller) return { ok: true, self: false }
+  if (caller === target) return { ok: true, self: true }
+  if (lead && caller === lead) return { ok: true, self: false }
+  return { ok: false, reason: `Only the lead agent can put another agent to sleep, and ${caller} is not the lead. Ask your owner, or the lead agent.` }
+}
