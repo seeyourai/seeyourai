@@ -1,0 +1,119 @@
+// What a card cost in LLM use: an append-only ledger beside the board (design: docs/design/usage-per-card.md).
+//
+//   <board dir>/usage.jsonl   {key, card, agent, kind, at, model, tokens, costUsd}, one line per closed slice
+//
+// It is a separate file, not the card, so the hand-editable card files never churn. `key` is unique per source
+// (`job:<jobId>`): writing a key that is there adds nothing, so a job that is settled twice is counted once.
+// A card's total is the sum of its lines. Cost is the runner's own number, else the tokens priced at list prices
+// (lib/claude/pricing.ts), else null ("n/a", never $0).
+
+import { appendFile, mkdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { boardDir } from './board-spaces.ts'
+import { breakTotal, costParts } from '../claude/pricing.ts'
+import type { Job } from '../jobs/job-store.ts'
+
+export const USAGE_LEDGER = 'usage.jsonl'
+
+export interface UsageTokens { input: number; output: number; cacheRead: number; cacheWrite: number }
+export interface UsageLine {
+  key: string
+  card: string
+  agent: string
+  kind: 'job' | 'turns'
+  /** ISO time the slice closed. */
+  at: string
+  model: string | null
+  tokens: UsageTokens
+  costUsd: number | null
+}
+/** A card's usage added up. `costUsd` is null when no slice has a cost; a slice with none counts nothing toward it. */
+export interface CardUsage {
+  card: string
+  slices: number
+  tokens: UsageTokens
+  /** All tokens, for a small label. */
+  totalTokens: number
+  costUsd: number | null
+  /** Cost by kind of slice, null when that kind has no cost. */
+  byKind: Record<'job' | 'turns', { slices: number; costUsd: number | null }>
+}
+
+const ledgerPath = (botDir: string): string => join(boardDir(botDir), USAGE_LEDGER)
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+
+async function readLines(botDir: string): Promise<UsageLine[]> {
+  const text = await readFile(ledgerPath(botDir), 'utf8').catch(() => '')
+  const out: UsageLine[] = []
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const o = JSON.parse(line) as Partial<UsageLine>
+      if (typeof o.key !== 'string' || typeof o.card !== 'string') continue
+      const t = (o.tokens ?? {}) as Partial<UsageTokens>
+      out.push({
+        key: o.key, card: o.card, agent: typeof o.agent === 'string' ? o.agent : '', kind: o.kind === 'turns' ? 'turns' : 'job',
+        at: typeof o.at === 'string' ? o.at : '', model: typeof o.model === 'string' ? o.model : null,
+        tokens: { input: num(t.input), output: num(t.output), cacheRead: num(t.cacheRead), cacheWrite: num(t.cacheWrite) },
+        costUsd: typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) ? o.costUsd : null,
+      })
+    } catch { /* a torn last line */ }
+  }
+  return out
+}
+
+/** The ledger line for a finished job that came from a card; null when it has no card or reported nothing. */
+export function jobUsageLine(job: Job): UsageLine | null {
+  if (!job.card) return null
+  if (!job.tokens && job.costUsd === undefined) return null
+  const tokens: UsageTokens = { input: job.tokens?.input ?? 0, output: job.tokens?.output ?? 0, cacheRead: job.tokens?.cacheRead ?? 0, cacheWrite: job.tokens?.cacheCreation ?? 0 }
+  const model = job.modelUsed ?? job.model ?? null
+  const at = job.endedAt ?? job.createdAt
+  let costUsd: number | null = job.costUsd ?? null
+  if (costUsd === null && job.tokens && model) {
+    const r = costParts(model, { input_tokens: tokens.input, output_tokens: tokens.output, cache_read_input_tokens: tokens.cacheRead, cache_creation_input_tokens: tokens.cacheWrite }, undefined, new Date(at))
+    if (r.priced) costUsd = breakTotal(r.parts)
+  }
+  return { key: `job:${job.id}`, card: job.card.id, agent: job.agent ?? job.card.bot, kind: 'job', at: new Date(at).toISOString(), model, tokens, costUsd }
+}
+
+/** Add a slice to the board's ledger unless its key is there already. True when a line was written. */
+export async function appendUsage(botDir: string, line: UsageLine): Promise<boolean> {
+  if ((await readLines(botDir)).some(l => l.key === line.key)) return false
+  await mkdir(boardDir(botDir), { recursive: true })
+  await appendFile(ledgerPath(botDir), `${JSON.stringify(line)}\n`)
+  return true
+}
+
+/** A finished job's slice on its card's board. False when it has none to write or it was written before. */
+export async function recordJobUsage(botDir: string, job: Job): Promise<boolean> {
+  const line = jobUsageLine(job)
+  return line ? appendUsage(botDir, line) : false
+}
+
+function total(card: string, lines: UsageLine[]): CardUsage {
+  const tokens: UsageTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  const byKind: CardUsage['byKind'] = { job: { slices: 0, costUsd: null }, turns: { slices: 0, costUsd: null } }
+  let cost: number | null = null
+  for (const l of lines) {
+    for (const k of Object.keys(tokens) as (keyof UsageTokens)[]) tokens[k] += l.tokens[k]
+    const b = byKind[l.kind]
+    b.slices++
+    if (l.costUsd !== null) { b.costUsd = (b.costUsd ?? 0) + l.costUsd; cost = (cost ?? 0) + l.costUsd }
+  }
+  return { card, slices: lines.length, tokens, totalTokens: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite, costUsd: cost, byKind }
+}
+
+/** What one card cost; null when the ledger has nothing for it. `id` matches without regard to case. */
+export async function cardUsage(botDir: string, id: string): Promise<CardUsage | null> {
+  const want = id.toLowerCase()
+  const lines = (await readLines(botDir)).filter(l => l.card.toLowerCase() === want)
+  return lines.length ? total(id, lines) : null
+}
+
+/** Every card's total on the board, by card id (lower case), for the board read. */
+export async function boardUsage(botDir: string): Promise<Map<string, CardUsage>> {
+  const by = new Map<string, UsageLine[]>()
+  for (const l of await readLines(botDir)) by.set(l.card.toLowerCase(), [...(by.get(l.card.toLowerCase()) ?? []), l])
+  return new Map([...by].map(([id, ls]) => [id, total(ls[0]!.card, ls)]))
+}
