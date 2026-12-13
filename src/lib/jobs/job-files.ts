@@ -112,7 +112,7 @@ export interface JobService {
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   cancel(id: string, reason?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean }): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean }): Promise<{ job: Job; jobKey: string } | null>
   /** Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full. */
   message(id: string, text: string): Promise<boolean>
   /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
@@ -658,6 +658,11 @@ export function createJobService(o: JobServiceOpts): JobService {
       // A worker that does not say it gives web search would run a --web job without it, and the job would fail looking for it.
       if (step.job.web && features.web === false) {
         const ended = finish(step.job, worker, { status: 'failed', result: 'this job was started with web search (--web), and this worker is too old to give it: update it (seeyourai update) and run the job again', exitCode: null }, now())
+        if (ended.ok) { await save(ended.job); wake() }
+        return null
+      }
+      if (step.job.needs?.includes('browser') && features.browserPreflight === false) {
+        const ended = finish(step.job, worker, { status: 'failed', result: 'this job needs a browser sandbox preflight, and this worker is too old to run it: update it (seeyourai update) and run the job again', exitCode: null }, now())
         if (ended.ok) { await save(ended.job); wake() }
         return null
       }

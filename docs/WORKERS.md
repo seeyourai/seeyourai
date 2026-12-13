@@ -294,6 +294,13 @@ seeyourai job list [--card SYA-12]
   named `--on` computer must report one too. When none does, the job is not started, and the refusal says what is
   missing ("No computer has a usable browser ...: install one on a worker (bunx playwright install chromium)"). This is
   a headless browser with no logins; a browser signed in to the owner's accounts is a separate thing.
+  On a computer the owner marked trusted, before Claude Code or Ollama starts the agent, the worker checks that the
+  job's Bash sandbox can launch the selected executable and, on Linux, bind `127.0.0.1`. A failed check ends the job
+  with the reason. On macOS a browser job cannot bind any port (see below), so it drives the browser over its
+  debugging pipe and cannot start a local test server. On an untrusted computer nothing is widened and nothing is
+  checked: the job runs as before. The job log and
+  worker instructions give the executable path to use with Playwright. Other harnesses end the job with a
+  preflight error because they use different sandboxes.
 - **Repos trusted to install, and `.seeyourai/job.json`** (the setup step below uses them). The
   install-wide list of repos trusted to install works like the allowed-hosts list: any agent reads it
   (`GET /api/jobs/trusted-repos`, or `seeyourai job repos list`), and only the owner's signed-in session changes
@@ -486,12 +493,16 @@ What changes on a trusted computer:
   loopback or any of its own interface addresses, a public IPv6 address included) or its private network, as the
   setup proxy does. It keeps a record of the first 200 refusals. Plain HTTP, SOCKS and other ports (git over ssh, for example) are
   not carried. As with `--allow-host`, the rest of your home folder is closed to the job except toolchain folders.
-  Everything else stays the same: writes only in the job's folder, the private places and other jobs' folders
+  Writes stay in the job's folder, the private places and other jobs' folders stay
   unreadable, no hooks. Only Claude Code and Ollama jobs are opened. Grok, Codex and Antigravity jobs keep their
   own sandbox's network as before. If the proxy cannot start, the job runs with no network and says so in its log.
   **Checked on macOS only, and not yet in a live job:** a probe ran Claude Code's sandbox with these settings and a
   stand-in model. Its HTTPS went through the proxy, and loopback (straight or through the proxy), Unix sockets and
   Claude Code's own SOCKS port stayed closed. Linux workers are not checked yet.
+- **Browser jobs** on trusted computers can read the selected Playwright revision directory or standalone
+  browser executable, plus the executable named by `SEEYOURAI_MEDIA_CHROME` when configured. Linux uses
+  the Bash sandbox's private loopback. macOS retains its binding restriction because Claude Code's
+  `allowLocalBinding` also allows listening on other interfaces and connecting to existing localhost services.
 - **Jobs on this computer** (`this-computer` trusted) are on by default, and your agents may start them there.
 
 How it travels: the primary decides when it hands out the job (the mark, and the enrollment taking the job, are read

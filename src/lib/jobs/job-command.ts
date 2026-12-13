@@ -11,6 +11,7 @@ import { homedir, userInfo } from 'node:os'
 import { COMPAT_ENV } from '../harness/grok.ts'
 import { CONTAINER_DIRS } from '../bot/app-guard.ts'
 import { JOB_HARNESSES, type JobHarness } from './job-store.ts'
+import type { JobBrowser } from './browser-check.ts'
 
 /** How a job's Claude Code starts its tool server (commands/job-tools-server.ts): the command and its arguments. */
 export interface JobToolServer { command: string; args: string[] }
@@ -306,7 +307,16 @@ const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
  * allow rule names it (the job's folder and package), and in `dontAsk` mode everything else is refused. So Glob and Grep are
  * never allowed bare: a bare allow let Grep read a later job's checkout.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string }): Record<string, unknown> {
+  const browser = o.trustedComputer === true ? o.browser : undefined
+  const browserRead = browser ? [browser.readPath, ...(browser.mediaChrome ? [browser.mediaChrome] : [])] : []
+  // On macOS this flag also permits non-loopback listeners and connections to host-local services.
+  // Linux keeps each sandboxed command's loopback private.
+  const allowLocalBinding = browser && (o.platform ?? process.platform) === 'linux'
+  const network = {
+    ...(o.openProxyPort ? { httpProxyPort: o.openProxyPort } : o.allowHosts?.length ? { allowedDomains: [...o.allowHosts] } : {}),
+    ...(allowLocalBinding ? { allowLocalBinding: true } : {}),
+  }
   const deny = o.privateDirs.flatMap(d => [`Read(${abs(d)})`, `Edit(${abs(d)})`, `Write(${abs(d)})`])
   // WebFetch fetches from the worker itself (it could reach this computer or its network): never given, and denied by name too.
   deny.push('WebFetch')
@@ -332,12 +342,14 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
       allowUnsandboxedCommands: false,
       // No network unless the job was started with --allow-host: then those hosts and nothing else.
       // On a trusted computer: normal network, through the worker's own proxy (any public host, egress-proxy.ts anyHost).
-      ...(o.openProxyPort ? { network: { httpProxyPort: o.openProxyPort } } : o.allowHosts?.length ? { network: { allowedDomains: [...o.allowHosts] } } : {}),
+      ...(Object.keys(network).length ? { network } : {}),
       filesystem: {
         allowWrite: [o.jobDir],
         denyWrite: [...(o.packageDir ? [o.packageDir] : []), ...gitDeny, ...globs],
         denyRead: [...new Set([...o.privateDirs, ...closed, ...globs])],
-        ...(closed.length ? { allowRead: [o.jobDir, ...(o.packageDir ? [o.packageDir] : [])] } : {}),
+        ...(closed.length || browserRead.length ? { allowRead: [...new Set([
+          ...(closed.length ? [o.jobDir, ...(o.packageDir ? [o.packageDir] : [])] : []), ...browserRead,
+        ])] } : {}),
       },
     },
     enableAllProjectMcpServers: false,

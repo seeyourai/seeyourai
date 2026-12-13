@@ -2,12 +2,13 @@
 // places it only on a computer that reports a usable headless browser. Invented names, temp homes, no network, no ports.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'
-import { jobHeader, WEB_UNTRUSTED_LINE } from '../src/lib/jobs/agent-package.ts'
-import { hasUsableBrowser, isPlaywrightChromium, playwrightBrowserDirs } from '../src/lib/jobs/browser-check.ts'
+import { composeSystemPrompt, jobHeader, WEB_UNTRUSTED_LINE } from '../src/lib/jobs/agent-package.ts'
+import { findJobBrowser, hasUsableBrowser, isPlaywrightChromium, playwrightBrowserDirs } from '../src/lib/jobs/browser-check.ts'
+import { browserPreflight } from '../src/lib/jobs/browser-preflight.ts'
 import { checkInit } from '../src/lib/jobs/init-guard.ts'
 import { buildJobCommand, jobArgs, jobSettings, jobToolList, JOB_TOOLS, WEB_TOOLS } from '../src/lib/jobs/job-command.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
@@ -18,6 +19,7 @@ import { consumeInvite, createInvite } from '../src/lib/jobs/worker-tokens.ts'
 import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
 import { jobRoutes, needsOf } from '../src/commands/job-routes.ts'
 import { runJobCli, statusLine } from '../src/commands/job-cli.ts'
+import { runJob, type JobLink } from '../src/commands/worker-agent.ts'
 
 const temps: string[] = []
 const temp = async (tag: string) => { const d = await realpath(await mkdtemp(join(tmpdir(), `syai-webneeds-${tag}-`))); temps.push(d); return d }
@@ -90,14 +92,19 @@ async function routes(o: { browsers?: Record<string, boolean>; localBrowser?: bo
   const jobs = createJobService({ home, authDirPath: aDir, botDir: async () => null, localEnabled: async () => true })
   // Both workers connected, each with Claude Code; the browser is what each one's info report says.
   const workerCommands = o.browsers ? {
+    touchWorker: () => {},
     cachedInfo: async (name: string) => ({ info: { harnesses: { claude: true, antigravity: false, grok: false, codex: false, ollama: false }, ...(name in o.browsers! ? { browser: o.browsers![name] } : {}) }, lastSeen: Date.now(), connected: true }),
   } : undefined
-  const call = async (method: string, path: string, body: object | undefined, ctx: object) => {
-    const req = new Request(`http://x${path}`, { method, ...(body ? { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } } : {}) })
+  const call = async (method: string, path: string, body: object | undefined, ctx: object, headers?: Record<string, string>) => {
+    const req = new Request(`http://x${path}`, { method, headers: { ...body && { 'content-type': 'application/json' }, ...headers }, body: body ? JSON.stringify(body) : undefined })
     const r = (await jobRoutes(req, new URL(req.url), ctx, { seeyouraiHome: home, jobs, identify: async () => null, fromJob: async () => false, localBrowser: async () => o.localBrowser ?? false, ...(workerCommands ? { workerCommands: workerCommands as never } : {}) }))!
     return { status: r.status, body: (await r.json()) as Record<string, unknown> }
   }
-  return { home, aDir, jobs, post: (path: string, body: object, ctx: object) => call('POST', path, body, ctx) }
+  return { home, aDir, jobs, post: (path: string, body: object, ctx: object) => call('POST', path, body, ctx),
+    claim: (name: string) => call('GET', '/api/worker/next?wait=0', undefined, {
+      access: 'full', via: 'worker', worker: { name, tokenHash: 'demo-enrollment' },
+    }, { 'x-worker-features': 'browser-preflight' }),
+  }
 }
 
 describe('--web is the owner\'s', () => {
@@ -219,23 +226,41 @@ describe('placement with needs browser', () => {
     expect([r.status, r.body.reason]).toEqual([409, 'no-placement'])
     expect(String(r.body.error)).toContain('No computer has a usable browser')
   })
+
+  test('a worker that cannot run the preflight does not get the browser job', async () => {
+    const t = await routes({ browsers: { 'demo-linux': true } })
+    const made = await t.post('/api/jobs', { prompt: 'x', needs: 'browser' }, agent)
+    expect(await t.jobs.claimNext('demo-linux', 0, 1, { browserPreflight: false })).toBeNull()
+    expect(await t.jobs.get((made.body.job as { id: string }).id)).toMatchObject({
+      status: 'failed', result: expect.stringContaining('this worker is too old to run it'),
+    })
+    await t.post('/api/jobs', { prompt: 'x', needs: 'browser' }, agent)
+    const claimed = await t.claim('demo-linux')
+    expect(claimed.status).toBe(200)
+    expect(claimed.body.job).toMatchObject({ needs: ['browser'] })
+  })
 })
 
 describe('the worker reports a usable browser', () => {
   test('Playwright\'s Chromium or headless shell in its browsers folder, or chrome-headless-shell on the PATH', async () => {
-    const at = (names: Record<string, string[]>, bin: string | null = null) => hasUsableBrowser({
-      env: {}, userHome: '/home/demo', platform: 'linux', list: async d => { if (!(d in names)) throw new Error('ENOENT'); return names[d]! }, which: () => bin,
+    const cache = '/home/demo/.cache/ms-playwright'
+    const shell = `${cache}/chromium_headless_shell-1179/chrome-headless-shell-linux64/chrome-headless-shell`
+    const chrome = `${cache}/chromium-1179/chrome-linux64/chrome`
+    const at = (names: string[], files: string[] = [], bin: string | null = null) => hasUsableBrowser({
+      env: {}, userHome: '/home/demo', platform: 'linux', arch: 'x64', list: async () => names,
+      which: () => bin, resolvePath: async p => p, canExecute: async p => files.includes(p),
     })
-    expect(await at({})).toBe(false)
-    expect(await at({ '/home/demo/.cache/ms-playwright': ['ffmpeg-1011', 'firefox-1466'] })).toBe(false)
-    expect(await at({ '/home/demo/.cache/ms-playwright': ['chromium_headless_shell-1179'] })).toBe(true)
-    expect(await at({ '/home/demo/.cache/ms-playwright': ['chromium-1179'] })).toBe(true)
-    expect(await at({}, '/usr/local/bin/chrome-headless-shell')).toBe(true)
+    expect(await at([])).toBe(false)
+    expect(await at(['ffmpeg-1011', 'firefox-1466'])).toBe(false)
+    expect(await at(['chromium_headless_shell-1179'])).toBe(false)
+    expect(await at(['chromium_headless_shell-1179'], [shell])).toBe(true)
+    expect(await at(['chromium-1179'], [chrome])).toBe(true)
+    expect(await at([], ['/opt/headless/chrome-headless-shell'], '/opt/headless/chrome-headless-shell')).toBe(true)
     expect(isPlaywrightChromium('chromium-tip-of-tree-1')).toBe(false)
   })
 
   test('where Playwright keeps them, per system and by PLAYWRIGHT_BROWSERS_PATH', () => {
-    expect(playwrightBrowserDirs({ env: {}, userHome: '/Users/demo', platform: 'darwin' })).toEqual(['/Users/demo/Library/Caches/ms-playwright'])
+    expect(playwrightBrowserDirs({ env: {}, userHome: '/home/demo', platform: 'darwin' })).toEqual(['/home/demo/Library/Caches/ms-playwright'])
     expect(playwrightBrowserDirs({ env: { XDG_CACHE_HOME: '/x/cache' }, userHome: '/home/demo', platform: 'linux' })).toEqual(['/x/cache/ms-playwright'])
     expect(playwrightBrowserDirs({ env: { PLAYWRIGHT_BROWSERS_PATH: '/opt/pw' }, userHome: '/home/demo', platform: 'linux' })).toEqual(['/opt/pw'])
     expect(playwrightBrowserDirs({ env: { PLAYWRIGHT_BROWSERS_PATH: '0' }, userHome: '/home/demo', platform: 'linux' })).toEqual(['/home/demo/.cache/ms-playwright'])
@@ -248,5 +273,107 @@ describe('the worker reports a usable browser', () => {
     expect(parseWorkerInfo(report)).not.toBeNull()
     expect(parseWorkerInfo(report)?.browser).toBeUndefined()
     expect(parseWorkerInfo({ ...report, browser: 'yes' })?.browser).toBeUndefined()
+  })
+})
+
+describe('browser sandbox preflight', () => {
+  const readPath = '/home/demo/.cache/ms-playwright/chromium_headless_shell-1191'
+  const executable = readPath + '/chrome-headless-shell-linux64/chrome-headless-shell'
+  const mediaChrome = '/opt/media/chrome-headless-shell'
+  const browser = { readPath, executable, mediaChrome }
+
+  test('discovery selects one usable revision and the exact media executable', async () => {
+    expect(await findJobBrowser({
+      platform: 'linux', arch: 'x64', userHome: '/home/demo', env: { SEEYOURAI_MEDIA_CHROME: '/opt/media/current' },
+      list: async () => ['chromium_headless_shell-1193', 'chromium_headless_shell-1192', 'chromium_headless_shell-1191', 'firefox-1133'],
+      resolvePath: async p => p === '/opt/media/current' ? mediaChrome : p.endsWith('-1193') ? '/opt/unrelated' : p,
+      canExecute: async p => p === executable || p === mediaChrome, which: () => null,
+    })).toEqual(browser)
+  })
+
+  test.each([
+    [false, false], [false, true], [true, false], [true, true],
+  ])('trusted=%s needs browser=%s only changes the requested settings', (trustedComputer, wantsBrowser) => {
+    const base = {
+      jobDir: '/work/job', packageDir: '/work/package', closedRoots: ['/work'],
+      privateDirs: ['/home/demo/.cache', '/home/demo/Library'], platform: 'linux',
+      ...(trustedComputer ? { openProxyPort: 4444 } : { allowHosts: ['example.com'] }),
+    }
+    const expected = jobSettings(base) as { sandbox: { network: object; filesystem: { allowRead: string[] } } }
+    if (trustedComputer && wantsBrowser) {
+      expected.sandbox.network = { ...expected.sandbox.network, allowLocalBinding: true }
+      expected.sandbox.filesystem.allowRead.push(readPath, mediaChrome)
+    }
+    expect(jobSettings({ ...base, trustedComputer, browser: wantsBrowser ? browser : undefined })).toEqual(expected)
+  })
+
+  test('macOS keeps the original network settings when only loopback binding is authorized', () => {
+    const result = jobSettings({ jobDir: '/work/job', privateDirs: [], openProxyPort: 4444, trustedComputer: true, browser, platform: 'darwin' })
+    expect(result.sandbox).toMatchObject({ network: { httpProxyPort: 4444 }, filesystem: { allowRead: [readPath, mediaChrome] } })
+    expect((result.sandbox as { network: object }).network).toEqual({ httpProxyPort: 4444 })
+  })
+
+  test('the fixed Bash call uses the job settings and returns its bind failure', async () => {
+    const error = 'could not bind 127.0.0.1 inside the job sandbox: EADDRINUSE'
+    let handle!: (req: Request) => Promise<Response>
+    let stopped = false
+    expect(await browserPreflight({
+      claudeBin: '/opt/claude', settingsFile: '/work/settings.json', cwd: '/work/job', tmpDir: '/work/job/.tmp',
+      executable, bind: true, ambient: { CLAUDE_CODE_OAUTH_TOKEN: 'fake-login', HTTPS_PROXY: 'http://example.com' },
+      signal: new AbortController().signal, compiled: '/opt/seeyourai',
+    }, {
+      serve: fetch => { handle = fetch; return { port: 4321, stop: () => { stopped = true } } },
+      exec: async (args, opts) => {
+        expect(args[args.indexOf('--settings') + 1]).toBe('/work/settings.json')
+        expect(args[args.indexOf('--tools') + 1]).toBe('Bash')
+        expect(opts.cwd).toBe('/work/job')
+        expect(opts.env?.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+        expect(opts.env?.HTTPS_PROXY).toBeUndefined()
+        const send = (key: string, messages: object[]) => handle(new Request('http://127.0.0.1:4321/v1/messages', {
+          method: 'POST', headers: { 'x-api-key': key }, body: JSON.stringify({ tools: [{ name: 'Bash' }], messages }),
+        }))
+        expect((await send('wrong-key', [])).status).toBe(403)
+        const key = opts.env!.ANTHROPIC_API_KEY!
+        const events = await (await send(key, [])).text()
+        const delta = events.split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)))
+          .find(event => event.type === 'content_block_delta').delta
+        const { command } = JSON.parse(delta.partial_json)
+        expect(command).toContain(`'job-browser-probe' '${executable}' '/work/job/.tmp'`)
+        const marker = command.match(/'([a-f0-9-]{36})' '1'$/)![1]
+        await send(key, [{ content: [{ type: 'tool_result', tool_use_id: 'toolu_browser_probe', content: `${marker} ${JSON.stringify({ error })}` }] }])
+        return { code: 0, stdout: '', stderr: '' }
+      },
+    })).toBe(error)
+    expect(stopped).toBe(true)
+  })
+
+  test('worker reports a browser launch denial and stops before starting the agent', async () => {
+    const home = await temp('preflight')
+    const finished: Parameters<JobLink['finish']>[0][] = []
+    const steps: string[] = []
+    const link: JobLink = {
+      report: async () => ({ cancel: false }), finish: async result => { finished.push(result) },
+    }
+    const why = 'could not launch the reported browser inside the job sandbox: Permission denied'
+    await runJob({ id: 'j-browser01', jobKey: 'fake', prompt: 'x', timeoutSec: 30, needs: ['browser'], trustedComputer: true }, link, {
+      home, userHome: home, env: {}, botDirs: [], bins: { claude: '/opt/claude' }, tailnet: {} as never,
+      setupBeat: () => () => {},
+      onState: event => steps.push(event.state),
+      findBrowser: async () => browser,
+      browserPreflight: async probe => {
+        expect(probe.executable).toBe(executable)
+        expect(JSON.parse(await readFile(probe.settingsFile, 'utf8')).sandbox.filesystem.allowRead).toContain(readPath)
+        return why
+      },
+    }, () => {})
+    expect(steps).toEqual(['finished', 'cleaned'])
+    expect(finished).toEqual([{ status: 'failed', exitCode: null, reason: `Browser preflight failed: ${why}`, result: `Browser preflight failed: ${why}. The agent did not start.` }])
+  })
+
+  test('the worker package prompt includes the browser path alongside standing instructions', () => {
+    const note = `Use ${JSON.stringify(executable)} as the headless browser executable.`
+    const prompt = composeSystemPrompt([{ path: 'WORKER.md', data: Buffer.from('Report the test outcome.') }], '/work/package', false, note)
+    expect(prompt).toContain('Report the test outcome.')
+    expect(prompt).toContain(note)
   })
 })
