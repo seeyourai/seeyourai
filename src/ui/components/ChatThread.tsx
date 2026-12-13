@@ -92,8 +92,10 @@ import { isNote, outcomeStore, placeNotes } from '../permission-outcomes.ts'
 import { PermissionOutcome } from './PermissionPrompts.tsx'
 
 /** One message body: text runs (code blocks set apart, addresses linked when `links`) and attachments, in order. */
-export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false, markdown = false }: {
+export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false, markdown = false, fromAgent }: {
   bot: string; text: string
+  /** The sender's display name on messages sent by an agent. */
+  fromAgent?: string
   /** A picture or video was tapped: its address. */
   onOpen?: (url: string) => void; onLoad?: () => void
   /** A picture or video the browser could not show (drawn as a file bubble instead). */
@@ -127,15 +129,16 @@ export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false
             </div>
           )
         }
-        return <FileOrPreview key={i} part={p} />
+        return <FileOrPreview key={i} part={p} fromAgent={fromAgent} />
       })}
     </>
   )
 }
 
 /** A message's already-split attachments (a Telegram message's): pictures inline (2+ as an album), videos as players, other files to download. */
-function MediaParts({ parts, onOpen, onLoad, onBroken }: {
+function MediaParts({ parts, onOpen, onLoad, onBroken, fromAgent }: {
   parts: ChatPart[]; onOpen: (url: string) => void; onLoad: () => void; onBroken: (url: string) => void
+  fromAgent?: string
 }) {
   const media = { onOpen, onLoad, onBroken }
   return (
@@ -145,7 +148,7 @@ function MediaParts({ parts, onOpen, onLoad, onBroken }: {
         const p = b.part
         if (p.kind === 'image') return <PictureBlock key={i} part={p} {...media} />
         if (p.kind === 'video') return <VideoBlock key={i} part={p} {...media} />
-        return <FileOrPreview key={i} part={p as Exclude<ChatPart, { kind: 'text' }>} />
+        return <FileOrPreview key={i} part={p as Exclude<ChatPart, { kind: 'text' }>} fromAgent={fromAgent} />
       })}
     </>
   )
@@ -899,7 +902,8 @@ function MessageRow({
             } : gestures.onClick}>
             {quote && <QuoteHeader quote={quote} onTap={onQuote} />}
             {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
-            {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} markdown={line.direction === 'out'} />}
+            {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links}
+              markdown={line.direction === 'out'} fromAgent={line.direction === 'out' ? botLabel : undefined} />}
             <div className="chat-meta tiny faint">
               <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{isWaiting ? (
                 <> · <span className="chat-waiting-meta inline-flex items-center gap-1" data-testid="chat-waiting-meta"><ClockIcon aria-hidden="true" className="chat-clock size-3" /><span>{stateWord(pending!)}</span></span></>
@@ -974,7 +978,8 @@ export function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken
       <div className="chat-col">
         <div className="chat-bubble min-w-0 wrap-anywhere">
           {item.text && <RichText text={item.text} bot={bot} markdown={item.direction === 'out'} />}
-          {parts.length > 0 && <MediaParts parts={parts} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} />}
+          {parts.length > 0 && <MediaParts parts={parts} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad}
+            fromAgent={item.direction === 'out' ? botLabel : undefined} />}
           {gone.length > 0 && <div className="chat-other-files tiny faint">{gone.map(m => `📎 ${m.name} ${goneNote(m)}`).join(', ')}</div>}
           {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
           <div className="chat-meta tiny faint">

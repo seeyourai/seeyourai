@@ -12,6 +12,7 @@ import { parseSurface, type Surface } from './surface.ts'
 import { parseSource, SourceError, sourceThreadId, type MessageSource } from './message-source.ts'
 import { senderHeader, type Sender } from './sender.ts'
 import { isReplyTo } from './chat-reply.ts'
+import { HTML_ATTACHMENT_HEADERS, HTML_ATTACHMENT_QUERY, isHtmlAttachment, isHtmlAttachmentFrame } from './html-attachment.ts'
 import { foldMessages, isReactionEmoji } from './chat-reactions.ts'
 import { normalizeQuery, SEARCH_LIMIT, SNIPPET_CHARS, type SearchHit } from './chat-search.ts'
 import { HOST_CALL } from '../access/host-credential.ts'
@@ -208,6 +209,11 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
       const segs = rest === '' ? [] : rest.split('/').map(s => {
         try { return decodeURIComponent(s) } catch { throw new ProxyError(400, 'bad path encoding') }
       })
+      const attachment = segs.length === 2 && segs[0] === 'attachments'
+      const page = attachment && url.search === `?${HTML_ATTACHMENT_QUERY}`
+      if (page && !isHtmlAttachmentFrame(req.headers)) {
+        throw new ProxyError(400, 'open this HTML attachment in the dashboard viewer')
+      }
       const tidOk = (t: string | undefined): t is string => !!t && THREAD_RE.test(t)
       const peer = await target(addr.host)
       const where = `remote host '${peer.name}'`
@@ -271,24 +277,32 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
         throw new ProxyError(404, `unknown chat path '${rest}'`)
       }
       // attachments/<id>
-      if (segs.length === 2 && segs[0] === 'attachments') {
+      if (attachment) {
         if (m !== 'GET' && m !== 'HEAD') throw new ProxyError(405, 'GET only')
         const id = segs[1]!
         if (!ATTACHMENT_RE.test(id)) throw new ProxyError(400, 'bad attachment id')
+        if (page && !isHtmlAttachment(id)) throw new ProxyError(400, 'bad HTML attachment id')
         const headers: Record<string, string> = {}
         const range = req.headers.get('range')
-        if (range && /^bytes=\d*-\d*$/.test(range.trim())) headers.range = range.trim()
+        if (!page && range && /^bytes=\d*-\d*$/.test(range.trim())) headers.range = range.trim()
         // Always GET upstream (the chat route there is GET-only); a HEAD just drops the body.
-        const res = await call(peer, addr.bot, ['attachments', id], { headers })
+        const res = await call(peer, addr.bot, ['attachments', id], {
+          headers, query: page ? new URLSearchParams(HTML_ATTACHMENT_QUERY) : undefined,
+        })
         if (res.status >= 300 && res.status < 400) throw new ProxyError(502, `${where} answered with a redirect, which is not followed`)
         if (!res.ok && res.status !== 416) throw await mapRemoteFailure(res, where)
+        if (page && (res.status !== 200 || res.headers.get('content-type') !== HTML_ATTACHMENT_HEADERS['content-type'] ||
+            res.headers.get('content-security-policy') !== HTML_ATTACHMENT_HEADERS['content-security-policy'])) {
+          await res.body?.cancel().catch(() => {})
+          throw new ProxyError(502, `${where} did not serve a sandboxed HTML preview`)
+        }
         const len = Number(res.headers.get('content-length'))
         if (Number.isFinite(len) && len > maxDownload) {
           await res.body?.cancel().catch(() => {})
           throw new ProxyError(413, `the attachment is larger than this host relays (${maxDownload} bytes)`)
         }
-        // Our own safety headers: the file is served from this origin, so it must be inert here.
-        const out = new Headers({
+        // Use this dashboard's policy for both the opaque page and the ordinary attachment.
+        const out = new Headers(page ? HTML_ATTACHMENT_HEADERS : {
           'content-type': safeContentType(res.headers.get('content-type')),
           'x-content-type-options': 'nosniff',
           'content-security-policy': 'sandbox; default-src \'none\'; img-src \'self\' data:; media-src \'self\'; style-src \'unsafe-inline\'',

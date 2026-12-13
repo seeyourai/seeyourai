@@ -5,10 +5,13 @@
 // a `download` attribute (safeDownloadName), never HTML.
 
 import { useEffect, useRef, useState } from 'react'
+import { FileCodeIcon, XIcon } from 'lucide-react'
 import type { Attachment } from '../../lib/channels/chat-markers.ts'
+import { HTML_ATTACHMENT_QUERY, isHtmlAttachment } from '../../lib/channels/html-attachment.ts'
 import { albumLayout, type ImagePart } from '../chat-media.ts'
 import { capText, codeLang, collapsedText, extLabel, fileIcon, looksBinary, PREVIEW_MAX_BYTES, previewKind, safeDownloadName, type PreviewKind } from '../chat-files.ts'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { CodeBlock } from './CodeBlock.tsx'
 import { Markdown } from './Markdown.tsx'
 import { bytes } from '../format.ts'
@@ -145,12 +148,77 @@ export async function fetchText(url: string, signal: AbortSignal, fetcher: typeo
   return { ...capText(all, PREVIEW_MAX_BYTES, Number.isFinite(total) && total > PREVIEW_MAX_BYTES), binary: looksBinary(all) }
 }
 
-/** A file in a message: a text or Markdown file gets a collapsed preview above its download bubble; any other file is only the bubble. */
-export function FileOrPreview({ part }: { part: FilePart }) {
+/** A file in a message: a page card, a text preview, or a download bubble. */
+export function FileOrPreview({ part, fromAgent }: { part: FilePart; fromAgent?: string }) {
   // The stored name's extension decides (the label is only what the sender called it).
+  if (fromAgent !== undefined && isHtmlAttachment(part.name)) return <HtmlAttachmentCard part={part} agentName={fromAgent} />
   const kind = previewKind(part.name)
   if (!kind || part.size === 0) return <FileBubble part={part} />
   return <TextPreview part={part} kind={kind} />
+}
+
+export function HtmlAttachmentFrame({ part }: { part: FilePart }) {
+  const loads = useRef(0)
+  const [mode, setMode] = useState<'page' | 'closed' | 'source'>('page')
+  if (mode !== 'page') {
+    return (
+      <div className="min-h-0 overflow-auto p-3">
+        <p role="status" className="mb-2">This page tried to leave, so it was closed.</p>
+        <Button type="button" variant="outline" aria-expanded={mode === 'source'}
+          onClick={() => setMode(mode === 'source' ? 'closed' : 'source')}>
+          {mode === 'source' ? 'Hide source' : 'View source'}
+        </Button>
+        {mode === 'source' && <TextPreview part={part} kind="code" />}
+      </div>
+    )
+  }
+  return <iframe className="block size-full min-h-0 border-0 bg-[#fff]" title={labelOf(part)}
+    src={`${part.url}?${HTML_ATTACHMENT_QUERY}`} sandbox="allow-scripts" referrerPolicy="no-referrer"
+    onLoad={() => { if (++loads.current > 1) setMode('closed') }} />
+}
+
+function HtmlAttachmentCard({ part, agentName }: { part: FilePart; agentName: string }) {
+  const [showSource, setShowSource] = useState(false)
+  const label = labelOf(part)
+  return (
+    <div className="min-w-0 max-w-full" onClick={e => e.stopPropagation()}>
+      <div className="my-1 grid w-fit max-w-full gap-2 rounded-card border border-solid border-line bg-surface p-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <FileCodeIcon className="size-5 shrink-0 text-dim" aria-hidden="true" />
+          <div className="min-w-0">
+            <div className="truncate font-semibold" title={label}>{label}</div>
+            <div className="text-xs text-dim">{part.size !== undefined ? bytes(part.size) : 'HTML'}</div>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button type="button" variant="outline">Open page</Button>
+            </DialogTrigger>
+            <DialogContent showCloseButton={false}
+              className="top-0 left-0 h-dvh w-full max-w-none sm:max-w-none translate-x-0 translate-y-0 grid-rows-[auto_minmax(0,1fr)] gap-0 rounded-none p-0">
+              <div className="flex min-w-0 items-center justify-between gap-2 border-b border-solid border-line pt-[max(4px,var(--safe-top))] pr-[max(8px,var(--safe-right))] pb-1 pl-[max(12px,var(--safe-left))]">
+                <div className="min-w-0">
+                  <DialogTitle className="truncate" title={label}>{label}</DialogTitle>
+                  <DialogDescription className="mt-1 text-xs">Page from {agentName}. It can't use your dashboard; don't type passwords here.</DialogDescription>
+                </div>
+                <DialogClose asChild>
+                  <Button type="button" variant="ghost" size="icon-lg" aria-label="Close page">
+                    <XIcon aria-hidden="true" />
+                  </Button>
+                </DialogClose>
+              </div>
+              <HtmlAttachmentFrame part={part} />
+            </DialogContent>
+          </Dialog>
+          <Button type="button" variant="ghost" aria-expanded={showSource} onClick={() => setShowSource(v => !v)}>
+            {showSource ? 'Hide source' : 'View source'}
+          </Button>
+        </div>
+      </div>
+      {showSource && <TextPreview part={part} kind="code" />}
+    </div>
+  )
 }
 
 /** The bot in a stored attachment's address (`/api/chat/<bot>/...`), percent-decoded (a bot on another computer is `name%40host`). */
@@ -178,7 +246,7 @@ function TextPreview({ part, kind }: { part: FilePart; kind: PreviewKind }) {
   return (
     <div className="chat-textfile" ref={box}>
       {got && got !== 'failed' && !got.binary && got.text.trim()
-        ? <TextPreviewBody name={label} kind={kind} text={got.text} cut={got.cut} expanded={open} onToggle={() => setOpen(o => !o)} ownBot={botOfAttachmentUrl(part.url)} />
+        ? <TextPreviewBody name={isHtmlAttachment(part.name) ? part.name : label} kind={kind} text={got.text} cut={got.cut} expanded={open} onToggle={() => setOpen(o => !o)} ownBot={botOfAttachmentUrl(part.url)} />
         : null}
       <FileBubble part={part} />
     </div>
