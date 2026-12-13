@@ -1249,11 +1249,11 @@ import type { AccessInfo } from './access-banner.ts'
 export type { AccessInfo }
 export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean; approvedDevice?: boolean }
 
-export interface InstanceBrief { id: string; agent: string; task: string; /** Its short name (always sent by the server). */ title?: string; state: 'running' | 'ended'; created: number; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string }
+export interface InstanceBrief { id: string; agent: string; task: string; /** Its short name (always sent by the server). */ title?: string; state: 'running' | 'ended'; created: number; /** The version it started on (absent: unknown). */ startedOn?: string; /** The clone that replaced it after a restart. */ restartedAs?: string; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string }
 
 export const api = {
   /** The running instances (copies you can talk to) of an agent. */
-  instances: (bot: string) => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}`),
+  instances: (bot: string) => getJSON<{ isOwner: boolean; now: number; version?: string; instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}`),
   archivedClones: (bot: string) => getJSON<{ instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}&recent=1`),
   /** Every running clone of every agent (the left list's rows). */
   allInstances: () => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>('/api/instances'),
@@ -1263,6 +1263,8 @@ export const api = {
   cloneTerminal: (id: string) => getJSON<{ id: string; text: string }>(`/api/instances/${encodeURIComponent(id)}/terminal`),
   /** The owner's End button. */
   endInstance: (id: string) => postJSON<{ ok: true; id: string }>(`/api/instances/${encodeURIComponent(id)}/end`, {}),
+  /** The owner's Restart on an older clone: a new clone with the same task and card, forked from its session. */
+  restartInstance: (id: string) => postJSON<{ ok: true; id: string; instance: string; forked: boolean }>(`/api/instances/${encodeURIComponent(id)}/restart`, {}),
   /** A message typed to an instance: sent in its own thread, which the dashboard types into its pane. */
   sayToInstance: async (bot: string, thread: string, text: string) => {
     const r = await postJSON<{ ok: true; undelivered?: string }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text })

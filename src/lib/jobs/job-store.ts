@@ -231,6 +231,10 @@ export interface JobClone {
   thread: string
   tool?: string
   forkSession?: string
+  /** The seeyourai version it started on (absent: unknown). */
+  startedOn?: string
+  /** The id of the clone that replaced it when it was restarted. */
+  restartedAs?: string
   /** The Claude Code session its own transcript is (reported by its Stop hook with its first reply): how its spend is told from the agent's. */
   sessionId?: string
   questions: { id: string; text: string; at: number; answer?: string }[]
