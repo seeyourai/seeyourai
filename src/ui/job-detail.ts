@@ -30,3 +30,14 @@ export const fetchCommandFor = (id: string, checkout: string): string => `seeyou
 
 /** "3 commits" for the line above the command. */
 export const commitsWords = (n: number): string => `${n} commit${n === 1 ? '' : 's'}`
+
+/** When a clone last replied (ms): the newest line the clone itself wrote in its thread (not the owner's, not a side message to its original). Null = none yet. */
+export function cloneLastReply(lines: readonly { direction: string; ts: string; side?: string }[]): number | null {
+  let best: number | null = null
+  for (const l of lines) {
+    if (l.direction !== 'out' || l.side) continue
+    const t = Date.parse(l.ts)
+    if (!Number.isNaN(t) && (best === null || t > best)) best = t
+  }
+  return best
+}

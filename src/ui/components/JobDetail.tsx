@@ -9,8 +9,9 @@ import { usePoll } from '../hooks.ts'
 import { Link } from './bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
 import { copyText } from '../copy-text.ts'
-import { canSay, commitsWords, eventText, fetchCommandFor, jobEnded, openQuestions } from '../job-detail.ts'
+import { canSay, cloneLastReply, commitsWords, eventText, fetchCommandFor, jobEnded, openQuestions } from '../job-detail.ts'
 import { computerLabel, withRunRecord } from '../../lib/jobs/run-record.ts'
+import { cloneHref } from '../clones.ts'
 import { awayLine, runDuration, runLine, runState } from '../run-rows.ts'
 import { manifestView } from '../../lib/jobs/package-manifest.ts'
 import { PackageBody } from './BotPackage.tsx'
@@ -73,13 +74,15 @@ function FetchCommand({ job, copy }: { job: JobFull; copy: JobDetailActions['cop
 }
 
 /** The view from known data (the tests and the pictures draw it the same way). */
-export function JobDetailView({ job: raw, events, actions, now = Date.now() }: { job: JobFull; events: JobEventView[]; actions: JobDetailActions; now?: number }) {
+export function JobDetailView({ job: raw, events, actions, now = Date.now(), lastReply }: { job: JobFull; events: JobEventView[]; actions: JobDetailActions; now?: number; /** A clone: when it last replied (ms); null/absent = no reply yet. */ lastReply?: number | null }) {
   const job = withRunRecord(raw) as JobFull
   const st = runState(job)
   const ended = jobEnded(job)
   const open = openQuestions(job)
   const dur = runDuration(job, now)
   const away = awayLine(job, now)
+  const clone = job.clone
+  const replied = lastReply ? relative(new Date(lastReply).toISOString()) : null
   const log = useRef<HTMLDivElement>(null)
   useEffect(() => { if (!ended && log.current) log.current.scrollTop = log.current.scrollHeight }, [events.length, ended])
   const [cancelling, setCancelling] = useState(false)
@@ -90,7 +93,7 @@ export function JobDetailView({ job: raw, events, actions, now = Date.now() }: {
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={st.tone} data-testid="job-state">{st.text}</Badge>
           <span className="text-sm" data-testid="job-worker">on <Link to={computerHref(job.worker)} className="linkish">{computerLabel(job.worker)}</Link></span>
-          {dur && <span className="text-sm text-muted-foreground" data-testid="job-duration">{ended ? 'took' : 'running'} {dur}</span>}
+          {dur && <span className="text-sm text-muted-foreground" data-testid="job-duration">{clone && !ended ? (replied ? `open · idle since ${replied}` : 'open') : `${ended ? 'took' : 'running'} ${dur}`}</span>}
         </div>
         <span className="text-xs text-muted-foreground">{runLine(job, now)}</span>
         {away && <span className="text-xs text-warn">{away}</span>}
@@ -119,13 +122,24 @@ export function JobDetailView({ job: raw, events, actions, now = Date.now() }: {
           ? <Block title="Commits" testid="job-commits"><p className="m-0 text-sm text-warn">{job.bundleExpired ? 'Its commits were kept two weeks and have been removed.' : job.commitsLost}</p></Block>
           : null}
 
-      <Block title={ended ? 'Log' : 'Log (live)'} testid="job-log">
-        {events.length === 0
-          ? <p className="m-0 text-sm text-muted-foreground">Nothing in the log yet.</p>
-          : <div ref={log} className="max-h-72 overflow-y-auto rounded-lg bg-muted p-2.5 font-mono text-xs" tabIndex={0} aria-label="Event log">
-              {events.map((e, i) => <div key={i} className={`[overflow-wrap:anywhere] ${e.type === 'error' ? 'text-destructive' : e.type === 'tool' ? 'text-muted-foreground' : ''}`} data-testid="job-event">{eventText(e)}</div>)}
-            </div>}
-      </Block>
+      {clone
+        ? (
+          <Block title="Conversation" testid="job-conversation">
+            {job.agent
+              ? <Link to={cloneHref(job.agent, clone.id)} className="linkish text-sm" data-testid="job-conversation-link">Open this clone's chat</Link>
+              : <p className="m-0 text-sm text-muted-foreground">Its chat is on the agent's page.</p>}
+            <p className="m-0 text-xs text-muted-foreground" data-testid="job-last-activity">{replied ? `Last activity: replied ${replied}` : 'Last activity: no reply yet'}</p>
+          </Block>
+        )
+        : (
+          <Block title={ended ? 'Log' : 'Log (live)'} testid="job-log">
+            {events.length === 0
+              ? <p className="m-0 text-sm text-muted-foreground">Nothing in the log yet.</p>
+              : <div ref={log} className="max-h-72 overflow-y-auto rounded-lg bg-muted p-2.5 font-mono text-xs" tabIndex={0} aria-label="Event log">
+                  {events.map((e, i) => <div key={i} className={`[overflow-wrap:anywhere] ${e.type === 'error' ? 'text-destructive' : e.type === 'tool' ? 'text-muted-foreground' : ''}`} data-testid="job-event">{eventText(e)}</div>)}
+                </div>}
+          </Block>
+        )}
 
       {job.package && (
         <Block title="Package it was given" testid="job-package">
@@ -146,7 +160,7 @@ export function JobDetailView({ job: raw, events, actions, now = Date.now() }: {
         <div className="flex flex-col gap-1.5">
           <Button type="button" variant="destructive" size="sm" className="self-start" data-testid="job-cancel" disabled={cancelling || !!job.cancelRequested}
             onClick={async () => { setCancelling(true); setErr(null); try { await actions.cancel() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setCancelling(false) } }}>
-            {job.cancelRequested ? 'Cancelling…' : 'Cancel this run'}
+            {job.cancelRequested ? 'Cancelling…' : clone ? 'End this clone' : 'Cancel this run'}
           </Button>
           {err && <p className="m-0 text-xs text-warn" role="status">{err}</p>}
         </div>
@@ -173,6 +187,8 @@ function Body({ id }: { id: string }) {
   const poll = usePoll(() => api.jobDetail(id), live ? 3_000 : 30_000, [id], true)
   const job = poll.data?.job
   useEffect(() => { if (job) setLive(!jobEnded(job)) }, [job?.status])
+  const clone = job?.clone
+  const thread = usePoll(async () => (clone?.thread && job?.agent ? (await api.chatThread(job.agent, clone.thread, { limit: 20 })).messages : []), 10_000, [id, clone?.thread, job?.agent])
   if (!job) return <p className="m-0 px-4 text-sm text-muted-foreground">{poll.error ?? 'Loading…'}</p>
   const actions: JobDetailActions = {
     answer: async (q, text) => { await api.answerJob(id, text, q); poll.reload() },
@@ -180,7 +196,7 @@ function Body({ id }: { id: string }) {
     cancel: async () => { await api.cancelJob(id); poll.reload() },
     copy: copyText,
   }
-  return <JobDetailView job={job} events={poll.data?.events ?? []} actions={actions} />
+  return <JobDetailView job={job} events={poll.data?.events ?? []} actions={actions} {...(clone ? { lastReply: cloneLastReply(thread.data ?? []) } : {})} />
 }
 
 /** The sheet: from the right beside a list, from the bottom on a phone. Reads only while open. */

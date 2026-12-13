@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement as h, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { JobEventView, JobFull } from '../src/lib/jobs/run-record.ts'
-import { canSay, eventText, fetchCommandFor, shellWord } from '../src/ui/job-detail.ts'
+import { canSay, cloneLastReply, eventText, fetchCommandFor, shellWord } from '../src/ui/job-detail.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { JobDetailView } = (await ui('components/JobDetail.tsx')) as { JobDetailView: (p: Record<string, unknown>) => ReactElement }
@@ -73,5 +73,42 @@ describe('helpers', () => {
   test('event lines', () => {
     expect(eventText({ type: 'link', url: 'https://example.com/x', label: 'PR' })).toBe('link: https://example.com/x (PR)')
     expect(eventText({ type: 'progress', text: 'half way' })).toBe('half way')
+  })
+})
+
+describe('JobDetailView for a clone', () => {
+  const clone: JobFull = { ...base, id: 'j-cc22dd', instance: 'i-0000abcd', interactive: true, clone: { id: 'i-0000abcd', thread: 'clone-i-0000abcd' } } as JobFull
+  const drawClone = (extra: Record<string, unknown>) => renderToStaticMarkup(h(JobDetailView, { job: clone, events: [], actions, now: NOW, ...extra }))
+
+  test('shows the conversation link, the last reply, "open", and End this clone; no empty log', () => {
+    const html = drawClone({ lastReply: NOW - 5 * 60_000 })
+    expect(html).toContain('Conversation')
+    expect(html).toContain('href="/bot/helperbot/clone/i-0000abcd"')
+    expect(html).toContain('Last activity: replied')
+    expect(html).toContain('open · idle since')
+    expect(html).toContain('End this clone')
+    expect(html).not.toContain('Nothing in the log yet')
+    expect(html).not.toContain('job-log')
+    expect(html).not.toContain('running 9m')
+  })
+  test('no reply yet says so', () => {
+    const html = drawClone({ lastReply: null })
+    expect(html).toContain('no reply yet')
+    expect(html).toContain('>open<')
+  })
+  test('a normal job keeps its log and Cancel', () => {
+    const html = draw(base)
+    expect(html).toContain('Log (live)')
+    expect(html).toContain('Cancel this run')
+    expect(html).not.toContain('job-conversation')
+  })
+  test('cloneLastReply: newest line the clone wrote, not the owner or a side message', () => {
+    const lines = [
+      { direction: 'in', ts: '2026-12-02T14:00:00Z' },
+      { direction: 'out', ts: '2026-12-02T14:10:00Z' },
+      { direction: 'out', ts: '2026-12-02T14:20:00Z', side: 'to-original' },
+    ]
+    expect(cloneLastReply(lines)).toBe(Date.parse('2026-12-02T14:10:00Z'))
+    expect(cloneLastReply([{ direction: 'in', ts: '2026-12-02T14:00:00Z' }])).toBeNull()
   })
 })

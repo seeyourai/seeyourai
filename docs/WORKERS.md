@@ -779,6 +779,7 @@ seeyourai worker agent demo-linux start helperbot
 
 - `seeyourai job cancel <id>`: the worker hears about it on its next heartbeat (within about 10
   seconds) and kills the job and everything the job started.
+- A clone's run panel has no event log (a clone is a live session, and its record is its conversation). It shows a Conversation section instead: a link to the clone's chat, when it last replied (or "no reply yet"), "open · idle since 5m ago" in place of a running timer, and "End this clone" in place of Cancel.
 - A worker that goes quiet for a minute ends its job as failed ("the worker disconnected").
 - A job queued for a worker that is not connected waits for it, and its run row says so ("Waiting
   for demo-linux to connect"); it runs when the worker is back. When nobody named a computer, a
