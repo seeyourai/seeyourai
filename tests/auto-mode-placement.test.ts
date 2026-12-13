@@ -45,15 +45,15 @@ test('AUTO_MODE is off by default and low credit reshuffles only in fixed mode',
   const low = { ...codex, windows: [window(93, 0.5)] }
   const candidates = [on(low, 'demo-linux', { lowCredit: { codex: '7% left' } }), on(grok)]
   expect(pickPlacement(workhorse, candidates)).toMatchObject({ harness: 'grok' })
-  expect(pickPlacement(workhorse, candidates, TIER_ROUTES, state([low, grok], { settings: { caps: { [low.name]: 98 } } })))
+  expect(pickPlacement(workhorse, candidates, TIER_ROUTES, state([low, grok])))
     .toMatchObject({ harness: 'codex' })
 })
 
 test('urgency combines room and time, and the pick names the plan and reset', () => {
   expect(place([grok, codex], {}, { tier: 'small' })).toMatchObject({
-    harness: 'codex', reason: expect.stringContaining('spare-codex resets at 16:40 UTC with 40% to use'),
+    harness: 'codex', reason: expect.stringContaining('spare-codex resets at 16:40 UTC with 50% to use'),
   })
-  const moreRoom = { ...grok, windows: [window(25, 3)] }
+  const moreRoom = { ...grok, windows: [window(22, 3)] }
   expect(place([codex, moreRoom])).toMatchObject({ harness: 'grok' })
 })
 
@@ -67,7 +67,8 @@ test('owner order wins over urgency and best-plan reservation, with and without 
 
 test('the cap blocks even the first-ranked plan, while a spent window remains out of credit', () => {
   const capped = { ...claude, windows: [window(95, 2)] }
-  const options = { settings: { order: [claude.name] } }
+  const options = { settings: { order: [claude.name], caps: { [claude.name]: 95 } } }
+  expect(place([capped])).toMatchObject({ harness: 'claude' })
   expect(place([capped, codex], options)).toMatchObject({
     harness: 'codex', reason: expect.stringContaining('work-claude kept at its cap of 95%'),
   })
@@ -88,8 +89,41 @@ test('Small and Workhorse reserve a best plan unless it is at least 15 points be
       harness: 'claude', reason: expect.stringContaining('work-claude has spare capacity'),
     })
   }
-  expect(place([hardWork, slow], {}, { tier: 'flagship' })).toMatchObject({ harness: 'claude', model: 'opus' })
   expect(place([hardWork])).toMatchObject({ harness: 'claude' })
+})
+
+test('Small and Workhorse use a known small plan first after holds and owner rank', () => {
+  const small = { ...codex, size: 'small' as const, windows: [window(99, 120)] }
+  const normal = { ...grok, windows: [window(10, 1)] }
+  for (const tier of ['small', 'workhorse']) {
+    expect(place([normal, claude, small], {}, { tier })).toMatchObject({
+      harness: 'codex', reason: expect.stringContaining('spare-codex is a small plan used first'),
+    })
+    expect(place([normal, claude, small], { settings: { order: [normal.name] } }, { tier }))
+      .toMatchObject({ harness: 'grok' })
+    expect(place([normal, claude, small], { settings: { caps: { [small.name]: 99 } } }, { tier }))
+      .toMatchObject({ harness: 'grok', reason: expect.stringContaining('spare-codex kept at its cap of 99%') })
+  }
+})
+
+test('Flagship and Frontier prefer the best plans after holds and owner rank', () => {
+  const another = pool('spare-claude', 'claude-code', { size: 'small', windows: [window(10, 0.5)] })
+  const best = { ...claude, windows: [window(90, 24)] }
+  const candidates = [on(best, 'demo-linux', { busy: 1 }), on(another, 'demo-host')]
+  for (const tier of ['flagship', 'frontier']) {
+    const pick = (options: Partial<AutoPlacement> = {}) =>
+      pickPlacement({ tier }, candidates, TIER_ROUTES, state([best, another], options))
+    expect(pick()).toMatchObject({
+      tier, computer: 'demo-linux', reason: expect.stringContaining('work-claude is preferred for hard work'),
+    })
+    expect(pick({ settings: { order: [another.name] } })).toMatchObject({ tier, computer: 'demo-host' })
+    expect(pick({ settings: { caps: { [best.name]: 90 }, order: [best.name] } })).toMatchObject({ tier, computer: 'demo-host' })
+    expect(pick({ settings: { hardWork: [best.name, another.name] } })).toMatchObject({ tier, computer: 'demo-host' })
+    expect(pickPlacement({ tier }, candidates)).toMatchObject({ tier, computer: 'demo-host' })
+  }
+  const unknown = [claude, codex].map(plan => ({ ...plan, windows: [] }))
+  expect(place(unknown, { settings: { hardWork: [codex.name] } }, { tier: 'flagship' }))
+    .toMatchObject({ harness: 'codex', tier: 'flagship' })
 })
 
 test('known wins at the same rank, stale and small unknown plans can still run, and a second open job is held', () => {
@@ -99,18 +133,31 @@ test('known wins at the same rank, stale and small unknown plans can still run, 
   const small = { ...stale, size: 'small' as const }
   expect(place([small, claude])).toMatchObject({ harness: 'claude' })
   expect(place([small])).toMatchObject({ harness: 'codex', reason: expect.stringContaining('spare-codex has an unknown meter') })
-  expect(place([stale], { openJobs: new Map([[stale.id, 1]]) })).toMatchObject({
+  expect(place([small], { openJobs: new Map([[small.id, 1]]) })).toMatchObject({
     ok: false, error: expect.stringContaining('spare-codex has an unknown meter and a job already open'),
   })
 })
 
-test('all unknown falls back to fixed route order, while keeping the one-job hold', () => {
+test('all unknown keeps owner rank and the one-job hold, with fixed route order for ties', () => {
   const unknownPlans = [codex, grok].map(plan => ({ ...plan, windows: [] }))
   const settings = { order: [grok.name, codex.name] }
   expect(place(unknownPlans, { settings })).toMatchObject({
+    harness: 'grok', reason: expect.stringContaining('demo-grok comes first in the plan order'),
+  })
+  expect(place(unknownPlans, { settings, openJobs: new Map([[grok.id, 1]]) })).toMatchObject({ harness: 'codex' })
+  expect(place(unknownPlans, { settings: { order: ['*'] } })).toMatchObject({
     harness: 'codex', reason: expect.stringContaining('using the fixed route order'),
   })
-  expect(place(unknownPlans, { settings, openJobs: new Map([[codex.id, 1]]) })).toMatchObject({ harness: 'grok' })
+})
+
+test('all unknown puts a small plan last within its owner rank', () => {
+  const small = { ...codex, windows: [], size: 'small' as const }
+  const other = { ...grok, windows: [] }
+  expect(place([small, other])).toMatchObject({
+    harness: 'grok', reason: expect.stringContaining('spare-codex is a small plan with an unknown meter'),
+  })
+  expect(place([small, other], { settings: { order: [small.name] } })).toMatchObject({ harness: 'codex' })
+  expect(place([small, other], { openJobs: new Map([[other.id, 1]]) })).toMatchObject({ harness: 'codex' })
 })
 
 test('routes without a plan sort after metered plans and hold one job per computer and tool', () => {
@@ -136,10 +183,10 @@ test('shared plan reservations change urgency and skip every computer at the cap
   expect(pickPlacement(workhorse, candidates, TIER_ROUTES, state([codex, close]))).toMatchObject({ harness: 'codex' })
   expect(pickPlacement(workhorse, candidates, TIER_ROUTES, state([codex, close], { openJobs: new Map([[codex.id, 1]]) })))
     .toMatchObject({ harness: 'grok' })
-  expect(pickPlacement(workhorse, candidates, TIER_ROUTES, state([codex, grok], { openJobs: new Map([[codex.id, 13]]) })))
+  expect(pickPlacement(workhorse, candidates, TIER_ROUTES, state([codex, grok], { openJobs: new Map([[codex.id, 16]]) })))
     .toMatchObject({ harness: 'codex' })
-  expect(pickPlacement(workhorse, candidates, TIER_ROUTES, state([codex, grok], { openJobs: new Map([[codex.id, 14]]) })))
-    .toMatchObject({ harness: 'grok', reason: expect.stringContaining('spare-codex kept at its cap of 90%') })
+  expect(pickPlacement(workhorse, candidates, TIER_ROUTES, state([codex, grok], { openJobs: new Map([[codex.id, 17]]) })))
+    .toMatchObject({ harness: 'grok', reason: expect.stringContaining('spare-codex kept at its cap of 100%') })
 })
 
 test('equal plan standing uses worker, load, and name across routes', () => {
@@ -330,13 +377,60 @@ test('the API-key window sums billed jobs since the start and uses expiry for it
     windows: [{ pct: 25, remainingPct: 75, resetsAt: iso(expiry), durationMs: 24 * HOUR }] })
   expect(planStanding(plan, 'sonnet', 0, {}, NOW).behind).toBeCloseTo((NOW - start) / (expiry - start) * 100 - 25)
   expect(planStanding(plan, 'sonnet', 0, { caps: { 'api-key': 25 } }, NOW)).toMatchObject({ held: true, outOfCredit: false })
-  expect(planStanding(plan, 'sonnet', 0, {}, NOW)).toMatchObject({ held: false, room: 25 })
+  expect(planStanding(plan, 'sonnet', 0, {}, NOW)).toMatchObject({ held: false, room: 75 })
   expect(build(start - 1)).toBeNull()
   expect(build(expiry)).toBeNull()
   expect(build(expiry + 1)).toBeNull()
   const decimal = apiKeyPlan({ ...parsed.budget, amountUsd: 1.6 },
     [0.1, 0.7].map(costUsd => ({ billing: 'api-key', createdAt: NOW, costUsd })), [], {}, NOW)!
-  expect(planStanding(decimal, 'sonnet', 0, {}, NOW)).toMatchObject({ held: true, room: 0 })
+  expect(planStanding(decimal, 'sonnet', 0, { caps: { 'api-key': 50 } }, NOW)).toMatchObject({ held: true, room: 0 })
+})
+
+const keyBudget = (hoursLeft: number, windowHours: number) => {
+  const expiresAt = NOW + hoursLeft * HOUR
+  return apiKeyPlan({ amountUsd: 20, expiresAt, startsAt: expiresAt - windowHours * HOUR },
+    [{ billing: 'api-key', createdAt: NOW, costUsd: 5 }], ['demo-linux'], {}, NOW)!
+}
+
+const keyWorkhorse = { ...workhorse, allowApiKey: true }
+
+test('api-key is held while a subscription can run the tier, even with first owner rank', () => {
+  const key = keyBudget(48, 72)
+  const choose = (plan: Plan) => pickPlacement(keyWorkhorse, [on(plan)], TIER_ROUTES,
+    state([plan, key], { settings: { order: [key.name] } }))
+  const pick = choose(claude)
+  expect(pick).toMatchObject({
+    reason: expect.stringContaining('api-key is kept until the subscription plans for this tier are used up'),
+  })
+  expect(pick).not.toHaveProperty('runner')
+  expect(choose({ ...claude, windows: [] })).not.toHaveProperty('runner')
+})
+
+test('api-key can run when all subscriptions for the tier are out, held, or unavailable', () => {
+  const key = keyBudget(48, 72)
+  const spent = { ...claude, windows: [window(100, 2)] }
+  const spentCodex = { ...codex, windows: spent.windows }
+  expect(pickPlacement(keyWorkhorse, [on(spent), on(spentCodex)], TIER_ROUTES, state([spent, spentCodex, key]))).toMatchObject({
+    tier: 'workhorse', runner: 'agent-sdk',
+    reason: expect.stringContaining('spare-codex is out of credit'),
+  })
+  expect(pickPlacement(keyWorkhorse, [on(spent), on(codex, 'demo-host', { available: false, queueable: true }), on(grok)],
+    TIER_ROUTES, state([spent, codex, grok, key], { settings: { caps: { [grok.name]: 30 } } })))
+    .toMatchObject({ tier: 'workhorse', runner: 'agent-sdk', reason: expect.stringContaining('work-claude is out of credit') })
+})
+
+test('api-key takes precedence inside the deadline for both short and long budget windows', () => {
+  for (const [hoursLeft, windowHours] of [[24, 72], [48, 240]] as const) {
+    const choose = (key: Plan) => pickPlacement(keyWorkhorse, [on(claude)], TIER_ROUTES,
+      state([claude, key], { settings: { order: [claude.name] } }))
+    const atDeadline = keyBudget(hoursLeft, windowHours)
+    const outside = keyBudget(hoursLeft + 1 / HOUR, windowHours)
+    expect(choose(outside)).not.toHaveProperty('runner')
+    expect(choose(atDeadline)).toMatchObject({
+      runner: 'agent-sdk',
+      reason: expect.stringMatching(/^api-key expires at .* UTC with 75% left, so it is used now/),
+    })
+  }
 })
 
 test('owner tier starts can spend the API-key plan, while agent starts and fixed mode use their existing routes', async () => {
@@ -393,7 +487,7 @@ test('owner tier starts can spend the API-key plan, while agent starts and fixed
 
     await configure('on')
     expect(await preview()).toMatchObject({ computer: 'demo-linux', model: 'sonnet', runner: 'agent-sdk',
-      reason: expect.stringContaining('api-key expires on 2026-12-02 at 00:00 UTC with 50% to use') })
+      reason: expect.stringContaining('api-key expires at 2026-12-02 00:00 UTC with 100% left, so it is used now') })
     jobsApiKey = false
     expect(await preview()).not.toHaveProperty('runner')
     jobsApiKey = true
@@ -436,7 +530,7 @@ test('owner tier starts can spend the API-key plan, while agent starts and fixed
     await writeFile(fixedConfig, 'AUTO_MODE=on\nTIER_ROUTES_WORKHORSE=claude:sonnet\n')
     expect(await preview()).not.toHaveProperty('runner')
 
-    await writeFile(fixedConfig, 'AUTO_MODE=on\nAPI_KEY_BUDGET=40, 2026-12-03, 2026-12-01\nPLAN_ORDER=api-key\n')
+    await writeFile(fixedConfig, 'AUTO_MODE=on\nAPI_KEY_BUDGET=40, 2026-12-02, 2026-12-01\n')
     jobsApiKey = false
     await mkdir(join(home, 'job-credentials'))
     await writeFile(computerKeyFile(home), 'helperbot\n', { mode: 0o600 })

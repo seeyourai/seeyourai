@@ -132,14 +132,24 @@ export function pickPlacement(req: PlacementRequest, all: readonly PlacementCand
 
 type RatedPlan = { plan: Plan; standing: PlanStanding }
 
-function planPriority(rated: RatedPlan | undefined, tier: Tier): number {
+function planPriority(rated: RatedPlan | undefined, tier: Tier, anyKnown: boolean): number {
   if (!rated) return 0
   const { plan, standing } = rated
   if (!standing.known && plan.size === 'small') return 2
-  return (tier === 'small' || tier === 'workhorse') && standing.best && !standing.spareBestPlan ? 1 : 0
+  if ((tier === 'small' || tier === 'workhorse') && standing.known && plan.size === 'small') return -2
+  if (!standing.best) return 0
+  if (tier === 'flagship' || tier === 'frontier') return -1
+  return anyKnown && (tier === 'small' || tier === 'workhorse') && !standing.spareBestPlan ? 1 : 0
 }
 
-function planReason(rated: RatedPlan): string {
+function apiKeyNearExpiry(standing: PlanStanding, now: number): boolean {
+  const window = standing.longestWindow
+  if (!window?.resetsAt || window.durationMs === undefined) return false
+  const remainingMs = Date.parse(window.resetsAt) - now
+  return remainingMs > 0 && remainingMs <= Math.max(24 * 3_600_000, window.durationMs * 0.2)
+}
+
+function planReason(rated: RatedPlan, useApiKeyNow: boolean): string {
   const { plan, standing } = rated
   if (!standing.known) return `${plan.name} has an unknown meter`
   const window = standing.longestWindow!
@@ -147,6 +157,7 @@ function planReason(rated: RatedPlan): string {
   if (!Number.isFinite(reset)) return `${plan.name} has ${Math.round(standing.room!)}% to use`
   const room = Math.round(standing.longestRoom!)
   const at = new Date(reset).toISOString()
+  if (useApiKeyNow) return `${plan.name} expires at ${at.slice(0, 10)} ${at.slice(11, 16)} UTC with ${Math.round(window.remainingPct)}% left, so it is used now`
   return plan.id === API_KEY_PLAN_ID
     ? `${plan.name} expires on ${at.slice(0, 10)} at ${at.slice(11, 16)} UTC with ${room}% to use`
     : `${plan.name} resets at ${at.slice(11, 16)} UTC with ${room}% to use`
@@ -241,17 +252,31 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
     const tierOrder = tier ? ladder(tier) : [null]
     for (const level of tierOrder) {
       const group = pairs.filter(p => !tier || p.t.tier === level)
-      const known = group.some(p => p.rated?.standing.known)
+      const keyPairs = group.filter(p => p.t.runner === 'agent-sdk' && !p.held)
+      const keyStanding = keyPairs[0]?.rated?.standing
+      const useApiKeyNow = !!(auto && keyStanding && apiKeyNearExpiry(keyStanding, auto.now))
+      if (apiPlan && keyPairs.length && !useApiKeyNow && group.some(p => !p.held && p.rated && !p.t.runner)) {
+        for (const p of keyPairs) {
+          p.held = true
+          p.reason = `${apiPlan.name} is kept until the subscription plans for this tier are used up`
+        }
+      }
+      const known = group.some(p => p.rated?.standing.known && (!p.t.runner || !p.held))
       const unlistedRank = planOrderRank('', auto?.settings.order ?? [])
       const rank = (p: (typeof group)[number]) => p.rated?.standing.rank ?? unlistedRank
-      group.sort((a, b) => Number(a.held) - Number(b.held) || (known && level ?
-        Number(!!a.unmetered) - Number(!!b.unmetered)
-        || rank(a) - rank(b)
-        || planPriority(a.rated, level) - planPriority(b.rated, level)
-        || Number(!!b.rated?.standing.known) - Number(!!a.rated?.standing.known)
-        || (b.rated?.standing.urgency ?? -Infinity) - (a.rated?.standing.urgency ?? -Infinity)
-        || computerOrder(a.c, b.c)
-        : a.routeIndex - b.routeIndex || computerOrder(a.c, b.c)))
+      const priority = (p: (typeof group)[number]) => level ? planPriority(p.rated, level, known) : 0
+      group.sort((a, b) => Number(a.held) - Number(b.held)
+        || (useApiKeyNow ? Number(!!b.t.runner) - Number(!!a.t.runner) : 0)
+        || (auto && level && (
+          (known ? Number(!!a.unmetered) - Number(!!b.unmetered) : 0)
+          || rank(a) - rank(b)
+          || priority(a) - priority(b)
+        ))
+        || (known
+          ? Number(!!b.rated?.standing.known) - Number(!!a.rated?.standing.known)
+            || (b.rated?.standing.urgency ?? -Infinity) - (a.rated?.standing.urgency ?? -Infinity)
+          : a.routeIndex - b.routeIndex)
+        || computerOrder(a.c, b.c))
       for (const p of group) if (p.reason) blocked.add(p.reason)
       const chosen = group[0]
       if (!chosen || chosen.held) continue
@@ -268,20 +293,24 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       // A route before this one in the owner's order was passed over: say why this one runs instead.
       const before = origin.slice(0, origin.indexOf(t)).filter(x => x.tier === t.tier && passed.has(x))
       if (t.route && before.length) reason = `${passed.get(before[0]!)}, using ${shortName(h)}; ${reason}`
-      if (rated && level) {
-        const details = [planReason(rated)]
-        const next = group.find(p => !p.held && p.rated && p.rated.plan.id !== rated.plan.id)
-        if (!known) details.push('using the fixed route order')
-        else if (next && rank(chosen) < rank(next)) details.push(`${rated.plan.name} comes first in the plan order`)
-        else if (next?.rated && planPriority(next.rated, level) > planPriority(rated, level)) {
-          const { plan, standing } = next.rated
-          details.push(!standing.known && plan.size === 'small' ? `${plan.name} is a small plan with an unknown meter` : `${plan.name} is kept for hard work`)
-        } else if (rated.standing.spareBestPlan && (level === 'small' || level === 'workhorse')) {
+      if (level && (rated || chosen.unmetered)) {
+        const deadlinePick = useApiKeyNow && t.runner === 'agent-sdk'
+        const details = [rated ? planReason(rated, deadlinePick) : chosen.unmetered!]
+        const next = group.find(p => !p.held && (rated
+          ? p.rated?.plan.id !== rated.plan.id && (!known || p.rated)
+          : p.rated || p.routeIndex !== chosen.routeIndex))
+        if (!deadlinePick && next && rank(chosen) < rank(next)) {
+          details.push(rated ? `${rated.plan.name} comes first in the plan order` : 'using the plan order')
+        } else if (!deadlinePick && next && priority(chosen) < priority(next)) {
+          if (priority(next) === 2) details.push(`${next.rated!.plan.name} is a small plan with an unknown meter`)
+          else if (priority(chosen) === -2) details.push(`${rated!.plan.name} is a small plan used first`)
+          else if (priority(chosen) === -1) details.push(`${rated!.plan.name} is preferred for hard work`)
+          else details.push(`${next.rated!.plan.name} is kept for hard work`)
+        } else if (!known) details.push('using the fixed route order')
+        else if (!deadlinePick && rated?.standing.spareBestPlan && (level === 'small' || level === 'workhorse')) {
           details.push(`${rated.plan.name} has spare capacity`)
         }
-        reason = [...details, ...blocked, ...(!c.available || (!next && !blocked.size) ? [reason] : [])].join('; ')
-      } else if (chosen.unmetered) {
-        reason = [chosen.unmetered, ...(!known ? ['using the fixed route order'] : []), ...blocked, reason].join('; ')
+        reason = [...details, ...blocked, ...(!rated || !c.available || (!next && !blocked.size) ? [reason] : [])].join('; ')
       } else if (blocked.size) reason = [...blocked, reason].join('; ')
       return { ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, ...(t.runner ? { runner: t.runner } : {}), reason }
     }
