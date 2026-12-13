@@ -266,10 +266,37 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
   return out
 }
 
+const BOARD_FOLDER = /\bbacklog\/(?:tasks|drafts)\b/
+
+/** Instructions (and their @imports) that name the board's folder: the agent should use the `seeyourai board` command. */
+async function boardFolderFindings(o: CheckOpts): Promise<Finding[]> {
+  const out: Finding[] = []
+  const visited = new Set<string>()
+  const userHome = o.userHome ?? homedir()
+  const visit = async (doc: Document): Promise<void> => {
+    if (visited.has(doc.real) || doc.text.includes(MARKER)) return
+    visited.add(doc.real)
+    const lines = [...markdownLines(doc.text)].filter(l => BOARD_FOLDER.test(l.line)).map(l => l.n)
+    if (lines.length) {
+      const where = relative(o.botDir, doc.file)
+      out.push({ check: 'board', where, text: `names the board folder (line${lines.length === 1 ? '' : 's'} ${lines.slice(0, 5).join(', ')}) instead of the 'seeyourai board' command, so the agent edits card files by hand.`, fix: `In ${where}, tell the agent to use 'seeyourai board' (list, add, note, done) and not to touch backlog/tasks or backlog/drafts.` })
+    }
+    for (const imp of importsOf(doc.text)) {
+      const target = await readDocument(imp.startsWith('~/') ? join(userHome, imp.slice(2)) : resolve(dirname(doc.file), imp))
+      if (target) await visit(target)
+    }
+  }
+  for (const name of ['CLAUDE.md', 'AGENTS.md']) {
+    const doc = await readDocument(join(o.botDir, name))
+    if (doc) await visit(doc)
+  }
+  return out
+}
+
 /** The memory findings for one agent: start-of-session load, index shape, index links, fact files. */
 export async function memoryChecks(o: CheckOpts, skills?: BrainSkill[]): Promise<Finding[]> {
   const { instruction, parts, imported } = await startLoad(o, skills ?? await brainSkills(o.botDir, o.home))
-  return [...loadFinding(instruction, parts), ...(await indexAndFacts(o, imported)), ...(await unpushedFinding(o))]
+  return [...loadFinding(instruction, parts), ...(await indexAndFacts(o, imported)), ...(await boardFolderFindings(o)), ...(await unpushedFinding(o))]
 }
 
 /** Commits made here that the remote does not have. Quiet when sync is off, there is no remote, or the remote cannot be reached. */

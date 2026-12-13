@@ -253,7 +253,9 @@ async function deadAndSchedules(skills: BrainSkill[], o: CheckOpts): Promise<Fin
   return out
 }
 
-/** Every finding for one agent, in a steady order. A clean agent gives []. */
+/** The file name the board writes for a draft (board.ts fileName): draft-3 - Some idea.md */
+const DRAFT_NAME = /^draft-\d+(?:\.\d+)* - .+\.md$/i
+
 /** Card files the board cannot show: too big or unreadable, or more than it holds. */
 async function boardChecks(o: CheckOpts): Promise<Finding[]> {
   const r = await boardReadReport(o.botDir)
@@ -261,10 +263,16 @@ async function boardChecks(o: CheckOpts): Promise<Finding[]> {
     check: 'board' as const, where: `backlog/${k.file}`, text: `this card file is not shown on the board: ${k.why}`,
     fix: 'Fix the file (a card is a small markdown file with front matter and an id), or move it out of backlog/.',
   }))
+  const skipped = new Set(r.skipped.map(k => `backlog/${k.file}`))
+  for (const name of (await readdir(join(o.botDir, 'backlog', 'drafts')).catch(() => [] as string[])).sort()) {
+    if (name.startsWith('.') || DRAFT_NAME.test(name) || skipped.has(`backlog/drafts/${name}`)) continue
+    out.push({ check: 'board', where: `backlog/drafts/${name}`, text: 'is not named the way the board names drafts (draft-<number> - <title>.md), so it may be a hand-made file the board and its tools treat differently.', fix: 'Add the idea with `seeyourai board idea`, then delete this file.' })
+  }
   if (r.hidden) out.push({ check: 'board', where: 'backlog/tasks', text: `${r.hidden} cards are not shown: the board holds at most 10000 card files`, fix: 'Move finished cards to backlog/completed/.' })
   return out
 }
 
+/** Every finding for one agent, in a steady order. A clean agent gives []. */
 export async function agentChecks(o: CheckOpts): Promise<Finding[]> {
   const allSkills = await brainSkills(o.botDir, o.home)
   const skills = allSkills.filter(s => !s.managed)

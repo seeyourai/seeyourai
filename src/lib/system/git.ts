@@ -15,6 +15,17 @@ export async function isInsideWorkTree(dir: string): Promise<boolean> {
   return r.code === 0
 }
 
+/** Which of `paths` (relative to `dir`) git ignores. Empty when `dir` is not a work tree. */
+export async function ignoredPaths(dir: string, paths: readonly string[]): Promise<Set<string>> {
+  const out = new Set<string>()
+  for (let i = 0; i < paths.length; i += 200) {
+    const r = await git(dir, ['check-ignore', '--', ...paths.slice(i, i + 200)])
+    if (r.code !== 0 && r.code !== 1) return out
+    for (const line of r.stdout.split('\n')) if (line.trim()) out.add(line.trim())
+  }
+  return out
+}
+
 export async function topLevel(dir: string): Promise<string | null> {
   const r = await git(dir, ['rev-parse', '--show-toplevel'])
   return r.code === 0 ? r.stdout : null

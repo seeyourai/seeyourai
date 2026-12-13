@@ -3,8 +3,9 @@
 // instruction file, and a second memory-like folder next to it.
 
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import type { CheckOpts, Finding } from './skill-checks.ts'
+import { ignoredPaths, isInsideWorkTree } from '../system/git.ts'
 
 /** /Users/<name>/ or /home/<name>/ */
 const HOME_PATH = /\/(?:Users|home)\/[A-Za-z0-9._-]+\//
@@ -23,7 +24,7 @@ async function walkMd(dir: string, out: string[]): Promise<void> {
 async function brainFiles(botDir: string): Promise<string[]> {
   const out: string[] = []
   for (const f of ['CLAUDE.md', 'AGENTS.md']) if (await stat(join(botDir, f)).catch(() => null)) out.push(join(botDir, f))
-  for (const sub of ['memory', 'schedules', '.claude/skills']) await walkMd(join(botDir, sub), out)
+  for (const sub of ['memory', 'schedules', 'skills', '.claude/skills', '.agents/skills']) await walkMd(join(botDir, sub), out)
   return out.filter(f => !/(^|\/)history[^/]*\.md$/.test(f) && !/(^|\/)history\//.test(f))
 }
 
@@ -82,6 +83,64 @@ async function secondMemoryFinding(o: CheckOpts): Promise<Finding[]> {
   }]
 }
 
+/** Over this many bytes a file is data, not a note. */
+export const BIG_FILE_BYTES = 1024 * 1024
+const DATA_EXT = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?|csv|tsv|sqlite3?|db|log|zip|gz|tgz|mp[34]|mov|wav|pdf)$/i
+const STATE_DIRS = new Set(['schedules/state', 'schedules/logs', 'state', 'logs'])
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'backlog'])
+const MAX_WALK = 5000
+/** More data files than this in one folder are reported as the folder. */
+const GROUP_AT = 3
+
+/** Working data in the brain: big or binary files, and state/log folders. They belong in ~/.seeyourai/data/<agent>/. */
+async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
+  const out: Finding[] = []
+  const files: { rel: string; what: string }[] = []
+  let seen = 0
+  const walk = async (dir: string): Promise<void> => {
+    for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (++seen > MAX_WALK) return
+      const p = join(dir, e.name)
+      const rel = relative(o.botDir, p)
+      if (e.isDirectory()) {
+        if (SKIP_DIRS.has(e.name)) continue
+        if (STATE_DIRS.has(rel)) {
+          out.push({ check: 'portable', where: rel, text: 'is a state or log folder inside the brain, so it is synced and grows with every run.', fix: `Move ${rel}/ to ~/.seeyourai/data/<agent>/ and point the schedule or skill that writes it there.` })
+          continue
+        }
+        await walk(p)
+      } else if (e.isFile()) {
+        const bytes = (await stat(p).catch(() => null))?.size ?? 0
+        const big = bytes > BIG_FILE_BYTES
+        // The agent's own avatar and its still (lib/bot/avatar.ts) belong in its folder.
+        if (dir === o.botDir && /^avatar(?:-still)?\.[\w.]+$/i.test(e.name)) continue
+        if (big || DATA_EXT.test(e.name)) {
+          files.push({ rel, what: big ? `${(bytes / 1048576).toFixed(1)} MB` : 'a data or binary file' })
+        }
+      }
+    }
+  }
+  await walk(o.botDir)
+  // What git ignores is not synced, so it is not the brain's weight (the harness's own .watchdog/ logs, for example).
+  const candidates = [...files.map(f => f.rel), ...out.map(f => f.where)]
+  const ignored = candidates.length && await isInsideWorkTree(o.botDir) ? await ignoredPaths(o.botDir, candidates) : new Set<string>()
+  if (ignored.size) {
+    for (let i = files.length - 1; i >= 0; i--) if (ignored.has(files[i]!.rel)) files.splice(i, 1)
+    for (let i = out.length - 1; i >= 0; i--) if (ignored.has(out[i]!.where)) out.splice(i, 1)
+  }
+  // Several data files in one folder are one finding for the folder, not one per file.
+  const byDir = new Map<string, typeof files>()
+  for (const f of files) byDir.set(dirname(f.rel), [...(byDir.get(dirname(f.rel)) ?? []), f])
+  for (const [dir, list] of byDir) {
+    if (list.length > GROUP_AT && dir !== '.') {
+      out.push({ check: 'portable', where: `${dir}/`, text: `holds ${list.length} data or binary files (${list.slice(0, 3).map(f => basename(f.rel)).join(', ')}, ...): working data the brain syncs and keeps in its history forever.`, fix: `Move ${dir}/ to ~/.seeyourai/data/<agent>/ and keep only notes in the brain.` })
+      continue
+    }
+    for (const f of list) out.push({ check: 'portable', where: f.rel, text: `is working data in the brain (${f.what}): the brain syncs it and keeps it in its history forever.`, fix: `Move ${f.rel} to ~/.seeyourai/data/<agent>/ and keep only notes in the brain.` })
+  }
+  return out
+}
+
 export async function portableChecks(o: CheckOpts): Promise<Finding[]> {
-  return [...(await homePathFindings(o)), ...(await memoryImportFinding(o)), ...(await secondMemoryFinding(o))]
+  return [...(await homePathFindings(o)), ...(await memoryImportFinding(o)), ...(await secondMemoryFinding(o)), ...(await workingDataFindings(o))]
 }
