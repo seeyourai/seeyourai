@@ -294,7 +294,7 @@ describe('the column, drawn', () => {
     prime()
     pollStore.prime('bots', { bots: [...bots, { bot: 'notesbot', running: true, channels: [], emoji: '📝', lastChat: { direction: 'in', text: 'Old note', ts: iso(60 * 24 * 10), replies: 0 } }] })
     const html = draw('/')
-    expect(html).toContain('Sleeping · 1')
+    expect(html).toContain('💤 Sleeping · 1')
     expect(html).toContain('data-testid="sidebar-sleeping-toggle"')
     expect(html).toContain('aria-expanded="false"')
     expect([...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1])).toEqual(['gardenbot', 'helperbot', 'researchbot'])
@@ -320,7 +320,7 @@ describe('the column, drawn', () => {
 })
 
 describe('sleeping agents', () => {
-  const { isSleeping, splitSleeping, sleepingLabel, readSleepingOpen, writeSleepingOpen, IDLE_MS } = sleepApi
+  const { isSleeping, splitSleeping, idleLine, sleepingLabel, readSleepingOpen, writeSleepingOpen, IDLE_MS } = sleepApi
   const facts = (o: Partial<RowFacts> = {}): RowFacts => ({ kind: 'online', working: false, needsYou: false, waiting: 0, nowTitle: null, ...o })
   const NOW = Date.parse('2026-12-13T12:00:00Z')
   const ago = (ms: number) => new Date(NOW - ms).toISOString()
@@ -357,8 +357,25 @@ describe('sleeping agents', () => {
     const a = bot({ bot: 'gardenbot', lastChat: { direction: 'in', text: '', ts: ago(DAY) } }), z = bot({ bot: 'notesbot' })
     const r = splitSleeping([z, a], () => facts(), () => 0, NOW)
     expect(r.awake).toEqual([a]); expect(r.sleeping).toEqual([z])
-    expect(sleepingLabel(3)).toBe('Sleeping · 3')
+    expect(r.idle).toEqual([z]); expect(r.stopped).toEqual([])
+    expect(sleepingLabel(3)).toBe('💤 Sleeping · 3')
     const m = new Map<string, string>(); const kv = { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v) }
     expect(readSleepingOpen(kv)).toBe(false); writeSleepingOpen(kv, true); expect(readSleepingOpen(kv)).toBe(true)
+  })
+
+  test('sleepers split into Idle (running) and Stopped, each in list order, counts add up', () => {
+    const run1 = bot({ bot: 'notesbot' }), run2 = bot({ bot: 'gardenbot', lastChat: { direction: 'in', text: '', ts: ago(9 * DAY) } })
+    const off1 = bot({ bot: 'buildbot', running: false }), off2 = bot({ bot: 'codebot', running: false }), awake = bot({ bot: 'readybot', lastChat: { direction: 'in', text: '', ts: ago(DAY) } })
+    const kinds: Record<string, RowFacts['kind']> = { buildbot: 'stopped', codebot: 'sleeping' }
+    const r = splitSleeping([off1, run1, awake, off2, run2], b => facts({ kind: kinds[b.bot] ?? 'online' }), () => 0, NOW)
+    expect(r.idle.map(b => b.bot)).toEqual(['notesbot', 'gardenbot'])
+    expect(r.stopped.map(b => b.bot)).toEqual(['buildbot', 'codebot'])
+    expect(r.sleeping.length).toBe(r.idle.length + r.stopped.length)
+    expect(r.awake).toEqual([awake])
+  })
+
+  test('an idle agent says how long ago it was talked to', () => {
+    expect(idleLine(bot({ lastChat: { direction: 'in', text: '', ts: ago(9 * DAY + 3600_000) } }), NOW)).toBe('idle · last talked 9d ago')
+    expect(idleLine(bot(), NOW)).toBe('idle · nobody has talked to it')
   })
 })

@@ -205,16 +205,32 @@ export function lastTalkTs(b: Pick<ListBot, 'lastChat' | 'lastActivity'>): numbe
   return times.length ? Math.max(...times) : null
 }
 
-/** The list split in two, order kept: the agents awake, and the ones sleeping. */
-export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b: B) => RowFacts, unreadOf: (b: B) => number, now: number, isOpen: (b: B) => boolean = () => false): { awake: B[]; sleeping: B[] } {
-  const awake: B[] = [], sleeping: B[] = []
+/**
+ * The list split: the agents awake, and the ones sleeping, the sleepers in two groups. `idle` is running but nobody
+ * has talked to it for 7 days (it keeps its green dot); `stopped` is stopped or put to sleep. `sleeping` is both together, order kept.
+ */
+export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b: B) => RowFacts, unreadOf: (b: B) => number, now: number, isOpen: (b: B) => boolean = () => false): { awake: B[]; sleeping: B[]; idle: B[]; stopped: B[] } {
+  const awake: B[] = [], sleeping: B[] = [], idle: B[] = [], stopped: B[] = []
   // The agent open on screen always stays in view.
-  for (const b of bots) (!isOpen(b) && isSleeping(b, factsOf(b), unreadOf(b), now) ? sleeping : awake).push(b)
-  return { awake, sleeping }
+  for (const b of bots) {
+    const f = factsOf(b)
+    if (isOpen(b) || !isSleeping(b, f, unreadOf(b), now)) { awake.push(b); continue }
+    sleeping.push(b)
+    ;(f.kind === 'stopped' || f.kind === 'sleeping' ? stopped : idle).push(b)
+  }
+  return { awake, sleeping, idle, stopped }
 }
 
-/** The label of the folded group: "Sleeping · 3". */
-export const sleepingLabel = (n: number): string => `Sleeping · ${n}`
+/** The label of the folded group: "💤 Sleeping · 3". */
+export const sleepingLabel = (n: number): string => `💤 Sleeping · ${n}`
+
+/** The line under an idle agent's name: "idle · last talked 9d ago", or "idle · nobody has talked to it". */
+export function idleLine(b: Pick<ListBot, 'lastChat' | 'lastActivity'>, now: number): string {
+  const ts = lastTalkTs(b)
+  if (ts === null) return 'idle · nobody has talked to it'
+  const d = Math.max(1, Math.floor((now - ts) / (24 * 60 * 60 * 1000)))
+  return `idle · last talked ${d}d ago`
+}
 
 /** Where the open/closed choice of the Sleeping group is kept on this device (closed unless "open"). */
 export const SLEEP_OPEN_KEY = 'sya:sleeping-open'

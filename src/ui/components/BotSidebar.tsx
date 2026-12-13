@@ -15,7 +15,7 @@ import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
-import { isLead, isOpenBot, hostTag, pinLead, readSleepingOpen, sidebarOpenFrom, sleepingLabel, splitSleeping, writeSleepingOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
+import { isLead, isOpenBot, hostTag, pinLead, readSleepingOpen, sidebarOpenFrom, sleepingLabel, idleLine, splitSleeping, writeSleepingOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
@@ -76,11 +76,11 @@ function CloneItem({ c, route, onPick }: { c: InstanceBrief; route: SidebarRoute
 }
 
 /** One bot's row. */
-function BotItem({ b, f, route, seenTs, onPick, groups, clones = [] }: { b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void; groups?: BotGroupsApi; clones?: InstanceBrief[] }) {
+function BotItem({ b, f, route, seenTs, onPick, groups, clones = [], line: lineOverride, dim }: { line?: string; dim?: boolean; b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void; groups?: BotGroupsApi; clones?: InstanceBrief[] }) {
   const id = b.remote?.bot ?? b.bot
   const name = botLabel(b.bot, id)
   const handle = b.username || botUsername(b.bot, id)
-  const line = rowLine(b, f)
+  const line = lineOverride ?? rowLine(b, f)
   const word = rowWord(f)
   const unread = unreadCount(b.lastChat, seenTs)
   const tag = hostTag(b)
@@ -114,7 +114,7 @@ function BotItem({ b, f, route, seenTs, onPick, groups, clones = [] }: { b: BotB
   return (
     <>
       <BotRowMenu b={b} name={name} href={href} groups={groups} onPick={onPick}>
-        <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={`${ROW}${b.remote && !b.remote.reachable ? ' opacity-60' : ''}`}>
+        <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={`${ROW}${b.remote && !b.remote.reachable ? ' opacity-60' : dim ? ' opacity-70' : ''}`}>
           {href
             ? <Link to={href} current={current} aria-label={label} onClick={onPick}>{body}</Link>
             : <span aria-label={label} aria-disabled title={`${name} cannot be reached now`}>{body}</span>}
@@ -233,7 +233,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
         )}
         {(() => {
           // ONE list: every computer's bots together, a bot elsewhere tagged with its computer (the tag, not a heading).
-          const { awake: rest, sleeping } = splitSleeping(pinned.groups[0]!.bots, factsOf, b => unreadCount(b.lastChat, seen[b.bot]), Date.now(), b => isOpenBot(b, route))
+          const { awake: rest, sleeping, idle, stopped } = splitSleeping(pinned.groups[0]!.bots, factsOf, b => unreadCount(b.lastChat, seen[b.bot]), Date.now(), b => isOpenBot(b, route))
           // Folded to pictures, the sleepers show too (a hidden group would hide its pictures).
           const sleepShown = sleepOpen || (!isMobile && !open)
           const parts = groupSections(rest, bg.groups)
@@ -272,12 +272,23 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                 <SidebarGroup className="pt-0 pb-1" data-testid="sidebar-sleeping">
                   <div className="group-data-[collapsible=icon]:hidden">
                     <button type="button" aria-expanded={sleepOpen} onClick={toggleSleep} data-testid="sidebar-sleeping-toggle"
-                      className="flex min-h-11 w-full items-center gap-1.5 rounded-md px-3 text-left text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:text-fg">
+                      className="flex min-h-11 w-full items-center gap-1.5 rounded-md px-3 text-left text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
                       {sleepOpen ? <ChevronDownIcon className="size-3.5 flex-none" aria-hidden /> : <ChevronRightIcon className="size-3.5 flex-none" aria-hidden />}
                       <span>{sleepingLabel(sleeping.length)}</span>
                     </button>
                   </div>
-                  {sleepShown && <SidebarMenu aria-label="Sleeping agents">{sleeping.map(row)}</SidebarMenu>}
+                  {sleepShown && (
+                    <div data-testid="sidebar-sleeping-list">
+                      {([['Idle', idle], ['Stopped', stopped]] as const).filter(([, l]) => l.length > 0).map(([title, list]) => (
+                        <div key={title} data-testid={`sidebar-sleeping-${title.toLowerCase()}`}>
+                          <p className="m-0 px-3 pt-1 text-[11px] text-faint group-data-[collapsible=icon]:hidden">{title}</p>
+                          <SidebarMenu aria-label={`${title} agents`}>
+                            {list.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} dim line={title === 'Idle' ? idleLine(b, Date.now()) : undefined} />)}
+                          </SidebarMenu>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </SidebarGroup>
               )}
             </div>
