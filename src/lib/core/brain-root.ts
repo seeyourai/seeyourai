@@ -3,7 +3,8 @@
 // BRAIN_ROOT in <home>/config, else <home>/brain. One place, so every feature that keeps something
 // in the brain agrees on where it is (the boards use the same rule).
 
-import { join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import { defaultHarnessHome } from './harness-home.ts'
 import { loadGlobalConfig } from '../channels/operator.ts'
 import { expandTilde } from './paths.ts'
@@ -18,3 +19,26 @@ export const agentsDirOf = (brain: string): string => join(brain, 'agents')
 
 /** Where agents' folders were kept before: `<brain>/bots/<id>`. Still read, and still resolves (a link) after the move. */
 export const legacyBotsDirOf = (brain: string): string => join(brain, 'bots')
+
+/** The shared memory index a brain keeps for all its agents, from the brain's top folder. */
+export const SHARED_MEMORY_INDEX = join('shared', 'memory', 'MEMORY.md')
+
+/**
+ * The top of the brain repo `cwd` is in: the git repository's top folder, when it has
+ * `shared/memory/MEMORY.md` (agents' folders then sit beside `shared/`, as `<top>/<name>`).
+ * null = not in such a repository.
+ */
+export function brainRepoAt(cwd: string): string | null {
+  for (let at = resolve(cwd); ; at = dirname(at)) {
+    if (existsSync(join(at, '.git'))) return existsSync(join(at, SHARED_MEMORY_INDEX)) ? at : null
+    if (dirname(at) === at) return null
+  }
+}
+
+/** The import line an agent's instructions use for the brain's shared memory, from its own folder; null = that brain has none. */
+export function sharedMemoryImport(agentDir: string, brainTop: string): string | null {
+  const file = join(brainTop, SHARED_MEMORY_INDEX)
+  if (!existsSync(file)) return null
+  const rel = relative(resolve(agentDir), file)
+  return rel.startsWith('..') ? `@${rel}` : null
+}

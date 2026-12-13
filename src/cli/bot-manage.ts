@@ -75,6 +75,7 @@ export async function makeBot(args: string[], daemon: DaemonStart): Promise<{ na
   try {
     const deps: NewBotDeps = {
       seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS,
+      cwd: process.cwd(),
       reuseRetired: args.includes('--reuse-retired-id'),
       trustAgy: !!prompt && !inAgentSession(process.env) && !agentAbove(),
       shortcut: args.includes('--no-alias') ? null : { bindir: defaultBindir(), runner: ALIAS_RUN },
