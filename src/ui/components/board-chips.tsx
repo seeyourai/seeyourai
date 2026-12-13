@@ -6,7 +6,7 @@ import { useBotNames } from '../useBotLabel.ts'
 import { BotPicture } from './BotPicture.tsx'
 import { assigneeKind, priorityOf } from '../../lib/bot/board-model.ts'
 import { chipLabel } from '../board-view.ts'
-import { usageLabel } from '../format.ts'
+import { placesText, usageLabel } from '../format.ts'
 import type { BoardTask } from '../../lib/bot/board-model.ts'
 import { Badge } from '@/components/ui/badge'
 
@@ -43,9 +43,4 @@ export function WhoChip({ assignee, bot }: { assignee: string; bot: string }) {
 export function UsageChip({ usage }: { usage: BoardTask['usage'] }) {
   const where = placesText(usage?.places)
   return usage ? <Badge variant="outline" data-testid="usage-chip" title={`LLM use of this card: equivalent API cost at list prices${where ? `. Worked on in: ${where}` : ''}`}>{usageLabel(usage)}</Badge> : null
-}
-
-/** "session on demo-host $1.20 · clone i-3f9a on demo-host $0.40 · job on demo-linux $2.10": the places that worked on a card; '' when none is known. */
-export function placesText(places: { label: string; costUsd: number | null }[] | undefined): string {
-  return (places ?? []).map(p => `${p.label} ${p.costUsd === null ? 'n/a' : usageLabel({ costUsd: p.costUsd, tokens: 0 }).split(' · ')[0]}`).join(' · ')
 }

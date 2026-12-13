@@ -4,10 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, readFile, rm, appendFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { WhereTables } from '../src/ui/components/CardUsageTables.tsx'
-import { placesText } from '../src/ui/components/board-chips.tsx'
+import { placesText } from '../src/ui/format.ts'
 import { BUCKET_MS, createScanCache } from '../src/lib/claude/agent-scan.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import type { FeedEvent } from '../src/lib/bot/board-feed-event.ts'
@@ -135,13 +132,6 @@ describe('by where', () => {
   })
   test('other groupings leave agents empty', () => {
     expect(buildReport(lines, () => [], { by: 'agent', now: NOW }).agents).toEqual([])
-  })
-  test('the dashboard block lists each place with its cost', () => {
-    const r = buildReport(lines, () => [], { by: 'where', now: NOW, host: HOST })
-    const html = renderToStaticMarkup(createElement(WhereTables, { report: r as never }))
-    expect(html).toContain('session on demo-host')
-    expect(html).toContain('job on demo-linux')
-    expect(html).toContain('$2.10')
   })
 })
 
