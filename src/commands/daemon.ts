@@ -15,8 +15,9 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
-import { cloneGraceMs, createWorkerAutoUpdater, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
+import { cloneGraceMs, cloneMaxWaitMs, createWorkerAutoUpdater, isUpdateNotice, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
+import { readThreadTail } from './chat.ts'
 import { OFFICIAL_RELEASE_SOURCE } from '../lib/jobs/worker-commands.ts'
 import { localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
 import { FEED_IDLE_S, NOTIFY_FEED_PATH } from './notify-routes.ts'
@@ -346,6 +347,17 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     busy: async worker => (await jobs.list()).some(j => j.worker === worker && !j.instance && (j.status === 'claimed' || j.status === 'running')),
     clones: async worker => (await jobs.list()).filter(j => j.worker === worker && j.instance && (j.status === 'claimed' || j.status === 'running')).map(j => j.instance!),
     graceMs: () => cloneGraceMs(loadGlobalConfig(autoHome)),
+    maxWaitMs: () => cloneMaxWaitMs(loadGlobalConfig(autoHome)),
+    // A clone's last activity: the newest message in its thread to or from it (this updater's own notices do not count).
+    ...(instances ? { activity: async (id: string) => {
+      const inst = await instances.get(id)
+      if (!inst) return {}
+      const msgs = (await readThreadTail(autoHome, inst.agent, inst.thread, { newest: 40 })).filter(m => !(m.direction === 'out' && isUpdateNotice(m.text)))
+      const ms = (m: { ts: string }) => Date.parse(m.ts)
+      const at = Math.max(...msgs.map(ms).filter(Number.isFinite))
+      const ownerAt = Math.max(...msgs.filter(m => m.direction === 'in').map(ms).filter(Number.isFinite))
+      return { ...(Number.isFinite(at) ? { at } : {}), ...(Number.isFinite(ownerAt) ? { ownerAt } : {}) }
+    } } : {}),
     ...(instances ? {
       tellClone: async (id: string, text: string) => { await instances.announce(id, text) },
       endClone: async (id: string, reason: string) => { await instances.end(id, { reason, by: 'seeyourai' }) },
