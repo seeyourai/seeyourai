@@ -14,7 +14,7 @@
 import { computerLabel } from './run-record.ts'
 import { outOfCreditReason } from '../ai-setup/credit.ts'
 import { parseTier, resolveTier, TIER_NAMES, TIER_ROUTES, TIERS, tierOfModel, unknownTierText, type Tier, type TierRoutes } from './model-tiers.ts'
-import { planOrderRank, planStanding, type Plan, type PlanSettings, type PlanStanding } from './plan-capacity.ts'
+import { planOrderRank, planStanding, unmeteredPlanKey, type Plan, type PlanSettings, type PlanStanding } from './plan-capacity.ts'
 
 type JobHarness = 'claude' | 'antigravity' | 'grok' | 'codex' | 'ollama'
 
@@ -213,6 +213,8 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
         rated = { plan, standing: planStanding(plan, t.model, openJobs, auto.settings, auto.now) }
       }
       const standing = rated?.standing
+      const unmetered = auto && tier && !rated ? `${named(h)} on ${computerLabel(c.computer)} has no meter` : undefined
+      const unmeteredHeld = !!unmetered && (auto?.openJobs.get(unmeteredPlanKey(c.computer, h)) ?? 0) > 0
       // Use the same meter on every computer in a pool, including for the spent check.
       const spent = plan && auto ? outOfCreditReason(plan.windows, auto.now, plan.readAt) : c.outOfCredit?.[h]
       let reason: string | undefined
@@ -222,7 +224,8 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       } else if (rated && standing?.held) reason = standing.known
         ? `${rated.plan.name} kept at its cap of ${standing.cap}%`
         : `${rated.plan.name} has an unknown meter and a job already open`
-      return [{ t, c, h, routeIndex, rated, reason, held: !!spent || !!standing?.outOfCredit || !!standing?.held }]
+      else if (unmeteredHeld) reason = `${unmetered} and a job already open`
+      return [{ t, c, h, routeIndex, rated, unmetered, reason, held: !!spent || !!standing?.outOfCredit || !!standing?.held || unmeteredHeld }]
     }))
     const tierOrder = tier ? ladder(tier) : [null]
     for (const level of tierOrder) {
@@ -231,7 +234,8 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       const unlistedRank = planOrderRank('', auto?.settings.order ?? [])
       const rank = (p: (typeof group)[number]) => p.rated?.standing.rank ?? unlistedRank
       group.sort((a, b) => Number(a.held) - Number(b.held) || (known && level ?
-        rank(a) - rank(b)
+        Number(!!a.unmetered) - Number(!!b.unmetered)
+        || rank(a) - rank(b)
         || planPriority(a.rated, level) - planPriority(b.rated, level)
         || Number(!!b.rated?.standing.known) - Number(!!a.rated?.standing.known)
         || (b.rated?.standing.urgency ?? -Infinity) - (a.rated?.standing.urgency ?? -Infinity)
@@ -265,6 +269,8 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
           details.push(`${rated.plan.name} has spare capacity`)
         }
         reason = [...details, ...blocked, ...(!c.available || (!next && !blocked.size) ? [reason] : [])].join('; ')
+      } else if (chosen.unmetered) {
+        reason = [chosen.unmetered, ...(!known ? ['using the fixed route order'] : []), ...blocked, reason].join('; ')
       } else if (blocked.size) reason = [...blocked, reason].join('; ')
       return { ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, reason }
     }

@@ -1,16 +1,18 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { jobRoutes, placementCandidates } from '../src/commands/job-routes.ts'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import type { AiSetup } from '../src/lib/ai-setup/types.ts'
 import type { ProviderLimitWindow } from '../src/lib/harness/provider-limit-window.ts'
+import { buildAgentPackage } from '../src/lib/jobs/agent-package.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
+import type { Job } from '../src/lib/jobs/job-store.ts'
 import { LOCAL_WORKER } from '../src/lib/jobs/local-jobs.ts'
 import { readAutoMode, TIER_ROUTES } from '../src/lib/jobs/model-tiers.ts'
 import { pickPlacement, type AutoPlacement, type PlacementCandidate, type PlacementRequest } from '../src/lib/jobs/placement.ts'
-import type { Plan } from '../src/lib/jobs/plan-capacity.ts'
+import { unmeteredPlanKey, type Plan } from '../src/lib/jobs/plan-capacity.ts'
 import type { WorkerCommandService } from '../src/lib/jobs/worker-commands.ts'
 import { consumeInvite, createInvite } from '../src/lib/jobs/worker-tokens.ts'
 import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
@@ -107,6 +109,23 @@ test('all unknown falls back to fixed route order, while keeping the one-job hol
     harness: 'codex', reason: expect.stringContaining('using the fixed route order'),
   })
   expect(place(unknownPlans, { settings, openJobs: new Map([[codex.id, 1]]) })).toMatchObject({ harness: 'grok' })
+})
+
+test('routes without a plan sort after metered plans and hold one job per computer and tool', () => {
+  const unmetered = on(codex, 'demo-linux', { planIds: {} })
+  const choose = (candidates: PlacementCandidate[], openJobs = new Map<string, number>()) =>
+    pickPlacement(workhorse, candidates, TIER_ROUTES, state([claude], { openJobs }))
+  expect(choose([unmetered, on(claude)])).toMatchObject({ harness: 'claude' })
+  expect(choose([unmetered, on(grok, 'demo-linux', { planIds: {} })])).toMatchObject({
+    harness: 'codex', reason: expect.stringContaining('using the fixed route order'),
+  })
+  const occupied = new Map([[unmeteredPlanKey('demo-linux', 'codex'), 1]])
+  expect(choose([unmetered], occupied)).toMatchObject({
+    ok: false, error: expect.stringContaining('Codex on demo-linux has no meter and a job already open'),
+  })
+  expect(choose([unmetered, { ...unmetered, computer: 'demo-host' }], occupied)).toMatchObject({ computer: 'demo-host', harness: 'codex' })
+  expect(choose([unmetered, on(grok, 'demo-linux', { planIds: {} })], occupied)).toMatchObject({ computer: 'demo-linux', harness: 'grok' })
+  expect(pickPlacement(workhorse, [unmetered])).toMatchObject({ harness: 'codex' })
 })
 
 test('shared plan reservations change urgency and skip every computer at the cap', () => {
@@ -208,7 +227,84 @@ test('install config and the real job routes share a plan id and reserve queued 
     await writeFile(config, 'AUTO_MODE=on\nPLAN_ORDER=demo-typo\n')
     // A name not seen now is skipped at placement (reported when the setting is saved, slice 4), never a refusal of every job.
     expect(await (await request('/api/jobs/placement')).json()).toMatchObject({ ok: true, computer: 'demo-linux' })
+
+    const create = jobs.create
+    jobs.create = async () => { throw new Error('example save failure') }
+    try {
+      await expect(request('/api/jobs')).rejects.toThrow('example save failure')
+    } finally {
+      jobs.create = create
+    }
+    expect((await request('/api/jobs')).status).toBe(201)
   } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('a slow package build leaves another auto start free to take an unmetered slot', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'syai-auto-package-'))
+  const building = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let slow: Promise<Response> | undefined
+  let fast: Promise<Response> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const botsDir = join(home, 'bots')
+    const botDir = join(home, 'brains', 'helperbot')
+    await mkdir(botsDir, { recursive: true })
+    await mkdir(botDir, { recursive: true })
+    await writeFile(join(botDir, 'AGENTS.md'), '# helperbot\n')
+    await writeFile(join(botsDir, 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\n`)
+    await writeFile(join(home, 'config'), 'AUTO_MODE=on\nTIER_ROUTES_WORKHORSE=claude:sonnet\n')
+    const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => botDir, now: () => NOW, localEnabled: async () => true })
+    const report: AiSetup = {
+      computer: 'demo-host', readAt: iso(NOW), tools: [{
+        id: 'claude-code', installed: { version: null }, signedIn: { account: null, plan: 'API Key' },
+        usage: null, models: [],
+      }],
+    }
+    const opts = {
+      seeyouraiHome: home, botsDir, jobs, identify: async () => null, now: () => NOW,
+      readAiSetup: async () => report, localBrowser: async () => false,
+      buildPackage: async (...args: Parameters<typeof buildAgentPackage>) => {
+        building.resolve()
+        await release.promise
+        return buildAgentPackage(...args)
+      },
+    }
+    const start = async (bot?: string, runner?: 'agent-sdk') => {
+      const req = new Request('http://demo-host/api/jobs', {
+        method: 'POST', body: JSON.stringify({ bot, runner, tier: 'workhorse', prompt: 'example task' }),
+      })
+      return (await jobRoutes(req, new URL(req.url), { via: 'session', access: 'full', signIn: true }, opts))!
+    }
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('the second start did not finish while the package was paused')), 3000)
+    })
+    slow = start('helperbot')
+    await Promise.race([building.promise, slow.then(r => { throw new Error(`the package build did not start (HTTP ${r.status})`) }), deadline])
+    fast = start(undefined, 'agent-sdk')
+    const second = await Promise.race([fast, deadline])
+    expect(second.status).toBe(201)
+    const { job } = (await second.json()) as { job: Job }
+    expect(job.billing).toBe('api-key')
+    release.resolve()
+    const first = await slow
+    expect(first.status).toBe(409)
+    expect(await first.json()).toMatchObject({ error: expect.stringContaining('Claude Code on this computer has no meter and a job already open') })
+    expect(await jobs.list()).toHaveLength(1)
+
+    await jobs.cancel(job.id)
+    const third = await start('helperbot')
+    expect(third.status).toBe(201)
+    const saved = ((await third.json()) as { job: Job }).job
+    const claim = await jobs.claimNext(LOCAL_WORKER, 0, 1, { package: true, packageV2: true, tools: true })
+    expect(claim?.job.id).toBe(saved.id)
+    expect(await jobs.getPackage(saved.id, LOCAL_WORKER, claim!.jobKey)).toBeInstanceOf(Buffer)
+  } finally {
+    clearTimeout(timer)
+    release.resolve()
+    await Promise.allSettled([slow, fast])
     await rm(home, { recursive: true, force: true })
   }
 })
