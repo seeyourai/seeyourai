@@ -21,7 +21,37 @@ const links = {
   remote: [], hosts: [],
 }
 const phone = (path: string, ready: string, more: Partial<Shot> = {}): Shot => ({ path, size: [390, 844], scale: 2, ready: `${drawn} && ${text(ready)}`, ...more })
+/** The Usage page waits for its cost line and for the Plans section (both cards drawn). */
 const usageReady = 'at API list prices'
+const plansDrawn = `${text('7-day meter')} && ${text('not enough samples yet')} && !!document.querySelector('[data-testid="plan-card"] svg')`
+
+/** GET /api/plan-meter with two made-up Claude accounts: one a week in (64%, calibrated, steady burn), one new (22%, too few samples). */
+const sample = (i: number) => {
+  const at = new Date(Date.parse('2026-11-28T12:00:00Z') + i * 4 * 3600_000)
+  const pct = Math.round((i * 4 / 24 * 14.8 + Math.sin(i) * 0.8) * 10) / 10
+  return { at: at.toISOString(), pct: Math.max(0, Math.min(64, i === 26 ? 64 : pct)) }
+}
+const planMeter = {
+  computer: 'demo-mac', generatedAt: '2026-12-02T20:00:00Z',
+  accounts: [
+    {
+      account: 's***@example.com', computers: ['demo-mac'], agents: ['helperbot', 'homebot'],
+      nowPct: 64, resetsAt: '2026-12-05T12:00:00Z', burnPerDay: 12, projectedAtReset: 96,
+      pace: { usedPct: 64, weekGonePct: 61.9, ratio: 1.03 },
+      calibration: { dollarsPer1Pct: 3.4, from: '2026-11-30T20:00:00Z', to: '2026-12-02T20:00:00Z', hours: 48, risePts: 24, dollars: 81.6, samples: 288 },
+      calibrationNote: null,
+      spark: Array.from({ length: 27 }, (_, i) => sample(i)), samples: 1560,
+    },
+    {
+      account: 'k***@example.com', computers: ['demo-linux'], agents: ['homebot'],
+      nowPct: 22, resetsAt: '2026-12-06T09:00:00Z', burnPerDay: null, projectedAtReset: null,
+      pace: { usedPct: 22, weekGonePct: 14.3, ratio: 1.54 },
+      calibration: null, calibrationNote: 'not enough samples yet',
+      spark: [], samples: 6,
+    },
+  ],
+}
+const usageAnswer = { answer: { '**/api/plan-meter*': planMeter }, ready: `${drawn} && ${text(usageReady)} && ${plansDrawn}` }
 
 export const scenes: Scene[] = [
   shot('bot', "One agent's page: what it is doing, its chat, and its tabs", 'demo', desk('/bot/gardenbot', 'gardenbot', { clock: 'paused', maxChanged: COMPOSER_NOISE })),
@@ -30,10 +60,10 @@ export const scenes: Scene[] = [
   shot('grid', 'The week, hour by hour', 'demo', desk('/schedules?view=week', 'price-check')),
   shot('activity', 'Activity: every agent, one list', 'demo', desk('/activity?view=messages', 'gardenbot')),
   shot('machines', 'Machines: this computer and what it has', 'demo', desk('/machines', 'demo-mac')),
-  shot('usage', 'Usage: cost by day and by agent', 'demo', desk('/usage', usageReady, { size: [1280, 1030] })),
+  shot('usage', 'Usage: cost by day and by agent', 'demo', desk('/usage', usageReady, { size: [1280, 1030], ...usageAnswer })),
   shot('links-phone', 'Links: what the agents serve, one card each (phone)', 'demo', phone('/links', 'Bed planner', { answer: { '**/api/links*': links } })),
   shot('machines-phone', 'Machines: this computer, its computers and the agent mail (phone)', 'demo', phone('/machines', 'demo-mac', { fullPage: true })),
-  shot('usage-phone', 'Usage on a phone: cost by day and by agent', 'demo', phone('/usage', usageReady, { fullPage: true })),
+  shot('usage-phone', 'Usage on a phone: cost by day and by agent', 'demo', phone('/usage', usageReady, { fullPage: true, ...usageAnswer })),
   shot('activity-tool-failed-phone', 'Activity on a phone: a tool call that failed, with the tool and what it said', 'demo', phone('/activity?view=messages', 'Tool failed')),
   shot('phone-chat', 'Talk in chat mode on a phone', 'demo', { path: '/talk', size: [390, 780], storage: talk('chat'), clock: 'paused', maxChanged: COMPOSER_NOISE, ready: `${drawn} && ${text('gardenbot')}` }),
 ]
