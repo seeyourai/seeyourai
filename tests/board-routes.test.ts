@@ -5,6 +5,7 @@ import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { boardRoutes, type BoardOpts } from '../src/commands/board-routes.ts'
+import { appendUsage } from '../src/lib/bot/board-usage.ts'
 import { messageBot } from '../src/commands/mail.ts'
 import { renameBoardPrefix } from '../src/lib/bot/board-prefix.ts'
 import { mkdtemp } from './tmp'
@@ -29,6 +30,20 @@ async function machine(fn: (m: { home: string; dir: (b: string) => string; told:
 }
 
 describe('the board routes', () => {
+  test('GET /api/board/usage: full access only, the grouped report, bad options refused', async () => {
+    await machine(async ({ call, dir }) => {
+      await call('POST', '/api/bot/helperbot/board', { action: 'add', title: 'Pick a paint colour', labels: ['docs'] })
+      await appendUsage(dir('helperbot'), { key: 'job:j-1', card: 'HELP-1', agent: 'helperbot', kind: 'job', at: NOW.toISOString(), model: 'claude-sonnet-4-6', tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.25 })
+      expect((await call('GET', '/api/board/usage', undefined, 'chat')).status).toBe(403)
+      const r = await call('GET', '/api/board/usage?by=label&since=7d&outliers=1', undefined, 'full')
+      expect(r.status).toBe(200)
+      expect(await r.json()).toMatchObject({ by: 'label', since: '7d', groups: [], outliers: [] })
+      const g = await (await call('GET', '/api/board/usage?by=label', undefined, 'full')).json() as { groups: { key: string; totalUsd: number }[] }
+      expect(g.groups).toMatchObject([{ key: 'docs', totalUsd: 0.25 }])
+      expect((await call('GET', '/api/board/usage?by=colour', undefined, 'full')).status).toBe(400)
+      expect((await call('GET', '/api/board/usage?id=HELP-1', undefined, 'full').then(x => x.json()) as { costUsd: number }).costUsd).toBe(0.25)
+    })
+  })
   test('a bot with no board: the empty one, and reading creates nothing', async () => {
     await machine(async ({ call, dir }) => {
       const r = await call('GET', '/api/bot/helperbot/board')

@@ -139,7 +139,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:harness\/releases|harness\/update|android\/latest|android\/apk)$/, label: 'release and app info' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:bot-files|bot-file|bot-asset)$/, label: 'read-only agent files' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:schedules|calendar|schedules\/runs|schedules\/detail)$/, label: 'read-only schedules' },
-  { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:board\/waiting|board\/work|board\/feed|boards|boards\/[^/]+\/board)$/, label: 'read-only boards' },
+  { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:board\/waiting|board\/work|board\/usage|board\/feed|boards|boards\/[^/]+\/board)$/, label: 'read-only boards' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:mail|inbox|peers|mailgraph)$/, label: 'read-only mail and peers' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:push\/key|notify\/settings|notify\/feed)$/, label: 'read-only notifications' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:avatar-stills|eyebot|avatar\/eyebot\.vrm|avatar\/eyebot-stills\.webp)$/, label: 'avatar assets' },

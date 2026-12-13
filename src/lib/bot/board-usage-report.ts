@@ -1,0 +1,181 @@
+// Averages and outliers over the usage ledger (design: docs/design/usage-per-card.md, sections 4-5, slice 4).
+// `buildReport` is pure: ledger lines in, the JSON shape of GET /api/board/usage and `board usage` out.
+// `gatherReport` reads the boards, brings each agent's turn slices up to date, and calls it.
+
+import { loadBoard } from './board.ts'
+import { boardDir } from './board-spaces.ts'
+import { mayUse } from './board-access.ts'
+import { cardUsage, readUsageLines, type CardUsage, type UsageLine, type UsageTokens } from './board-usage.ts'
+import { recordTurnUsage, type RecordTurnsOpts } from './board-usage-turns.ts'
+import type { BotDirRef } from './board-all.ts'
+
+export type UsageBy = 'agent' | 'label' | 'model'
+export const USAGE_BYS: readonly UsageBy[] = ['agent', 'label', 'model']
+/** An outlier needs a group of at least this many costed cards ... */
+export const OUTLIER_MIN_CARDS = 10
+/** ... and a cost over this many dollars. */
+export const OUTLIER_MIN_USD = 0.5
+export const UNLABELED = 'unlabeled'
+
+export interface UsageGroup { key: string; cards: number; meanUsd: number; medianUsd: number; p90Usd: number; totalUsd: number; tokens: UsageTokens }
+export interface UsageOutlier { id: string; agent: string; label: string; costUsd: number; xMedian: number | null }
+export interface UsageReport {
+  since: string | null
+  by: UsageBy
+  unattributed: { costUsd: number; tokens: UsageTokens; byAgent: Record<string, number> }
+  groups: UsageGroup[]
+  outliers: UsageOutlier[]
+}
+
+/** The p-th percentile (0..1) of numbers, by linear interpolation between the closest ranks. */
+export function percentile(xs: readonly number[], p: number): number {
+  if (!xs.length) return 0
+  const s = [...xs].sort((a, b) => a - b)
+  const at = (s.length - 1) * Math.min(1, Math.max(0, p))
+  const lo = Math.floor(at)
+  return s[lo]! + (s[Math.min(lo + 1, s.length - 1)]! - s[lo]!) * (at - lo)
+}
+
+/** "7d", "24h", "90m", "2w" as milliseconds; throws on anything else. */
+export function sinceMs(s: string): number {
+  const m = /^(\d+)([mhdw])$/.exec(s.trim())
+  if (!m || !+m[1]!) throw new Error(`--since wants a number and a unit, like 24h or 7d (got '${s}')`)
+  return +m[1]! * { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }[m[2] as 'm' | 'h' | 'd' | 'w']
+}
+
+const zero = (): UsageTokens => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
+const round = (n: number): number => Math.round(n * 1e6) / 1e6
+interface Row { key: string; costUsd: number; tokens: UsageTokens }
+
+/** Lines summed per `keyOf`; a row with no cost on any line is left out (no data is not $0). */
+function rows(lines: readonly UsageLine[], keyOf: (l: UsageLine) => string): Row[] {
+  const by = new Map<string, { cost: number | null; tokens: UsageTokens }>()
+  for (const l of lines) {
+    const k = keyOf(l)
+    const r = by.get(k) ?? { cost: null, tokens: zero() }
+    if (l.costUsd !== null) r.cost = (r.cost ?? 0) + l.costUsd
+    for (const t of Object.keys(r.tokens) as (keyof UsageTokens)[]) r.tokens[t] += l.tokens[t]
+    by.set(k, r)
+  }
+  return [...by].flatMap(([key, r]) => (r.cost === null ? [] : [{ key, costUsd: r.cost, tokens: r.tokens }]))
+}
+
+function groupOf(key: string, rs: readonly { costUsd: number; tokens: UsageTokens }[]): UsageGroup {
+  const costs = rs.map(r => r.costUsd)
+  const total = costs.reduce((a, b) => a + b, 0)
+  const tokens = zero()
+  for (const r of rs) for (const t of Object.keys(tokens) as (keyof UsageTokens)[]) tokens[t] += r.tokens[t]
+  return { key, cards: rs.length, meanUsd: round(total / rs.length), medianUsd: round(percentile(costs, 0.5)), p90Usd: round(percentile(costs, 0.9)), totalUsd: round(total), tokens }
+}
+
+/** Pure. `labelsOf(card)` is the card's labels (none known: unlabeled); a card with several labels counts once under each. */
+export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) => readonly string[], o: { by?: UsageBy; since?: string; now: number }): UsageReport {
+  const by = o.by ?? 'label'
+  if (!USAGE_BYS.includes(by)) throw new Error(`--by is one of ${USAGE_BYS.join(', ')} (got '${by}')`)
+  const from = o.since ? o.now - sinceMs(o.since) : -Infinity
+  const lines = all.filter(l => !(Date.parse(l.at) < from))
+  const un = lines.filter(l => !l.card)
+  const carded = lines.filter(l => l.card)
+
+  const unattributed: UsageReport['unattributed'] = { costUsd: 0, tokens: zero(), byAgent: {} }
+  for (const l of un) {
+    if (l.costUsd !== null) { unattributed.costUsd += l.costUsd; unattributed.byAgent[l.agent] = round((unattributed.byAgent[l.agent] ?? 0) + l.costUsd) }
+    for (const t of Object.keys(unattributed.tokens) as (keyof UsageTokens)[]) unattributed.tokens[t] += l.tokens[t]
+  }
+  unattributed.costUsd = round(unattributed.costUsd)
+
+  const display = new Map<string, string>() // lower-case id -> id as written
+  for (const l of carded) display.set(l.card.toLowerCase(), l.card)
+  const labelsFor = (card: string): string[] => {
+    const ls = [...new Set(labelsOf(display.get(card) ?? card).map(x => x.trim()).filter(Boolean))]
+    return ls.length ? ls : [UNLABELED]
+  }
+  const cardRows = rows(carded, l => l.card.toLowerCase())
+  const labelGroups = new Map<string, Row[]>()
+  for (const r of cardRows) for (const lb of labelsFor(r.key)) labelGroups.set(lb, [...(labelGroups.get(lb) ?? []), r])
+
+  let groups: UsageGroup[]
+  if (by === 'label') groups = [...labelGroups].map(([k, rs]) => groupOf(k, rs))
+  else {
+    // A card is counted once per agent (or model) that spent on it, with that agent's (or model's) share.
+    const perKey = new Map<string, Row[]>()
+    const keyOf = (l: UsageLine) => (by === 'agent' ? l.agent || 'unknown' : l.model ?? 'unknown')
+    for (const r of rows(carded, l => `${keyOf(l)}\u0000${l.card.toLowerCase()}`)) {
+      const k = r.key.split('\u0000')[0]!
+      perKey.set(k, [...(perKey.get(k) ?? []), r])
+    }
+    groups = [...perKey].map(([k, rs]) => groupOf(k, rs))
+  }
+  groups.sort((a, b) => b.totalUsd - a.totalUsd || a.key.localeCompare(b.key))
+
+  // Outliers are always against the card's label, whatever the grouping shown.
+  const agentOf = new Map<string, { agent: string; cost: number }>()
+  for (const r of rows(carded, l => `${l.card.toLowerCase()}\u0000${l.agent}`)) {
+    const [card, agent] = r.key.split('\u0000') as [string, string]
+    if (r.costUsd > (agentOf.get(card)?.cost ?? -1)) agentOf.set(card, { agent, cost: r.costUsd })
+  }
+  const outliers: UsageOutlier[] = []
+  for (const [label, rs] of labelGroups) {
+    if (rs.length < OUTLIER_MIN_CARDS) continue
+    const costs = rs.map(r => r.costUsd)
+    const p90 = percentile(costs, 0.9)
+    const median = percentile(costs, 0.5)
+    for (const r of rs) {
+      if (r.costUsd > p90 && r.costUsd > OUTLIER_MIN_USD) {
+        outliers.push({ id: display.get(r.key) ?? r.key, agent: agentOf.get(r.key)?.agent ?? '', label, costUsd: round(r.costUsd), xMedian: median > 0 ? Math.round((r.costUsd / median) * 10) / 10 : null })
+      }
+    }
+  }
+  outliers.sort((a, b) => b.costUsd - a.costUsd || a.id.localeCompare(b.id))
+  return { since: o.since ?? null, by, unattributed, groups, outliers }
+}
+
+export interface ReportScope {
+  /** The boards to read: one ref per bot; a shared board folder is read once. */
+  refs: readonly BotDirRef[]
+  /** Set when an agent asks (its session): boards restricted to other agents are left out. The owner leaves it unset. */
+  asAgent?: string
+  /** An agent that may read every board (decided by the owner); otherwise an agent reads only its own. */
+  steward?: boolean
+}
+
+/** Who may be read: the owner, every board; a steward agent, every board; any other agent, its own board (if it may use it). */
+export function scopeRefs(s: ReportScope, boardAgents: (ref: BotDirRef) => readonly string[]): BotDirRef[] {
+  if (!s.asAgent || s.steward) return [...s.refs]
+  const me = s.asAgent.replace(/^@/, '').toLowerCase()
+  return s.refs.filter(r => r.name.toLowerCase() === me && mayUse(boardAgents(r), s.asAgent!))
+}
+
+export interface GatherOpts extends ReportScope {
+  by?: UsageBy
+  since?: string
+  now?: Date
+  /** Bring each agent's turn slices up to date first (default true). */
+  refresh?: boolean
+  turns?: RecordTurnsOpts
+  /** One card instead of the grouped report. */
+  id?: string
+}
+
+/** The grouped report, or one card's usage when `id` is given. Reads each distinct board folder once. */
+export async function gatherReport(o: GatherOpts, boardAgents: (ref: BotDirRef) => readonly string[]): Promise<UsageReport | { id: string; usage: CardUsage | null }> {
+  const now = o.now ?? new Date()
+  const refs: BotDirRef[] = []
+  const seen = new Set<string>()
+  for (const r of scopeRefs(o, boardAgents)) {
+    const d = boardDir(r.dir)
+    if (!seen.has(d)) { seen.add(d); refs.push(r) }
+  }
+  if (o.refresh !== false) for (const r of scopeRefs(o, boardAgents)) await recordTurnUsage(r.dir, r.name, { now, ...o.turns }).catch(() => 0)
+  if (o.id) {
+    for (const r of refs) { const u = await cardUsage(r.dir, o.id); if (u) return { id: o.id, usage: u } }
+    return { id: o.id, usage: null }
+  }
+  const lines: UsageLine[] = []
+  const labels = new Map<string, string[]>()
+  for (const r of refs) {
+    lines.push(...await readUsageLines(r.dir))
+    for (const t of (await loadBoard(r.dir, r.name)).tasks) labels.set(t.id.toLowerCase(), t.labels)
+  }
+  return buildReport(lines, c => labels.get(c.toLowerCase()) ?? [], { by: o.by, since: o.since, now: now.getTime() })
+}

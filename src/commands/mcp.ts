@@ -8,6 +8,7 @@ import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
 import { planLimits } from '../lib/claude/plan-limits.ts'
 import { planAdvice } from '../lib/claude/plan-advice.ts'
+import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 
 export interface McpOpts {
   botsDir?: string
@@ -38,6 +39,20 @@ const TOOLS = [
     name: 'list_schedules',
     description: 'List every agent\'s cron schedules: each schedule\'s cron expression, a plain-English description, the next fire times, and its instruction body. This is the same data the web dashboard renders.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'board_usage',
+    description: 'What cards cost in LLM use (equivalent API cost at list prices): tokens and dollars per card (its jobs plus its agent\'s own turns). With `id`, one card. Otherwise groups by `by` (agent, label or model; default label) with cards, mean, median, p90 and total, the outlier cards (above the p90 of their label, 10+ cards, over $0.50, with the ratio to the median), and what was spent on no card. `since` limits it, for example 7d or 24h. `outliers` returns only the outliers.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'One card, for example TASK-12.' },
+        by: { type: 'string', enum: ['agent', 'label', 'model'] },
+        since: { type: 'string', description: 'A window: a number and m, h, d or w (7d).' },
+        outliers: { type: 'boolean', description: 'Only the outlier cards.' },
+      },
+      additionalProperties: false,
+    },
   },
 ]
 
@@ -88,6 +103,19 @@ function buildServer({ Server, CallToolRequestSchema, ListToolsRequestSchema }: 
     }
     if (name === 'list_schedules') {
       return { content: [{ type: 'text', text: JSON.stringify(await gather(), null, 2) }] }
+    }
+    if (name === 'board_usage') {
+      const a = (request.params.arguments ?? {}) as { id?: unknown; by?: unknown; since?: unknown; outliers?: unknown }
+      const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+      try {
+        const { runUsage } = await import('./board-usage-run.ts')
+        const { sharedScanCache } = await import('../lib/bot/board-usage-turns.ts')
+        const r = await runUsage({ home: opts.seeyouraiHome ?? defaultHarnessHome(), id: str(a.id), by: str(a.by), since: str(a.since), turns: { cache: sharedScanCache() } })
+        const out = a.outliers === true && r && typeof r === 'object' && 'outliers' in r ? { ...r, groups: [] } : r
+        return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }
+      } catch (e) {
+        return { content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }], isError: true }
+      }
     }
     return { content: [{ type: 'text', text: `unknown tool: ${name}` }], isError: true }
   })
