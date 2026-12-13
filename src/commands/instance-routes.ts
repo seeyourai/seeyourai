@@ -1,5 +1,6 @@
 // Instances (commands/instances.ts) on the dashboard:
 //   GET  /api/instances[?agent=NAME&all=1]   the running instances (what the agent's page lists)
+//   GET  /api/instances?agent=NAME&recent=1   up to ten ended instances, newest end first
 //   POST /api/instances {agent, task, on?, tier?}  start one: on a worker (`seeyourai instance start --on`), or on this computer when `on` is left out (the dashboard's Start a copy, with an optional tier): the owner's signed-in session only (an agent: its own copy, on a worker)
 //   POST /api/instances/<id>/end             stop one: the owner's signed-in session only
 // The list is read-only for any admitted caller of the dashboard; ending is a shell-level action
@@ -60,8 +61,8 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
   if (p === '/api/instances') {
     if (req.method !== 'GET') return no('GET only', 405)
     const agent = url.searchParams.get('agent') ?? undefined
-    const list = await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1' })
-    return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), instances: list.map(i => ({ id: i.id, agent: i.agent, task: i.task, state: i.state, created: i.created, ...(i.ended ? { ended: i.ended } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...(i.job ? { job: i.job } : {}) })) }, nostore)
+    const list = await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1', recent: url.searchParams.get('recent') === '1' })
+    return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), instances: list.map(i => ({ id: i.id, agent: i.agent, task: i.task, state: i.state, created: i.created, ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...(i.job ? { job: i.job } : {}) })) }, nostore)
   }
   const m = /^\/api\/instances\/([^/]+)\/(end|say)$/.exec(p)
   if (!m) return no('not found', 404)

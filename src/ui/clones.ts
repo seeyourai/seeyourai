@@ -1,6 +1,8 @@
 // A CLONE is the owner's word for an instance (commands/instances.ts): a live copy of an agent, sharing its living brain, started for one
 // task. Everywhere one shows it is marked a clone and is never the agent itself; the original is in charge.
-// Pure and import-free, so the tests compile it. Internal names (instance, routes) stay.
+// Pure, so the tests compile it. Internal names (instance, routes) stay.
+
+export { cloneHref } from '../lib/jobs/clone-chat.ts'
 
 export interface CloneFacts { id: string; agent: string; task: string; card?: string; state?: string }
 
@@ -22,9 +24,6 @@ export function cloneLine(c: Pick<CloneFacts, 'task' | 'card'>): string {
   const task = c.task.replace(/\s+/g, ' ').trim()
   return c.card ? `${c.card}${task ? ` · ${task}` : ''}` : task
 }
-
-/** Where a clone's chat is. */
-export const cloneHref = (agent: string, id: string): string => `/bot/${encodeURIComponent(agent)}/clone/${encodeURIComponent(id)}`
 
 /** The quiet line on the agent's own chat: '2 clones running', nothing when none. */
 export const clonesRunning = (n: number): string => (n <= 0 ? '' : `${n} ${n === 1 ? 'clone' : 'clones'} running`)

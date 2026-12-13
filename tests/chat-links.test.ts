@@ -151,6 +151,15 @@ describe('LinkedText (shared with the Mail view)', () => {
       .toBe('x <a class="chat-link" href="https://example.com/y" target="_blank" rel="noopener noreferrer">https://example.com/y</a>.')
     expect(renderToStaticMarkup(createElement(LinkedText as never, { text: 'x https://example.com/y.', links: false }))).toBe('x https://example.com/y.')
   })
+
+  test('a clone chat path in a card note links inside the dashboard', () => {
+    const path = '/bot/helperbot/clone/i-00000001'
+    const renderNote = (text: string) => renderToStaticMarkup(createElement(LinkedText as never, { text, links: true }))
+    expect(renderNote(`Open the clone at ${path}.`)).toBe(`Open the clone at <a class="chat-link" href="${path}">${path}</a>.`)
+    for (const text of [`/tmp${path}`, `/${path}`, `${path}/extra`, `${path}.json`, '/bot/%FF/clone/i-00000001']) {
+      expect(renderNote(text)).toBe(text)
+    }
+  })
 })
 
 describe("the 'links' capability", () => {

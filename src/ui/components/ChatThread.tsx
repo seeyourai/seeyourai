@@ -1601,7 +1601,7 @@ export function ChatThread({
             </Fragment>
           )
         })}
-        <BotStatusRow bot={bot} label={botLabel} grace={working} readOnly={!!readOnly} />
+        {!readOnly && <BotStatusRow bot={bot} label={botLabel} grace={working} />}
       </div>
       {away && (
         <Button type="button" variant="outline" size="icon-lg" className="chat-jump border-primary text-foreground absolute right-3 bottom-3 rounded-full shadow-md" aria-label={missed ? `Jump to the newest message, ${missed} new` : 'Jump to the newest message'} onClick={jump}>

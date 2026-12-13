@@ -82,6 +82,7 @@ describe('start', () => {
     const card = board.tasks.find(t => t.id === i.card?.id)
     expect(card?.title).toContain('Instance i-00000001')
     expect(JSON.stringify(card)).toContain('helperbot+i-00000001')
+    expect(card?.comments.some(c => c.body.includes('/bot/helperbot/clone/i-00000001'))).toBe(true)
     // Its thread exists and starts with a line saying so; its own tmux session runs in the agent's folder.
     expect((await readThread(f.home, 'helperbot', i.thread)).map(m => m.text).join('\n')).toContain('started for: sort the tomato notes')
     expect(f.tmux.sessions.get('helperbot--i-00000001')?.cwd).toBe(f.agentDir)
@@ -151,6 +152,9 @@ describe('the header', () => {
     expect(h).toMatch(/Do NOT write, edit, move or delete any file of the brain/)
     expect(h).toContain('propose')
     expect(h).toContain('mcp__job__ask')
+    expect(h).toContain('The done call ends your clone.')
+    expect(h).toContain('without asking the owner to confirm or approve')
+    expect(h).toContain('helperbot decides what happens to the card.')
     expect(h).toContain('Your task: sort notes')
     expect(instanceHeader({ id: 'i-0', agent: 'a', task: 't', base: 'b', address: 'a+i-0' })).toContain('not a')
   })
@@ -274,6 +278,9 @@ describe('its tools, through the bridge folder', () => {
 
     expect((await via(f, id, { tool: 'done', summary: 'sorted 4 notes' })).ok).toBe(true)
     expect((await f.svc.get(id))?.state).toBe('ended')
+    expect((await readThread(f.home, 'helperbot', id)).at(-1)?.text).toBe('Done: sorted 4 notes')
+    const card = (await loadBoard(f.agentDir, 'helperbot')).tasks.find(t => t.id === r.instance.card?.id)
+    expect(card?.comments.at(-1)?.body).toContain('finished. helperbot decides what happens to this card.')
     await f.svc.tick()
     expect(f.tmux.sessions.has(r.instance.session)).toBe(false) // its pane goes after done
   }, 20000)
@@ -316,6 +323,37 @@ describe('the dashboard', () => {
   test('not an instance path: null', async () => {
     const f = await fixture()
     expect(await instanceRoutes(new Request('http://x/api/jobs'), new URL('http://x/api/jobs'), owner, { instances: f.svc })).toBeNull()
+  })
+
+  test('recent clones are capped, ordered by end time and stay discoverable after run-file cleanup', async () => {
+    const f = await fixture()
+    const start = async (task: string) => {
+      const r = await f.svc.start({ agent: 'helperbot', task })
+      if (!r.ok) throw new Error(r.error)
+      f.advance(1000)
+      return r.instance.id
+    }
+    const oldestStart = await start('Sort notes')
+    const expected: string[] = []
+    for (let n = 0; n < 11; n++) {
+      const id = await start(`Check list ${n}`)
+      await f.svc.end(id)
+      expected.unshift(id)
+    }
+    const running = await start('Still checking')
+    await f.svc.end(oldestStart, { reason: 'ended from the dashboard' })
+    f.advance(25 * 3600 * 1000)
+    await f.svc.tick()
+    const list = async (query: string) => {
+      const url = new URL(`http://demo-host/api/instances?${query}`)
+      const res = await instanceRoutes(new Request(url.href), url, loopback, { instances: f.svc })
+      return (await res!.json() as { instances: { id: string }[] }).instances
+    }
+    const history = await list('agent=helperbot&recent=1')
+    expect(history.map(i => i.id)).toEqual([oldestStart, ...expected.slice(0, 9)])
+    expect(history[0]).toMatchObject({ task: 'Sort notes', ended: Date.parse('2026-12-11T12:00:13Z'), endReason: 'ended from the dashboard' })
+    expect(await list('agent=demo-bot&recent=1')).toEqual([])
+    expect((await list('agent=helperbot')).map(i => i.id)).toEqual([running])
   })
 })
 

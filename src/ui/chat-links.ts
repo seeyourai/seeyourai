@@ -1,6 +1,7 @@
 // Which runs of a chat message are a web address to show as a link. Pure, no DOM.
 //
-// http:// or https:// only, scheme required. The address runs to the next space (or < > " `),
+// Web addresses require http:// or https://. Where enabled, clone chat paths link inside the dashboard.
+// A web address runs to the next space (or < > " `),
 // then loses the sentence around it:
 //   - trailing . , ! ? : ; ' * and …
 //   - a trailing ) ] or } with no partner inside the address; a balanced one stays, as in
@@ -12,6 +13,9 @@ export type LinkPart = { kind: 'text'; text: string } | { kind: 'link'; text: st
 
 /** Where an address may start (not inside a word: "xhttp://…" is not one). */
 const LINK_RE = /(?<![A-Za-z0-9+.-])https?:\/\/[^\s<>"`]+/gi
+const WITH_CLONES_RE = new RegExp(
+  `${LINK_RE.source}|${/(?<![^\s(<\["'`])\/bot\/(?:[\w.@-]|%[a-f0-9]{2})+\/clone\/i-[a-f0-9]{8}(?=$|[\s)\]}>,"'`;!?…]|\.(?![\w./]))/.source}`, 'gi',
+)
 
 const TRAIL_PUNCT = new Set(['.', ',', '!', '?', ':', ';', "'", '*', '…'])
 const PAIRS: Record<string, string> = { ')': '(', ']': '[', '}': '{' }
@@ -40,7 +44,7 @@ export function safeHref(url: string): string | null {
 }
 
 /** Split `text` into plain runs and links, in order. Joined back, the parts' text is `text` exactly. */
-export function splitLinks(text: string): LinkPart[] {
+export function splitLinks(text: string, cloneLinks = false): LinkPart[] {
   const s = String(text ?? '')
   const out: LinkPart[] = []
   let at = 0
@@ -50,10 +54,14 @@ export function splitLinks(text: string): LinkPart[] {
     if (prev && prev.kind === 'text') prev.text += t
     else out.push({ kind: 'text', text: t })
   }
-  for (const m of s.matchAll(LINK_RE)) {
+  for (const m of s.matchAll(cloneLinks ? WITH_CLONES_RE : LINK_RE)) {
     const start = m.index!
     const url = trimTrailing(m[0])
-    const href = safeHref(url)
+    if (url.startsWith('/')) {
+      // The router decodes the agent segment. Keep invalid UTF-8 escapes as plain text.
+      try { decodeURIComponent(url) } catch { continue }
+    }
+    const href = url.startsWith('/') ? url : safeHref(url)
     if (!href) continue
     pushText(s.slice(at, start))
     out.push({ kind: 'link', text: url, href })

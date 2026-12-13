@@ -113,7 +113,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
           <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
           <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
-          {tab === 'chat' && <BotInstances bot={bot} />}
+          {tab === 'chat' && <BotInstances key={bot} bot={bot} />}
           {mine?.lead && <FleetRequestCards from={bot} />}
           {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} openedView={openedView} />}
         </>
