@@ -49,7 +49,7 @@ import { secretKinds } from '../core/mask-secrets.ts'
 import { frontmatter } from '../bot/inspect.ts'
 import { GENERATED_HEADER } from '../harness/assemble-instructions.ts'
 import { CLAUDE_MD_POINTER } from './package-view-types.ts'
-import type { BoardTask } from '../bot/board-model.ts'
+import { findCard, type BoardTask } from '../bot/board-model.ts'
 import type { JobPackage } from './run-record.ts'
 import { SKILLS_PLUGIN_NAME } from './job-command.ts'
 import type { PackagePart, PackageSkillView, PackageView } from './package-view-types.ts'
@@ -67,6 +67,10 @@ export const PACKAGE_LIMITS = {
   noteHeadBytes: 24 * 1024,
   /** The newest notes of the card that go in. */
   cardNotes: 10,
+  /** Other cards of the agent's board that the task text names: how many, each one's bytes, and all together. */
+  relatedCards: 5,
+  relatedCardBytes: 8 * 1024,
+  relatedTotalBytes: 24 * 1024,
   files: 400,
   /** One imported file, bytes. */
   importBytes: 256 * 1024,
@@ -603,11 +607,46 @@ function memoryBytesOf(notes: readonly [string, Note][], sharedIndex: Buffer | n
   return sorted.reduce((a, [, n]) => a + Buffer.byteLength(n.text, 'utf8'), 0) + (sharedIndex?.length ?? 0) + Buffer.byteLength(indexText(sorted, sharedIndex), 'utf8')
 }
 
-function cardText(card: BoardTask): string {
-  const parts = [`# ${card.id}: ${card.title}`]
+/** The card ids of `board` that `text` names (`HB-12`, any case, any prefix the board had), in order of appearance, each once, minus `exclude`. */
+export function namedCards(text: string, board: { tasks: readonly BoardTask[]; prefix?: string; prefixAliases?: readonly string[] }, exclude: readonly string[] = []): BoardTask[] {
+  const prefixes = [board.prefix, ...(board.prefixAliases ?? [])].filter((p): p is string => !!p && /^[A-Za-z][A-Za-z0-9]*$/.test(p))
+  if (!prefixes.length) return []
+  const re = new RegExp(`(?<![A-Za-z0-9_-])(?:${prefixes.join('|')})-\\d+(?:\\.\\d+)*(?![A-Za-z0-9_-])`, 'gi')
+  const skip = new Set(exclude.map(e => e.toLowerCase()))
+  const out: BoardTask[] = []
+  for (const m of text.matchAll(re)) {
+    const c = findCard([...board.tasks], m[0], board.prefix, [...(board.prefixAliases ?? [])])
+    if (c && !skip.has(c.id.toLowerCase()) && !out.includes(c)) out.push(c)
+  }
+  return out
+}
+
+/** A card as text within `cap` bytes: the oldest notes go first, then the description is cut; a last line says what was left out. */
+function cappedCardText(card: BoardTask, cap: number): { text: string; cut: string | null } {
+  let keep = Math.min(card.comments.length, PACKAGE_LIMITS.cardNotes)
+  const make = (c: BoardTask, n: number) => cardText({ ...c, comments: n ? c.comments.slice(-n) : [] }, n)
+  let text = make(card, keep)
+  const full = card.comments.length
+  while (Buffer.byteLength(text) > cap && keep > 0) text = make(card, --keep)
+  const dropped = full - keep
+  let cutDesc = false
+  if (Buffer.byteLength(text) > cap) {
+    cutDesc = true
+    let d = card.description
+    while (d.length > 0 && Buffer.byteLength(make({ ...card, description: d }, 0)) > cap - 200) d = d.slice(0, Math.floor(d.length * 0.8))
+    text = make({ ...card, description: d }, 0)
+  }
+  if (!dropped && !cutDesc) return { text, cut: null }
+  const what = [dropped ? `${dropped} older note${dropped === 1 ? '' : 's'}` : '', cutDesc ? 'the end of the description, acceptance and links' : ''].filter(Boolean).join(' and ')
+  const cut = `${card.id}: cut to ${Math.round(cap / 1024)} KB, ${what} left out`
+  return { text: `${text.trimEnd()}\n\n_(${cut}; the whole card is on the agent's board)_\n`, cut }
+}
+
+function cardText(card: BoardTask, maxNotes: number = PACKAGE_LIMITS.cardNotes): string {
+  const parts = [`# ${card.id}: ${card.title}`, `Status: ${card.status}`]
   if (card.description.trim()) parts.push(card.description.trim())
   if (card.acceptance?.length) parts.push(`## Acceptance\n${card.acceptance.map(a => `- [${a.checked ? 'x' : ' '}] ${a.text}`).join('\n')}`)
-  const notes = card.comments.slice(-PACKAGE_LIMITS.cardNotes)
+  const notes = card.comments.slice(-maxNotes)
   if (notes.length) parts.push(`## Latest notes\n${notes.map(c => `### ${c.author}, ${c.created}\n${c.body.trim()}`).join('\n\n')}`)
   if (card.links?.length) parts.push(`## Links\n${card.links.map(l => `- ${l.label ? `${l.label}: ` : ''}${l.url}`).join('\n')}`)
   return `${parts.join('\n\n')}\n`
@@ -622,7 +661,7 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[] },
+  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number },
 ): Promise<BuiltPackage> {
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
@@ -646,6 +685,20 @@ export async function buildAgentPackage(
   }
   for (const f of await skillsOf(root, warnings, { brainRoot: o.brainRoot ?? defaultBrainRoot(), skipDirs: o.skipDirs ?? defaultSkipDirs(), agentDirs: o.agentDirs })) add(f.path, 'skills', f.data)
   if (card) add('card.md', 'card', cardText(card))
+  // Other cards of the agent's own board that the task names (the caller picked them with namedCards): each capped, all capped together.
+  {
+    let used = 0
+    const related = (o.related ?? []).filter(c => c.id !== card?.id).slice(0, PACKAGE_LIMITS.relatedCards)
+    if ((o.related ?? []).length > related.length || o.relatedMore) warnings.push(`the task names more cards than the ${PACKAGE_LIMITS.relatedCards} that go in; the rest are on the agent's board`)
+    for (const c of related) {
+      const room = Math.min(PACKAGE_LIMITS.relatedCardBytes, PACKAGE_LIMITS.relatedTotalBytes - used)
+      if (room < 512) { warnings.push(`${c.id} was left out: the named cards already use ${kb(used)} of the ${kb(PACKAGE_LIMITS.relatedTotalBytes)} allowed`); continue }
+      const r = cappedCardText(c, room)
+      if (r.cut) warnings.push(r.cut)
+      used += Buffer.byteLength(r.text)
+      add(`cards/${c.id.toUpperCase()}.md`, 'card', r.text)
+    }
+  }
   // The agent's MCP servers, as a list with every secret replaced: for the job to know what the agent has, never to start them.
   const mcpRaw = await readPlain(join(root, '.mcp.json'), PACKAGE_LIMITS.importBytes, '.mcp.json').catch(e => { warnings.push(`the MCP list was skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
   let mcpServers: string[] = []
@@ -870,11 +923,13 @@ export function packageWords(r: PackageRecord): string {
 
 // ---------------------------------------------------------------- unpacking
 
+const CARD_FILE_RE = /^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*\.md$/
 const TOP = new Set(['manifest.json', 'AGENTS.md', 'WORKER.md', 'CLAUDE.md', 'card.md', 'mcp.json'])
 
 function allowedPath(p: string): boolean {
   if (TOP.has(p)) return true
   const [top, name, ...rest] = p.split('/')
+  if (top === 'cards') return rest.length === 0 && CARD_FILE_RE.test(name ?? '')
   if (top === 'memory') return rest.length === 0 && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.md$/.test(name ?? '')
   if (top === 'skills') return SKILL_RE.test(name ?? '') && rest.length > 0
   return false
@@ -915,6 +970,7 @@ export function composeSystemPrompt(entries: readonly TarFile[], dest: string, l
     '---',
     `This is a job for the agent whose instructions are above. What it was given is in ${dest} (read-only; do not try to change it). Your own working folder is the current directory: write only there.`,
     ...(get('card.md') ? [`- The task card: ${join(dest, 'card.md')}`] : []),
+    ...(entries.some(e => e.path.startsWith('cards/')) ? [`- Other cards of the agent's board that the task names (description and notes; you cannot read the board from here): ${join(dest, 'cards')}/<card id>.md`] : []),
     ...(get('memory/MEMORY.md') ? [`- Notes the agent chose to share: ${join(dest, 'memory', 'MEMORY.md')} lists them; each is a file next to it.`] : []),
     ...(get('memory/shared-MEMORY.md') ? [`- The shared index (one line per note of the team's shared memory): ${join(dest, 'memory', 'shared-MEMORY.md')}; a note is a file next to it only when it is listed in the notes index above.`] : []),
     ...(get('mcp.json') ? [`- The agent's MCP servers, with every secret removed: ${join(dest, 'mcp.json')}. They are listed so you know what the agent has; none is running in this job, and you cannot use them. Ask if you need what one would give you.`] : []),

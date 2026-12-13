@@ -12,7 +12,7 @@
 //   Ctrl-C on an attached run detaches (exit 130): the job keeps running; job status <id> / job cancel <id>.
 //   (--on forces a computer. Left out: the card's label on:<computer>; else the router picks a connected worker with a free slot
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
-//   package <agent> [--card <id>] [--memory a,b]   what would be sent with a job, without sending it
+//   package <agent> [--card <id>] [--task "text"] [--memory a,b]   what would be sent with a job, without sending it
 //   logs <id> [--follow]     status <id> [--json]     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
 //   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
@@ -250,9 +250,9 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return follow(api, job.id, d, true)
     }
     case 'package': {
-      const f = flags(rest, ['card', 'memory'], [])
-      const agent = f.pos[0] ?? d.env.BOT_NAME ?? (() => { throw new Stop('which agent? seeyourai job package <agent> [--card ID] [--memory a,b]') })()
-      const r = await api('POST', '/api/jobs/package', { bot: agent, ...(f.v.card ? { card: f.v.card } : {}), ...(f.v.memory ? { memory: f.v.memory } : {}) })
+      const f = flags(rest, ['card', 'memory', 'task'], [])
+      const agent = f.pos[0] ?? d.env.BOT_NAME ?? (() => { throw new Stop('which agent? seeyourai job package <agent> [--card ID] [--task TEXT] [--memory a,b]') })()
+      const r = await api('POST', '/api/jobs/package', { bot: agent, ...(f.v.card ? { card: f.v.card } : {}), ...(f.v.task ? { prompt: f.v.task } : {}), ...(f.v.memory ? { memory: f.v.memory } : {}) })
       d.write(String(r.text))
       return 0
     }
