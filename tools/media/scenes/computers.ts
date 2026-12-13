@@ -155,6 +155,10 @@ const computerPage: Omit<Shot, 'size'> = {
 
 export const scenes: Scene[] = [
   ...pair('machines-computer-page', 'One computer\'s page: what runs there now (jobs and clones), its card with version, trust and harnesses, and its recent runs', 'worker-busy', computerPage),
+  shot('machines-no-dashboard-phone', 'A worker\'s page: it runs jobs only, so it says it has no dashboard and offers the Terminal page (a computer that serves a dashboard has an Open its dashboard link)', 'worker-busy', {
+    ...workers, size: [390, 844], clip: undefined,
+    ready: `!!document.querySelector('[data-testid="computer-no-dashboard"]')`,
+  }),
   shot('machines-one-machine-phone', 'Computers on a phone: a computer that is also a worker is ONE card, whose page holds its worker details', 'one-machine', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
   shot('machines-overview-phone', 'Computers overview on a phone: a summary card for this computer and each worker, with what runs there now and its jobs over the last 7 days', 'overview', { ...overview, size: [390, 844] }),
   shot('machines-overview-desktop', 'Computers overview on desktop: a summary card for this computer and each worker, with what runs there now and its jobs over the last 7 days', 'overview', { ...overview, size: [1280, 880] }),

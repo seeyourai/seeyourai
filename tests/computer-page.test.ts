@@ -89,3 +89,31 @@ describe('"on <computer>" is a link', () => {
     expect(html).toContain('on demo-worker')
   })
 })
+
+const { dashboardOffer } = (await ui('computer-page.ts')) as { dashboardOffer(r: Record<string, unknown>, p: Peer[]): Record<string, unknown> }
+const { DashboardLine } = (await ui('views/ComputerPage.tsx')) as { DashboardLine: (p: Record<string, unknown>) => ReactElement }
+
+describe('a computer\'s dashboard', () => {
+  const peers = [peer('demo-host', { self: true }), peer('demo-mac', { url: 'https://demo-mac.example.ts.net:4303' }), peer('demo-bare')]
+  test('a peer links to its dashboard, by the https address it reports, else ip and port', () => {
+    expect(dashboardOffer({ peer: peers[1], self: false }, peers)).toEqual({ kind: 'link', href: 'https://demo-mac.example.ts.net:4303/' })
+    expect(dashboardOffer({ peer: peers[2], self: false }, peers)).toEqual({ kind: 'link', href: 'http://100.64.0.1:3000/' })
+  })
+  test('a pure worker has none; this computer and an unknown one say nothing', () => {
+    expect(dashboardOffer({ worker: worker('demo-linux'), self: false }, peers)).toEqual({ kind: 'none' })
+    expect(dashboardOffer({ peer: peers[0], self: true }, peers)).toEqual({ kind: 'self' })
+    expect(dashboardOffer({ self: false }, peers)).toEqual({ kind: 'unknown' })
+  })
+  test('the link opens in a new tab', () => {
+    const html = renderToStaticMarkup(h(DashboardLine, { offer: { kind: 'link', href: 'https://demo-mac.example.ts.net:4303/' } }))
+    expect(html).toContain('Open its dashboard')
+    expect(html).toContain('target="_blank"')
+    expect(html).toContain('href="https://demo-mac.example.ts.net:4303/"')
+  })
+  test('a pure worker says it has none and offers the Terminal page', () => {
+    const html = renderToStaticMarkup(h(DashboardLine, { offer: { kind: 'none' } }))
+    expect(html).toContain('This computer runs jobs only; it has no dashboard.')
+    expect(html).toContain('href="/terminal"')
+    expect(html).not.toContain('Open its dashboard')
+  })
+})
