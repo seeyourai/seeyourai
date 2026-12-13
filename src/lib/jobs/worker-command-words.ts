@@ -11,6 +11,7 @@ export function commandErrorWords(error: string | undefined, worker: string): st
     case 'command_timed_out': return `${worker} took the command but did not report back within ${COMMAND_TIMEOUT_MS / 60_000} minutes`
     case 'worker_revoked': return `${worker} is no longer an enrolled worker`
     case 'authorization_failed': return `${worker} could not confirm this command with this computer`
+    case 'worker_paused': return `${worker} is paused (its self-check failed); it takes only resume, info and inspect`
     case 'invalid_info': return `${worker} sent back information this computer could not read`
     case 'busy, a job is running': return `${worker} is busy: a job is running. Try again when it finishes`
     case 'downgrade_refused': return `${worker} refused: that release is older than the one it runs`

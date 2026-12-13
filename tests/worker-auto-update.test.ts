@@ -114,6 +114,22 @@ describe('worker auto-update on the primary', () => {
     } finally { t.svc.close() }
   })
 
+  test('a paused worker (worker_paused) is waited on, not counted as an attempt', async () => {
+    const t = await setup({ 'old-box': '2026.12.8' })
+    try {
+      await t.updater.tick()
+      await t.answer('old-box', { ok: false, error: 'worker_paused' })
+      await t.updater.tick()
+      expect((await t.state())['old-box']).toMatchObject({ status: 'waiting', reason: 'worker_paused', attempts: 0 })
+      expect(autoUpdateWords((await t.state())['old-box'])).toBe('will update to v2026.12.10: it is paused')
+      expect(t.asked.length).toBe(1)
+      t.clock.t += BUSY_RETRY_MS
+      await t.report()
+      await t.updater.tick()
+      expect(t.asked.length).toBe(2)
+    } finally { t.svc.close() }
+  })
+
   test('a failure is recorded with its reason, retried later, and given up after a few tries', async () => {
     const t = await setup({ 'old-box': '2026.12.8' })
     try {

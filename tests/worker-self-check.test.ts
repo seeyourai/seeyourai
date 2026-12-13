@@ -9,7 +9,7 @@ import type { Tailnet, TailnetNode } from '../src/lib/access/host-credential.ts'
 import { newWorkerKeys, spkiPin } from '../src/lib/jobs/worker-trust.ts'
 import { alertSelfCheckOnce, clearSelfCheck, ensureSelfCheck, explainReason, readSelfCheck, selfCheckWords, type SelfCheckRun } from '../src/lib/jobs/worker-self-check.ts'
 import { parseWorkerInfo, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
-import { isWorkerPaused, primaryPath, runWorker, setWorkerPaused, type PrimaryFile } from '../src/commands/worker-agent.ts'
+import { authorizeWorkerCommand, isWorkerPaused, loadPrimary, primaryPath, runWorker, setWorkerPaused, WorkerPausedError, type PrimaryFile } from '../src/commands/worker-agent.ts'
 
 const temps: string[] = []
 const temp = async () => { const d = await mkdtemp(join(tmpdir(), 'syai-selfcheck-')); temps.push(d); return d }
@@ -127,6 +127,26 @@ async function joinedHome(): Promise<string> {
   return home
 }
 
+describe('a paused worker and what it still hears', () => {
+  test('a failed self-check still hears update; an owner pause, and any other command, is refused as worker_paused', async () => {
+    const home = await joinedHome()
+    const primary = (await loadPrimary(home))!
+    const deps = { tailnet: net, fetch: async () => Response.json({ ok: true }) }
+    const n = 'a'.repeat(32)
+    const update = { id: 'c-0000000000', kind: 'update' } as const
+    const agent = { id: 'c-0000000001', kind: 'agent', agent: 'helperbot', action: 'stop' } as const
+    await setWorkerPaused(home, true)
+    // Paused by the owner (no failed self-check): update is refused as paused.
+    await expect(authorizeWorkerCommand(home, primary, update, n, deps)).rejects.toBeInstanceOf(WorkerPausedError)
+    await ensureSelfCheck({ home, version: '1.0.0', run: fail('boom'), pause: () => setWorkerPaused(home, true) })
+    // Paused by a failed self-check: update gets past the pause (it fails only later, at the primary's proof).
+    const err = await authorizeWorkerCommand(home, primary, update, n, deps).catch(e => e)
+    expect(err).not.toBeInstanceOf(WorkerPausedError)
+    // Anything else that would run work is still refused.
+    await expect(authorizeWorkerCommand(home, primary, agent, n, deps)).rejects.toBeInstanceOf(WorkerPausedError)
+  })
+})
+
 describe('the worker loop', () => {
   const workerOpts = (home: string, calls: string[], run: SelfCheckRun, extra: object = {}) => ({
     home, tailnet: net, waitS: 0, log: () => {}, botDirs: [], env: {}, userHome: home, now: () => 1,
@@ -176,6 +196,17 @@ describe('the worker loop', () => {
     expect(runs).toBe(2)
     expect(calls).toContain('/api/worker/next')
     expect((await readSelfCheck(home))?.status).toBe('passed')
+  })
+
+  test('updated out of a failed check: the new release passes, the pause that check set is lifted, and it takes work', async () => {
+    const home = await joinedHome()
+    const calls: string[] = []
+    await ensureSelfCheck({ home, version: '0.0.0-older', run: fail('loaded more than it was asked to'), pause: () => setWorkerPaused(home, true) })
+    expect(await isWorkerPaused(home)).toBe(true)
+    const done = runWorker(workerOpts(home, calls, async () => ({ ok: true, result: 'PONG' })))
+    expect(await done).toEqual({ stopped: 'revoked' })
+    expect(await isWorkerPaused(home)).toBe(false)
+    expect(calls).toContain('/api/worker/next')
   })
 
   test('the failure is kept on disk for the report', async () => {

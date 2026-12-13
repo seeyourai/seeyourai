@@ -814,10 +814,11 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
   }, 30_000)
 
 
-  test('a first event that is an error result says what it was', async () => {
+  test('a first event that is an error result is a start-up error, in its own words, not "loaded more"', async () => {
     const r = await runWithInit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'sandbox failed to start\nmore' }, { platform: 'darwin' })
     expect(r.status).toBe('failed')
-    expect(r.result).toBe('stopped: the first event was result/error_during_execution error: sandbox failed to start, not the start-up report')
+    expect(r.result).toBe('stopped: Claude Code did not start: sandbox failed to start')
+    expect(r.result).not.toContain('loaded more')
   })
 
   test('an event before the start-up report, or no report in 45 seconds, stops the job', async () => {
