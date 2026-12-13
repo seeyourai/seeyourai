@@ -742,6 +742,11 @@ function ReactionPicker({ reactions, onPick, onCopy, onReply, onEdit, onDelete, 
 /** Does this target have its own tap/long-press (a picture, a link, a player, a button)? */
 const ownGesture = (t: EventTarget | null) => t instanceof Element && !!t.closest('a, audio, img, button')
 
+/** Is the reader selecting text inside `el`? Then the list must not scroll under them. */
+export function readerHoldsSelection(el: Element | null): boolean {
+  return !!el && selectionInside(el)
+}
+
 /** Is there a non-empty text selection inside `el`? */
 function selectionInside(el: Element): boolean {
   const sel = getSelection()
@@ -1442,7 +1447,7 @@ export function ChatThread({
       hold.current = null
       return
     }
-    if (pinned.current) el.scrollTop = el.scrollHeight
+    if (pinned.current && !readerHoldsSelection(el)) el.scrollTop = el.scrollHeight
   }, [rows.length, outcomeStore.get(bot).length, firstId, working, pending.map(p => p.state).join()])
   // Opened with lines not seen yet: show them from the "New messages" line down, not the newest.
   useLayoutEffect(() => {
@@ -1491,7 +1496,7 @@ export function ChatThread({
       const h = Math.max(FIT_MIN_PX, Math.floor(box.height * (fitMinShare ?? FIT_MIN_SHARE)), Math.floor((box.top + box.height) - r.top - below - 8))
       const px = `${h}px`
       if (sc.style.height !== px) { sc.style.height = px; sc.style.maxHeight = 'none' }
-      if (pinned.current) sc.scrollTop = sc.scrollHeight
+      if (pinned.current && !readerHoldsSelection(sc)) sc.scrollTop = sc.scrollHeight
     }
     const schedule = () => { if (!raf) raf = requestAnimationFrame(apply) }
     apply()
@@ -1517,7 +1522,7 @@ export function ChatThread({
     if (fit || !sc || typeof ResizeObserver === 'undefined') return
     lastClientH.current = sc.clientHeight
     const ro = new ResizeObserver(() => {
-      if (pinned.current) {
+      if (pinned.current && !readerHoldsSelection(sc)) {
         lastClientH.current = sc.clientHeight
         sc.scrollTop = sc.scrollHeight
         setAway(false)

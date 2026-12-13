@@ -7,7 +7,8 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
-const { Markdown, safeHref } = (await ui('components/Markdown.tsx')) as {
+const { Markdown, safeHref, stableComponents } = (await ui('components/Markdown.tsx')) as {
+  stableComponents: (bot: string | undefined, remote: 'load' | 'tap' | 'off') => Record<string, unknown>
   Markdown: (p: { text: string; bot?: string; compact?: boolean }) => ReactElement | null
   safeHref: (u: string) => string
 }
@@ -100,5 +101,15 @@ describe('in the chat', () => {
     expect(h).toContain('**really**')
     expect(h).not.toContain('<strong>')
     expect(chat('I **really** want this')).toContain('**really**')
+  })
+})
+
+describe('a re-render keeps the DOM (a text selection in a bubble survives a poll)', () => {
+  test('the same bot and mode give the very same component types, so React does not remount paragraphs', () => {
+    const a = stableComponents('helperbot', 'load')
+    expect(stableComponents('helperbot', 'load')).toBe(a)
+    expect(a.p).toBe(stableComponents('helperbot', 'load').p)
+    expect(stableComponents('otherbot', 'load')).not.toBe(a)
+    expect(stableComponents('helperbot', 'tap')).not.toBe(a)
   })
 })

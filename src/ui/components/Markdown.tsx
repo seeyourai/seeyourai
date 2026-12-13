@@ -109,6 +109,15 @@ function components(bot: string | undefined, remote: 'load' | 'tap' | 'off'): Co
   }
 }
 
+const componentCache = new Map<string, Components>()
+/** One `components` map per bot + remote-image mode, kept for good. A fresh map each render gives ReactMarkdown new component types, so React remounts every paragraph and link on each re-render (a thread poll, a tick) and a text selection in a bubble vanishes. */
+export function stableComponents(bot: string | undefined, remote: 'load' | 'tap' | 'off'): Components {
+  const key = `${remote}\0${bot ?? ''}`
+  let c = componentCache.get(key)
+  if (!c) { c = components(bot, remote); componentCache.set(key, c) }
+  return c
+}
+
 /** `text` as Markdown. Nothing when it is empty. `compact`: the chat bubble's tighter spacing. `httpsOnly`: links must be https (the canvas). `ownBot`: the bot whose chat this is (its own attachments only; `bot` counts too). `remoteImages`: another site's pictures wait for a tap ('tap') or are never loaded ('off'); left out they load (https only, no referrer). */
 export function Markdown({ text, className, bot, compact, httpsOnly, remoteImages, ownBot }: { text: string; className?: string; bot?: string; ownBot?: string; compact?: boolean; httpsOnly?: boolean; remoteImages?: 'off' | 'tap' }) {
   const [tapped, setTapped] = useState<ReadonlySet<string>>(new Set())
@@ -116,7 +125,7 @@ export function Markdown({ text, className, bot, compact, httpsOnly, remoteImage
   const loaded = { has: (src: string) => tapped.has(src), add: (src: string) => setTapped(t => new Set(t).add(src)) }
   return (
     <Loaded.Provider value={loaded}><div className={`md min-w-0 max-w-full wrap-anywhere${compact ? ' md-chat' : ''}${className ? ` ${className}` : ''}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={urlFor(httpsOnly, ownBot ?? bot)} components={components(bot, remoteImages ?? 'load')}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={urlFor(httpsOnly, ownBot ?? bot)} components={stableComponents(bot, remoteImages ?? 'load')}>{text}</ReactMarkdown>
     </div></Loaded.Provider>
   )
 }
