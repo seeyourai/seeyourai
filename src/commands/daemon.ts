@@ -14,7 +14,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
-import { createWorkerAutoUpdater, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
+import { cloneGraceMs, createWorkerAutoUpdater, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { OFFICIAL_RELEASE_SOURCE } from '../lib/jobs/worker-commands.ts'
 import { localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
@@ -330,7 +330,14 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     version: () => opts.version,
     source: () => process.env.SEEYOURAI_RELEASE_URL?.trim() || OFFICIAL_RELEASE_SOURCE,
     enabled: () => workerAutoUpdateOn(loadGlobalConfig(autoHome)),
-    busy: async worker => (await jobs.list()).some(j => j.worker === worker && (j.status === 'claimed' || j.status === 'running')),
+    // A clone never finishes by itself: it is not "busy", and is dealt with apart (worker-auto-update.ts).
+    busy: async worker => (await jobs.list()).some(j => j.worker === worker && !j.instance && (j.status === 'claimed' || j.status === 'running')),
+    clones: async worker => (await jobs.list()).filter(j => j.worker === worker && j.instance && (j.status === 'claimed' || j.status === 'running')).map(j => j.instance!),
+    graceMs: () => cloneGraceMs(loadGlobalConfig(autoHome)),
+    ...(instances ? {
+      tellClone: async (id: string, text: string) => { await instances.announce(id, text) },
+      endClone: async (id: string, reason: string) => { await instances.end(id, { reason, by: 'seeyourai' }) },
+    } : {}),
   })
   const autoUpdateTimer = opts.workerAutoUpdateMs === 0 ? undefined
     : setInterval(() => void workerAutoUpdate.tick().catch(e => console.error('daemon: worker auto-update failed:', e)), opts.workerAutoUpdateMs ?? 60_000)

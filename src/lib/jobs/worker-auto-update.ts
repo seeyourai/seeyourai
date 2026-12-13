@@ -56,6 +56,9 @@ export interface AutoUpdateRecord {
   attempts: number
   /** Not asked again before this (ms). */
   nextAt?: number
+  /** Only clones (long-lived copies) keep it from updating: since when (ms), and when they were told they will end (ms). */
+  clonesSince?: number
+  clonesToldAt?: number
 }
 
 export type AutoUpdateState = Record<string, AutoUpdateRecord>
@@ -67,6 +70,17 @@ export const BUSY_RETRY_MS = 2 * 60_000
 /** Wait this long after any other failure, and stop after MAX_ATTEMPTS for one release. */
 export const FAIL_RETRY_MS = 60 * 60_000
 export const MAX_ATTEMPTS = 3
+/** A pending update waits this long behind clones alone, then tells them they will end (WORKER_CLONE_GRACE_MIN in the install config changes it). */
+export const CLONE_GRACE_MS = 30 * 60_000
+/** From telling a clone to ending it. */
+export const CLONE_NOTICE_MS = 5 * 60_000
+export const WORKER_CLONE_GRACE_KEY = 'WORKER_CLONE_GRACE_MIN'
+/** The grace in ms from the install config (minutes; default 30; 0 = no grace). */
+export function cloneGraceMs(config: Readonly<Record<string, string | undefined>>): number {
+  const n = Number((config[WORKER_CLONE_GRACE_KEY] ?? '').trim())
+  return (config[WORKER_CLONE_GRACE_KEY] ?? '').trim() !== '' && Number.isFinite(n) && n >= 0 ? n * 60_000 : CLONE_GRACE_MS
+}
+export const WAITING_CLONES = 'clones are running'
 
 export async function readAutoUpdateState(home: string): Promise<AutoUpdateState> {
   const text = await readFile(autoUpdatePath(home), 'utf8').catch(() => null)
@@ -82,7 +96,7 @@ export function autoUpdateWords(r: AutoUpdateRecord | undefined, words: (error: 
   if (!r) return null
   switch (r.status) {
     case 'queued': return `updating to v${r.target}…`
-    case 'waiting': return `will update to v${r.target}: ${r.reason === WORKER_BUSY ? 'waiting for its job to finish' : r.reason === 'worker_not_connected' ? 'waiting for it to connect' : 'waiting'}`
+    case 'waiting': return `will update to v${r.target}: ${r.reason === WAITING_CLONES ? (r.clonesToldAt ? 'its clones were told they will end for the update' : 'waiting for its clones; they end for the update if they have not by then') : r.reason === WORKER_BUSY ? 'waiting for its job to finish' : r.reason === 'worker_not_connected' ? 'waiting for it to connect' : 'waiting'}`
     case 'done': return `updated to v${r.reached ?? r.target}${r.from ? ` (from v${r.from})` : ''}`
     case 'held': return `not updated to v${r.target}: ${r.reason ?? 'held'}`
     case 'failed': return `update to v${r.target} failed: ${words(r.reason ?? 'command_failed')}${r.attempts >= MAX_ATTEMPTS ? ' (gave up for this release; update it by hand)' : ''}`
@@ -101,6 +115,16 @@ export interface WorkerAutoUpdaterOpts {
   enabled: () => boolean
   /** Is a job of this computer's running on that worker now? Then it is not asked yet. */
   busy?: (worker: string) => Promise<boolean>
+  /** The clones (live copies, by their `i-` id) running on that worker now. `busy` must not count them. */
+  clones?: (worker: string) => Promise<string[]>
+  /** Say it in a clone's thread and on its card. */
+  tellClone?: (id: string, text: string) => Promise<void>
+  /** End a clone, with this reason. */
+  endClone?: (id: string, reason: string) => Promise<void>
+  /** How long only clones may hold an update back before they are told (default 30 minutes), read each tick. */
+  graceMs?: () => number
+  /** From telling to ending (default 5 minutes). */
+  noticeMs?: number
   now?: () => number
   log?: (line: string) => void
 }
@@ -206,9 +230,30 @@ export function createWorkerAutoUpdater(o: WorkerAutoUpdaterOpts): WorkerAutoUpd
           if (!same || r?.status !== 'waiting' || r.reason !== 'worker_not_connected') state[w.name] = { enrollment: w.tokenHash, target: own, from: theirs, status: 'waiting', reason: 'worker_not_connected', at: ts, attempts: same ? r!.attempts : 0 }
           continue
         }
+        const keep = { clonesSince: undefined, clonesToldAt: undefined }
         if (await o.busy?.(w.name)) {
-          state[w.name] = { enrollment: w.tokenHash, target: own, from: theirs, status: 'waiting', reason: WORKER_BUSY, at: ts, attempts: same ? r!.attempts : 0 }
+          state[w.name] = { enrollment: w.tokenHash, target: own, from: theirs, status: 'waiting', reason: WORKER_BUSY, at: ts, attempts: same ? r!.attempts : 0, ...keep }
           continue
+        }
+        // Only clones are left: they never finish, so after a grace they are told, then ended, and the update goes ahead.
+        const clones = o.clones ? await o.clones(w.name) : []
+        if (clones.length > 0) {
+          const since = same && r?.clonesSince !== undefined ? r.clonesSince : ts
+          let toldAt = same ? r?.clonesToldAt : undefined
+          const grace = o.graceMs?.() ?? CLONE_GRACE_MS
+          const wait = (extra: Partial<AutoUpdateRecord>) => { state[w.name] = { enrollment: w.tokenHash, target: own, from: theirs, status: 'waiting', reason: WAITING_CLONES, at: same && r ? r.at : ts, attempts: same ? r!.attempts : 0, clonesSince: since, ...extra } }
+          if (toldAt === undefined) {
+            if (ts - since < grace) { wait({}); continue }
+            const mins = Math.round((o.noticeMs ?? CLONE_NOTICE_MS) / 60_000)
+            const text = `This computer is updating to v${own}; this clone will end in ${mins} minutes. Start a new one afterwards.`
+            for (const id of clones) await o.tellClone?.(id, text).catch(e => log(`${w.name}: could not tell clone ${id}: ${e instanceof Error ? e.message : String(e)}`))
+            toldAt = ts
+            log(`${w.name}: ${clones.length} clone(s) told they end in ${mins} minutes for the update to v${own}`)
+            wait({ clonesToldAt: toldAt, at: ts }); continue
+          }
+          if (ts - toldAt < (o.noticeMs ?? CLONE_NOTICE_MS)) { wait({ clonesToldAt: toldAt }); continue }
+          for (const id of clones) await o.endClone?.(id, `update (this computer is updating to v${own}; start a new clone)`).catch(e => log(`${w.name}: could not end clone ${id}: ${e instanceof Error ? e.message : String(e)}`))
+          log(`${w.name}: ${clones.length} clone(s) ended for the update to v${own}`)
         }
         const enq = await o.service.enqueue({ worker: w.name, kind: 'update', version: own, source: o.source() })
         if (!enq.ok) { log(`${w.name}: could not ask for an update: ${enq.error}`); continue }
