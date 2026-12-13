@@ -15,7 +15,7 @@ export interface AccessInfo {
   remoteSignIn?: { pin: boolean; password: boolean }
   httpsOnly?: boolean
   tlsServing?: boolean
-  scope?: 'owner' | 'full' | 'no-terminal' | 'chat'
+  scope?: 'owner' | 'full' | 'no-terminal' | 'chat' | 'member'
   owner: boolean
   /** The request is from the computer itself. */
   atComputer?: boolean
@@ -68,7 +68,8 @@ export const BANNER_DISMISS_KEY = 'sya:access-banner-dismissed'
 const CHAT_HIDDEN_PAGES = new Set(['terminal', 'access', 'setup', 'notifications', 'machines'])
 
 /** Whether a navigation item should be shown for the current session scope (UI hint; server enforces). */
-export function canSeeNavItem(id: string, scope: 'owner' | 'full' | 'no-terminal' | 'chat' = 'owner'): boolean {
+export function canSeeNavItem(id: string, scope: 'owner' | 'full' | 'no-terminal' | 'chat' | 'member' = 'owner'): boolean {
+  if (scope === 'member') return false
   if (scope === 'owner' || scope === 'full') return true
   if (scope === 'no-terminal') return id !== 'terminal'
   return !CHAT_HIDDEN_PAGES.has(id)

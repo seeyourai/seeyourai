@@ -8,13 +8,22 @@
 // working row say "offline" from it).
 
 import { useCallback } from 'react'
+import { api, type BotList } from './api.ts'
+import { useChatCaps, useFixedStatus } from './chat-caps.ts'
 import { isWorking } from './home-list.ts'
-import { useBots } from './useBotList.ts'
+import { BOTS_MS } from './useBotList.ts'
+import { useSharedPoll } from './shared-poll.ts'
+
+/** The read of a page that may not ask for the bot list (chat-caps.ts botStatus off): no request at all. */
+const NO_LIST = (): Promise<BotList | null> => Promise.resolve(null)
 
 export function useBotWorking(bot: string): { working: boolean | undefined; up: boolean | undefined; ask: () => void } {
-  const list = useBots()
+  const caps = useChatCaps()
+  const fixed = useFixedStatus()
+  const list = useSharedPoll<BotList | null>(caps.botStatus ? 'bots' : 'bots-off', caps.botStatus ? api.bots : NO_LIST, BOTS_MS)
   const b = list.data?.bots.find(x => x.bot === bot || (x.remote && `${x.remote.bot}@${x.remote.host}` === bot))
   const reload = list.reload
   const ask = useCallback(() => reload(), [reload])
+  if (!caps.botStatus) return { working: undefined, up: fixed?.up, ask }
   return { working: b ? isWorking(b) : undefined, up: b ? b.running && (!b.remote || b.remote.reachable) : undefined, ask }
 }

@@ -40,8 +40,11 @@ function subscribe(l: () => void): () => void {
   }
 }
 
-export function useDeviceNames(): Record<string, string> | null {
-  return useSyncExternalStore(subscribe, () => names, () => null)
+const noSubscribe = (): (() => void) => () => {}
+
+/** `enabled` false (a member's chat, chat-caps.ts): never reads /api/devices/names; answers null. */
+export function useDeviceNames(enabled = true): Record<string, string> | null {
+  return useSyncExternalStore(enabled ? subscribe : noSubscribe, () => (enabled ? names : null), () => null)
 }
 
 /**

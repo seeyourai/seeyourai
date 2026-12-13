@@ -89,6 +89,7 @@ import {
 import { deviceKV } from '../chat-seen.ts'
 import { readOutbox, writeOutbox } from '../chat-outbox.ts'
 import { useBotWorking } from '../useBotWorking.ts'
+import { ChatCapsContext, FixedStatusContext, useChatCaps, withCaps, type ChatCaps, type FixedStatus } from '../chat-caps.ts'
 import { isNote, outcomeStore, placeNotes } from '../permission-outcomes.ts'
 import { PermissionOutcome } from './PermissionPrompts.tsx'
 
@@ -219,6 +220,10 @@ export interface ChatThreadProps {
   onJumpTo?: (id: string) => Promise<boolean>
   /** Something small under a line's bubble (Talk: how fast a spoken turn was answered, under the bot's line). */
   lineFooter?: (line: ChatLine) => ReactNode
+  /** What this chat may ask the dashboard for beyond its own thread (chat-caps.ts). Default: all of it. A member's page turns the admin reads off. */
+  caps?: Partial<ChatCaps>
+  /** With `caps.botStatus` off: whether the agent is running, as the page knows it (the messenger: /api/me). */
+  fixedStatus?: FixedStatus
 }
 
 export interface ChatHistory {
@@ -320,6 +325,7 @@ export function ChatComposerAction({ text, staged, mic, busy }: {
 export function ChatComposer({
   bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, editing, onSaveEdit, onCancelEdit, focusKey,
 }: ChatComposerProps) {
+  const caps = useChatCaps()
   const sendText = (text: string) => (sender ? sender.text(text) : api.chatSend(bot, thread, text, replyTo))
   const sendFiles = (files: File[], caption: string) => (sender ? sender.files(files, caption) : api.chatAttach(bot, thread, files, caption, replyTo))
   const [draft, setDraftState] = useState(() => chatDrafts.get(bot, thread))
@@ -508,7 +514,7 @@ export function ChatComposer({
   const mentionMatch = composer && !busy ? mentionQueryAt(draft, Math.min(cursor, draft.length)) : null
   const mentionKey = mentionMatch ? `${mentionMatch.start}:${mentionMatch.query}` : null
   const mentionList = mentionMatch && mentionKey !== mentionDismissed
-    ? filterMentionCandidates(mentionMatch.query, registeredBotNames())
+    ? filterMentionCandidates(mentionMatch.query, caps.mentions ? registeredBotNames() : [])
     : []
   const activeMentionIdx = mentionList.length > 0 ? Math.min(mentionIdx, mentionList.length - 1) : 0
   const pickMention = (username: string) => {
@@ -529,7 +535,7 @@ export function ChatComposer({
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
     const match = composer && !busy ? mentionQueryAt(draft, e.currentTarget.selectionStart ?? draft.length) : null
     const key = match ? `${match.start}:${match.query}` : null
-    const list = match && key !== mentionDismissed ? filterMentionCandidates(match.query, registeredBotNames()) : []
+    const list = match && key !== mentionDismissed ? filterMentionCandidates(match.query, caps.mentions ? registeredBotNames() : []) : []
     const act = resolveMentionKey(e.key, {
       shiftKey: e.shiftKey,
       isComposing: e.nativeEvent.isComposing,
@@ -879,6 +885,7 @@ function MessageRow({
   /** A clone speaking: the agent's picture with a small clone badge. */
   cloneBadge?: boolean
 }) {
+  const caps = useChatCaps()
   const canMenu = !!(canReact || canReply || canEdit || canDelete)
   const gestures = useReactGestures(canReact, canMenu, () => onReact(DEFAULT_REACTION), () => onPicker(true))
   const [waitingOpen, setWaitingOpen] = useState(false)
@@ -908,7 +915,7 @@ function MessageRow({
               setWaitingOpen(o => !o)
             } : gestures.onClick}>
             {quote && <QuoteHeader quote={quote} onTap={onQuote} />}
-            {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
+            {about && caps.tasks && <TaskChip bot={bot} id={about.id} title={about.title} />}
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links}
               markdown={line.direction === 'out'} fromAgent={line.direction === 'out' ? botLabel : undefined} />}
             <div className="chat-meta tiny faint">
@@ -960,10 +967,11 @@ export function SurfaceBadge({ surface }: { surface?: unknown }) {
  * tooltip adds the computer, how it signed in and the device's short id. `names` is for tests.
  */
 export function DeviceBadge({ device, via, auth, deviceId, person, personId, names }: { device?: unknown; via?: unknown; auth?: unknown; deviceId?: unknown; person?: unknown; personId?: unknown; names?: Record<string, string> | null }) {
-  const live = useDeviceNames()
+  const caps = useChatCaps()
+  const live = useDeviceNames(caps.deviceNames)
   const s = parseSender({ device, via, auth, device_id: deviceId, person_id: personId, person })
   // A person's name is shown only with a valid person id (parseSender): a name with no id is nobody's.
-  if (!s?.device && !s?.person) return null
+  if (!caps.deviceNames || (!s?.device && !s?.person)) return null
   const shown = s.device ? deviceDisplay(s.device, s.device_id, names !== undefined ? names : live) : { label: '', removed: false }
   // "Alex · demo-phone": who, then which device.
   if (s.person) shown.label = [s.person, shown.label].filter(Boolean).join(' · ')
@@ -1052,12 +1060,13 @@ function ScheduleRow({ bot, items }: { bot: string; items: readonly ChannelItem[
   const many = items.length > 1
   const name = scheduleOf(last)
   const remote = isRemoteBot(bot)
+  const readCrons = useChatCaps().schedules
   useEffect(() => {
-    if (remote) return
+    if (remote || !readCrons) return
     let live = true
     void cronsOf(bot).then(m => { if (live) setCadence(cadenceOf(m.get(name))) })
     return () => { live = false }
-  }, [bot, name, remote])
+  }, [bot, name, remote, readCrons])
   return (
     <div className={`chat-event chat-schedule src-schedule${open ? ' open' : ''}`} data-testid="chat-schedule-row">
       <Button type="button" variant="ghost" className={`chat-event-line min-w-0 tiny ${EVENT_LINE}`} aria-expanded={open} onClick={() => setOpen(o => !o)}>
@@ -1113,11 +1122,23 @@ const FIT_MIN_PX = 160
 /** ...and never less than this share of the visible screen, so what sits above the chat (a long work list) cannot squeeze it to a strip. */
 const FIT_MIN_SHARE = 0.6
 
-export function ChatThread({
+/** The chat thread. `caps` (chat-caps.ts) says what it may ask the dashboard for; everything below reads it from here. */
+export function ChatThread({ caps, fixedStatus, ...props }: ChatThreadProps) {
+  return (
+    <ChatCapsContext.Provider value={withCaps(caps)}>
+      <FixedStatusContext.Provider value={fixedStatus ?? null}>
+        <ChatThreadBody {...props} />
+      </FixedStatusContext.Provider>
+    </ChatCapsContext.Provider>
+  )
+}
+
+function ChatThreadBody({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
   formatText, youLabel = 'you', botLabel: givenLabel, clone, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
-}: ChatThreadProps) {
+}: Omit<ChatThreadProps, 'caps' | 'fixedStatus'>) {
+  const caps = useChatCaps()
   // The bot's display name (BOT_DISPLAY_NAME) unless the page names it itself; else its address.
   const named = useBotLabel(bot)
   const botLabel = givenLabel ?? named
@@ -1175,7 +1196,7 @@ export function ChatThread({
   useSyncExternalStore(outcomeStore.subscribe, outcomeStore.version, outcomeStore.version)
   // A tap row names the Button tapped, from the canvas as it is now: redrawn when the canvas changes.
   useSyncExternalStore(canvasStore.subscribe, canvasStore.version, canvasStore.version)
-  const canvasMessages = canvasStore.get(bot)?.messages
+  const canvasMessages = caps.canvas ? canvasStore.get(bot)?.messages : undefined
   const lineText = (l: ChatLine) => (formatText ? formatText(l) : l.text)
   // The viewer's picture, by address; it pages through every picture and video of the loaded lines.
   const [viewing, setViewing] = useState<string | null>(null)

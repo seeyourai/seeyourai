@@ -1253,6 +1253,25 @@ import type { AccessInfo } from './access-banner.ts'
 export type { AccessInfo }
 export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean; approvedDevice?: boolean }
 
+// People and agent-scoped access (docs/design/agent-scoped-access.md, sections 3.2 and 4.5).
+/** One agent a person may reach, as GET /api/people names it. */
+export interface PersonAgent { id: string; name: string; displayName: string }
+/** One device signed in for a person. */
+export interface PersonDevice { id: string; name: string; lastSeen: number | null }
+/** A person the owner let in (GET /api/people). */
+export interface PersonInfo { id: string; name: string; role: 'owner' | 'member'; agents: PersonAgent[]; devices: PersonDevice[] }
+/** A person record as POST /api/people answers (no devices). */
+export interface PersonBrief { id: string; name: string; role: 'owner' | 'member'; agents: { id: string; name: string }[] }
+/** GET /api/me: who this browser is and the one list of agents a member ever gets. `person: null` and no agents for an owner. */
+export interface MeInfo {
+  person: { id: string; name: string; role: 'owner' | 'member' } | null
+  agents: { name: string; displayName: string; picture: boolean; running: boolean; thread: string }[]
+  voice: { transcribe: boolean; speak: boolean }
+  push: { publicKey: string }
+}
+/** GET /api/notify/feed, as far as the messenger reads it. */
+export interface MemberFeed { cursor: string; items: { seq: number; bot: string; botLabel: string; thread: string; id: string; ts: string; text: string }[]; gap?: boolean; reset?: boolean }
+
 export interface InstanceBrief { id: string; agent: string; task: string; /** Its short name (always sent by the server). */ title?: string; state: 'running' | 'ended'; created: number; /** The version it started on (absent: unknown). */ startedOn?: string; /** The clone that replaced it after a restart. */ restartedAs?: string; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string }
 
 export const api = {
@@ -1660,7 +1679,16 @@ export const api = {
   deviceGrantOwner: (id: string) => postJSON<{ ok: true; id: string; scope: 'owner'; ownerUntil: number }>('/api/devices/grant-owner', { id }),
   deviceRemoveLocalPasskey: (id: string) => postJSON<{ ok: true }>('/api/devices/remove-local-passkey', { id }),
   deviceRevokeOwners: () => postJSON<{ ok: true; revoked: number }>('/api/devices/revoke-owners', {}),
-  deviceApprove: (id: string, scope?: SessionScope, reason?: string) => postJSON<{ ok: true }>('/api/devices/approve', { id, ...(scope ? { scope } : {}), ...(reason ? { reason } : {}) }),
+  deviceApprove: (id: string, scope?: SessionScope, reason?: string, person?: string) => postJSON<{ ok: true }>('/api/devices/approve', { id, ...(person ? { person } : scope ? { scope } : {}), ...(reason ? { reason } : {}) }),
+  /** Who this browser is (a member's one list of agents). */
+  me: () => getJSON<MeInfo>('/api/me'),
+  /** The member's own message feed (the server keeps only the person's threads). */
+  meFeed: (cursor?: string) => getJSON<MemberFeed>(`/api/notify/feed${cursor ? `?${new URLSearchParams({ cursor })}` : ''}`),
+  /** People the owner let in (owner only). */
+  people: () => getJSON<{ people: PersonInfo[] }>('/api/people'),
+  personAdd: (name: string, agents: string[]) => postJSON<{ person: PersonBrief }>('/api/people', { name, agents }),
+  personUpdate: (id: string, change: { name?: string; agents?: string[] }) => postJSON<{ person: PersonBrief }>(`/api/people/${encodeURIComponent(id)}`, change),
+  personRemove: (id: string) => postJSON<{ ok: true; endedSessions: number }>(`/api/people/${encodeURIComponent(id)}/remove`, {}),
   deviceScope: (id: string, scope: SessionScope) => postJSON<{ ok: true; id: string; scope: SessionScope }>('/api/devices/scope', { id, scope }),
   deviceDeny: (id: string, reason?: string) => postJSON<{ ok: true }>('/api/devices/deny', { id, ...(reason ? { reason } : {}) }),
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),
