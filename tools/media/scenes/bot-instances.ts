@@ -55,4 +55,18 @@ export const scenes: Scene[] = [
       ] },
     },
   }),
+  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-thread-sides-${kind}`, `A clone's thread with three parties (${kind}): the owner and the clone as normal bubbles, and the clone and its original (helperbot) as compact side rows, "Asked helperbot" and "helperbot answered", with the clone's reply after`, 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [...size],
+    ready: `!!document.querySelector('[data-testid="clone-task"]') && document.querySelectorAll('[data-testid="clone-side-row"]').length === 2`,
+    answer: {
+      '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES,
+      '**/api/chat/helperbot/threads/i-3f9a1c20*': { messages: [
+        { id: 'c1', direction: 'in', ts: '2026-12-02T14:42:00Z', text: 'Can you check which tomato seeds we already have?' },
+        { id: 'c2', direction: 'out', ts: '2026-12-02T14:43:00Z', text: 'On it. I need helperbot to confirm the seed order first.' },
+        { id: 'c3', direction: 'out', ts: '2026-12-02T14:43:30Z', side: 'to-original', ask: true, text: 'Did the seed order include the Roma tomatoes, or only the cherry ones?' },
+        { id: 'c4', direction: 'out', ts: '2026-12-02T14:46:00Z', side: 'from-original', text: 'The order had both: two packets of Roma and one of cherry.' },
+        { id: 'c5', direction: 'out', ts: '2026-12-02T14:47:00Z', text: 'Thanks to helperbot, I can say you have both. I will put Roma in the two sunny beds.' },
+      ] },
+    },
+  })),
 ]

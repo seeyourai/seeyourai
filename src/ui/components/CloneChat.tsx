@@ -13,11 +13,12 @@ import { cloneComputer, computerHref } from '../computer-page.ts'
 import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { cloneTitle } from '../../lib/jobs/instance-title.ts'
 import { instanceAge } from '../../lib/jobs/instance-age.ts'
-import { isCloneDiagnostic } from '../../lib/jobs/clone-chat.ts'
+import { isCloneDiagnostic, waitingOnOriginal } from '../../lib/jobs/clone-chat.ts'
 import type { ChatSender } from './ChatThread.tsx'
 import { ChatThread } from './ChatThread.tsx'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
+import { WaitingOnOriginal } from './CloneSideRow.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
@@ -29,6 +30,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const owner = q.data?.isOwner === true
   const t = useChatThread(bot, id, false)
   const lines = useMemo(() => t.lines.filter(line => line.direction !== 'out' || !isCloneDiagnostic(line.text)), [t.lines])
+  const waiting = clone ? waitingOnOriginal(lines, bot) : null
   const [ending, setEnding] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -81,6 +83,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         sender={sender}
         history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: t.seenAt }}
         readOnly={!clone}
+        composerNote={waiting ? <WaitingOnOriginal text={waiting} /> : undefined}
         youLabel="you"
         botLabel={cloneSpeaker({ agent: bot, id })}
         fit

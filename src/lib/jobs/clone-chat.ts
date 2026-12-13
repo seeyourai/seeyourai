@@ -5,3 +5,31 @@ export const cloneHref = (agent: string, id: string): string => `/bot/${encodeUR
 export function isCloneDiagnostic(text: string): boolean {
   return /^Claude Code \d+\.\d+\.\d+(?:[-+][\w.-]+)?$|^· [\w.-]+$/.test(text.trim())
 }
+
+/** Which way a side message goes in a clone's thread: the clone to its original, or the original to the clone. */
+export type CloneSide = 'to-original' | 'from-original'
+
+/** A thread line, as far as the side rows need it. */
+export interface SideLine { side?: CloneSide; ask?: true }
+
+/** The side row's label, naming both: "Asked helperbot ↗" (a question), "Wrote to helperbot ↗" (a mail or proposal), "helperbot answered ↘". Never says "the job". */
+export function sideLabel(side: CloneSide, original: string, ask = false): string {
+  if (side === 'from-original') return `${original} answered ↘`
+  return `${ask ? 'Asked' : 'Wrote to'} ${original} ↗`
+}
+
+/** The text the side row's first line shows: one line, cut. The full text opens on tap. */
+export function sidePreview(text: string, max = 90): string {
+  const t = text.replace(/\s+/g, ' ').trim()
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t
+}
+
+/** The quiet status under the last message: set while the latest side message is a question the original has not answered. */
+export function waitingOnOriginal(lines: readonly SideLine[], original: string): string | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const s = lines[i]!.side
+    if (!s) continue
+    return s === 'to-original' && lines[i]!.ask ? `Waiting on ${original}'s answer` : null
+  }
+  return null
+}

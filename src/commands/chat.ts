@@ -64,6 +64,10 @@ export interface ChatMessage {
   choice?: number
   /** Timestamp of the latest edit, when the person edited their message. Absent = never edited. */
   edited?: string
+  /** A clone's thread only (lib/jobs/clone-chat.ts): a side message between the clone and its original, not a bubble. Absent = a normal message. */
+  side?: 'to-original' | 'from-original'
+  /** On a 'to-original' side message: the clone asked a question and is blocked until it is answered. */
+  ask?: true
 }
 export interface ThreadInfo {
   id: string
@@ -494,6 +498,11 @@ export async function appendMessage(
   return appendThreadLine(home, bot, threadId, rec)
 }
 
+/** A side message in a clone's thread: the clone and its original talking, shown as a compact row (lib/jobs/clone-chat.ts). Always an 'out' line (never the owner's). */
+export async function appendSide(home: string, bot: string, threadId: string, side: NonNullable<ChatMessage['side']>, text: string, ask = false): Promise<ChatMessage> {
+  const rec: ChatMessage = { direction: 'out', text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), side, ...(ask ? { ask: true as const } : {}) }
+  return appendThreadLine(home, bot, threadId, rec)
+}
 
 export class ReactionError extends Error {
   constructor(message: string, readonly status = 400) {

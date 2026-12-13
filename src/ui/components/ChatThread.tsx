@@ -29,6 +29,7 @@ import { namesVersion, registeredBotNames, subscribeNames } from '../bot-identit
 import { applyMention, filterMentionCandidates, mentionQueryAt, resolveMentionKey } from '../chat-mentions.ts'
 import { visibleViewportBox } from '../visible-viewport.ts'
 import { BotPicture } from './BotPicture.tsx'
+import { CloneSideRow } from './CloneSideRow.tsx'
 import {
   Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type ClipboardEvent as ReactClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject,
@@ -1565,6 +1566,7 @@ export function ChatThread({
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
           if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} />
           const l = r.line!
+          if (l.side) return <CloneSideRow key={r.key} original={bot} side={l.side} ask={l.ask === true} text={lineText(l)} time={timeOf(l.ts)} />
           const decision = l.direction === 'out' ? parseDecision(l.decision) : null
           if (decision) {
             return (
