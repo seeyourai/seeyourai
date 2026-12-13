@@ -8,11 +8,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { api, type DeviceRequestInfo, type GrantableScope } from '../api.ts'
+import { api, type DeviceRequestInfo } from '../api.ts'
 import { GRANTABLE_LEVELS } from '../access-levels.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Property, PropertyList } from '../components/PropertyList.tsx'
-import { navigate } from '../hooks.ts'
+import { navigate, usePoll } from '../hooks.ts'
+import { useAccess } from '../components/AccessBanner.tsx'
+import { NewPersonFields, useAgentChoices } from '../components/PeopleSection.tsx'
+import { agentsLine, approveLabel, canApproveForPerson, DEFAULT_TARGET, heldPersonNote, heldPersonOf, NEED_SIGN_IN_TEXT, personAgentNames, startTarget, targetReady, toggleName, type ApprovalTarget } from '../people-ui.ts'
 
 const ID_RE = /^[0-9a-f]{32}$/
 
@@ -36,7 +39,10 @@ export function ApproveView({ requestId }: { requestId?: string }) {
   const [loading, setLoading] = useState(validId)
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [scope, setScope] = useState<GrantableScope>('no-terminal')
+  const [target, setTarget] = useState<ApprovalTarget | null>(null)
+  const { access } = useAccess()
+  const people = usePoll(() => api.people(), 15_000)
+  const agentChoices = useAgentChoices()
 
   const load = useCallback(async () => {
     if (!validId) { setLoading(false); return }
@@ -58,7 +64,15 @@ export function ApproveView({ requestId }: { requestId?: string }) {
     if (!req) return
     setBusy(what); setActionError(null)
     try {
-      if (what === 'approve') await api.deviceApprove(req.id, scope)
+      if (what === 'approve') {
+        const t = target ?? startTarget(heldPersonOf(req))
+        if (t.kind === 'level') await api.deviceApprove(req.id, t.scope)
+        else if (t.kind === 'person') await api.deviceApprove(req.id, undefined, undefined, t.id)
+        else {
+          const made = await api.personAdd(t.name.trim(), t.agents)
+          await api.deviceApprove(req.id, undefined, undefined, made.person.id)
+        }
+      }
       else await api.deviceDeny(req.id)
       await load()
     } catch (e) {
@@ -105,6 +119,11 @@ export function ApproveView({ requestId }: { requestId?: string }) {
     )
   }
 
+  const held = heldPersonOf(req)
+  const chosen = target ?? startTarget(held) ?? DEFAULT_TARGET
+  const peopleList = people.data?.people ?? null
+  const members = (peopleList ?? []).filter(p => p.role === 'member')
+  const forPeople = canApproveForPerson(access?.signIn)
   const when = [ago(req.createdAt), safeTime(req.createdAt)].filter(Boolean).join(' · ')
   const from = req.hostname ? `${req.ip} (${req.hostname})` : req.ip
 
@@ -165,7 +184,7 @@ export function ApproveView({ requestId }: { requestId?: string }) {
             <div className="text-xs font-medium text-dim">What this device can do</div>
             <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Device scope">
               {SCOPE_CHOICES.map(c => {
-                const active = scope === c.value
+                const active = chosen.kind === 'level' && chosen.scope === c.value
                 return (
                   <button
                     key={c.value}
@@ -173,7 +192,7 @@ export function ApproveView({ requestId }: { requestId?: string }) {
                     role="radio"
                     aria-checked={active}
                     disabled={busy !== null}
-                    onClick={() => setScope(c.value as GrantableScope)}
+                    onClick={() => setTarget({ kind: 'level', scope: c.value as Exclude<typeof c.value, 'owner'> })}
                     className={`flex flex-col items-start gap-0.5 rounded-ctl border px-3 py-2 text-left transition-colors ${active ? 'border-brand bg-raised text-fg' : 'border-line bg-surface text-dim hover:bg-raised'}`}
                   >
                     <span className="text-sm font-medium">{c.label} <span className="font-normal text-faint">{c.github}</span></span>
@@ -182,9 +201,34 @@ export function ApproveView({ requestId }: { requestId?: string }) {
                 )
               })}
             </div>
+            <div className="text-xs font-medium text-dim">Or</div>
+            <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="For a person" data-testid="for-a-person">
+              {!forPeople && access && <p className="m-0 text-xs text-faint" data-testid="person-needs-signin">{NEED_SIGN_IN_TEXT}</p>}
+              {held && <p className="m-0 text-xs text-err" data-testid="held-person-note">{heldPersonNote(held.name)}</p>}
+              {members.map(p => {
+                const active = chosen.kind === 'person' && chosen.id === p.id
+                return (
+                  <button key={p.id} type="button" role="radio" aria-checked={active} disabled={busy !== null || !forPeople} onClick={() => setTarget({ kind: 'person', id: p.id })}
+                    className={`flex flex-col items-start gap-0.5 rounded-ctl border px-3 py-2 text-left transition-colors ${active ? 'border-brand bg-raised text-fg' : 'border-line bg-surface text-dim hover:bg-raised'}`}>
+                    <span className="text-sm font-medium">For a person: {p.name}</span>
+                    <span className="text-xs text-faint">Talks with {agentsLine(personAgentNames(p))} and nothing else.</span>
+                  </button>
+                )
+              })}
+              <button type="button" role="radio" aria-checked={chosen.kind === 'new'} disabled={busy !== null || !forPeople}
+                onClick={() => setTarget(chosen.kind === 'new' ? chosen : { kind: 'new', name: '', agents: [] })}
+                className={`flex flex-col items-start gap-0.5 rounded-ctl border px-3 py-2 text-left transition-colors ${chosen.kind === 'new' ? 'border-brand bg-raised text-fg' : 'border-line bg-surface text-dim hover:bg-raised'}`}>
+                <span className="text-sm font-medium">For a person: New person…</span>
+                <span className="text-xs text-faint">Pick their name and the agents they may talk with.</span>
+              </button>
+              {chosen.kind === 'new' && (
+                <NewPersonFields name={chosen.name} agentsChosen={chosen.agents} agents={agentChoices} disabled={busy !== null}
+                  onName={name => setTarget({ ...chosen, name })} onToggle={(a, on) => setTarget({ ...chosen, agents: toggleName(chosen.agents, a, on) })} />
+              )}
+            </div>
             <div className="flex gap-2.5 pt-1">
-              <Button className="h-11 flex-1" disabled={busy !== null} onClick={() => void decide('approve')}>
-                {busy === 'approve' ? 'Approving…' : 'Approve'}
+              <Button className="h-11 flex-1" disabled={busy !== null || !targetReady(chosen, peopleList)} onClick={() => void decide('approve')}>
+                {busy === 'approve' ? 'Approving…' : approveLabel(chosen, peopleList)}
               </Button>
               <Button variant="outline" className="h-11 flex-1" disabled={busy !== null} onClick={() => void decide('deny')}>
                 {busy === 'deny' ? 'Denying…' : 'Deny'}

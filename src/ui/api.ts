@@ -1209,6 +1209,8 @@ export interface DeviceRequestInfo {
   scope?: SessionScope
   /** The owner's optional words with the answer. */
   reason?: string
+  /** The request came from a browser that already holds a person's session (design 7, re-approval). */
+  heldPerson?: { id: string; name: string }
 }
 export interface SessionInfo {
   id: string; kind: 'device' | 'login'; label: string; createdAt: number; expiresAt: number
@@ -1225,6 +1227,8 @@ export interface SessionInfo {
   deviceId?: string | null; name?: string | null; approvedAt?: number | null
   /** What the device's page said it runs (POST /api/devices/app-version); null or absent = never said. */
   appVersion?: string | null; appKind?: 'android-app' | 'web' | null; appSeenAt?: number | null
+  /** A device approved for a person: whose it is. Such a session has no level of its own. */
+  person?: { id: string; name: string }
 }
 export interface TlsInfo {
   kind: 'none' | 'tailscale' | 'self-signed' | 'broken'

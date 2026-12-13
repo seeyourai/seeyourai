@@ -14,7 +14,8 @@
 import { useEffect, useState } from 'react'
 import { GRANTABLE_LEVELS, levelOf } from '../access-levels.ts'
 import { LevelName } from '../components/LevelName.tsx'
-import { api, type DeviceRequestInfo, type DevicesState, type SessionInfo, type GrantableScope, type SessionScope, type ShortSignInInfo, type SignInInfo, type TlsInfo } from '../api.ts'
+import type { PersonInfo } from '../api.ts'
+import { api, type DeviceRequestInfo, type DevicesState, type SessionInfo, type SessionScope, type ShortSignInInfo, type SignInInfo, type TlsInfo } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -30,6 +31,8 @@ import { AddPasskey } from '../components/AddPasskey.tsx'
 import { SetPinForm } from '../components/SetPinForm.tsx'
 import { appLine } from '../app-version-report.ts'
 import { pinOffer, requireSwitch, terminalSwitchView } from '../access-state.ts'
+import { NewPersonFields, PeopleSection, useAgentChoices } from '../components/PeopleSection.tsx'
+import { agentsLine, approveLabel, canApproveForPerson, DEFAULT_TARGET, heldPersonNote, heldPersonOf, NEED_SIGN_IN_TEXT, personAgentNames, startTarget, targetFromValue, targetReady, targetValue, toggleName, type AgentChoice, type ApprovalTarget } from '../people-ui.ts'
 import type { AccessInfo } from '../api.ts'
 
 const IPV4_RE = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/
@@ -178,7 +181,9 @@ function DevicesPanel() {
   const st = usePoll(() => api.devices(), 5000)
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
-  const [pendingScopes, setPendingScopes] = useState<Record<string, GrantableScope>>({})
+  const [targets, setTargets] = useState<Record<string, ApprovalTarget>>({})
+  const people = usePoll(() => api.people(), 8000)
+  const agentChoices = useAgentChoices()
   // One of a session's capabilities (lib/access/capabilities), e.g. its Terminal switch.
   const setCapability = async (id: string, name: string, on: boolean, label: string) => {
     setBusy(id); setNote(null)
@@ -226,7 +231,17 @@ function DevicesPanel() {
     if (what === 'revoke' && !confirm(`Revoke ${label}? That browser will have to sign in (or ask) again.`)) return
     setBusy(id); setNote(null)
     try {
-      if (what === 'approve') await api.deviceApprove(id, pendingScopes[id] ?? 'no-terminal')
+      if (what === 'approve') {
+        const t = targets[id] ?? DEFAULT_TARGET
+        if (t.kind === 'level') await api.deviceApprove(id, t.scope)
+        else if (t.kind === 'person') await api.deviceApprove(id, undefined, undefined, t.id)
+        else {
+          // A new person is made in the same step, then the device is approved for them.
+          const made = await api.personAdd(t.name.trim(), t.agents)
+          people.reload()
+          await api.deviceApprove(id, undefined, undefined, made.person.id)
+        }
+      }
       else if (what === 'deny') await api.deviceDeny(id)
       else await api.deviceRevoke(id)
       setNote({ ok: true, text: what === 'approve' ? `Approved ${label}` : what === 'deny' ? `Denied ${label}` : `Revoked ${label}` })
@@ -255,16 +270,9 @@ function DevicesPanel() {
                 {r.shortSignIn ? <span className="access-err"> · ⚠️ short sign-in (2 hours){r.shortSignIn.label ? `: ${String(r.shortSignIn.label)}` : ''}</span> : null}
               </span>
               <span className="spacer flex-1" />
-              <select
-                aria-label={`Scope for ${String(r.code ?? '')}`}
-                className="h-8 rounded-ctl border border-line bg-surface px-2 text-xs text-fg"
-                disabled={busy === r.id}
-                value={pendingScopes[r.id] ?? 'no-terminal'}
-                onChange={e => setPendingScopes(prev => ({ ...prev, [r.id]: e.target.value as GrantableScope }))}
-              >
-                {GRANTABLE_LEVELS.map(l => <option key={l.value} value={l.value}>{l.label} ({l.github})</option>)}
-              </select>
-              <Button size="sm" disabled={busy === r.id} onClick={() => void act(r.id, 'approve', String(r.code ?? ''))}>Approve</Button>
+              <ApprovalSelect request={r} target={targets[r.id] ?? startTarget(heldPersonOf(r))} people={people.data?.people ?? null} signIn={d?.signIn?.mode}
+                disabled={busy === r.id} onChange={t => setTargets(prev => ({ ...prev, [r.id]: t }))} agents={agentChoices} />
+              <Button size="sm" disabled={busy === r.id || !targetReady(targets[r.id] ?? startTarget(heldPersonOf(r)), people.data?.people ?? null)} onClick={() => void act(r.id, 'approve', String(r.code ?? ''))}>{approveLabel(targets[r.id] ?? startTarget(heldPersonOf(r)), people.data?.people ?? null)}</Button>
               <Button variant="outline" size="sm" disabled={busy === r.id} onClick={() => void act(r.id, 'deny', String(r.code ?? ''))}>Deny</Button>
             </div>
           ))}
@@ -278,6 +286,7 @@ function DevicesPanel() {
       <Section title="Access levels">
         <Card className="gap-2 px-4">
           {(['chat', 'no-terminal', 'full', 'owner'] as const).map(l => <div className="small" key={l}><LevelName level={l} about /></div>)}
+          <p className="tiny faint">A device can also be approved for a person (see People below): it then holds that person's agents' chats and nothing else, whatever level is picked here.</p>
           <p className="tiny faint">Only Owner decides who gets in. Signing in at this computer makes a browser Owner. This computer's own programs never are.</p>
         </Card>
       </Section>
@@ -291,7 +300,7 @@ function DevicesPanel() {
           )}
           {d && devices.length === 0 && <p className="muted small">None yet.</p>}
           {devices.map(s => typeof s.deviceId === 'string' && s.deviceId
-            ? <DeviceRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.name ?? s.label ?? 'this device'))} onRenamed={() => { st.reload(); void refreshDeviceNames() }} computerTerminal={computerTerminal} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.name ?? s.label ?? 'this device'))} onScope={sc => void setScope(s.id, sc, String(s.name ?? s.label ?? 'this device'))} onMakeOwner={() => void makeOwner(s.id, String(s.name ?? s.label ?? 'this device'))} />
+            ? <DeviceRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.name ?? s.label ?? 'this device'))} onRenamed={() => { st.reload(); void refreshDeviceNames() }} computerTerminal={computerTerminal} onCapability={isPersonSession(s) ? undefined : (n, on) => void setCapability(s.id, n, on, String(s.name ?? s.label ?? 'this device'))} onScope={isPersonSession(s) ? undefined : sc => void setScope(s.id, sc, String(s.name ?? s.label ?? 'this device'))} onMakeOwner={isPersonSession(s) ? undefined : () => void makeOwner(s.id, String(s.name ?? s.label ?? 'this device'))} />
             : <SessionRow key={s.id} computerTerminal={computerTerminal} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this device'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this device'))} onScope={sc => void setScope(s.id, sc, String(s.label ?? 'this device'))} />)}
           {logins.length > 0 && <p className="tiny faint mt-3">PIN / password / passkey sign-ins</p>}
           {logins.map(s => <SessionRow key={s.id} computerTerminal={computerTerminal} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this session'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this session'))} onScope={sc => void setScope(s.id, sc, String(s.label ?? 'this session'))} />)}
@@ -313,10 +322,47 @@ function DevicesPanel() {
           )}
         </Card>
       </Section>
+      <PeopleSection people={people.data?.people ?? null} agents={agentChoices} error={people.error && !people.data ? people.error : null} reload={people.reload} signIn={d?.signIn?.mode} sessions={sessions} onChanged={st.reload} />
       {d?.shortSignIn && <ShortSignInPanel list={d.shortSignIn} reload={st.reload} />}
     </>
   )
 }
+
+/**
+ * A waiting request's choice: a level (the usual ones), a person that exists ("For Alex (helperbot)"), or "New person…",
+ * whose name and agents appear beneath. A person is offered only while sign-in is required.
+ */
+export function ApprovalSelect({ request, target, people, agents, signIn, disabled, onChange }: {
+  request: DeviceRequestInfo; target: ApprovalTarget; people: PersonInfo[] | null; agents: readonly AgentChoice[]
+  signIn: 'off' | 'watch' | 'on' | undefined; disabled: boolean; onChange: (t: ApprovalTarget) => void
+}) {
+  const held = heldPersonOf(request)
+  const forPeople = canApproveForPerson(signIn)
+  const members = (people ?? []).filter(p => p.role === 'member')
+  return (
+    <>
+      <select aria-label={`Scope for ${String(request.code ?? '')}`} className="h-8 rounded-ctl border border-line bg-surface px-2 text-xs text-fg" disabled={disabled}
+        value={targetValue(target)} onChange={e => onChange(targetFromValue(e.target.value, target))}>
+        {GRANTABLE_LEVELS.map(l => <option key={l.value} value={`level:${l.value}`}>{l.label} ({l.github})</option>)}
+        <optgroup label="For a person">
+          {members.map(p => <option key={p.id} value={`person:${p.id}`} disabled={!forPeople}>For {p.name} ({agentsLine(personAgentNames(p))})</option>)}
+          <option value="new" disabled={!forPeople}>New person…</option>
+        </optgroup>
+      </select>
+      {!forPeople && signIn !== undefined && <span className="tiny faint basis-full" data-testid="person-needs-signin">{NEED_SIGN_IN_TEXT}</span>}
+      {held && <span className="tiny access-err basis-full" data-testid="held-person-note">{heldPersonNote(held.name)}</span>}
+      {target.kind === 'new' && (
+        <div className="basis-full">
+          <NewPersonFields name={target.name} agentsChosen={target.agents} agents={agents} disabled={disabled}
+            onName={name => onChange({ ...target, name })} onToggle={(a, on) => onChange({ ...target, agents: toggleName(target.agents, a, on) })} />
+        </div>
+      )}
+    </>
+  )
+}
+
+/** A device approved for a person: its level is the person's, not a choice (no level, no Terminal switch, no Make Owner). */
+export const isPersonSession = (s: SessionInfo): boolean => !!s.person || (s.scope as string | undefined) === 'member'
 
 /** What the devices page calls each capability the server lists (lib/access/capabilities). */
 const CAPABILITY_LABEL: Record<string, string> = { terminal: 'Terminal' }
@@ -333,7 +379,7 @@ export function DeviceRow({ computerTerminal, s, mine, busy, onRevoke, onRenamed
 }) {
   const id = String(s.deviceId ?? '')
   const scope: SessionScope = levelOf(s.scope)
-  const caps = (scope === 'full' || scope === 'owner') && s.capabilities && typeof s.capabilities === 'object' ? Object.entries(s.capabilities).filter(([, v]) => typeof v === 'boolean') : []
+  const caps = !isPersonSession(s) && (scope === 'full' || scope === 'owner') && s.capabilities && typeof s.capabilities === 'object' ? Object.entries(s.capabilities).filter(([, v]) => typeof v === 'boolean') : []
   const name = String(s.name ?? s.device ?? 'Device')
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(name)
@@ -362,7 +408,7 @@ export function DeviceRow({ computerTerminal, s, mine, busy, onRevoke, onRenamed
           </form>
         ) : (
           <>
-            <strong>{name}</strong>{mine ? ' · this browser' : ''}
+            <strong>{name}</strong>{mine ? ' · this browser' : ''}{s.person ? <span data-testid="device-person"> · for {s.person.name}</span> : null}
             <Button variant="link" size="sm" className="ml-1 h-auto p-0 text-xs" onClick={() => { setDraft(name); setEditing(true) }}>Edit</Button>
           </>
         )}
