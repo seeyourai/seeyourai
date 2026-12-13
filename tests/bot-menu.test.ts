@@ -7,11 +7,11 @@ import { botMenuItems, restartQuestion } from '../src/ui/bot-menu.ts'
 const mine = { remote: false, running: true, lead: false, canMove: false }
 
 describe('botMenuItems', () => {
-  test('a running bot of this computer: open, copy, Start a clone, its tabs, notifications, restart', () => {
+  test('a running bot of this computer: open, copy, Start a clone, its tabs, notifications, Put to sleep, restart', () => {
     expect(botMenuItems(mine)).toEqual([
       ['open-new-tab', 'copy-name'],
       ['start-clone', 'board', 'memory', 'settings'],
-      ['notify', 'restart'],
+      ['notify', 'sleep', 'restart'],
     ])
   })
   test('making or stopping the lead is not in the menu (it is an owner action in Settings)', () => {
@@ -19,7 +19,7 @@ describe('botMenuItems', () => {
   })
   test('a stopped bot has no Restart (Settings starts it); Move to group only once there are groups', () => {
     expect(botMenuItems({ ...mine, running: false })[2]).toEqual(['notify'])
-    expect(botMenuItems({ ...mine, canMove: true })[2]).toEqual(['notify', 'move', 'restart'])
+    expect(botMenuItems({ ...mine, canMove: true })[2]).toEqual(['notify', 'move', 'sleep', 'restart'])
   })
   test('a bot on another computer: Open in new tab and Copy name only', () => {
     expect(botMenuItems({ ...mine, remote: true, canMove: true })).toEqual([['open-new-tab', 'copy-name']])

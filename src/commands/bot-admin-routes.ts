@@ -7,7 +7,7 @@ import { readSleepWhy } from './idle-sleep.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { asleepRefusal } from './terminal-routes.ts'
 import { SLEEP_KEY, SleepRefusedError, sleepMinutes } from '../lib/bot/sleep-rules.ts'
-import { wakeBot } from './bot-lifecycle.ts'
+import { sleepBot, wakeBot } from './bot-lifecycle.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
@@ -151,7 +151,7 @@ const jobState = (key: string) => {
 
 let machineCache: { key: string; at: number; checks: Promise<MachineCheck[]> } | undefined
 
-const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove|rename-id|wake|service)$/
+const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove|rename-id|wake|sleep|service)$/
 const NEW_RE = /^\/api\/(new-bot|new-bot\/plan|new-bot\/models|machine)$/
 /** GET ?bots=a,b,c: those agents' states at once, as /api/bot/<name>/state answers each. */
 export const STATES_PATH = '/api/bot-states'
@@ -559,6 +559,17 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
         return Response.json(await renameUsername(o.seeyouraiHome, name, to, { dryRun: Boolean(body?.dryRun) }), nostore)
       } catch (e) {
         return no(errorText(e), e instanceof UsernameError ? e.status : 500)
+      }
+    }
+    if (what === 'sleep') {
+      // Putting an agent to sleep by hand is the owner's call; the refusal (Telegram, Remote Control) is a 409 with its reason.
+      const denied = requireOwner(ctx)
+      if (denied) return denied
+      try {
+        return Response.json({ ok: true, did: await sleepBot(name, life) }, nostore)
+      } catch (e) {
+        if (e instanceof SleepRefusedError) return no(e.message, 409, { reason: 'sleep-refused' })
+        throw e
       }
     }
     if (what === 'wake') {

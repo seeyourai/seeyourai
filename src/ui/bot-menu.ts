@@ -3,9 +3,11 @@
 // Notifications (More), Move to group. A bot on another computer can only be opened and copied: its pages,
 // restart and settings are that computer's. Making (or stopping) the lead is deliberately not here: it is an owner action in Settings, behind a question. Pure and import-free, so the tests compile it.
 
-export type BotMenuItem = 'open-new-tab' | 'copy-name' | 'start-clone' | 'board' | 'memory' | 'settings' | 'notify' | 'move' | 'restart'
+export type BotMenuItem = 'open-new-tab' | 'copy-name' | 'start-clone' | 'board' | 'memory' | 'settings' | 'notify' | 'move' | 'sleep' | 'wake' | 'restart'
 
-export interface BotMenuFacts { remote: boolean; running: boolean; lead: boolean; /** groups exist to move it between (and it is not the pinned lead) */ canMove: boolean }
+export interface BotMenuFacts { remote: boolean; running: boolean; lead: boolean; /** groups exist to move it between (and it is not the pinned lead) */ canMove: boolean
+  /** Its sleep state (BotBrief.sleep): absent = awake. */
+  sleep?: string }
 
 /** The items, top to bottom, as the menu draws them (a separator falls between the three runs). */
 export function botMenuItems(f: BotMenuFacts): BotMenuItem[][] {
@@ -14,9 +16,13 @@ export function botMenuItems(f: BotMenuFacts): BotMenuItem[][] {
   return [
     open,
     ['start-clone', 'board', 'memory', 'settings'],
-    ['notify', ...(f.canMove ? ['move' as const] : []), ...(f.running ? ['restart' as const] : [])],
+    ['notify', ...(f.canMove ? ['move' as const] : []), ...(f.running && !f.sleep ? ['sleep' as const] : []), ...(f.running && f.sleep === 'asleep' ? ['wake' as const] : []), ...(f.running ? ['restart' as const] : [])],
   ]
 }
+
+/** The label of Put to sleep, and the hint when it is refused: the reason (sleep-rules.ts) shows as the hint, the item stays. */
+export const SLEEP_LABEL = 'Put to sleep'
+export const WAKE_LABEL = 'Wake'
 
 /** The question before a restart: the same words as the Restart button in Settings. */
 export const restartQuestion = (name: string): string => `Restart ${name}? What it is doing is interrupted.`

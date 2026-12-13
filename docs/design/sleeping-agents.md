@@ -86,6 +86,7 @@ Asleep, the watchdog looks every 2 s for a reason (`pendingWake`):
 | a web chat message | an inbound line in one of its threads newer than `activeUntil` (the watchdog reads the thread files itself, so it works for the dashboard, the app API and a relay from another computer alike) |
 | mail | a file in its mail inbox |
 | a schedule firing | the tick parks the schedule in its waiting folder and asks for a wake; followed runs (`follows-runs`) ask for a wake while a run is due or open |
+| (hand sleep) | `seeyourai agent sleep` / `POST /api/bot/<agent>/sleep` (owner only) writes the same `sleeping` record the tick does, with `why: "put to sleep by hand"` and `activeUntil` = now; the watchdog stops it after its usual busy check. Refused with `sleepRefusal`'s reason. Wakes as below; the idle timer never wakes it |
 | the owner | **Wake** on its page (`POST /api/bot/<agent>/wake`, full access), `seeyourai agent wake <agent>`, opening its terminal in the dashboard or `seeyourai agent attach`, or **Start** on an asleep agent |
 
 The first reason found wins; a wake request is used up, so each trigger wakes it once. The

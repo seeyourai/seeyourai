@@ -7,10 +7,11 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import {
   ArchiveIcon, CheckIcon, ClockIcon, CopyPlusIcon, EllipsisIcon, FolderIcon,
   PackageIcon, HistoryIcon, ImagesIcon, InfoIcon, KanbanIcon, ListIcon,
-  LayoutPanelLeftIcon, MessageSquareIcon, PanelRightIcon, ScrollTextIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
+  LayoutPanelLeftIcon, MessageSquareIcon, MoonIcon, PanelRightIcon, ScrollTextIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
 } from 'lucide-react'
 import { useCanvas } from '../canvas/useCanvas.ts'
 import { BOT_TABS, boardViewHref, botTabHref, botTerminalHref, remoteTabs, type BotTab } from '../bot-tabs.ts'
+import { SLEEP_LABEL, WAKE_LABEL } from '../bot-menu.ts'
 import { FILTERS, filterLabel, parseFilter } from '../chat-timeline.ts'
 import type { ChatChannels } from './ChatChannels.tsx'
 import type { BotChatSearch } from './ChatSearchBar.tsx'
@@ -36,6 +37,8 @@ export interface BotMenuConfig {
   /** Opens the Start a clone form (the page holds it). */
   onStartClone?: () => void
   onArchivedClones?: () => void
+  /** Put to sleep (awake agent) or Wake (sleeping one); `refusal` = why sleep is not allowed: the item shows disabled with it as its hint. Absent: not offered. */
+  sleepItem?: { kind: 'sleep' | 'wake'; refusal?: string; run: () => void }
   /** A canvas that is held but not showing: the menu's way back to it (given by ConnectedBotPageMenu). */
   canvas?: { title?: string; reopen: () => void }
 }
@@ -57,6 +60,8 @@ function sameMenu(a: BotMenuConfig | null, b: BotMenuConfig | null): boolean {
     && a.sidePanel?.available === b.sidePanel?.available
     && !!a.onStartClone === !!b.onStartClone
     && !!a.onArchivedClones === !!b.onArchivedClones
+    && a.sleepItem?.kind === b.sleepItem?.kind
+    && a.sleepItem?.refusal === b.sleepItem?.refusal
 }
 
 const BotMenuCtx = createContext<{
@@ -101,7 +106,7 @@ const TAB_ICON: Record<BotTab, typeof KanbanIcon> = {
   settings: SettingsIcon,
 }
 
-export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatSearch, chatShared, channels, sidePanel, canvas, onStartClone, onArchivedClones }: BotMenuConfig) {
+export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatSearch, chatShared, channels, sidePanel, canvas, onStartClone, onArchivedClones, sleepItem }: BotMenuConfig) {
   if (disabled) return null
   const tabs = remote ? remoteTabs() : BOT_TABS
   const navTabs = tabs.filter(t => t.id !== 'chat')
@@ -226,6 +231,16 @@ export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatS
           <DropdownMenuItem className="min-h-10 gap-2.5 px-2.5 text-sm" data-testid="menu-archived-clones" onSelect={() => setTimeout(onArchivedClones, 0)}>
             <ArchiveIcon className="size-4 text-muted-foreground" aria-hidden="true" />
             <span>Archived clones</span>
+          </DropdownMenuItem>
+        )}
+        {sleepItem && !remote && (
+          <DropdownMenuItem
+            className="min-h-10 gap-2.5 px-2.5 text-sm" data-testid={sleepItem.kind === 'sleep' ? 'menu-sleep' : 'menu-wake'}
+            disabled={!!sleepItem.refusal} title={sleepItem.refusal} onSelect={sleepItem.run}
+          >
+            <MoonIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+            <span>{sleepItem.kind === 'sleep' ? SLEEP_LABEL : WAKE_LABEL}</span>
+            {sleepItem.refusal && <span className="sr-only"> — {sleepItem.refusal}</span>}
           </DropdownMenuItem>
         )}
         {tab === 'chat' && (

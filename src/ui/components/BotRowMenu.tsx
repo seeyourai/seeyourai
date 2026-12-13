@@ -6,7 +6,7 @@
 import { useState, type ReactNode } from 'react'
 import { EllipsisIcon } from 'lucide-react'
 import { api, type BotBrief, type NotifyMode } from '../api.ts'
-import { botMenuItems, restartQuestion, type BotMenuItem } from '../bot-menu.ts'
+import { botMenuItems, restartQuestion, SLEEP_LABEL, WAKE_LABEL, type BotMenuItem } from '../bot-menu.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { isLead } from '../bot-list.ts'
 import { moveBot, groupOf, OTHER_BOTS } from '../bot-groups.ts'
@@ -50,7 +50,7 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
   const remote = !!b.remote
   const lead = isLead(b)
   const canMove = !!groups && groups.groups.length > 0 && !remote && !lead
-  const sections = botMenuItems({ remote, running: b.running, lead, canMove })
+  const sections = botMenuItems({ remote, running: b.running, lead, canMove, sleep: b.sleep })
   const fail = (e: unknown) => setSay({ kind: 'error', text: e instanceof Error ? e.message : String(e) })
 
   const go = (tab: 'board' | 'memory' | 'settings') => { onPick(); navigate(botTabHref(b.bot, tab)) }
@@ -65,6 +65,11 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
     try { await api.restartBot(b.bot); setSay(null); bots.reload() } catch (e) { fail(e) } finally { setBusy(false) }
   }
 
+  const sleepOrWake = async (what: 'sleep' | 'wake') => {
+    setBusy(true)
+    try { await (what === 'sleep' ? api.sleepBot(b.bot) : api.wakeBot(b.bot)); bots.reload() } catch (e) { fail(e) } finally { setBusy(false) }
+  }
+
   const item = (id: BotMenuItem): ReactNode => {
     switch (id) {
       case 'open-new-tab': return <ContextMenuItem key={id} disabled={!href} onSelect={() => { if (href) window.open(href, '_blank', 'noopener') }}>Open in new tab</ContextMenuItem>
@@ -74,6 +79,13 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
       case 'memory': return <ContextMenuItem key={id} onSelect={() => go('memory')}>Memory</ContextMenuItem>
       case 'settings': return <ContextMenuItem key={id} onSelect={() => go('settings')}>Settings</ContextMenuItem>
       case 'restart': return <ContextMenuItem key={id} onSelect={() => setSay({ kind: 'restart' })} data-testid="menu-restart">Restart…</ContextMenuItem>
+      case 'sleep': return (
+        <ContextMenuItem key={id} disabled={busy || !!b.sleepRefusal} title={b.sleepRefusal} onSelect={() => void sleepOrWake('sleep')} data-testid="menu-sleep">
+          {SLEEP_LABEL}
+          {b.sleepRefusal && <span className="sr-only"> — {b.sleepRefusal}</span>}
+        </ContextMenuItem>
+      )
+      case 'wake': return <ContextMenuItem key={id} disabled={busy} onSelect={() => void sleepOrWake('wake')} data-testid="menu-wake">{WAKE_LABEL}</ContextMenuItem>
       case 'notify': return (
         <Choice key={id} inline={isMobile} title="Notifications" testid="menu-notify">
           <ContextMenuRadioGroup value={mode} onValueChange={m => { setMode(m as NotifyMode); api.setNotifyMode(b.bot, m as NotifyMode).catch(fail) }}>

@@ -11,7 +11,8 @@ import { daemonOwner, otherDaemon } from '../lib/access/daemon-proof.ts'
 import { freshly, restartService, restartFleet, formatFleetResults } from '../commands/restart.ts'
 import { daemonServiceAction } from '../commands/daemon-service.ts'
 import { addOllamaBot } from '../commands/bot-create.ts'
-import { bringUp, declaredBot, removeDeclaration, retireServices, setBotService, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
+import { SleepRefusedError } from '../lib/bot/sleep-rules.ts'
+import { bringUp, declaredBot, removeDeclaration, retireServices, setBotService, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, sleepBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
 import { cloneQuietly, createBot, NOT_SIGNED_IN_YET, type NewBotDeps } from '../commands/bot-new.ts'
 import { loginCheck, type MachineCheck } from '../commands/machine-check.ts'
 import { daemonMachine } from '../commands/ask-daemon.ts'
@@ -255,6 +256,22 @@ const wake: Command = {
   run: async (args, daemon) => say(await wakeBot(args[0] ?? die('usage: seeyourai agent wake <agent>'), lifecycle(daemon))),
 }
 
+const sleepCmd: Command = {
+  name: 'sleep',
+  botVerb: true,
+  startsDaemon: false,
+  help: ['  seeyourai agent sleep <agent>        [this agent\'s config] put it to sleep now; a message, mail or schedule wakes it (Stop keeps it off)'],
+  run: async (args, daemon) => {
+    const name = args[0] ?? die('usage: seeyourai agent sleep <agent>')
+    try {
+      say(await sleepBot(name, lifecycle(daemon)))
+    } catch (e) {
+      if (e instanceof SleepRefusedError) die(e.message)
+      throw e
+    }
+  },
+}
+
 const stop: Command = {
   name: 'stop',
   botVerb: true,
@@ -380,4 +397,4 @@ export async function reportReady(bot: DeclaredBot): Promise<boolean> {
   return false
 }
 
-export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, stop, service, restart, alias]
+export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, sleepCmd, stop, service, restart, alias]
