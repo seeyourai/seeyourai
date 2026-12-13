@@ -228,7 +228,7 @@ describe('channels/web/server.ts', () => {
     send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 't', version: '0' } } })
     send({ jsonrpc: '2.0', method: 'notifications/initialized' })
     send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
-    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'reply', arguments: { text: 'hi', thread: 'app', files } } })
+    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'reply', arguments: { text: 'hi', thread: 'voice', files } } })
     await proc.stdin.flush()
     const got = new Map<number, any>()
     let buf = ''
@@ -246,7 +246,7 @@ describe('channels/web/server.ts', () => {
     await proc.exited
     return { init: got.get(1), tools: got.get(2), reply: got.get(3) }
   }
-  const thread = () => join(home, 'channels', 'app-1', 'web', 'threads', 'app.jsonl')
+  const thread = () => join(home, 'channels', 'app-1', 'web', 'threads', 'voice.jsonl')
 
   test('restricted: says the limit, refuses an outside file, and records nothing', async () => {
     const env = envFor({ BOT_ENV: declare('app-1', HAND_BUILT) })

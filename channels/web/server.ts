@@ -60,6 +60,7 @@ import { join } from 'path'
 import { randomBytes } from 'crypto'
 import { channelEnvelope, inject } from './inject.ts'
 import { copyOutboundFiles, withMarkers } from './outbound.ts'
+import { unknownThreadError } from './threads.ts'
 import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { CANVAS_TOOL, runCanvas } from './canvas.ts'
 import { ASK_TOOL, runAsk } from './ask.ts'
@@ -380,6 +381,8 @@ mcp.onRequest('tools/call', async req => {
   const files = Array.isArray(args.files) ? args.files : []
   if (args.files !== undefined && !Array.isArray(args.files)) return err('reply: `files` must be a list of absolute paths')
   if (!text && !files.length) return err('reply needs { text } or { files }')
+  const unknown = unknownThreadError(THREADS_DIR, thread)
+  if (unknown) return err(unknown)
   if (files.length) {
     try {
       text = withMarkers(text, copyOutboundFiles(ATTACHMENTS_DIR, thread, files, FILE_POLICY))
