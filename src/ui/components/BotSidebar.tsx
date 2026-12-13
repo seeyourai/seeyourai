@@ -10,7 +10,7 @@
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
 
 import { useEffect, useState } from 'react'
-import { BellIcon, ChevronDownIcon, ChevronRightIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
+import { BellIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, LaptopIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
 import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
@@ -21,7 +21,6 @@ import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { api, type InstanceBrief } from '../api.ts'
-import { computerHref } from '../computer-page.ts'
 import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { cloneHref, cloneLine, cloneName, groupClones } from '../clones.ts'
 import { useBotNames } from '../useBotLabel.ts'
@@ -57,24 +56,26 @@ const ROW = 'h-auto min-h-14 gap-3 py-2 group-has-data-[sidebar=menu-action]/men
 /** A running clone of an agent: an indented row under it, marked a clone, that opens the clone's own chat. Folded to pictures, it is not shown. */
 function CloneItem({ c, route, onPick }: { c: InstanceBrief; route: SidebarRoute & { clone?: string }; onPick: () => void }) {
   const name = cloneName(c)
-  const line = cloneLine(c)
+  // Under its agent's row the agent's name says nothing new: the row reads as its task, and a quiet line says it is a clone and where it runs.
+  const title = cloneLine(c) || name
+  const where = c.on ? computerLabel(c.on) : ''
   const current = route.kind === 'clone' && route.bot === c.agent && route.clone === c.id
   return (
     <SidebarMenuItem data-testid="sidebar-clone" data-clone={c.id} className="group-data-[collapsible=icon]:hidden">
-      <SidebarMenuButton asChild isActive={current} tooltip={`${name}: ${line}`} className="ml-6 h-auto min-h-11 w-auto gap-2 py-1.5 data-active:shadow-[inset_2px_0_0_var(--brand)]">
-        <Link to={cloneHref(c.agent, c.id)} current={current} aria-label={`${name}, running`} onClick={onPick}>
+      <SidebarMenuButton asChild isActive={current} tooltip={`${name}${where ? ` on ${where}` : ''}: ${title}`} className="ml-6 h-auto min-h-11 w-auto gap-2 py-1.5 data-active:shadow-[inset_2px_0_0_var(--brand)]">
+        <Link to={cloneHref(c.agent, c.id)} current={current} aria-label={`${name}, running${where ? ` on ${where}` : ''}`} onClick={onPick}>
           <span aria-hidden className="size-2 flex-none rounded-full bg-ok" data-testid="sidebar-clone-dot" />
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate text-[13px] font-medium text-fg">{name}</span>
-              <Badge variant="outline" className="flex-none">clone</Badge>
+            <span className="truncate text-[13px] font-medium text-fg">{title}</span>
+            <span className="flex min-w-0 items-center gap-1 text-[12px] text-dim">
+              <CopyIcon aria-hidden className="size-3 flex-none" />
+              <span className="flex-none">Clone</span>
+              {/* Only a clone on another computer says where; the clone's own page links to that computer. */}
+              {where && <><span aria-hidden className="flex-none">·</span><LaptopIcon aria-hidden className="size-3 flex-none" /><span className="truncate" data-testid="sidebar-clone-computer">{where}</span></>}
             </span>
-            <span className="truncate text-[12px] text-dim">{line}</span>
           </span>
         </Link>
       </SidebarMenuButton>
-      {/* Where it runs: a link of its own (a link cannot sit inside the row's link). Only a clone on another computer says so. */}
-      {c.on && <Link to={computerHref(c.on)} className="linkish ml-6 flex min-h-11 items-center px-2 text-[12px]" data-testid="sidebar-clone-computer" onClick={onPick}>on {computerLabel(c.on)}</Link>}
     </SidebarMenuItem>
   )
 }
