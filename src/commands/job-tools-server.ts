@@ -94,7 +94,7 @@ export function createJobToolsServer(o: JobToolsOpts): StdioMcpServer {
       const r = await call({ ...a, tool: name })
       if (!r.ok) return fail(r)
       const told = declinedText(r)
-      if (name === 'mail') return text(`Sent to ${String(r.sent)}, marked as from your clone address. A reply comes to your address as mail.`)
+      if (name === 'mail') return text(`Sent to ${String(r.sent)}, marked as from your clone address. Your original's reply comes to your address as mail; other agents' replies are not delivered to a clone.`)
       return text(name === 'done' ? 'Recorded. The job is over: stop now.' : name === 'propose' ? `Queued for your agent as ${String(r.change ?? 'a change')}. It is not saved unless they accept it.${told}` : `Done.${told}`)
     }
     throw new Error(`unknown tool: ${String(name)}`)

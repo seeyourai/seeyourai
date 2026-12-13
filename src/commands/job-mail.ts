@@ -24,7 +24,7 @@ export interface JobMail {
 
 const flat = (s: string) => s.trim().replace(/\s+/g, ' ')
 
-export function createJobMail(o: { home: string; botsDir?: string }): JobMail {
+export function createJobMail(o: { home: string; botsDir?: string; now?: () => number }): JobMail {
   return {
     send: async ({ agent, jobId, subject, body }) => {
       const from = jobAddress(agent, jobId)
@@ -40,13 +40,15 @@ export function createJobMail(o: { home: string; botsDir?: string }): JobMail {
       if (sent.length >= TOOL_LIMITS.mail) return { ok: false, error: `this clone has sent its ${TOOL_LIMITS.mail} mails`, status: 429 }
       // Byte-identical to a mail it already sent (whitespace aside): refused, as the agent's own mail channel refuses a re-send.
       if (sent.some(m => flat(bodyOf(m)) === flat(body))) return { ok: false, error: 'this clone already sent a mail with exactly this body: say something new, or quote and attribute', status: 409 }
+      const recent = sent.filter(m => { const t = Date.parse(m.ts ?? ''); return Number.isFinite(t) && (o.now ?? Date.now)() - t < 60_000 }).length
+      if (recent >= TOOL_LIMITS.mailPerMinute) return { ok: false, error: `this clone may send ${TOOL_LIMITS.mailPerMinute} mails a minute: wait a little`, status: 429 }
       await registerMailbox(o.home, from)
       const originHost = addr.host ? await shortHostName() : undefined
       let res: Awaited<ReturnType<typeof routeMessage>>
       try { res = await routeMessage(o.home, o.botsDir ?? botsDirOf(o.home), addr, body, { from, conversationId, subject, hops: sent.length + 1, originHost }) }
       catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e), status: 502 } }
       const dest = addr.host ? `${addr.bot}@${addr.host}` : (res.to ?? addr.bot)
-      await recordOutbound(o.home, { from, to: dest, text: body, subject, id: res.id, ts: new Date().toISOString(), conversation_id: res.conversationId, remote: res.remote }).catch(() => {})
+      await recordOutbound(o.home, { from, to: dest, text: body, subject, id: res.id, ts: new Date((o.now ?? Date.now)()).toISOString(), conversation_id: res.conversationId, remote: res.remote }).catch(() => {})
       return { ok: true, id: res.id, to: dest }
     },
     replies: async (agent, jobId) => (await readInbox(o.home, jobAddress(agent, jobId), { drain: true })).map(m => ({ from: m.from, body: bodyOf(m) })),

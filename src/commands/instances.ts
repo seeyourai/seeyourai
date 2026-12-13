@@ -35,7 +35,7 @@ import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { localAiSetupReader } from './ai-setup.ts'
 import { creditOf, lowCreditOf, signedOutOf } from './job-routes.ts'
-import { asksForSecret, cloneMail, parseToolCall, proposalMail, quoted, TOOL_LIMITS, type ToolResult } from '../lib/jobs/job-tools.ts'
+import { asksForSecret, cloneMail, cloneMailRefusal, parseToolCall, proposalMail, quoted, TOOL_LIMITS, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { assets, compiledBinary } from '../lib/core/assets.ts'
@@ -513,9 +513,12 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       }
       case 'mail': {
         if (!mail.sendAs) return { ok: false, error: 'this computer cannot send mail for a clone', status: 501 }
-        if (secretKinds(c.body).length) return { ok: false, error: 'the mail looks like it holds a secret (a token, key or password); it was not sent. Take it out and send again.', status: 422 }
+        const outside = (await jobOf(cur))?.outside
+        const why = cloneMailRefusal({ agent: cur.agent, outside }, c.to)
+        if (why) return { ok: false, error: why, status: 403 }
+        if (secretKinds(`${c.subject}\n${c.body}`).length) return { ok: false, error: 'the mail looks like it holds a secret (a token, key or password); it was not sent. Take it out and send again.', status: 422 }
         // The envelope comes from this instance's record (its agent, id and task), never from the call. A local clone has no outside input.
-        const env = cloneMail({ agent: cur.agent, id: cur.id, task: cur.task }, c)
+        const env = cloneMail({ agent: cur.agent, id: cur.id, task: cur.task, ...(outside ? { outside } : {}) }, c)
         const r = await mail.sendAs({ from: env.from, conversationId: cur.id, to: c.to, subject: env.subject, body: env.body })
         if (!r.ok) return r
         await cardNote(cur, `Clone ${cur.id} mailed ${r.to}: ${oneLine(c.subject || c.body).slice(0, 200)}`)
