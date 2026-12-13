@@ -308,7 +308,7 @@ describe('its tools, through the bridge folder', () => {
     expect(out).toHaveLength(1)
     expect(out[0]).toMatchObject({ from: r.instance.address, conversationId: r.instance.id, to: 'otherbot' })
     expect(out[0]!.body.split('\n')[0]).toBe(`From a clone of helperbot (${r.instance.id}), working on: tidy the demo notes. helperbot, the original, is in charge: check bigger decisions with it.`)
-    expect((await readThread(f.home, 'helperbot', r.instance.id)).map(m => m.text).join('\n')).toContain('Mailed otherbot')
+    expect((await readThread(f.home, 'helperbot', r.instance.id)).map(m => m.text).join('\n')).not.toContain('Mailed otherbot')
     // A mail to the original is a side row.
     await via(f, r.instance.id, { tool: 'mail', to: 'helperbot', subject: 'plan', body: 'is the plan ok?' })
     expect((await readThread(f.home, 'helperbot', r.instance.id)).filter(m => m.side).map(m => [m.side, m.text])).toEqual([['to-original', 'plan: is the plan ok?']])

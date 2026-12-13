@@ -533,7 +533,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         if (!r.ok) return r
         await cardNote(cur, `Clone ${cur.id} mailed ${r.to}: ${oneLine(c.subject || c.body).slice(0, 200)}`)
         if (r.to === cur.agent) await side1(cur, 'to-original', c.body.trim() ? `${c.subject ? `${c.subject}: ` : ''}${c.body}` : c.subject)
-        else await say1(cur, `Mailed ${r.to}: ${oneLine(c.subject || c.body).slice(0, 200)}`)
+        // Mail to anyone but the original stays off the owner's thread (the card keeps it): only the clone-original talk gives context.
+        else await cardNote(cur, `Mailed ${r.to}: ${oneLine(c.subject || c.body).slice(0, 200)}`)
         return { ok: true, sent: r.to, id: r.id }
       }
       case 'note': await cardNote(cur, c.text); await say1(cur, c.text); lastNote.set(cur.id, c.text.trim()); return { ok: true }
@@ -616,6 +617,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           // Nothing a clone says to its owner is card-only: notes and progress both show in its thread too (same secret filter as the card).
           const sideNote = secret ? null : sideFromJobNote(t, inst.agent)
           if (sideNote) await side1(inst, sideNote.side, sideNote.text.slice(0, 1500), sideNote.ask)
+          else if (!secret && /^Clone \S+ mailed \S+/.test(t)) { /* mail to someone else: on the card only */ }
           else await say1(inst, secret ? 'A note that looked like it held a secret was not shown.' : t.slice(0, 1500))
           notes.push(secret ? 'A note that looked like it held a secret was not written.' : t.slice(0, 600))
         }
