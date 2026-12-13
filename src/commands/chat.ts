@@ -6,8 +6,8 @@
 // ({ kind: "reaction", target, emoji, by, ts }) folded in on read (lib/channels/chat-reactions.ts).
 // channels/web/server.ts is a separate process that re-implements this layout; keep the two in sync.
 
-import { appendFile, mkdir, open, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { readFileSync, statSync } from 'node:fs'
+import { appendFile, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { constants, readFileSync, statSync } from 'node:fs'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -26,6 +26,7 @@ import { PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
 import { validReplyTo } from '../lib/channels/chat-reply.ts'
 import { answerText, cardState, parseDecision } from '../lib/channels/chat-decision.ts'
 import { markerLine } from '../lib/channels/chat-markers.ts'
+import { HTML_ATTACHMENT_HEADERS, isHtmlAttachment } from '../lib/channels/html-attachment.ts'
 import { matchIndex, normalizeQuery, SEARCH_LIMIT, snippetOf, type SearchResult } from '../lib/channels/chat-search.ts'
 import { applyReceipts, foldReceiptLines, RECEIPTS_FILE, type ChatReceipt, type ReceiptStore } from '../lib/channels/chat-receipts.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
@@ -788,8 +789,7 @@ export function parseRange(header: string | null | undefined, size: number): { s
 /**
  * The response for GET /api/chat/<bot>/attachments/<id>, given the resolved path and the Range header.
  *
- * Bots write these files and they are served from the dashboard's origin, so
- * html/svg must never run as a page: nosniff plus a sandbox CSP. `img-src`/`media-src 'self'`
+ * The download and source URL keeps HTML and SVG inert with nosniff and a sandbox CSP. `img-src`/`media-src 'self'`
  * let a picture or voice sample load when opened in its own tab.
  *
  * Audio/video get `sandbox allow-same-origin`, because under a bare `sandbox`
@@ -822,6 +822,36 @@ export async function attachmentResponse(abs: string, range: string | null): Pro
     })
   }
   return new Response(f, { headers: { ...headers, 'content-length': String(size) } })
+}
+
+/** Serve a whole HTML page with an opaque origin for the attachment viewer. */
+export async function htmlAttachmentResponse(home: string, bot: string, abs: string, id: string): Promise<Response> {
+  if (!isHtmlAttachment(id) || abs !== join(attachmentsDir(home, bot), id)) {
+    return Response.json({ error: 'bad HTML attachment id' }, { status: 400 })
+  }
+  const canonicalHome = await realpath(home).catch(() => null)
+  const canonicalFile = await realpath(abs).catch(() => null)
+  if (!canonicalFile || !canonicalHome || canonicalFile !== join(attachmentsDir(canonicalHome, bot), id)) {
+    return Response.json({ error: 'no such HTML attachment' }, { status: 404 })
+  }
+  // Open without following a replacement symlink, and only serve a regular file.
+  const file = await open(canonicalFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null)
+  if (!file) return Response.json({ error: 'no such HTML attachment' }, { status: 404 })
+  try {
+    const opened = await file.stat()
+    const entry = await lstat(canonicalFile).catch(() => null)
+    if (opened.isFile() && entry?.dev === opened.dev && entry.ino === opened.ino &&
+        await realpath(canonicalFile).catch(() => null) === canonicalFile) {
+      return new Response(file.readableWebStream({ autoClose: true }), {
+        headers: { ...HTML_ATTACHMENT_HEADERS, 'content-length': String(opened.size) },
+      })
+    }
+  } catch (err) {
+    await file.close()
+    throw err
+  }
+  await file.close()
+  return Response.json({ error: 'no such HTML attachment' }, { status: 404 })
 }
 
 export interface StoredAttachment {

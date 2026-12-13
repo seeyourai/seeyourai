@@ -10,6 +10,7 @@ import {
   answerCard,
   attachmentMessage,
   attachmentPath,
+  htmlAttachmentResponse,
   attachmentResponse,
   createThread,
   deleteMessage,
@@ -23,10 +24,13 @@ import {
   waitForReply,
   type StoredAttachment,
 } from './chat.ts'
+import { HTML_ATTACHMENT_QUERY, isHtmlAttachmentFrame } from '../lib/channels/html-attachment.ts'
 import { parseSurface } from '../lib/channels/surface.ts'
 import { parseSource, SourceError, sourceThreadId, type MessageSource } from '../lib/channels/message-source.ts'
 import { senderOf } from '../lib/channels/sender-request.ts'
 import { authDir, loadAuth } from '../lib/access/auth-store.ts'
+import { isHostCall } from '../lib/access/host-credential.ts'
+import { isTailnet, normalizeIp } from '../lib/access/peer-access.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import type { InstanceService } from './instances.ts'
 import type { RemoteServices } from './remote-services.ts'
@@ -226,8 +230,16 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
       const aMatch = rest.match(/^attachments\/(.+)$/)
       if (aMatch) {
         if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
-        const abs = attachmentPath(home, botName, decodeURIComponent(aMatch[1]!))
+        const id = decodeURIComponent(aMatch[1]!)
+        const abs = attachmentPath(home, botName, id)
         if (!abs) return Response.json({ error: 'bad attachment id' }, { status: 400 })
+        if (url.search === `?${HTML_ATTACHMENT_QUERY}`) {
+          // The proxy checks the browser request and sends a daemon call without Fetch Metadata.
+          // With sign-in off (or in watch mode), the gate admits peers by their tailnet connection.
+          const peerCall = (ctx.via === 'host' || (ctx.via === 'perimeter' && isTailnet(normalizeIp(ctx.peerIp)))) && isHostCall(req)
+          if (!peerCall && !isHtmlAttachmentFrame(req.headers)) return no('open this HTML attachment in the dashboard viewer', 400)
+          return htmlAttachmentResponse(home, botName, abs, id)
+        }
         return attachmentResponse(abs, req.headers.get('range'))
       }
 

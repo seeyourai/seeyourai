@@ -109,6 +109,7 @@ export const STAGES = {
   'chat-decision': { host: 'demo-host', port: 4388, about: 'one agent that wrote a newsletter piece and asks, in the chat, whether to post it: a decision card with two choices' },
   'chat-code': { host: 'demo-host', port: 4388, about: 'one agent whose reply has inline code and a highlighted TypeScript block' },
   'chat-textfile': { host: 'demo-host', port: 4388, about: 'one agent that sent a Markdown file and a Python file in the chat: their previews' },
+  'chat-html-attachment': { host: 'demo-host', port: 4388, about: 'one agent that sent a seedling tracker as an HTML attachment' },
   'canvas-markdown': { module: 'chat-textfile', arg: 'canvas', host: 'demo-host', port: 4388, about: "helperbot's canvas holds a Markdown part: a short plan with a heading, list, table, quote and code" },
   'chat-markdown': { host: 'demo-host', port: 4388, about: 'one agent whose reply is Markdown: heading, lists, a table, a quote, inline code and a code block' },
   'chat-wide-content': { module: 'chat-markdown', arg: 'wide', host: 'demo-host', port: 4388, about: 'one agent with wide messages and a long mail subject' },

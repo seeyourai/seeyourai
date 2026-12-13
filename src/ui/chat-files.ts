@@ -46,7 +46,7 @@ const PREVIEW_COLLAPSED_CHARS = 800
 export type PreviewKind = 'markdown' | 'text' | 'code'
 
 const CODE_LANG: Record<string, string> = {
-  json: 'json', xml: 'xml', yaml: 'yaml', yml: 'yaml', toml: 'toml', html: 'xml', css: 'css', js: 'javascript', mjs: 'javascript',
+  json: 'json', xml: 'xml', yaml: 'yaml', yml: 'yaml', toml: 'toml', html: 'xml', htm: 'xml', css: 'css', js: 'javascript', mjs: 'javascript',
   cjs: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', py: 'python', rb: 'ruby', go: 'go', rs: 'rust',
   java: 'java', kt: 'kotlin', swift: 'swift', c: 'c', h: 'c', cpp: 'cpp', sh: 'bash', bash: 'bash', zsh: 'bash', sql: 'sql', diff: 'diff', patch: 'diff',
 }
