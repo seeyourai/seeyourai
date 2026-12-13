@@ -12,7 +12,8 @@ import { randomBytes } from 'node:crypto'
 import { processLauncher } from '../lib/jobs/launcher.ts'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { appendFile, mkdir, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { appendFile, copyFile, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
 import { arch, cpus, freemem, platform, release, totalmem, uptime } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -39,9 +40,10 @@ import { sdkJobArgs, sdkJobEnv, withKeyHelper } from '../lib/jobs/job-sdk.ts'
 import type { JobTokens, RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { redactSecrets } from '../lib/harness/sdk.ts'
 import { withToolReminder, type ToolResult } from '../lib/jobs/job-tools.ts'
-import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPackage } from '../lib/jobs/job-store.ts'
+import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobNeed, type JobPackage } from '../lib/jobs/job-store.ts'
 import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../lib/jobs/agent-package.ts'
-import { hasUsableBrowser } from '../lib/jobs/browser-check.ts'
+import { findJobBrowser, hasUsableBrowser } from '../lib/jobs/browser-check.ts'
+import { browserPreflight } from '../lib/jobs/browser-preflight.ts'
 import { clearSelfCheck, ensureSelfCheck, readSelfCheck, type SelfCheckRun } from '../lib/jobs/worker-self-check.ts'
 import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, WORKER_EXTRA_COMMANDS, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, type WorkerInspect } from '../lib/jobs/worker-inspect.ts'
@@ -409,6 +411,9 @@ export interface RunDeps {
   env: Record<string, string | undefined>
   /** The user's home, for the places a job may not read. */
   userHome: string
+  /** Tests substitute discovery and the sandbox probe without starting a browser or Claude Code. */
+  findBrowser?: typeof findJobBrowser
+  browserPreflight?: typeof browserPreflight
   /** Bots' folders on this computer: a job may not read them, and cleanup never touches them. */
   botDirs: string[]
   /** Where this job's folder goes (default `<home>/jobs`); the runner for this computer's own jobs gives each slot its own root. */
@@ -539,6 +544,7 @@ export interface WorkerJobPayload {
   allowHosts?: string[]
   /** The owner's `job run --web`: the job has web search (WEB_TOOLS), a Claude Code job only. */
   web?: boolean
+  needs?: JobNeed[]
   /** A repo job: whether the computer that queued it trusts the repo to run a setup step, and with what (lib/jobs/setup-phase.ts). */
   setup?: SetupGrant
   /** The primary says the owner marked this computer trusted (lib/jobs/trusted-computers.ts): the agent gets normal network. Never decided here. */
@@ -638,7 +644,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight' } })
       } catch (e) {
         d.onJobLoop?.('failed')
         if (loopAc.signal.aborted) return
@@ -664,7 +670,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; web?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -707,6 +713,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           ...(j.web === true ? { web: true } : {}),
           ...(typeof j.repo === 'string' && setupGrantOf(j.setup) ? { setup: setupGrantOf(j.setup)! } : {}),
           ...(trustedComputerOf(j.trustedComputer) ? { trustedComputer: true as const } : {}),
+          ...(Array.isArray(j.needs) && j.needs.includes('browser') ? { needs: ['browser' as const] } : {}),
           ...(harness ? { harness } : {}),
           ...(typeof j.model === 'string' ? { model: j.model } : {}),
           ...(j.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(typeof j.maxBudgetUsd === 'number' ? { maxBudgetUsd: j.maxBudgetUsd } : {}), ...(typeof j.maxTurns === 'number' ? { maxTurns: j.maxTurns } : {}) } : {}),
@@ -1005,6 +1012,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   const grokRoot = d.jobsRoot ?? workerJobsRoot(d.home)
   let grokMade = false
   const harness: JobHarness = job.harness ?? 'claude'
+  const needsBrowser = job.needs?.includes('browser') === true
   const sdk = job.runner === 'agent-sdk'
   const keyFile = join(runDir(d.home), `${job.id}.key`)
   let secret = ''
@@ -1016,6 +1024,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     if (setup.stopped === 'gone' || setup.stopped === 'revoked') { d.onState?.({ job: job.id, state: 'finished', detail: setup.stopped }); return }
     await link.finish({ status: 'failed', result: msg, ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: null }).catch(() => {})
     d.onState?.({ job: job.id, state: 'finished', detail: 'failed' })
+  }
+  const failBrowser = async (why: string) => {
+    const reason = `Browser preflight failed: ${why}`
+    await failEarly(`${reason}. The agent did not start.`, reason)
   }
 
   if (d.onlyHarnesses && !d.onlyHarnesses.includes(harness)) {
@@ -1048,6 +1060,21 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await failEarly('a live instance needs an inbox to be sent messages through')
     return 'ok'
   }
+  if (needsBrowser && harness !== 'claude' && harness !== 'ollama') {
+    await failBrowser(`${harness} does not use Claude Code's Bash sandbox`)
+    return 'ok'
+  }
+  const browser = needsBrowser
+    ? await (d.findBrowser ?? findJobBrowser)({ env: d.env, userHome: d.userHome, platform: platform() })
+    : null
+  if (needsBrowser && !browser) {
+    await failBrowser('the headless browser reported by this computer is no longer available')
+    return 'ok'
+  }
+  const browserNote = browser
+    ? `Use ${JSON.stringify(browser.executable)} as the headless browser executable (Playwright's executablePath).` + (job.trustedComputer === true && platform() === 'linux' ? ' Bind test servers to 127.0.0.1.' : ' This job cannot start a local server (no port binding here); launch the browser with its debugging pipe, not a port.') +
+      (job.trustedComputer === true && browser.mediaChrome ? ` For media commands, SEEYOURAI_MEDIA_CHROME can be set to ${JSON.stringify(browser.mediaChrome)}.` : '')
+    : undefined
   const resolved = await resolveJobHarness(harness, d, job.model)
   if (!resolved.ok) {
     await failEarly(resolved.error)
@@ -1176,7 +1203,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         const gz = await link.fetchPackage?.()
         if (!gz) throw new PackageError('the package could not be fetched from the primary')
         pkgDir = await makeJobDir(d.home, job.id, pkgRoot)
-        const done = await unpackPackage(gz, { sha256: job.package.sha256, jobId: job.id, destDir: pkgDir, now: now(), liveSkills: true })
+        const done = await unpackPackage(gz, { sha256: job.package.sha256, jobId: job.id, destDir: pkgDir, now: now(), liveSkills: true, browserNote })
         promptFile = done.promptFile
         pluginDir = done.pluginDir
         pkgSkills = done.skills
@@ -1227,10 +1254,44 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const { privateDirs, otherJobSet, closedRoots, denyGlobs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null || web)
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
     if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
-    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}) })
+    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined })
+    // The job's own temp folder lives in the checkout. The probe uses the job sandbox settings,
+    // before adding the SDK's API-key helper.
+    const tmpDir = await makeJobTmpDir(dir)
+    // Only a trusted computer's browser job got anything widened, so only it is checked; elsewhere the job runs as before.
+    if (browser && job.trustedComputer === true) {
+      await writeFileAtomic(settingsFile, JSON.stringify(settings, null, 2), { mode: 0o600 })
+      let probeDir: string | undefined
+      let why: string | null
+      try {
+        // The installed binary can live under the closed seeyourai home. Stage a temporary copy in the job's
+        // writable area so compiled installs can probe without opening another sandbox read path.
+        const binary = compiledBinary()
+        let compiled: string | undefined
+        if (binary) {
+          probeDir = await mkdtemp(join(tmpDir, 'probe-launcher-'))
+          compiled = join(probeDir, 'seeyourai')
+          await copyFile(binary, compiled, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
+        }
+        why = await (d.browserPreflight ?? browserPreflight)({
+          claudeBin: resolved.bin, settingsFile, cwd: dir, tmpDir, executable: browser.executable, ambient: d.env,
+          signal: setup.signal, compiled, bind: platform() === 'linux',
+        })
+      } catch (e) {
+        why = e instanceof Error ? e.message : String(e)
+      } finally {
+        if (probeDir) await rm(probeDir, { recursive: true, force: true }).catch(() => {})
+      }
+      if (setup.stopped) return await stoppedInSetup()
+      if (why !== null) {
+        await failBrowser(why)
+        return 'ok'
+      }
+      setup.step(`Browser preflight passed. Headless browser: ${browser.executable}`)
+    }
     // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
     if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
-    await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile) : settings, null, 2), { mode: 0o600 })
+    if (!browser || sdk) await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile) : settings, null, 2), { mode: 0o600 })
     if (harness === 'ollama') await mkdir(ollamaConfigDir, { recursive: true, mode: 0o700 })
 
     // A Grok job gets its own Grok home (sign-in copy + its sandbox profile with the private places denied), gone with the job.
@@ -1259,12 +1320,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
 
     // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
     // A web job with no agent package (whose instructions say it) is told in its task that what the web returns is data.
-    const prompt = web && !pkgDir ? `${WEB_UNTRUSTED_LINE}\n\n${job.prompt}` : job.prompt
+    const prompt = [!pkgDir && web ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, job.prompt]
+      .filter((part): part is string => part !== undefined).join('\n\n')
     const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
-    // The job's own temp folder, inside its folder (the only place its sandbox writes): TMPDIR, TMP and TEMP point there, so a
-    // repo's own tests can make temp files. Made after the checkout, which needs an empty folder.
-    const tmpDir = await makeJobTmpDir(dir)
     const cmd = sdk
       ? {
           args: sdkJobArgs({ selfRun: d.jobSdk ?? defaultSelfRun(d), claudeBin: resolved.bin, settingsFile, cwd: dir, maxBudgetUsd: clampBudget(job.maxBudgetUsd), maxTurns: clampTurns(job.maxTurns), model: job.model, promptFile, toolServer }),

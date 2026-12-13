@@ -904,11 +904,12 @@ function skillLine(dest: string, name: string, skillMd: Buffer | undefined, live
 }
 
 /** The text handed to Claude Code as extra system prompt: the agent's instructions, then where the rest of the package is. */
-export function composeSystemPrompt(entries: readonly TarFile[], dest: string, live = false): string {
+export function composeSystemPrompt(entries: readonly TarFile[], dest: string, live = false, browserNote?: string): string {
   const get = (p: string) => entries.find(e => e.path === p)?.data
   const out = [(get('AGENTS.md')?.toString('utf8') ?? '').trimEnd()]
   const standing = (get(WORKER_PATH)?.toString('utf8') ?? '').trim()
   if (standing) out.push(`Standing instructions from your agent, for every job it sends:\n\n${standing}`)
+  if (browserNote) out.push(browserNote)
   const skills = [...new Set(entries.filter(e => e.path.startsWith('skills/')).map(e => e.path.split('/')[1]!))].sort()
   const lines = [
     '---',
@@ -960,7 +961,7 @@ export const SYSTEM_PROMPT_FILE = 'SYSTEM_PROMPT.md'
  * anything is written; a file is created new (never over another, never through a link).
  * Returns the file to give Claude Code with --append-system-prompt-file. Throws PackageError.
  */
-export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: string; destDir: string; now: number; liveSkills?: boolean }): Promise<{ files: number; bytes: number; promptFile: string; dest: string; pluginDir?: string; skills: string[]; mcp: string[]; parts: Record<string, number>; stripped: string[] }> {
+export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: string; destDir: string; now: number; liveSkills?: boolean; browserNote?: string }): Promise<{ files: number; bytes: number; promptFile: string; dest: string; pluginDir?: string; skills: string[]; mcp: string[]; parts: Record<string, number>; stripped: string[] }> {
   if (sha256(gz) !== o.sha256) throw new PackageError('the package does not match the hash the primary sent; it was not unpacked')
   let entries: TarFile[]
   try {
@@ -1011,7 +1012,7 @@ export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: stri
   const skills = [...new Set(entries.filter(e => e.path.startsWith('skills/')).map(e => e.path.split('/')[1]!))].sort()
   const live = o.liveSkills === true && skills.length > 0
   if (live) await writeNew('.claude-plugin/plugin.json', Buffer.from(`${JSON.stringify({ name: SKILLS_PLUGIN, description: 'The skills of the agent this job is for', version: '1.0.0' }, null, 2)}\n`, 'utf8'))
-  await writeNew(SYSTEM_PROMPT_FILE, Buffer.from(composeSystemPrompt(entries, dest, live), 'utf8'))
+  await writeNew(SYSTEM_PROMPT_FILE, Buffer.from(composeSystemPrompt(entries, dest, live, o.browserNote), 'utf8'))
   await lockDown(dest)
   let mcp: string[] = []
   try { mcp = Object.keys((JSON.parse(entries.find(e => e.path === 'mcp.json')?.data.toString('utf8') ?? '{}') as { mcpServers?: object }).mcpServers ?? {}) } catch { /* listed as none */ }

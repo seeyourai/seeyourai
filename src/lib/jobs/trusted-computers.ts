@@ -1,7 +1,7 @@
 // The install-wide list of computers the owner trusts (docs/WORKERS.md, "Trusted computers"): enrolled workers by name, and
 // `this-computer` for the primary's own jobs. On a computer on the list a job runs with normal network: its setup step with no
 // allow lists, and both setup and agent may reach any public host over HTTPS through an any-host proxy (egress-proxy.ts), never
-// this computer or its network. Everything else about the job's sandbox stays.
+// this computer or its network through the proxy. Claude Code browser jobs also get the browser read exception (job-command.ts).
 //
 // Kept on the primary only, written by the owner's signed-in session, read by anyone. The answer travels with each job when it is
 // handed out (TrustGrant), so a worker cannot mark itself trusted: it has no list of its own, and an older primary sends nothing,

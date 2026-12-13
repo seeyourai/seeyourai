@@ -1,12 +1,11 @@
-// Does this computer have a browser a job could drive? What a worker reports in its info (`browser`), and what
-// `job run --needs browser` is placed by (lib/jobs/placement.ts). A usable browser is a headless Chromium that Playwright
-// installed (its browsers folder holds a `chromium-*` or `chromium_headless_shell-*` folder) or a `chrome-headless-shell`
-// program on the PATH. A signed-in browser (the owner's own Chrome and its logins) is another thing, and is not this.
+// Worker capability and job startup use the same browser discovery. The wire report is a boolean;
+// the executable and read exception are resolved again on the computer that will run the job.
 
-import { readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { constants } from 'node:fs'
+import { access, readdir, realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join, normalize, resolve, sep } from 'node:path'
+import { absolutePath } from './job-command.ts'
 
-/** Where Playwright keeps its browsers: PLAYWRIGHT_BROWSERS_PATH when set (not "0", which means inside node_modules), else its cache per system. */
 export function playwrightBrowserDirs(o: { env: Record<string, string | undefined>; userHome: string; platform: string }): string[] {
   const set = o.env.PLAYWRIGHT_BROWSERS_PATH?.trim()
   if (set && set !== '0') return [set]
@@ -15,24 +14,74 @@ export function playwrightBrowserDirs(o: { env: Record<string, string | undefine
   return [join(o.env.XDG_CACHE_HOME || join(o.userHome, '.cache'), 'ms-playwright')]
 }
 
-/** A folder name of Playwright's that is a Chromium build (the full browser or the headless shell). */
 export const isPlaywrightChromium = (name: string): boolean => /^chromium(_headless_shell)?-\d+$/.test(name)
 
-/** True when a usable headless browser is on this computer. Never throws: a folder that cannot be read counts as none. */
-export async function hasUsableBrowser(o: {
+export interface JobBrowser {
+  executable: string
+  /** One Playwright revision (including its resources), or the executable for a PATH browser. */
+  readPath: string
+  mediaChrome?: string
+}
+
+interface BrowserCheck {
   env: Record<string, string | undefined>
   userHome: string
   platform: string
-  /** Tests: stands in for reading a folder. */
+  arch?: string
   list?: (dir: string) => Promise<string[]>
-  /** Tests: stands in for finding a program on the PATH. */
   which?: (bin: string) => string | null
-}): Promise<boolean> {
-  const list = o.list ?? (dir => readdir(dir))
-  for (const dir of playwrightBrowserDirs(o)) {
-    const names = await list(dir).catch(() => [] as string[])
-    if (names.some(isPlaywrightChromium)) return true
+  resolvePath?: (path: string) => Promise<string>
+  canExecute?: (file: string) => Promise<boolean>
+}
+
+/** Sandbox paths support globs. Only use absolute paths that name a literal file or directory. */
+const literalBrowserPath = (p: string): boolean =>
+  isAbsolute(p) && p !== sep && normalize(p) === p && !p.endsWith(sep) && !/[*?\[\]{}\x00-\x1f]/.test(p)
+
+function chromiumExecutables(platform: string, arch: string, shell: boolean): string[] {
+  const cpu = arch === 'arm64' ? 'arm64' : 'x64'
+  if (platform === 'darwin') return shell
+    ? [`chrome-headless-shell-mac-${cpu}/chrome-headless-shell`]
+    : [`chrome-mac-${cpu}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`, 'chrome-mac/Chromium.app/Contents/MacOS/Chromium']
+  if (platform === 'win32') return shell ? ['chrome-headless-shell-win64/chrome-headless-shell.exe'] : ['chrome-win64/chrome.exe']
+  return shell
+    ? [`chrome-headless-shell-linux${cpu === 'arm64' ? '-arm64' : '64'}/chrome-headless-shell`, 'chrome-linux/chrome-headless-shell']
+    : [`chrome-linux${cpu === 'arm64' ? '-arm64' : '64'}/chrome`, 'chrome-linux/chrome']
+}
+
+export async function findJobBrowser(o: BrowserCheck): Promise<JobBrowser | null> {
+  const list = o.list ?? readdir
+  const resolvePath = o.resolvePath ?? realpath
+  const canExecute = o.canExecute ?? (async file => (await stat(file)).isFile() && await access(file, constants.X_OK).then(() => true))
+  const canonical = (p: string) => resolvePath(resolve(p)).then(r => literalBrowserPath(r) ? r : null).catch(() => null)
+  const executableAt = async (p: string | null | undefined) => {
+    const r = p && await canonical(p)
+    return r && await canExecute(r).catch(() => false) ? r : null
   }
-  const which = o.which ?? (bin => Bun.which(bin, { PATH: o.env.PATH ?? '' }))
-  return !!which('chrome-headless-shell')
+  const mediaChrome = await executableAt(o.env.SEEYOURAI_MEDIA_CHROME)
+  const found = (executable: string, readPath: string): JobBrowser => ({ executable, readPath, ...(mediaChrome ? { mediaChrome } : {}) })
+  for (const dir of playwrightBrowserDirs(o)) {
+    const cache = await canonical(dir)
+    if (!cache) continue
+    const names = (await list(cache).catch(() => [])).filter(isPlaywrightChromium)
+    for (const shell of [true, false]) {
+      const prefix = shell ? 'chromium_headless_shell-' : 'chromium-'
+      const builds = names.filter(n => n.startsWith(prefix)).sort((a, b) => Number(b.slice(prefix.length)) - Number(a.slice(prefix.length)))
+      for (const build of builds) {
+        const folder = join(cache, build)
+        if (await canonical(folder) !== folder) continue
+        for (const sub of chromiumExecutables(o.platform, o.arch ?? process.arch, shell)) {
+          const executable = await executableAt(join(folder, sub))
+          if (executable?.startsWith(folder + sep)) return found(executable, folder)
+        }
+      }
+    }
+  }
+  const path = absolutePath(o.env.PATH ?? '')
+  const executable = await executableAt(o.which ? o.which('chrome-headless-shell') : path ? Bun.which('chrome-headless-shell', { PATH: path }) : null)
+  return executable ? found(executable, executable) : null
+}
+
+export async function hasUsableBrowser(o: BrowserCheck): Promise<boolean> {
+  return (await findJobBrowser(o)) !== null
 }

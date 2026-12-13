@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'job-sdk', 'exec-disclaimed'].includes(args[0] ?? ''),
+  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'job-sdk', 'job-browser-probe', 'exec-disclaimed'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -37,6 +37,13 @@ const internal: Command = {
 // file of the harness's (asset) and whose the dashboard service is (daemon-unit).
 async function cmdInternal(args: string[]): Promise<void> {
   const sub = args[0]
+  if (sub === 'job-browser-probe') {
+    const [, executable, tmpDir, marker, bind] = args
+    if (!executable || !tmpDir || !marker) die('job browser probe: missing executable, temp folder or marker')
+    const { probeJobBrowser } = await import('../lib/jobs/browser-preflight.ts')
+    await probeJobBrowser(executable, tmpDir, marker, bind ?? '1')
+    return
+  }
   if (sub === 'worker-maintenance') {
     const { parseMaintenance, runWorkerMaintenance } = await import('../commands/worker-maintenance.ts')
     const task = parseMaintenance(args[1])
