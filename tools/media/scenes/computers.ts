@@ -3,7 +3,7 @@
 // page (2 / 3 online) with Forget this computer and Hide, and with its Hidden list open.
 
 import { createHash } from 'node:crypto'
-import { shot, text, type Scene, type Shot } from '../scene-kit.ts'
+import { pair, shot, text, type Scene, type Shot } from '../scene-kit.ts'
 import { WORKER_BUSY } from '../../../src/lib/jobs/worker-commands.ts'
 import { formatJoinLink } from '../../../src/lib/jobs/worker-trust.ts'
 import { exampleAiSetup } from '../lib/ai-setup-example.ts'
@@ -133,7 +133,14 @@ const ownName: Omit<Shot, 'size'> = {
   clip: undefined,
 }
 
+// One computer's own page (/machines/<name>): what runs there now, its card, its recent runs.
+const computerPage: Omit<Shot, 'size'> = {
+  ...still, path: '/machines/demo-linux', init: OWNER,
+  ready: `!!document.querySelector('[data-testid="computer-title"]') && !!document.querySelector('[data-testid="computer-now"]')`,
+}
+
 export const scenes: Scene[] = [
+  ...pair('machines-computer-page', 'One computer\'s page: what runs there now (jobs and clones), its card with version, trust and harnesses, and its recent runs', 'worker-busy', computerPage),
   shot('machines-one-machine-phone', 'Computers on a phone: a computer that is also a worker is ONE card, its worker details in a section, the worker name as an alias', 'one-machine', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
   shot('machines-two-cards-phone', 'Computers on a phone, a computer that gives no machine id: the same machine shows as a computer card and, apart, as a worker (how it looked before the merge)', 'two-cards', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
   shot('machines-two-cards-workers-phone', 'Worker instances on a phone, for a computer that gives no machine id: the worker card listed apart', 'two-cards', { ...oneMachine('[data-testid="worker-instances"]'), size: [390, 844] }),
