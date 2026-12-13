@@ -7,7 +7,7 @@
 
 import { hideCredentials } from '../access/hide-credentials.ts'
 
-export type TroubleKind = 'crash-loop' | 'stopped' | 'login' | 'channel' | 'missing' | 'stuck'
+export type TroubleKind = 'crash-loop' | 'stopped' | 'login' | 'channel' | 'missing' | 'stuck' | 'usage-limit'
 
 export interface BotTrouble {
   kind: TroubleKind
@@ -19,6 +19,7 @@ export interface BotTrouble {
   down: string[]
   /** When it went wrong, as far as the log can tell. */
   since?: string
+  detail?: string
   /** Mail from other bots that was not delivered to it since then (its mail failed/ folder). */
   deadMail: number
   /** Mail waiting in its inbox, delivered once it is back. */
@@ -26,12 +27,12 @@ export interface BotTrouble {
   /** What to do that a restart does not do (sign in, answer a question), from the verdict. */
   fix?: { text: string; command?: string }
   /** The button: Start for a stopped bot, else Restart. */
-  action: 'start' | 'restart'
+  action: 'start' | 'restart' | 'usage'
 }
 
 export interface TroubleInput {
   /** The readiness verdict (bot-readiness.ts Readiness, written out: the page imports this file and not that one). */
-  verdict: { state: 'stopped' | 'starting' | 'ready' | 'stuck' | 'asleep'; stuck?: string; fix?: { text: string; command?: string }; channels: { name: string; health: string }[] }
+  verdict: { state: 'stopped' | 'starting' | 'ready' | 'stuck' | 'asleep'; stuck?: string; detail?: string; fix?: { text: string; command?: string }; channels: { name: string; health: string }[] }
   /** The watchdog's log: the tail of it, since the session started when it runs. */
   log: string
   /** When its session started (ms); null when it is not running. */
@@ -134,6 +135,9 @@ const ASKS_YOU = new Set(['login', 'first-run', 'trust', 'bypass', 'dev-channels
 /** What is wrong, or null for a bot that is fine (ready, or starting for the first time). */
 export function troubleOf(i: TroubleInput): BotTrouble | null {
   const v = i.verdict
+  if (v.stuck === 'usage-limit') {
+    return { kind: 'usage-limit', detail: v.detail, fix: v.fix, action: 'usage', down: [], deadMail: 0, waitingMail: i.waitingMail }
+  }
   const restarts = restartsIn(i.log)
   const crashing = !!restarts && FAST.test(logLines(i.log).findLast(l => EXIT.test(l.text) || FAST.test(l.text))?.text ?? '') && restarts.count >= 2
   let kind: TroubleKind
@@ -201,9 +205,11 @@ export function troubleWords(bot: string, t: BotTrouble, at: (iso: string) => st
     channel: names.length ? `${and(names)} ${names.length === 1 ? 'is' : 'are'} not connected` : 'A channel is not connected',
     missing: 'Claude Code is not installed',
     stuck: 'It is waiting for you',
+    'usage-limit': 'Claude plan limit reached',
   }[t.kind]
 
   const lines: string[] = []
+  if (t.detail) lines.push(t.detail)
   if (t.restarts) {
     const still = t.kind === 'channel' ? ' and is still not connected' : t.kind === 'crash-loop' ? ' and keeps stopping' : ''
     lines.push(`It restarted ${t.restarts.count === 1 ? 'once' : `${t.restarts.count} times`} since ${at(t.restarts.since)}${still}.`)
@@ -214,5 +220,5 @@ export function troubleWords(bot: string, t: BotTrouble, at: (iso: string) => st
   if (lost.length) lines.push(`${and(lost)} messages sent to it${from} may not have reached it.`)
   if (t.deadMail) lines.push(`${plural(t.deadMail, 'letter')} from other agents ${t.deadMail === 1 ? 'was' : 'were'} not delivered.`)
   if (t.waitingMail) lines.push(`${plural(t.waitingMail, 'letter')} ${t.waitingMail === 1 ? 'is' : 'are'} waiting, and will reach it once it is back.`)
-  return { title, lines, button: t.action === 'start' ? `Start ${bot}` : `Restart ${bot}` }
+  return { title, lines, button: t.action === 'usage' ? 'View usage' : t.action === 'start' ? `Start ${bot}` : `Restart ${bot}` }
 }

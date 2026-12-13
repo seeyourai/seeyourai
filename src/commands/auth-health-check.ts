@@ -1,11 +1,11 @@
 // The I/O half of lib/claude/auth-health.ts. Once per bot per minute, with a few stats and one tail
-// read. Alerts go out over the Telegram HTTP API: one that goes through a logged-out Claude
-// never arrives.
+// read. Alerts go directly to the operator's notify channel and plan limits also go to web chat.
 //
 // AUTH_WATCH=off in the bot's .env turns it off. ALERT_TIMEZONE (an IANA name) and
 // ALERT_QUIET_HOURS ("23:00-06:00" or "off") change the times, default 22:00-07:00 host time.
 
 import { statSync, readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
@@ -16,16 +16,23 @@ import {
   alertClock,
   authWatchEnabled,
   decide,
+  isQuietHours,
   newestAssistantTurn,
   statusFromTurn,
   type AssistantTurn,
   type AuthState,
+  type AuthStatus,
   type Decision,
 } from '../lib/claude/auth-health.ts'
 import { newestInboundMs } from '../lib/claude/inbound.ts'
 import { notify, resolveNotify } from './notify.ts'
 import { resolveAlertContext } from './ops-alert.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { withMachineLock } from '../lib/system/machine-lock.ts'
+import { exhaustedPlanReset, planLimits } from '../lib/claude/plan-limits.ts'
+import { usageLimitReadiness } from '../lib/bot/bot-readiness.ts'
+import { harnessOf } from '../lib/harness/harness.ts'
+import { appendThreadLine, readThread, type ChatMessage } from './chat.ts'
 
 // idle-clear leaves a trail of fresh, empty sessions with no assistant turn, so
 // the newest file is often not the one holding the newest assistant record.
@@ -100,12 +107,12 @@ export function findNewestInboundMs(botDir: string, root = projectsRoot()): numb
   }
 }
 
-export const statePath = (ctx: BotContext) => join(ctx.stateDir, 'auth-health.json')
+export const statePath = (ctx: Pick<BotContext, 'stateDir'>) => join(ctx.stateDir, 'auth-health.json')
 
-async function readState(ctx: BotContext): Promise<AuthState | null> {
+export async function readAuthState(ctx: Pick<BotContext, 'stateDir'>): Promise<AuthState | null> {
   try {
     const s = JSON.parse(await readFile(statePath(ctx), 'utf8'))
-    if (s && s.v === 1) return { v: 1, outage: s.outage ?? null, pendingRecovery: s.pendingRecovery ?? null }
+    if (s && s.v === 1) return { v: 1, outage: s.outage ?? null, pendingRecovery: s.pendingRecovery ?? null, ...(s.usageLimit ? { usageLimit: s.usageLimit } : {}) }
   } catch {}
   return null
 }
@@ -148,15 +155,78 @@ export async function deliverAuthAlert(ctx: BotContext, message: string, log: Lo
 export interface AuthHealthDeps extends DeliverDeps {
   now?: Date
   projectsRoot?: string
+  limits?: typeof planLimits
+}
+
+async function checkUsageLimit(
+  ctx: BotContext, log: Logger, deps: AuthHealthDeps, prev: AuthState | null,
+  status: Extract<AuthStatus, { kind: 'broken' }>, now: Date,
+): Promise<Decision['reason']> {
+  const previous = prev?.usageLimit
+  const sameWindow = previous && (previous.resetsAt
+    ? Date.parse(status.ts) < Date.parse(previous.resetsAt)
+    : prev.outage?.key === previous.key)
+  const legacy = !previous && prev?.outage?.kind === 'rate_limit' ? prev.outage : null
+  const limit = sameWindow ? { ...previous } : {
+    key: legacy?.key ?? status.key, kind: 'rate_limit', start: legacy?.start ?? status.ts, text: legacy?.text ?? status.text,
+    alerted: legacy?.alerted ?? false, chatAlerted: false,
+    resetsAt: await (deps.limits ?? planLimits)({ home: ctx.seeyouraiHome })
+      .then(plan => exhaustedPlanReset(plan, status.ts)).catch(() => null),
+  }
+  const state: AuthState = { v: 1, outage: null, pendingRecovery: null, usageLimit: limit }
+  if (limit.resetsAt && Date.parse(limit.resetsAt) <= now.getTime()) {
+    if (JSON.stringify(state) !== JSON.stringify(prev)) await writeState(ctx, state)
+    return 'healthy'
+  }
+  const save = async () => {
+    const { key, kind, start, text, alerted } = limit
+    state.outage = { key, kind, start, text, alerted }
+    await writeState(ctx, state)
+  }
+  if (!sameWindow || prev?.outage?.key !== limit.key) await save()
+
+  const clock = alertClock(ctx.raw)
+  const quiet = isQuietHours(now, clock)
+  if (limit.chatAlerted && (limit.alerted || quiet)) return limit.alerted ? 'already-alerted' : 'hold-alert'
+  const readiness = usageLimitReadiness(limit.resetsAt, clock)
+  const message = `⚠️ ${ctx.botName}: ${readiness.detail}\n${readiness.fix.text}`
+  if (!limit.chatAlerted) {
+    try {
+      // Reuse the main thread used by job notices. A stable ID also covers a tick
+      // interrupted after appending the notice but before saving the delivery flag.
+      const { seeyouraiHome: home, botName: bot } = ctx
+      const id = createHash('sha256').update(`usage-limit:${limit.key}`).digest('hex').slice(0, 16)
+      if (!(await readThread(home, bot, 'main', 0)).some(m => m.id === id)) {
+        await appendThreadLine<ChatMessage>(home, bot, 'main', { id, ts: now.toISOString(), direction: 'out', text: message })
+      }
+      limit.chatAlerted = true
+      await save()
+    } catch (e) {
+      await log(`auth-health: usage-limit dashboard notice failed (will retry next tick): ${String(e)}`)
+    }
+  }
+  if (!limit.alerted && !quiet) {
+    limit.alerted = await deliverAuthAlert(ctx, message, log, deps).catch(() => false)
+    if (limit.alerted) await save()
+    await log(`auth-health: usage-limit ${limit.alerted ? 'sent' : 'NOT delivered to notify channel (will retry next tick)'}: ${message.split('\n')[0]}`)
+  }
+  return 'alert'
 }
 
 /** One tick of the auth watch for one bot. Best-effort; returns the decision (or 'disabled'). */
 export async function authHealthCheck(ctx: BotContext, log: Logger, deps: AuthHealthDeps = {}): Promise<Decision['reason'] | 'disabled'> {
   if (!authWatchEnabled(ctx.raw ?? {})) return 'disabled'
+  return withMachineLock(`${statePath(ctx)}.lock`, () => checkAuthHealth(ctx, log, deps))
+}
+
+async function checkAuthHealth(ctx: BotContext, log: Logger, deps: AuthHealthDeps): Promise<Decision['reason']> {
   const now = deps.now ?? new Date()
   const turn = findNewestAssistantTurn(ctx.botDir, deps.projectsRoot ?? providerProjectsRoot(ctx.provider) ?? projectsRoot())
   const status = statusFromTurn(turn)
-  const prev = await readState(ctx)
+  const prev = await readAuthState(ctx)
+  if (status.kind === 'broken' && status.errorKind === 'rate_limit' && !ctx.provider && harnessOf(ctx.raw ?? {}).harness.kind === 'claude-code') {
+    return checkUsageLimit(ctx, log, deps, prev, status, now)
+  }
   const d = decide(prev, status, now, { botName: ctx.botName, tmuxSession: ctx.tmuxSession, ...(ctx.provider ? { endpoint: ctx.provider.url } : {}) }, alertClock(ctx.raw ?? {}))
 
   let toWrite = d.next
@@ -164,6 +234,9 @@ export async function authHealthCheck(ctx: BotContext, log: Logger, deps: AuthHe
     const sent = await deliverAuthAlert(ctx, d.message, log, deps).catch(() => false)
     if (!sent) toWrite = d.ifUnsent
     await log(`auth-health: ${d.reason} ${sent ? 'sent' : 'NOT delivered (will retry next tick)'}: ${d.message.split('\n')[0]}`)
+  }
+  if (prev?.usageLimit && (prev.usageLimit.resetsAt || status.kind === 'unknown')) {
+    toWrite = { ...toWrite, usageLimit: prev.usageLimit }
   }
   // Only state transitions are logged (a held alert overnight must not write a
   // line per minute); a send attempt is always logged above.

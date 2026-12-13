@@ -78,6 +78,8 @@ export interface RowFacts {
   waiting: number
   /** The card it is on now, when its board has one in progress. */
   nowTitle: string | null
+  /** The active plan limit takes the place of the last-message preview. */
+  limitDetail?: string
 }
 
 /** What is known of each bot, from the four reads. A read not back yet counts as nothing. */
@@ -94,6 +96,7 @@ export function rowFacts(b: ListBot, state: Verdict | null | undefined, work: re
     asking,
     waiting: cards,
     nowTitle: w.nowTitle,
+    ...(kind === 'limited' && state ? { limitDetail: state.detail } : {}),
   }
 }
 
@@ -106,8 +109,8 @@ export function lastLine(b: Pick<ListBot, 'lastChat' | 'lastActivity' | 'remote'
 }
 
 /** The ONE line under the name: the card it is on, else its newest message. */
-export const rowLine = (b: ListBot, f: Pick<RowFacts, 'nowTitle'> & { asking?: number }): string =>
-  f.asking ? (f.asking > 1 ? `Asks to use a tool (${f.asking}): open its chat to answer` : 'Asks to use a tool: open its chat to answer') : f.nowTitle ?? lastLine(b)
+export const rowLine = (b: ListBot, f: Pick<RowFacts, 'nowTitle' | 'asking' | 'limitDetail'>): string =>
+  f.asking ? (f.asking > 1 ? `Asks to use a tool (${f.asking}): open its chat to answer` : 'Asks to use a tool: open its chat to answer') : f.limitDetail ?? f.nowTitle ?? lastLine(b)
 
 /** The status word beside the name, or '' when there is nothing to say (online), or the needs-you badge says it. */
 export const rowWord = (f: Pick<RowFacts, 'kind' | 'needsYou'>): string => (f.kind === 'online' || f.needsYou ? '' : BOT_STATUS[f.kind].word)
@@ -129,6 +132,7 @@ export const needYouText = (n: number): string => (n > 0 ? `${n} need${n === 1 ?
 export function rowMark(f: Pick<RowFacts, 'kind' | 'working' | 'needsYou'> & { asking?: number }): 'online' | 'working' | 'needs' | 'starting' | 'off' {
   // A bot blocked on a prompt reads as working on its screen: waiting on you is the truer mark.
   if (f.asking) return 'needs'
+  if (f.kind === 'limited') return 'needs'
   if (f.working) return 'working'
   if (f.needsYou) return 'needs'
   return f.kind === 'online' ? 'online' : f.kind === 'starting' ? 'starting' : 'off'

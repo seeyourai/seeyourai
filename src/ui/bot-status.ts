@@ -18,7 +18,7 @@ export interface Verdict {
 /** What is read of a bot in a list (api.ts BotBrief). */
 export interface ListedBot { running: boolean; remote?: { reachable: boolean }; sleep?: string }
 
-export type BotStatusKind = 'online' | 'needs' | 'starting' | 'stopped' | 'offline' | 'sleeping'
+export type BotStatusKind = 'online' | 'needs' | 'starting' | 'stopped' | 'offline' | 'sleeping' | 'limited'
 
 /** The word, and the colour class (.dot / .tag): green, red, amber, grey. */
 export const BOT_STATUS: Record<BotStatusKind, { word: string; tone: 'ok' | 'err' | 'warn' | 'off' }> = {
@@ -28,10 +28,12 @@ export const BOT_STATUS: Record<BotStatusKind, { word: string; tone: 'ok' | 'err
   stopped: { word: 'Stopped', tone: 'off' },
   offline: { word: 'Offline', tone: 'off' },
   sleeping: { word: 'Sleeping', tone: 'off' },
+  limited: { word: 'Plan limit', tone: 'warn' },
 }
 
 /** A verdict, named. */
-export function statusOfState(s: Verdict['state']): BotStatusKind {
+export function statusOfState(s: Verdict['state'], stuck?: string): BotStatusKind {
+  if (s === 'stuck' && stuck === 'usage-limit') return 'limited'
   return s === 'ready' ? 'online' : s === 'stuck' ? 'needs' : s === 'starting' ? 'starting' : s === 'asleep' ? 'sleeping' : 'stopped'
 }
 
@@ -42,7 +44,7 @@ export function statusOfState(s: Verdict['state']): BotStatusKind {
  */
 export function statusOf(b: ListedBot, state?: Verdict | null): BotStatusKind {
   if (b.remote && !b.remote.reachable) return 'offline'
-  if (state) return statusOfState(state.state)
+  if (state) return statusOfState(state.state, state.stuck)
   if (b.running && (b.sleep === 'asleep' || b.sleep === 'sleeping')) return 'sleeping'
   return b.running ? 'online' : 'stopped'
 }
@@ -63,6 +65,7 @@ export function needsYouHeadline(s: Verdict): string {
       return down.length ? `${bot} can't hear ${list(down)}` : `${bot}: can't tell if its channels are connected`
     }
     case 'login': return `${bot} is not signed in to Claude`
+    case 'usage-limit': return `${bot} reached its Claude plan limit`
     case 'claude-missing': return `${bot} can't find Claude Code`
     case 'exits': return `${bot} keeps stopping`
     case 'first-run': return `${bot} is waiting on Claude Code's first-run questions`
@@ -90,9 +93,9 @@ export function needsYouItems(states: readonly (Verdict | null | undefined)[], s
     .sort((a, b) => a.bot.localeCompare(b.bot))
     .map(s => ({
       key: `bot:${s.bot}`,
-      tone: 'err' as const,
+      tone: s.stuck === 'usage-limit' ? 'warn' : 'err',
       title: needsYouHeadline(s),
       detail: s.detail,
-      action: { label: 'Fix', href: settingsHref(s.bot) },
+      action: s.stuck === 'usage-limit' ? { label: 'View usage', href: '/usage' } : { label: 'Fix', href: settingsHref(s.bot) },
     }))
 }

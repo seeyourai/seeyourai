@@ -46,6 +46,16 @@ const input = (over: Partial<TroubleInput> = {}): TroubleInput => ({
   ...over,
 })
 
+test('plan limit help keeps the readiness detail and points to Usage', () => {
+  const detail = 'Out of its Claude plan until 3:00 PM.'
+  const fix = { text: 'This clears on its own. See Usage for plan limits.' }
+  const t = troubleOf(input({ verdict: { state: 'stuck', stuck: 'usage-limit', detail, channels: [], fix } }))!
+  expect(t.action).toBe('usage')
+  expect(troubleWords('helperbot', t, clock)).toEqual({
+    title: 'Claude plan limit reached', lines: [detail, fix.text], button: 'View usage',
+  })
+})
+
 describe('restarts, and since when', () => {
   test('a crash loop counts its fast-exit streak from its first crash, not every exit in the log', () => {
     expect(restartsIn(CRASHING)).toEqual({ count: 5, sinceMs: NOW - 31 * MIN })

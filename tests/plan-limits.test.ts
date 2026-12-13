@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { normalizeUsage, formatPlanLimits, planFromProfile, planLabel, planLimits, readCredentials, type PlanLimits } from '../src/lib/claude/plan-limits.ts'
+import { exhaustedPlanReset, normalizeUsage, formatPlanLimits, planFromProfile, planLabel, planLimits, readCredentials, type PlanLimits } from '../src/lib/claude/plan-limits.ts'
 import { SIGN_IN_COMMAND, SIGN_IN_LINE } from '../src/lib/claude/sign-in.ts'
 import { mkdtempSync } from './tmp'
 
@@ -61,6 +61,21 @@ describe('normalizeUsage', () => {
       expect(r.tightest).toBeNull()
     }
   })
+})
+
+test('selects the latest exhausted reset that applies to the failed turn', () => {
+  const sessionReset = '2026-01-01T15:00:00Z'
+  const weeklyReset = '2026-01-03T15:00:00Z'
+  const scopedReset = '2026-01-04T15:00:00Z'
+  const scoped = { kind: 'weekly_scoped', percent: 100, resets_at: scopedReset, scope: { model: { display_name: 'Fable' } } }
+  const usage = {
+    five_hour: { utilization: 100, resets_at: sessionReset },
+    seven_day: { utilization: 100, resets_at: weeklyReset },
+  }
+  const plan = (active: boolean) => ({ ok: true as const, ...normalizeUsage({ ...usage, limits: [{ ...scoped, is_active: active }] }, null) })
+  expect(exhaustedPlanReset(plan(false), '2026-01-01T14:00:00Z')).toBe(weeklyReset)
+  expect(exhaustedPlanReset(plan(true), '2026-01-01T14:00:00Z')).toBe(scopedReset)
+  expect(exhaustedPlanReset(plan(true), scopedReset)).toBeNull()
 })
 
 describe('formatPlanLimits', () => {

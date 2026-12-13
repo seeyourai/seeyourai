@@ -19,6 +19,9 @@ import {
   type AuthState,
 } from '../src/lib/claude/auth-health.ts'
 import { authHealthCheck, deliverAuthAlert, findNewestAssistantTurn, statePath } from '../src/commands/auth-health-check.ts'
+import { botNow, type ReadyDeps } from '../src/commands/bot-ready.ts'
+import { readThread, threadPath } from '../src/commands/chat.ts'
+import { normalizeUsage } from '../src/lib/claude/plan-limits.ts'
 import { mkdtemp } from './tmp'
 
 // ---- fixtures --------------------------------------------------------------
@@ -409,6 +412,113 @@ describe('authHealthCheck', () => {
     expect(await authHealthCheck(ctx, log, { now: mt(11, 10, 21), projectsRoot: root, send: r.send })).toBe('disabled')
     expect(existsSync(statePath(ctx))).toBe(false)
     expect(r.sent).toHaveLength(0)
+  })
+})
+
+describe('Claude plan limit readiness and notices', () => {
+  const capped = (resetsAt: string) => async () => ({
+    ok: true as const,
+    ...normalizeUsage({ five_hour: { utilization: 100, resets_at: resetsAt } }, null),
+  })
+  const rateLimit = (ts: string) => errTurn(ts, `limit-${ts}`, 'rate_limit', 'Plan limit reached')
+  const readiness = (ctx: BotContext, now: Date) => {
+    const rule = '─'.repeat(60)
+    const deps: ReadyDeps = {
+      now: () => now.getTime(), path: async () => '', which: bin => bin,
+      hasSession: async () => true, sessionCreated: async () => mtIso(11, 8),
+      capture: async () => `${rule}\n❯ \n${rule}\n  ? for shortcuts`, channels: async () => [],
+    }
+    return botNow({ name: ctx.botName, dir: ctx.botDir, session: ctx.tmuxSession, botCmd: ctx.botCmd,
+      raw: { ALERT_TIMEZONE: 'America/Denver' }, envPath: '', provisioned: false }, deps)
+  }
+
+  test('shows the reset and clears at its boundary without a successful turn', async () => {
+    const ctx = makeCtx({ botName: 'helperbot' })
+    const { send, sent } = recorder()
+    let limits = capped(mtIso(11, 15))
+    const tick = (now: Date) => authHealthCheck(ctx, log, { projectsRoot: root, now, limits, send })
+    const chat = () => readThread(tmp, ctx.botName, 'main')
+
+    await session([rateLimit(mtIso(11, 10))])
+    await Promise.all([tick(mt(11, 10, 1)), tick(mt(11, 10, 1))])
+    const first = await readiness(ctx, mt(11, 10, 1))
+    expect(first).toMatchObject({ state: 'stuck', stuck: 'usage-limit', fix: { text: 'This clears on its own. See Usage for plan limits.' } })
+    expect(first.detail).toContain('3:00pm MT')
+    expect(await chat()).toMatchObject([{ direction: 'out', text: expect.stringContaining(first.detail) }])
+    expect(sent).toHaveLength(1)
+
+    const reset = mt(11, 15)
+    expect((await readiness(ctx, reset)).state).toBe('ready')
+    await tick(reset)
+    await tick(mt(11, 15, 1))
+    expect(await chat()).toHaveLength(1)
+
+    limits = capped(mtIso(11, 20))
+    await session([rateLimit(mtIso(11, 15, 2))])
+    await tick(mt(11, 15, 3))
+    expect(await chat()).toHaveLength(2)
+    expect(sent).toHaveLength(2)
+    expect((await readiness(ctx, mt(11, 15, 3))).detail).toContain('8:00pm MT')
+  })
+
+  test('posts during quiet hours, retries external delivery, and clears on a successful turn', async () => {
+    const ctx = makeCtx({ botName: 'helperbot' })
+    let attempts = 0
+    const send = async () => ++attempts > 1
+    const tick = (now: Date) => authHealthCheck(ctx, log, { projectsRoot: root, now, limits: capped(mtIso(12, 15)), send })
+    const chat = () => readThread(tmp, ctx.botName, 'main')
+
+    await session([rateLimit(mtIso(11, 22))])
+    await tick(mt(11, 22, 1))
+    expect(await chat()).toHaveLength(1)
+    expect(attempts).toBe(0)
+    await tick(mt(12, 7))
+    await tick(mt(12, 7, 1))
+    expect(attempts).toBe(2)
+    expect(await chat()).toHaveLength(1)
+
+    await session([okTurn(mtIso(12, 9))])
+    expect(await tick(mt(12, 9, 1))).toBe('recover')
+    expect((await readiness(ctx, mt(12, 9, 1))).state).toBe('ready')
+    await session([rateLimit(mtIso(12, 10))])
+    await tick(mt(12, 10, 1))
+    expect((await readiness(ctx, mt(12, 10, 1))).stuck).toBe('usage-limit')
+    expect(await chat()).toHaveLength(1)
+    expect(attempts).toBe(3) // two limit attempts and the recovery
+  })
+
+  test('posts once without a reset time or an external notify channel', async () => {
+    const ctx = makeCtx({ botName: 'helperbot', notifyCmd: undefined })
+    const tick = (now: Date) => authHealthCheck(ctx, log, {
+      projectsRoot: root, now, limits: async () => ({ ok: false, error: 'Usage unavailable' }), resolveFallback: async () => null,
+    })
+    await session([rateLimit(mtIso(11, 10))])
+    await tick(mt(11, 10, 1))
+    await session([rateLimit(mtIso(11, 10, 2))])
+    await tick(mt(11, 10, 3))
+    expect((await readiness(ctx, mt(11, 10, 3))).detail).toContain('until the limit resets')
+    expect(await readThread(tmp, ctx.botName, 'main')).toMatchObject([{ text: expect.stringContaining('until the limit resets') }])
+  })
+
+  test('retries dashboard delivery while preserving a pre-upgrade external alert', async () => {
+    const ctx = makeCtx({ botName: 'helperbot' })
+    const start = mtIso(11, 10)
+    await writeFile(statePath(ctx), JSON.stringify({
+      v: 1, outage: { key: `limit-${start}`, kind: 'rate_limit', start, text: 'Plan limit reached', alerted: true }, pendingRecovery: null,
+    }))
+    await session([rateLimit(start)])
+    const { send, sent } = recorder()
+    const tick = (now: Date) => authHealthCheck(ctx, log, { projectsRoot: root, now, limits: capped(mtIso(11, 15)), send })
+    const chatFile = threadPath(tmp, ctx.botName, 'main')
+    await mkdir(chatFile, { recursive: true }) // a directory where the chat file should go
+    await tick(mt(11, 10, 1))
+    expect(logLines).toContainEqual(expect.stringContaining('dashboard notice failed'))
+    expect((await readiness(ctx, mt(11, 10, 1))).stuck).toBe('usage-limit')
+
+    await rm(chatFile, { recursive: true })
+    await tick(mt(11, 10, 2))
+    expect(await readThread(tmp, ctx.botName, 'main')).toHaveLength(1)
+    expect(sent).toHaveLength(0)
   })
 })
 

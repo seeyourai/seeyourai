@@ -63,18 +63,19 @@ export function useBotState(bot: string | undefined, everyMs: number): { state: 
 }
 
 /** The tag: the words every page uses (bot-status.ts). A bot not made yet has no status. */
-function statusTag(s: BotState['state']): { word: string; tone: 'ok' | 'destructive' | 'warn' | 'dashed' } {
+function statusTag(s: BotState['state'], stuck?: string): { word: string; tone: 'ok' | 'destructive' | 'warn' | 'dashed' } {
   if (s === 'none') return { word: 'not there', tone: 'dashed' }
-  const { word, tone } = BOT_STATUS[statusOfState(s)]
+  const { word, tone } = BOT_STATUS[statusOfState(s, stuck)]
   return { word, tone: tone === 'off' ? 'dashed' : tone === 'err' ? 'destructive' : tone }
 }
 
 /** What it is doing, and what to do about it (`instead`: another way to do it). */
 export function BotStatus({ s, instead }: { s: BotState; instead?: ReactNode }) {
+  const tag = statusTag(s.state, s.stuck)
   return (
     <div data-testid="bot-status" data-state={s.state}>
       <div className="row gap-x-2 items-baseline flex-wrap">
-        <Badge variant={statusTag(s.state).tone} className="bot-tag">{statusTag(s.state).word}</Badge>
+        <Badge variant={tag.tone} className="bot-tag">{tag.word}</Badge>
         <span className="small wrap bot-detail">{s.detail}</span>
       </div>
       {instead}
@@ -84,7 +85,9 @@ export function BotStatus({ s, instead }: { s: BotState; instead?: ReactNode }) 
           {s.fix.command && <Command>{s.fix.command}</Command>}
         </div>
       )}
-      {!instead && s.state === 'stuck' && <div className="mt-2.5"><Button asChild variant="outline"><Link to={`/terminal?bot=${encodeURIComponent(s.bot)}`}>Open its terminal</Link></Button></div>}
+      {!instead && s.state === 'stuck' && <div className="mt-2.5"><Button asChild variant="outline">{s.stuck === 'usage-limit'
+        ? <Link to="/usage">View usage</Link>
+        : <Link to={`/terminal?bot=${encodeURIComponent(s.bot)}`}>Open its terminal</Link>}</Button></div>}
     </div>
   )
 }
