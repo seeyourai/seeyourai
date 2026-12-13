@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import {
   burnAndPace, calibrate, downsample, formatHistory, meterFile, pruneFile, pruneSamples, readSamples, recordSample, reportAccounts, shareOfWeek, shareText,
   type CostBuckets, type MeterSample,
@@ -117,7 +118,7 @@ describe('reportAccounts', () => {
 })
 
 describe('the history file', () => {
-  const home = () => mkdtempSync('plan-meter-')
+  const home = () => mkdtempSync(join(tmpdir(), 'plan-meter-'))
 
   test('a line is written only when something changed, and again after the heartbeat', () => {
     const h = home()
