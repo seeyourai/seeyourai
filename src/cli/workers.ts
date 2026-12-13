@@ -158,7 +158,7 @@ const job: Command = {
     '   Follow',
     '  seeyourai job list [--card ID]   recent jobs, newest first',
     '  seeyourai job key workspace <id> | --clear',
-    '     the workspace id sent with this computer\'s jobs key (an organization key needs it)',
+    '     the workspace id sent with the jobs key (an organization key needs it)',
     '  seeyourai job repos list|allow URL|remove URL',
     '     repos trusted to install (anyone lists; only you change it)',
     '  seeyourai job status ID   state, who it runs on, open questions, commits',
