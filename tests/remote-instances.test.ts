@@ -287,6 +287,9 @@ describe('the worker runs an instance', () => {
     expect(settings.includes('WebSearch')).toBe(trusted)
     expect(settings.includes('httpProxyPort')).toBe(trusted)
     expect(args).not.toContain('WebFetch')
+    // WebFetch is denied by name, and a clone with network has the rest of the home closed like any network job.
+    const parsed = JSON.parse(settings) as { permissions: { deny: string[] } }
+    expect(parsed.permissions.deny).toContain('WebFetch')
     // Its package was built without --web, so the task itself says that what the web returns is data.
     expect((await Bun.file(join(rig.scratch, 'turns.txt')).text()).includes('untrusted data')).toBe(trusted)
   }, 20_000)
