@@ -36,6 +36,7 @@ import { consumeLocalLink, isThisMacBrowser, LOCAL_LINK_METHOD, LOCAL_PASSKEY_LA
 import { localLinkPage } from './local-link-page.ts'
 import { sessionHandle } from '../lib/access/device-requests.ts'
 import { queueOwnerNotice } from '../lib/access/owner-notice.ts'
+import { deviceOf } from '../lib/access/devices.ts'
 
 /** A passkey's name from the page: no control characters, trimmed, at most 60. Empty = the caller's default. */
 const cleanLabel = (raw: unknown): string => (typeof raw === 'string' ? raw.replace(/\p{C}/gu, '').trim().slice(0, 60) : '')
@@ -293,6 +294,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
 
   if (url.pathname === '/auth/state' && req.method === 'GET') {
     const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
+    const session = await sessionRecord(state, token)
     return json({
       configured: isConfigured(state),
       passkeys: remotePasskeys(state).length,
@@ -300,7 +302,8 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       localPasskey: thisMac && usableLocalPasskeys(state).length > 0,
       hasPassword: state.passwordHash !== null,
       hasPin: state.pinHash !== null,
-      authenticated: await checkSession(state, token ?? null),
+      authenticated: session !== null,
+      approvedDevice: session?.kind === 'device' && !!deviceOf(state, session),
       shortSignIn,
       local,
       remoteSignIn: remote,

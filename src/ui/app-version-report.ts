@@ -6,7 +6,8 @@ import { APP_VERSION_RE, type AppReport } from '../lib/access/app-version-shape.
 import { readAppFacts } from './app-notice.ts'
 
 /** The report to send, or null when there is nothing safe to say (an app that gives no version, a build that is unknown). */
-export function pageReport(w: object, dashboardVersion: string | null | undefined): AppReport | null {
+export function pageReport(w: object, dashboardVersion: string | null | undefined, approvedDevice: boolean | undefined): AppReport | null {
+  if (!approvedDevice) return null
   const app = readAppFacts(w)
   if (app.inApp) return app.installed ? { version: app.installed, kind: 'android-app' } : null
   return dashboardVersion && APP_VERSION_RE.test(dashboardVersion) ? { version: dashboardVersion, kind: 'web' } : null

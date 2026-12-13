@@ -86,9 +86,11 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   const [sideCollapsed, setSideCollapsed] = useState(() => readCollapsed())
   const toggleSidePanel = () => setSideCollapsed(c => { writeCollapsed(!c); return !c })
   const [cloning, setCloning] = useState(false)
+  const [archiveFor, setArchiveFor] = useState<string | null>(null)
   const menuConfig: BotMenuConfig = {
     bot,
     onStartClone: () => setCloning(true),
+    onArchivedClones: () => setArchiveFor(bot),
     tab,
     terminalAllowed: !terminalAccess.error && terminalAccess.data?.allowed === true,
     chatSearch,
@@ -113,7 +115,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
           <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
           <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
-          {tab === 'chat' && <BotInstances key={bot} bot={bot} />}
+          <BotInstances key={bot} bot={bot} showLine={tab === 'chat'} open={archiveFor === bot} onOpenChange={open => setArchiveFor(open ? bot : null)} />
           {mine?.lead && <FleetRequestCards from={bot} />}
           {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} openedView={openedView} />}
         </>

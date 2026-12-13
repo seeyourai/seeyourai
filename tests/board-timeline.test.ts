@@ -2,6 +2,7 @@
 // the test sets), the card link, the pages put together, and what the list draws for them.
 
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { FEED_KINDS, type FeedEvent, type FeedKind } from '../src/lib/bot/board-feed-event.ts'
@@ -270,6 +271,10 @@ describe('pages', () => {
 })
 
 describe("Activity's views", () => {
+  test('the activity timeline has no detached computer caption', () => {
+    // The global timeline's footer was drawn only after the feed's browser poll.
+    expect(readFileSync(new URL('../src/ui/components/Timeline.tsx', import.meta.url), 'utf8')).not.toContain('The agents on this computer.')
+  })
   test('Tasks is the default at both scopes, and only the Messages URL selects Messages', () => {
     for (const bot of [undefined, 'helperbot', 'helperbot@demo-mac']) {
       const base = activityHref('tasks', bot)

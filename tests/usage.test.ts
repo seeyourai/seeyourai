@@ -7,8 +7,13 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { appendFile, mkdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createElement, type ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { encodeProjectDir, gatherUsage } from '../src/commands/usage.ts'
 import { mkdtemp } from './tmp'
+
+const costTimelineFile = '../src/ui/components/' + 'CostTimeline.tsx'
+const { CostTimeline } = await import(costTimelineFile) as { CostTimeline: (props: { usage: Awaited<ReturnType<typeof gatherUsage>> }) => ReactElement }
 
 let base: string
 
@@ -247,6 +252,7 @@ describe('gatherUsage', () => {
 
       const day8 = u.series.find(s => s.day === dayKey(at(2026, 7, 8)))!
       expect(day8.cost).toBeCloseTo(30, 5)
+      expect(renderToStaticMarkup(createElement(CostTimeline, { usage: u }))).toContain('Daily cost by agent')
       expect(day8.byLabel.alpha).toBeCloseTo(25, 5)
       expect(day8.byLabel.beta).toBeCloseTo(5, 5)
 
@@ -282,6 +288,10 @@ describe('gatherUsage', () => {
       const u = await gatherUsage({ claudeProjectsDir: join(base, 'nope'), now: at(2026, 7, 9) })
       expect(u.series).toHaveLength(u.seriesDays)
       expect(u.series.every(s => s.cost === 0)).toBe(true)
+      const html = renderToStaticMarkup(createElement(CostTimeline, { usage: u }))
+      expect(html).toContain('No usage yet')
+      expect(html).not.toContain('<svg')
+      expect(html).not.toContain('Hover a day')
     })
   })
 

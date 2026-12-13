@@ -153,7 +153,6 @@ export function TimelineView({ bot, statuses, id, version = 0 }: { bot?: string;
       {newest.error && (remote ? <RemoteNote>{newest.error} Showing the timeline as it was.</RemoteNote> : <ErrorBox error={`${newest.error}. Showing the last good timeline.`} />)}
       <Timeline events={joinPages(newest.data.events, older?.events ?? [])} now={new Date()} showBot={!bot} statuses={statuses}
         cursor={cursor} onMore={more} busy={busy} error={error} everyLine={!!id} />
-      {!bot && <p className="hint">The agents on this computer.</p>}
     </>
   )
 }

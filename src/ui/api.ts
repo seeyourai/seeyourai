@@ -1214,7 +1214,7 @@ export interface SignInInfo { mode: 'off' | 'watch' | 'on'; pin: boolean; passwo
 export interface ShortSignInInfo { state: 'ok' | 'missing' | 'corrupt'; devices?: { ip: string; label: string }[]; error?: string }
 import type { AccessInfo } from './access-banner.ts'
 export type { AccessInfo }
-export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean }
+export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean; approvedDevice?: boolean }
 
 export interface InstanceBrief { id: string; agent: string; task: string; state: 'running' | 'ended'; created: number; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string }
 

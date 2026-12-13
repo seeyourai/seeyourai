@@ -3,7 +3,7 @@
 // and takes away.
 //
 //   GET  /api/avatar/eyebot.vrm        the default
-//   GET  /api/bot/<name>/avatar        the bot's own, or 404: the page then shows the default
+//   GET  /api/bot/<name>/avatar        the bot's own, or 204: the page then shows the default
 //   POST /api/bot/<name>/avatar        set it: the .vrm file is the body           (full access)
 //   POST /api/bot/<name>/avatar/reset  use the default again (the file and its still are moved aside) (full access)
 //   GET  /api/bot/<name>/avatar-still  the still of its own model (a WebP or PNG), or 404: pages then draw Eye-bot.
@@ -152,7 +152,7 @@ async function imageRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts):
       if (refused) return refused
       if (ctx.scope && !scopeAllows(ctx.scope, 'POST', url.pathname)) return no('not allowed from this device', 403)
       const upload = await uploadedPictureImage(bot.dir)
-      return new Response(null, { status: upload ? 204 : 404, ...nostore })
+      return new Response(null, { status: upload ? 200 : 204, ...nostore })
     }
     if ((await chosenPicture(o, name))?.kind !== 'image') return no(`${name} has no chosen image picture`, 404)
     const image = await pictureImage(bot.dir)
@@ -203,7 +203,7 @@ export async function avatarRoutes(req: Request, url: URL, ctx: RouteCtx, o: Ava
 
   if (!reset && (req.method === 'GET' || req.method === 'HEAD')) {
     const own = await customAvatar(bot.dir)
-    if (!own) return no(`${name} has no avatar of its own`, 404)
+    if (!own) return new Response(null, { status: 204, ...nostore })
     return vrm(req, Bun.file(own.path), `"${own.size}-${Math.round(own.mtimeMs)}"`)
   }
   if (req.method !== 'POST') return no(reset ? 'POST only' : 'GET or POST only', 405)

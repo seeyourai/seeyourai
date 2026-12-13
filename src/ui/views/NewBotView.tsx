@@ -330,6 +330,10 @@ function StartIt({ name, then }: { name: string; then: () => void }) {
 const CALLED: Record<string, string> = { name: 'username', displayName: 'name', purpose: 'what it is for', dir: 'folder', repo: 'repository', model: 'model', effort: 'reasoning effort', context: 'context', replies: 'how it answers' }
 const missing = (wrong: [string, string][]) => `Still to settle: ${wrong.map(([f]) => CALLED[f] ?? f).join(', ')}.`
 
+export function StoppedAfterCreate({ name }: { name: string }) {
+  return <>It stays, stopped. Start or remove it on <Link to={botTabHref(name, 'settings')} className="linkish underline underline-offset-2">its page</Link>.</>
+}
+
 /** Made (or being made): what it is really doing, until it can be reached. In setup, `next` is what to do about it. */
 export function Progress({ name, next, again = '/new' }: { name: string; next?: (s: BotState, reload: () => void) => ReactNode; again?: string }) {
   const { state: s, gone, error, reload } = useBotState(name, 1500)
@@ -377,7 +381,7 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
         )}
         {s && s.state !== 'none' && s.state !== 'ready' && !failed && (
           <div className="small muted mt-3.5">
-            {s.state === 'stopped' && !starting ? <>It stays, stopped. <Link to={botTabHref(name, 'settings')}>Start or remove it on its page.</Link></> : <>This page keeps looking.{s.state === 'stuck' ? '' : ' A start takes up to a minute or two.'} <Link to={`/bot/${enc}`}>Its page</Link></>}
+            {s.state === 'stopped' && !starting ? <StoppedAfterCreate name={name} /> : <>This page keeps looking.{s.state === 'stuck' ? '' : ' A start takes up to a minute or two.'} <Link to={`/bot/${enc}`}>Its page</Link></>}
           </div>
         )}
         {s?.dir && <div className="tiny faint mono-sm wrap mt-3">{s.dir}</div>}

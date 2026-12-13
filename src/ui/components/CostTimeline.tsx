@@ -74,6 +74,10 @@ export function CostTimeline({ usage }: { usage: Usage }) {
   const [hover, setHover] = useState<number | null>(null)
   const stack = useMemo(() => pickStack(series, mode), [series, mode])
 
+  if (!series.some(d => d.cost > 0)) {
+    return <p className="m-0 text-sm text-muted-foreground">{usage.totals.messages ? 'No costs in this period' : 'No usage yet'}</p>
+  }
+
   const bands = stack.hasOther ? [...stack.labels, '__other__'] : stack.labels
   const max = Math.max(0.01, ...series.map(d => d.cost))
   const windowTotal = series.reduce((a, d) => a + d.cost, 0)

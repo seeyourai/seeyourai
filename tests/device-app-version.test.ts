@@ -1,5 +1,5 @@
 // What an approved device says it runs (lib/access/device-app-version): validation, own record only, refusals, the row.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setSystemTime, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { applyAppReport, parseAppReport, APP_REPORT_REFRESH_MS } from '../src/lib/access/device-app-version.ts'
@@ -63,11 +63,39 @@ describe('applyAppReport', () => {
 
 describe('what the page reports', () => {
   test('in the app: the app\'s own version; in a browser: the dashboard\'s', () => {
-    expect(pageReport({ seeyourai: { shellVersion: '0.9.2' } }, '2026.12.58')).toEqual({ version: '0.9.2', kind: 'android-app' })
-    expect(pageReport({ seeyourai: {} }, '2026.12.58')).toBeNull()
-    expect(pageReport({}, '2026.12.58')).toEqual({ version: '2026.12.58', kind: 'web' })
-    expect(pageReport({}, null)).toBeNull()
+    expect(pageReport({ seeyourai: { shellVersion: '0.9.2' } }, '2026.12.58', true)).toEqual({ version: '0.9.2', kind: 'android-app' })
+    expect(pageReport({ seeyourai: {} }, '2026.12.58', true)).toBeNull()
+    expect(pageReport({}, '2026.12.58', true)).toEqual({ version: '2026.12.58', kind: 'web' })
+    expect(pageReport({}, null, true)).toBeNull()
     expect(selfVersion([{ self: false, version: '1' }, { self: true, version: '2' }])).toBe('2')
+  })
+
+  test('auth state enables reporting only for a live approved device', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { digest, loadAuth, saveAuth } = await import('../src/lib/access/auth-store.ts')
+    const { authRoutes, SESSION_COOKIE } = await import('../src/commands/auth-routes.ts')
+    const dir = await mkdtemp(join(tmpdir(), 'sya-appver-'))
+    setSystemTime(new Date(T))
+    try {
+      const fixture = state()
+      const sessions = Object.fromEntries(await Promise.all(Object.entries(fixture.sessions).map(async ([token, rec]) => [await digest(token), rec])))
+      await saveAuth(dir, { ...(await loadAuth(dir)), ...fixture, sessions })
+      const url = new URL('http://localhost/auth/state')
+      for (const [token, authenticated, approvedDevice] of [
+        [null, false, false], ['kLogin', true, false], ['kA', true, true], ['kOld', false, false], ['kGone', true, false],
+      ] as const) {
+        const req = new Request(url.href, { headers: token ? { cookie: `${SESSION_COOKIE}=${token}` } : {} })
+        const res = await authRoutes(req, url, {}, { authDirPath: dir, origin: url.origin })
+        const s = await res!.json() as { approvedDevice?: boolean }
+        expect(s).toMatchObject({ authenticated, approvedDevice })
+        expect(pageReport({}, '2026.12.58', s.approvedDevice)).toEqual(approvedDevice ? { version: '2026.12.58', kind: 'web' } : null)
+      }
+    } finally {
+      setSystemTime()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 

@@ -29,6 +29,9 @@ import { ApproveView } from './views/ApproveView.tsx'
 import { CallSessionProvider } from './CallSession.tsx'
 import { BrowserBody } from './canvas/BrowserView.tsx'
 import { AppLayout } from './components/AppLayout.tsx'
+import { Link } from './components/bot-parts.tsx'
+import { Button } from './components/ui/button.tsx'
+import { Card } from './components/ui/card.tsx'
 import { botTabOf, TASK_PARAM, taskHref, type BotTab } from './bot-tabs.ts'
 import { movedTo } from './links.ts'
 import { pageAt, pageOf, type Dest, type PageId } from './nav.ts'
@@ -44,7 +47,7 @@ export interface Route {
   /** The page (nav.ts PAGES). A bot's page and New bot are under Home. */
   tab: PageId
   to?: string
-  /** No page has this address: Home is shown instead. */
+  /** No page has this address. */
   unknown?: true
   bot?: string
   /** A clone's chat: the clone's id (its agent is `bot`). */
@@ -97,7 +100,7 @@ export function parseRoute(pathname: string): Route {
     const dest = (to.split('?')[0] ?? to).replace(/\/+$/, '') || '/'
     return { kind: 'moved', tab: dest === '/schedules' ? 'schedules' : 'home', to }
   }
-  // Anything else is Home, marked `unknown`: dashboard-links.test.ts checks that no link in the
+  // Anything else is marked `unknown`: dashboard-links.test.ts checks that no link in the
   // code leads to one. (Old pages, `/fleet` among them, were sent on by movedTo above.)
   const page = pageAt(p)
   return page ? { kind: 'tab', tab: page.id } : { kind: 'tab', tab: 'home', unknown: true }
@@ -121,21 +124,21 @@ export function App() {
   useLayoutEffect(() => { if (route.kind === 'moved' && route.to) navigate(route.to, { replace: true }) }, [route])
 
   // On a shared (short sign-in) device, the signed-in person gets a Sign out
-  // button: it ends the 2-hour session at once and goes back to /login.
+  // button. Also report this build once per load, for approved devices only.
   const [sharedDevice, setSharedDevice] = useState(false)
   useEffect(() => {
     let live = true
     api.authState()
-      .then(s => { if (live) setSharedDevice(!!(s && s.shortSignIn && s.authenticated)) })
-      .catch(() => { /* no button; nothing else depends on it */ })
+      .then(async s => {
+        if (!live || !s) return
+        setSharedDevice(!!(s.shortSignIn && s.authenticated))
+        if (!s.approvedDevice) return
+        const { peers } = await api.peers()
+        const report = pageReport(window, selfVersion(peers), s.approvedDevice)
+        if (live && report) await api.reportAppVersion(report.version, report.kind)
+      })
+      .catch(() => { /* Neither the button nor the report blocks the page. */ })
     return () => { live = false }
-  }, [])
-  // Tell the server which version this page runs, once per load (an approved device only; any other session is refused, quietly).
-  useEffect(() => {
-    api.peers()
-      .then(r => pageReport(window, selfVersion(r.peers)))
-      .then(rep => (rep ? api.reportAppVersion(rep.version, rep.kind) : undefined))
-      .catch(() => { /* a label for the owner: nothing depends on it */ })
   }, [])
   const signOut = sharedDevice
     ? () => {
@@ -146,7 +149,8 @@ export function App() {
   return (
     <CallSessionProvider pathname={pathname} talk={route.tab === 'talk'}>
       <AppLayout route={route} signOut={signOut} embed={embed}>
-        {route.kind === 'bot' && route.bot
+        {route.unknown ? <NotFoundView />
+          : route.kind === 'bot' && route.bot
           ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} openedView={openedView} />
           : route.kind === 'browser' && route.bot ? <BrowserBody key={route.bot} bot={route.bot} popout />
           : route.kind === 'clone' && route.bot && route.clone ? <CloneChat key={`${route.bot}/${route.clone}`} bot={route.bot} id={route.clone} />
@@ -161,6 +165,19 @@ export function App() {
       <OwnerSignInSheet />
       <ComputersSheet />
     </CallSessionProvider>
+  )
+}
+
+function NotFoundView() {
+  return (
+    <Card className="max-w-md gap-3 p-4">
+      <h1 className="m-0 text-lg font-semibold">Page not found</h1>
+      <nav aria-label="Dashboard pages" className="flex flex-col gap-2 desk:flex-row desk:flex-wrap">
+        <Button asChild variant="outline" className="min-h-11"><Link to={tabHref('home')}>Home</Link></Button>
+        <Button asChild variant="outline" className="min-h-11"><Link to={tabHref('machines')}>Computers</Link></Button>
+        <Button asChild variant="outline" className="min-h-11"><Link to={tabHref('access')}>Sign-in &amp; devices</Link></Button>
+      </nav>
+    </Card>
   )
 }
 

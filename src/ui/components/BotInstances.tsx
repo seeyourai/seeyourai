@@ -97,29 +97,35 @@ export function ArchivedCloneList({ clones }: { clones: InstanceBrief[] }) {
   )
 }
 
-export function BotInstances({ bot }: { bot: string }) {
-  const q = usePoll(() => api.instances(bot), 5000, [bot])
-  const running = q.data?.instances.filter(i => i.agent === bot && i.state === 'running') ?? []
-  const [open, setOpen] = useState(false)
-  const recent = usePoll(() => api.archivedClones(bot), 5000, [bot], open)
+export function CloneLinks({ bot, running, archivedCount }: { bot: string; running: InstanceBrief[]; archivedCount: number }) {
+  if (!running.length && !archivedCount) return null
   return (
     <div className="flex flex-wrap items-center gap-x-4 text-xs text-muted-foreground" data-testid="bot-instances">
       {running[0] && <Link to={cloneHref(bot, running[0].id)} className="inline-flex min-h-11 items-center underline-offset-2 hover:underline" data-testid="instances-toggle">{clonesRunning(running.length)}</Link>}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger asChild>
-          <Button variant="link" className="min-h-11 px-0 text-xs font-normal text-muted-foreground">Archived clones</Button>
-        </DialogTrigger>
-        <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)]">
-          <DialogHeader className="pr-8">
-            <DialogTitle>Archived clones</DialogTitle>
-            <DialogDescription className="sr-only">Saved clone chats for {bot}</DialogDescription>
-          </DialogHeader>
-          <div className="overflow-y-auto overscroll-contain">
-            {recent.error && <ErrorBox error={recent.error} />}
-            {recent.data ? <ArchivedCloneList clones={recent.data.instances} /> : recent.loading && <p role="status" className="m-0 text-sm text-muted-foreground">Loading…</p>}
-          </div>
-        </DialogContent>
-      </Dialog>
+      <DialogTrigger asChild>
+        <Button variant="link" className="min-h-11 px-0 text-xs font-normal text-muted-foreground">Archived clones</Button>
+      </DialogTrigger>
     </div>
+  )
+}
+
+export function BotInstances({ bot, showLine, open, onOpenChange }: { bot: string; showLine: boolean; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const q = usePoll(() => api.instances(bot), 5000, [bot], showLine)
+  const running = q.data?.instances.filter(i => i.agent === bot && i.state === 'running') ?? []
+  const recent = usePoll(() => api.archivedClones(bot), 5000, [bot], showLine || open)
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {showLine && <CloneLinks bot={bot} running={running} archivedCount={recent.data?.instances.length ?? 0} />}
+      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)]">
+        <DialogHeader className="pr-8">
+          <DialogTitle>Archived clones</DialogTitle>
+          <DialogDescription className="sr-only">Saved clone chats for {bot}</DialogDescription>
+        </DialogHeader>
+        <div className="overflow-y-auto overscroll-contain">
+          {recent.error && <ErrorBox error={recent.error} />}
+          {recent.data ? <ArchivedCloneList clones={recent.data.instances} /> : recent.loading && <p role="status" className="m-0 text-sm text-muted-foreground">Loading…</p>}
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }
