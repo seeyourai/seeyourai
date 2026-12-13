@@ -803,23 +803,27 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
     expect(logs.find(l => l.includes('/e2e-new-builtin'))).toContain('Claude Code 9.9.9')
   })
 
-  test('on Linux a missing sandbox tool fails the job at once, naming it and the install command', async () => {
-    const noSocat = await runWithInit(goodInit(), { platform: 'linux', which: (n: string) => (n === 'socat' ? null : `/usr/bin/${n}`) })
+  test('on Linux, when the run stops before its start-up report, a missing sandbox tool is named with the install command', async () => {
+    const bad = { type: 'result', subtype: 'error_during_execution', is_error: true, result: 'sandbox failed to start' }
+    const noSocat = await runWithInit(bad, { platform: 'linux', which: (n: string) => (n === 'socat' ? null : `/usr/bin/${n}`) })
     expect(noSocat.status).toBe('failed')
-    expect(noSocat.result).toBe("Claude Code's sandbox needs socat on Linux: install it (for example: sudo apt install socat)")
-    const noBwrap = await runWithInit(goodInit(), { platform: 'linux', which: (n: string) => (n === 'bwrap' ? null : `/usr/bin/${n}`) })
+    expect(noSocat.result).toBe("stopped: Claude Code's sandbox needs socat on Linux: install it (for example: sudo apt install socat)")
+    const noBwrap = await runWithInit(bad, { platform: 'linux', which: (n: string) => (n === 'bwrap' ? null : `/usr/bin/${n}`) })
     expect(noBwrap.result).toContain('needs bwrap on Linux')
     expect(noBwrap.result).toContain('sudo apt install bubblewrap')
+    // A run that starts fine is never checked: nothing is looked up on PATH.
+    const fine = await runWithInit(goodInit(), { platform: 'linux', which: () => { throw new Error('looked up') } })
+    expect(fine.status).not.toBe('failed')
   })
 
   test('a first event that is an error result says what it was', async () => {
-    const r = await runWithInit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'sandbox failed to start\nmore' })
+    const r = await runWithInit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'sandbox failed to start\nmore' }, { platform: 'darwin' })
     expect(r.status).toBe('failed')
     expect(r.result).toBe('stopped: the first event was result/error_during_execution error: sandbox failed to start, not the start-up report')
   })
 
   test('an event before the start-up report, or no report in 45 seconds, stops the job', async () => {
-    const early = await runWithInit({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } })
+    const early = await runWithInit({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } }, { platform: 'darwin' })
     expect(early.status).toBe('failed')
     expect(early.result).toContain('the first event was assistant')
     expect(early.reason).toContain('not the start-up report')

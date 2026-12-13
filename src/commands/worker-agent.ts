@@ -1085,13 +1085,6 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await failEarly(resolved.error)
     return 'ok'
   }
-  if (harness === 'claude' || harness === 'ollama') {
-    const missing = missingSandboxTool(n => (d.which ?? Bun.which)(n, { PATH: d.env.PATH ?? '' }), d.platform ?? platform())
-    if (missing) {
-      await failEarly(missing, missing)
-      return 'ok'
-    }
-  }
   if (sdk) {
     let found: { key: string; from: string; workspaceId?: string } | null = null
     try { found = await (d.apiKey ?? (a => findJobApiKey({ home: d.home, agent: a, ...(d.localJobs ? { local: true } : {}), ...(d.primaryNodeId ? { primaryNodeId: d.primaryNodeId } : {}) })))(job.agent) }
@@ -1468,7 +1461,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
               }).catch(() => {})
             }
           } else if (o.type !== 'system') {
-            guardStop(describeFirstEvent(o), true)
+            guardStop(missingSandboxTool(n => (d.which ?? Bun.which)(n, { PATH: d.env.PATH ?? '' }), d.platform ?? platform()) ?? describeFirstEvent(o), true)
             return false
           }
         }
