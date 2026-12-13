@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp } from './tmp'
 import { allSessions, anySession, authDir, createSession, digest, loadAuth, revokeAllSessions, revokeSession, saveAuth, sessionRecord, updateAuth, type AuthState, type PersonSessionRecord } from '../src/lib/access/auth-store.ts'
-import { addPerson, cleanPersonName, dropPushFor, findPerson, isPersonId, MAX_PEOPLE, MAX_PERSON_AGENTS, newPersonId, personAgentNamesNow, personAgentsNow, removePerson, updatePerson, whyNotRelaxSignIn } from '../src/lib/access/people.ts'
-import { removeDevice } from '../src/lib/access/devices.ts'
+import { PERSON_NAME_MAX, addPerson, cleanPersonName, dropPushFor, findPerson, isPersonId, MAX_PEOPLE, MAX_PERSON_AGENTS, newPersonId, personAgentNamesNow, personAgentsNow, removePerson, updatePerson, whyNotRelaxSignIn } from '../src/lib/access/people.ts'
+import { DEVICE_NAME_MAX, removeDevice } from '../src/lib/access/devices.ts'
 import { listSessions, revokeSessionByHandle, sessionHandle } from '../src/lib/access/device-requests.ts'
 import { sessionScope } from '../src/lib/access/scope-policy.ts'
 import type { BotNames } from '../src/lib/bot/bot-resolve.ts'
@@ -326,4 +326,8 @@ describe('whyNotRelaxSignIn', () => {
     await removePerson(dir, a.person.id)
     expect(whyNotRelaxSignIn(await loadAuth(dir))).toBeNull()
   })
+})
+
+test('a person name is capped like a device name (a literal in people.ts: the two files import each other)', () => {
+  expect(PERSON_NAME_MAX).toBe(DEVICE_NAME_MAX)
 })

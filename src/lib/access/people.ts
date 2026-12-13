@@ -14,12 +14,14 @@
 import { readBotNames } from '../bot/bot-username.ts'
 import type { BotNames } from '../bot/bot-resolve.ts'
 import { updateAuth, type AuthState, type PersonRecord } from './auth-store.ts'
-import { cleanDeviceName, DEVICE_NAME_MAX } from './devices.ts'
+import { cleanDeviceName } from './devices.ts'
 
 export const PERSON_ID_RE = /^per_[a-z2-7]{26}$/
 export const MAX_PEOPLE = 50
 export const MAX_PERSON_AGENTS = 20
-export const PERSON_NAME_MAX = DEVICE_NAME_MAX
+// A literal, not DEVICE_NAME_MAX: devices.ts and this file import each other, and reading that constant here at load time
+// throws when devices.ts is loaded first. tests/people.test.ts checks the two stay equal.
+export const PERSON_NAME_MAX = 40
 
 /** Why approving a device for a person needs sign-in on: without it, the network lets anyone in and a person's device would not be held to their agents. */
 export const SIGN_IN_OFF_FOR_PERSON = "Turn on Require sign-in first: without it, any device on your network gets in without signing in, so a person's device would not be held to their agents."
