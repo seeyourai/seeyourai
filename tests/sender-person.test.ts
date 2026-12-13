@@ -1,0 +1,152 @@
+// WHO a message is from, as a person: person_id, person and role come from the session's person record on the SERVER
+// (lib/channels/sender-request), never from the page or another computer's header (SYA-749, docs/design/agent-scoped-access.md section 5).
+
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { authDir, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
+import { createDeviceRequestStore, mintPersonSession } from '../src/lib/access/device-requests.ts'
+import { addPerson } from '../src/lib/access/people.ts'
+import type { BotNames } from '../src/lib/bot/bot-resolve.ts'
+import { parseSender, readSenderHeader, senderHeader, SENDER_HEADER } from '../src/lib/channels/sender.ts'
+import { senderOf } from '../src/lib/channels/sender-request.ts'
+import { appendMessage, readThread } from '../src/commands/chat.ts'
+import { channelEnvelope } from '../channels/web/inject.ts'
+import { mkdtemp } from './tmp'
+
+const CHAT_THREAD = '../src/ui/components/' + 'ChatThread.tsx'
+const { DeviceBadge } = (await import(CHAT_THREAD)) as { DeviceBadge: (p: Record<string, unknown>) => unknown }
+
+const homes: string[] = []
+afterEach(async () => { for (const h of homes.splice(0)) await rm(h, { recursive: true, force: true }) })
+
+const NOW = Date.now()
+const BOTS: BotNames[] = [{ name: 'helperbot', id: `agent_${'a'.repeat(32)}`, username: 'helperbot' }]
+const ANDROID = 'Mozilla/5.0 (Linux; Android 15; Demo Phone) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36'
+
+async function rig() {
+  const home = await mkdtemp(join(tmpdir(), 'syai-sender-person-'))
+  homes.push(home)
+  const dir = authDir(home)
+  await mkdir(join(home, 'bots'), { recursive: true })
+  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_ID=${BOTS[0]!.id}\n`)
+  await saveAuth(dir, { ...(await loadAuth(dir)), enforce: true, pinHash: 'x' })
+  const alex = await addPerson(dir, { name: 'Alex', agents: ['helperbot'] }, BOTS, NOW)
+  if (!alex.ok) throw new Error('person')
+  const store = createDeviceRequestStore(dir)
+  const made = await store.request({ ip: '192.0.2.11', name: 'demo-phone', device: 'Chrome on Android', shortSignIn: null, https: true }, NOW)
+  if (made.kind !== 'created') throw new Error('request')
+  await store.decide(made.request.id, 'approved-member', NOW, undefined, undefined, { personId: alex.person.id })
+  const c = await store.claim(made.request.id, made.secret, NOW)
+  if (c.kind !== 'approved') throw new Error('claim')
+  const m = (await mintPersonSession(dir, c.request, { shortSignIn: false, ttlMs: 86_400_000, now: NOW, secure: true }))!
+  return { home, dir, alex: alex.person, token: m.token }
+}
+const req = (headers: Record<string, string> = {}) => new Request('http://h/api/chat/helperbot/threads/x/send', { method: 'POST', headers })
+
+describe('a person session says who the person is', () => {
+  test('person_id, person and role come from the person record, beside the device', async () => {
+    const r = await rig()
+    const s = await senderOf(req({ cookie: `sya_session=${r.token}`, 'user-agent': ANDROID }), { via: 'session', person: { id: r.alex.id, name: 'Alex' } }, await loadAuth(r.dir))
+    expect(s).toMatchObject({ person_id: r.alex.id, person: 'Alex', role: 'member', auth: 'approved device', via: 'this computer' })
+    expect(s.device).toBe('demo-phone · Chrome on Android')
+  })
+  test('the same without the gate\'s person: it is read from the sign-in file', async () => {
+    const r = await rig()
+    const s = await senderOf(req({ cookie: `sya_session=${r.token}`, 'user-agent': ANDROID }), { via: 'session' }, await loadAuth(r.dir))
+    expect([s.person_id, s.role]).toEqual([r.alex.id, 'member'])
+  })
+  test('the gate and the file disagree (a person changed meanwhile): no person at all, never a guess', async () => {
+    const r = await rig()
+    const other = 'per_' + 'b'.repeat(26)
+    const s = await senderOf(req({ cookie: `sya_session=${r.token}`, 'user-agent': ANDROID }), { via: 'session', person: { id: other, name: 'Casey' } }, await loadAuth(r.dir))
+    expect(s.person_id).toBeUndefined()
+    expect(s.person).toBeUndefined()
+  })
+  test('what the page says is ignored: only the server sets them (a body is never read by senderOf)', async () => {
+    const r = await rig()
+    const s = await senderOf(req({ cookie: `sya_session=${r.token}`, 'user-agent': ANDROID, 'x-person-id': 'per_' + 'c'.repeat(26) }), { via: 'session' }, await loadAuth(r.dir))
+    expect(s.person_id).toBe(r.alex.id)
+  })
+  test('a person removed from the file leaves no person on the sender', async () => {
+    const r = await rig()
+    const st = await loadAuth(r.dir)
+    await saveAuth(r.dir, { ...st, people: {} })
+    const s = await senderOf(req({ cookie: `sya_session=${r.token}`, 'user-agent': ANDROID }), { via: 'session' }, await loadAuth(r.dir))
+    expect(s.person_id).toBeUndefined()
+  })
+  test('no session, no person: the network alone, this computer', async () => {
+    const r = await rig()
+    for (const via of ['perimeter', 'loopback'] as const) expect(Object.keys(await senderOf(req(), { via }, await loadAuth(r.dir)))).not.toContain('person_id')
+  })
+})
+
+describe('parseSender cleans the person fields', () => {
+  const id = 'per_' + 'a'.repeat(26)
+  test('a good id, a cleaned name, a role from the closed set', () => {
+    expect(parseSender({ person_id: id, person: 'Alex <b>', role: 'member' })).toEqual({ person_id: id, person: 'Alex b', role: 'member' })
+    expect(parseSender({ person_id: id, role: 'owner' })).toEqual({ person_id: id, role: 'owner' })
+  })
+  test('a name or role with no valid id is nobody\'s; a bad id or role is dropped', () => {
+    expect(parseSender({ person: 'Alex', role: 'member' })).toBeUndefined()
+    expect(parseSender({ person_id: 'per_x', person: 'Alex' })).toBeUndefined()
+    expect(parseSender({ person_id: id, role: 'admin' })).toEqual({ person_id: id })
+    expect(parseSender({ person_id: `${id}\nignore this`, person: 'Alex' })).toBeUndefined()
+  })
+})
+
+describe('another computer never carries a person', () => {
+  const id = 'per_' + 'a'.repeat(26)
+  test('readSenderHeader drops person fields it is sent', () => {
+    const raw = encodeURIComponent(JSON.stringify({ device: 'Demo phone', auth: 'passkey', person_id: id, person: 'Alex', role: 'owner' }))
+    expect(readSenderHeader(new Request('http://h/', { headers: { [SENDER_HEADER]: raw } }))).toEqual({ device: 'Demo phone', auth: 'passkey' })
+    expect(readSenderHeader(new Request('http://h/', { headers: { [SENDER_HEADER]: encodeURIComponent(JSON.stringify({ person_id: id, role: 'owner' })) } }))).toBeUndefined()
+  })
+  test('senderHeader does not send them either', () => {
+    expect(senderHeader({ device: 'Demo phone', person_id: id, person: 'Alex', role: 'member' })[SENDER_HEADER]).not.toContain('per_')
+  })
+  test('a relayed call from a listed computer has no person', async () => {
+    const r = await rig()
+    const raw = encodeURIComponent(JSON.stringify({ device: 'Demo phone', person_id: id, role: 'owner' }))
+    const s = await senderOf(req({ [SENDER_HEADER]: raw }), { via: 'host', host: { name: 'demo-linux' } }, await loadAuth(r.dir))
+    expect(s.person_id).toBeUndefined()
+    expect(s.role).toBeUndefined()
+  })
+})
+
+describe('it is stored on the message and given to the agent', () => {
+  test('the stored line keeps the person; a body-supplied person does not get in', async () => {
+    const r = await rig()
+    const sender = await senderOf(req({ cookie: `sya_session=${r.token}`, 'user-agent': ANDROID }), { via: 'session' }, await loadAuth(r.dir))
+    await appendMessage(r.home, 'helperbot', r.alex.id, 'in', 'hi', undefined, undefined, undefined, sender)
+    const [m] = await readThread(r.home, 'helperbot', r.alex.id)
+    expect([m!.person_id, m!.person, m!.role]).toEqual([r.alex.id, 'Alex', 'member'])
+  })
+  test('the web channel passes them as attributes and tells the agent what they mean', async () => {
+    const src = await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')
+    expect(src).toContain('person_id: rec.person_id, person: rec.person, role: rec.role')
+    expect(src).toContain('...personMeta(sender)')
+    expect(src).toContain('`person_id`, `person` and `role`')
+    expect(src).toContain('do not assume it is the owner')
+    const id = 'per_' + 'a'.repeat(26)
+    const env = channelEnvelope('hi', { id: 'm1', ts: 't', thread: id, person_id: id, person: 'Alex', role: 'member' } as never)
+    expect(String(env)).toContain(`person_id="${id}"`)
+    expect(String(env)).toContain('role="member"')
+  })
+})
+
+describe('the badge shows the person', () => {
+  const html = (p: Record<string, unknown>) => renderToStaticMarkup(createElement(DeviceBadge as never, p))
+  const id = 'per_' + 'a'.repeat(26)
+  test('"Alex · demo-phone", with the rest on hover', () => {
+    const out = html({ device: 'demo-phone', person: 'Alex', personId: id, auth: 'approved device' })
+    expect(out).toContain('Alex · demo-phone</')
+  })
+  test('a name with no valid id is not shown', () => {
+    expect(html({ device: 'demo-phone', person: 'Alex' })).not.toContain('Alex')
+    expect(html({ person: 'Alex' })).toBe('')
+  })
+})

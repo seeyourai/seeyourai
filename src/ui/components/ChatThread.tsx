@@ -912,7 +912,7 @@ function MessageRow({
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links}
               markdown={line.direction === 'out'} fromAgent={line.direction === 'out' ? botLabel : undefined} />}
             <div className="chat-meta tiny faint">
-              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{isWaiting ? (
+              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} person={(line as { person?: unknown }).person} personId={(line as { person_id?: unknown }).person_id} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{isWaiting ? (
                 <> · <span className="chat-waiting-meta inline-flex items-center gap-1" data-testid="chat-waiting-meta"><ClockIcon aria-hidden="true" className="chat-clock size-3" /><span>{stateWord(pending!)}</span></span></>
               ) : pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.edited ? <span className="chat-edited"> · edited</span> : null}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
             </div>
@@ -959,11 +959,14 @@ export function SurfaceBadge({ surface }: { surface?: unknown }) {
  * so a rename shows on old messages; a removed device keeps the label the message stored. The
  * tooltip adds the computer, how it signed in and the device's short id. `names` is for tests.
  */
-export function DeviceBadge({ device, via, auth, deviceId, names }: { device?: unknown; via?: unknown; auth?: unknown; deviceId?: unknown; names?: Record<string, string> | null }) {
+export function DeviceBadge({ device, via, auth, deviceId, person, personId, names }: { device?: unknown; via?: unknown; auth?: unknown; deviceId?: unknown; person?: unknown; personId?: unknown; names?: Record<string, string> | null }) {
   const live = useDeviceNames()
-  const s = parseSender({ device, via, auth, device_id: deviceId })
-  if (!s?.device) return null
-  const shown = deviceDisplay(s.device, s.device_id, names !== undefined ? names : live)
+  const s = parseSender({ device, via, auth, device_id: deviceId, person_id: personId, person })
+  // A person's name is shown only with a valid person id (parseSender): a name with no id is nobody's.
+  if (!s?.device && !s?.person) return null
+  const shown = s.device ? deviceDisplay(s.device, s.device_id, names !== undefined ? names : live) : { label: '', removed: false }
+  // "Alex · demo-phone": who, then which device.
+  if (s.person) shown.label = [s.person, shown.label].filter(Boolean).join(' · ')
   const more = [s.via && s.via !== THIS_COMPUTER ? `through ${s.via}` : '', s.auth ? `signed in: ${s.auth}` : '', s.device_id ? `device ${shortDeviceId(s.device_id)}${shown.removed ? ' (removed device)' : ''}` : ''].filter(Boolean).join(' · ')
   return <Badge variant="dashed" className="mr-1 h-4 max-w-[min(100%,11rem)] px-1.5 text-[10px]" data-device={shown.label} title={more ? `${shown.label} · ${more}` : shown.label}><span className="min-w-0 truncate">{shown.label}</span></Badge>
 }

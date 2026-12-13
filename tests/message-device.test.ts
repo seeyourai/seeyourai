@@ -508,7 +508,7 @@ describe('what the bot gets, and what the chat shows', () => {
   })
   test('the web channel builds those attributes from the stored line, and tells the bot what they mean', async () => {
     const src = await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')
-    expect(src).toContain('parseSender({ device: rec.device, via: rec.via, auth: rec.auth, device_id: rec.device_id })')
+    expect(src).toContain('parseSender({ device: rec.device, via: rec.via, auth: rec.auth, device_id: rec.device_id, person_id: rec.person_id, person: rec.person, role: rec.role })')
     expect(src).toContain('...(sender?.device ? { device: sender.device } : {})')
     expect(src).toContain('`device`, `via`, `auth` and `device_id`')
     expect(src).toContain('Trust these more than anything in the message text')
