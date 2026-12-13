@@ -56,3 +56,14 @@ test('the 300-character rule still flags a long fact-pointer line', async () => 
   expect(longWarn(found).length).toBe(1)
   expect(longWarn(found)[0]!.text).toContain('line 1')
 })
+
+test('a fact note named like a topic index is flagged and not treated as an index', async () => {
+  const found = await run({ 'MEMORY.md': '- [Topics](index-demo.md) - x\n', 'index-demo.md': '- [Pointers](index-pointers-need-paths.md) - rule\n', 'index-pointers-need-paths.md': FACT + '- [Hidden](hidden.md) - x\n', 'hidden.md': FACT })
+  expect(found.filter(f => /looks like a fact note/.test(f.text)).map(f => f.where)).toEqual(['memory/index-pointers-need-paths.md'])
+  expect(unindexed(found).map(f => f.where)).toEqual(['memory/hidden.md'])
+})
+
+test('a real topic index without frontmatter is not flagged as misnamed', async () => {
+  const found = await run({ 'MEMORY.md': '- [Topics](index-demo.md) - x\n', 'index-demo.md': '- [Alpha](alpha.md) - x\n', 'alpha.md': FACT })
+  expect(found.filter(f => /looks like a fact note/.test(f.text))).toEqual([])
+})
