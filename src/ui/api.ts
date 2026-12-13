@@ -968,7 +968,7 @@ export interface CardUsageGroup { key: string; cards: number; meanUsd: number; m
 export interface CardUsageReport {
   since: string | null
   by: 'label' | 'agent' | 'model'
-  unattributed: { costUsd: number; byAgent: Record<string, number> }
+  unattributed: { costUsd: number; byAgent: Record<string, number>; bySource: Record<string, number>; tokensBySource: Record<string, number> }
   groups: CardUsageGroup[]
   outliers: { id: string; agent: string; label: string; costUsd: number; xMedian: number | null }[]
 }

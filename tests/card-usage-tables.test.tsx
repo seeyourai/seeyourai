@@ -33,6 +33,6 @@ describe('card usage tables', () => {
     const h = html(report({}), report({ by: 'agent' }))
     expect(h).toContain('Nothing costed yet.')
     expect(h).toContain('No outliers.')
-    expect(h).toContain('Nothing was spent on no card.')
+    expect(h).toContain('No cost was recorded on no card.')
   })
 })

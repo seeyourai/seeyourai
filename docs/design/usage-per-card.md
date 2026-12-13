@@ -98,3 +98,10 @@ The defaults above are accepted as they stand:
 3. Outliers are cards above the p90 of their label, with at least 10 cards in the group and over $0.50.
 4. A steward agent can read every board's usage.
 5. Unattributed turns (chat, upkeep) are shown as their own line for each agent.
+
+## No-card spend by kind, and clones (SYA-723)
+
+- Each turn is tagged by what started it, read from the user message before it in the transcript: `[scheduled-tick` is `schedule`, a `<channel source="mail"` envelope is `mail`, any other message is `chat`. Tool results do not start a kind. A ledger line carries this as `source`; lines written earlier have none and show as `other`. `seeyourai board usage` and the Usage page show the no-card spend split by it; a source with tokens but no cost (a model with no list price) reads "n/a (N tokens)", never $0.
+- Turns with no card In Progress are written as no-card lines (card ''), one per bucket and kind. Buckets before the board feed's first line are not written, since nothing is known about the board then.
+- A local clone runs as its own Claude Code session in the agent's folder. Its Stop hook sends the session id (the transcript's file name) with each reply, and the service stores it as `clone.sessionId` on the clone's job record. Usage reads that session as the clone's: all of it goes on the clone's card (no card: the agent only) with source `clone`, from the clone's start (a forked clone's copied history is not counted), and it is not shared out over the agent's own open cards. A clone that has not replied yet has no known session, so its spend is still counted as the agent's own until it does (run `--rebuild-turns` after).
+- A clone on a worker counts what its job record says (`costUsd`, or its tokens priced); when the runner reported neither it is one line with no cost (n/a), never an estimate.

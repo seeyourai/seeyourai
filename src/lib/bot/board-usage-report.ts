@@ -23,7 +23,8 @@ export interface UsageOutlier { id: string; agent: string; label: string; costUs
 export interface UsageReport {
   since: string | null
   by: UsageBy
-  unattributed: { costUsd: number; tokens: UsageTokens; byAgent: Record<string, number> }
+  /** Spend on no card. `bySource` splits it by what the turn was for (chat, schedule, mail, clone; `other` for lines kept before the source was); a source whose lines have no cost is left out of `bySource` but counted in `tokensBySource`. */
+  unattributed: { costUsd: number; tokens: UsageTokens; byAgent: Record<string, number>; bySource: Record<string, number>; tokensBySource: Record<string, number> }
   groups: UsageGroup[]
   outliers: UsageOutlier[]
 }
@@ -78,9 +79,15 @@ export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) 
   const un = lines.filter(l => !l.card)
   const carded = lines.filter(l => l.card)
 
-  const unattributed: UsageReport['unattributed'] = { costUsd: 0, tokens: zero(), byAgent: {} }
+  const unattributed: UsageReport['unattributed'] = { costUsd: 0, tokens: zero(), byAgent: {}, bySource: {}, tokensBySource: {} }
   for (const l of un) {
-    if (l.costUsd !== null) { unattributed.costUsd += l.costUsd; unattributed.byAgent[l.agent] = round((unattributed.byAgent[l.agent] ?? 0) + l.costUsd) }
+    const src = l.source ?? 'other'
+    unattributed.tokensBySource[src] = (unattributed.tokensBySource[src] ?? 0) + l.tokens.input + l.tokens.output + l.tokens.cacheRead + l.tokens.cacheWrite
+    if (l.costUsd !== null) {
+      unattributed.costUsd += l.costUsd
+      unattributed.byAgent[l.agent] = round((unattributed.byAgent[l.agent] ?? 0) + l.costUsd)
+      unattributed.bySource[src] = round((unattributed.bySource[src] ?? 0) + l.costUsd)
+    }
     for (const t of Object.keys(unattributed.tokens) as (keyof UsageTokens)[]) unattributed.tokens[t] += l.tokens[t]
   }
   unattributed.costUsd = round(unattributed.costUsd)

@@ -226,7 +226,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
     if (!name) throw new CliError('--rebuild-turns needs --bot NAME')
     if (!ref) throw new CliError(`no agent named '${name}'`)
     if (caller && caller.toLowerCase() !== ref.name.toLowerCase()) throw new CliError('an agent may rebuild only its own turn lines')
-    const r = await rebuildTurnUsage(ref.dir, ref.name, { now: d.now(), ...d.turns })
+    const r = await rebuildTurnUsage(ref.dir, ref.name, { now: d.now(), home: d.home, ...d.turns })
     return rebuildText(r)
   }
   if (up && !up.pos.length) {

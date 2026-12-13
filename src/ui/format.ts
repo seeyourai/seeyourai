@@ -221,3 +221,12 @@ export function computerState(p: { reachable: boolean; lastSeen?: string }, now 
   const ago = relative(p.lastSeen, now)
   return `Offline · last seen ${ago === 'now' ? 'just now' : ago}`
 }
+
+/** "chat $1.20, schedule $0.40, mail n/a (12,000 tokens)": the spend on no card by what started it; a source with tokens and no cost reads n/a, never $0. Empty when nothing was spent. */
+export function unattributedSplit(u: { bySource?: Record<string, number>; tokensBySource?: Record<string, number> }): string {
+  const by = u.bySource ?? {}
+  const tok = u.tokensBySource ?? {}
+  const order = ['chat', 'schedule', 'mail', 'clone', 'other']
+  const names = order.filter(k => tok[k] !== undefined)
+  return names.map(k => (by[k] !== undefined ? `${k} ${money(by[k]!)}` : `${k} n/a (${tok[k]!.toLocaleString('en-US')} tokens)`)).join(', ')
+}
