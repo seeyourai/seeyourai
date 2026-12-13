@@ -12,7 +12,8 @@ import { randomBytes } from 'node:crypto'
 import { processLauncher } from '../lib/jobs/launcher.ts'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { constants } from 'node:fs'
+import { constants, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { samplesToSend } from '../lib/claude/plan-meter.ts'
 import { appendFile, copyFile, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
 import { arch, cpus, freemem, platform, release, totalmem, uptime } from 'node:os'
 import { join } from 'node:path'
@@ -1808,13 +1809,26 @@ export async function finishManagement(
   log(`id=${claim.id} error=finish_unavailable`)
 }
 
-function reportWorkerInfo(primary: PrimaryFile, d: RunDeps): Promise<unknown> {
-  return collectWorkerInfo(d).then(info => primaryFetch(primary, d.fetch)(`${primary.url}/api/worker/info`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(info),
-    signal: AbortSignal.timeout(10_000),
-  })).catch(() => {})
+/** The plan meter samples the primary has not been sent yet (once each: a watermark beside the history moves after the primary accepts them). */
+const meterSentFile = (home: string): string => join(home, 'usage', 'plan-meter-sent.json')
+
+async function reportWorkerInfo(primary: PrimaryFile, d: RunDeps): Promise<unknown> {
+  try {
+    const info = await collectWorkerInfo(d)
+    let after = 0
+    try { after = Number(JSON.parse(readFileSync(meterSentFile(d.home), 'utf8')).at) || 0 } catch { /* none sent yet */ }
+    const planMeter = samplesToSend(d.home, after)
+    const res = await primaryFetch(primary, d.fetch)(`${primary.url}/api/worker/info`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(planMeter.length ? { ...info, planMeter } : info),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (res?.ok && planMeter.length) {
+      try { mkdirSync(join(d.home, 'usage'), { recursive: true }); writeFileSync(meterSentFile(d.home), JSON.stringify({ at: Date.parse(planMeter[planMeter.length - 1]!.at) })) } catch { /* sent again, and the primary drops the repeat */ }
+    }
+    return res
+  } catch { /* the next report tries again */ }
 }
 
 async function auditManagement(

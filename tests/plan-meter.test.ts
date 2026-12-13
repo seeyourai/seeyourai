@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  burnAndPace, calibrate, downsample, formatHistory, meterFile, pruneFile, pruneSamples, readSamples, recordSample, reportAccounts, shareOfWeek, shareText,
+  parseWireSamples, recordRemoteSamples, samplesToSend, burnAndPace, calibrate, downsample, formatHistory, meterFile, pruneFile, pruneSamples, readSamples, recordSample, reportAccounts, shareOfWeek, shareText,
   type CostBuckets, type MeterSample,
 } from '../src/lib/claude/plan-meter.ts'
 import { recordPlanMeter } from '../src/commands/plan-meter-record.ts'
@@ -150,5 +150,41 @@ describe('the history file', () => {
     expect(readSamples(h)[0]).toMatchObject({ computer: 'demo-host', sevenDayPct: 33, fiveHourPct: 12 })
     // a stale or failed reading writes nothing
     expect(await recordPlanMeter({ home: h, computer: async () => 'demo-host', limits: async () => ({ ok: false, error: 'x' }) as never, now: () => T0 })).toBe(false)
+  })
+})
+
+describe('samples from a worker', () => {
+  const home = () => mkdtempSync('plan-meter-remote-')
+  const wire = (ms: number, pct: number) => ({ at: at(ms), account: ACCT, fiveHourPct: 5, sevenDayPct: pct, sevenDayResetsAt: RESET })
+
+  test('recorded under the worker name, once per (account, sample time)', () => {
+    const h = home()
+    expect(recordRemoteSamples(h, 'demo-linux', [wire(T0, 5), wire(T0 + 60_000, 6)], T0 + H)).toBe(2)
+    expect(recordRemoteSamples(h, 'demo-linux', [wire(T0, 5), wire(T0 + 120_000, 7)], T0 + H)).toBe(1)
+    expect(readSamples(h).map(s => [s.computer, s.sevenDayPct])).toEqual([['demo-linux', 5], ['demo-linux', 6], ['demo-linux', 7]])
+    // the same instant on another computer is its own sample
+    expect(recordRemoteSamples(h, 'demo-host', [wire(T0, 5)], T0 + H)).toBe(1)
+  })
+
+  test('the report lists a remote account with its computer', () => {
+    const h = home()
+    recordRemoteSamples(h, 'demo-linux', [wire(T0, 5), wire(T0 + 2 * H, 8)], T0 + 3 * H)
+    const [r] = reportAccounts(readSamples(h), {}, T0 + 3 * H)
+    expect(r).toMatchObject({ account: ACCT, computers: ['demo-linux'], nowPct: 8 })
+  })
+
+  test('malformed or secret-looking fields are dropped; only meter fields survive', () => {
+    const parsed = parseWireSamples([{ ...wire(T0, 5), token: 'sk-secret', computer: 'spoofed', email: 'a@example.com' }, { ...wire(T0, 500) }, { at: 'x', account: 'a', sevenDayPct: 1 }, null, 'text'])
+    expect(parsed).toEqual([wire(T0, 5)])
+    expect(JSON.stringify(parsed)).not.toContain('sk-secret')
+  })
+
+  test('the worker sends only samples after its watermark, oldest first, meter fields only', () => {
+    const h = home()
+    recordSample(h, sample(T0, 5)); recordSample(h, sample(T0 + 60_000, 6))
+    expect(samplesToSend(h, 0).map(s => s.sevenDayPct)).toEqual([5, 6])
+    expect(samplesToSend(h, T0).map(s => s.sevenDayPct)).toEqual([6])
+    expect(Object.keys(samplesToSend(h, 0)[0]!)).not.toContain('computer')
+    expect(samplesToSend(h, T0 + 60_000)).toEqual([])
   })
 })

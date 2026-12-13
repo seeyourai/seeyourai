@@ -72,6 +72,7 @@ import { notify } from './notify.ts'
 import { sendPlanNotices } from './plan-notice-send.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
+import { parseWireSamples, recordRemoteSamples } from '../lib/claude/plan-meter.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
 import { callerInstance, callerIsJob, isOwnAddress, type CloneCaller, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
@@ -284,9 +285,12 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   if (p === `${WORKER_API}info`) {
     if (req.method !== 'POST') return no('POST only', 405)
     if (!o.workerCommands) return no('worker management is not available', 404)
-    const info = parseWorkerInfo(await body(req))
+    const raw = await body(req)
+    const info = parseWorkerInfo(raw)
     if (!info) return no('expected worker info', 400)
     await o.workerCommands.reportInfo(worker, info, enrollment)
+    // The worker's plan meter samples (meter numbers and a masked account label only) join this computer's history under its name.
+    try { recordRemoteSamples(homeOf(o), worker, parseWireSamples((raw as { planMeter?: unknown } | null)?.planMeter)) } catch { /* a missed sample is not a failed report */ }
     // A worker whose self-check failed is paused: the owner hears of it once per release (worker-self-check.ts).
     await alertSelfCheckOnce(homeOf(o), worker, info.selfCheck, o.ownerAlert ?? (async message => {
       const alertCtx = await resolveAlertContext(homeOf(o), assets().root())
