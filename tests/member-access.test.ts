@@ -897,7 +897,7 @@ async function withDaemon(fn: (h: { base: string; ws: string; s: Setup; cookie: 
     d = await startDaemon({
       port: 0, hostname: '127.0.0.1', botsDir: join(s.home, 'bots'), seeyouraiHome: s.home, hasSession: async () => false, version: 'test',
       tlsAutoRenew: false, voice: fakeVoice, appApiPort: null, ownerName: null, remotePeers: async () => [], socketSweepMs: 200,
-      peerAccess: { trustLoopback: true },
+      peerAccess: { trustLoopback: false },
       deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) },
     } as DaemonOpts)
     await fn({ base: `http://127.0.0.1:${d.port}`, ws: `ws://127.0.0.1:${d.port}`, s, cookie: `${SESSION_COOKIE}=${s.alexToken}`, ownerCookie: `${SESSION_COOKIE}=${s.ownerToken}` })
@@ -908,6 +908,28 @@ async function withDaemon(fn: (h: { base: string; ws: string; s: Setup; cookie: 
   }
 }
 const http = (url: string, init: RequestInit = {}) => fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(20_000), ...init })
+
+/**
+ * A request over a raw TCP socket, for a path fetch() would rewrite before sending (Bun turns `//api/devices` into
+ * `/api/devices`). Answers the status line's code and the body.
+ */
+async function rawRequest(base: string, path: string, headers: Record<string, string>): Promise<{ status: number; body: string }> {
+  const u = new URL(base)
+  const head = `GET ${path} HTTP/1.1\r\nhost: ${u.host}\r\nconnection: close\r\n${Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`
+  return new Promise((resolve, reject) => {
+    let text = ''
+    const timer = setTimeout(() => reject(new Error(`raw request ${path} timed out`)), 20_000)
+    Bun.connect({
+      hostname: u.hostname, port: Number(u.port),
+      socket: {
+        open(sock) { sock.write(head) },
+        data(_sock, d) { text += d.toString() },
+        close() { clearTimeout(timer); resolve({ status: Number(/^HTTP\/1\.1 (\d+)/.exec(text)?.[1] ?? 0), body: text.slice(text.indexOf('\r\n\r\n') + 4) }) },
+        error(_sock, e) { clearTimeout(timer); reject(e) },
+      },
+    }).catch(reject)
+  })
+}
 
 /** Open a socket and say whether it opened, and when it closes. */
 function socket(url: string, cookie: string): Promise<{ opened: boolean; closed: Promise<number | null>; close: () => void }> {
@@ -930,6 +952,8 @@ describe('the real daemon, Alex\'s cookie', () => {
         const ok = allowedMethods(p, decision)
         // Sign-in routes run real sign-in code (a logout ends the session under test): only that the gate lets them by is asked, above.
         if (/^\/auth\//.test(p) || SURFACE.includes(p) || p === '/manifest.webmanifest') continue
+        // fetch() rewrites a path like `//api/devices` before it is sent: those are covered by the raw-socket test below.
+        if (new URL(h.base + p).pathname !== p) continue
         for (const method of METHODS) {
           const res = await http(h.base + p, { method, headers: { cookie: h.cookie, 'content-type': 'application/json' }, ...(method === 'GET' || method === 'HEAD' ? {} : { body: '{}' }) })
           const label = `${method} ${p}`
@@ -943,6 +967,18 @@ describe('the real daemon, Alex\'s cookie', () => {
       }
     })
   }, 240_000)
+
+  test('a path fetch() would rewrite is sent as it is, over a raw socket: the plain shell, no agent names', async () => {
+    await withDaemon(async h => {
+      const odd = Object.keys(MEMBER_DECISIONS).filter(p => new URL(h.base + p).pathname !== p)
+      expect(odd.length).toBeGreaterThan(0)
+      for (const p of odd) {
+        const res = await rawRequest(h.base, p, { cookie: h.cookie, accept: 'text/html' })
+        expect([p, res.status]).toEqual([p, 200])
+        expect(res.body).not.toMatch(/helperbot|gardenbot|alphabot/)
+      }
+    })
+  }, 60_000)
 
   test('the chat socket: her thread opens; another agent\'s and the owner\'s do not', async () => {
     await withDaemon(async h => {
