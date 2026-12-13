@@ -33,7 +33,7 @@ import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupS
 import type { Dial } from '../lib/jobs/egress-proxy.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
-import { checkInit, noticeNewCommands, localExtensionNames, localScanPlaces } from '../lib/jobs/init-guard.ts'
+import { checkInit, describeFirstEvent, missingSandboxTool, noticeNewCommands, localExtensionNames, localScanPlaces } from '../lib/jobs/init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS } from '../lib/jobs/job-runner.ts'
 import { findJobApiKey, KeyFileError, WorkspaceIdError, KeyRuleError, noKeyMessage } from '../lib/jobs/job-key.ts'
 import { sdkJobArgs, sdkJobEnv, withKeyHelper } from '../lib/jobs/job-sdk.ts'
@@ -413,6 +413,9 @@ export interface RunDeps {
   userHome: string
   /** Tests substitute discovery and the sandbox probe without starting a browser or Claude Code. */
   findBrowser?: typeof findJobBrowser
+  /** Tests: look up a program on PATH, and the platform it is on (the Linux sandbox tools check). */
+  which?: (name: string, o?: { PATH?: string }) => string | null
+  platform?: NodeJS.Platform
   browserPreflight?: typeof browserPreflight
   /** Bots' folders on this computer: a job may not read them, and cleanup never touches them. */
   botDirs: string[]
@@ -1082,6 +1085,13 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await failEarly(resolved.error)
     return 'ok'
   }
+  if (harness === 'claude' || harness === 'ollama') {
+    const missing = missingSandboxTool(n => (d.which ?? Bun.which)(n, { PATH: d.env.PATH ?? '' }), d.platform ?? platform())
+    if (missing) {
+      await failEarly(missing, missing)
+      return 'ok'
+    }
+  }
   if (sdk) {
     let found: { key: string; from: string; workspaceId?: string } | null = null
     try { found = await (d.apiKey ?? (a => findJobApiKey({ home: d.home, agent: a, ...(d.localJobs ? { local: true } : {}), ...(d.primaryNodeId ? { primaryNodeId: d.primaryNodeId } : {}) })))(job.agent) }
@@ -1423,8 +1433,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let initSeen = false
     let guardWhy = ''
     let initNotice: Promise<void> = Promise.resolve()
-    const guardStop = (why: string) => {
-      guardWhy = `stopped: Claude Code loaded more than it was asked to (${why})`
+    const guardStop = (why: string, plain = false) => {
+      guardWhy = plain ? `stopped: ${why}` : `stopped: Claude Code loaded more than it was asked to (${why})`
       log(`job ${job.id}: ${guardWhy}`)
       kill('guard')
     }
@@ -1458,7 +1468,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
               }).catch(() => {})
             }
           } else if (o.type !== 'system') {
-            guardStop('the first event was not the start-up report')
+            guardStop(describeFirstEvent(o), true)
             return false
           }
         }

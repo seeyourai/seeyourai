@@ -83,7 +83,9 @@ the agent reads it.
   stopping agents declared on it).
 - The worker has Claude Code installed and logged in. A job runs on **the worker's own Claude
   login**, not on an API key.
-- On Linux, Claude Code's sandbox needs `bubblewrap`. Without a sandbox a job fails at the start
+- On Linux, Claude Code's sandbox needs `bubblewrap` (the `bwrap` program) and `socat`:
+  `sudo apt install bubblewrap socat`. Without them a job, and the worker's self-check, fails at the
+  start with "Claude Code's sandbox needs socat on Linux: install it (for example: sudo apt install socat)"
   and doesn't run unsandboxed.
 
 ## Enrol a worker

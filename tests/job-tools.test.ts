@@ -715,7 +715,7 @@ describe('the start-up check (fail closed)', () => {
     expect(bad({ agents: ['claude', 'projagent'] })).toMatchObject({ ok: false, why: expect.stringContaining('projagent') })
   })
 
-  async function runWithInit(init: unknown) {
+  async function runWithInit(init: unknown, extraDeps: Record<string, unknown> = {}) {
     const t = await setup()
     await saveLocalJobs(t.home, { enabled: true })
     const scratch = await temp('scratch')
@@ -730,7 +730,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"should nev
     await chmod(claude, 0o755)
     const runner = createLocalJobRunner({ machine: async () => null,
       home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
-      deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'] },
+      deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'], ...extraDeps },
     })
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'work', askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId } })
     if (!made.ok) throw new Error(made.error)
@@ -803,11 +803,26 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
     expect(logs.find(l => l.includes('/e2e-new-builtin'))).toContain('Claude Code 9.9.9')
   })
 
+  test('on Linux a missing sandbox tool fails the job at once, naming it and the install command', async () => {
+    const noSocat = await runWithInit(goodInit(), { platform: 'linux', which: (n: string) => (n === 'socat' ? null : `/usr/bin/${n}`) })
+    expect(noSocat.status).toBe('failed')
+    expect(noSocat.result).toBe("Claude Code's sandbox needs socat on Linux: install it (for example: sudo apt install socat)")
+    const noBwrap = await runWithInit(goodInit(), { platform: 'linux', which: (n: string) => (n === 'bwrap' ? null : `/usr/bin/${n}`) })
+    expect(noBwrap.result).toContain('needs bwrap on Linux')
+    expect(noBwrap.result).toContain('sudo apt install bubblewrap')
+  })
+
+  test('a first event that is an error result says what it was', async () => {
+    const r = await runWithInit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'sandbox failed to start\nmore' })
+    expect(r.status).toBe('failed')
+    expect(r.result).toBe('stopped: the first event was result/error_during_execution error: sandbox failed to start, not the start-up report')
+  })
+
   test('an event before the start-up report, or no report in 45 seconds, stops the job', async () => {
     const early = await runWithInit({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } })
     expect(early.status).toBe('failed')
-    expect(early.result).toContain('the first event was not the start-up report')
-    expect(early.reason).toContain('the first event was not the start-up report')
+    expect(early.result).toContain('the first event was assistant')
+    expect(early.reason).toContain('not the start-up report')
 
     const t = await setup()
     await saveLocalJobs(t.home, { enabled: true })
