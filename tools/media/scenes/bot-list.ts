@@ -26,6 +26,7 @@ export const scenes: Scene[] = [
     act: `document.querySelector('[data-testid="sidebar-sleeping-toggle"]').click()`,
     then: `!!document.querySelector('[data-testid="sidebar-sleeping-list"]')`,
     clip: '[data-sidebar="sidebar"]',
+  }),
   shot('bot-row-menu-sleep-desktop', 'An agent\'s row menu with Put to sleep (a message wakes it; Stop keeps it off), above Restart', 'board', {
     path: '/bot/researchbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: listed,
