@@ -353,13 +353,15 @@ export async function wakeBot(name: string, deps: LifecycleDeps): Promise<string
 
 /** What a hand sleep records as its reason (sleep record `why`, the watchdog log). */
 export const SLEPT_BY_HAND = 'put to sleep by hand'
+/** What a sleep the agent asked for itself records. */
+export const SLEPT_BY_ITSELF = 'went to sleep when asked'
 
 /**
  * Put a running agent to sleep now, as the idle timer would, without SLEEP_AFTER_MINUTES. It writes the same
  * `sleeping` record the tick does; the watchdog stops it (after the same busy check) and wakes it on a web
  * message, mail or schedule. Refused with sleepRefusal's reason for Telegram or Remote Control.
  */
-export async function sleepBot(name: string, deps: LifecycleDeps, o: { now?: number; watcher?: (dir: string) => boolean } = {}): Promise<string[]> {
+export async function sleepBot(name: string, deps: LifecycleDeps, o: { now?: number; watcher?: (dir: string) => boolean; afterTurn?: boolean } = {}): Promise<string[]> {
   const d = fill(deps)
   const bot = await mustBe(name, deps)
   const harness = harnessOf(bot.raw).harness
@@ -372,6 +374,11 @@ export async function sleepBot(name: string, deps: LifecycleDeps, o: { now?: num
   if (!(o.watcher ?? sleepWatcherAlive)(bot.dir)) throw new Error(`${name}'s watchdog runs older code that cannot put it to sleep: restart it first`)
   const now = o.now ?? Date.now()
   clearWakeRequest(bot.dir)
+  if (o.afterTurn) {
+    // The agent asked for it from inside its own turn: the watchdog stops it once the turn is over, so its reply goes out.
+    writeSleepState(bot.dir, { state: 'sleeping', at: now, activeUntil: now, why: SLEPT_BY_ITSELF, afterTurn: true })
+    return [`${name} will go to sleep when this turn ends. A web chat message, mail or a schedule wakes it.`]
+  }
   writeSleepState(bot.dir, { state: 'sleeping', at: now, activeUntil: now, why: SLEPT_BY_HAND })
   return [`${name} is going to sleep (${SLEPT_BY_HAND}). A web chat message, mail or a schedule wakes it; Stop would keep it off. If it is in the middle of work, it stays awake: try again when it is done.`]
 }

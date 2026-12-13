@@ -11,7 +11,8 @@ import { daemonOwner, otherDaemon } from '../lib/access/daemon-proof.ts'
 import { freshly, restartService, restartFleet, formatFleetResults } from '../commands/restart.ts'
 import { daemonServiceAction } from '../commands/daemon-service.ts'
 import { addOllamaBot } from '../commands/bot-create.ts'
-import { SleepRefusedError } from '../lib/bot/sleep-rules.ts'
+import { SleepRefusedError, sleepPermission } from '../lib/bot/sleep-rules.ts'
+import { leadBot } from '../lib/bot/lead-bot.ts'
 import { bringUp, declaredBot, removeDeclaration, retireServices, setBotService, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, sleepBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
 import { cloneQuietly, createBot, NOT_SIGNED_IN_YET, type NewBotDeps } from '../commands/bot-new.ts'
 import { loginCheck, type MachineCheck } from '../commands/machine-check.ts'
@@ -261,11 +262,16 @@ const sleepCmd: Command = {
   name: 'sleep',
   botVerb: true,
   startsDaemon: false,
-  help: ['  seeyourai agent sleep <agent>        [this agent\'s config] put it to sleep now; a message, mail or schedule wakes it (Stop keeps it off)'],
+  help: ['  seeyourai agent sleep [<agent>]      [this agent\'s config] put it to sleep (yourself: when this turn ends; others: the lead only); a message, mail or schedule wakes it'],
   run: async (args, daemon) => {
-    const name = args[0] ?? die('usage: seeyourai agent sleep <agent>')
+    // Inside an agent's session the caller is that agent (BOT_NAME): it may sleep itself, the lead may sleep others.
+    const caller = process.env.BOT_NAME || null
+    if (!caller && process.env.CLAUDECODE) die("This runs inside an agent's session, but not which agent. Run it from the agent's own session, or ask your owner.")
+    const name = args[0] ?? caller ?? die('usage: seeyourai agent sleep [<agent>]')
+    const allowed = sleepPermission(caller, name, caller ? leadBot(SEEYOURAI_HOME, BOTS_DIR) : null)
+    if (!allowed.ok) die(allowed.reason)
     try {
-      say(await sleepBot(name, lifecycle(daemon)))
+      say(await sleepBot(name, lifecycle(daemon), allowed.self ? { afterTurn: true } : {}))
     } catch (e) {
       if (e instanceof SleepRefusedError) die(e.message)
       throw e

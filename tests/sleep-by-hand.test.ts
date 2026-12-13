@@ -5,10 +5,10 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { botAdminRoutes, type BotAdminOpts } from '../src/commands/bot-admin-routes.ts'
-import { SLEPT_BY_HAND, sleepBot } from '../src/commands/bot-lifecycle.ts'
+import { SLEPT_BY_HAND, SLEPT_BY_ITSELF, sleepBot } from '../src/commands/bot-lifecycle.ts'
 import { idleSleep, pendingWake, settleExit, watchForSleep } from '../src/commands/idle-sleep.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { SleepRefusedError, sleepRefusal } from '../src/lib/bot/sleep-rules.ts'
+import { SleepRefusedError, sleepPermission, sleepRefusal } from '../src/lib/bot/sleep-rules.ts'
 import { markSleepWatcher, readSleepRecord, requestWake, sleepStateOf, writeSleepState } from '../src/lib/bot/sleep-state.ts'
 import { botMenuItems } from '../src/ui/bot-menu.ts'
 import { mkdtempSync } from './tmp'
@@ -93,6 +93,55 @@ describe('a hand-slept agent behaves like an auto-slept one', () => {
     // threadsDir decides the real folder; only assert when the layout matches
     const why = pendingWake(ctx())
     expect(why === null || why === 'a web chat message came in').toBe(true)
+  })
+})
+
+describe('an agent putting itself to sleep', () => {
+  const busyPane = 'esc to interrupt'
+  const quiet = async () => {}
+  test('it is deferred: the watchdog waits while the turn runs, then stops it', async () => {
+    await sleepBot('helperbot', deps(), { now: T0, afterTurn: true, ...watcher })
+    expect(readSleepRecord(botDir)).toMatchObject({ state: 'sleeping', why: SLEPT_BY_ITSELF, afterTurn: true })
+    let polls = 0
+    let stopped = 0
+    const r = await watchForSleep({
+      botDir, alive: () => true, log: quiet, sleep: async () => {},
+      pane: async () => null, stop: async () => { stopped++ },
+      busy: async () => (++polls < 4 ? 'working' : null),
+    })
+    expect([r, stopped]).toEqual(['stopped', 1])
+    expect(polls).toBe(4)
+  })
+  test('a hand sleep is still called off while the agent works', async () => {
+    await sleepBot('helperbot', deps(), { now: T0, ...watcher })
+    let alive = 2
+    await watchForSleep({ botDir, alive: () => alive-- > 0, log: quiet, sleep: async () => {}, pane: async () => busyPane, stop: async () => {}, busy: async () => 'working' })
+    expect(sleepStateOf(botDir)).toBe('awake')
+  })
+  test('refusals still come back for Telegram and Remote Control', async () => {
+    declare(TELEGRAM_CMD)
+    await expect(sleepBot('helperbot', deps(), { afterTurn: true, ...watcher })).rejects.toBeInstanceOf(SleepRefusedError)
+    declare('claude --remote-control')
+    await expect(sleepBot('helperbot', deps(), { afterTurn: true, ...watcher })).rejects.toThrow('Remote Control')
+    expect(sleepStateOf(botDir)).toBe('awake')
+  })
+})
+
+describe('who may put whom to sleep', () => {
+  test('the owner at a terminal may sleep anyone', () => {
+    expect(sleepPermission(null, 'helperbot', null)).toEqual({ ok: true, self: false })
+  })
+  test('an agent may sleep itself, and is marked as doing so', () => {
+    expect(sleepPermission('helperbot', 'helperbot', null)).toEqual({ ok: true, self: true })
+  })
+  test('a non-lead agent may not sleep another; the refusal says why', () => {
+    const r = sleepPermission('helperbot', 'gardenbot', 'leadbot')
+    expect(r.ok).toBe(false)
+    expect(r.ok ? '' : r.reason).toContain('Only the lead agent')
+    expect(sleepPermission('helperbot', 'gardenbot', null).ok).toBe(false)
+  })
+  test('the lead may sleep another agent, at once', () => {
+    expect(sleepPermission('leadbot', 'gardenbot', 'leadbot')).toEqual({ ok: true, self: false })
   })
 })
 

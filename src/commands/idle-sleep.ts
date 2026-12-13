@@ -46,6 +46,8 @@ import { waitingCount } from './run-schedule.ts'
 
 /** A `sleeping` record older than this means the watchdog never acted on it: back to awake. */
 export const SLEEPING_STALE_MS = 3 * 60_000
+/** The same for a sleep the agent asked for itself: its turn may run a long time before the watchdog can act. */
+export const SELF_SLEEP_STALE_MS = 30 * 60_000
 /** How often an asleep watchdog looks for a reason to wake. */
 export const WAKE_POLL_MS = 2_000
 /** Waking turns into awake by this time at the latest, input box or not. */
@@ -282,7 +284,7 @@ async function decideIdleSleep(ctx: BotContext, log: Logger, o: { busyNow?: bool
 /** A `sleeping` the watchdog never acted on (it died, or runs code that cannot): awake again, so channels deliver. */
 export async function unstickSleeping(ctx: Pick<BotContext, 'botDir'>, log: Logger, now = Date.now()): Promise<boolean> {
   const rec = readSleepRecord(ctx.botDir)
-  if (rec.state !== 'sleeping' || now - rec.at < SLEEPING_STALE_MS) return false
+  if (rec.state !== 'sleeping' || now - rec.at < (rec.afterTurn ? SELF_SLEEP_STALE_MS : SLEEPING_STALE_MS)) return false
   writeSleepState(ctx.botDir, { state: 'awake', at: now })
   noteSleepActive(ctx.botDir, now)
   await log(`sleep: still "going to sleep" after ${Math.round((now - rec.at) / 1000)}s, so the watchdog did not stop it; marked awake`)
@@ -361,7 +363,14 @@ export async function watchForSleep(o: {
       await sleep(o.pollMs ?? WAKE_POLL_MS)
       rec = readSleepRecord(o.botDir)
       if (rec.state !== 'sleeping' || !o.alive()) continue
-      const why = o.news?.(rec.activeUntil ?? rec.at) ?? (await busy(await o.pane().catch(() => null)))
+      // A sleep the agent asked for itself comes mid-turn: busy only means "wait for the turn to end".
+      const news = o.news?.(rec.activeUntil ?? rec.at) ?? null
+      const working = news ? null : await busy(await o.pane().catch(() => null))
+      if (working && rec.afterTurn) {
+        await sleep(o.pollMs ?? WAKE_POLL_MS)
+        continue
+      }
+      const why = news ?? working
       if (why) {
         writeSleepState(o.botDir, { state: 'awake', at: (o.now ?? Date.now)() })
         noteSleepActive(o.botDir, (o.now ?? Date.now)())

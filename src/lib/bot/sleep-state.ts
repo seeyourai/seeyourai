@@ -25,6 +25,8 @@ export interface SleepRecord {
   activeUntil?: number
   /** Why it woke, for the log and the dashboard. */
   why?: string
+  /** The agent asked to sleep itself mid-turn: the watchdog waits for the turn to end instead of calling the sleep off. */
+  afterTurn?: boolean
 }
 
 const stateDirOf = (botDir: string) => join(botDir, '.watchdog')
@@ -49,6 +51,7 @@ export function parseSleepRecord(text: string | null): SleepRecord {
       at,
       ...(typeof o.activeUntil === 'number' ? { activeUntil: o.activeUntil } : {}),
       ...(typeof o.why === 'string' ? { why: o.why } : {}),
+      ...(o.afterTurn === true ? { afterTurn: true } : {}),
     }
   } catch {
     return awake
