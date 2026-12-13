@@ -24,5 +24,13 @@ export function botMenuItems(f: BotMenuFacts): BotMenuItem[][] {
 export const SLEEP_LABEL = 'Put to sleep'
 export const WAKE_LABEL = 'Wake'
 
+/** The refusal in a few words, shown under the greyed item: a phone has no hover, so a title alone never shows. */
+export function sleepReasonShort(refusal: string): string {
+  if (/^Sleep is off for an agent with Telegram/.test(refusal)) return 'Off while Telegram is on: it would miss messages'
+  if (/^Sleep is off for an agent with Remote Control/.test(refusal)) return 'Off while Remote Control is on'
+  if (/only for agents that run Claude Code/.test(refusal)) return 'Only Claude Code agents can sleep'
+  return refusal.length > 60 ? `${refusal.slice(0, 57).trimEnd()}…` : refusal
+}
+
 /** The question before a restart: the same words as the Restart button in Settings. */
 export const restartQuestion = (name: string): string => `Restart ${name}? What it is doing is interrupted.`
