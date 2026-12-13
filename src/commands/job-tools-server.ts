@@ -7,6 +7,8 @@
 import { StdioMcpServer } from '../../channels/stdio-mcp.ts'
 import { callBridge } from '../lib/jobs/tool-bridge.ts'
 import { TOOL_LIMITS, type ToolResult } from '../lib/jobs/job-tools.ts'
+import { capReply, lastTurnText } from '../lib/jobs/clone-reply.ts'
+import { readFile } from 'node:fs/promises'
 
 export const TOOLS = [
   {
@@ -107,6 +109,22 @@ export async function runJobTools(dir: string): Promise<void> {
   const mcp = createJobToolsServer({ dir })
   await mcp.connect()
   await new Promise<void>(r => process.stdin.on('end', () => r()))
+}
+
+/**
+ * `seeyourai internal clone-reply --dir <folder>`: a local clone's Claude Code Stop hook (lib/jobs/clone-reply.ts). The hook
+ * input is JSON on stdin; the assistant text of the turn that ended goes to the service as a `reply` call. It never fails
+ * the turn: whatever goes wrong, it prints nothing and exits 0.
+ */
+export async function runCloneReply(dir: string, input: string, o: { bridge?: JobToolsOpts['bridge'] } = {}): Promise<{ sent: boolean }> {
+  try {
+    const hook = JSON.parse(input) as { transcript_path?: unknown }
+    if (typeof hook.transcript_path !== 'string') return { sent: false }
+    const text = capReply(lastTurnText(await readFile(hook.transcript_path, 'utf8')))
+    if (!text) return { sent: false }
+    const r = await callBridge(dir, { tool: 'reply', text }, { timeoutMs: 20_000, ...o.bridge })
+    return { sent: r.ok }
+  } catch { return { sent: false } }
 }
 
 /**

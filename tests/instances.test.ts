@@ -273,6 +273,30 @@ describe('its tools, through the bridge folder', () => {
     expect((await readThread(f.home, 'helperbot', r.instance.id)).map(m => m.text).join('\n')).toContain('Mailed otherbot')
   }, 20000)
 
+  test('a reply (its Stop hook) is posted to the thread as an out message; a long one is cut; a secret is held back; a note is not repeated', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error('start failed')
+    const id = r.instance.id
+    expect((await via(f, id, { tool: 'reply', text: 'Start with the tomato notes?' })).ok).toBe(true)
+    expect((await readThread(f.home, 'helperbot', id)).at(-1)).toMatchObject({ direction: 'out', text: 'Start with the tomato notes?' })
+
+    expect((await via(f, id, { tool: 'reply', text: 'x'.repeat(9000) })).ok).toBe(true)
+    const long = (await readThread(f.home, 'helperbot', id)).at(-1)!.text
+    expect(long.length).toBe(4000)
+    expect(long.endsWith('… (cut)')).toBe(true)
+
+    expect((await via(f, id, { tool: 'reply', text: 'use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' })).ok).toBe(true)
+    expect((await readThread(f.home, 'helperbot', id)).at(-1)!.text).not.toContain('sk-ant')
+
+    expect((await via(f, id, { tool: 'reply', text: '   ' })).ok).toBe(false)
+
+    await via(f, id, { tool: 'note', text: 'halfway there' })
+    const n = (await readThread(f.home, 'helperbot', id)).length
+    expect(await via(f, id, { tool: 'reply', text: 'halfway there' })).toMatchObject({ ok: true, skipped: true })
+    expect((await readThread(f.home, 'helperbot', id)).length).toBe(n)
+  }, 20000)
+
   test('note goes on the card and in the thread; ask mails the agent and is answered by its reply; done ends it', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
