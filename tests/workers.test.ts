@@ -1,3 +1,4 @@
+import { shortHostName } from '../src/lib/system/system-info.ts'
 import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
 // WORKERS (docs/WORKERS.md): another of the owner's computers runs one-off jobs for this one.
 // What the tests prove, from the design's threat model:
@@ -1123,7 +1124,7 @@ describe('the primary instance manages its worker instances', () => {
       const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
       const at = new Date(Date.now() - 60_000).toISOString()
       const resets = new Date(Date.now() + 3 * 86_400_000).toISOString()
-      const sample = { at, account: 'he•••er@example.com · 9f3c', computer: 'worker-local-name', fiveHourPct: 20, sevenDayPct: 41, sevenDayResetsAt: resets }
+      const sample = { at, account: 'he•••er@example.com · 9f3c', computer: await shortHostName(), fiveHourPct: 20, sevenDayPct: 41, sevenDayResetsAt: resets }
       await mkdir(join(h.workerHome, 'usage'), { recursive: true })
       await writeFile(join(h.workerHome, 'usage', 'plan-meter.jsonl'), JSON.stringify(sample) + '\n')
       const ac = new AbortController()

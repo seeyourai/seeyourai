@@ -156,9 +156,11 @@ export function recordRemoteSamples(home: string, computer: string, samples: rea
   return fresh.length
 }
 
-/** The worker's side: the newest samples of its own history after `afterMs`, oldest first, meter fields only. */
-export function samplesToSend(home: string, afterMs: number): WireMeterSample[] {
-  return readSamples(home).filter(s => Date.parse(s.at) > afterMs).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-MAX_WIRE_SAMPLES)
+/** The worker's side: the oldest unsent samples taken on THIS computer (`computer`, as recordSample names it) after
+ *  `afterMs`, oldest first, meter fields only. Oldest first so a backlog catches up over later reports; samples another
+ *  computer sent here are never passed on. */
+export function samplesToSend(home: string, afterMs: number, computer: string): WireMeterSample[] {
+  return readSamples(home).filter(s => s.computer === computer && Date.parse(s.at) > afterMs).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(0, MAX_WIRE_SAMPLES)
     .map(({ at, account, fiveHourPct, sevenDayPct, sevenDayResetsAt }) => ({ at, account, fiveHourPct, sevenDayPct, sevenDayResetsAt }))
 }
 

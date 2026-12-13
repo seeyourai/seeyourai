@@ -14,6 +14,7 @@ import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { constants, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { samplesToSend } from '../lib/claude/plan-meter.ts'
+import { shortHostName } from '../lib/system/system-info.ts'
 import { appendFile, copyFile, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
 import { arch, cpus, freemem, platform, release, totalmem, uptime } from 'node:os'
 import { join } from 'node:path'
@@ -1817,7 +1818,7 @@ async function reportWorkerInfo(primary: PrimaryFile, d: RunDeps): Promise<unkno
     const info = await collectWorkerInfo(d)
     let after = 0
     try { after = Number(JSON.parse(readFileSync(meterSentFile(d.home), 'utf8')).at) || 0 } catch { /* none sent yet */ }
-    const planMeter = samplesToSend(d.home, after)
+    const planMeter = samplesToSend(d.home, after, await shortHostName())
     const res = await primaryFetch(primary, d.fetch)(`${primary.url}/api/worker/info`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

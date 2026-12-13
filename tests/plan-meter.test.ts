@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  parseWireSamples, recordRemoteSamples, samplesToSend, burnAndPace, calibrate, downsample, formatHistory, meterFile, pruneFile, pruneSamples, readSamples, recordSample, reportAccounts, shareOfWeek, shareText,
+  parseWireSamples, recordRemoteSamples, samplesToSend, MAX_WIRE_SAMPLES, burnAndPace, calibrate, downsample, formatHistory, meterFile, pruneFile, pruneSamples, readSamples, recordSample, reportAccounts, shareOfWeek, shareText,
   type CostBuckets, type MeterSample,
 } from '../src/lib/claude/plan-meter.ts'
 import { recordPlanMeter } from '../src/commands/plan-meter-record.ts'
@@ -182,9 +182,18 @@ describe('samples from a worker', () => {
   test('the worker sends only samples after its watermark, oldest first, meter fields only', () => {
     const h = home()
     recordSample(h, sample(T0, 5)); recordSample(h, sample(T0 + 60_000, 6))
-    expect(samplesToSend(h, 0).map(s => s.sevenDayPct)).toEqual([5, 6])
-    expect(samplesToSend(h, T0).map(s => s.sevenDayPct)).toEqual([6])
-    expect(Object.keys(samplesToSend(h, 0)[0]!)).not.toContain('computer')
-    expect(samplesToSend(h, T0 + 60_000)).toEqual([])
+    expect(samplesToSend(h, 0, 'demo-host').map(s => s.sevenDayPct)).toEqual([5, 6])
+    expect(samplesToSend(h, T0, 'demo-host').map(s => s.sevenDayPct)).toEqual([6])
+    expect(Object.keys(samplesToSend(h, 0, 'demo-host')[0]!)).not.toContain('computer')
+    expect(samplesToSend(h, T0 + 60_000, 'demo-host')).toEqual([])
+  })
+
+  test('the worker never passes on samples another computer sent it, and a backlog goes oldest first, 20 at a time', () => {
+    const h = home()
+    recordRemoteSamples(h, 'demo-linux', [wire(T0, 7)], T0)
+    for (let i = 0; i < 25; i++) recordSample(h, sample(T0 + i * 60_000, i))
+    const first = samplesToSend(h, 0, 'demo-host')
+    expect(first.map(s => s.sevenDayPct)).toEqual([...Array(MAX_WIRE_SAMPLES).keys()])
+    expect(samplesToSend(h, Date.parse(first.at(-1)!.at), 'demo-host').map(s => s.sevenDayPct)).toEqual([20, 21, 22, 23, 24])
   })
 })
