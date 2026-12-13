@@ -12,6 +12,11 @@ export const scenes: Scene[] = [
   ...pair('broken-bot-crash-loop', 'An agent that keeps crashing: what it last said, and what to do', 'broken-bot', { ...page, path: '/bot/loopbot', ready: helps('crash-loop') }),
   ...pair('broken-bot-not-signed-in', 'An agent not signed in to Claude', 'broken-bot', { ...page, path: '/bot/signinbot', ready: helps('login') }),
   ...pair('broken-bot-channel-down', "An agent whose Telegram isn't connected", 'broken-bot', { ...page, path: '/bot/homebot', ready: helps('channel') }),
+  // Out of its plan: a warning, not an error. It clears by itself at the reset; the button goes to Usage.
+  ...pair('broken-bot-plan-limit', 'An agent out of its Claude plan until the reset: a "plan limit" banner that clears on its own, with a link to Usage', 'broken-bot', {
+    ...page, path: '/bot/helperbot', ready: `${drawn} && ${tabOpen()} && document.body.innerText.includes('Out of its Claude plan until 3:00 PM')`,
+    answer: { '**/api/bot/helperbot/state': { bot: 'helperbot', state: 'stuck', stuck: 'usage-limit', detail: 'Out of its Claude plan until 3:00 PM. Messages and schedules may fail until then.', fix: { text: 'This clears on its own. See Usage for plan limits.' }, channels: [{ name: 'web', health: 'connected' }] } },
+  }),
   ...pair('broken-bot-stopped', 'A stopped agent', 'broken-bot', { ...page, path: '/bot/sleepbot', ready: helps('stopped') }),
   // Fine: one line above the tabs, no banner.
   ...pair('broken-bot-healthy', 'A healthy agent: no banner', 'broken-bot', {

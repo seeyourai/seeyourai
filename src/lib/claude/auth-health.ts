@@ -109,6 +109,8 @@ export interface AuthState {
   v: 1
   outage: Outage | null
   pendingRecovery: PendingRecovery | null
+  /** Retained through an early successful turn so the same reset window is announced only once. */
+  usageLimit?: Outage & { resetsAt: string | null; chatAlerted: boolean }
 }
 
 const EMPTY_STATE: AuthState = { v: 1, outage: null, pendingRecovery: null }

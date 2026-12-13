@@ -108,7 +108,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
       {/* In the agent canvas's frame (embed.ts) the tab is the content: the pane's own header says whose it is. */}
       {!embed && (
         <>
-          <BotPageTitle bot={bot} name={inv?.bot ?? bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined}
+          <BotPageTitle bot={bot} name={inv?.bot ?? bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state, live.state.stuck)] : undefined}
             description={mine?.description} runs={<BotRuns bot={mine} />} menu={<ConnectedBotPageMenu {...menuConfig} />} />
           {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
           <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />

@@ -8,6 +8,7 @@ import { trustDialogHint } from './trust-dialog.ts'
 import { showsTurn } from '../claude/turn.ts'
 import { SAYS_NOT_SIGNED_IN, signInFix } from '../claude/sign-in.ts'
 import { exitsIn, lastWords, quoted } from './last-exit.ts'
+import { formatLocal, type AlertClock } from '../claude/auth-health.ts'
 
 export type StuckKind =
   | 'claude-missing'
@@ -21,6 +22,7 @@ export type StuckKind =
   | 'exits'
   | 'channels'
   | 'slow'
+  | 'usage-limit'
 
 export interface Readiness {
   /** asleep: put to sleep when idle (commands/idle-sleep.ts); its session waits to launch it again. */
@@ -30,6 +32,16 @@ export interface Readiness {
   detail: string
   /** What to do about it, when stuck. */
   fix?: { text: string; command?: string }
+}
+
+export function usageLimitReadiness(resetsAt: string | null, clock: AlertClock) {
+  const until = resetsAt ? formatLocal(resetsAt, clock) : 'the limit resets'
+  return {
+    state: 'stuck',
+    stuck: 'usage-limit',
+    detail: `Out of its Claude plan until ${until}. Messages and schedules may fail until then.`,
+    fix: { text: 'This clears on its own. See Usage for plan limits.' },
+  } satisfies Readiness
 }
 
 export interface Observed {

@@ -44,16 +44,18 @@ export function BotHelp({ s, trouble: t, reload }: { s: BotState; trouble: BotTr
   }
 
   return (
-    <Card className={cn('gap-0 p-4', t.kind === 'stopped' ? '' : 'border border-destructive/45 bg-destructive/7')} role="status" data-testid="bot-help" data-kind={t.kind}>
+    <Card className={cn('gap-0 p-4', t.kind === 'usage-limit' ? 'border border-warn/45 bg-warn/7' : t.kind === 'stopped' ? '' : 'border border-destructive/45 bg-destructive/7')} role="status" data-testid="bot-help" data-kind={t.kind}>
       <div className="mb-1 flex flex-wrap items-baseline gap-2">
-        <Badge variant={t.kind === 'stopped' ? 'dashed' : 'destructive'} className="bot-tag">{t.kind === 'stopped' ? 'stopped' : 'needs you'}</Badge>
+        <Badge variant={t.kind === 'stopped' ? 'dashed' : t.kind === 'usage-limit' ? 'warn' : 'destructive'} className="bot-tag">{t.kind === 'stopped' ? 'stopped' : t.kind === 'usage-limit' ? 'plan limit' : 'needs you'}</Badge>
         <b className="text-[15px]">{w.title}</b>
       </div>
       {w.lines.map(l => <p key={l} className="small wrap mt-1.5 mb-0 leading-[1.45]">{l}</p>)}
       {/* What to run, when there is no screen of its own to do it on (Claude Code not installed). */}
       {t.fix?.command && !ON_SCREEN.has(t.kind) && <Command>{t.fix.command}</Command>}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button disabled={busy} onClick={help}>{busy ? (t.action === 'start' ? 'Starting…' : 'Restarting…') : w.button}</Button>
+        {t.action === 'usage'
+          ? <Button asChild variant="outline"><Link to="/usage">{w.button}</Link></Button>
+          : <Button disabled={busy} onClick={help}>{busy ? (t.action === 'start' ? 'Starting…' : 'Restarting…') : w.button}</Button>}
         {ON_SCREEN.has(t.kind) && <Button asChild variant="outline"><Link to={`/terminal?bot=${encodeURIComponent(s.bot)}`}>Open its terminal</Link></Button>}
       </div>
       {said && <p className="small muted mt-1.5 mb-0 leading-[1.45]">{said}</p>}

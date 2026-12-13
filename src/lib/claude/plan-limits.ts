@@ -332,6 +332,22 @@ export async function planLimits(opts: PlanLimitsOpts = {}): Promise<PlanLimitsR
   }
 }
 
+/** The last reset among exhausted windows that could have caused the failed turn. */
+export function exhaustedPlanReset(plan: PlanLimitsResult, failedAt: string): string | null {
+  if (!plan.ok) return null
+  const windows = [plan.fiveHour, plan.sevenDay, ...(plan.limits ?? []).filter(l => !l.model || l.active)]
+  let reset = Date.parse(failedAt)
+  let found: string | null = null
+  for (const w of windows) {
+    const ms = Date.parse(w.resetsAt ?? '')
+    if (w.pct >= 100 && ms > reset) {
+      reset = ms
+      found = w.resetsAt
+    }
+  }
+  return found
+}
+
 export function untilReset(iso: string | null, now = Date.now()): string {
   if (!iso) return ''
   const ms = Date.parse(iso) - now

@@ -3,7 +3,9 @@
 
 import { sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { join } from 'node:path'
-import { classify, classifyOtherTool, logSince, type Observed, type Readiness } from '../lib/bot/bot-readiness.ts'
+import { classify, classifyOtherTool, logSince, usageLimitReadiness, type Observed, type Readiness } from '../lib/bot/bot-readiness.ts'
+import { alertClock, authWatchEnabled } from '../lib/claude/auth-health.ts'
+import { readAuthState } from './auth-health-check.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
 import { AGY_SCREEN_SAYS, agyScreenOf } from '../lib/harness/antigravity.ts'
 import { CODEX_SCREEN_SAYS, codexScreenOf } from '../lib/harness/codex.ts'
@@ -132,7 +134,8 @@ export async function botNow(bot: DeclaredBot, deps: ReadyDeps = {}): Promise<Bo
   const up = await (deps.hasSession ?? hasSession)(bot.session)
   const created = up ? await (deps.sessionCreated ?? sessionCreated)(bot.session) : null
   const createdMs = created ? Date.parse(created) : null
-  const ageSec = createdMs === null ? null : Math.max(0, Math.round(((deps.now ?? Date.now)() - createdMs) / 1000))
+  const now = (deps.now ?? Date.now)()
+  const ageSec = createdMs === null ? null : Math.max(0, Math.round((now - createdMs) / 1000))
   const tool = harnessOf(bot.raw).harness
   if (tool.kind !== 'claude-code') {
     const log = up ? logSince(tailFile(bot.raw.LOG_FILE ? expandTilde(bot.raw.LOG_FILE) : join(bot.dir, '.watchdog', 'harness.log')), createdMs) : ''
@@ -146,10 +149,14 @@ export async function botNow(bot: DeclaredBot, deps: ReadyDeps = {}): Promise<Bo
     } as const : null
     return { ...classifyOtherTool({ bot: bot.name, sessionUp: up, ...(missing ? { missingBinary: missing } : {}), log, label: tool.label, ownScreen }), session: bot.session, ageSec, channels: [] }
   }
+  const auth = up && authWatchEnabled(bot.raw) ? await readAuthState({ stateDir: join(bot.dir, '.watchdog') }) : null
+  const limit = auth?.usageLimit
+  const limited = limit && limit.key === auth?.outage?.key && auth.outage.kind === 'rate_limit'
+    && (!limit.resetsAt || Date.parse(limit.resetsAt) > now) ? usageLimitReadiness(limit.resetsAt, alertClock(bot.raw)) : null
   // Put to sleep when idle (idle-sleep.ts): the session waits, with no agent in it, and that is fine.
   const sleep = up ? sleepStateOf(bot.dir) : 'awake'
   if (sleep === 'asleep' || sleep === 'sleeping') {
-    return { state: 'asleep', detail: SLEEPING_SAYS, session: bot.session, ageSec, channels: [] }
+    return { ...(limited ?? { state: 'asleep', detail: SLEEPING_SAYS }), session: bot.session, ageSec, channels: [] }
   }
   if (sleep === 'waking') return { state: 'starting', detail: 'Waking up.', session: bot.session, ageSec, channels: [] }
   const channels = up ? await (deps.channels ?? observedChannels)(bot) : expectedChannels(bot).map(c => ({ name: c.name, health: 'not-connected' as const }))
@@ -162,7 +169,9 @@ export async function botNow(bot: DeclaredBot, deps: ReadyDeps = {}): Promise<Bo
     channels,
     log: up ? logSince(tailFile(bot.raw.LOG_FILE ? expandTilde(bot.raw.LOG_FILE) : join(bot.dir, '.watchdog', 'harness.log')), createdMs) : '',
   }
-  return { ...classify(o), session: bot.session, ageSec, channels: channels.map(c => ({ name: c.name, health: c.health })) }
+  const readiness = classify(o)
+  const verdict = limited && (readiness.state === 'ready' || readiness.state === 'starting' || readiness.stuck === 'channels' || readiness.stuck === 'slow') ? limited : readiness
+  return { ...verdict, session: bot.session, ageSec, channels: channels.map(c => ({ name: c.name, health: c.health })) }
 }
 
 /** Poll until it is ready, stuck or stopped, or the time is up. */

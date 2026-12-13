@@ -104,10 +104,9 @@ export async function tickOne(
   // the process alive and the pane responsive while every turn — DMs and ticks
   // alike — comes back as an error record, and every alert path that runs
   // through Claude goes silent with it.
-  // Reads the transcript and alerts over the Telegram HTTP API, so it
-  // works precisely when Claude doesn't — see auth-health-check.ts.
+  // Reads the transcript and delivers notices directly from the harness.
   try {
-    await authHealthCheck(ctx, log)
+    await authHealthCheck(ctx, log, { now })
   } catch {
     await log('auth-health-check failed')
   }

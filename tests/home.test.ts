@@ -50,6 +50,17 @@ const peer = (name: string, o: Partial<Peer> = {}): Peer =>
   ({ name, ip: '100.64.0.9', os: 'macOS', online: true, reachable: true, self: false, version: 'x', rttMs: 3, hostname: name, port: 4300, bots: [], ...o })
 const state = (bot: string, s: BotState['state'], o: Partial<BotState> = {}): BotState => ({ bot, state: s, detail: `${bot} detail`, channels: [], ...o })
 
+test('the agent row and Home notice show its plan limit', () => {
+  const verdict = state('helperbot', 'stuck', { stuck: 'usage-limit', detail: 'Out of its Claude plan until 3:00 PM.' })
+  const html = renderToStaticMarkup(createElement(BotRow, { b: local('helperbot'), state: verdict, now: new Date(T0) }))
+  expect(html).toContain('Plan limit')
+  expect(html).toContain(verdict.detail)
+  expect(needsYouItems([verdict], b => botTabHref(b, 'settings'))).toMatchObject([{
+    title: 'helperbot reached its Claude plan limit', detail: verdict.detail, tone: 'warn',
+    action: { label: 'View usage', href: '/usage' },
+  }])
+})
+
 // ---------------------------------------------------------------- the server's last line
 
 describe('a bot\'s last chat line (server)', () => {
@@ -203,9 +214,9 @@ describe('the list, by computer', () => {
 // ---------------------------------------------------------------- status and "Needs you"
 
 describe('one status vocabulary', () => {
-  test('the four words and their colours, and Offline for a computer that is not answering', () => {
+  test('the status labels and their colours', () => {
     expect(Object.fromEntries(Object.entries(BOT_STATUS).map(([k, v]) => [k, `${v.word}/${v.tone}`]))).toEqual({
-      online: 'Online/ok', needs: 'Needs you/err', starting: 'Starting/warn', stopped: 'Stopped/off', offline: 'Offline/off', sleeping: 'Sleeping/off',
+      online: 'Online/ok', needs: 'Needs you/err', starting: 'Starting/warn', stopped: 'Stopped/off', offline: 'Offline/off', sleeping: 'Sleeping/off', limited: 'Plan limit/warn',
     })
     expect(statusOf(local('a'), state('a', 'asleep'))).toBe('sleeping')
     expect(statusOf({ ...local('a'), sleep: 'asleep' })).toBe('sleeping')
