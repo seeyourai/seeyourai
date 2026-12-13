@@ -454,7 +454,7 @@ describe('a push subscription remembers its session', () => {
 
   test('subscribing stores the route\'s session key, not anything the browser sends', async () => {
     const got: (string | undefined)[] = []
-    const push = { publicKey: () => 'k', subscribe: (_s: unknown, _h?: string | null, k?: string) => { got.push(k); return true }, notifyHandles: async () => 0, unsubscribe: () => true, count: () => 0, deliver: async () => {}, start() {}, stop() {} }
+    const push = { publicKey: () => 'k', subscribe: (_s: unknown, _h?: string | null, k?: string) => { got.push(k); return true }, notifyHandles: async () => 0, unsubscribe: () => true, count: () => 0, dropSessions: () => 0, deliver: async () => {}, start() {}, stop() {} }
     const body = JSON.stringify({ subscription: { endpoint: 'https://push.example.com/x', keys: { p256dh: 'p', auth: 'a' }, session: 'forged' } })
     const req = new Request('http://demo-host:4300/api/push/subscribe', { method: 'POST', headers: { 'content-type': 'application/json' }, body })
     await pushRoutes(req, new URL(req.url), { access: 'full', via: 'session', signIn: true, sessionKey: 'digest-1' }, { push })

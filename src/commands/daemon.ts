@@ -415,7 +415,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const joinEndpoint = probedEndpoint(async () => (quietChecks = 0, workerServer?.port || (await startWorkerPort()))
     ? workerEndpoint({ authDirPath: authDir(opts.seeyouraiHome), tailnet: opts.tailnet ?? localTailnet, port: workerServer!.port! })()
     : { error: workerWaiting ?? 'this computer is not serving workers (its worker port is off or did not start; see the dashboard log)' }, opts.workerProbe ?? probeCert)
-  // Open chats and terminals by session: signing a device out ends its own, now.
+  // Open chats and terminals by session: signing a device out ends its own, now. A person's chats too: the owner changing a person's
+  // agents or name (commands/people-routes) ends each of their devices' chats this way, and the sweep re-asks the gate at once.
   const chatWs = chatWebSocketHandler()
   // Then every other kind (agent-browser live view, remote chats) is asked again whether it is still admitted, at once.
   const sessionSockets = { closeHandle: (handle: string, why: string) => { const n = terminals.closeHandle(handle, why) + chatWs.closeHandle(handle, why); void sweepSockets(); return n } }
@@ -445,6 +446,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   const gate = createGate({
     authDirPath: authDir(opts.seeyouraiHome),
+    botsHome: opts.seeyouraiHome ?? defaultHarnessHome(),
     peerAccess,
     loginOnly,
     verifyHost,

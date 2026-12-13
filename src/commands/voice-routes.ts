@@ -1,6 +1,7 @@
 // Voice for /talk: what speech is installed, audio to text and text to audio, all
 // through one voice service per server (lib/voice/voice.ts).
 
+import { memberDeniedResponse } from '../lib/access/member-policy.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import { parseRemoteBot } from '../lib/channels/remote-bots.ts'
 import { appendSpeed, cleanSpeed, readSpeeds, SPEED_BOT, speedFile, speedReport } from '../lib/voice/call-speed-log.ts'
@@ -43,7 +44,7 @@ export function botNames(o: { botsDir?: string; seeyouraiHome?: string }): () =>
   }
 }
 
-export async function voiceRoutes(req: Request, url: URL, _ctx: RouteCtx, o: VoiceOpts): Promise<Response | null> {
+export async function voiceRoutes(req: Request, url: URL, ctx: RouteCtx, o: VoiceOpts): Promise<Response | null> {
   // --- Voice for /talk (lib/voice/voice.ts). After the enforcement block and not in
   // MACHINE_PATHS: transcription is the first half of driving a bot, so it gets
   // the same perimeter and login as /api/chat/*.
@@ -68,7 +69,10 @@ export async function voiceRoutes(req: Request, url: URL, _ctx: RouteCtx, o: Voi
         let remoteBot: string | null = null
         try { remoteBot = bot ? parseRemoteBot(bot)?.bot ?? null : null } catch { remoteBot = null }
         const hint = remoteBot ?? bot
-        const local = await o.roster()
+        // A member's hint names only their own agents: the roster is the vocabulary whisper hears, and it must not list the others.
+        const member = ctx.scope === 'member' ? new Set(ctx.person?.agents ?? []) : null
+        if (member && (!bot || !member.has(bot))) return memberDeniedResponse()
+        const local = (await o.roster()).filter(n => !member || member.has(n))
         const result = await o.voice.transcribe(audio, req.headers.get('content-type'), {
           ...(url.searchParams.get('early') === '1' ? { early: true, signal: req.signal } : {}),
           bot: hint,

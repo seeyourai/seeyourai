@@ -30,6 +30,11 @@ import { isLoginOnlyPeer, type LoginOnlyOpts, type RequestAccess } from './login
 import { isTailnet, judgePeer, normalizeIp, refusalResponse, type PeerAccessOpts } from './peer-access.ts'
 import { isEnrollCall, isWorkerPath, type WorkerVerifier } from '../jobs/worker-auth.ts'
 import { asWorker } from './mail-trust.ts'
+import { memberAllows, memberDeniedResponse } from './member-policy.ts'
+import { personAgentsNow } from './people.ts'
+import { readBotNames } from '../bot/bot-username.ts'
+import { statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 export type Admitted = {
   access: RequestAccess
@@ -45,8 +50,10 @@ export type Admitted = {
   profile?: AccessProfile
   /** Whether the Terminal tab is on. */
   terminal?: boolean
-  /** The session's scope (lib/access/scope-policy), when admitted via 'session'. */
+  /** The session's scope (lib/access/scope-policy), when admitted via 'session'. 'member' for a person's device (below). */
   scope?: SessionScope
+  /** Set exactly when `scope` is 'member': the person (lib/access/people) and the agents they may reach right now, by name. Read from the person on every request. */
+  person?: { id: string; name: string; agents: string[] }
   /** When this session was made by a PIN, password, passkey or recovery-code sign-in (not an approved device): the proof that it is the owner, and how old it is. */
   proofAt?: number
   /** Which session it is (the digest of its token: never the token), so something kept for it (a push subscription) can be checked against it later. */
@@ -69,6 +76,8 @@ export type GateDeps = {
   verifyHost: HostVerifier
   /** Which enrolled worker a /api/worker/* call is from (token + machine); absent = none can be. */
   verifyWorker?: WorkerVerifier
+  /** The seeyourai home whose `bots/` folder says which agents still exist (a person's agents are checked against it). Default: the folder above authDirPath. */
+  botsHome?: string
   /** The session token a request carries, if any. */
   tokenOf: (req: Request) => string | undefined
   /** A session was used (Access page: last seen). */
@@ -128,7 +137,7 @@ const toLogin = (url: URL, o: { confirm?: boolean } = {}) =>
 
 /** What a session that is too old at localhost keeps at the computer itself: everything but Terminal-level and Owner. */
 export const STALE_LOCAL_SCOPE: SessionScope = 'no-terminal'
-const RANK: Record<SessionScope, number> = { chat: 0, 'no-terminal': 1, full: 2, owner: 3 }
+const RANK: Record<SessionScope, number> = { member: -1, chat: 0, 'no-terminal': 1, full: 2, owner: 3 }
 const lowerOf = (a: SessionScope, b: SessionScope): SessionScope => (RANK[a] <= RANK[b] ? a : b)
 
 /** Signing in and confirming it is you: never refused for the session a browser already holds. The one-time link and its passkey steps only at this computer itself. */
@@ -141,6 +150,9 @@ export function isSignInRoute(path: string, directLocal: boolean, auth: AuthStat
 /** `held`: asked again for a socket already open, which was fresh when it opened: a localhost session's age is not held against it (revocation, sign-out and expiry still are). */
 export type GateOptions = { held?: boolean }
 
+/** How long a person's current agents are kept before the bots folder is read again (it is also re-read when the folder or the person changes). */
+const MEMBER_AGENTS_TTL_MS = 5_000
+
 export function createGate(d: GateDeps): (req: Request, url: URL, peer: string | null | undefined, o?: GateOptions) => Promise<GateResult> {
   const now = d.now ?? Date.now
   const log = d.log ?? ((l: string) => process.stderr.write(l + '\n'))
@@ -150,6 +162,21 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     if (!d.loopbackRisks) return Promise.resolve([])
     if (!risk || now() - risk.at >= RISK_TTL_MS || now() < risk.at) risk = { at: now(), list: d.loopbackRisks().catch(() => [] as string[]) }
     return risk.list
+  }
+
+  // The agents of a person that are still the same agents (people.personAgentsNow), kept briefly per person.
+  const botsHome = d.botsHome ?? dirname(d.authDirPath)
+  const memberCache = new Map<string, { at: number; names: string[] }>()
+  const memberAgentsNow = (person: { id: string; updatedAt: number; agents: { id: string; name: string }[] }): string[] => {
+    let mtime = 0
+    try { mtime = statSync(join(botsHome, 'bots')).mtimeMs } catch { /* no bots folder: no agents */ }
+    const key = `${person.id}|${person.updatedAt}|${mtime}`
+    const hit = memberCache.get(key)
+    if (hit && now() - hit.at >= 0 && now() - hit.at < MEMBER_AGENTS_TTL_MS) return hit.names
+    const names = personAgentsNow(person, readBotNames(botsHome))
+    if (memberCache.size > 200) memberCache.clear()
+    memberCache.set(key, { at: now(), names })
+    return names
   }
 
   /** Sign-in is on: what this caller proved, or the refusal. */
@@ -199,8 +226,17 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     if (ignored) sayDaily('ignored-widening', ignored)
     const peerAccess = peerAccessFor(auth, d.peerAccess)
     const token = d.tokenOf(req)
-    const sessionRec = token ? await sessionRecord(auth, token, now()) : null
+    const foundRec = token ? await sessionRecord(auth, token, now()) : null
+    // A person's device: the level is derived from the person, on every request. A person who is gone, or no longer a member,
+    // leaves no session at all (the cookie counts as an expired one).
+    const person = foundRec?.person ? (Object.hasOwn(auth.people ?? {}, foundRec.personId ?? '') ? auth.people![foundRec.personId!] : undefined) : undefined
+    const personOk = person?.role === 'member' ? person : undefined
+    const sessionRec = foundRec?.person && !personOk ? null : foundRec
+    // A person's cookie that no longer holds a member (the person is gone) is never read as "no cookie": with sign-in off or
+    // watching, that would let it through as the network (perimeter) with full access. It is unauthenticated, refused.
+    if (foundRec?.person && !personOk && mode !== 'on') return { response: isNavigation(req) ? toLogin(url) : refusalResponse() }
     const session = sessionRec ? token! : null
+    const member = sessionRec?.person && personOk ? { id: personOk.id, name: personOk.name, agents: memberAgentsNow(personOk) } : undefined
     // A session made at localhost has a cookie every localhost port is sent: once its sign-in is over 5 minutes old it
     // may not do the Terminal-level and Owner things until the person signs in again (route-kit asks them to confirm).
     // At the computer itself it keeps everything else (No Terminal, never more than it had): the person at the machine is
@@ -219,14 +255,24 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
       }
     }
     const staleLocal = !o?.held && !!sessionRec?.local && !(now() - sessionRec.createdAt >= 0 && now() - sessionRec.createdAt < FRESH_PROOF_MS)
-    const ownScope = sessionRec ? sessionScope(sessionRec, now()) : undefined
-    const scope: SessionScope | undefined = !ownScope ? undefined : !staleLocal ? ownScope : atComputer ? lowerOf(ownScope, STALE_LOCAL_SCOPE) : 'chat'
+    // A member's level is never lowered to nothing, raised, or relaxed by being at this computer: none of the rules below apply.
+    const ownScope = member ? ('member' as const) : sessionRec ? sessionScope(sessionRec, now()) : undefined
+    const scope: SessionScope | undefined = !ownScope ? undefined : member ? 'member' : !staleLocal ? ownScope : atComputer ? lowerOf(ownScope, STALE_LOCAL_SCOPE) : 'chat'
     const sessionKey = sessionRec ? await digest(token!) : undefined
-    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec?.method ? { sessionMethod: sessionRec.method } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}), ...(sessionRec?.local ? { local: true as const } : {}), ...(atComputer ? { atComputer: true as const } : {}) })
+    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(member ? { person: member } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec?.method ? { sessionMethod: sessionRec.method } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}), ...(sessionRec?.local ? { local: true as const } : {}), ...(atComputer ? { atComputer: true as const } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
       // Signing in, confirming it is you and the one-time link from \`seeyourai auth browser\` work whatever session the
       // browser already has: they are how a session that is too old, or too low, is replaced.
-      if (isSignInRoute(url.pathname, directLocal, auth)) return stamp({ access: 'full', via: 'session', signIn })
+      // (A member is not let by this widening: their own list names the sign-in surface, with its methods, and nothing else of it.)
+      if (!member && isSignInRoute(url.pathname, directLocal, auth)) return stamp({ access: 'full', via: 'session', signIn })
+      if (member) {
+        // NOTE: a member is stamped access 'full' (and scope 'member', with `person`): requireFull/hasFullAccess alone do NOT refuse
+        // them. The allowlist on this line is the guard; see the warning on hasFullAccess in commands/route-kit.ts.
+        if (memberAllows({ personId: member.id, agents: member.agents }, req.method, url)) return stamp({ access: 'full', via: 'session', signIn })
+        // A page loaded in the address bar goes to the messenger, never to JSON or the sign-in page.
+        if (isNavigation(req)) return { response: new Response(null, { status: 302, headers: { location: '/', 'cache-control': 'no-store' } }) }
+        return { response: memberDeniedResponse() }
+      }
       if (scope && scope !== 'owner' && !scopeAllows(scope, req.method, url.pathname)) {
         // A page loaded in the address bar is never answered with raw JSON: it goes to the sign-in page, which asks to confirm.
         if (isNavigation(req)) return { response: toLogin(url, { confirm: true }) }
@@ -280,7 +326,7 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
         await d.touched?.(session)
         // At the computer itself a session that is too old, or below Full, never leaves the person with less than no
         // cookie at all would: they are let in as the network lets everyone here in.
-        if (!(atComputer && (staleLocal || lowerOf(scope!, 'full') !== 'full'))) return admitSession(false)
+        if (member || !(atComputer && (staleLocal || lowerOf(scope!, 'full') !== 'full'))) return admitSession(false)
         if (isSignInRoute(url.pathname, directLocal, auth)) return admitSession(false)
         // Still a session the browser holds (its key stays, so /api/access offers Sign out); its scope does not lower this.
         return { ...stamp({ access: 'full', via: 'perimeter', signIn: false }), scope: undefined }

@@ -6,7 +6,8 @@ import { adminEnroll, adminShow } from '../commands/admin.ts'
 import { authBrowser, authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authOwner, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
 import { daemonTlsServing } from '../lib/access/daemon-proof.ts'
 import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS } from '../lib/access/scope-policy.ts'
-import { authDir } from '../lib/access/auth-store.ts'
+import { authDir, loadAuth } from '../lib/access/auth-store.ts'
+import { findPerson } from '../lib/access/people.ts'
 import { createDeviceRequestStore } from '../lib/access/device-requests.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME } from './context.ts'
 import { askHidden } from './prompt.ts'
@@ -18,7 +19,7 @@ const auth: Command = {
   help: [
     '  seeyourai auth [status|pin [--off]|require on|off|watch|enroll|password|recovery|remove NAME|logout-all]  [whole computer]',
     '  seeyourai auth hosts [add NAME [--chat] | remove NAME]   other hosts that may mail (with --chat: also chat with) the agents here when sign-in is required',
-    '  seeyourai auth devices [approve CODE [--scope owner|full|no-terminal|chat] | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
+    '  seeyourai auth devices [approve CODE [--scope owner|full|no-terminal|chat | --person PERSON] | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
     '  seeyourai auth owner [grant ID | revoke ID | revoke --all]   who is Owner; make a device Owner (30 days, https only); sign Owner devices out at once',
     "  seeyourai auth browser   a one-time link (2 minutes) to sign in this Mac's own browser and add a Touch ID passkey for localhost",
     '  seeyourai auth short-signin [add IP [LABEL] | remove IP | init]   devices whose sign-ins last 2 hours',
@@ -39,7 +40,7 @@ const auth: Command = {
  * recovery code. Touch ID is for approving or removing a device and nothing else: anything that
  * sets or changes a secret, or loosens who can get in, needs a secret typed.
  */
-export async function touchIdActionFor(sub: string, positionals: string[], scope: string | undefined, deps: { seeyouraiHome: string }): Promise<string | null> {
+export async function touchIdActionFor(sub: string, positionals: string[], scope: string | undefined, deps: { seeyouraiHome: string }, person?: string): Promise<string | null> {
   if (sub === 'browser') return "set up sign-in for this Mac's browser"
   if (sub === 'owner') {
     const verb = positionals[1]
@@ -57,12 +58,19 @@ export async function touchIdActionFor(sub: string, positionals: string[], scope
   const r = (await createDeviceRequestStore(authDir(deps.seeyouraiHome)).list(Date.now()).catch(() => [])).filter(x => x.id === target || x.code.toUpperCase() === asked)
   if (r.length !== 1) return null
   const calling = `code ${r[0]!.code} calling itself "${(r[0]!.name || r[0]!.device).slice(0, 60)}" (its own name for itself)`
+  // For a person: their name and agents come before the name the device chose, so that name cannot pose as the person.
+  if (verb === 'approve' && person !== undefined) {
+    const state = await loadAuth(authDir(deps.seeyouraiHome))
+    const p = findPerson(state, person)
+    if (!p || 'ambiguous' in p) return null
+    return `let in, for ${p.name} (only ${p.agents.map(a => a.name).join(', ') || 'no agents'}), the device with ${calling}`
+  }
   // The scope comes before the name the device chose, so that name cannot pose as the scope.
   return verb === 'deny' ? `deny the device with ${calling}` : `let in, with ${SCOPE_LABELS[isSessionScope(scope) ? scope : DEFAULT_DEVICE_SCOPE]}, the device with ${calling}`
 }
 
 async function cmdAuth(args: string[]): Promise<void> {
-  const { positionals, bools, values } = parseArgs(args, { boolFlags: ['clear', 'off', 'chat', 'all'], valueFlags: ['scope'] })
+  const { positionals, bools, values } = parseArgs(args, { boolFlags: ['clear', 'off', 'chat', 'all'], valueFlags: ['scope', 'person'] })
   const sub = positionals[0] ?? 'status'
   // Where to finish enrolling (passkeys need the HTTPS name); null = cannot register one here.
   const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
@@ -80,7 +88,7 @@ async function cmdAuth(args: string[]): Promise<void> {
     || (sub === 'short-signin' && positionals.length === 1)
     || ((sub === 'profile' || sub === 'terminal' || sub === 'remote-signin' || sub === 'https-only') && positionals.length === 1))
   if (changes) {
-    const why = await ownerAtTerminal(deps, cliOwnerTerminal(), await touchIdActionFor(sub, positionals, values.scope, deps), { sheetAlways: sub === 'browser' })
+    const why = await ownerAtTerminal(deps, cliOwnerTerminal(), await touchIdActionFor(sub, positionals, values.scope, deps, values.person), { sheetAlways: sub === 'browser' })
     if (why) { process.stderr.write(why); process.exit(1) }
   }
   switch (sub) {
@@ -155,7 +163,8 @@ async function cmdAuth(args: string[]): Promise<void> {
         const what = positionals[2] ?? die(`usage: seeyourai auth devices ${positionals[1]} <code>`)
         const rawScope = values.scope
         if (rawScope !== undefined && !isSessionScope(rawScope)) die("usage: --scope must be 'owner', 'full', 'no-terminal', or 'chat'")
-        const r = await authDeviceDecide(what, positionals[1] === 'approve' ? 'approved' : 'denied', deps, rawScope)
+        if (values.person !== undefined && (rawScope !== undefined || positionals[1] !== 'approve')) die('usage: --person goes with approve, and not with --scope: a person\'s device has no level of its own')
+        const r = await authDeviceDecide(what, positionals[1] === 'approve' ? 'approved' : 'denied', deps, rawScope, values.person)
         process.stdout.write(r.text)
         if (!r.ok) process.exitCode = 1
         return

@@ -5,7 +5,8 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
-import { authDir, checkSession, loadAuth, signInMode } from '../lib/access/auth-store.ts'
+import { memberAllows, memberDeniedResponse } from '../lib/access/member-policy.ts'
+import { anySession, authDir, checkSession, loadAuth, signInMode } from '../lib/access/auth-store.ts'
 import type { RosterOpts } from '../lib/bot/bot-roster.ts'
 import { clientAddress } from '../lib/access/caller.ts'
 import { notifierFromEnv, type DeviceNotifier } from '../lib/access/device-notifier.ts'
@@ -48,11 +49,14 @@ import { chatFeedFor, type ChatFeed } from './chat-feed.ts'
 import { notifyRoutes } from './notify-routes.ts'
 import { createPush, type PushDeps, type PushService } from './push.ts'
 import { sessionScope } from '../lib/access/scope-policy.ts'
+import { personAgentNamesNow } from '../lib/access/people.ts'
+import { memberRoutes } from './member-routes.ts'
 import { pushRoutes } from './push-routes.ts'
 import { sessionHandleOf } from './session-handle.ts'
 import { botEnvPath, botRefs, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
+import { peopleRoutes } from './people-routes.ts'
 import { insightRoutes } from './insight-routes.ts'
 import { historyRoutes } from './history-routes.ts'
 import { loginPage } from './login-page.ts'
@@ -265,7 +269,11 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
       if (!(await checkSession(authState, token ?? null))) return Response.json({ error: 'sign-in is required', login: '/login' }, { status: 401 })
     }
-    if (ctx.scope && ctx.scope !== 'owner' && !scopeAllows(ctx.scope, req.method, url.pathname)) {
+    // A member is held to its own list (lib/access/member-policy): the person and their agents come from the gate, so
+    // without them (used with no gate) a member is refused everything.
+    if (ctx.scope === 'member') {
+      if (!ctx.person || !memberAllows({ personId: ctx.person.id, agents: ctx.person.agents }, req.method, url)) return memberDeniedResponse()
+    } else if (ctx.scope && ctx.scope !== 'owner' && !scopeAllows(ctx.scope, req.method, url.pathname)) {
       return scopeDeniedResponse(ctx.scope, req.method, url.pathname, ctx.signInHave)
     }
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
@@ -285,6 +293,11 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // How locked this computer is, and the owner's switches (access-routes.ts).
     {
       const r = await accessRoutes(req, url, ctx, { terminals: opts.terminals, ownerNotices: opts.ownerNotices, seeyouraiHome: opts.seeyouraiHome, peerAccess: opts.peerAccess, tlsServing: opts.tlsServing, pinGuard, placeIp: clientAddress(req, ctx.peerIp) })
+      if (r) return r
+    }
+    // People the owner lets in (people-routes.ts): owner only.
+    {
+      const r = await peopleRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, seen: opts.deviceSeen, terminals: opts.terminals, push, extraHosts })
       if (r) return r
     }
     // Device approval: request/status (login surface) and the owner's side.
@@ -352,6 +365,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await releaseNotesRoutes(req, url, ctx, { deps: opts.releaseNotes })) ??
       (await speechRoutes(req, url, ctx, speech)) ??
       (await applogRoutes(req, url, ctx, opts)) ??
+      (await memberRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, hasSession: opts.hasSession, voice, push })) ??
       (await staticRoutes(req, url, ctx, opts))
     )
   }
@@ -414,8 +428,10 @@ export function localWorkerCommands(o: { seeyouraiHome?: string }): WorkerComman
 export function sessionsOf(dir: string): PushDeps['sessions'] {
   return async key => {
     const auth = await loadAuth(dir)
-    const rec = Object.hasOwn(auth.sessions, key) ? auth.sessions[key] : undefined
+    const rec = anySession(auth, key)
     if (!rec || rec.expiresAt <= Date.now()) return { live: false, answers: false }
+    // A person's device is signed in, and never answers an agent's prompt.
+    if (rec.person) return { live: true, answers: false }
     const scope = sessionScope(rec)
     return { live: true, answers: signInMode(auth) === 'on' && (scope === 'full' || scope === 'owner') }
   }
@@ -423,7 +439,16 @@ export function sessionsOf(dir: string): PushDeps['sessions'] {
 
 /** Web Push over this computer's own chat feed; its keys and subscriptions live in <home>/push. */
 export function localPush(o: { seeyouraiHome?: string }, feed: ChatFeed): PushService {
-  return createPush({ dir: join(homeOf(o), 'push'), feed, log: l => console.error(`daemon: ${l}`), sessions: sessionsOf(authDir(o.seeyouraiHome)) })
+  return createPush({ dir: join(homeOf(o), 'push'), feed, log: l => console.error(`daemon: ${l}`), sessions: sessionsOf(authDir(o.seeyouraiHome)), people: peopleOf(o.seeyouraiHome) })
+}
+
+/** A person NOW, for push: the agents they may still reach, or null when they are gone or no longer a member. */
+export function peopleOf(seeyouraiHome?: string): NonNullable<PushDeps['people']> {
+  return async id => {
+    const auth = await loadAuth(authDir(seeyouraiHome))
+    const p = Object.hasOwn(auth.people ?? {}, id) ? auth.people![id] : undefined
+    return p?.role === 'member' ? { agents: personAgentNamesNow(p, homeOf({ seeyouraiHome })) } : null
+  }
 }
 
 async function applogRoutes(req: Request, url: URL, _ctx: RouteCtx, o: { seeyouraiHome?: string }): Promise<Response | null> {

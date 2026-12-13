@@ -11,4 +11,4 @@ export const levelInfo = (v: SessionScope): LevelInfo => ({ value: v, label: SCO
 export const GRANTABLE_LEVELS: readonly LevelInfo[] = (['no-terminal', 'chat', 'full'] as const).map(levelInfo)
 
 /** The level a session row shows: a session the server did not label is Owner only when it signed in (older daemons sent none). */
-export const levelOf = (scope: unknown): SessionScope => (scope === 'owner' || scope === 'no-terminal' || scope === 'chat' || scope === 'full' ? scope : 'full')
+export const levelOf = (scope: unknown): Exclude<SessionScope, 'member'> => (scope === 'owner' || scope === 'no-terminal' || scope === 'chat' || scope === 'full' ? scope : 'full')

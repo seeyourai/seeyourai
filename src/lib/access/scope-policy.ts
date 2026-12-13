@@ -10,12 +10,17 @@
 //   - 'no-terminal' : everything except Terminal (and owner-only trust changes)
 //   - 'chat'        : view the dashboard and chat with agents; no settings, no restarts,
 //                     no config/BOT_CMD/schedules/file writes, no Terminal
+//   - 'member'      : a person the owner approved a device for (lib/access/people): their own chats with
+//                     their own agents and nothing else. DERIVED by the gate from the person, never
+//                     stored on a session and never accepted from disk. Its allowlist is not this file's
+//                     but lib/access/member-policy; scopeAllows() here refuses a member everything.
 //
 // Limited scopes ('no-terminal' and 'chat') are enforced with an ALLOWLIST:
 // any route not explicitly classified here is DENIED by default.
 
-export type SessionScope = 'owner' | 'full' | 'no-terminal' | 'chat'
+export type SessionScope = 'owner' | 'full' | 'no-terminal' | 'chat' | 'member'
 
+/** The levels a session can be stored with. 'member' is deliberately not here: it is only ever derived from a person. */
 export const SESSION_SCOPES: readonly SessionScope[] = ['owner', 'full', 'no-terminal', 'chat']
 /** What a plain level change may set. Owner is not here: a device becomes Owner only through the grant flow (lib/access/owner-grant), which asks for a fresh proof. */
 export const GRANTABLE_SCOPES: readonly SessionScope[] = ['full', 'no-terminal', 'chat']
@@ -26,6 +31,7 @@ export const SCOPE_LABELS: Record<SessionScope, string> = {
   full: 'Full',
   'no-terminal': 'No Terminal',
   chat: 'Chat only',
+  member: 'Member',
 }
 
 /** GitHub's name for each level, shown in grey beside ours. */
@@ -34,6 +40,7 @@ export const SCOPE_GITHUB_NAMES: Record<SessionScope, string> = {
   full: 'Maintain',
   'no-terminal': 'Write',
   chat: 'Read',
+  member: 'Triage',
 }
 
 /** One line on what each level means, for the Access page and wherever a level is picked. */
@@ -42,9 +49,11 @@ export const SCOPE_MEANINGS: Record<SessionScope, string> = {
   full: 'Everything an agent can do: Terminal, launch command, secrets, permission prompts',
   'no-terminal': 'Runs agents and changes settings, but has no Terminal',
   chat: 'Talks to agents and reads the dashboard, nothing else',
+  member: 'Talks with the agents the owner chose, in their own chats, and nothing else',
 }
 
-export function isSessionScope(v: unknown): v is SessionScope {
+/** A level a session may be stored with. NOT 'member': that is derived from a person, and a stored 'member' is refused (it reads as the lowest level). */
+export function isSessionScope(v: unknown): v is Exclude<SessionScope, 'member'> {
   return v === 'owner' || v === 'full' || v === 'no-terminal' || v === 'chat'
 }
 
@@ -63,7 +72,9 @@ export const FRESH_PROOF_MS = 5 * 60 * 1000
  * stored its scope, so one at Full stays Full (it can no longer approve others). An approved device
  * record with no scope (older) is Full, never Owner.
  */
-export function sessionScope(s: { scope?: unknown; kind?: unknown; ownerUntil?: unknown } | null | undefined, now: number = Date.now()): SessionScope {
+export function sessionScope(s: { scope?: unknown; kind?: unknown; ownerUntil?: unknown; person?: unknown } | null | undefined, now: number = Date.now()): SessionScope {
+  // A person's session (read from personSessions, lib/access/auth-store) is always a member, whatever else it says.
+  if (s?.person === true) return 'member'
   // A device raised to Owner is Owner for 30 days, then Full until it signs in again.
   if (s?.scope === 'owner' && typeof s.ownerUntil === 'number' && now >= s.ownerUntil) return 'full'
   if (isSessionScope(s?.scope)) return s.scope
@@ -104,6 +115,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   // ---- Owner-only trust / device routes: 'owner' only. MCP and the agent browser stay at 'full'. ----
   { minScope: 'owner', methods: ['GET', 'POST', 'DELETE'], match: /^\/api\/access\/hosts(?:\/[^/]+)?$/, label: 'computers let in' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/access\/(?:profile|terminal|remote-signin|https-only|require-signin|pin|logout-all|recovery-code)$/, label: 'access trust settings' },
+  { minScope: 'owner', methods: ['GET', 'POST'], match: /^\/api\/people(?:\/per_[a-z2-7]{26}(?:\/remove)?)?$/, label: 'people the owner lets in' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/devices\/(?:approve|deny|revoke|revoke-owners|grant-owner|remove-local-passkey|capability|scope|rename|short-signin\/(?:add|remove|init))$/, label: 'device management' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/brain-changes\/c-[0-9a-f]{8}\/(?:accept|decline|promote)$/, label: 'the agent\'s brain changes' },
   { minScope: 'owner', methods: ['GET'], match: /^\/api\/brain-changes\/held$/, label: 'memory held for the owner' },
@@ -134,6 +146,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
 
   // ---- Read-only dashboard & agent views: 'chat' ----
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/access$/, label: 'access summary' },
+  { minScope: 'chat', methods: ['GET'], match: /^\/api\/me$/, label: 'who I am and my agents' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:bots|fleet|identity|machine|ai-setup|bot-inventory|bot-skill-sources)$/, label: 'fleet and machine info' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:activity|usage|plan-meter|telemetry|capacity|capacity\/plan|links)$/, label: 'dashboard telemetry' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:harness\/releases|harness\/update|android\/latest|android\/apk)$/, label: 'release and app info' },
@@ -182,6 +195,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
 ]
 
 const SCOPE_RANK: Record<SessionScope, number> = {
+  member: -1,
   chat: 0,
   'no-terminal': 1,
   full: 2,
@@ -199,6 +213,8 @@ export function classifyRoute(method: string, pathname: string): SessionScope | 
 
 export function scopeAllows(scope: SessionScope, method: string, pathname: string): boolean {
   if (scope === 'owner') return true
+  // A member's allowlist is lib/access/member-policy (it names the agent in every path). Nothing here is theirs.
+  if (scope === 'member') return false
   const required = classifyRoute(method, pathname)
   if (!required) return false // default-deny
   return SCOPE_RANK[scope] >= SCOPE_RANK[required]

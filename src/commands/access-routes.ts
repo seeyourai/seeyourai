@@ -10,7 +10,7 @@
 // Owner only means a signed-in browser, in either profile: never this machine by itself, so a
 // bot asked in chat to "let that computer in" has no route here that does it.
 
-import { accessProfile, authDir, revokeAllSessions, setRecoveryCode, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
+import { accessProfile, allSessions, authDir, revokeAllSessions, setRecoveryCode, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
 import { remotePasskeys } from '../lib/access/local-link.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
 import { looksLikeBrowser } from '../lib/access/access-profile.ts'
@@ -18,6 +18,8 @@ import { addListedHost, removeListedHost, unlistedHosts, type Tailnet } from '..
 import { sessionHandle } from '../lib/access/device-requests.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { createPinGuard, type PinGuard } from '../lib/access/pin-guard.ts'
+import { whyNotRelaxSignIn } from '../lib/access/people.ts'
+import { memberDeniedResponse } from '../lib/access/member-policy.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
 import { isOwnerSession, no, nostore, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
@@ -84,6 +86,8 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
   if (p !== '/api/access' && !p.startsWith('/api/access/')) return null
   const refused = requireFull(ctx.access)
   if (refused) return refused
+  // A member has the trimmed summary and nothing else here (the gate refuses the rest before this runs).
+  if (ctx.scope === 'member' && p !== '/api/access') return memberDeniedResponse()
   const dir = authDir(o.seeyouraiHome)
   const env = o.peerAccess ?? peerAccessFromEnv()
   const log = o.log ?? ((l: string) => process.stderr.write(l + '\n'))
@@ -92,6 +96,8 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
 
   if (p === '/api/access') {
     if (req.method !== 'GET') return no('GET only', 405)
+    // A member learns only who they are signed in as: none of the profile, sign-in methods, widening settings or Terminal state.
+    if (ctx.scope === 'member') return Response.json({ scope: 'member', session: true, owner: false, person: ctx.person ? { id: ctx.person.id, name: ctx.person.name } : null }, nostore)
     return Response.json(accessSummary(await loadAuth(dir), ctx, env, { tlsServing }), nostore)
   }
 
@@ -167,6 +173,10 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
   if (which === 'require-signin') {
     // Only ever ON, and only with a way to sign in: never lock the owner out, and no new way in is made here.
     // Like turning the profile Locked, it asks for a sign-in under 5 minutes old, even from an Owner browser.
+    if (body?.on === false) {
+      const why = whyNotRelaxSignIn(await loadAuth(dir), (o.now ?? Date.now)())
+      if (why) return no(why, 409, { reason: 'member-devices' })
+    }
     if (body?.on !== true) return no('on must be true: sign-in is turned off at this computer (seeyourai auth require off)', 400)
     const cur = await loadAuth(dir)
     if (cur.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
@@ -273,7 +283,7 @@ async function secretsRoute(which: 'logout-all' | 'recovery-code', req: Request,
   if (stale) return stale
   if ((await loadAuth(dir)).damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
   if (which === 'logout-all') {
-    const gone = Object.entries((await loadAuth(dir)).sessions).filter(([k]) => k !== ctx.sessionKey).map(([k, v]) => sessionHandle(k, v))
+    const gone = allSessions(await loadAuth(dir)).filter(([k]) => k !== ctx.sessionKey).map(([k, v]) => sessionHandle(k, v))
     const n = await revokeAllSessions(dir, (o.now ?? Date.now)(), ctx.sessionKey)
     // Their open terminals and chats end now, not at the next check.
     for (const h of gone) o.terminals?.closeHandle(h, 'signed out')

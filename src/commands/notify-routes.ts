@@ -2,7 +2,7 @@
 //
 //   GET /api/notify/feed?cursor=<c>&since=<iso>&waitMs=<n>
 //       → { cursor, items: [{ seq, bot, botLabel, thread, id, ts, text, attachment?, kind?, pid?, tool?, href? }], gap?, reset? }
-//   `kinds=permission` (a signed-in Full or Owner session only, as the answer route needs) adds notices that an agent asks to use a tool or waits in its terminal.
+//   `kinds=permission` (a signed-in Full or Owner session only, as the answer route needs; never a member) adds notices that an agent asks to use a tool or waits in its terminal.
 //
 // A long poll: with nothing new it is held up to waitMs (at most FEED_MAX_WAIT_MS), and answers
 // the moment a bot writes. The daemon lifts Bun's idle timeout for this path only (daemon.ts,
@@ -12,7 +12,8 @@
 // session cookie, so it gets in exactly as its page does (and is refused once it is signed out).
 // Only this computer's own bots: a bot on another computer is that computer's feed.
 
-import { FEED_MAX_WAIT_MS, type ChatFeed } from './chat-feed.ts'
+import { memberDeniedResponse, threadOk } from '../lib/access/member-policy.ts'
+import { FEED_MAX_WAIT_MS, type ChatFeed, type FeedPage } from './chat-feed.ts'
 import { isNotifyMode, NOTIFY_MODES, readNotifyModes, writeNotifyMode } from './notify-settings.ts'
 import { no, nostore, fullSessionRefusal, requireFull, requireSignedInSession, type RouteCtx } from './route-kit.ts'
 
@@ -33,6 +34,7 @@ export interface NotifySettingsOpts {
 }
 
 async function settingsRoute(req: Request, ctx: RouteCtx, o: NotifySettingsOpts): Promise<Response> {
+  if (ctx.scope === 'member') return memberDeniedResponse() // not on a member's list; refused here too
   const refused = requireFull(ctx.access)
   if (refused) return refused
   const answer = async () => {
@@ -52,6 +54,17 @@ async function settingsRoute(req: Request, ctx: RouteCtx, o: NotifySettingsOpts)
   return answer()
 }
 
+/**
+ * A page of the feed, for one person: only the messages of the agents they may reach, in their own threads. Notices
+ * (an agent asks for a tool, waits in its terminal) are never theirs. Hidden items still moved the cursor, as for anyone;
+ * this only drops what the page lists. The one allowed route whose answer is filtered by route code rather than by the
+ * gate, so it is a named function with its own test (tests/member-access.test.ts).
+ */
+export function feedForPerson(page: FeedPage, person: { id: string; agents: readonly string[] }): FeedPage {
+  const me = { personId: person.id, agents: person.agents }
+  return { ...page, items: page.items.filter(i => i.kind === undefined && person.agents.includes(i.bot) && threadOk(me, encodeURIComponent(i.thread))) }
+}
+
 export async function notifyRoutes(req: Request, url: URL, ctx: RouteCtx, o: { feed: ChatFeed; settings?: NotifySettingsOpts }): Promise<Response | null> {
   if (url.pathname === NOTIFY_SETTINGS_PATH && o.settings) return settingsRoute(req, ctx, o.settings)
   if (url.pathname !== NOTIFY_FEED_PATH) return null
@@ -62,7 +75,10 @@ export async function notifyRoutes(req: Request, url: URL, ctx: RouteCtx, o: { f
   const waitMs = Number(p.get('waitMs')) || 0
   // `kinds=permission`: also the notices that an agent asks for something. They carry what a command would run,
   // so they go only to a reader the answer route would let in: a signed-in Full or Owner session.
-  const kinds = p.get('kinds') === 'permission' && fullSessionRefusal(ctx) === null
+  // A member never reads them (the person check below also drops any that were read).
+  const member = ctx.scope === 'member'
+  if (member && !ctx.person) return memberDeniedResponse()
+  const kinds = !member && p.get('kinds') === 'permission' && fullSessionRefusal(ctx) === null
   const page = await o.feed.read({ cursor: p.get('cursor'), since: p.get('since'), waitMs, signal: req.signal, kinds })
-  return Response.json(page, nostore)
+  return Response.json(member ? feedForPerson(page, ctx.person!) : page, nostore)
 }

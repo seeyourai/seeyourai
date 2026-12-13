@@ -25,6 +25,23 @@ export interface Sender {
    * "dev_…@<computer>", because it is that computer's id, not one of ours.
    */
   device_id?: string
+  /** The person this message is from ("per_…"), from the session's person record. Never from the page. Absent = no person known (do not assume the owner). */
+  person_id?: string
+  /** That person's display name, cleaned (plain(…, 40)). A label; compare person_id. */
+  person?: string
+  /** 'owner' or 'member'. */
+  role?: PersonRole
+}
+
+/** The role of a person: the one who runs this computer, or someone the owner lets talk with some agents. A closed set. */
+export const PERSON_ROLES = ['owner', 'member'] as const
+export type PersonRole = (typeof PERSON_ROLES)[number]
+/** A person's id: "per_" and 26 base32 characters (lib/access/people.ts is the generator; this is the shape only, for the page too). */
+export const PERSON_ID_SHAPE = /^per_[a-z2-7]{26}$/
+export const PERSON_NAME_MAX = 40
+
+export function parsePersonRole(v: unknown): PersonRole | undefined {
+  return typeof v === 'string' && (PERSON_ROLES as readonly string[]).includes(v) ? (v as PersonRole) : undefined
 }
 
 export const THIS_COMPUTER = 'this computer'
@@ -78,6 +95,12 @@ export function parseSender(v: unknown): Sender | undefined {
   const via = plain(o.via, VIA_MAX)
   const auth = parseAuthMethod(o.auth)
   const deviceId = parseDeviceId(o.device_id)
+  const personId = typeof o.person_id === 'string' && PERSON_ID_SHAPE.test(o.person_id) ? o.person_id : undefined
+  const person = plain(o.person, PERSON_NAME_MAX)
+  const role = parsePersonRole(o.role)
+  if (person && personId) out.person = person
+  if (personId) out.person_id = personId
+  if (personId && role) out.role = role
   if (device) out.device = device
   if (via) out.via = via
   if (auth) out.auth = auth
@@ -85,7 +108,11 @@ export function parseSender(v: unknown): Sender | undefined {
   return Object.keys(out).length ? out : undefined
 }
 
-/** The header a relaying computer adds. Only the clean fields; the receiver cleans them again. */
+/**
+ * The header a relaying computer adds. Only the clean fields; the receiver cleans them again. A person never rides in it:
+ * a person is this computer's own record (carrying one across computers is a later slice), so `person_id`, `person` and
+ * `role` are left out here and ignored by readSenderHeader.
+ */
 export function senderHeader(s: Sender | undefined): Record<string, string> {
   const clean = parseSender(s)
   // Only our own (bare) device id crosses; one already qualified with another computer is not ours to vouch for.
@@ -93,7 +120,7 @@ export function senderHeader(s: Sender | undefined): Record<string, string> {
   return clean ? { [SENDER_HEADER]: encodeURIComponent(JSON.stringify({ device: clean.device, auth: clean.auth, ...(deviceId ? { device_id: deviceId } : {}) })) } : {}
 }
 
-/** What a relaying computer said about the device. Absent or damaged (an older peer sends none) = nothing. */
+/** What a relaying computer said about the device. Absent or damaged (an older peer sends none) = nothing. Rebuilt from a fixed set of fields: never a person. */
 export function readSenderHeader(req: Request): Sender | undefined {
   const raw = req.headers.get(SENDER_HEADER)
   if (!raw || raw.length > 1000) return undefined

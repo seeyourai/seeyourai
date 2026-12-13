@@ -28,13 +28,14 @@ import { reverse } from 'node:dns/promises'
 import { hostname as osHostname } from 'node:os'
 import { join } from 'node:path'
 import { addDevice, defaultDeviceName, deviceOf, newDeviceId } from './devices.ts'
-import { createSession, digest, timingSafeEqual, updateAuth, toB64Url, type AuthState } from './auth-store.ts'
+import { allSessions, createSession, digest, randomToken, signInMode, timingSafeEqual, updateAuth, toB64Url, type AuthState } from './auth-store.ts'
 import { withMachineLock } from '../system/machine-lock.ts'
 import { normalizeIp } from './peer-access.ts'
 import { cleanLabel } from './short-signin.ts'
 import { capabilitiesOf, type Capability } from './capabilities.ts'
 import { DEFAULT_DEVICE_SCOPE, isGrantableScope, isSessionScope, OWNER_SESSION_MS, sessionScope, type SessionScope } from './scope-policy.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
+import { isPersonId } from './people.ts'
 
 /** A request is open for this long. */
 export const REQUEST_TTL_MS = 15 * 60 * 1000
@@ -56,7 +57,11 @@ export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 export const ID_RE = /^[0-9a-f]{32}$/
 export const SECRET_RE = /^[A-Za-z0-9_-]{43}$/
 
-export type DeviceRequestStatus = 'pending' | 'approved' | 'denied' | 'expired' | 'claimed'
+/**
+ * 'approved-member': approved FOR A PERSON (lib/access/people). A status of its own, not 'approved' with a field, so an older
+ * daemon, which drops a record whose status it does not know, makes the device ask again instead of collecting a default session.
+ */
+export type DeviceRequestStatus = 'pending' | 'approved' | 'approved-member' | 'denied' | 'expired' | 'claimed'
 
 export type DeviceRequest = {
   id: string
@@ -82,6 +87,10 @@ export type DeviceRequest = {
   reason?: string
   /** Made over the HTTPS address. Only such a request can be approved as Owner: its id and secret never crossed plain http. */
   https?: boolean
+  /** The person the owner approved this device for (status 'approved-member', and 'claimed' after it). Never from the device. */
+  personId?: string
+  /** The browser already holds a person's session: who (lib/access/people). Set by the route from the cookie, never from the body; only the owner's card reads it. */
+  heldPerson?: string
 }
 
 /** A request as the admin API / the requester may see it (no secret hash). */
@@ -223,7 +232,7 @@ function sanitizeFile(raw: unknown): File {
     if (
       typeof r.id === 'string' && ID_RE.test(r.id) && typeof r.code === 'string' && typeof r.secretHash === 'string' &&
       typeof r.ip === 'string' && typeof r.createdAt === 'number' && typeof r.expiresAt === 'number' &&
-      ['pending', 'approved', 'denied', 'expired', 'claimed'].includes(String(r.status))
+      ['pending', 'approved', 'approved-member', 'denied', 'expired', 'claimed'].includes(String(r.status))
     ) {
       out.requests.push({
         id: r.id, code: r.code, secretHash: r.secretHash, ip: r.ip,
@@ -237,6 +246,8 @@ function sanitizeFile(raw: unknown): File {
         ...(isSessionScope(r.scope) ? { scope: r.scope } : {}),
         ...(typeof r.reason === 'string' && sanitizeReason(r.reason) ? { reason: sanitizeReason(r.reason) } : {}),
         ...(r.https === true ? { https: true } : {}),
+        ...(isPersonId(r.personId) ? { personId: r.personId } : {}),
+        ...(isPersonId(r.heldPerson) ? { heldPerson: r.heldPerson } : {}),
       })
     }
   }
@@ -258,7 +269,7 @@ async function saveFile(authDirPath: string, f: File): Promise<void> {
 /** Mark lapsed requests expired and drop old records. Mutates. */
 function sweep(f: File, now: number): void {
   for (const r of f.requests) {
-    if ((r.status === 'pending' || r.status === 'approved') && r.expiresAt <= now) r.status = 'expired'
+    if ((r.status === 'pending' || r.status === 'approved' || r.status === 'approved-member') && r.expiresAt <= now) r.status = 'expired'
   }
   f.requests = f.requests.filter(r => now - r.createdAt < KEEP_RECORDS_MS).slice(-MAX_RECORDS)
 }
@@ -270,6 +281,8 @@ export type RequestInput = {
   shortSignIn: { label: string } | null
   /** Made over the HTTPS address (see DeviceRequest.https). */
   https?: boolean
+  /** The browser holds a person's session (lib/access/people): the card then offers that person first. */
+  heldPerson?: string
 }
 
 export type RequestOutcome =
@@ -301,7 +314,11 @@ export type ClaimOutcome =
 export interface DeviceRequestStore {
   request(input: RequestInput, now?: number): Promise<RequestOutcome>
   setHostname(id: string, hostname: string | null): Promise<void>
-  decide(id: string, verdict: 'approved' | 'denied', now?: number, scope?: SessionScope, reason?: string): Promise<DecideOutcome>
+  /**
+   * `'approved-member'` approves FOR the person in `o.personId` (no level: a person's device is always a member). The caller
+   * has checked the person and that sign-in is on; the claim checks them again.
+   */
+  decide(id: string, verdict: 'approved' | 'approved-member' | 'denied', now?: number, scope?: SessionScope, reason?: string, o?: { personId?: string }): Promise<DecideOutcome>
   /** `https`: whether the browser collects on the HTTPS address; Owner is not handed out on plain http. */
   claim(id: string, secret: string, now?: number, o?: { https?: boolean }): Promise<ClaimOutcome>
   list(now?: number): Promise<PublicDeviceRequest[]>
@@ -353,6 +370,7 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
           device: input.device, name: input.name, shortSignIn: input.shortSignIn,
           createdAt: now, expiresAt: now + REQUEST_TTL_MS, status: 'pending', decidedAt: null, claimedAt: null,
           ...(input.https === true ? { https: true } : {}),
+          ...(isPersonId(input.heldPerson) ? { heldPerson: input.heldPerson } : {}),
         }
         f.requests.push(rec)
         return { kind: 'created', request: publicRequest(rec), secret } as RequestOutcome
@@ -364,16 +382,17 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
         if (r) r.hostname = sanitizeHostname(hostname)
       })
     },
-    decide(id, verdict, now = Date.now(), scope?: SessionScope, reason?: string) {
+    decide(id, verdict, now = Date.now(), scope?: SessionScope, reason?: string, o = {}) {
       return mutate(f => {
         sweep(f, now)
         const r = f.requests.find(x => x.id === id)
         if (!r) return { kind: 'not-found' } as DecideOutcome
         if (r.status === 'expired') return { kind: 'expired' } as DecideOutcome
         // A yes can be taken back until the browser has collected it.
-        const takeBack = verdict === 'denied' && r.status === 'approved'
+        const takeBack = verdict === 'denied' && (r.status === 'approved' || r.status === 'approved-member')
         if (r.status !== 'pending' && !takeBack) return { kind: 'already', status: r.status } as DecideOutcome
         if (verdict === 'approved' && scope === 'owner' && r.https !== true) return { kind: 'not-https' } as DecideOutcome
+        if (verdict === 'approved-member' && !isPersonId(o.personId)) return { kind: 'not-found' } as DecideOutcome
         r.status = verdict
         r.decidedAt = now
         const why = sanitizeReason(reason)
@@ -383,7 +402,15 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
           r.expiresAt = now + CLAIM_WINDOW_MS
           // Owner arrives only from a route or command that asked for a fresh proof first.
           r.scope = isSessionScope(scope) ? scope : DEFAULT_DEVICE_SCOPE
+          delete r.personId
         }
+        if (verdict === 'approved-member') {
+          r.expiresAt = now + CLAIM_WINDOW_MS
+          // No level: the gate derives 'member' from the person. A stored scope would only be a way to read it as something else.
+          delete r.scope
+          r.personId = o.personId
+        }
+        if (verdict === 'denied') delete r.personId
         return { kind: 'ok', request: publicRequest(r) } as DecideOutcome
       })
     },
@@ -451,6 +478,46 @@ export async function mintDeviceSession(
   return token === null ? null : { token, expiresAt: now + opts.ttlMs }
 }
 
+/**
+ * Mint the session an approved-member request earns: into `personSessions`, with a device record that names the person.
+ * null (the device sees `denied`, nothing is made) when every sign-in was ended after the approval, the person was removed
+ * or is no longer a member, has no agents, or sign-in is no longer required: without it the network, not the person's
+ * agents, would hold this device.
+ */
+export async function mintPersonSession(
+  authDirPath: string,
+  request: PublicDeviceRequest,
+  opts: { shortSignIn: boolean; ttlMs: number; now?: number; secure?: boolean },
+): Promise<{ token: string; expiresAt: number; personId: string } | null> {
+  const now = opts.now ?? Date.now()
+  const personId = request.personId
+  if (!isPersonId(personId)) return null
+  const token = randomToken()
+  const key = await digest(token)
+  const deviceId = newDeviceId()
+  const who = request.name ? `"${request.name}" — ${request.device}` : request.device
+  let ok = false
+  await updateAuth(authDirPath, s => {
+    const person = Object.hasOwn(s.people ?? {}, personId) ? s.people![personId] : undefined
+    ok = !!person && person.role === 'member' && person.agents.length > 0 && signInMode(s) === 'on' && (request.decidedAt ?? 0) > s.logoutAllAt
+    if (!ok || !person) return null
+    const next = addDevice(s, { id: deviceId, name: defaultDeviceName(request.name, request.device), device: request.device, createdAt: now, personId })
+    const live = Object.fromEntries(Object.entries(next.personSessions ?? {}).filter(([, v]) => v.expiresAt > now))
+    return {
+      ...next,
+      personSessions: {
+        ...live,
+        [key]: {
+          createdAt: now, expiresAt: now + opts.ttlMs, label: `${who} (approved for ${person.name}, code ${request.code})${opts.shortSignIn ? ' (short sign-in)' : ''}`,
+          personId, deviceId, requestId: request.id, method: 'approved device', ip: request.ip, hostname: request.hostname, device: request.device,
+          ...(opts.secure === true ? { secure: true } : {}),
+        },
+      },
+    }
+  })
+  return ok ? { token, expiresAt: now + opts.ttlMs, personId } : null
+}
+
 /** A session's public handle: the request id for an approved device, else `s-` + a digest prefix. */
 export const sessionHandle = (key: string, s: AuthState['sessions'][string]) =>
   s.kind === 'device' && s.requestId ? s.requestId : `s-${key.replace(/[^A-Za-z0-9]/g, '').slice(0, 16)}`
@@ -482,11 +549,13 @@ export type SessionView = {
   ownerUntil?: number
   /** Its cookie was set on the HTTPS address, so it can be made Owner. */
   secure: boolean
+  /** The person this device was approved for (lib/access/people); null for every other session. Its scope is then 'member'. */
+  personId: string | null
 }
 
 /** Every live session, as the Access page / CLI lists them. Never includes a token or digest. */
 export function listSessions(state: AuthState, seen?: { get(key: string): number | undefined }, now = Date.now()): SessionView[] {
-  return Object.entries(state.sessions)
+  return allSessions(state)
     .filter(([, s]) => s.expiresAt > now)
     .map(([key, s]) => ({
       id: sessionHandle(key, s),
@@ -507,6 +576,7 @@ export function listSessions(state: AuthState, seen?: { get(key: string): number
       appSeenAt: deviceOf(state, s)?.seenAt ?? null,
       scope: sessionScope(s, now),
       secure: s.secure === true,
+      personId: s.person ? s.personId ?? null : null,
       ...(s.scope === 'owner' && typeof s.ownerUntil === 'number' ? { ownerUntil: s.ownerUntil } : {}),
     }) as SessionView)
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -516,14 +586,17 @@ export function listSessions(state: AuthState, seen?: { get(key: string): number
 export async function revokeSessionByHandle(authDirPath: string, handle: string): Promise<number> {
   let removed = 0
   await updateAuth(authDirPath, s => {
-    const keep = Object.entries(s.sessions).filter(([k, v]) => sessionHandle(k, v) !== handle)
-    removed = Object.keys(s.sessions).length - keep.length
+    const all = allSessions(s)
+    const keep = all.filter(([k, v]) => sessionHandle(k, v) !== handle)
+    removed = all.length - keep.length
     if (!removed) return null
     // A revoked device is a removed device: its record (and so its id) goes too.
     const still = new Set(keep.map(([, v]) => v.deviceId).filter(Boolean))
-    const gone = Object.entries(s.sessions).filter(([k, v]) => sessionHandle(k, v) === handle && v.deviceId && !still.has(v.deviceId)).map(([, v]) => v.deviceId!)
+    const gone = all.filter(([k, v]) => sessionHandle(k, v) === handle && v.deviceId && !still.has(v.deviceId)).map(([, v]) => v.deviceId!)
     const devices = Object.fromEntries(Object.entries(s.devices ?? {}).filter(([id]) => !gone.includes(id)))
-    return { ...s, sessions: Object.fromEntries(keep), devices }
+    const kept = new Set(keep.map(([k]) => k))
+    const personSessions = Object.fromEntries(Object.entries(s.personSessions ?? {}).filter(([k]) => kept.has(k)))
+    return { ...s, sessions: Object.fromEntries(Object.entries(s.sessions).filter(([k]) => kept.has(k))), ...(s.personSessions ? { personSessions } : {}), devices }
   })
   return removed
 }
@@ -545,12 +618,28 @@ export async function setCapabilityByHandle(authDirPath: string, handle: string,
   return found
 }
 
-/** Set the access scope for the session(s) with this handle. Returns how many were updated. */
+/** What the level routes say to a person's device: it has no level to change. */
+export const PERSON_DEVICE_TEXT = (person: string) => `This device belongs to ${person}. Remove it from ${person} and approve it again to change what it can do.`
+
+/**
+ * The person whose device this handle is, when it is one (their name for the refusal), else undefined. The level routes ask
+ * first: a person's device never changes level in place, and is never raised to Owner.
+ */
+export function personDeviceOfHandle(state: AuthState, handle: string, now = Date.now()): { personId: string; name: string } | undefined {
+  for (const [k, v] of allSessions(state)) {
+    if (!v.person || v.expiresAt <= now || sessionHandle(k, v) !== handle) continue
+    return { personId: v.personId!, name: state.people?.[v.personId!]?.name ?? 'a person' }
+  }
+  return undefined
+}
+
+/** Set the access scope for the session(s) with this handle. Returns how many were updated. A person's device is never changed (0). */
 export async function setScopeByHandle(authDirPath: string, handle: string, scope: SessionScope, now = Date.now()): Promise<number> {
   // Owner is never set here: the grant flow is its own step.
   if (!isGrantableScope(scope)) return 0
   let found = 0
   await updateAuth(authDirPath, s => {
+    if (personDeviceOfHandle(s, handle, now)) return null
     const sessions = Object.fromEntries(Object.entries(s.sessions).map(([k, v]) => {
       if (sessionHandle(k, v) !== handle || v.expiresAt <= now) return [k, v]
       found++
@@ -568,6 +657,8 @@ export type OwnerGrantOutcome =
   | { kind: 'already-owner' }
   /** The device's cookie was not set on the HTTPS address (or we cannot tell): Owner is granted only there. */
   | { kind: 'not-https' }
+  /** A person's device: it has no level to raise (the name is the person's, for the text). */
+  | { kind: 'person-device'; person: string }
 
 /**
  * Raise an approved device to Owner, for 30 days. Only the grant flow calls this, after a fresh proof
@@ -577,6 +668,8 @@ export type OwnerGrantOutcome =
 export async function grantOwnerByHandle(authDirPath: string, handle: string, now = Date.now()): Promise<OwnerGrantOutcome> {
   let out: OwnerGrantOutcome = { kind: 'not-found' }
   await updateAuth(authDirPath, s => {
+    const person = personDeviceOfHandle(s, handle, now)
+    if (person) { out = { kind: 'person-device', person: person.name }; return null }
     const hit = Object.entries(s.sessions).find(([k, v]) => v.expiresAt > now && sessionHandle(k, v) === handle)
     if (!hit) return null
     const [key, v] = hit
@@ -622,7 +715,7 @@ export async function revokeOwnerSessions(authDirPath: string, now = Date.now())
 
 /** The same for an approval not collected yet: no session, but it would become one. */
 export async function revokeHandle(authDirPath: string, store: DeviceRequestStore, handle: string): Promise<number> {
-  const waiting = (await store.list()).some(r => r.id === handle && r.status === 'approved') && (await store.decide(handle, 'denied')).kind === 'ok'
+  const waiting = (await store.list()).some(r => r.id === handle && (r.status === 'approved' || r.status === 'approved-member')) && (await store.decide(handle, 'denied')).kind === 'ok'
   return (await revokeSessionByHandle(authDirPath, handle)) + (waiting ? 1 : 0)
 }
 

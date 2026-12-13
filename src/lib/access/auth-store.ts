@@ -70,6 +70,12 @@ export type SessionRecord = {
   secure?: boolean
   /** Made at http://localhost (the Mac's own browser): its cookie goes to every localhost port, so it lives 12 hours and Owner actions want fresh proof. */
   local?: true
+  /**
+   * Set by sessionRecord() / allSessions() on a session read from `personSessions`, in memory only; never written to
+   * `sessions` (a stored session that says so is refused). The person it belongs to is `personId`.
+   */
+  person?: true
+  personId?: string
 }
 
 /** A grant waiting to be told to the other Owner devices (lib/access/owner-notice). */
@@ -92,6 +98,38 @@ export type DeviceRecord = {
   appKind?: 'android-app' | 'web'
   /** When it last said so. */
   seenAt?: number
+  /** The person this device was approved for (lib/access/people). Absent: the owner's device, as before. */
+  personId?: string
+}
+
+/** A person the owner lets in (lib/access/people.ts). */
+export type PersonRecord = {
+  /** "per_" and 26 base32 characters, 128 random bits, made by newPersonId(). Never from anything a device sends. */
+  id: string
+  /** Display name, cleaned like a device name (at most 40). */
+  name: string
+  role: 'owner' | 'member'
+  /** The agents this person may reach, on this computer. Bound to the agent's permanent id (BOT_ID), with the name beside it. */
+  agents: { id: string; name: string }[]
+  /** Reserved for a later slice (linking chat-app ids). Not read by anything yet. */
+  links?: { kind: string; id: string }[]
+  createdAt: number
+  updatedAt: number
+}
+
+/** The sign-in of a device approved for a person. Kept apart from `sessions` on purpose: see docs/design/agent-scoped-access.md 2.3. */
+export type PersonSessionRecord = {
+  createdAt: number
+  expiresAt: number
+  label: string
+  personId: string
+  deviceId: string
+  requestId: string
+  method: 'approved device'
+  ip?: string
+  hostname?: string | null
+  device?: string
+  secure?: boolean
 }
 
 export type AuthState = {
@@ -105,6 +143,13 @@ export type AuthState = {
   sessions: Record<string, SessionRecord>
   /** Approved devices, by their id. */
   devices: Record<string, DeviceRecord>
+  /** People the owner lets in, by id (lib/access/people). Absent: none. */
+  people?: Record<string, PersonRecord>
+  /**
+   * Sessions of devices approved for a person, by token digest. NOT in `sessions`: an older daemon keeps unknown keys and
+   * ignores them, so a rolled-back install signs these devices out instead of reading them as a level (design doc 2.3).
+   */
+  personSessions?: Record<string, PersonSessionRecord>
   /** One-time enrollment codes, hashed, with expiry. */
   enrollments: Record<string, { expiresAt: number }>
   /**
@@ -262,7 +307,13 @@ const bool = (v: unknown) => typeof v === 'boolean'
 const looksLikeState = fits({
   credentials: opt(listOf({ id: text, publicKeySpki: text, algorithm: num, label: text })),
   sessions: opt(mapOf({ createdAt: num, expiresAt: num, label: text, terminal: opt(bool), scope: opt(isSessionScope) })),
-  devices: opt(mapOf({ id: text, name: text, device: text, createdAt: num })),
+  devices: opt(mapOf({ id: text, name: text, device: text, createdAt: num, personId: opt(text) })),
+  people: opt(mapOf({
+    id: text, name: text, role: v => v === 'owner' || v === 'member', createdAt: num, updatedAt: num,
+    agents: listOf({ id: text, name: text }),
+    links: opt(listOf({ kind: text, id: text })),
+  })),
+  personSessions: opt(mapOf({ createdAt: num, expiresAt: num, label: text, personId: text, deviceId: text, requestId: text, method: v => v === 'approved device' })),
   enrollments: opt(mapOf({ expiresAt: num })),
   hosts: opt(listOf({ name: text, nodeId: text, addedAt: num, chat: opt(bool) })),
   passwordHash: opt(hash), recoveryHash: opt(hash), pinHash: opt(hash),
@@ -429,7 +480,7 @@ export async function createSession(
     ok = o.allowed?.(s) ?? true
     if (!ok) return null
     const next = o.also?.(s) ?? s
-    return { ...next, sessions: { ...pruneSessions(next.sessions, now), [key]: { ...o.meta, createdAt: now, expiresAt: now + (o.ttlMs ?? SESSION_TTL_MS), label } } }
+    return { ...next, ...(next.personSessions ? { personSessions: prunePersonSessions(next.personSessions, now) } : {}), sessions: { ...pruneSessions(next.sessions, now), [key]: { ...o.meta, createdAt: now, expiresAt: now + (o.ttlMs ?? SESSION_TTL_MS), label } } }
   })
   return ok ? token : null
 }
@@ -438,11 +489,41 @@ function pruneSessions(sessions: AuthState['sessions'], now = Date.now()): AuthS
   return Object.fromEntries(Object.entries(sessions).filter(([, v]) => v.expiresAt > now))
 }
 
-/** The live SessionRecord for this raw token, or null. */
+function prunePersonSessions(sessions: NonNullable<AuthState['personSessions']>, now = Date.now()): NonNullable<AuthState['personSessions']> {
+  return Object.fromEntries(Object.entries(sessions).filter(([, v]) => v.expiresAt > now))
+}
+
+/**
+ * A person's session as a SessionRecord, in memory only. It says `person: true` and `scope: 'member'` so that nothing
+ * that reads a session as a level can ever take it for the owner's (a session with no scope is Owner).
+ */
+export function asSessionRecord(p: PersonSessionRecord): SessionRecord {
+  const { personId, ...rest } = p
+  return { ...rest, kind: 'device', scope: 'member', person: true, personId }
+}
+
+/** The session with this key (a token digest) from `sessions` or from `personSessions`, whichever holds it, expired or not. */
+export function anySession(state: AuthState, key: string): SessionRecord | undefined {
+  if (Object.hasOwn(state.sessions, key)) {
+    const s = state.sessions[key]!
+    // A stored session may never claim to be a person's: person sessions live in personSessions only.
+    return s.person || s.personId !== undefined || s.scope === 'member' ? undefined : s
+  }
+  const ps = state.personSessions
+  return ps && Object.hasOwn(ps, key) ? asSessionRecord(ps[key]!) : undefined
+}
+
+/** Every session, both kinds, by key (a token digest). Person sessions come as in anySession(). */
+export function allSessions(state: AuthState): [string, SessionRecord][] {
+  const own = Object.entries(state.sessions).filter(([k]) => anySession(state, k) !== undefined)
+  const persons = Object.entries(state.personSessions ?? {}).filter(([k]) => !Object.hasOwn(state.sessions, k)).map(([k, v]): [string, SessionRecord] => [k, asSessionRecord(v)])
+  return [...own, ...persons]
+}
+
+/** The live SessionRecord for this raw token, or null. A person's has `person: true` (see asSessionRecord). */
 export async function sessionRecord(state: AuthState, token: string | null | undefined, now = Date.now()): Promise<SessionRecord | null> {
   if (!token) return null
-  const key = await digest(token)
-  const s = Object.hasOwn(state.sessions, key) ? state.sessions[key] : undefined
+  const s = anySession(state, await digest(token))
   return s && s.expiresAt > now ? s : null
 }
 
@@ -454,11 +535,13 @@ export async function checkSession(state: AuthState, token: string | null, now =
 /** Writes nothing unless there is such a session: anyone may ask for this. */
 export async function revokeSession(dir: string, token: string): Promise<void> {
   const key = await digest(token)
-  if (!Object.hasOwn((await loadAuth(dir)).sessions, key)) return
+  const has = (s: AuthState) => Object.hasOwn(s.sessions, key) || Object.hasOwn(s.personSessions ?? {}, key)
+  if (!has(await loadAuth(dir))) return
   await updateAuth(dir, s => {
-    if (!Object.hasOwn(s.sessions, key)) return null
+    if (!has(s)) return null
     const { [key]: _, ...sessions } = s.sessions
-    return { ...s, sessions }
+    const { [key]: __, ...personSessions } = s.personSessions ?? {}
+    return { ...s, sessions, ...(s.personSessions ? { personSessions } : {}) }
   })
 }
 
@@ -475,10 +558,11 @@ export async function revokeAllSessions(dir: string, now = Date.now(), keep?: st
   let n = 0
   await updateAuth(dir, s => {
     const kept = keep !== undefined ? s.sessions[keep] : undefined
-    n = Object.keys(s.sessions).length - (kept ? 1 : 0)
+    // Every person's device goes too (it is a sign-in like any other): the count includes them.
+    n = Object.keys(s.sessions).length - (kept ? 1 : 0) + Object.keys(s.personSessions ?? {}).length
     // `keep` is one session's key (the caller's own): it stays signed in, with its approved-device record.
     const devices = kept?.deviceId && s.devices?.[kept.deviceId] ? { [kept.deviceId]: s.devices[kept.deviceId]! } : {}
-    return { ...s, sessions: kept ? { [keep!]: kept } : {}, devices, enrollments: {}, logoutAllAt: now }
+    return { ...s, sessions: kept ? { [keep!]: kept } : {}, ...(s.personSessions ? { personSessions: {} } : {}), devices, enrollments: {}, logoutAllAt: now }
   })
   return n
 }

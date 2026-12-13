@@ -47,6 +47,9 @@ import {
   isTrustedHostHeader,
   listSessions,
   mintDeviceSession,
+  mintPersonSession,
+  PERSON_DEVICE_TEXT,
+  personDeviceOfHandle,
   reverseDns,
   revokeHandle,
   setCapabilityByHandle,
@@ -68,6 +71,7 @@ import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SH
 import { inspectTlsSummary, type TlsSummary } from '../lib/access/tls-cert.ts'
 import type { Throttle } from '../lib/access/throttle.ts'
 import { parseAppReport, reportAppVersion } from '../lib/access/device-app-version.ts'
+import { SIGN_IN_OFF_FOR_PERSON } from '../lib/access/people.ts'
 import { parseCookies, SESSION_COOKIE, sessionCookie } from './auth-routes.ts'
 import { hasFullAccess, NO_STORE, requireFreshProof, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
@@ -151,6 +155,8 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
       device: summarizeUserAgent(req.headers.get('user-agent')),
       shortSignIn: await shortSignInFor(deps.authDirPath, ip),
       https: deps.secure,
+      // A browser that already holds a person's sign-in says so (from its cookie, via the gate: never from the body): the owner's card then offers that person first.
+      ...(ctx.person ? { heldPerson: ctx.person.id } : {}),
     }, now())
     if (out.kind === 'limited') {
       log(`daemon: DEVICE REQUEST refused from ${ip} — ${out.scope === 'ip' ? 'this address' : 'everyone'} hit the hourly limit`)
@@ -199,7 +205,10 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     // networks: there the owner looked at this one device and said yes.)
     const shortSignIn = !!c.request.shortSignIn || (await shortSignInFor(deps.authDirPath, ip)) !== null
     const ttlMs = shortSignIn ? SHORT_SESSION_TTL_MS : DEVICE_SESSION_TTL_MS
-    const minted = await mintDeviceSession(deps.authDirPath, c.request, { shortSignIn, ttlMs, now: now(), secure: deps.secure })
+    // An approval for a person mints a person session (the person may have been removed since); anything else, as before.
+    const minted = c.request.personId
+      ? await mintPersonSession(deps.authDirPath, c.request, { shortSignIn, ttlMs, now: now(), secure: deps.secure })
+      : await mintDeviceSession(deps.authDirPath, c.request, { shortSignIn, ttlMs, now: now(), secure: deps.secure })
     if (!minted) return json({ status: 'denied' })
     if (c.request.scope === 'owner') {
       log(`daemon: OWNER GRANTED to device ${c.request.code} (approved as Owner, signed in from ${ip}) for 30 days`)
@@ -309,7 +318,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     return notOwner
   }
   if (!isJson(req)) return json({ error: 'send JSON' }, 415)
-  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown; scope?: unknown; reason?: unknown } | null
+  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown; scope?: unknown; reason?: unknown; person?: unknown } | null
 
   if (p === '/api/devices/rename') {
     const devId = body?.id
@@ -351,6 +360,26 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   if (p === '/api/devices/approve' || p === '/api/devices/deny') {
     if (!ID_RE.test(id)) return json({ error: 'not a request id' }, 400)
     const verdict = p.endsWith('/approve') ? 'approved' : 'denied'
+    // For a person: no level (a person's device is always a member); the person must be a member with agents; sign-in must be required.
+    if (body?.person !== undefined) {
+      if (verdict !== 'approved') return json({ error: 'person goes with approve only' }, 400)
+      if (body.scope !== undefined) return json({ error: "a person's device has no level of its own: send person or scope, not both" }, 400)
+      if (typeof body.person !== 'string') return json({ error: 'person must be a person id' }, 400)
+      const state = await loadAuth(deps.authDirPath)
+      const person = Object.hasOwn(state.people ?? {}, body.person) ? state.people![body.person] : undefined
+      if (!person) return json({ error: 'no such person' }, 400)
+      if (person.role !== 'member') return json({ error: `${person.name} is not a member: only a member can have a device approved for them` }, 400)
+      if (!person.agents.length) return json({ error: `${person.name} has no agents yet: give them one first` }, 400)
+      if (signInMode(state) !== 'on') return json({ error: SIGN_IN_OFF_FOR_PERSON, reason: 'sign-in-off' }, 409)
+      const d = await deps.store.decide(id, 'approved-member', now(), undefined, sanitizeReason(body?.reason), { personId: person.id })
+      if (d.kind === 'not-found') return json({ error: 'no such request' }, 404)
+      if (d.kind === 'expired') return json({ error: 'that request has expired' }, 410)
+      if (d.kind === 'already') return json({ error: `already ${d.status}`, status: d.status }, 409)
+      if (d.kind !== 'ok') return json({ error: 'not approved' }, 409)
+      log(`daemon: DEVICE ${d.request.code} APPROVED-MEMBER by ${ip ?? 'local'} (request from ${d.request.ip}, for person ${person.id})`)
+      void Promise.resolve(deps.notifier.notifyOutcome?.(d.request, 'approved')).catch(() => {})
+      return json({ ok: true, id, code: d.request.code, status: 'approved', person: person.id })
+    }
     if (verdict === 'approved' && body?.scope !== undefined && !isSessionScope(body.scope)) {
       return json({ error: "scope must be 'owner', 'full', 'no-terminal', or 'chat'" }, 400)
     }
@@ -379,6 +408,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     if (r.kind === 'not-found') return json({ error: 'no such device' }, 404)
     if (r.kind === 'not-a-device') return json({ error: 'That is already Owner: a sign-in with the PIN, password or a passkey is Owner by itself. Only an approved device is raised to Owner.' }, 400)
     if (r.kind === 'already-owner') return json({ error: 'That device is already Owner, nothing to change. It signs in again when its 30 days end.' }, 409)
+    if (r.kind === 'person-device') return json({ error: PERSON_DEVICE_TEXT(r.person), reason: 'person-device' }, 400)
     if (r.kind === 'not-https') return json({ error: 'Owner is only granted to a device that is on the HTTPS address. Open this dashboard at its https address on that device, ask for access again from there, and approve it as Owner.', reason: 'needs-https' }, 409)
     log(`daemon: OWNER GRANTED to ${r.device} (session ${id}) by ${ip ?? 'local'} for 30 days`)
     await deps.ownerNotices?.drain().catch(() => {})
@@ -424,6 +454,8 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     if (notOwner) return notOwner
     if (!/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(id)) return json({ error: 'not a session id' }, 400)
     if (!isGrantableScope(body?.scope)) return json({ error: "scope must be 'full', 'no-terminal', or 'chat' (Owner is granted with Make Owner, which asks you to confirm it is you)" }, 400)
+    const person = personDeviceOfHandle(await loadAuth(deps.authDirPath), id, now())
+    if (person) return json({ error: PERSON_DEVICE_TEXT(person.name), reason: 'person-device' }, 400)
     const n = await setScopeByHandle(deps.authDirPath, id, body.scope, now())
     if (!n) return json({ error: 'no such session' }, 404)
     log(`daemon: DEVICE SCOPE ${body.scope} for session ${id} by ${ip ?? 'local'}`)

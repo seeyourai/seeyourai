@@ -1,7 +1,7 @@
 // Which session a request belongs to, as its public handle (lib/access/device-requests sessionHandle):
 // what a push subscription and an open chat socket are tied to, so signing a device out can find them.
 
-import { digest, loadAuth } from '../lib/access/auth-store.ts'
+import { anySession, digest, loadAuth } from '../lib/access/auth-store.ts'
 import { sessionHandle } from '../lib/access/device-requests.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 
@@ -11,6 +11,6 @@ export async function sessionHandleOf(authDirPath: string, req: Request, now = D
   if (!token) return null
   const state = await loadAuth(authDirPath)
   const key = await digest(token)
-  const s = Object.hasOwn(state.sessions, key) ? state.sessions[key] : undefined
+  const s = anySession(state, key)
   return s && s.expiresAt > now ? sessionHandle(key, s) : null
 }

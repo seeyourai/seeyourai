@@ -122,7 +122,10 @@ export function bundleTag(js: Uint8Array): string {
 
 const escapeAttr = (s: string): string => s.replace(/[&"<>]/g, c => `&#${c.charCodeAt(0)};`)
 
-async function nextShell(): Promise<string> {
+/** Tells the page, before it draws anything, that this device is a person's: it mounts the messenger and never the admin app (docs/design/agent-scoped-access.md 6.1). */
+export const SHELL_MARKER = '<meta name="sya-shell" content="messenger">'
+
+async function nextShell(o: { member?: boolean } = {}): Promise<string> {
   const css = await getNextCss()
   const js = await built(UI_BUNDLE)
   const src = js ? `/next.js?v=${bundleTag(js)}` : '/next.js'
@@ -132,7 +135,7 @@ async function nextShell(): Promise<string> {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark light">${o.member ? `\n${SHELL_MARKER}` : ''}
 <meta name="theme-color" content="${THEME_COLORS.dark}">
 <script>${THEME_BOOT_SCRIPT}</script>
 <meta name="mobile-web-app-capable" content="yes">
@@ -175,8 +178,8 @@ export async function staticRoutes(req: Request, url: URL, ctx: RouteCtx, o: Sta
   // The service worker is served from the root so its default scope covers /next.
   if (url.pathname === '/manifest.webmanifest') {
     let shortcuts: { name: string; running: boolean }[] = []
-    // Its shortcuts name the bots, which is not for someone who has not signed in.
-    if (ctx.access !== 'login') try {
+    // Its shortcuts name the bots, which is not for someone who has not signed in, nor for a person's device (which opens at `/`).
+    if (ctx.access !== 'login' && ctx.scope !== 'member') try {
       shortcuts = (await botRoster({ ...knownBots(o), hasSession: o.hasSession })).map(b => ({ name: b.name, running: b.running }))
     } catch {
       // roster unavailable → a manifest with no shortcuts is still valid/installable
@@ -194,7 +197,7 @@ export async function staticRoutes(req: Request, url: URL, ctx: RouteCtx, o: Sta
   // The React UI is the catch-all for any non-API path not already claimed. An
   // unknown /api/* stays a 404 rather than being handed HTML.
   if (!url.pathname.startsWith('/api/')) {
-    return new Response(await nextShell(), { headers: { 'content-type': 'text/html; charset=utf-8' } })
+    return new Response(await nextShell({ member: ctx.scope === 'member' }), { headers: { 'content-type': 'text/html; charset=utf-8' } })
   }
   return null
 }

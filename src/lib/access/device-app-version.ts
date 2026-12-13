@@ -9,7 +9,7 @@
 
 import { deviceOf } from './devices.ts'
 import { APP_REPORT_REFRESH_MS, type AppReport } from './app-version-shape.ts'
-import { updateAuth, type AuthState } from './auth-store.ts'
+import { anySession, updateAuth, type AuthState } from './auth-store.ts'
 
 export { APP_REPORT_REFRESH_MS, APP_VERSION_RE, APP_KINDS, parseAppReport, type AppKind, type AppReport } from './app-version-shape.ts'
 
@@ -20,7 +20,7 @@ export type AppReportResult = { kind: 'saved' } | { kind: 'unchanged' } | { kind
  * key (the digest the gate made): an approved device's session with a record still there, nothing else.
  */
 export function applyAppReport(s: AuthState, sessionKey: string | undefined, r: AppReport, now: number): { state: AuthState; result: AppReportResult } {
-  const rec = sessionKey && Object.hasOwn(s.sessions, sessionKey) ? s.sessions[sessionKey] : undefined
+  const rec = sessionKey ? anySession(s, sessionKey) : undefined
   if (!rec || rec.kind !== 'device' || rec.expiresAt <= now) return { state: s, result: { kind: 'refused' } }
   const dev = deviceOf(s, rec)
   if (!dev) return { state: s, result: { kind: 'refused' } }

@@ -107,10 +107,11 @@ export async function removeDevice(dir: string, id: string): Promise<number> {
   let ended = 0
   await updateAuth(dir, s => {
     const keep = Object.entries(s.sessions).filter(([, v]) => v.deviceId !== id)
-    ended = Object.keys(s.sessions).length - keep.length
+    const keepPerson = Object.entries(s.personSessions ?? {}).filter(([, v]) => v.deviceId !== id)
+    ended = Object.keys(s.sessions).length - keep.length + Object.keys(s.personSessions ?? {}).length - keepPerson.length
     if (!ended && !Object.hasOwn(s.devices ?? {}, id)) return null
     const { [id]: _, ...devices } = s.devices ?? {}
-    return { ...s, sessions: Object.fromEntries(keep), devices }
+    return { ...s, sessions: Object.fromEntries(keep), ...(s.personSessions ? { personSessions: Object.fromEntries(keepPerson) } : {}), devices }
   })
   return ended
 }
