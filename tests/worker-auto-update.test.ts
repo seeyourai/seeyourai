@@ -7,7 +7,7 @@ import { authDir } from '../src/lib/access/auth-store.ts'
 import { createInvite, consumeInvite, loadWorkers } from '../src/lib/jobs/worker-tokens.ts'
 import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
 import { commandProof, createWorkerCommandService, parseCommandSpec, WORKER_BUSY, type WorkerCommandService, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
-import { autoUpdateWords, BUSY_RETRY_MS, cloneGraceMs, createWorkerAutoUpdater, FAIL_RETRY_MS, MAX_ATTEMPTS, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../src/lib/jobs/worker-auto-update.ts'
+import { autoUpdateWords, BUSY_RETRY_MS, cloneGraceMs, cloneMaxWaitMs, CLONE_WITHDRAWN_TEXT, createWorkerAutoUpdater, FAIL_RETRY_MS, MAX_ATTEMPTS, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../src/lib/jobs/worker-auto-update.ts'
 import { loadGlobalConfig } from '../src/lib/channels/operator.ts'
 import { updateTargetCheck } from '../src/commands/worker-agent.ts'
 
@@ -291,8 +291,18 @@ describe('worker auto-update behind clones', () => {
       tellClone: async (id, text) => { told.push({ id, text }) },
       endClone: async (id, reason) => { ended.push({ id, reason }); w.clones = w.clones.filter(c => c !== id) },
     })
+    // Per clone: when it last had a message, and when its owner last wrote (default: nothing known).
+    const act: Record<string, { at?: number; ownerAt?: number }> = {}
+    const quiet = createWorkerAutoUpdater({
+      home: t.home, authDirPath: authDir(t.home), service: t.svc, now: () => t.clock.t, log: () => {},
+      version: () => t.settings.version, source: () => t.settings.source, enabled: () => true,
+      clones: async () => w.clones,
+      activity: async id => act[id] ?? {},
+      tellClone: async (id, text) => { told.push({ id, text }) },
+      endClone: async (id, reason) => { ended.push({ id, reason }); w.clones = w.clones.filter(c => c !== id) },
+    })
     const queued = async () => (await t.state())['old-box']?.status === 'queued'
-    return { t, w, told, ended, updater, queued }
+    return { t, w, told, ended, updater, queued, act, quiet }
   }
 
   test('only clones left: waits the grace, tells each clone, waits 5 minutes, ends them with reason update, then updates', async () => {
@@ -300,7 +310,7 @@ describe('worker auto-update behind clones', () => {
     try {
       await c.updater.tick()
       expect((await c.t.state())['old-box']).toMatchObject({ status: 'waiting' })
-      expect(autoUpdateWords((await c.t.state())['old-box'])).toContain('waiting for its clones')
+      expect(autoUpdateWords((await c.t.state())['old-box'])).toContain('waiting for its clones to go quiet')
       c.t.clock.t += 29 * MIN
       await c.t.report()
       await c.updater.tick()
@@ -361,6 +371,93 @@ describe('worker auto-update behind clones', () => {
       c.w.clones = []
       await c.updater.tick()
       expect(c.told).toEqual([])
+      expect(await c.queued()).toBe(true)
+    } finally { c.t.svc.close() }
+  })
+
+  test('a recently active clone holds the update past the grace; once quiet for the grace, clones are told', async () => {
+    const c = await withClones()
+    try {
+      const t0 = c.t.clock.t
+      await c.quiet.tick()
+      // Its owner keeps talking to one clone: 40 minutes after the update became pending it is not told.
+      c.t.clock.t = t0 + 40 * MIN
+      c.act['i-aaaaaaaa'] = { at: t0 + 39 * MIN, ownerAt: t0 + 39 * MIN }
+      await c.t.report()
+      await c.quiet.tick()
+      expect(c.told).toEqual([])
+      expect(autoUpdateWords((await c.t.state())['old-box'])).toContain('waiting for its clones to go quiet')
+      // Quiet for 29 minutes: still not; 30: told.
+      c.t.clock.t = t0 + 68 * MIN
+      await c.t.report()
+      await c.quiet.tick()
+      expect(c.told).toEqual([])
+      c.t.clock.t = t0 + 69 * MIN
+      await c.t.report()
+      await c.quiet.tick()
+      expect(c.told.map(x => x.id)).toEqual(['i-aaaaaaaa', 'i-bbbbbbbb'])
+      expect(c.ended).toEqual([])
+    } finally { c.t.svc.close() }
+  })
+
+  test('a message after the notice withdraws it and restarts the quiet clock', async () => {
+    const c = await withClones()
+    try {
+      const t0 = c.t.clock.t
+      await c.quiet.tick()
+      c.t.clock.t = t0 + 30 * MIN
+      await c.t.report()
+      await c.quiet.tick()
+      expect(c.told.length).toBe(2)
+      // The owner writes to a clone 2 minutes into the notice.
+      c.t.clock.t = t0 + 32 * MIN
+      c.act['i-bbbbbbbb'] = { at: t0 + 32 * MIN, ownerAt: t0 + 32 * MIN }
+      await c.t.report()
+      await c.quiet.tick()
+      expect(c.told.slice(2).map(x => x.text)).toEqual([CLONE_WITHDRAWN_TEXT, CLONE_WITHDRAWN_TEXT])
+      expect((await c.t.state())['old-box']!.clonesToldAt).toBeUndefined()
+      // The old notice time passes: nothing ends.
+      c.t.clock.t = t0 + 40 * MIN
+      await c.t.report()
+      await c.quiet.tick()
+      expect(c.ended).toEqual([])
+      expect(c.told.length).toBe(4)
+      // Quiet for the grace again: told anew.
+      c.t.clock.t = t0 + 62 * MIN
+      await c.t.report()
+      await c.quiet.tick()
+      expect(c.told.length).toBe(6)
+      expect(c.told[4]!.text).toContain('will end in 5 minutes')
+    } finally { c.t.svc.close() }
+  })
+
+  test('the ceiling: a clone active the whole time no longer holds the update after WORKER_CLONE_MAX_WAIT_HOURS', async () => {
+    expect(cloneMaxWaitMs({})).toBe(24 * 60 * MIN)
+    expect(cloneMaxWaitMs({ WORKER_CLONE_MAX_WAIT_HOURS: '2' })).toBe(120 * MIN)
+    expect(cloneMaxWaitMs({ WORKER_CLONE_MAX_WAIT_HOURS: 'x' })).toBe(24 * 60 * MIN)
+    const c = await withClones()
+    try {
+      const t0 = c.t.clock.t
+      const forced = createWorkerAutoUpdater({
+        home: c.t.home, authDirPath: authDir(c.t.home), service: c.t.svc, now: () => c.t.clock.t, log: () => {},
+        version: () => c.t.settings.version, source: () => c.t.settings.source, enabled: () => true,
+        clones: async () => c.w.clones, maxWaitMs: () => 2 * 60 * MIN,
+        activity: async () => ({ at: c.t.clock.t - MIN, ownerAt: c.t.clock.t - MIN }),
+        tellClone: async (id, text) => { c.told.push({ id, text }) },
+        endClone: async (id, reason) => { c.ended.push({ id, reason }); c.w.clones = c.w.clones.filter(x => x !== id) },
+      })
+      await forced.tick()
+      for (const m of [30, 60, 90, 119]) { c.t.clock.t = t0 + m * MIN; await c.t.report(); await forced.tick() }
+      expect(c.told).toEqual([])
+      c.t.clock.t = t0 + 120 * MIN
+      await c.t.report()
+      await forced.tick()
+      expect(c.told.length).toBe(2)
+      // Writing to a clone does not withdraw a forced notice.
+      c.t.clock.t = t0 + 125 * MIN
+      await c.t.report()
+      await forced.tick()
+      expect(c.ended.length).toBe(2)
       expect(await c.queued()).toBe(true)
     } finally { c.t.svc.close() }
   })

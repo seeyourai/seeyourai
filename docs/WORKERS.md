@@ -738,9 +738,14 @@ seeyourai worker agent demo-linux start helperbot
   checks about once a minute, so this also happens right after its own update restarts it. A
   worker with a job running is left alone and asked again once the job is done; no job is ever
   stopped for an update. Clones are different, because they never finish on their own: when only
-  clones hold an update back, they get 30 minutes (`WORKER_CLONE_GRACE_MIN` in the install config
-  changes it), then each is told in its thread that it ends in 5 minutes, then it is ended with the
-  reason "update" and the worker updates. Start a new clone afterwards. The worker takes the update only from the official releases and never to
+  clones hold an update back, it waits until every clone has been quiet for 30 minutes (no message
+  to or from it; `WORKER_CLONE_GRACE_MIN` in the install config changes it), so a clone you are
+  talking to is never ended mid-conversation. Then each is told in its thread that it ends in 5
+  minutes, then it is ended with the reason "update" and the worker updates. A message to a clone
+  during those 5 minutes withdraws the notice ("Never mind, the update waits for you") and the quiet
+  time starts over. An update cannot wait forever: a clone that stays active for more than 24 hours
+  after the update became pending (`WORKER_CLONE_MAX_WAIT_HOURS`) is told and ended anyway, and a
+  message does not withdraw that notice. Start a new clone afterwards. The worker takes the update only from the official releases and never to
   an older release than it runs; the same checks as `seeyourai update` apply. If the primary runs a
   test build, nothing is asked. `seeyourai worker list` and the worker's card on the **Computers**
   page show where each one stands ("updated to v…", "waiting for its job to finish", or the reason it
