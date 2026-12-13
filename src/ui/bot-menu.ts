@@ -26,7 +26,7 @@ export const WAKE_LABEL = 'Wake'
 
 /** The refusal in a few words, shown under the greyed item: a phone has no hover, so a title alone never shows. */
 export function sleepReasonShort(refusal: string): string {
-  if (/^Sleep is off for an agent with Telegram/.test(refusal)) return 'Off while Telegram is on: it would miss messages'
+  if (/^Sleep is off for an agent with Claude Code's Telegram plugin/.test(refusal)) return 'Off with the Telegram plugin: use the built-in channel'
   if (/^Sleep is off for an agent with Remote Control/.test(refusal)) return 'Off while Remote Control is on'
   if (/only for agents that run Claude Code/.test(refusal)) return 'Only Claude Code agents can sleep'
   return refusal.length > 60 ? `${refusal.slice(0, 57).trimEnd()}…` : refusal

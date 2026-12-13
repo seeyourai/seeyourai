@@ -57,7 +57,7 @@ import { configSet, configUnset, isSecretKey } from './bots.ts'
 import { gapsForBotDir } from './idle-fit.ts'
 import { fitThreshold } from '../lib/bot/idle-fit.ts'
 import { BillingError, readBilling, setBilling, type BillingChange } from './bot-billing.ts'
-import { changeTelegramAccess, readTelegramState, setTelegramEnabled, TelegramError, testTelegram } from './bot-telegram.ts'
+import { changeTelegramAccess, readTelegramState, setTelegramEnabled, useBuiltInTelegram, TelegramError, testTelegram } from './bot-telegram.ts'
 import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { skillsRoutes } from './skills-routes.ts'
@@ -791,6 +791,8 @@ async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       case 'enable':
       case 'disable':
         return Response.json({ ok: true, ...(await setTelegramEnabled(paths, b.action === 'enable')), ...(await readTelegramState(paths)) }, nostore)
+      case 'builtin':
+        return Response.json({ ok: true, ...(await useBuiltInTelegram(paths)), ...(await readTelegramState(paths)) }, nostore)
       case 'test':
         return Response.json(await testTelegram(paths, str('token') || undefined, { fetch: o.deps?.telegramFetch }), nostore)
       case 'policy': {

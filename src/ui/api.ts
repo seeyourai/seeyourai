@@ -807,7 +807,7 @@ export interface TelegramAccess { file: string; dmPolicy: DmPolicy; allowFrom: s
 /** Bill to (commands/bot-billing.ts). Says whether a key is saved, never the key. */
 export interface BillingState { bot: string; applies: boolean; to: 'plan' | 'api-key'; hasKey: boolean; workspace: string; handSettings: string | null; restricted: boolean }
 export interface BillingChange { to?: 'plan' | 'api-key'; key?: string; removeKey?: boolean; workspace?: string; dropHandSettings?: boolean }
-export interface TelegramState { bot: string; enabled: boolean; hasToken: boolean; sharedWith: string[]; localModel: boolean; access: TelegramAccess }
+export interface TelegramState { bot: string; enabled: boolean; hasToken: boolean; sharedWith: string[]; localModel: boolean; stockPlugin?: boolean; access: TelegramAccess }
 export type TelegramTest = { ok: true; username: string; sharedWith: string[] } | { ok: false; reason: string; sharedWith: string[] }
 
 // Mirrors commands/sdk-routes.ts. The API key itself never comes back: only whether one is set.
@@ -1459,6 +1459,9 @@ export const api = {
   telegram: (bot: string) => getJSON<TelegramState>(`/api/bot/${encodeURIComponent(bot)}/telegram`),
   setTelegramEnabled: (bot: string, on: boolean) =>
     postJSON<TelegramState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: on ? 'enable' : 'disable' }),
+  /** Swap Claude Code's stock Telegram plugin for the built-in channel (the agent can then sleep). */
+  useBuiltInTelegram: (bot: string) =>
+    postJSON<TelegramState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: 'builtin' }),
   // A typed token goes in the body, never in an address.
   testTelegram: (bot: string, token?: string) =>
     postJSON<TelegramTest>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: 'test', ...(token ? { token } : {}) }),

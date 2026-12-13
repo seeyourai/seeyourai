@@ -244,7 +244,9 @@ describe('refused with Telegram', () => {
   test('the rule', () => {
     expect(sleepRefusal('claude --remote-control')).toContain('Remote Control')
     expect(sleepRefusal(TELEGRAM_CMD)).toContain('Telegram')
-    expect(sleepRefusal('claude --channels server:telegram')).toContain('Telegram')
+    // The built-in channel may sleep: the service polls Telegram while it does (telegram-sleep-watch).
+    expect(sleepRefusal('claude --dangerously-load-development-channels server:telegram')).toBeNull()
+    expect(sleepRefusal(TELEGRAM_CMD)).toContain('built-in Telegram channel')
     expect(sleepRefusal('claude')).toBeNull()
   })
   test('an agent with Telegram does not sleep, even with the setting', async () => {

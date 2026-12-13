@@ -394,6 +394,10 @@ describe('outbound', () => {
     session.feed({ jsonrpc: '2.0', id: 'list', method: 'tools/list' })
     const list = await session.waitFor(m => m.id === 'list')
     expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(['reply', 'react', 'download_attachment', 'edit_message'])
+    // Same reply shape as the stock plugin (plus format), so an agent's instructions keep working after a switch.
+    const reply = list.result.tools.find((t: { name: string }) => t.name === 'reply')
+    expect(Object.keys(reply.inputSchema.properties).sort()).toEqual(['chat_id', 'files', 'format', 'reply_to', 'text'])
+    expect(reply.inputSchema.required).toEqual(['chat_id', 'text'])
   })
 })
 

@@ -1,6 +1,7 @@
 // The all-in-one daemon: one HTTP server hosting the dashboard, the JSON API
 // (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
 
+import { realTelegramSleepWatch } from './telegram-sleep-service.ts'
 import { maybeGzip } from './compress.ts'
 import { withFrameGuard } from './frame-guard.ts'
 import { sleepStateOf } from '../lib/bot/sleep-state.ts'
@@ -116,6 +117,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   instances?: InstanceService
   /** How often their tool calls and mail are served (ms; default 500; 0 = never, tests). */
   instanceTickMs?: number
+  /** Milliseconds between looks at sleeping agents' Telegram (default 3000; 0 = off). */
+  telegramSleepWatchMs?: number
   /**
    * The access profile for a home never used before (lib/access/access-profile); a home used
    * before keeps 'home'. `seeyourai daemon` passes 'locked'. Unset: nothing is decided here, and
@@ -293,6 +296,15 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     void instances.tick().catch(e => console.error('daemon: instances:', e)).finally(() => { instanceBusy = false })
   }, opts.instanceTickMs ?? 500) : undefined
   instanceTimer?.unref?.()
+  // Telegram for sleeping agents on the built-in channel: the daemon looks for a message and wakes them.
+  let telegramWatchBusy = false
+  const telegramWatch = opts.seeyouraiHome && opts.telegramSleepWatchMs !== 0 ? realTelegramSleepWatch(opts.seeyouraiHome, { botsDir: opts.botsDir }) : undefined
+  const telegramWatchTimer = telegramWatch ? setInterval(() => {
+    if (telegramWatchBusy) return
+    telegramWatchBusy = true
+    void telegramWatch.tick().catch(e => console.error('daemon: telegram sleep watch:', e instanceof Error ? e.message : String(e))).finally(() => { telegramWatchBusy = false })
+  }, opts.telegramSleepWatchMs ?? 3000) : undefined
+  telegramWatchTimer?.unref?.()
   const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
   // One answer to "which computer is this?" for the gate and for mail (lib/access/mail-trust).
   const verifyHost = opts.verifyHost ?? createHostVerifier(opts.tailnet ?? localTailnet)
@@ -914,6 +926,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       stopSocketSweep()
       clearInterval(jobTimer)
       if (instanceTimer) clearInterval(instanceTimer)
+      if (telegramWatchTimer) clearInterval(telegramWatchTimer)
       stopMinuteSweep()
       browserHub.shutdown()
       void agentBrowsers.stopAll()

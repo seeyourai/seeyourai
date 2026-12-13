@@ -1,5 +1,5 @@
 // "Sleep when idle" for one agent: SLEEP_AFTER_MINUTES in its .env, written through the config API.
-// Off by default. Refused for an agent with Telegram (lib/bot/sleep-rules.ts); the server refuses it too.
+// Off by default. Refused for an agent on Claude Code's Telegram plugin (lib/bot/sleep-rules.ts); the server refuses it too.
 
 import { useState } from 'react'
 import { api } from '../api.ts'
@@ -19,7 +19,7 @@ export function SleepPanel({ bot, minutes, botCmd, onSaved }: {
   bot: string
   /** SLEEP_AFTER_MINUTES as it is now ('' = not set = off). */
   minutes: string
-  /** Its launch command: Telegram in it refuses sleep. */
+  /** Its launch command: the stock Telegram plugin in it refuses sleep. */
   botCmd: string
   onSaved: () => void
 }) {
