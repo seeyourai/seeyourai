@@ -78,3 +78,27 @@ describe('the Stop hook', () => {
     expect(await runCloneReply(bdir, JSON.stringify({ transcript_path: join(dir, 'missing') }))).toEqual({ sent: false })
   })
 })
+
+import { mergedSettings } from '../src/lib/jobs/instance.ts'
+describe('the clone hook joins the agent\'s own settings (Claude Code takes one --settings)', () => {
+  const hook = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'reply' }] }] } })
+  test('inline agent settings keep their rules and gain the Stop hook; one --settings in the launch', () => {
+    const own = JSON.stringify({ permissions: { deny: ['WebFetch'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'own' }] }] } })
+    const merged = JSON.parse(mergedSettings(['--settings', own], hook))
+    expect(merged.permissions).toEqual({ deny: ['WebFetch'] })
+    expect(merged.hooks.Stop.map((h: { hooks: { command: string }[] }) => h.hooks[0]!.command)).toEqual(['own', 'reply'])
+    const args = instanceArgs({ bin: 'claude', botCmd: `claude --settings '${own}'`, headerFile: '/h', toolServer: { command: 'x', args: [] }, stopHook: hook })
+    expect(args.filter(a => a === '--settings').length).toBe(1)
+    expect(JSON.parse(args[args.indexOf('--settings') + 1]!).permissions).toEqual({ deny: ['WebFetch'] })
+  })
+  test('a settings file is read and merged; an unreadable one stops the clone', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'clone-settings-'))
+    const f = join(dir, 's.json')
+    await writeFile(f, JSON.stringify({ permissions: { allow: ['Read'] } }))
+    expect(JSON.parse(mergedSettings(['--settings', f], hook)).permissions).toEqual({ allow: ['Read'] })
+    expect(() => mergedSettings(['--settings', join(dir, 'missing.json')], hook)).toThrow()
+  })
+  test('no agent settings: the hook alone', () => {
+    expect(JSON.parse(mergedSettings([], hook)).hooks.Stop.length).toBe(1)
+  })
+})
