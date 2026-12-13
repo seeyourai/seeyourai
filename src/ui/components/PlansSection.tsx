@@ -13,9 +13,13 @@ export function Sparkline({ points }: { points: readonly { at: string; pct: numb
   if (points.length < 2) return <span className="text-xs text-dim">Not enough samples for a chart yet.</span>
   const t0 = Date.parse(points[0]!.at)
   const span = Math.max(1, Date.parse(points[points.length - 1]!.at) - t0)
-  const xy = points.map(p => `${(((Date.parse(p.at) - t0) / span) * 200).toFixed(1)},${(30 - (Math.min(100, p.pct) / 100) * 28 - 1).toFixed(1)}`).join(' ')
+  // The y-axis is the data's own range (padded), so a week's climb reads as a climb, not a flat line on 0-100%.
+  const ys = points.map(p => Math.min(100, p.pct))
+  const lo = Math.max(0, Math.min(...ys) - 5), hi = Math.min(100, Math.max(...ys) + 5)
+  const yr = Math.max(1, hi - lo)
+  const xy = points.map(p => `${(((Date.parse(p.at) - t0) / span) * 200).toFixed(1)},${(38 - ((Math.min(100, p.pct) - lo) / yr) * 36).toFixed(1)}`).join(' ')
   return (
-    <svg viewBox="0 0 200 30" role="img" aria-label="The 7-day meter over the last week" className="h-8 w-full">
+    <svg viewBox="0 0 200 40" preserveAspectRatio="none" role="img" aria-label={`The 7-day meter over the last week, from ${Math.round(ys[0]!)}% to ${Math.round(ys[ys.length - 1]!)}%`} className="mt-2 h-12 w-full">
       <polyline points={xy} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" className="text-accent-from" />
     </svg>
   )
@@ -31,7 +35,7 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
       </div>
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
         <dt className="text-dim">7-day meter</dt>
-        <dd className="m-0 font-mono">{pct(a.nowPct)}{a.resetsAt ? <span className="text-dim"> · resets {new Date(a.resetsAt).toLocaleString()}</span> : null}</dd>
+        <dd className="m-0 font-mono">{pct(a.nowPct)}{a.resetsAt ? <span className="text-dim"> · resets {new Date(a.resetsAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span> : null}</dd>
         <dt className="text-dim">Burn rate</dt>
         <dd className="m-0 font-mono">{a.burnPerDay === null ? <span className="text-dim">not enough samples yet</span> : <>≈ {pct(a.burnPerDay)} per day <span className="text-dim">(estimate, last 24 h)</span></>}</dd>
         <dt className="text-dim">At the reset</dt>
