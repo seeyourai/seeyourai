@@ -72,6 +72,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     if (on === undefined && !p.v['fork-session'] && !p.v.tier && !p.v.tool && d.place) {
       const pl = await d.place().catch(() => null)
       if (pl && !pl.local) { on = pl.computer; sent = `${pl.line}.` }
+      else if (pl?.local && pl.line) out(`${pl.line}.`)
     }
     if (on !== undefined) {
       if (p.v['fork-session'] || p.v.tier) { out('an instance on another computer takes neither --tier nor --fork-session yet'); return 2 }

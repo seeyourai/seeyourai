@@ -28,6 +28,7 @@
 import { dirname, join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
+import { workerUnfit } from '../lib/jobs/worker-fit.ts'
 import { authDir, loadAuth, terminalOn } from '../lib/access/auth-store.ts'
 import { localTailnet, type NodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
@@ -139,6 +140,8 @@ export interface JobRouteOpts {
   brainGit?: BrainChangeOpts['brainGit']
   /** Does this computer have a usable browser (lib/jobs/browser-check.ts)? Tests pass a fake; absent = look. */
   localBrowser?: () => Promise<boolean>
+  /** This computer's release version, to leave out workers behind it; tests pass a fake. Absent = read the build. */
+  localVersion?: () => string | null
   /** Builds the agent package for a job start. Tests can pause the build. */
   buildPackage?: typeof buildAgentPackage
 }
@@ -1339,6 +1342,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     reports.push({ computer: candidate.computer, readAt: setup?.readAt ?? '', tools })
   }
   const nowMs = (o.now ?? Date.now)()
+  const localVersion = (() => { try { return o.localVersion ? o.localVersion() : assets().build()?.version ?? repoVersion(assets().root()).version } catch { return null } })()
   const localSetup = await o.readAiSetup?.().catch(() => null)
   const localCredit = creditOf(localSetup, nowMs)
   const withCredit = <T extends PlacementCandidate>(c: T, credit: Partial<Record<JobHarness, string>>, setup?: AiSetup | null): T => {
@@ -1378,12 +1382,15 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     const busy = busyOn(w.name)
     const away = cached.connected ? null : cached.lastSeen === null ? 'has not connected yet' : `is not connected (last seen ${ago(nowMs - cached.lastSeen)})`
     const queueable = !cached.connected && (busy > 0 || (cached.lastSeen !== null && nowMs - cached.lastSeen < BRIEFLY_AWAY_MS))
+    // A worker that cannot run jobs (paused by a failed self-check, behind this version) is never picked, not even to queue.
+    const unfit = workerUnfit(cached.info, localVersion)
     const known = cached.connected || queueable
     // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
     out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy,
       ...(cached.info?.browser === true ? { browser: true } : {}),
-      available: cached.connected, ...(away ? { unavailable: away } : {}), ...(queueable ? { queueable: true } : {}),
+      available: cached.connected && !unfit,
+      ...(unfit ? { unavailable: unfit, unfit: true as const } : away ? { unavailable: away } : {}), ...(queueable && !unfit ? { queueable: true } : {}),
     }, known ? creditOf(cached.info?.aiSetup, nowMs) : {}, known ? cached.info?.aiSetup : null))
     report(out[out.length - 1]!, cached.info?.aiSetup)
     if (apiKey && known && hs?.claude && cached.info?.jobsApiKey === true) sdkComputers.push(w.name)

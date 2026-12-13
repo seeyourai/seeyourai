@@ -29,6 +29,8 @@ export interface PlacementCandidate {
   available: boolean
   /** Why not, in words ("is not connected", "has jobs turned off"): used when nothing fits. */
   unavailable?: string
+  /** It cannot run jobs at all (paused by a failed self-check, behind this computer's version): never picked, and `unavailable` says why. */
+  unfit?: true
   /**
    * Not connected this moment, but heard from moments ago (or busy with a job): a job sent there waits in its queue for it
    * (and gives up after the queue's own limit) instead of being refused. Used only when no computer is available now.
@@ -97,7 +99,9 @@ export interface PlanSkip {
 
 export type Placement = (
   | { ok: true; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; runner?: 'agent-sdk'; reason: string
-      fallback?: { planName?: string; waiting: boolean } }
+      fallback?: { planName?: string; waiting: boolean }
+      /** Workers passed over because they cannot run jobs, each "demo-linux is paused (self-check failed)"; only when this computer was picked. */
+      skipped?: string[] }
   /** `invalid`: the request itself is wrong (an unknown tier), not a matter of which computers are there. */
   | { ok: false; error: string; invalid?: true }
 ) & { planSkips?: readonly PlanSkip[] }
@@ -242,6 +246,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
     }
   }
 
+  const skipped = candidates.filter(c => c.unfit && !c.local).map(c => `${c.computer} ${c.unavailable ?? 'cannot run jobs'}`)
   const blocked = new Set<string>()
   const planSkips: PlanSkip[] = []
   let onlyCapacityBlocks = true
@@ -317,7 +322,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       const local = candidates.find(x => x.local)
       let reason: string
       if (!c.available) reason = `it ${c.unavailable ?? 'is not connected right now'}, so the job waits in its queue until it is back`
-      else if (c.local) reason = candidates.some(x => !x.local) ? 'no worker can take it' : 'this computer can run it'
+      else if (c.local) reason = candidates.some(x => !x.local) ? (skipped.length ? `${skipped.join('; ')}; no worker can take it` : 'no worker can take it') : 'this computer can run it'
       else if (local && !local.available) reason = `this computer ${local.unavailable ?? 'is not available'}`
       else if (local && !fits(local, t)) reason = `this computer cannot run ${askedWords(req, h)}`
       else if (local) reason = 'a worker is preferred over this computer'
@@ -346,6 +351,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       } else if (blocked.size) reason = [...blocked, reason].join('; ')
       return {
         ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, ...(t.runner ? { runner: t.runner } : {}), reason,
+        ...(c.local && skipped.length ? { skipped } : {}),
         ...(planSkips.length ? { planSkips, fallback: { planName: rated?.plan.name, waiting: !c.available } } : {}),
       }
     }
