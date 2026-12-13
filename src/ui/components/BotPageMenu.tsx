@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { useCanvas } from '../canvas/useCanvas.ts'
 import { BOT_TABS, boardViewHref, botTabHref, botTerminalHref, remoteTabs, type BotTab } from '../bot-tabs.ts'
-import { SLEEP_LABEL, WAKE_LABEL } from '../bot-menu.ts'
+import { SLEEP_LABEL, sleepReasonShort, WAKE_LABEL } from '../bot-menu.ts'
 import { FILTERS, filterLabel, parseFilter } from '../chat-timeline.ts'
 import type { ChatChannels } from './ChatChannels.tsx'
 import type { BotChatSearch } from './ChatSearchBar.tsx'
@@ -239,7 +239,10 @@ export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatS
             disabled={!!sleepItem.refusal} title={sleepItem.refusal} onSelect={sleepItem.run}
           >
             <MoonIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-            <span>{sleepItem.kind === 'sleep' ? SLEEP_LABEL : WAKE_LABEL}</span>
+            <span className="flex flex-col">
+              <span>{sleepItem.kind === 'sleep' ? SLEEP_LABEL : WAKE_LABEL}</span>
+              {sleepItem.refusal && <span className="text-xs text-muted-foreground" data-testid="menu-sleep-reason">{sleepReasonShort(sleepItem.refusal)}</span>}
+            </span>
             {sleepItem.refusal && <span className="sr-only"> — {sleepItem.refusal}</span>}
           </DropdownMenuItem>
         )}

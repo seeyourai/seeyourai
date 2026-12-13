@@ -6,7 +6,7 @@
 import { useState, type ReactNode } from 'react'
 import { EllipsisIcon } from 'lucide-react'
 import { api, type BotBrief, type NotifyMode } from '../api.ts'
-import { botMenuItems, restartQuestion, SLEEP_LABEL, WAKE_LABEL, type BotMenuItem } from '../bot-menu.ts'
+import { botMenuItems, restartQuestion, SLEEP_LABEL, sleepReasonShort, WAKE_LABEL, type BotMenuItem } from '../bot-menu.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { isLead } from '../bot-list.ts'
 import { moveBot, groupOf, OTHER_BOTS } from '../bot-groups.ts'
@@ -81,8 +81,9 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
       case 'restart': return <ContextMenuItem key={id} onSelect={() => setSay({ kind: 'restart' })} data-testid="menu-restart">Restart…</ContextMenuItem>
       case 'sleep': return (
         <ContextMenuItem key={id} disabled={busy || !!b.sleepRefusal} title={b.sleepRefusal} onSelect={() => void sleepOrWake('sleep')} data-testid="menu-sleep">
-          {SLEEP_LABEL}
-          {b.sleepRefusal && <span className="sr-only"> — {b.sleepRefusal}</span>}
+          {b.sleepRefusal
+            ? <span className="flex flex-col"><span>{SLEEP_LABEL}</span><span className="text-xs text-muted-foreground" data-testid="menu-sleep-reason">{sleepReasonShort(b.sleepRefusal)}</span><span className="sr-only"> — {b.sleepRefusal}</span></span>
+            : SLEEP_LABEL}
         </ContextMenuItem>
       )
       case 'wake': return <ContextMenuItem key={id} disabled={busy} onSelect={() => void sleepOrWake('wake')} data-testid="menu-wake">{WAKE_LABEL}</ContextMenuItem>
