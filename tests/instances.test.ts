@@ -157,6 +157,7 @@ describe('the header', () => {
     expect(h).toContain('helperbot decides what happens to the card.')
     expect(h).toContain('Your task: sort notes')
     expect(instanceHeader({ id: 'i-0', agent: 'a', task: 't', base: 'b', address: 'a+i-0' })).toContain('not a')
+    expect(instanceHeader({ id: 'i-0', agent: 'a', task: 't', base: 'b', address: 'a+i-0' }, undefined, 'demo-host')).toContain('Answer them in plain text')
   })
 })
 

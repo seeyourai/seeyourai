@@ -122,6 +122,14 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   const [verb, ...rest] = args
   const api = await client(d)
   // A person at the terminal (no agent identity) steers as the owner, signed in; an agent names itself and needs no sign-in.
+  /** A clone's id (i-xxxxxxxx) stands for the job that runs it; any other id is a job id already. */
+  const jobOfId = async (id: string): Promise<string> => {
+    if (!INSTANCE_ID_RE.test(id)) return id
+    const list = ((await api('GET', '/api/instances?all=1')).instances as Array<{ id: string; job?: string }> | undefined) ?? []
+    const job = list.find(i => i.id === id)?.job
+    if (!job) throw new Stop(`${id} is a clone, and it has no job to show`)
+    return job
+  }
   const steerApi = async (what: string, method: string, path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
     if (!body.bot && d.asOwnerCall) {
       const r = await d.asOwnerCall(what, path, body)
@@ -245,7 +253,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     }
     case 'logs': {
       const f = flags(rest, [], ['follow'])
-      const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job logs <id>') })()
+      const id = await jobOfId(f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job logs <id>') })())
       if (f.b.has('follow')) return follow(api, id, d)
       const r = await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`)
       const job = r.job as Job
@@ -261,7 +269,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     }
     case 'status': {
       const sf = flags(rest, [], ['json'])
-      const id = sf.pos[0] ?? (() => { throw new Stop('which job? seeyourai job status <id> [--json]') })()
+      const id = await jobOfId(sf.pos[0] ?? (() => { throw new Stop('which job? seeyourai job status <id> [--json]') })())
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       // The reason a job failed is its last error, when it said one; and what a queued job waits behind is its worker's other jobs.
       const lastError = isFinal(job.status) && job.status !== 'done' ? ((await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`).catch(() => null))?.events as JobEvent[] | undefined)?.filter(e => e.type === 'error').at(-1) : undefined
