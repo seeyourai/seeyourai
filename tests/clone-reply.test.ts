@@ -60,19 +60,17 @@ describe('the Stop hook', () => {
     const tp = join(dir, 'transcript.jsonl')
     await writeFile(tp, [user('hi'), asst(text('Hello owner.'))].join('\n'))
     const sent: unknown[] = []
-    const bridge = { sleep: async () => {}, pollMs: 0 }
-    // callBridge waits for a res file: answer it from a side loop.
-    const { readdir, writeFile: wf, readFile } = await import('node:fs/promises')
+    const bridge = { pollMs: 5 }
     const bdir = join(dir, 'bridge')
-    const answer = (async () => {
-      for (let k = 0; k < 500; k++) {
-        const names = await readdir(bdir).catch(() => [] as string[])
-        const req = names.find(n => n.startsWith('req-'))
-        if (req) { sent.push(JSON.parse(await readFile(join(bdir, req), 'utf8'))); await wf(join(bdir, req.replace('req-', 'res-')), JSON.stringify({ ok: true })); return }
-        await new Promise(r => setTimeout(r, 5))
-      }
-    })()
+    // The real runner side of the bridge answers it, as the instance service does.
+    const { bridgeRunner } = await import('../src/lib/jobs/tool-bridge.ts')
+    const { mkdir } = await import('node:fs/promises')
+    await mkdir(bdir, { recursive: true })
+    const runner = bridgeRunner(bdir, async c => { sent.push(c); return { ok: true } })
+    let stop = false
+    const answer = (async () => { while (!stop) { await runner.tick(); await new Promise(r => setTimeout(r, 5)) } })()
     const r = await runCloneReply(bdir, JSON.stringify({ transcript_path: tp }), { bridge })
+    stop = true
     await answer
     expect(r.sent).toBe(true)
     expect(sent).toEqual([{ tool: 'reply', text: 'Hello owner.' }])
