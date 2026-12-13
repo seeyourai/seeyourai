@@ -278,8 +278,9 @@ const instance: Command = {
       place: async () => {
         try {
           const api = await jobClient({ home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: () => {} })
-          const p = await api('POST', '/api/jobs/placement', {}) as unknown as { ok: boolean; computer: string; local: boolean }
-          return p.ok ? { computer: p.computer, local: p.local, line: sentLine(p as never) } : null
+          const p = await api('POST', '/api/jobs/placement', {}) as unknown as { ok: boolean; computer: string; local: boolean; skipped?: string[] }
+          // This computer was picked because a worker cannot run jobs: say which, and why the clone is here.
+          return p.ok ? { computer: p.computer, local: p.local, line: p.local && p.skipped?.length ? `${p.skipped.join('; ')}, so this clone runs here` : p.local ? '' : sentLine(p as never) } : null
         } catch { return null }
       },
       home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), service: createInstanceService({ home: SEEYOURAI_HOME }),
