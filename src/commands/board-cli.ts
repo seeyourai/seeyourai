@@ -18,6 +18,7 @@
 //   link <id> <url> [--label L] [--remove]   attach a web link (a pull request, a doc) to the card, or take it off
 //   add and done may take --link <url> (repeat for more)
 //   summary [--json]                     what is going on across EVERY bot's board (all computers): in progress, done in the last 24h, waiting on the person
+//   usage <id> [--json]                  what a card cost in LLM use: tokens and dollars, summed over its jobs
 //   prefix [NEW] [--dry-run]             show the board's id prefix, or rename it (task-12 becomes sya-12; the old ids keep working)
 //   edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]
 //
@@ -35,6 +36,8 @@ import { gatherSummary, summaryJson, summaryText, type RemoteWork } from './boar
 import { loadSpaces } from '../lib/bot/board-all.ts'
 import { boardDir, boardFor, boardsRootOf, noteBot, setBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { renameBoardPrefix, type PrefixResult } from '../lib/bot/board-prefix.ts'
+import { cardUsage } from '../lib/bot/board-usage.ts'
+import { usageJson, usageText } from './board-usage-text.ts'
 import { accessRefusal, mayUse } from '../lib/bot/board-access.ts'
 
 export interface BoardCliDeps {
@@ -55,7 +58,7 @@ export interface BoardCliResult { text: string; code: number }
 
 export class CliError extends Error {}
 
-const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept', 'link', 'prefix', 'summary']
+const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept', 'link', 'prefix', 'summary', 'usage']
 
 // ---------------------------------------------------------------- arguments
 
@@ -207,7 +210,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   }
   const edits = verb === 'edit'
   const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
-    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all', 'mine'] : verb === 'done' || verb === 'move' ? ['force'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
+    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all', 'mine'] : verb === 'usage' ? ['json'] : verb === 'done' || verb === 'move' ? ['force'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
   const bot = await boardBot(one(p, 'bot'), d)
   // A call from inside an agent's session (BOT_NAME) is that agent: it may only use a board it is listed on, or one with no list.
   // The owner's own CLI has no BOT_NAME and is never limited.
@@ -233,6 +236,12 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
     case 'show':
       extra(1)
       return showText(cardIn(board, p.pos[0], { ideas: true }))
+    case 'usage': {
+      extra(1)
+      const t = cardIn(board, p.pos[0])
+      const u = await cardUsage(bot.dir, t.id)
+      return p.flags.has('json') ? JSON.stringify(usageJson(t.id, u), null, 2) : usageText(t.id, u)
+    }
     case 'add': {
       extra(1)
       const title = p.pos[0]

@@ -20,6 +20,7 @@ import { basename, join, sep } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { boardDir, inDefaultSpace, prefixClash, spacesActive } from './board-spaces.ts'
 import { MAX_LINKS, cleanLabel, linksFrom, normalizeLinkUrl } from './board-links.ts'
+import { boardUsage } from './board-usage.ts'
 import { checkCardPrs, type PrCheckOpts } from './board-pr-checks.ts'
 import { readFeed, reconcileFeed, type CardSnapshot, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedLimits } from './board-feed.ts'
 
@@ -526,7 +527,9 @@ export async function loadBoard(botDir: string, bot?: string): Promise<Board> {
   const cfg = readConfig(await readConfigFile(botDir), loaded.length === 0 && bot && !inDefaultSpace(botDir) ? defaultPrefix(bot) : undefined)
   const drafts = await readTasks(botDir, draftsDir(botDir), report)
   const exists = loaded.length > 0 || !!(await stat(boardDir(botDir)).catch(() => null))
-  const board = toBoard(exists, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
+  const usage = await boardUsage(botDir).catch(() => null)
+  const withUsage = (t: BoardTask): BoardTask => { const u = usage?.get(t.id.toLowerCase()); return u ? { ...t, usage: { costUsd: u.costUsd, tokens: u.totalTokens } } : t }
+  const board = toBoard(exists, cfg, loaded.map(l => withUsage(l.task)), drafts.map(l => l.task))
   const warnings = [...report.skipped.map(k => `${k.file} is not shown: ${k.why}`), ...(report.hidden ? [`${report.hidden} cards are not shown (more than ${MAX_TASKS} card files): archive done cards`] : [])]
   return warnings.length ? { ...board, warnings, ...(report.hidden ? { hiddenCards: report.hidden } : {}) } : board
 }

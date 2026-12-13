@@ -22,6 +22,7 @@ import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
 import { buildJobCommand, jobArgs, jobEnv, jobSettings, JOB_TOOLS, normalizeJobHarness, privatePlaces, tmuxSocketDirs, validateAllowHosts, validateJobModel } from '../src/lib/jobs/job-command.ts'
 import { createJobService, type JobService } from '../src/lib/jobs/job-files.ts'
 import { NOTE_EVERY_MS } from '../src/lib/jobs/job-card.ts'
+import { cardUsage } from '../src/lib/bot/board-usage.ts'
 import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, urlWithoutPassword, validateRepoRef, validateRepoUrl } from '../src/lib/jobs/repo.ts'
 import { commandAuditPath, commandProof, commandsDir, COMMAND_TIMEOUT_MS, createWorkerCommandService, WORKER_BUSY, type WorkerCommand, type WorkerCommandClaim, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
 import type { WorkerInspect } from '../src/lib/jobs/worker-inspect.ts'
@@ -833,6 +834,21 @@ describe('the card a job came from', () => {
     // The worker cannot write anything after the end.
     expect(await jobs.report(id, 'worker-box', key, 9, [{ type: 'progress', text: 'more' }])).toMatchObject({ ok: true, job: { cancel: true } })
     expect(await jobs.finish(id, 'worker-box', key, { status: 'done' })).toMatchObject({ ok: false })
+  })
+
+  test('a finished job writes its usage to the board ledger once', async () => {
+    const home = await authHome(true)
+    await enrolled(home)
+    const { botDir, card } = await botWithCard(home)
+    const clock = { t: 1_700_000_100_000 }
+    const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async b => (b === 'helperbot' ? botDir : null), now: () => clock.t, log: () => {} })
+    const made = await jobs.create({ worker: 'worker-box', prompt: 'do it', card: { bot: 'helperbot', id: card.id } })
+    if (!made.ok) throw new Error(made.error)
+    const got = await jobs.claimNext('worker-box')
+    await jobs.finish(made.job.id, 'worker-box', got!.jobKey, { status: 'done', result: 'ok', exitCode: 0, costUsd: 0.25, tokens: { input: 1000, output: 200 } })
+    await jobs.sweepAll()
+    await jobs.sweepAll()
+    expect(await cardUsage(botDir, card.id)).toMatchObject({ slices: 1, costUsd: 0.25, totalTokens: 1200 })
   })
 
   test('a lost worker ends the job and says so on the card', async () => {

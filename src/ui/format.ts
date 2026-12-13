@@ -21,6 +21,10 @@ export const compact = (n: number): string =>
       : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K'
         : String(n)
 
+/** What a card cost, as the chip and `board usage` say it: "$0.42 · 38k tok"; "n/a" when only the tokens are known. */
+export const usageLabel = (u: { costUsd: number | null; tokens: number }): string =>
+  `${u.costUsd === null ? 'n/a' : u.costUsd > 0 && u.costUsd < 0.01 ? '<$0.01' : money(u.costUsd).replace(/^(\$\d+\.\d\d)0$/, '$1')} · ${u.tokens >= 1e4 && u.tokens < 1e6 ? Math.round(u.tokens / 1e3) + 'k' : compact(u.tokens)} tok`
+
 export const bytes = (n: number | null): string => {
   if (n === null) return ''
   if (n < 1024) return n + ' B'

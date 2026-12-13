@@ -6,6 +6,8 @@ import { useBotNames } from '../useBotLabel.ts'
 import { BotPicture } from './BotPicture.tsx'
 import { assigneeKind, priorityOf } from '../../lib/bot/board-model.ts'
 import { chipLabel } from '../board-view.ts'
+import { usageLabel } from '../format.ts'
+import type { BoardTask } from '../../lib/bot/board-model.ts'
 import { Badge } from '@/components/ui/badge'
 
 /** The badge tone for who a card is with. */
@@ -35,4 +37,9 @@ export function WhoChip({ assignee, bot }: { assignee: string; bot: string }) {
   )
   // The bot's own picture beside a card that is its; a card for you or for someone else has none.
   return kind === 'self' ? <span className="inline-flex items-center gap-1"><BotPicture bot={bot} size="xs" />{chip}</span> : chip
+}
+
+/** What the card cost in LLM use ("$0.42 · 38k tok"); nothing when there is no data. */
+export function UsageChip({ usage }: { usage: BoardTask['usage'] }) {
+  return usage ? <Badge variant="outline" data-testid="usage-chip" title="LLM use of this card's jobs: equivalent API cost at list prices">{usageLabel(usage)}</Badge> : null
 }

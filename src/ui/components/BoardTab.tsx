@@ -29,7 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { ErrorBox, ReadError, RemoteNote } from './basics.tsx'
-import { NeedsYouChip, PriorityChip, WhoChip } from './board-chips.tsx'
+import { NeedsYouChip, PriorityChip, UsageChip, WhoChip } from './board-chips.tsx'
 import { Section } from './Section.tsx'
 import { TimelineView } from './Timeline.tsx'
 import { WorkQueueBox } from './WorkQueueBox.tsx'
@@ -353,6 +353,7 @@ export function BoardCard({ task, bot, now, follow, position, dragging = false, 
       <div className="text-[13.5px] leading-[1.35] [overflow-wrap:anywhere]">{position !== undefined && <span className="inline-block min-w-5 mr-[7px] px-[5px] border border-line rounded-full bg-surface text-dim font-mono font-semibold text-[11px] leading-[18px] text-center align-[1px]" title={`${position === 1 ? 'Next up' : `Number ${position} in the queue`}`} data-testid="card-position">{position}</span>}{task.title}</div>
       <div className="mt-[7px] flex flex-wrap items-center gap-[5px] empty:hidden">
         <PriorityChip priority={task.priority} />
+        <UsageChip usage={task.usage} />
         {isWaitingOnYou(task) && <NeedsYouChip />}
         {task.assignee.filter(a => !(isWaitingOnYou(task) && assigneeKind(a, bot) === 'human')).map(a => <WhoChip key={a} assignee={a} bot={bot} />)}
         {task.labels.map(l => <Badge key={l} variant="dashed">{l}</Badge>)}

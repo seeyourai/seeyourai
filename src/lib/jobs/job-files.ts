@@ -18,6 +18,7 @@ import { BUNDLE_MAX_BYTES, inspectBundle, jobBundlePath } from './job-bundle.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { planCard, jobAuthor } from './job-card.ts'
+import { recordJobUsage } from '../bot/board-usage.ts'
 import { asksForSecret, endsWithQuestion, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange } from './brain-changes.ts'
@@ -305,6 +306,8 @@ export function createJobService(o: JobServiceOpts): JobService {
         }
       }
     }
+    // The job's tokens and cost go in the board's usage ledger once, by its key, so settling it again adds nothing.
+    if (botDir && isFinal(job.status)) await recordJobUsage(botDir, job).catch(e => log(`job ${job.id}: could not record its usage: ${e instanceof Error ? e.message : String(e)}`))
     const next = { ...job, card: plan.card }
     await save(next)
     return next
