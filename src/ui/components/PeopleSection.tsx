@@ -5,7 +5,7 @@
 import { useState } from 'react'
 import { api, type PersonInfo, type SessionInfo } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { agentsLine, personSummary, removeConfirmText, showSignInOffWarning, SIGN_IN_OFF_WARNING, toggleName, type AgentChoice } from '../people-ui.ts'
+import { personSummary, removeConfirmText, showSignInOffWarning, SIGN_IN_OFF_WARNING, toggleName, type AgentChoice } from '../people-ui.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -113,7 +113,7 @@ function PersonCard({ p, agents, handlers, sessions, busy }: { p: PersonInfo; ag
           })}
         </ul>
       )}
-      {p.devices.length === 0 && p.role === 'member' && <p className="tiny faint">No device yet. {agentsLine(chosen)} is reached only from a device approved for {p.name}.</p>}
+      {p.devices.length === 0 && p.role === 'member' && <p className="tiny faint">No device yet. {chosen.length === 1 ? 'This agent is' : 'These agents are'} reached only from a device approved for {p.name}.</p>}
       {err && <p className="small access-err" role="alert">{err}</p>}
     </div>
   )

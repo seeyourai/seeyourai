@@ -45,7 +45,7 @@ const OWNER_ACCESS = {
 }
 const PEOPLE = {
   people: [
-    { id: 'p_owner00000000000000000000', name: 'Sam', role: 'owner', agents: [], devices: [] },
+    { id: 'p_owner00000000000000000000', name: 'Jordan', role: 'owner', agents: [], devices: [] },
     { id: 'p_alex0000000000000000000a', name: 'Alex', role: 'member', agents: [{ id: 'helperbot', name: 'helperbot', displayName: 'helperbot' }],
       devices: [{ id: 'dev_k3j7q2m4xw5zr6tb2nvy7hcpda', name: "Alex's phone", lastSeen: NOW - 14 * MIN }] },
     { id: 'p_blake000000000000000000b', name: 'Blake', role: 'member', agents: [{ id: 'helperbot', name: 'helperbot', displayName: 'helperbot' }, { id: 'gardenbot', name: 'gardenbot', displayName: 'gardenbot' }], devices: [] },
@@ -81,6 +81,7 @@ export const scenes: Scene[] = [
   shot('access-people', 'Access page on a desktop: the People section with the owner and two members, their agents, and one member\'s device', 'computers', {
     size: [1280, 800], motion: 'reduce', path: '/access', answer: owner,
     ready: `!!document.querySelector('[data-testid=people-section]') && document.querySelectorAll('[data-testid=person-card]').length === 3 && document.querySelectorAll('[data-testid=person-device]').length === 1 && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`,
+    act: `document.querySelector('[data-testid=people-section]').scrollIntoView({ block: 'start' })`,
     clip: { js: `document.querySelector('[data-testid=people-section]').closest('section') ?? document.querySelector('[data-testid=people-section]')` },
     pad: [16, 16, 16],
   }),
