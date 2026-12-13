@@ -35,7 +35,7 @@ import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { checkInit, noticeNewCommands, localExtensionNames, localScanPlaces } from '../lib/jobs/init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS } from '../lib/jobs/job-runner.ts'
-import { findJobApiKey, KeyFileError, KeyRuleError, noKeyMessage } from '../lib/jobs/job-key.ts'
+import { findJobApiKey, KeyFileError, WorkspaceIdError, KeyRuleError, noKeyMessage } from '../lib/jobs/job-key.ts'
 import { sdkJobArgs, sdkJobEnv, withKeyHelper } from '../lib/jobs/job-sdk.ts'
 import type { JobTokens, RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { redactSecrets } from '../lib/harness/sdk.ts'
@@ -471,7 +471,7 @@ export interface RunDeps {
   /** The argv that starts an Agent SDK job (default: this seeyourai; its `internal job-sdk` follows). Tests give a stand-in. */
   jobSdk?: readonly string[]
   /** The API key for an Agent SDK job, found on this computer (default: lib/jobs/job-key.ts); null = none. Tests give a fake. */
-  apiKey?: (agent: string | undefined) => Promise<{ key: string; from: string } | null>
+  apiKey?: (agent: string | undefined) => Promise<{ key: string; from: string; workspaceId?: string } | null>
   /**
    * Check a real job works on this release before claiming any (lib/jobs/worker-self-check.ts). Off unless
    * given (the worker service gives `{}`); a test gives `run`, so no real Claude Code is started.
@@ -1017,6 +1017,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   const sdk = job.runner === 'agent-sdk'
   const keyFile = join(runDir(d.home), `${job.id}.key`)
   let secret = ''
+  let workspaceId: string | undefined
 
   log(`job ${job.id}: started — ${oneLine(job.prompt, 120)}`)
 
@@ -1082,11 +1083,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     return 'ok'
   }
   if (sdk) {
-    let found: { key: string; from: string } | null = null
+    let found: { key: string; from: string; workspaceId?: string } | null = null
     try { found = await (d.apiKey ?? (a => findJobApiKey({ home: d.home, agent: a, ...(d.localJobs ? { local: true } : {}), ...(d.primaryNodeId ? { primaryNodeId: d.primaryNodeId } : {}) })))(job.agent) }
     catch (e) {
       // A key file that is refused is said as that, never as "no key" and never replaced by another key.
-      await failEarly(e instanceof KeyRuleError ? e.message : e instanceof KeyFileError ? `the API key file was refused: ${e.message}` : noKeyMessage(job.agent))
+      await failEarly(e instanceof KeyRuleError ? e.message : e instanceof WorkspaceIdError ? `the workspace id was refused: ${e.message}` : e instanceof KeyFileError ? `the API key file was refused: ${e.message}` : noKeyMessage(job.agent))
       return 'ok'
     }
     if (!found) {
@@ -1094,6 +1095,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       return 'ok'
     }
     secret = found.key
+    workspaceId = found.workspaceId
     log(`job ${job.id}: runner Agent SDK, billed to the API key from ${found.from}`)
   }
 
@@ -1293,7 +1295,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     }
     // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
     if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
-    if (!browser || sdk) await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile) : settings, null, 2), { mode: 0o600 })
+    if (!browser || sdk) await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile, workspaceId) : settings, null, 2), { mode: 0o600 })
     if (harness === 'ollama') await mkdir(ollamaConfigDir, { recursive: true, mode: 0o700 })
 
     // A Grok job gets its own Grok home (sign-in copy + its sandbox profile with the private places denied), gone with the job.

@@ -9,6 +9,7 @@
 // the worker (lib/jobs/job-key.ts), written to a mode-600 file in the worker's run folder (which the job's
 // sandbox may not read), and Claude Code's own `apiKeyHelper` reads that file. The file goes when the job does.
 
+import { workspaceHeader } from '../harness/sdk.ts'
 import { JOB_TOOLS, JOB_TOOLS_SERVER_NAME, jobEnv, type JobToolServer } from './job-command.ts'
 
 /** The tools a job has, as the SDK takes them. Same list as `--tools` (JOB_TOOLS). */
@@ -16,9 +17,11 @@ export const SDK_JOB_TOOLS: readonly string[] = JOB_TOOLS.split(',')
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
-/** The job's settings with Claude Code's key helper added: it prints the key file's one line. A key file path only, never a key. */
-export function withKeyHelper(settings: Record<string, unknown>, keyFile: string): Record<string, unknown> {
-  return { ...settings, apiKeyHelper: `cat ${shq(keyFile)}` }
+/** The job's settings with Claude Code's key helper added: it prints the key file's one line. A key file path only, never a key. An organization-scoped key also needs the workspace header, which goes in the settings' `env` (the process environment is cleared of ANTHROPIC_*). */
+export function withKeyHelper(settings: Record<string, unknown>, keyFile: string, workspaceId?: string): Record<string, unknown> {
+  const header = workspaceHeader(workspaceId)
+  const env = header ? { ...(settings.env as Record<string, unknown> | undefined), ANTHROPIC_CUSTOM_HEADERS: header } : undefined
+  return { ...settings, ...(env ? { env } : {}), apiKeyHelper: `cat ${shq(keyFile)}` }
 }
 
 /**
