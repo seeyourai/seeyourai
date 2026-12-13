@@ -13,7 +13,10 @@ import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
 import { breakTotal, costParts } from '../claude/pricing.ts'
 import type { Job } from '../jobs/job-store.ts'
+import { LOCAL_WORKER } from '../jobs/run-record.ts'
 
+export type UsageSource = 'chat' | 'schedule' | 'mail' | 'clone'
+export const USAGE_SOURCES: readonly UsageSource[] = ['chat', 'schedule', 'mail', 'clone']
 export const USAGE_LEDGER = 'usage.jsonl'
 
 export interface UsageTokens { input: number; output: number; cacheRead: number; cacheWrite: number }
@@ -22,6 +25,8 @@ export interface UsageLine {
   card: string
   agent: string
   kind: 'job' | 'turns'
+  /** What the spend was for: the turn's start (chat, schedule tick, mail) or a clone's own work. Absent on lines written before this was kept. */
+  source?: UsageSource
   /** ISO time the slice closed. */
   at: string
   model: string | null
@@ -53,7 +58,7 @@ export async function readUsageLines(botDir: string): Promise<UsageLine[]> {
       if (typeof o.key !== 'string' || typeof o.card !== 'string') continue
       const t = (o.tokens ?? {}) as Partial<UsageTokens>
       out.push({
-        key: o.key, card: o.card, agent: typeof o.agent === 'string' ? o.agent : '', kind: o.kind === 'turns' ? 'turns' : 'job',
+        key: o.key, card: o.card, agent: typeof o.agent === 'string' ? o.agent : '', kind: o.kind === 'turns' ? 'turns' : 'job', ...(USAGE_SOURCES.includes(o.source as UsageSource) ? { source: o.source as UsageSource } : {}),
         at: typeof o.at === 'string' ? o.at : '', model: typeof o.model === 'string' ? o.model : null,
         tokens: { input: num(t.input), output: num(t.output), cacheRead: num(t.cacheRead), cacheWrite: num(t.cacheWrite) },
         costUsd: typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) ? o.costUsd : null,
@@ -65,8 +70,13 @@ export async function readUsageLines(botDir: string): Promise<UsageLine[]> {
 
 /** The ledger line for a finished job that came from a card; null when it has no card or reported nothing. */
 export function jobUsageLine(job: Job): UsageLine | null {
-  if (!job.card) return null
-  if (!job.tokens && job.costUsd === undefined) return null
+  // A clone on a worker counts on the clone's card; what the worker reported is all there is (never estimated), and a clone that
+  // reported nothing is a line with no cost ("n/a"). A clone on this computer has its own transcript instead (board-usage-turns.ts).
+  const clone = job.clone
+  if (clone && job.worker === LOCAL_WORKER) return null
+  const card = job.card ?? (clone?.card ? { ...clone.card, id: clone.card.id } : undefined)
+  if (!card) return null
+  if (!clone && !job.tokens && job.costUsd === undefined) return null
   const tokens: UsageTokens = { input: job.tokens?.input ?? 0, output: job.tokens?.output ?? 0, cacheRead: job.tokens?.cacheRead ?? 0, cacheWrite: job.tokens?.cacheCreation ?? 0 }
   const model = job.modelUsed ?? job.model ?? null
   const at = job.endedAt ?? job.createdAt
@@ -75,7 +85,7 @@ export function jobUsageLine(job: Job): UsageLine | null {
     const r = costParts(model, { input_tokens: tokens.input, output_tokens: tokens.output, cache_read_input_tokens: tokens.cacheRead, cache_creation_input_tokens: tokens.cacheWrite }, undefined, new Date(at))
     if (r.priced) costUsd = breakTotal(r.parts)
   }
-  return { key: `job:${job.id}`, card: job.card.id, agent: job.agent ?? job.card.bot, kind: 'job', at: new Date(at).toISOString(), model, tokens, costUsd }
+  return { key: `job:${job.id}`, card: card.id, agent: job.agent ?? card.bot, kind: 'job', ...(clone ? { source: 'clone' as const } : {}), at: new Date(at).toISOString(), model, tokens, costUsd }
 }
 
 /** Add a slice to the board's ledger unless its key is there already. True when a line was written. */

@@ -231,6 +231,8 @@ export interface JobClone {
   thread: string
   tool?: string
   forkSession?: string
+  /** The Claude Code session its own transcript is (reported by its Stop hook with its first reply): how its spend is told from the agent's. */
+  sessionId?: string
   questions: { id: string; text: string; at: number; answer?: string }[]
   /** Its card on the agent's own board (the clone's notes; not a job card, so the job service never writes on it). */
   card?: { id: string; bot: string }

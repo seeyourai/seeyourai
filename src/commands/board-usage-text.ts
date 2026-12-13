@@ -4,7 +4,7 @@
 import type { CardUsage } from '../lib/bot/board-usage.ts'
 import type { RebuildResult } from '../lib/bot/board-usage-turns.ts'
 import { OUTLIER_MIN_CARDS, OUTLIER_MIN_USD, type UsageReport } from '../lib/bot/board-usage-report.ts'
-import { money, usageLabel } from '../ui/format.ts'
+import { money, unattributedSplit, usageLabel } from '../ui/format.ts'
 
 const dollars = (n: number | null): string => (n === null ? 'n/a' : money(n))
 
@@ -39,7 +39,10 @@ export function reportText(r: UsageReport, onlyOutliers = false): string {
     if (!r.groups.length) out.push('  no costed cards yet.')
     for (const g of r.groups) out.push(`  ${g.key}: ${g.cards} card${g.cards === 1 ? '' : 's'}, mean ${money(g.meanUsd)}, median ${money(g.medianUsd)}, p90 ${money(g.p90Usd)}, total ${money(g.totalUsd)}`)
     const agents = Object.entries(r.unattributed.byAgent).map(([a, c]) => `${a} ${money(c)}`)
-    if (r.unattributed.costUsd > 0) out.push(`  not on any card (chat, upkeep): ${money(r.unattributed.costUsd)}${agents.length ? ` (${agents.join(', ')})` : ''}`)
+    const u = r.unattributed
+    if (u.costUsd > 0) out.push(`  not on any card: ${money(u.costUsd)}${agents.length ? ` (${agents.join(', ')})` : ''}`)
+    const split = unattributedSplit(u)
+    if (split) out.push(`    by kind: ${split}`)
   }
   out.push(r.outliers.length ? `Outliers (above p90 of their label, groups of ${OUTLIER_MIN_CARDS}+ cards, over ${money(OUTLIER_MIN_USD)}):` : `No outliers (a label needs ${OUTLIER_MIN_CARDS}+ costed cards, and a card over ${money(OUTLIER_MIN_USD)} above its p90).`)
   for (const o of r.outliers) out.push(`  ${o.id}: ${money(o.costUsd)}${o.xMedian === null ? '' : ` (${o.xMedian}x the median)`}, ${o.label}, ${o.agent}`)

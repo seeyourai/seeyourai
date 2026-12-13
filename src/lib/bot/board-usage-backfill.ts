@@ -34,6 +34,6 @@ export async function backfillUsage(home: string, o: { turns?: RecordTurnsOpts; 
   }
   const res: BackfillResult = { jobs: 0, turns: 0 }
   for (const [dir, lines] of byDir) res.jobs += await appendUsageBatch(dir, lines)
-  if (!o.skipTurns) for (const r of refs) res.turns += await recordTurnUsage(r.dir, r.name, o.turns).catch(() => 0)
+  if (!o.skipTurns) for (const r of refs) res.turns += await recordTurnUsage(r.dir, r.name, { home, ...o.turns }).catch(() => 0)
   return res
 }

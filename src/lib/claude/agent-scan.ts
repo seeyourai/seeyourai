@@ -36,6 +36,19 @@ export const BUCKET_MS = 5 * 60_000
 
 export type ScanKind = 'agent' | 'lead'
 
+/** What started a turn: a person's message (chat), a schedule tick, or mail. */
+export type TurnKind = 'chat' | 'schedule' | 'mail'
+export const TURN_KINDS: readonly TurnKind[] = ['chat', 'schedule', 'mail']
+
+/** The kind of turn a user line's text starts; null when it starts none (a tool result, a task notification, a system reminder). */
+export function turnKindOf(text: string): TurnKind | null {
+  const t = text.trimStart()
+  if (t.startsWith('[scheduled-tick')) return 'schedule'
+  if (t.startsWith('<channel source="mail"')) return 'mail'
+  if (!t || t.startsWith('<task-notification') || t.startsWith('<system-reminder') || t.startsWith('<command-name') || t.startsWith('<local-command')) return null
+  return 'chat'
+}
+
 export interface FileScan {
   size: number
   mtimeMs: number
@@ -48,6 +61,10 @@ export interface FileScan {
   turns: number
   /** bucket start (ms) → tokens used in it. */
   buckets: Map<number, Tokens>
+  /** The same tokens, split by what started the turn (bucket start → kind → tokens). A turn before any message counts as chat. */
+  kindBuckets: Map<number, Map<TurnKind, Tokens>>
+  /** What started the turn being read now. */
+  turnKind: TurnKind
   /** task id → newest stop notification time (ms). */
   stops: Map<string, number>
   /** tool_use ids of the `Agent` (or older `Task`) calls in this file: its children's `toolUseId`. */
@@ -70,12 +87,13 @@ export interface AgentMeta {
 
 const emptyScan = (): FileScan => ({
   size: 0, mtimeMs: 0, offset: 0, firstTs: null, lastTs: null, model: null, turns: 0,
-  buckets: new Map(), stops: new Map(), spawns: [], recentIds: [],
+  buckets: new Map(), kindBuckets: new Map(), turnKind: 'chat', stops: new Map(), spawns: [], recentIds: [],
 })
 
 const cloneScan = (s: FileScan): FileScan => ({
   ...s,
   buckets: new Map([...s.buckets].map(([k, t]) => [k, { ...t }])),
+  kindBuckets: new Map([...s.kindBuckets].map(([k, m]) => [k, new Map([...m].map(([kind, t]) => [kind, { ...t }]))])),
   stops: new Map(s.stops),
   spawns: [...s.spawns],
   recentIds: [...s.recentIds],
@@ -88,6 +106,8 @@ const TASK_ID = /<task-id>([^<]*)<\/task-id>/g
 const NOTIFICATION = /<task-notification>[\s\S]*?(?:<\/task-notification>|$)/g
 const ASSISTANT = '"type":"assistant"'
 const TASK_TAG = '<task-id>'
+const USER = '"type":"user"'
+const TOOL_RESULT = '"tool_use_id"'
 
 /**
  * Call `onLine` for each complete line in [from, size), reading `CHUNK` bytes at a time.
@@ -137,7 +157,7 @@ export async function readLines(file: string, from: number, size: number, onLine
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
-type Line = { type?: string; timestamp?: string; content?: unknown; message?: { id?: string; model?: string; usage?: Record<string, unknown>; content?: unknown } }
+type Line = { type?: string; isSidechain?: boolean; isMeta?: boolean; timestamp?: string; content?: unknown; message?: { id?: string; model?: string; usage?: Record<string, unknown>; content?: unknown } }
 
 // The text a stop notification can be in: a queue-operation's `content`, or a user message's
 // string content or text blocks. Never a tool result: a sub-agent that read a transcript, or
@@ -202,6 +222,22 @@ function assistantLine(s: FileScan, o: Line): void {
   b.cacheRead += num(u.cache_read_input_tokens)
   b.cacheWrite += num(u.cache_creation_input_tokens)
   s.buckets.set(key, b)
+  const km = s.kindBuckets.get(key) ?? new Map<TurnKind, Tokens>()
+  const kt = km.get(s.turnKind) ?? zeroTokens()
+  kt.input += num(u.input_tokens)
+  kt.output += num(u.output_tokens)
+  kt.cacheRead += num(u.cache_read_input_tokens)
+  kt.cacheWrite += num(u.cache_creation_input_tokens)
+  km.set(s.turnKind, kt)
+  s.kindBuckets.set(key, km)
+}
+
+/** A user line that is not a tool result: what it says starts the next turns. */
+function userLine(s: FileScan, o: Line): void {
+  const c = o.message?.content as unknown
+  const text = typeof c === 'string' ? c : Array.isArray(c) ? (c as Array<{ type?: string; text?: unknown }>).flatMap(b => (b?.type === 'text' && typeof b.text === 'string' ? [b.text] : [])).join('\n') : ''
+  const k = turnKindOf(text)
+  if (k) s.turnKind = k
 }
 
 /** Read what was appended to `file` since `s` and fold it in. Mutates and returns `s`. */
@@ -217,7 +253,9 @@ async function advance(file: string, kind: ScanKind, s: FileScan, size: number):
     // would be nearly the whole cost. A line can hold both tags (an assistant turn that mentions
     // a task id): its type decides, not which tag was seen first.
     const maybeAssistant = kind === 'agent' && buf.includes(ASSISTANT)
-    if (!maybeAssistant && !buf.includes(TASK_TAG)) return
+    // A message that starts a turn: a user line that holds no tool result.
+    const maybeUser = kind === 'agent' && !maybeAssistant && buf.includes(USER) && !buf.includes(TOOL_RESULT)
+    if (!maybeAssistant && !maybeUser && !buf.includes(TASK_TAG)) return
     let o: Line
     try {
       o = JSON.parse(buf.toString('utf8'))
@@ -226,7 +264,10 @@ async function advance(file: string, kind: ScanKind, s: FileScan, size: number):
     }
     if (o.type === 'assistant') {
       if (maybeAssistant) assistantLine(s, o)
-    } else stopLine(s, o)
+    } else {
+      if (kind === 'agent' && o.type === 'user' && !o.isSidechain && !o.isMeta) userLine(s, o)
+      stopLine(s, o)
+    }
   })
   return s
 }

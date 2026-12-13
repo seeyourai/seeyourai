@@ -3,7 +3,7 @@
 
 import { Card, CardContent } from '@/components/ui/card'
 import type { CardUsageGroup, CardUsageReport } from '../api.ts'
-import { compact, money } from '../format.ts'
+import { compact, money, unattributedSplit } from '../format.ts'
 import { taskHref } from '../bot-tabs.ts'
 import { Section } from './Section.tsx'
 import { Link } from './bot-parts.tsx'
@@ -46,6 +46,7 @@ function GroupTable({ title, what, groups }: { title: string; what: string; grou
 export function CardUsageTables({ byLabel, byAgent }: { byLabel: CardUsageReport; byAgent: CardUsageReport }) {
   const un = byLabel.unattributed
   const outliers = byLabel.outliers
+  const split = unattributedSplit(un)
   return (
     <>
       <div className="grid cols2">
@@ -68,7 +69,7 @@ export function CardUsageTables({ byLabel, byAgent }: { byLabel: CardUsageReport
         </CardContent></Card>
       </Section>
       <p className="mt-2 mb-0 text-xs text-dim">
-        {un.costUsd > 0 ? `${money(un.costUsd)} was spent on no card (chat, upkeep).` : 'Nothing was spent on no card.'} Figures are what the work would cost at API list prices.
+        {un.costUsd > 0 ? `${money(un.costUsd)} was spent on no card.` : 'No cost was recorded on no card.'}{split ? ` By kind: ${split}.` : ''} Figures are what the work would cost at API list prices.
       </p>
     </>
   )

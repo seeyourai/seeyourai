@@ -9,6 +9,7 @@ import { callBridge } from '../lib/jobs/tool-bridge.ts'
 import { TOOL_LIMITS, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { capReply, lastTurnText } from '../lib/jobs/clone-reply.ts'
 import { readFile } from 'node:fs/promises'
+import { basename } from 'node:path'
 
 export const TOOLS = [
   {
@@ -122,7 +123,7 @@ export async function runCloneReply(dir: string, input: string, o: { bridge?: Jo
     if (typeof hook.transcript_path !== 'string') return { sent: false }
     const text = capReply(lastTurnText(await readFile(hook.transcript_path, 'utf8')))
     if (!text) return { sent: false }
-    const r = await callBridge(dir, { tool: 'reply', text }, { timeoutMs: 20_000, ...o.bridge })
+    const r = await callBridge(dir, { tool: 'reply', text, session: basename(hook.transcript_path, '.jsonl') }, { timeoutMs: 20_000, ...o.bridge })
     return { sent: r.ok }
   } catch { return { sent: false } }
 }

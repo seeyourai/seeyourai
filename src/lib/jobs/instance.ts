@@ -49,6 +49,8 @@ export interface Instance {
   /** Its dashboard thread, in the agent's chat: the same as its id. */
   thread: string
   forkSession?: string
+  /** The Claude Code session of this clone's own transcript, once its Stop hook has said (usage counts its spend on its card). */
+  sessionId?: string
   /** The tool it runs on (a record from before this was kept ran on Claude Code). */
   tool?: InstanceTool
   /** The tier it was started for, and the model that tier meant for its tool. */

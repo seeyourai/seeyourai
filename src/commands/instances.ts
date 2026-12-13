@@ -539,6 +539,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       }
       case 'note': await cardNote(cur, c.text); await say1(cur, c.text); lastNote.set(cur.id, c.text.trim()); return { ok: true }
       case 'reply': {
+        // The Stop hook says which Claude Code session this clone is, so its spend is told from the agent's (board-usage-turns.ts).
+        if (c.session && cur.sessionId !== c.session) await serial(async () => { const fresh = (await read(cur.id)) ?? cur; fresh.sessionId = c.session; await save(fresh) }).catch(() => {})
         // The clone's plain-text answer to the owner (its Stop hook sends it). A turn whose text is the note it just wrote is not shown twice.
         if (lastNote.get(cur.id) === c.text.trim()) { lastNote.delete(cur.id); return { ok: true, skipped: true } }
         await say1(cur, secretKinds(c.text).length ? 'A reply that looked like it held a secret was not shown.' : c.text)

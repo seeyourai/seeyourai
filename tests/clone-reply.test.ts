@@ -73,7 +73,7 @@ describe('the Stop hook', () => {
     stop = true
     await answer
     expect(r.sent).toBe(true)
-    expect(sent).toEqual([{ tool: 'reply', text: 'Hello owner.' }])
+    expect(sent).toEqual([{ tool: 'reply', text: 'Hello owner.', session: 'transcript' }])
     expect(await runCloneReply(bdir, 'nope')).toEqual({ sent: false })
     expect(await runCloneReply(bdir, JSON.stringify({ transcript_path: join(dir, 'missing') }))).toEqual({ sent: false })
   })
