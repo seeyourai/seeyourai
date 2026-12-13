@@ -1660,6 +1660,7 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
     ...await readSelfCheck(d.home).then(r => r ? { selfCheck: { status: r.status, version: r.version, ...(r.reason ? { reason: r.reason } : {}) } } : {}),
     commands: [...WORKER_EXTRA_COMMANDS],
     browser: await hasUsableBrowser({ env: d.env, userHome: d.userHome, platform: platform() }),
+    ...await findJobApiKey({ home: d.home }).then(key => key ? { jobsApiKey: true } : {}, () => ({})),
   }
 }
 

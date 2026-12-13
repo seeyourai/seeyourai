@@ -50,7 +50,7 @@ import { setupRunProblem } from '../lib/jobs/job-setup.ts'
 import { setupGrantFor, trustedForSetup } from '../lib/jobs/setup-phase.ts'
 import { normalizeJobHarness, repoHarnessRefusal, REPO_HARNESSES, validateJobModel } from '../lib/jobs/job-command.ts'
 import { parseTier, readAutoMode, readTierRoutes, resolveTier, TIER_ROUTES, type TierRoutes } from '../lib/jobs/model-tiers.ts'
-import { parsePlanCaps, parsePlanHardWork, parsePlanNames, parsePlanOrder, plansFromAiSetup, unmeteredPlanKey } from '../lib/jobs/plan-capacity.ts'
+import { API_KEY_PLAN_ID, apiKeyPlan, parseApiKeyBudget, parsePlanCaps, parsePlanHardWork, parsePlanNames, parsePlanOrder, plansFromAiSetup, unmeteredPlanKey } from '../lib/jobs/plan-capacity.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { lowCreditReason, outOfCreditReason } from '../lib/ai-setup/credit.ts'
@@ -639,7 +639,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   if (p === '/api/jobs/placement') {
     // Where a job would run, and why: nothing is made. The Run now box and `seeyourai job run` ask before they start one.
     if (req.method !== 'POST') return no('POST only', 405)
-    return previewPlacement(req, o)
+    return previewPlacement(req, ctx, o)
   }
   if (p === '/api/jobs/allowed-hosts') {
     // The hosts any agent may ask a job to reach; the owner's signed-in session changes the list.
@@ -854,9 +854,19 @@ type JobStart = Parameters<JobService['create']>[0]
 const refusePlacement = (p: Extract<Placement, { ok: false }>) =>
   no(p.error, p.invalid ? 400 : 409, p.invalid ? undefined : { reason: 'no-placement' })
 
+const jobAgentDecl = (o: JobRouteOpts, agent: string | undefined) =>
+  agent && o.botsDir ? readFile(botEnvPath(o.botsDir, agent), 'utf8').then(parseEnvFile, () => undefined) : undefined
+
+function allowsApiKeyPlacement(b: Record<string, unknown>, card: BoardTask | undefined, agentHarness: string | undefined): boolean {
+  if (b.runner !== undefined || b.web === true) return false
+  const pick = chooseRunner({ card, agentHarness })
+  return pick.ok && pick.from === 'default'
+}
+
 async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed, grant, clone }: CreateJobOpts = {}): Promise<Response> {
   const config = configOf(o)
   const auto = readAutoMode(config)
+  const ownerCanPlaceApiKey = !grant && !clone && ownerSessionRefusal(ctx) === null
   // A queue run's grant stands in for the owner's session it was started from (only for the API key, which asks for it).
   if (grant?.apiKey) ctx = { ...ctx, access: 'full', via: 'session', scope: 'owner', signIn: true }
   let b = parsed ?? await body(req)
@@ -922,8 +932,10 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed,
   if (!vn.ok) return no(vn.error, 400)
   const needs = vn.needs
   const askedWhat = placementRequest(b)
+  const agentDecl = await jobAgentDecl(o, askedBy)
+  if (ownerCanPlaceApiKey && allowsApiKeyPlacement(b, cardTask, agentDecl?.BOT_HARNESS)) askedWhat.allowApiKey = true
   if (!worker) {
-    const pk = await placeJob(o, askedWhat, config)
+    const pk = await placeJob(o, askedWhat, config, askedBy)
     if (!pk.ok) return refusePlacement(pk)
     placed = pk
   }
@@ -937,7 +949,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed,
     if (attempt >= 4) return no('the placement kept changing while the job was prepared: try again', 409, { reason: 'no-placement' })
     const start = await prepareJobStart(req, ctx, o, {
       b, parsed, grant, clone, worker: placed?.computer ?? worker, placed, needs, askedBy, startedBy,
-      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly,
+      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, agentDecl,
     })
     if (start instanceof Response) return start
     if (!auto) return finish(await o.jobs.create(start))
@@ -948,10 +960,11 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed,
     }
     const result = await serialAutoStart(o.jobs, async () => {
       if (placed && askedWhat.tier) {
-        const fresh = await placeJob(o, askedWhat, config)
+        const fresh = await placeJob(o, askedWhat, config.API_KEY_BUDGET?.trim() ? configOf(o) : config, askedBy)
         if (!fresh.ok) return { refusal: refusePlacement(fresh) }
         // A different route can change permissions, runner, and package contents. Prepare it outside the chain.
-        if (fresh.computer !== placed.computer || fresh.harness !== placed.harness || fresh.model !== placed.model || fresh.tier !== placed.tier) {
+        if (fresh.computer !== placed.computer || fresh.harness !== placed.harness || fresh.model !== placed.model || fresh.tier !== placed.tier
+          || fresh.runner !== placed.runner) {
           return { retry: fresh }
         }
         start.placed = placedWords(placedNote(fresh))
@@ -985,9 +998,10 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   cardBot: { dir: string; statuses: string[] } | undefined
   memory: string[]
   cardTierOnly: boolean
+  agentDecl: Record<string, string> | undefined
 }): Promise<JobStart | Response> {
   const { b, parsed, grant, clone, placed, needs, askedBy, startedBy, startedByOwner, label, outside, prompt,
-    timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly } = p
+    timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, agentDecl } = p
   let { worker } = p
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
   if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}, or leave it out and the dashboard picks one', 400)
@@ -1107,16 +1121,15 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     const why = c?.outOfCredit?.[harness]
     if (why) return no(`${HARNESS_NAMES[harness]} on ${worker === LOCAL_WORKER ? 'this computer' : worker} has no credit left (${why}): pick another tool or computer, or wait for it`, 409, { reason: 'out-of-credit' })
   }
-  // The runner: what was asked, else the card's label, else the asking agent's own "Runs on", else Claude Code.
+  // The runner: what was asked, the card's label, the agent's "Runs on", auto placement, then Claude Code.
   let asked: RunnerChoice | undefined
   if (b.runner !== undefined) {
     if (!isRunnerChoice(b.runner)) return no(`runner must be one of ${RUNNER_CHOICES.join(', ')}`, 400)
     asked = b.runner
   }
-  const agentDecl = askedBy && o.botsDir ? await readFile(botEnvPath(o.botsDir, askedBy), 'utf8').then(parseEnvFile, () => undefined) : undefined
   // An Ollama job uses the Claude Code binary with the worker's local model.
   const agentHarness = harness === 'ollama' ? undefined : agentDecl?.BOT_HARNESS
-  const pick = chooseRunner({ ...(asked ? { asked } : {}), ...(cardTask ? { card: cardTask } : {}), ...(agentHarness ? { agentHarness } : {}) })
+  const pick = chooseRunner({ asked, card: cardTask, agentHarness, placed: placed?.runner })
   if (!pick.ok) return no(pick.error, 400)
   // Web search (`--web`): the owner's say only, as a setup command is. It runs on Anthropic's side (no network is opened on the
   // worker), but what the job reads could go out in a search, and what comes back is outside input. Claude Code by `claude -p` only.
@@ -1163,7 +1176,7 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     worker, prompt, timeoutSec,
     ...(queueTimeoutSec !== undefined ? { queueTimeoutSec } : {}),
     ...(buildPackage ? { buildPackage } : {}),
-    ...(billing ? { billing } : {}),
+    ...(placed?.runner === 'agent-sdk' ? { billing: 'api-key' as const } : billing ? { billing } : {}),
     ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
     ...(repo ? { repo } : {}),
     ...(ref ? { ref } : {}),
@@ -1259,20 +1272,22 @@ export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCan
   return (await placementSnapshot(o, configOf(o))).candidates
 }
 
-async function placeJob(o: JobRouteOpts, request: PlacementRequest, config = configOf(o)): Promise<Placement> {
-  const snapshot = await placementSnapshot(o, config, !!request.tier)
+async function placeJob(o: JobRouteOpts, request: PlacementRequest, config: Record<string, string>, agent?: string): Promise<Placement> {
+  const snapshot = await placementSnapshot(o, config, !!request.tier, request.allowApiKey ? { agent } : undefined)
   if (snapshot.error) return { ok: false, error: snapshot.error }
   let routes: TierRoutes
   try { routes = readTierRoutes(config) } catch { routes = TIER_ROUTES }
   return pickPlacement(request, snapshot.candidates, routes, snapshot.auto)
 }
 
-async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>, tierPlacement = true): Promise<{
+async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>, tierPlacement = true, apiKey?: { agent?: string }): Promise<{
   candidates: PlacementCandidate[]
   auto?: AutoPlacement
   error?: string
 }> {
   const autoMode = tierPlacement && readAutoMode(config)
+  const budget = parseApiKeyBudget(autoMode ? config.API_KEY_BUDGET ?? '' : '')
+  const sdkComputers: string[] = []
   const out: PlacementCandidate[] = []
   const reports: AiSetup[] = []
   const report = (candidate: PlacementCandidate, setup?: AiSetup | null) => {
@@ -1334,18 +1349,30 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
       available: cached.connected, ...(away ? { unavailable: away } : {}), ...(queueable ? { queueable: true } : {}),
     }, known ? creditOf(cached.info?.aiSetup, nowMs) : {}, known ? cached.info?.aiSetup : null))
     report(out[out.length - 1]!, cached.info?.aiSetup)
+    if (apiKey && known && hs?.claude && cached.info?.jobsApiKey === true) sdkComputers.push(w.name)
   }
   if (!autoMode) return { candidates: out }
 
   const names = parsePlanNames(config.PLAN_NAMES ?? '')
-  const plans = await plansFromAiSetup(reports, 'names' in names ? names : {})
+  const nameSettings = 'names' in names ? names : {}
+  const plans = await plansFromAiSetup(reports, nameSettings)
   const caps = parsePlanCaps(config.PLAN_CAPS ?? '')
   const hardWork = config.PLAN_HARD_WORK === undefined ? null : parsePlanHardWork(config.PLAN_HARD_WORK)
+  if ('error' in budget) return { candidates: out, error: budget.error }
+  if (budget.budget && budget.budget.startsAt === undefined) {
+    return { candidates: out, error: 'API_KEY_BUDGET needs a start date after the expiry field (amount in USD, expiry YYYY-MM-DD, start YYYY-MM-DD)' }
+  }
+  const keyPlan = budget.budget && apiKeyPlan(budget.budget, open, sdkComputers, nameSettings, nowMs)
+  if (keyPlan) {
+    const localKey = apiKey && await findJobApiKey({ home: homeOf(o), agent: apiKey.agent, local: true }).catch(() => null)
+    plans.push(localKey ? { ...keyPlan, computers: [...keyPlan.computers, LOCAL_WORKER] } : keyPlan)
+  }
   // A plan named in the order but not seen now (its computer hidden, its tool signed out) is skipped here, never a refusal of every job.
   const seen = new Set<string>(['*', ...plans.map(p => p.name), ...Object.values('names' in names ? names.names : {})])
   const order = parsePlanOrder((config.PLAN_ORDER ?? '').split(/[,\n]/).map(n => n.trim()).filter(n => seen.has(n)).join(','), [...seen])
   const byComputer = new Map(out.map(c => [c.computer, c]))
   for (const plan of plans) {
+    if (plan.id === API_KEY_PLAN_ID) continue
     const h = plan.tool === 'claude-code' ? 'claude' : plan.tool
     for (const computer of plan.computers) (byComputer.get(computer)!.planIds ??= {})[h] = plan.id
   }
@@ -1357,6 +1384,10 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   const openJobs = new Map<string, number>()
   for (const job of open) {
     if (isFinal(job.status)) continue
+    if (keyPlan && job.runner === 'agent-sdk') {
+      openJobs.set(keyPlan.id, (openJobs.get(keyPlan.id) ?? 0) + 1)
+      continue
+    }
     const harness = job.harness ?? 'claude'
     const id = byComputer.get(job.worker)?.planIds?.[harness]
     if (id && job.runner === 'agent-sdk') continue
@@ -1369,9 +1400,12 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   }
 }
 
-async function previewPlacement(req: Request, o: JobRouteOpts): Promise<Response> {
-  const b = await body(req)
+async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<Response> {
+  let b = await body(req)
   if (!b) return no('expected a JSON body', 400)
+  const config = configOf(o)
+  const budgeted = readAutoMode(config) && !!config.API_KEY_BUDGET?.trim()
+  let cardTask: BoardTask | undefined
   const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
   // A card's own label is where it runs: that is not a choice to make.
   if (askedBy && typeof b.card === 'string' && b.card) {
@@ -1380,10 +1414,20 @@ async function previewPlacement(req: Request, o: JobRouteOpts): Promise<Response
     const board = await loadBoard(ref.dir, ref.name)
     const pick = resolveCardId(board.tasks, board.ideas ?? [], b.card, board.prefix, board.prefixAliases)
     if ('error' in pick) return no(pick.error, 404)
+    cardTask = pick.card
     const label = cardWorker(pick.card)
     if (label) return Response.json({ ok: true, computer: label === 'local' || label === 'this' ? LOCAL_WORKER : label, label: true, reason: "the card's label says so" }, nostore)
   }
-  const pk = await placeJob(o, placementRequest(b))
+  if (budgeted && cardTask && b.tier === undefined && b.model === undefined && b.harness === undefined) {
+    const tier = cardTier(cardTask)
+    if (tier) b = { ...b, tier }
+  }
+  const request = placementRequest(b)
+  if (budgeted && ownerSessionRefusal(ctx) === null && request.tier) {
+    const decl = await jobAgentDecl(o, askedBy)
+    request.allowApiKey = allowsApiKeyPlacement(b, cardTask, decl?.BOT_HARNESS)
+  }
+  const pk = await placeJob(o, request, config, askedBy)
   // A refusal is an answer, not an error: `why`, because a page treats any `error` field as a failed call.
   return Response.json(pk.ok ? pk : { ok: false, why: pk.error }, nostore)
 }

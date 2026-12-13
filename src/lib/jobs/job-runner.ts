@@ -2,7 +2,7 @@
 //
 // A job's runner is one of two today, both Claude: `claude-code` (`claude -p`, the worker's own plan login,
 // the default) and `agent-sdk` (the Claude Agent SDK on an Anthropic API key). It is chosen in this order:
-// what the card says (a label `runner:agent-sdk`), else the agent's own "Runs on" setting, else claude-code.
+// what was asked, the card (a label `runner:agent-sdk`), the agent's own "Runs on", auto placement, then claude-code.
 // Codex, Antigravity and the rest keep their own harness setting (job-command.ts) and are not runner choices
 // here: a new runner is a new entry in RUNNER_CHOICES and a new case in the worker, nothing else.
 
@@ -29,16 +29,17 @@ export function cardRunner(task: { labels?: readonly string[] }): { runner: Runn
 /** An agent's own "Runs on" (its declaration's BOT_HARNESS) as a job runner: the Agent SDK one, else none. */
 export const agentRunner = (harness: string | undefined): RunnerChoice | null => ((harness ?? '').trim() === 'claude-agent-sdk' ? 'agent-sdk' : null)
 
-export type RunnerPick = { ok: true; runner: RunnerChoice; from: 'asked' | 'card' | 'agent' | 'default' } | { ok: false; error: string }
+export type RunnerPick = { ok: true; runner: RunnerChoice; from: 'asked' | 'card' | 'agent' | 'placement' | 'default' } | { ok: false; error: string }
 
-/** The order: what was asked for, the card, the agent's default, claude-code. */
-export function chooseRunner(o: { asked?: RunnerChoice; card?: { labels?: readonly string[] }; agentHarness?: string }): RunnerPick {
+/** The order: what was asked for, the card, the agent's default, auto placement, claude-code. */
+export function chooseRunner(o: { asked?: RunnerChoice; card?: { labels?: readonly string[] }; agentHarness?: string; placed?: RunnerChoice }): RunnerPick {
   if (o.asked) return { ok: true, runner: o.asked, from: 'asked' }
   const c = o.card ? cardRunner(o.card) : null
   if (c && 'error' in c) return { ok: false, error: c.error }
   if (c) return { ok: true, runner: c.runner, from: 'card' }
   const a = agentRunner(o.agentHarness)
   if (a) return { ok: true, runner: a, from: 'agent' }
+  if (o.placed) return { ok: true, runner: o.placed, from: 'placement' }
   return { ok: true, runner: 'claude-code', from: 'default' }
 }
 

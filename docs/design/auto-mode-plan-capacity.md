@@ -113,7 +113,15 @@ These are kept in the install config, next to `TIER_ROUTES_*`, and parsed by pur
 - `PLAN_CAPS`: for example `grok=50, work-claude=95`. This is the most of any window the router will use.
 - `PLAN_HARD_WORK`: the plans kept for hard work. The default is the biggest Claude plan.
 - `PLAN_NAMES`: plan id to name.
-- `API_KEY_BUDGET`: an amount and an expiry date.
+- `API_KEY_BUDGET`: amount in USD, expiry date, start date. Both dates use `YYYY-MM-DD` at midnight UTC.
+  The start is inclusive and stays fixed across restarts and other config edits. Update it when opening a new
+  budget period.
+
+The `api-key` plan uses the existing Claude Agent SDK runner. It competes on tier routes that include Claude
+when a signed-in owner starts a job without a runner choice, card runner label, or Agent SDK agent default.
+The primary checks for a key it can use locally, and workers can advertise that they have a jobs key.
+The budget is a placement cap based on reported job costs and the existing open-job reservation. Explicit runner
+choices and starts pinned to a computer use their existing runner and limits.
 
 Anything above this floor is the primary agent's judgement, which it shows on the card.
 
