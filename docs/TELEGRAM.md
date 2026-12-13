@@ -61,6 +61,22 @@ These tools are not pushed channel messages either, so Telegram reaches them the
 - The agent answers with the server's `reply`, `react`, `edit_message` and `download_attachment` tools. There is no final-text fallback (that is for local models), and no permission buttons.
 - **The token:** it is the agent's own, written (mode 0600) to `$TELEGRAM_STATE_DIR/.env`, which only the telegram server reads. It is not put in the tool's config files, and the tool's own environment still has `TELEGRAM_*` removed, so Claude's Telegram plugin, were it to start, finds no token. One poller per token on a computer: a second server given the same token waits instead of polling. The server only polls out to Telegram; it opens no port.
 
+## Sleeping an agent with Telegram
+
+[Sleep when idle](design/sleeping-agents.md) stops an idle agent's session. Claude Code's stock
+Telegram plugin polls only while that session runs, so an agent on the plugin **cannot sleep** (the
+Put to sleep item says so). The built-in channel can:
+
+1. **Switch it:** agent page → Telegram → **Use the built-in channel**, or edit `BOT_CMD` as in the
+   next section. Same tools (`reply` with `chat_id`, `text`, `files`, `reply_to`; `react`;
+   `edit_message`; `download_attachment`) and the same per-agent `access.json`, so its
+   instructions keep working. Restart the agent to apply.
+2. **What changes:** while the agent sleeps, the seeyourai service polls Telegram for it (one
+   poller per token). A message from someone in its `access.json` wakes it, and the held messages
+   are delivered, in order, once it has started. Messages from anyone else are dropped as always
+   and never wake it. While asleep, a stranger cannot get a pairing code (the agent must be awake
+   to give one). If another process polls the same token, the service logs a 409 Conflict.
+
 ## Switching an agent to `server:telegram`
 
 `server:telegram` is seeyourai's own copy of the plugin, patched

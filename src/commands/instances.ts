@@ -132,6 +132,8 @@ export interface InstanceService {
   end(id: string, o?: { reason?: string; by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
   /** Type a person's message into the instance's pane. False = it is not running. */
   say(id: string, from: string, text: string): Promise<boolean>
+  /** A note from the system about this instance: in its thread, on its card, and typed to it. False = it is not running. */
+  announce(id: string, text: string): Promise<boolean>
   /** The running instance of this id, for the route's checks. */
   get(id: string): Promise<Instance | null>
   /** A running clone's pane, read only (the dashboard's Terminal tab). Refuses an unknown, ended or remote clone, or one whose session is gone. */
@@ -912,6 +914,15 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       // Typing Enter into a numbered dialog would answer it: while the pane is not free the message waits with the others, and goes in when it is.
       if (tmux.free && !(await tmux.free(i.session))) { await hold(i.id, typedMessage(from, text)); return true }
       return tmux.type(i.session, typedMessage(from, text))
+    },
+    announce: async (id, text) => {
+      const i = await read(id)
+      if (!i || i.state !== 'running') return false
+      await say1(i, text.slice(0, 1500))
+      await cardNote(i, `Instance ${id}: ${text}`)
+      if (i.remote) return (await o.jobs?.message(i.remote.job, typedMessage('seeyourai', text))) ?? false
+      if (tmux.free && !(await tmux.free(i.session))) { await hold(i.id, typedMessage('seeyourai', text)); return true }
+      return tmux.type(i.session, typedMessage('seeyourai', text))
     },
     tick,
   }

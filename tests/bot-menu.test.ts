@@ -33,7 +33,7 @@ import { sleepReasonShort } from '../src/ui/bot-menu.ts'
 import { sleepRefusal } from '../src/lib/bot/sleep-rules.ts'
 
 test('a refused sleep says why in a few words (a phone shows no hover title)', () => {
-  expect(sleepReasonShort(sleepRefusal('claude --channels plugin:telegram@claude-plugins-official')!)).toBe('Off while Telegram is on: it would miss messages')
+  expect(sleepReasonShort(sleepRefusal('claude --channels plugin:telegram@claude-plugins-official')!)).toBe('Off with the Telegram plugin: use the built-in channel')
   expect(sleepReasonShort(sleepRefusal('claude --remote-control')!)).toBe('Off while Remote Control is on')
   expect(sleepReasonShort(sleepRefusal('codex', 'codex')!)).toBe('Only Claude Code agents can sleep')
   expect(sleepReasonShort('x'.repeat(80)).length).toBeLessThanOrEqual(60)

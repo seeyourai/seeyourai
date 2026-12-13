@@ -204,7 +204,7 @@ export async function configSet(botsDir: string, name: string, key: string, valu
     await mkdir(botsDir, { recursive: true })
     text = `# seeyourai declaration for '${name}'\n`
   }
-  // Sleep is refused where it cannot work (Telegram needs its session running): here, so the CLI
+  // Sleep is refused where it cannot work (the stock Telegram plugin needs its session running): here, so the CLI
   // and the dashboard both say so.
   if (key === SLEEP_KEY && sleepMinutes(value) > 0) {
     const raw = parseEnvFile(text) as Record<string, string>

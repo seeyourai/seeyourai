@@ -5,7 +5,7 @@
 import { useState } from 'react'
 import { api, relative } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { resolveComputer, clonesOn } from '../computer-page.ts'
+import { resolveComputer, clonesOn, dashboardOffer } from '../computer-page.ts'
 import { cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { newestKnown } from '../update-home.ts'
 import { runsOf, runState, runWhat } from '../run-rows.ts'
@@ -61,6 +61,20 @@ function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
   )
 }
 
+export function DashboardLine({ offer }: { offer: ReturnType<typeof dashboardOffer> }) {
+  if (offer.kind === 'link') {
+    return <a className="small" href={offer.href} target="_blank" rel="noopener noreferrer" data-testid="computer-dashboard-link">Open its dashboard</a>
+  }
+  if (offer.kind === 'none') {
+    return (
+      <div className="tiny faint" data-testid="computer-no-dashboard">
+        This computer runs jobs only; it has no dashboard of its own. Its jobs and clones are listed on this page.
+      </div>
+    )
+  }
+  return null
+}
+
 export function ComputerPage({ name }: { name: string }) {
   const peers = usePoll(api.peers, 60_000)
   const workers = usePoll(api.workers, 15_000)
@@ -90,6 +104,7 @@ export function ComputerPage({ name }: { name: string }) {
           ) : ref.worker ? (
             <WorkerCard here worker={ref.worker} isOwner={isOwner} newest={newest} onChanged={workers.reload} />
           ) : null}
+          <DashboardLine offer={dashboardOffer(ref, peerList)} />
           {ref.self && <LocalJobsPanel />}
           {ref.self && <ThisComputerPanels isOwner={isOwner} />}
           {ref.peer && !ref.worker && !ref.self && (

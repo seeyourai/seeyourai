@@ -3,6 +3,7 @@
 
 import { LOCAL_WORKER } from '../lib/jobs/run-record.ts'
 import type { InstanceBrief, Peer, WorkerInstance } from './api.ts'
+import { dashboardUrl, type PeerAddr } from './work-links.ts'
 
 /** The page of the computer a job or clone names (a worker's name, or `this-computer` for this one). */
 export const computerHref = (name: string): string => `/machines/${encodeURIComponent(name)}`
@@ -37,3 +38,13 @@ export function resolveComputer(name: string, peers: readonly Peer[], workers: r
 /** The clones running on this computer, oldest first as listed. */
 export const clonesOn = (ref: Pick<ComputerRef, 'names'>, clones: readonly InstanceBrief[]): InstanceBrief[] =>
   clones.filter(c => c.state === 'running' && ref.names.includes(cloneComputer(c).toLowerCase()))
+
+/** What the page says about a computer's dashboard: a link to it (a peer that is not this one and has an address), nothing for this one, or "none" for a pure worker. */
+export type DashboardOffer = { kind: 'link'; href: string } | { kind: 'none' } | { kind: 'self' } | { kind: 'unknown' }
+
+export function dashboardOffer(ref: Pick<ComputerRef, 'peer' | 'worker' | 'self'>, peers: readonly PeerAddr[]): DashboardOffer {
+  if (ref.self) return { kind: 'self' }
+  if (!ref.peer) return ref.worker ? { kind: 'none' } : { kind: 'unknown' }
+  const href = dashboardUrl(ref.peer.name, '/', peers)
+  return href ? { kind: 'link', href } : { kind: 'unknown' }
+}

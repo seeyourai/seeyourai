@@ -453,7 +453,7 @@ describe('telegram', () => {
     const r = await tg(await up())
     expect(r.status).toBe(200)
     expect(r.body).toEqual({
-      bot: 'one', enabled: false, hasToken: false, sharedWith: [], localModel: false,
+      bot: 'one', enabled: false, hasToken: false, sharedWith: [], localModel: false, stockPlugin: false,
       access: { file: accessFile('one'), dmPolicy: 'pairing', allowFrom: [], pending: 0 },
     })
   })

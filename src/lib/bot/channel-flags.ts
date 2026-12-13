@@ -90,6 +90,21 @@ export function setTelegramChannel(cmd: string, on: boolean): string {
   return channelsOf(cmd).some(isTelegramChannel) ? cmd : setChannel(cmd, OWN_TELEGRAM_CHANNEL, true)
 }
 
+/** BOT_CMD loads Claude Code's stock Telegram plugin (it polls only while the agent's session runs). */
+export const usesStockTelegram = (cmd: string): boolean => channelsOf(cmd).some(c => sameChannel(c, TELEGRAM_CHANNEL))
+
+/** BOT_CMD loads seeyourai's own Telegram channel (`server:telegram`). */
+export const usesOwnTelegram = (cmd: string): boolean => channelsOf(cmd).includes(OWN_TELEGRAM_CHANNEL)
+
+/**
+ * BOT_CMD with the stock Telegram plugin swapped for seeyourai's own channel, nothing else changed.
+ * No Telegram, or already the own channel = `cmd` as it is. Pure.
+ */
+export function useOwnTelegramChannel(cmd: string): string {
+  if (!usesStockTelegram(cmd)) return cmd
+  return setChannel(setChannel(cmd, TELEGRAM_CHANNEL, false), OWN_TELEGRAM_CHANNEL, true)
+}
+
 /** The `plugin:` channels a BOT_CMD names inside the development flag (not in `--channels`). */
 export function pluginsInDevFlag(cmd: string): string[] {
   const tokens = cmd.trim().split(/\s+/).filter(Boolean)

@@ -5,8 +5,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { startTelegramChannel, chunk, CONFLICT_ALERT_AFTER, type TelegramChannel } from '../channels/telegram/telegram.ts'
-import { tokenLockPath, tryTokenLock, releaseTokenLock, isTelegramServerCommand, isTelegramPluginCommand, type ProcessProbe } from '../channels/telegram/poller-lock.ts'
+import { startTelegramChannel, chunk, CONFLICT_ALERT_AFTER, SERVICE_WATCH_WAIT_MS, type TelegramChannel } from '../channels/telegram/telegram.ts'
+import { tokenLockPath, tryTokenLock, releaseTokenLock, isTelegramServerCommand, isTelegramPluginCommand, isServiceWatchCommand, type ProcessProbe } from '../channels/telegram/poller-lock.ts'
 import { formatPermissionPrompt, permissionChats } from '../channels/telegram/permissions.ts'
 import type { Update } from '../channels/telegram/bot-api.ts'
 import { mkdtempSync } from './tmp'
@@ -394,6 +394,10 @@ describe('outbound', () => {
     session.feed({ jsonrpc: '2.0', id: 'list', method: 'tools/list' })
     const list = await session.waitFor(m => m.id === 'list')
     expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(['reply', 'react', 'download_attachment', 'edit_message'])
+    // Same reply shape as the stock plugin (plus format), so an agent's instructions keep working after a switch.
+    const reply = list.result.tools.find((t: { name: string }) => t.name === 'reply')
+    expect(Object.keys(reply.inputSchema.properties).sort()).toEqual(['chat_id', 'files', 'format', 'reply_to', 'text'])
+    expect(reply.inputSchema.required).toEqual(['chat_id', 'text'])
   })
 })
 
@@ -550,6 +554,26 @@ describe('one poller per token', () => {
     expect(alerts()[0]).toContain(`409 Conflict, ${CONFLICT_ALERT_AFTER} times in a row`)
     expect(alerts()[0]).toStartWith('🔴 helperbot:')
     expect(alerts()[1]).toBe('✅ helperbot: Telegram polling works again.')
+  })
+
+  test('the service sleep watch holding the lock as the agent wakes: waits quietly, no alert, then polls', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'syai-tg-watch-'))
+    dirs.push(dir)
+    const lock = tokenLockPath(join(dir, 'locks'), TOKEN)
+    mkdirSync(join(dir, 'locks'))
+    writeFileSync(lock, JSON.stringify({ pid: 888 }))
+    let watchPolling = true
+    const probe: ProcessProbe = { alive: p => p === 888 && watchPolling, command: p => (p === 888 ? '/opt/seeyourai/bin/seeyourai internal daemon' : ''), kill: () => {} }
+    const { api, clock, logs } = await start({ access: allowed, probe, dir })
+    expect(await clock.nextSleep()).toBe(SERVICE_WATCH_WAIT_MS)
+    expect(api.named('getUpdates')).toEqual([])
+    watchPolling = false
+    clock.advance()
+    await api.waitFor(c => c.method === 'getUpdates')
+    expect(api.named('sendMessage')).toEqual([])
+    expect(logs.some(l => l.includes('NOT POLLING'))).toBe(false)
+    expect(isServiceWatchCommand('seeyourai internal daemon')).toBe(true)
+    expect(isServiceWatchCommand('seeyourai internal channel telegram')).toBe(false)
   })
 
   test('a live poller holding the token lock: this one does not poll, says so, and takes over when it is gone', async () => {

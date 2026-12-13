@@ -114,6 +114,56 @@ export function recordSample(home: string, sample: MeterSample, now = Date.parse
   return true
 }
 
+/** What a worker may send: the meter only. The computer is the worker's enrolled name, set by the primary. */
+export type WireMeterSample = Omit<MeterSample, 'computer'>
+
+/** At most this many samples travel in one report. */
+export const MAX_WIRE_SAMPLES = 20
+
+/** Samples from another machine, kept only if well formed (never trusted for anything else). */
+export function parseWireSamples(value: unknown): WireMeterSample[] {
+  if (!Array.isArray(value)) return []
+  const out: WireMeterSample[] = []
+  for (const v of value.slice(0, MAX_WIRE_SAMPLES)) {
+    const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
+    const pct = (x: unknown): number | null => { const n = num(x); return n !== null && n >= 0 && n <= 100 ? n : null }
+    const seven = pct(o.sevenDayPct), five = pct(o.fiveHourPct)
+    if (typeof o.at !== 'string' || !Number.isFinite(Date.parse(o.at)) || typeof o.account !== 'string' || !o.account || o.account.length > 128 || seven === null) continue
+    const reset = typeof o.sevenDayResetsAt === 'string' && Number.isFinite(Date.parse(o.sevenDayResetsAt)) ? o.sevenDayResetsAt : null
+    out.push({ at: o.at, account: o.account, fiveHourPct: five ?? 0, sevenDayPct: seven, sevenDayResetsAt: reset })
+  }
+  return out
+}
+
+/** Append a worker's samples under its computer name, skipping any (account, computer, sample time) already
+ *  there. Returns how many lines were written. */
+export function recordRemoteSamples(home: string, computer: string, samples: readonly WireMeterSample[], now = Date.now()): number {
+  if (!samples.length) return 0
+  const file = meterFile(home)
+  mkdirSync(join(home, 'usage'), { recursive: true })
+  const seen = new Set(readSamples(home).filter(s => s.computer === computer).map(s => `${s.account}\n${Date.parse(s.at)}`))
+  const fresh: MeterSample[] = []
+  for (const w of [...samples].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+    const key = `${w.account}\n${Date.parse(w.at)}`
+    if (seen.has(key) || Date.parse(w.at) < now - RETENTION_DAYS * DAY_MS || Date.parse(w.at) > now + 3_600_000) continue
+    seen.add(key)
+    fresh.push({ ...w, computer })
+  }
+  if (!fresh.length) return 0
+  const torn = existsSync(file) && statSync(file).size > 0 && !tail(file, 1).endsWith('\n')
+  appendFileSync(file, (torn ? '\n' : '') + fresh.map(s => JSON.stringify(s)).join('\n') + '\n')
+  pruneFile(home, now)
+  return fresh.length
+}
+
+/** The worker's side: the oldest unsent samples taken on THIS computer (`computer`, as recordSample names it) after
+ *  `afterMs`, oldest first, meter fields only. Oldest first so a backlog catches up over later reports; samples another
+ *  computer sent here are never passed on. */
+export function samplesToSend(home: string, afterMs: number, computer: string): WireMeterSample[] {
+  return readSamples(home).filter(s => s.computer === computer && Date.parse(s.at) > afterMs).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(0, MAX_WIRE_SAMPLES)
+    .map(({ at, account, fiveHourPct, sevenDayPct, sevenDayResetsAt }) => ({ at, account, fiveHourPct, sevenDayPct, sevenDayResetsAt }))
+}
+
 /** Rewrite the file without lines past retention, only when its first line is more than a day too old. */
 export function pruneFile(home: string, now: number): void {
   const file = meterFile(home)

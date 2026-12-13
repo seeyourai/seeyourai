@@ -1,6 +1,7 @@
 // The all-in-one daemon: one HTTP server hosting the dashboard, the JSON API
 // (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
 
+import { realTelegramSleepWatch } from './telegram-sleep-service.ts'
 import { maybeGzip } from './compress.ts'
 import { withFrameGuard } from './frame-guard.ts'
 import { sleepStateOf } from '../lib/bot/sleep-state.ts'
@@ -14,7 +15,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
-import { createWorkerAutoUpdater, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
+import { cloneGraceMs, createWorkerAutoUpdater, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { OFFICIAL_RELEASE_SOURCE } from '../lib/jobs/worker-commands.ts'
 import { localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
@@ -116,6 +117,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   instances?: InstanceService
   /** How often their tool calls and mail are served (ms; default 500; 0 = never, tests). */
   instanceTickMs?: number
+  /** Milliseconds between looks at sleeping agents' Telegram (default 3000; 0 = off). */
+  telegramSleepWatchMs?: number
   /**
    * The access profile for a home never used before (lib/access/access-profile); a home used
    * before keeps 'home'. `seeyourai daemon` passes 'locked'. Unset: nothing is decided here, and
@@ -293,6 +296,15 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     void instances.tick().catch(e => console.error('daemon: instances:', e)).finally(() => { instanceBusy = false })
   }, opts.instanceTickMs ?? 500) : undefined
   instanceTimer?.unref?.()
+  // Telegram for sleeping agents on the built-in channel: the daemon looks for a message and wakes them.
+  let telegramWatchBusy = false
+  const telegramWatch = opts.seeyouraiHome && opts.telegramSleepWatchMs !== 0 ? realTelegramSleepWatch(opts.seeyouraiHome, { botsDir: opts.botsDir }) : undefined
+  const telegramWatchTimer = telegramWatch ? setInterval(() => {
+    if (telegramWatchBusy) return
+    telegramWatchBusy = true
+    void telegramWatch.tick().catch(e => console.error('daemon: telegram sleep watch:', e instanceof Error ? e.message : String(e))).finally(() => { telegramWatchBusy = false })
+  }, opts.telegramSleepWatchMs ?? 3000) : undefined
+  telegramWatchTimer?.unref?.()
   const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
   // One answer to "which computer is this?" for the gate and for mail (lib/access/mail-trust).
   const verifyHost = opts.verifyHost ?? createHostVerifier(opts.tailnet ?? localTailnet)
@@ -330,7 +342,14 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     version: () => opts.version,
     source: () => process.env.SEEYOURAI_RELEASE_URL?.trim() || OFFICIAL_RELEASE_SOURCE,
     enabled: () => workerAutoUpdateOn(loadGlobalConfig(autoHome)),
-    busy: async worker => (await jobs.list()).some(j => j.worker === worker && (j.status === 'claimed' || j.status === 'running')),
+    // A clone never finishes by itself: it is not "busy", and is dealt with apart (worker-auto-update.ts).
+    busy: async worker => (await jobs.list()).some(j => j.worker === worker && !j.instance && (j.status === 'claimed' || j.status === 'running')),
+    clones: async worker => (await jobs.list()).filter(j => j.worker === worker && j.instance && (j.status === 'claimed' || j.status === 'running')).map(j => j.instance!),
+    graceMs: () => cloneGraceMs(loadGlobalConfig(autoHome)),
+    ...(instances ? {
+      tellClone: async (id: string, text: string) => { await instances.announce(id, text) },
+      endClone: async (id: string, reason: string) => { await instances.end(id, { reason, by: 'seeyourai' }) },
+    } : {}),
   })
   const autoUpdateTimer = opts.workerAutoUpdateMs === 0 ? undefined
     : setInterval(() => void workerAutoUpdate.tick().catch(e => console.error('daemon: worker auto-update failed:', e)), opts.workerAutoUpdateMs ?? 60_000)
@@ -914,6 +933,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       stopSocketSweep()
       clearInterval(jobTimer)
       if (instanceTimer) clearInterval(instanceTimer)
+      if (telegramWatchTimer) clearInterval(telegramWatchTimer)
       stopMinuteSweep()
       browserHub.shutdown()
       void agentBrowsers.stopAll()
