@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto'
 import { pair, shot, text, type Scene, type Shot } from '../scene-kit.ts'
 import { WORKER_BUSY } from '../../../src/lib/jobs/worker-commands.ts'
+import { commandErrorWords } from '../../../src/lib/jobs/worker-command-words.ts'
 import { formatJoinLink } from '../../../src/lib/jobs/worker-trust.ts'
 import { exampleAiSetup } from '../lib/ai-setup-example.ts'
 import { NOW } from '../lib/clock.ts'
@@ -63,8 +64,9 @@ const busy: Omit<Shot, 'size'> = {
     await page.getByTestId('worker-card-demo-linux').getByRole('button', update).click()
     await page.getByRole('dialog').getByRole('button', update).click()
   },
-  then: text(WORKER_BUSY),
-  final: text(WORKER_BUSY),
+  // The page words the refusal for the owner (commandErrorWords), not the worker's raw error.
+  then: text(commandErrorWords(WORKER_BUSY, 'demo-linux')),
+  final: text(commandErrorWords(WORKER_BUSY, 'demo-linux')),
 }
 
 // Inspect on a worker card: its facts and the tail of its manage log (the answer stands in for the worker's reply).
@@ -146,7 +148,7 @@ export const scenes: Scene[] = [
   ...pair('machines-computer-page', 'One computer\'s page: what runs there now (jobs and clones), its card with version, trust and harnesses, and its recent runs', 'worker-busy', computerPage),
   shot('machines-one-machine-phone', 'Computers on a phone: a computer that is also a worker is ONE card, whose page holds its worker details', 'one-machine', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
   shot('machines-two-cards-phone', 'Computers on a phone, a computer that gives no machine id: the same machine shows as a computer card and, apart, as a worker (how it looked before the merge)', 'two-cards', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
-    shot('machines-add-worker-own-name-phone', 'Add worker on a phone: the name starts as the computer\'s own tailnet name', 'one-machine', { ...ownName, size: [390, 844] }),
+  shot('machines-add-worker-own-name-phone', 'Add worker on a phone: the name starts as the computer\'s own tailnet name', 'one-machine', { ...ownName, size: [390, 844] }),
   shot('machines-defaults-phone', 'Computers: Defaults for every agent (model, effort, permission checks, Remote Control, start at login), on a phone', 'local-jobs', { ...defaults, size: [390, 844] }),
   shot('machines-defaults-desktop', 'Computers: Defaults for every agent, on desktop', 'local-jobs', { ...defaults, size: [1280, 880] }),
   shot('machines-insights-phone', 'Computers: this computer\'s specs, disk, and the space See Your AI uses per agent, on a phone', 'insights', {

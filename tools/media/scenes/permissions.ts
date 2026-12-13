@@ -15,7 +15,7 @@ const prompts = {
     session: 'demo-session',
     tool: 'Bash',
     description: 'Check the soil sensor log for the last day',
-    input_preview: JSON.stringify({ command: 'tail -n 50 ~/garden/sensor-log.csv' }),
+    input_preview: JSON.stringify({ command: 'tail -n 50 garden/sensor-log.csv' }),
     elided: false,
     askedAt: '2026-12-02T14:52:10.000Z',
     state: 'pending',
