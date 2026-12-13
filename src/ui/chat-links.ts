@@ -17,6 +17,15 @@ const WITH_CLONES_RE = new RegExp(
   `${LINK_RE.source}|${/(?<![^\s(<\["'`])\/bot\/(?:[\w.@-]|%[a-f0-9]{2})+\/clone\/i-[a-f0-9]{8}(?=$|[\s)\]}>,"'`;!?…]|\.(?![\w./]))/.source}`, 'gi',
 )
 
+/** A fixed list of public suffixes a bare host name may end in. Left out on purpose: those that are also file extensions or common words (md, sh, py, rs, ts, pl, in, is, it, to, me, so). */
+const BARE_TLDS = 'com|org|net|gov|edu|io|ai|dev|app|co|us|uk|ca|au|de|fr|nl|eu|jp|info|biz|xyz|tech|cloud|mil|int|page|site|online|store'
+/** A bare host (example.com, docs.example.org, a.co.uk) with an optional port and path. Not inside a word, an address, an email, a version or a file name. */
+const BARE_RE = new RegExp(
+  `(?<![A-Za-z0-9@./:_%+-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\\.)+(?:${BARE_TLDS})(?![A-Za-z0-9@_-]|\\.[A-Za-z0-9_@-])(?::\\d{1,5})?(?:[/?#][^\\s<>"\`]*)?`, 'gi',
+)
+const WITH_BARE_RE = new RegExp(`${LINK_RE.source}|${BARE_RE.source}`, 'gi')
+const WITH_CLONES_BARE_RE = new RegExp(`${WITH_CLONES_RE.source}|${BARE_RE.source}`, 'gi')
+
 const TRAIL_PUNCT = new Set(['.', ',', '!', '?', ':', ';', "'", '*', '…'])
 const PAIRS: Record<string, string> = { ')': '(', ']': '[', '}': '{' }
 
@@ -44,7 +53,7 @@ export function safeHref(url: string): string | null {
 }
 
 /** Split `text` into plain runs and links, in order. Joined back, the parts' text is `text` exactly. */
-export function splitLinks(text: string, cloneLinks = false): LinkPart[] {
+export function splitLinks(text: string, cloneLinks = false, bare = false): LinkPart[] {
   const s = String(text ?? '')
   const out: LinkPart[] = []
   let at = 0
@@ -54,14 +63,14 @@ export function splitLinks(text: string, cloneLinks = false): LinkPart[] {
     if (prev && prev.kind === 'text') prev.text += t
     else out.push({ kind: 'text', text: t })
   }
-  for (const m of s.matchAll(cloneLinks ? WITH_CLONES_RE : LINK_RE)) {
+  for (const m of s.matchAll(cloneLinks ? (bare ? WITH_CLONES_BARE_RE : WITH_CLONES_RE) : (bare ? WITH_BARE_RE : LINK_RE))) {
     const start = m.index!
     const url = trimTrailing(m[0])
     if (url.startsWith('/')) {
       // The router decodes the agent segment. Keep invalid UTF-8 escapes as plain text.
       try { decodeURIComponent(url) } catch { continue }
     }
-    const href = url.startsWith('/') ? url : safeHref(url)
+    const href = url.startsWith('/') ? url : safeHref(/^https?:/i.test(url) ? url : `https://${url}`)
     if (!href) continue
     pushText(s.slice(at, start))
     out.push({ kind: 'link', text: url, href })
