@@ -52,13 +52,13 @@ dwebp()
 
 /** What a picture must not show: anything of this machine, or a temp path. The example tailnet
  *  addresses (100.64.0.x) are made up. */
-async function check(page: Page, name: string): Promise<void> {
+async function check(page: Page, name: string, isStagePath?: (path: string) => boolean): Promise<void> {
   // The markup and the whole rendered text (a terminal line may only be in one of them).
   const html = await page.evaluate(() => document.documentElement.outerHTML).catch(() => '')
   const shown = await page.evaluate(() => document.body.innerText).catch(() => '')
   const text = `${html}\n${shown}`
   const bad = leaks(text).filter(l => !/^private address 100\.64\.0\.\d+$/.test(l))
-  bad.push(...pathLeaks(text, [MEDIA_DIR, (() => { try { return realpathSync(MEDIA_DIR) } catch { return MEDIA_DIR } })()]))
+  bad.push(...pathLeaks(text, [MEDIA_DIR, (() => { try { return realpathSync(MEDIA_DIR) } catch { return MEDIA_DIR } })()], isStagePath))
   if (bad.length) throw new Error(`${name}: the page shows private data:\n  ${[...new Set(bad)].join('\n  ')}`)
 }
 
@@ -101,6 +101,7 @@ try {
     const here = chosen.filter(s => s.stage === name)
     let url = ''
     let hostUrl = ''
+    let isStagePath: ((path: string) => boolean) | undefined
     let stop: () => void | Promise<void> = () => {}
     try {
       if (name === 'docs') {
@@ -111,6 +112,7 @@ try {
         const st = await startStage(name as StageName)
         url = st.url
         hostUrl = `http://${STAGES[name as StageName].host}:${st.port}`
+        isStagePath = st.isHomePath
         stop = st.stop
       }
     } catch (e) {
@@ -143,7 +145,7 @@ try {
         }
         try {
           const png = await scene.shoot(env)
-          for (const p of pages) if (p.url() !== 'about:blank') await check(p, scene.name)
+          for (const p of pages) if (p.url() !== 'about:blank') await check(p, scene.name, isStagePath)
           const said = save(png, join(MEDIA, scene.file), scene.maxChanged)
           console.log(`${scene.file.padEnd(38)} ${said.padEnd(28)} ${((performance.now() - t) / 1000).toFixed(1)}s`)
         } catch (e) {

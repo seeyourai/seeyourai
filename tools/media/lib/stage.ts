@@ -3,8 +3,8 @@
 // under SEEYOURAI_MEDIA_DIR (default /tmp/seeyourai-media), made by this run and deleted by the
 // next; a folder this tool did not make is never touched.
 
-import { existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, openSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { join, sep } from 'node:path'
 import { STAGES, type StageDef, type StageName } from '../stages.ts'
 import { TZ } from './clock.ts'
 
@@ -16,7 +16,23 @@ export interface Stage {
   url: string
   port: number
   root: string
+  isHomePath: (path: string) => boolean
   stop: () => Promise<void>
+}
+
+/** Recognize existing home-relative paths in the stage even when its HOME is a subfolder. */
+export function stageHomePaths(root: string, home: string): (path: string) => boolean {
+  const stageRoot = realpathSync(root)
+  const stageHome = realpathSync(home)
+  if (stageHome !== stageRoot && !stageHome.startsWith(stageRoot + sep)) return () => false
+  return path => {
+    if (!path.startsWith('~/')) return false
+    const parts = path.slice(2).replace(/\/$/, '').split('/')
+    if (parts.some(part => !part || part === '.' || part === '..')) return false
+    const candidate = join(stageHome, ...parts)
+    // Accept only the stage's own entries. A link could point at a private path.
+    try { return realpathSync(candidate) === candidate } catch { return false }
+  }
 }
 
 /** A free loopback port. */
@@ -70,11 +86,14 @@ export async function startStage(name: StageName): Promise<Stage> {
     }
     await Bun.sleep(100)
   }
-  return {
-    name, url, port, root,
-    stop: async () => {
-      child.kill()
-      await child.exited
-    },
+  const stop = async () => {
+    child.kill()
+    await child.exited
+  }
+  try {
+    return { name, url, port, root, isHomePath: stageHomePaths(root, env.HOME!), stop }
+  } catch (err) {
+    await stop()
+    throw err
   }
 }
