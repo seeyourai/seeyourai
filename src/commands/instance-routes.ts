@@ -2,6 +2,7 @@
 //   GET  /api/instances[?agent=NAME&all=1]   the running instances (what the agent's page lists)
 //   GET  /api/instances?agent=NAME&recent=1   up to ten ended instances, newest end first
 //   POST /api/instances {agent, task, on?, tier?}  start one: on a worker (`seeyourai instance start --on`), or on this computer when `on` is left out (the dashboard's Start a copy, with an optional tier): the owner's signed-in session only (an agent: its own copy, on a worker)
+//   GET  /api/instances/<id>/terminal        a running local clone's pane as text, read only: the owner's signed-in session only
 //   POST /api/instances/<id>/end             stop one: the owner's signed-in session only
 // The list is read-only for any admitted caller of the dashboard; ending is a shell-level action
 // (it stops a process), so it is the owner's hand and no one else's.
@@ -10,7 +11,7 @@ import { cloneTitle } from '../lib/jobs/instance-title.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { callerIsInstance, callerIsJob } from '../lib/jobs/job-caller.ts'
 import type { InstanceService } from './instances.ts'
-import { fromThisComputer, isOwnerSession, no, nostore, ownerSessionRefusal, type RouteCtx } from './route-kit.ts'
+import { fromThisComputer, isOwnerSession, no, nostore, ownerSessionRefusal, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface InstanceRouteOpts {
   instances?: InstanceService
@@ -64,6 +65,21 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     const agent = url.searchParams.get('agent') ?? undefined
     const list = await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1', recent: url.searchParams.get('recent') === '1' })
     return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), instances: list.map(i => ({ id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
+  }
+  const term = /^\/api\/instances\/([^/]+)\/terminal$/.exec(p)
+  if (term) {
+    // A pane shows everything the clone does and sees: the owner's only. Reading never sends a key.
+    if (req.method !== 'GET') return no('GET only', 405)
+    const refused = requireOwnerSession(ctx)
+    if (refused) return refused
+    const id = decodeURIComponent(term[1]!)
+    if (!INSTANCE_ID_RE.test(id)) return no('no such instance', 404)
+    const r = await o.instances.pane(id)
+    if (!r.ok) {
+      const inst = r.status === 409 ? await o.instances.get(id) : null
+      return no(r.error, r.status, inst?.remote ? { reason: 'remote', computer: inst.remote.worker } : {})
+    }
+    return Response.json({ id, text: r.text }, nostore)
   }
   const m = /^\/api\/instances\/([^/]+)\/(end|say)$/.exec(p)
   if (!m) return no('not found', 404)

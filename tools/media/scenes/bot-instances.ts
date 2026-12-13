@@ -23,6 +23,25 @@ const ARCHIVED = {
   ],
 }
 
+
+const PANE = [
+  '> Sort the tomato notes into one plan for the spring beds.',
+  '',
+  '● Reading the notes folder: 14 notes about tomatoes.',
+  '● Read(notes/roma-spacing.md)',
+  '  ⎿  Read 42 lines',
+  '● Read(notes/seed-order.md)',
+  '  ⎿  Read 18 lines',
+  '',
+  '● The two sunny beds by the fence take the Roma plants; cherry goes in',
+  '  the third bed. I am writing the plan as one page with a bed-by-bed table.',
+  '',
+  '● Write(plan/spring-beds.md)',
+  '  ⎿  Wrote 36 lines',
+  '',
+  '✻ Thinking about the questions for helperbot… (12s)',
+].join('\n')
+
 export const scenes: Scene[] = [
   shot('clones-archived-phone', 'The agent\'s Archived clones list on a phone: ended clones, newest first, each with its task, when it ended and how, opening its saved chat', 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [390, 844], ready: drawn,
@@ -67,6 +86,19 @@ export const scenes: Scene[] = [
         { id: 'c4', direction: 'out', ts: '2026-12-02T14:46:00Z', side: 'from-original', text: 'The order had both: two packets of Roma and one of cherry.' },
         { id: 'c5', direction: 'out', ts: '2026-12-02T14:47:00Z', text: 'Thanks to helperbot, I can say you have both. I will put Roma in the two sunny beds.' },
       ] },
+    },
+  })),
+  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-terminal-${kind}`, `A clone's Terminal tab (${kind}): its tmux pane, read only, a short Claude Code session about tomato notes, in monospace, scrolled to the bottom`, 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [...size],
+    ready: `!!document.querySelector('[data-testid="clone-tab-terminal"]')`,
+    answer: {
+      '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES,
+      '**/api/instances/i-3f9a1c20/terminal': { id: 'i-3f9a1c20', text: PANE },
+      '**/api/chat/helperbot/threads/i-3f9a1c20*': { messages: [{ id: 'c1', direction: 'out', ts: '2026-12-02T14:42:00Z', text: 'Hi, I am a clone of helperbot, working on the tomato notes plan.' }] },
+    },
+    act: async page => {
+      await page.getByTestId('clone-tab-terminal').click()
+      await page.waitForFunction(`document.querySelector('[data-testid="clone-terminal-pane"]')?.textContent.includes('Roma')`)
     },
   })),
 ]

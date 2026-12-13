@@ -16,6 +16,7 @@ import { instanceAge } from '../../lib/jobs/instance-age.ts'
 import { isCloneDiagnostic, waitingOnOriginal } from '../../lib/jobs/clone-chat.ts'
 import type { ChatSender } from './ChatThread.tsx'
 import { ChatThread } from './ChatThread.tsx'
+import { CloneTerminal } from './CloneTerminal.tsx'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { WaitingOnOriginal } from './CloneSideRow.tsx'
@@ -31,6 +32,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const t = useChatThread(bot, id, false)
   const lines = useMemo(() => t.lines.filter(line => line.direction !== 'out' || !isCloneDiagnostic(line.text)), [t.lines])
   const waiting = clone ? waitingOnOriginal(lines, bot) : null
+  const [view, setView] = useState<'chat' | 'terminal'>('chat')
   const [ending, setEnding] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -72,8 +74,17 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {owner && clone && (
+        <div role="tablist" aria-label="Clone view" className="flex gap-1" data-testid="clone-tabs">
+          {(['chat', 'terminal'] as const).map(v => (
+            <Button key={v} type="button" role="tab" aria-selected={view === v} size="sm" variant={view === v ? 'secondary' : 'ghost'} className="min-h-9 capitalize" onClick={() => setView(v)} data-testid={`clone-tab-${v}`}>{v}</Button>
+          ))}
+        </div>
+      )}
       {q.data && !clone && <p className="m-0 text-sm text-muted-foreground" role="status" data-testid="clone-gone">This clone has ended. Its messages are below.</p>}
       {t.error && <ErrorBox error={t.error} />}
+      {owner && clone && view === 'terminal' && <CloneTerminal id={id} {...(clone.on ? { computer: computerLabel(clone.on) } : {})} />}
+      <div className={view === 'terminal' && owner && clone ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
       <ChatThread
         bot={bot}
         thread={id}
@@ -90,6 +101,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         fit
         emptyText={clone ? 'Nothing from this clone yet. Say hello.' : 'No saved messages from this clone.'}
       />
+      </div>
       <Dialog open={ending} onOpenChange={o => { if (!busy) setEnding(o) }}>
         <DialogContent>
           <DialogHeader>
