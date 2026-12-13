@@ -634,7 +634,13 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     if (d.selfCheck && !loopAc.signal.aborted) {
       const run = d.selfCheck.run ?? realSelfCheckRun(primary, d, loopAc.signal, log)
       for (;;) {
+        const before = await readSelfCheck(d.home).catch(() => null)
         const verdict = await ensureSelfCheck({ home: d.home, version: currentHarnessVersion(d), run, pause: () => setWorkerPaused(d.home, true), now: d.now, log })
+        // Updated out of a failed check (SYA-742): the new release passed, so the pause that check set is lifted. An owner's pause is not touched.
+        if (verdict.ok && before?.status === 'failed' && await isWorkerPaused(d.home)) {
+          await setWorkerPaused(d.home, false)
+          log(`self-check passed on v${currentHarnessVersion(d)} after an update; the pause from the failed check on v${before.version} is lifted`)
+        }
         if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d)
         if (verdict.ok) break
         // Held: no job is claimed, but the command loop still answers (`resume`, `info`) until the owner clears the pause; then it checks again.

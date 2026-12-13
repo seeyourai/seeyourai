@@ -198,6 +198,17 @@ describe('the worker loop', () => {
     expect((await readSelfCheck(home))?.status).toBe('passed')
   })
 
+  test('updated out of a failed check: the new release passes, the pause that check set is lifted, and it takes work', async () => {
+    const home = await joinedHome()
+    const calls: string[] = []
+    await ensureSelfCheck({ home, version: '0.0.0-older', run: fail('loaded more than it was asked to'), pause: () => setWorkerPaused(home, true) })
+    expect(await isWorkerPaused(home)).toBe(true)
+    const done = runWorker(workerOpts(home, calls, async () => ({ ok: true, result: 'PONG' })))
+    expect(await done).toEqual({ stopped: 'revoked' })
+    expect(await isWorkerPaused(home)).toBe(false)
+    expect(calls).toContain('/api/worker/next')
+  })
+
   test('the failure is kept on disk for the report', async () => {
     const home = await joinedHome()
     const calls: string[] = []
