@@ -18,6 +18,8 @@ import { botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/b
 import { BoardError, changeBoard, loadBoard, loadFeed, priorityOf, waitingOnHuman, type BoardAction } from '../lib/bot/board.ts'
 import { mergeFeeds, type FeedEvent } from '../lib/bot/board-feed.ts'
 import { loadSpaces, workByBot } from '../lib/bot/board-all.ts'
+import { sharedScanCache } from '../lib/bot/board-usage-turns.ts'
+import { runUsage } from './board-usage-run.ts'
 import { messageBot } from './mail.ts'
 import type { RemoteServices } from './remote-services.ts'
 import { errorText, homeOf, knownBots, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
@@ -53,6 +55,21 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
       return Response.json({ waiting }, nostore)
     } catch (err) {
       return no(errorText(err), 500)
+    }
+  }
+  if (url.pathname === '/api/board/usage') {
+    // What cards cost in LLM use (lib/bot/board-usage-report.ts): `by`, `since`, `outliers`, one card's with `id`, one bot's with `bot`.
+    const denied = requireFull(ctx.access)
+    if (denied) return denied
+    if (req.method !== 'GET') return no('GET only', 405)
+    const q = url.searchParams
+    try {
+      const r = await runUsage({ home: homeOf(o), now: (o.now ?? (() => new Date()))(), id: q.get('id') || undefined, by: q.get('by') || undefined, since: q.get('since') || undefined, bot: q.get('bot') || undefined, turns: { cache: sharedScanCache() } })
+      const outliers = q.get('outliers')
+      const only = outliers === '1' || outliers === 'true'
+      return Response.json(only && r && typeof r === 'object' && 'outliers' in r ? { ...r, groups: [] } : r, nostore)
+    } catch (err) {
+      return no(errorText(err), err instanceof Error && /^(by|--since)/.test(err.message) ? 400 : 500)
     }
   }
   if (url.pathname === '/api/board/work') {

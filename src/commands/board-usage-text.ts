@@ -2,6 +2,7 @@
 // Every dollar figure is the equivalent API cost at list prices (the Usage page says the same); "n/a" is no data, never $0.
 
 import type { CardUsage } from '../lib/bot/board-usage.ts'
+import { OUTLIER_MIN_CARDS, OUTLIER_MIN_USD, type UsageReport } from '../lib/bot/board-usage-report.ts'
 import { money, usageLabel } from '../ui/format.ts'
 
 const dollars = (n: number | null): string => (n === null ? 'n/a' : money(n))
@@ -20,4 +21,20 @@ export function usageText(id: string, u: CardUsage | null): string {
 
 export function usageJson(id: string, u: CardUsage | null): unknown {
   return u ? { id, ...u, card: undefined } : { id, slices: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, totalTokens: 0, costUsd: null, byKind: { job: { slices: 0, costUsd: null }, turns: { slices: 0, costUsd: null } } }
+}
+
+/** The grouped report as text: one line per group, then the outliers (only those, with `onlyOutliers`). */
+export function reportText(r: UsageReport, onlyOutliers = false): string {
+  const out: string[] = []
+  const span = r.since ? ` over the last ${r.since}` : ''
+  if (!onlyOutliers) {
+    out.push(`LLM usage by ${r.by}${span} (equivalent API cost at list prices):`)
+    if (!r.groups.length) out.push('  no costed cards yet.')
+    for (const g of r.groups) out.push(`  ${g.key}: ${g.cards} card${g.cards === 1 ? '' : 's'}, mean ${money(g.meanUsd)}, median ${money(g.medianUsd)}, p90 ${money(g.p90Usd)}, total ${money(g.totalUsd)}`)
+    const agents = Object.entries(r.unattributed.byAgent).map(([a, c]) => `${a} ${money(c)}`)
+    if (r.unattributed.costUsd > 0) out.push(`  not on any card (chat, upkeep): ${money(r.unattributed.costUsd)}${agents.length ? ` (${agents.join(', ')})` : ''}`)
+  }
+  out.push(r.outliers.length ? `Outliers (above p90 of their label, groups of ${OUTLIER_MIN_CARDS}+ cards, over ${money(OUTLIER_MIN_USD)}):` : `No outliers (a label needs ${OUTLIER_MIN_CARDS}+ costed cards, and a card over ${money(OUTLIER_MIN_USD)} above its p90).`)
+  for (const o of r.outliers) out.push(`  ${o.id}: ${money(o.costUsd)}${o.xMedian === null ? '' : ` (${o.xMedian}x the median)`}, ${o.label}, ${o.agent}`)
+  return out.join('\n')
 }

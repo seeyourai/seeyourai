@@ -83,7 +83,7 @@ describe('all-in-one daemon', () => {
     expect(init.result.serverInfo.name).toBe('seeyourai')
 
     const list = await mcp(server.port, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
-    expect(list.result.tools.map((t: any) => t.name).sort()).toEqual(['list_bots', 'list_schedules', 'plan_limits'])
+    expect(list.result.tools.map((t: any) => t.name).sort()).toEqual(['board_usage', 'list_bots', 'list_schedules', 'plan_limits'])
   })
 
   test('MCP: tools/call list_bots returns the fleet', async () => {
