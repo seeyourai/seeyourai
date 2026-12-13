@@ -64,7 +64,7 @@ The turn lines in `usage.jsonl` are append-only by key, so lines written under a
 seeyourai board usage --rebuild-turns [--bot NAME]
 ```
 
-This rewrites that agent's `kind: "turns"` lines from its transcripts with the current attribution. Job lines and other agents' lines are untouched. The file is written to a temp file and renamed, and it is idempotent. It prints the unattributed total and the top cards before and after. Turn lines whose transcripts no longer exist cannot be regenerated and are dropped. The owner may rebuild any agent; an agent only its own.
+This rewrites that agent's `kind: "turns"` lines from its transcripts with the current attribution. Job lines and other agents' lines are untouched. The file is written to a temp file and renamed, and it is idempotent. It prints the unattributed total and the top cards before and after. Turn lines that cannot be made again (their transcript is gone, or their bucket is older than the kept feed) are kept as they were. The owner may rebuild any agent; an agent only its own.
 
 One API/MCP shape, the same data: `GET /api/board/usage?by=label&since=7d&outliers=1` and an MCP tool `board_usage` taking `{id?, by?, since?, outliers?}`, returning:
 

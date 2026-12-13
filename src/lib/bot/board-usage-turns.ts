@@ -128,6 +128,10 @@ export const sharedScanCache = (): ScanCache => (shared ??= createScanCache())
 
 export interface RecordTurnsOpts { now?: Date; root?: string; cache?: ScanCache; /** The feed's lines; read from the agent's own feed when absent. */ events?: FeedEvent[] }
 
+/** The session id and bucket start in a turn line's key, `turns:<agent>:<sessionId>:<bucketStart>:<card>`. */
+const turnSession = (key: string): string => key.split(':')[2] ?? ''
+const turnBucket = (key: string): number => Number(key.split(':')[3] ?? NaN)
+
 /** Read the agent's feed and transcripts and write the turn slices of its closed buckets. Returns how many lines were written. */
 export async function recordTurnUsage(botDir: string, agent: string, o: RecordTurnsOpts = {}): Promise<number> {
   const now = o.now ?? new Date()
@@ -159,7 +163,7 @@ export function turnTotals(lines: readonly UsageLine[]): TurnTotals {
 /**
  * Rewrite the agent's `turns` lines in the board's ledger from its transcripts, with the current
  * attribution. Job lines and other agents' lines are kept as they are. Written to a temp file and renamed.
- * Turn lines whose transcripts are gone are not regenerated, so they are dropped.
+ * Turn lines that cannot be made again (their transcript is gone, or their bucket is older than the feed) are kept as they were.
  */
 export async function rebuildTurnUsage(botDir: string, agent: string, o: RecordTurnsOpts = {}): Promise<RebuildResult> {
   const now = o.now ?? new Date()
@@ -173,7 +177,12 @@ export async function rebuildTurnUsage(botDir: string, agent: string, o: RecordT
     const sessions = await readSessions(botDir, o.cache ?? createScanCache(), o.root)
     const board = await loadBoard(botDir, agent)
   const view = boardView(board)
-    fresh = turnSlices(agent, workIntervals(events, now.getTime(), view), sessions, now.getTime(), Math.floor(since / BUCKET_MS) * BUCKET_MS)
+    const from = Math.floor(since / BUCKET_MS) * BUCKET_MS
+    fresh = turnSlices(agent, workIntervals(events, now.getTime(), view), sessions, now.getTime(), from)
+    // What cannot be made again is kept as it was, never dropped: lines of transcripts that are gone, and buckets before the feed begins.
+    const have = new Set(sessions.map(s => s.sessionId))
+    const remade = new Set(fresh.map(l => l.key))
+    fresh.push(...all.filter(l => mine(l) && !remade.has(l.key) && (!have.has(turnSession(l.key)) || turnBucket(l.key) < from)))
   } else fresh = all.filter(mine)
   const kept = all.filter(l => !mine(l))
   const dir = boardDir(botDir)
