@@ -5,6 +5,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
+import { memberAllows, memberDeniedResponse } from '../lib/access/member-policy.ts'
 import { anySession, authDir, checkSession, loadAuth, signInMode } from '../lib/access/auth-store.ts'
 import type { RosterOpts } from '../lib/bot/bot-roster.ts'
 import { clientAddress } from '../lib/access/caller.ts'
@@ -265,7 +266,11 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
       if (!(await checkSession(authState, token ?? null))) return Response.json({ error: 'sign-in is required', login: '/login' }, { status: 401 })
     }
-    if (ctx.scope && ctx.scope !== 'owner' && !scopeAllows(ctx.scope, req.method, url.pathname)) {
+    // A member is held to its own list (lib/access/member-policy): the person and their agents come from the gate, so
+    // without them (used with no gate) a member is refused everything.
+    if (ctx.scope === 'member') {
+      if (!ctx.person || !memberAllows({ personId: ctx.person.id, agents: ctx.person.agents }, req.method, url)) return memberDeniedResponse()
+    } else if (ctx.scope && ctx.scope !== 'owner' && !scopeAllows(ctx.scope, req.method, url.pathname)) {
       return scopeDeniedResponse(ctx.scope, req.method, url.pathname, ctx.signInHave)
     }
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token

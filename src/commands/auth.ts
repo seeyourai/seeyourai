@@ -39,7 +39,7 @@ import { createLocalLink } from '../lib/access/local-link.ts'
 import { loopbackRisks } from '../lib/access/loopback-risks.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, shortSignInPath } from '../lib/access/short-signin.ts'
 import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS, type SessionScope } from '../lib/access/scope-policy.ts'
-import { createDeviceRequestStore, grantOwnerByHandle, listSessions, ownerHandles, revokeHandle, revokeOwnerSessions } from '../lib/access/device-requests.ts'
+import { createDeviceRequestStore, grantOwnerByHandle, listSessions, PERSON_DEVICE_TEXT, ownerHandles, revokeHandle, revokeOwnerSessions } from '../lib/access/device-requests.ts'
 
 export type AuthCliDeps = {
   seeyouraiHome?: string
@@ -587,6 +587,7 @@ export async function authOwner(args: readonly string[], deps: AuthCliDeps = {})
       case 'not-found': return { ok: false, text: `No live device ${what.slice(0, 40)}  (see: seeyourai auth devices)\n` }
       case 'not-a-device': return { ok: false, text: 'Only an approved device is raised to Owner; a sign-in with the PIN, password or a passkey is Owner already.\n' }
       case 'already-owner': return { ok: false, text: 'That device is already Owner.\n' }
+      case 'person-device': return { ok: false, text: `${PERSON_DEVICE_TEXT(r.person)}\n` }
       case 'not-https': return { ok: false, text: 'Not changed: Owner is only granted to a device that is on the HTTPS address. Have it ask for access again from the https address, and approve it with --scope owner.\n' }
     }
   }

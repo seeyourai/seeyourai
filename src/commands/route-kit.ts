@@ -23,6 +23,8 @@ export interface RouteCtx {
   terminal?: Admitted['terminal']
   /** The session's scope (lib/access/scope-policy), when admitted via 'session'. */
   scope?: Admitted['scope']
+  /** Set exactly when `scope` is 'member': the person and the agents they may reach (lib/access/gate). From the gate, never the request. */
+  person?: Admitted['person']
   /** When the session was made by a sign-in (lib/access/gate): what fresh proof is measured from. */
   proofAt?: Admitted['proofAt']
   /** Which session this is (a digest, lib/access/gate), when admitted via 'session'. */
@@ -115,6 +117,7 @@ export type OwnerRefusal = 'sign-in-off' | 'no-session' | 'needs-owner' | 'needs
  * an agent's permission prompts.) A request no gate looked at counts, as before.
  */
 export function isFullSession(ctx: RouteCtx, now: number = Date.now(), o: { held?: boolean } = {}): boolean {
+  if (ctx.scope === 'member' || ctx.person) return false
   if (!(ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'full' || ctx.scope === 'owner'))) return false
   // A session made on localhost: its cookie goes to every localhost port, so the shell and the like want a fresh sign-in too.
   // `held`: a socket already open (fresh when it opened), asked again by the sweep: its age is not counted again.
@@ -123,6 +126,7 @@ export function isFullSession(ctx: RouteCtx, now: number = Date.now(), o: { held
 
 /** Is this a signed-in session at Owner (the owner scope)? Full no longer means owner. */
 export function isOwnerSession(ctx: RouteCtx, now: number = Date.now()): boolean {
+  if (ctx.scope === 'member' || ctx.person) return false
   if (!(ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'owner'))) return false
   // A session made on localhost has a cookie every localhost port is sent: it is Owner only while its sign-in is fresh.
   return !ctx.local || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)

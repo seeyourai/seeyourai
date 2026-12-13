@@ -47,6 +47,9 @@ import {
   isTrustedHostHeader,
   listSessions,
   mintDeviceSession,
+  mintPersonSession,
+  PERSON_DEVICE_TEXT,
+  personDeviceOfHandle,
   reverseDns,
   revokeHandle,
   setCapabilityByHandle,
@@ -199,7 +202,10 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     // networks: there the owner looked at this one device and said yes.)
     const shortSignIn = !!c.request.shortSignIn || (await shortSignInFor(deps.authDirPath, ip)) !== null
     const ttlMs = shortSignIn ? SHORT_SESSION_TTL_MS : DEVICE_SESSION_TTL_MS
-    const minted = await mintDeviceSession(deps.authDirPath, c.request, { shortSignIn, ttlMs, now: now(), secure: deps.secure })
+    // An approval for a person mints a person session (the person may have been removed since); anything else, as before.
+    const minted = c.request.personId
+      ? await mintPersonSession(deps.authDirPath, c.request, { shortSignIn, ttlMs, now: now(), secure: deps.secure })
+      : await mintDeviceSession(deps.authDirPath, c.request, { shortSignIn, ttlMs, now: now(), secure: deps.secure })
     if (!minted) return json({ status: 'denied' })
     if (c.request.scope === 'owner') {
       log(`daemon: OWNER GRANTED to device ${c.request.code} (approved as Owner, signed in from ${ip}) for 30 days`)
@@ -379,6 +385,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     if (r.kind === 'not-found') return json({ error: 'no such device' }, 404)
     if (r.kind === 'not-a-device') return json({ error: 'That is already Owner: a sign-in with the PIN, password or a passkey is Owner by itself. Only an approved device is raised to Owner.' }, 400)
     if (r.kind === 'already-owner') return json({ error: 'That device is already Owner, nothing to change. It signs in again when its 30 days end.' }, 409)
+    if (r.kind === 'person-device') return json({ error: PERSON_DEVICE_TEXT(r.person), reason: 'person-device' }, 400)
     if (r.kind === 'not-https') return json({ error: 'Owner is only granted to a device that is on the HTTPS address. Open this dashboard at its https address on that device, ask for access again from there, and approve it as Owner.', reason: 'needs-https' }, 409)
     log(`daemon: OWNER GRANTED to ${r.device} (session ${id}) by ${ip ?? 'local'} for 30 days`)
     await deps.ownerNotices?.drain().catch(() => {})
@@ -424,6 +431,8 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     if (notOwner) return notOwner
     if (!/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(id)) return json({ error: 'not a session id' }, 400)
     if (!isGrantableScope(body?.scope)) return json({ error: "scope must be 'full', 'no-terminal', or 'chat' (Owner is granted with Make Owner, which asks you to confirm it is you)" }, 400)
+    const person = personDeviceOfHandle(await loadAuth(deps.authDirPath), id, now())
+    if (person) return json({ error: PERSON_DEVICE_TEXT(person.name), reason: 'person-device' }, 400)
     const n = await setScopeByHandle(deps.authDirPath, id, body.scope, now())
     if (!n) return json({ error: 'no such session' }, 404)
     log(`daemon: DEVICE SCOPE ${body.scope} for session ${id} by ${ip ?? 'local'}`)

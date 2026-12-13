@@ -445,6 +445,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   const gate = createGate({
     authDirPath: authDir(opts.seeyouraiHome),
+    botsHome: opts.seeyouraiHome ?? defaultHarnessHome(),
     peerAccess,
     loginOnly,
     verifyHost,
