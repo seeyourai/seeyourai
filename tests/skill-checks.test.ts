@@ -4,12 +4,14 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { checksRoutes } from '../src/commands/checks-routes.ts'
 import { cliKnows } from '../src/cli.ts'
 import { agentChecks, builtInSkills, triggerWords, type Finding } from '../src/lib/bot/skill-checks.ts'
+import type { HarnessKind } from '../src/lib/harness/harness.ts'
 import { folderNotSaved } from '../src/lib/system/git.ts'
 import { mkdtemp } from './tmp'
 
-interface Rig { home: string; botDir: string; user: string; run: () => Promise<Finding[]>; withHost: (h: string) => Promise<Finding[]>; skill: (name: string, desc: string, body?: string) => Promise<void>; put: (rel: string, text: string) => Promise<void> }
+interface Rig { home: string; botDir: string; user: string; run: (harness?: HarnessKind) => Promise<Finding[]>; withHost: (h: string) => Promise<Finding[]>; skill: (name: string, desc: string, body?: string) => Promise<void>; put: (rel: string, text: string) => Promise<void> }
 
 async function rig(fn: (r: Rig) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'syai-checks-'))
@@ -27,7 +29,7 @@ async function rig(fn: (r: Rig) => Promise<void>): Promise<void> {
   await mkdir(user, { recursive: true })
   const put = async (rel: string, text: string) => { await mkdir(join(botDir, rel, '..'), { recursive: true }); await writeFile(join(botDir, rel), text) }
   const skill = (name: string, desc: string, body = 'steps\n') => put(`.agents/skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: ${desc}\n---\n${body}`)
-  const run = async () => agentChecks({ home, botDir, builtIn: await builtInSkills(builtDir), knows: cliKnows, userHome: user })
+  const run = async (harness?: HarnessKind) => agentChecks({ home, botDir, harness, builtIn: await builtInSkills(builtDir), knows: cliKnows, userHome: user })
   const withHost = async (hostName: string) => agentChecks({ home, botDir, builtIn: await builtInSkills(builtDir), knows: cliKnows, userHome: user, hostName })
   await fn({ home, botDir, user, run, withHost, skill, put })
 }
@@ -248,36 +250,136 @@ describe('skill and instruction checks', () => {
       })
     })
 
-    test('start-of-session load: instructions plus recursive @imports plus the auto-memory index, once each', async () => {
+    test('start load counts recursive imports, rules and skill descriptions once, in UTF-8 bytes', async () => {
       await rig(async r => {
-        await r.put('AGENTS.md', '@big.md\n@memory/MEMORY.md\nemail me at a@example.com\n')
-        await r.put('big.md', '@inner.md\n' + 'x'.repeat(30 * 1024))
-        await r.put('inner.md', 'y'.repeat(21 * 1024))
-        await r.put('memory/MEMORY.md', idx('- [Notes](notes.md) - hook'))
-        await r.put('memory/notes.md', fact('notes'))
+        const instructions = '@notes/first.md\n@notes/first.md\n`@ignored.md`\n'
+        const first = '@second.md\n'
+        const second = '@../CLAUDE.md\n' + 'é'.repeat(15 * 1024)
+        const rule = 'r'.repeat(13 * 1024)
+        const description = 'd'.repeat(8 * 1024)
+        await r.put('CLAUDE.md', instructions)
+        await r.put('AGENTS.md', 'a'.repeat(70 * 1024))
+        await r.put('notes/first.md', first)
+        await r.put('notes/second.md', second)
+        await r.put('ignored.md', 'i'.repeat(60 * 1024))
+        await r.put('.claude/rules/demo.md', rule)
+        await r.put('.claude/rules/ignored.txt', 'z'.repeat(60 * 1024))
+        await r.skill('demo-skill', description, 'b'.repeat(60 * 1024))
+        await symlink('../.agents/skills', join(r.botDir, '.claude', 'skills'))
+
+        const bytes = Buffer.byteLength(instructions + first + second + rule + description)
         const f = (await r.run()).filter(x => x.check === 'load')
         expect(f).toHaveLength(1)
-        expect(f[0]!.text).toMatch(/reads 5\d\.\d KB/)
-        expect(f[0]!.text).toContain('big.md (30.0 KB)')
-        expect(f[0]!.text).toContain('inner.md (21.0 KB)')
-        expect(f[0]!.text).toContain('about 20.0 KB')
-        expect(f[0]!.fix.length).toBeGreaterThan(10)
+        expect(f[0]!.where).toBe('CLAUDE.md')
+        expect(f[0]!.text).toContain(`reads ${(bytes / 1024).toFixed(1)} KB`)
+        expect(f[0]!.text).toContain(`~${Math.ceil(bytes / 4)} tokens`)
+        expect(f[0]!.text).toEndWith('notes/second.md (30.0 KB), .claude/rules/demo.md (13.0 KB), .agents/skills/demo-skill/SKILL.md description (8.0 KB).')
+        expect(f[0]!.fix).not.toMatch(/\n/)
+
+        const codex = (await r.run('codex')).find(x => x.check === 'load')
+        expect(codex?.where).toBe('AGENTS.md')
+        expect(codex?.text).toContain('AGENTS.md (70.0 KB)')
+        expect(codex?.text).not.toContain('notes/second.md')
       })
     })
 
-    test('a load under the limit is quiet, and an auto-memory index is cut at 200 lines', async () => {
+    test('CLI and dashboard measure the instructions for the declared harness', async () => {
       await rig(async r => {
-        await r.put('AGENTS.md', 'a'.repeat(10 * 1024))
+        await r.put('AGENTS.md', 'a'.repeat(51 * 1024))
+        await r.put('CLAUDE.md', 'Small Claude instructions.\n')
+        await mkdir(join(r.home, 'bots'), { recursive: true })
+        await writeFile(join(r.home, 'bots', 'helperbot.env'), `BOT_DIR=${r.botDir}\nBOT_HARNESS=codex\nGIT_SYNC=off\n`)
+        const env = { PATH: process.env.PATH!, HOME: r.user, SEEYOURAI_HOME: r.home }
+        const cli = Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'src', 'cli.ts'), 'agent', 'brain-check', 'helperbot'], { env })
+        expect(cli.exitCode).toBe(0)
+        expect(cli.stdout.toString()).toContain('AGENTS.md: reads 51.0 KB')
+        expect(cli.stdout.toString()).toContain('\n  Fix: Shorten the biggest contributors')
+
+        const url = new URL('http://localhost/api/bot/helperbot/checks')
+        const response = await checksRoutes(new Request(url.href), url, { access: 'full' }, { seeyouraiHome: r.home, harnessDir: r.home, knows: cliKnows })
+        expect(response?.status).toBe(200)
+        const body = await response!.json() as { findings: Finding[] }
+        expect(body.findings.find(f => f.check === 'load')?.where).toBe('AGENTS.md')
+      })
+    })
+
+    test('start load warns above 50 KB and only counts memory when imported', async () => {
+      await rig(async r => {
+        await r.put('AGENTS.md', 'a'.repeat(50 * 1024))
+        await r.put('memory/MEMORY.md', 'm'.repeat(30 * 1024))
         expect((await r.run()).filter(x => x.check === 'load')).toEqual([])
-        const key = r.botDir.replace(/[^A-Za-z0-9]/g, '-')
-        const auto = join(r.user, '.claude', 'projects', key, 'memory')
-        await mkdir(auto, { recursive: true })
-        await writeFile(join(auto, 'MEMORY.md'), Array.from({ length: 600 }, () => 'z'.repeat(150)).join('\n'))
-        // 10 KB + the first 25 KB of the index: still under 50 KB
-        expect((await r.run()).filter(x => x.check === 'load')).toEqual([])
-        await r.put('AGENTS.md', 'a'.repeat(30 * 1024))
-        const f = (await r.run()).filter(x => x.check === 'load')
-        expect(f[0]!.text).toContain('auto-memory MEMORY.md')
+        await r.put('AGENTS.md', 'a'.repeat(50 * 1024 + 1))
+        expect((await r.run()).filter(x => x.check === 'load')).toHaveLength(1)
+      })
+    })
+
+    test('checks the size of a recursively imported index even without a local MEMORY.md', async () => {
+      await rig(async r => {
+        await r.put('CLAUDE.md', '@.claude/extra.md\n')
+        await r.put('.claude/extra.md', '@../memory/index-ops.md\n')
+        await r.put('memory/index-ops.md', 'é'.repeat(13 * 1024))
+        const f = (await r.run()).filter(x => x.check === 'index')
+        expect(f).toHaveLength(1)
+        expect(f[0]!.where).toBe('memory/index-ops.md')
+        expect(f[0]!.text).toContain('26.0 KB')
+        expect(f[0]!.text).toContain('@-imported, so all of it loads every session')
+      })
+    })
+
+    test('an imported shared index over 10 KB names the candidate lines', async () => {
+      await rig(async r => {
+        await r.put('CLAUDE.md', '@../shared/MEMORY.md\n@memory/MEMORY.md\n')
+        const short = '- Old routine superseded\n- Trial OVER\n- Queue retired\n- Keep: check demo-host\n'
+        const padding = 'x'.repeat(10 * 1024 - Buffer.byteLength(short))
+        await r.put('../shared/MEMORY.md', short + padding)
+        await r.put('memory/MEMORY.md', short + padding + 'x')
+        expect((await r.run()).filter(x => x.text.includes('shared index'))).toEqual([])
+        await r.put('../shared/MEMORY.md', short + padding + 'x')
+        const shared = (await r.run()).filter(x => x.text.includes('shared index'))
+        expect(shared.map(x => x.where)).toEqual(['../shared/MEMORY.md'])
+        expect(shared[0]!.text).toContain('line 1: - Old routine superseded | line 2: - Trial OVER | line 3: - Queue retired')
+        expect(shared[0]!.text).not.toContain('Keep: check')
+      })
+    })
+
+    test('warns on bare pointers in indexes and recognizes facts linked through a topic', async () => {
+      await rig(async r => {
+        await r.put('memory/MEMORY.md', idx(
+          '- Operations → index-ops.md',
+          '- Checklist → memory/notes.md',
+          '- Guide → ./notes.md',
+          '- [Notes](notes.md)',
+          '- Guide → memory/notes.md (relative to the agent folder)',
+          '- See ../notes.md',
+          '- See /demo/notes.md',
+          '- See https://example.com/demo.md',
+          '- The phrase memory/notes.md appears here.',
+        ))
+        await r.put('memory/index-ops.md', idx('- [Printer](printer.md#setup)', '- Read `memory/printer.md`', '- [Loop](index-ops.md)'))
+        await r.put('memory/index-unlinked.md', idx('- [Orphan](orphan.md)'))
+        await r.put('memory/notes.md', fact('notes'))
+        await r.put('memory/printer.md', fact('printer'))
+        await r.put('memory/orphan.md', fact('orphan'))
+        const f = await r.run()
+        expect(f.filter(x => x.text.includes('ambiguous')).map(x => [x.where, x.text])).toEqual([
+          ['memory/MEMORY.md', 'line 1 has ambiguous relative path index-ops.md.'],
+          ['memory/MEMORY.md', 'line 2 has ambiguous relative path memory/notes.md.'],
+          ['memory/index-ops.md', 'line 2 has ambiguous relative path memory/printer.md.'],
+        ])
+        expect(f.filter(x => x.check === 'fact').map(x => x.where)).toEqual(['memory/orphan.md'])
+        await r.put('memory/MEMORY.md', idx('- [Operations](index-ops.md)', '- [Notes](notes.md)'))
+        expect((await r.run()).filter(x => x.check === 'fact').map(x => x.where)).toEqual(['memory/orphan.md'])
+      })
+    })
+
+    test('a score like 9/14 is not a path, and a history index counts as a topic index', async () => {
+      await rig(async r => {
+        await r.put('memory/MEMORY.md', idx('- Eval: Haiku 9/14 → 14/14 after the fix', '- [History](history-index.md)'))
+        await r.put('memory/history-index.md', idx('- [Old plan](old-plan.md)'))
+        await r.put('memory/old-plan.md', fact('old-plan'))
+        const f = await r.run()
+        expect(f.filter(x => x.text.includes('ambiguous'))).toEqual([])
+        expect(f.filter(x => x.check === 'fact' && /old-plan|history-index/.test(x.where))).toEqual([])
       })
     })
 
@@ -287,8 +389,8 @@ describe('skill and instruction checks', () => {
         await r.put('memory/notes.md', fact('notes'))
         const f = (await r.run()).filter(x => x.check === 'index')
         expect(f).toHaveLength(1)
-        expect(f[0]!.text).toContain('211 lines')
-        expect(f[0]!.text).toContain('never seen')
+        expect(f[0]!.text).toContain('210 lines')
+        expect(f[0]!.text).toContain('over the 200-line or 25.0 KB limit')
       })
     })
 
@@ -300,7 +402,6 @@ describe('skill and instruction checks', () => {
         const f = (await r.run()).filter(x => x.check === 'index')
         expect(f).toHaveLength(1)
         expect(f[0]!.text).toContain('@-imported, so all of it loads every session')
-        expect(f[0]!.text).not.toContain('never seen')
       })
     })
 
