@@ -284,10 +284,12 @@ describe('the column, drawn', () => {
     expect(html).not.toMatch(/>demo-(mac|linux)</)
     expect([...html.matchAll(/data-testid="sidebar-section"/g)].length).toBe(1)
     expect([...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1]))
-      .toEqual(['gardenbot', 'helperbot', 'researchbot', 'codebot@demo-mac', 'buildbot@demo-linux'])
+      .toEqual(['gardenbot', 'helperbot', 'researchbot', 'codebot@demo-mac'])
+    // The one on the offline computer is in the folded Stopped section.
+    expect(html).toContain('⏹ Stopped · 1')
     const tags = [...html.matchAll(/data-testid="sidebar-host"[^>]*>([^<]*(?:<!-- -->[^<]*)*)</g)].map(m => m[1]!.replace(/<!-- -->/g, ''))
-    expect(tags).toEqual(['· demo-mac', '· demo-linux (offline)'])
-    expect(html).toContain('opacity-60')
+    expect(tags).toEqual(['· demo-mac'])
+    expect(html).toContain('data-testid="sidebar-stopped-toggle"')
   })
 
   test('agents nobody talks to fold into a closed Sleeping group at the bottom of the list', () => {
@@ -320,7 +322,7 @@ describe('the column, drawn', () => {
 })
 
 describe('sleeping agents', () => {
-  const { isSleeping, splitSleeping, idleLine, sleepingLabel, readSleepingOpen, writeSleepingOpen, IDLE_MS } = sleepApi
+  const { isSleeping, splitSleeping, idleLine, sleepingLabel, readSleepingOpen, writeSleepingOpen, stoppedLabel, readStoppedOpen, writeStoppedOpen, STOPPED_OPEN_KEY, IDLE_MS } = sleepApi
   const facts = (o: Partial<RowFacts> = {}): RowFacts => ({ kind: 'online', working: false, needsYou: false, waiting: 0, nowTitle: null, ...o })
   const NOW = Date.parse('2026-12-13T12:00:00Z')
   const ago = (ms: number) => new Date(NOW - ms).toISOString()
@@ -357,27 +359,48 @@ describe('sleeping agents', () => {
     const a = bot({ bot: 'gardenbot', lastChat: { direction: 'in', text: '', ts: ago(DAY) } }), z = bot({ bot: 'notesbot' })
     const r = splitSleeping([z, a], () => facts(), () => 0, NOW)
     expect(r.awake).toEqual([a]); expect(r.sleeping).toEqual([z])
-    expect(r.idle).toEqual([z]); expect(r.stopped).toEqual([])
+    expect(r.stopped).toEqual([])
     expect(sleepingLabel(3)).toBe('💤 Sleeping · 3')
     const m = new Map<string, string>(); const kv = { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v) }
     expect(readSleepingOpen(kv)).toBe(false); writeSleepingOpen(kv, true); expect(readSleepingOpen(kv)).toBe(true)
   })
 
-  test('sleepers split into Idle (running) and Stopped, each in list order, counts add up', () => {
+  test('sleeping holds idle and put-to-sleep agents; stopped and offline ones go to Stopped, each in list order', () => {
     const run1 = bot({ bot: 'notesbot' }), run2 = bot({ bot: 'gardenbot', lastChat: { direction: 'in', text: '', ts: ago(9 * DAY) } })
-    const off1 = bot({ bot: 'buildbot', running: false }), off2 = bot({ bot: 'codebot', running: false }), awake = bot({ bot: 'readybot', lastChat: { direction: 'in', text: '', ts: ago(DAY) } })
+    const off1 = bot({ bot: 'buildbot', running: false }), napping = bot({ bot: 'codebot' }), awake = bot({ bot: 'readybot', lastChat: { direction: 'in', text: '', ts: ago(DAY) } })
     const kinds: Record<string, RowFacts['kind']> = { buildbot: 'stopped', codebot: 'sleeping' }
-    const r = splitSleeping([off1, run1, awake, off2, run2], b => facts({ kind: kinds[b.bot] ?? 'online' }), () => 0, NOW)
-    expect(r.idle.map(b => b.bot)).toEqual(['notesbot', 'gardenbot'])
-    expect(r.stopped.map(b => b.bot)).toEqual(['buildbot', 'codebot'])
-    expect(r.sleeping.length).toBe(r.idle.length + r.stopped.length)
+    const r = splitSleeping([off1, run1, awake, napping, run2], b => facts({ kind: kinds[b.bot] ?? 'online' }), () => 0, NOW)
+    expect(r.sleeping.map(b => b.bot)).toEqual(['notesbot', 'codebot', 'gardenbot'])
+    expect(r.stopped.map(b => b.bot)).toEqual(['buildbot'])
     expect(r.awake).toEqual([awake])
   })
 
-  test('an agent on an offline computer is Not running, never Idle', () => {
-    const far = bot({ bot: 'testbot' })
+  test('a stopped agent with unread messages still goes to Stopped', () => {
+    const b = bot({ bot: 'buildbot', running: false })
+    const r = splitSleeping([b], () => facts({ kind: 'stopped' }), () => 3, NOW)
+    expect(r.stopped).toEqual([b]); expect(r.awake).toEqual([])
+    // A sleeping (put to sleep) agent with unread stays awake, as before.
+    expect(splitSleeping([b], () => facts({ kind: 'sleeping' }), () => 3, NOW).awake).toEqual([b])
+  })
+
+  test('a stopped lead, the open agent and one that needs you stay in the main list', () => {
+    const lead = bot({ bot: 'leadbot', lead: true, running: false }), open = bot({ bot: 'gardenbot', running: false }), needy = bot({ bot: 'buildbot', running: false })
+    const r = splitSleeping([lead, open, needy], b => facts({ kind: 'stopped', needsYou: b.bot === 'buildbot' }), () => 0, NOW, b => b.bot === 'gardenbot')
+    expect(r.awake).toEqual([lead, open, needy]); expect(r.stopped).toEqual([])
+  })
+
+  test('an agent on an offline computer is Stopped, never Idle', () => {
+    const far = bot({ bot: 'testbot', remote: { host: 'demo-host', bot: 'testbot', reachable: false, seenAt: '' } })
     const r = splitSleeping([far], () => facts({ kind: 'offline' }), () => 0, NOW)
-    expect(r.idle).toEqual([]); expect(r.stopped).toEqual([far])
+    expect(r.sleeping).toEqual([]); expect(r.stopped).toEqual([far])
+  })
+
+  test('the Stopped label shows the unread total, and its open choice is kept on the device', () => {
+    expect(stoppedLabel(2)).toBe('⏹ Stopped · 2')
+    expect(stoppedLabel(2, 3)).toBe('⏹ Stopped · 2 · 3 unread')
+    const m = new Map<string, string>(); const kv = { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v) }
+    expect(STOPPED_OPEN_KEY).toBe('sya:stopped-open')
+    expect(readStoppedOpen(kv)).toBe(false); writeStoppedOpen(kv, true); expect(readStoppedOpen(kv)).toBe(true)
   })
 
   test('an idle agent says how long ago it was talked to', () => {

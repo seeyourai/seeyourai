@@ -21,7 +21,7 @@ const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-
   && [...document.querySelectorAll('[data-testid="sidebar-host"]')].some(e => e.textContent.includes('offline'))`
 
 export const scenes: Scene[] = [
-  shot('bot-list-sleeping-desktop', 'The 💤 Sleeping section of the agent list opened: a plain header like OTHER, then Idle (running, nobody has talked to it lately) and Not running (stopped, asleep, or on an offline computer), the rows dimmed', 'worker-busy', {
+  shot('bot-list-sleeping-desktop', 'The 💤 Sleeping section of the agent list opened: a plain header like OTHER, its rows dimmed: agents nobody has talked to lately, or put to sleep. Stopped agents are in their own folded section below', 'worker-busy', {
     path: '/machines', size: [1280, 900], motion: 'reduce', init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
     ready: `!!document.querySelector('[data-testid="sidebar-sleeping-toggle"]')`,
     act: `document.querySelector('[data-testid="sidebar-sleeping-toggle"]').click()`,
@@ -56,9 +56,9 @@ export const scenes: Scene[] = [
   // ONE list for every computer: demo-mac's codebot answers, demo-linux's buildbot is offline (dimmed, below); no heading per computer, a muted tag after the name of a bot elsewhere.
   shot('bot-list-one-desktop', 'The one agent list on a wide screen: this computer\'s agents and those on other computers together, no heading per computer, a small muted tag (demo-mac) after the name of an agent elsewhere, and the one on the offline computer dimmed (demo-linux (offline))', 'bots', {
     path: '/', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
-    // The offline computer's agent sits in the Sleeping section (closed by default): open it so the dimmed row shows.
-    ready: `${drawn} && ${sleepingToggle}`,
-    act: `document.querySelector('[data-testid="sidebar-sleeping-toggle"]').click()`,
+    // The offline computer's agent sits in the Stopped section (closed by default): open it so the dimmed row shows.
+    ready: `${drawn} && !!document.querySelector('[data-testid="sidebar-stopped-toggle"]')`,
+    act: `document.querySelector('[data-testid="sidebar-stopped-toggle"]').click()`,
     then: oneListed,
   }),
   shot('bot-list-one-phone', "The phone's Menu open: the same one agent list, tags after the names of agents on other computers, the offline one dimmed", 'bots', {
@@ -66,8 +66,8 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('.menu-btn')`,
     act: async page => {
       await page.locator('.menu-btn').click()
-      await page.waitForFunction(`!!document.querySelector('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-sleeping-toggle"]')`)
-      await page.locator('[data-testid="sidebar-sleeping-toggle"]').click()
+      await page.waitForFunction(`!!document.querySelector('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-stopped-toggle"]')`)
+      await page.locator('[data-testid="sidebar-stopped-toggle"]').click()
       await page.waitForFunction(`[...document.querySelectorAll('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-host"]')].some(e => e.textContent.includes('demo-linux')) && document.getAnimations().every(a => a.playState !== 'running')`)
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
