@@ -8,7 +8,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { botEnvPath, readDeclared } from '../lib/bot/bot-roster.ts'
-import { channelsOf, isTelegramChannel, setTelegramChannel } from '../lib/bot/channel-flags.ts'
+import { channelsOf, isTelegramChannel, setTelegramChannel, useOwnTelegramChannel, usesStockTelegram } from '../lib/bot/channel-flags.ts'
 import { parseEnvFile, type EnvRecord } from '../lib/bot/env-file.ts'
 import { telegramGetMe, type FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { accessBot, accessFileOf, botStateDir, DM_POLICIES, readAccessState, type DmPolicy } from './access.ts'
@@ -46,6 +46,8 @@ export interface TelegramState {
    * which types each message into the session (docs/TELEGRAM.md).
    */
   localModel: boolean
+  /** BOT_CMD loads Claude Code's stock Telegram plugin: the agent cannot sleep until it uses the built-in channel. */
+  stockPlugin: boolean
   access: TelegramAccessView
 }
 
@@ -96,6 +98,7 @@ export async function readTelegramState(p: TelegramPaths): Promise<TelegramState
     hasToken: token !== '',
     sharedWith: await sharing(p, token),
     localModel,
+    stockPlugin: usesStockTelegram(env.BOT_CMD || 'claude'),
     access: await accessView(await accessFile(p)),
   }
 }
@@ -107,6 +110,16 @@ export async function setTelegramEnabled(p: TelegramPaths, on: boolean): Promise
   if (on && !(env[TOKEN_KEY] ?? '').trim()) throw new TelegramError('Save a bot token first: without one the Telegram channel cannot start.')
   const cmd = env.BOT_CMD || 'claude'
   const next = setTelegramChannel(cmd, on)
+  if (next === cmd) return { changed: false }
+  await configSet(p.botsDir, p.bot, 'BOT_CMD', next)
+  return { changed: true }
+}
+
+/** Swap the stock Telegram plugin in BOT_CMD for the built-in channel (same tools, same access.json). Applies at the next restart. */
+export async function useBuiltInTelegram(p: TelegramPaths): Promise<{ changed: boolean }> {
+  const env = await envOf(p)
+  const cmd = env.BOT_CMD || 'claude'
+  const next = useOwnTelegramChannel(cmd)
   if (next === cmd) return { changed: false }
   await configSet(p.botsDir, p.bot, 'BOT_CMD', next)
   return { changed: true }

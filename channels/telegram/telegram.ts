@@ -33,7 +33,7 @@
 import { StdioMcpServer } from '../stdio-mcp.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { Bot, GrammyError, InlineKeyboard, InputFile, type Context, type FetchLike, type ReactionTypeEmoji } from './bot-api.ts'
-import { realProbe, releaseTokenLock, tokenLockPath, tryTokenLock, isTelegramServerCommand, isTelegramPluginCommand, type ProcessProbe } from './poller-lock.ts'
+import { realProbe, releaseTokenLock, tokenLockPath, tryTokenLock, isTelegramServerCommand, isTelegramPluginCommand, isServiceWatchCommand, type ProcessProbe } from './poller-lock.ts'
 import { formatPermissionPrompt, permissionChats, type PermissionRequest } from './permissions.ts'
 // PATCH(seeyourai): typed delivery for an agent that is not pushed channel messages (./typed.ts).
 import { createTypedDelivery, typedDeliveryOn, type TypedDelivery } from './typed.ts'
@@ -177,6 +177,9 @@ export const CONFLICT_BACKOFF_MAX_MS = 60_000
 export const CONFLICT_ALERT_AFTER = 3
 /** PATCH(seeyourai): how often a held token lock is tried again, at most. */
 export const LOCK_RETRY_MAX_MS = 60_000
+/** How long, and how many times, to wait for the service's sleep-watch poll to finish before calling it a second poller. */
+export const SERVICE_WATCH_WAIT_MS = 1_000
+export const SERVICE_WATCH_WAITS = 15
 
 // Filenames and titles are uploader-controlled. They land inside the <channel>
 // notification — delimiter chars would let the uploader break out of the tag
@@ -1235,6 +1238,12 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
         }
         if (told) tellOperator(`✅ ${who}: the other Telegram poller is gone; this session is receiving again.`)
         return true
+      }
+      // The service's sleep watch holds the lock for one short poll while this agent sleeps; an
+      // agent that just woke can start mid-poll. Wait a moment, quietly: it is not a second poller.
+      if (attempt <= SERVICE_WATCH_WAITS && r.holder.pid > 1 && isServiceWatchCommand(probe.command(r.holder.pid))) {
+        await sleep(SERVICE_WATCH_WAIT_MS)
+        continue
       }
       const delay = Math.min(5000 * 2 ** (attempt - 1), LOCK_RETRY_MAX_MS)
       const holder = `pid ${r.holder.pid}${r.holder.stateDir ? ` (state dir ${r.holder.stateDir})` : ''}`

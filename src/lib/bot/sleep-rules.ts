@@ -1,7 +1,7 @@
 // Sleeping agents: the rules that need no file system, shared by the tick, the watchdog, the
 // config write (CLI and dashboard) and the Settings page. docs/design/sleeping-agents.md.
 
-import { channelsOf, isTelegramChannel } from './channel-flags.ts'
+import { usesStockTelegram } from './channel-flags.ts'
 
 /** Minutes idle before the agent's session is stopped; 0 or unset = never (the default). */
 export const SLEEP_KEY = 'SLEEP_AFTER_MINUTES'
@@ -24,12 +24,14 @@ export function sleepMinutes(raw: string | undefined): number {
 const SLEEPS = new Set(['claude-code'])
 
 /**
- * Why this agent may not sleep, or null when it may. Telegram and Remote Control are refused: both
- * reach the agent only through its running session, and nothing outside it can wake it for them.
+ * Why this agent may not sleep, or null when it may. Claude Code's stock Telegram plugin and Remote
+ * Control are refused: both reach the agent only through its running session, and nothing outside it
+ * can wake it for them. seeyourai's own Telegram channel (`server:telegram`) may sleep: the service
+ * polls Telegram while the agent sleeps and wakes it (lib/channels/telegram-sleep-watch.ts).
  */
 export function sleepRefusal(botCmd: string, harnessKind = 'claude-code'): string | null {
-  if (channelsOf(botCmd).some(isTelegramChannel)) {
-    return 'Sleep is off for an agent with Telegram: Telegram needs its session running to hear messages, so a sleeping agent would miss them. Turn Telegram off for this agent first.'
+  if (usesStockTelegram(botCmd)) {
+    return "Sleep is off for an agent with Claude Code's Telegram plugin: the plugin hears messages only while the session runs, so a sleeping agent would miss them. Switch it to the built-in Telegram channel first (Settings → Telegram → Use the built-in channel; docs/TELEGRAM.md), or turn Telegram off."
   }
   if (/(^|\s)--remote-control(\s|=|$)/.test(botCmd)) {
     return 'Sleep is off for an agent with Remote Control: the Claude app reaches it only while its session runs, so a sleeping agent could not be reached from there. Take --remote-control out of its launch command first.'

@@ -7,7 +7,7 @@ import { authDir } from '../src/lib/access/auth-store.ts'
 import { createInvite, consumeInvite, loadWorkers } from '../src/lib/jobs/worker-tokens.ts'
 import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
 import { commandProof, createWorkerCommandService, parseCommandSpec, WORKER_BUSY, type WorkerCommandService, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
-import { autoUpdateWords, BUSY_RETRY_MS, createWorkerAutoUpdater, FAIL_RETRY_MS, MAX_ATTEMPTS, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../src/lib/jobs/worker-auto-update.ts'
+import { autoUpdateWords, BUSY_RETRY_MS, cloneGraceMs, createWorkerAutoUpdater, FAIL_RETRY_MS, MAX_ATTEMPTS, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../src/lib/jobs/worker-auto-update.ts'
 import { loadGlobalConfig } from '../src/lib/channels/operator.ts'
 import { updateTargetCheck } from '../src/commands/worker-agent.ts'
 
@@ -257,5 +257,95 @@ describe('a pinned update on the wire and on the worker', () => {
     expect(updateTargetCheck({ version: '2026.12.10', source: 'official' }, '2026.12.10+pr3')).toEqual({ current: '2026.12.10+pr3' })
     expect(updateTargetCheck({ version: '2026.12.11', source: 'official' }, '2026.12.10')).toEqual({})
     expect(updateTargetCheck({}, '2026.12.10')).toEqual({})
+  })
+})
+
+describe('worker auto-update behind clones', () => {
+  const MIN = 60_000
+  async function withClones() {
+    const t = await setup({ 'old-box': '2026.12.8' })
+    const w = { jobs: false, clones: ['i-aaaaaaaa', 'i-bbbbbbbb'] as string[] }
+    const told: { id: string; text: string }[] = []
+    const ended: { id: string; reason: string }[] = []
+    const updater = createWorkerAutoUpdater({
+      home: t.home, authDirPath: authDir(t.home), service: t.svc, now: () => t.clock.t, log: () => {},
+      version: () => t.settings.version, source: () => t.settings.source, enabled: () => true,
+      busy: async () => w.jobs,
+      clones: async () => w.clones,
+      tellClone: async (id, text) => { told.push({ id, text }) },
+      endClone: async (id, reason) => { ended.push({ id, reason }); w.clones = w.clones.filter(c => c !== id) },
+    })
+    const queued = async () => (await t.state())['old-box']?.status === 'queued'
+    return { t, w, told, ended, updater, queued }
+  }
+
+  test('only clones left: waits the grace, tells each clone, waits 5 minutes, ends them with reason update, then updates', async () => {
+    const c = await withClones()
+    try {
+      await c.updater.tick()
+      expect((await c.t.state())['old-box']).toMatchObject({ status: 'waiting' })
+      expect(autoUpdateWords((await c.t.state())['old-box'])).toContain('waiting for its clones')
+      c.t.clock.t += 29 * MIN
+      await c.t.report()
+      await c.updater.tick()
+      expect(c.told).toEqual([])
+      c.t.clock.t += 1 * MIN
+      await c.t.report()
+      await c.updater.tick()
+      expect(c.told.map(x => x.id)).toEqual(['i-aaaaaaaa', 'i-bbbbbbbb'])
+      expect(c.told[0]!.text).toBe('This computer is updating to v2026.12.10; this clone will end in 5 minutes. Start a new one afterwards.')
+      expect(c.ended).toEqual([])
+      c.t.clock.t += 4 * MIN
+      await c.t.report()
+      await c.updater.tick()
+      expect(c.ended).toEqual([])
+      // Told once only.
+      expect(c.told.length).toBe(2)
+      c.t.clock.t += 1 * MIN
+      await c.t.report()
+      await c.updater.tick()
+      expect(c.ended.map(x => x.id)).toEqual(['i-aaaaaaaa', 'i-bbbbbbbb'])
+      expect(c.ended[0]!.reason.startsWith('update')).toBe(true)
+      expect(await c.queued()).toBe(true)
+    } finally { c.t.svc.close() }
+  })
+
+  test('a one-off job is never ended: the clones are left alone while it runs, and the grace starts over', async () => {
+    const c = await withClones()
+    try {
+      c.t.clock.t += 0
+      await c.t.report()
+      await c.updater.tick()
+      c.t.clock.t += 40 * MIN
+      await c.t.report()
+      c.w.jobs = true
+      await c.updater.tick()
+      c.t.clock.t += 60 * MIN
+      await c.t.report()
+      await c.updater.tick()
+      expect(c.told).toEqual([])
+      expect(c.ended).toEqual([])
+      expect((await c.t.state())['old-box']).toMatchObject({ status: 'waiting', reason: WORKER_BUSY })
+      // The job is done: the grace counts from now, not from before.
+      c.w.jobs = false
+      await c.updater.tick()
+      c.t.clock.t += 29 * MIN
+      await c.t.report()
+      await c.updater.tick()
+      expect(c.told).toEqual([])
+    } finally { c.t.svc.close() }
+  })
+
+  test('the grace is configurable, and no clones means an update at once', async () => {
+    expect(cloneGraceMs({})).toBe(30 * MIN)
+    expect(cloneGraceMs({ WORKER_CLONE_GRACE_MIN: '10' })).toBe(10 * MIN)
+    expect(cloneGraceMs({ WORKER_CLONE_GRACE_MIN: 'x' })).toBe(30 * MIN)
+    const c = await withClones()
+    try {
+      c.w.clones = []
+      await c.updater.tick()
+      expect(c.told).toEqual([])
+      expect(await c.queued()).toBe(true)
+    } finally { c.t.svc.close() }
   })
 })

@@ -11,9 +11,10 @@ so a change applies without a restart.
 
 ## What is refused
 
-- **An agent with Telegram** (`plugin:telegram@…` or `server:telegram` in its launch command).
-  Telegram reaches an agent only through a poller inside its running session; a sleeping agent
-  has none, so nothing would wake it and messages would wait unseen. Setting
+- **An agent on Claude Code's Telegram plugin** (`plugin:telegram@…` in its launch command).
+  The plugin polls only inside the running session; a sleeping agent has no poller, so nothing
+  would wake it and messages would wait unseen. (The built-in channel, `server:telegram`, may
+  sleep: see [Telegram while asleep](#telegram-while-asleep).) Setting
   `SLEEP_AFTER_MINUTES` above 0 on such an agent is refused where the setting is written
   (`configSet`), so the CLI and the dashboard both say why; the Settings panel shows the reason
   and offers only Off. If Telegram is added to the launch command later, the agent stops
@@ -24,6 +25,28 @@ so a change applies without a restart.
 - **An agent that does not run Claude Code** (another harness): not tried yet, refused the same way.
 
 Turning it off is always allowed.
+
+## Telegram while asleep
+
+`src/lib/channels/telegram-sleep-watch.ts`, run by the daemon every 3 s (`telegramSleepWatchMs`).
+For an agent on `server:telegram` whose state is `asleep` (and only then: awake or waking, its own
+channel polls):
+
+- **One poller per token.** Agents sharing a token are watched together, and not at all while one
+  is awake. The machine-wide token lock (`channels/telegram/poller-lock.ts`) is held for each poll,
+  so the daemon never overlaps a channel server.
+- **Holding is Telegram's.** The poll is a `getUpdates` that does not confirm any message the agent
+  may receive; Telegram keeps those and hands them out again, in order, to the session's own
+  channel after the wake. Nothing is copied, so nothing is lost or delivered twice, and the channel's
+  gate still decides what the agent sees.
+- **Waking.** The first update from a sender in the agent's `access.json` (or an allowed group
+  with its mention rule) writes the wake request (`requestWake`, once: not again while one waits).
+  Updates from anyone else are confirmed and dropped, and never wake it; a stranger asking for a
+  pairing code gets none until the agent is awake.
+- **409 Conflict** (another process polls the token): logged once per streak, retried every poll,
+  and a note when it clears. The token is never logged.
+
+Not verified against a live bot token; the tests use a fake Bot API.
 
 ## States
 

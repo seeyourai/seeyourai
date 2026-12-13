@@ -95,6 +95,12 @@ export function TelegramPanel({ bot, userHome, token, edits, onSaveToken, onRemo
         <b>Telegram {st.enabled ? 'on' : 'off'}</b>
         <span className="text-xs font-normal text-faint">loads the Telegram channel in BOT_CMD — takes effect at the agent’s next restart</span>
       </Label>
+      {st.enabled && st.stockPlugin && (
+        <div className="text-xs text-faint mt-1">
+          This agent uses Claude Code’s Telegram plugin, which only hears messages while the agent runs, so it cannot sleep.{' '}
+          <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void act('builtin', async () => { const r = await api.useBuiltInTelegram(bot); setSt(r); if (r.changed) onChanged() })}>Use the built-in channel</Button>
+        </div>
+      )}
       {st.localModel && (
         <div className="text-xs text-faint mt-1">
           This agent runs on a local model, so each Telegram message is typed into its session, and its answer is sent back to the chat. One at a time, and no permission buttons.
