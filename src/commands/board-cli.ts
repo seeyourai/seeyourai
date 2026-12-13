@@ -19,7 +19,7 @@
 //   add and done may take --link <url> (repeat for more)
 //   summary [--json]                     what is going on across EVERY bot's board (all computers): in progress, done in the last 24h, waiting on the person
 //   usage --rebuild-turns [--bot NAME]                                                     rewrite an agent's turn lines from its transcripts with the current card attribution (owner, or the agent itself)
-//   usage [<id>] [--by agent|label|model] [--since 7d] [--outliers] [--json]                  what a card cost in LLM use: tokens and dollars, summed over its jobs
+//   usage [<id>] [--by agent|label|model|where] [--since 7d] [--outliers] [--json]         what a card cost in LLM use: tokens and dollars, summed over its jobs
 //   prefix [NEW] [--dry-run]             show the board's id prefix, or rename it (task-12 becomes sya-12; the old ids keep working)
 //   edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]
 //

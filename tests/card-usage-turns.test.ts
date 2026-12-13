@@ -42,11 +42,11 @@ describe('turn slices', () => {
     expect(out.map(l => [l.card, l.tokens.input])).toEqual([['T-1', 1000]])
     expect(out[0]!.costUsd).toBeGreaterThan(0)
   })
-  test('two open cards split evenly, and the parts add back up', () => {
+  test('two open cards: one whole line on no card, never split (the cards are not named)', () => {
     const iv = workIntervals([ev(-1, 'T-1', 'status', 'To Do', 'In Progress'), ev(2, 'T-2', 'status', 'To Do', 'In Progress')], NOW)
     const out = turnSlices('helperbot', iv, [session([[0, 1000]])], NOW, T0 - 60_000)
-    expect(out.map(l => [l.card, l.tokens.input])).toEqual([['T-1', 500], ['T-2', 500]])
-    expect(out[0]!.costUsd).toBeCloseTo(out[1]!.costUsd!, 12)
+    expect(out.map(l => [l.card, l.tokens.input])).toEqual([['', 1000]])
+    expect(out[0]!.costUsd).toBeGreaterThan(0)
   })
   test('a card left and re-entered counts once in a bucket it touched twice; a bucket with a gap is unattributed', () => {
     const iv = workIntervals([ev(-10, 'T-1', 'status', 'To Do', 'In Progress'), ev(1, 'T-1', 'status', 'In Progress', 'To Do'), ev(2, 'T-1', 'status', 'To Do', 'In Progress'), ev(6, 'T-1', 'status', 'In Progress', 'Done')], NOW)

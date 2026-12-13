@@ -100,7 +100,7 @@ describe('the usage chip', () => {
     await withBoard(async botDir => {
       expect((await loadBoard(botDir, 'helperbot')).tasks[0]!.usage).toBeUndefined()
       await recordJobUsage(botDir, job())
-      expect((await loadBoard(botDir, 'helperbot')).tasks[0]!.usage).toEqual({ costUsd: 0.42, tokens: 38_600 })
+      expect((await loadBoard(botDir, 'helperbot')).tasks[0]!.usage).toMatchObject({ costUsd: 0.42, tokens: 38_600 })
     })
   })
 })

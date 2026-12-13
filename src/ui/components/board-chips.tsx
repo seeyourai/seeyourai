@@ -41,5 +41,11 @@ export function WhoChip({ assignee, bot }: { assignee: string; bot: string }) {
 
 /** What the card cost in LLM use ("$0.42 · 38k tok"); nothing when there is no data. */
 export function UsageChip({ usage }: { usage: BoardTask['usage'] }) {
-  return usage ? <Badge variant="outline" data-testid="usage-chip" title="LLM use of this card's jobs: equivalent API cost at list prices">{usageLabel(usage)}</Badge> : null
+  const where = placesText(usage?.places)
+  return usage ? <Badge variant="outline" data-testid="usage-chip" title={`LLM use of this card: equivalent API cost at list prices${where ? `. Worked on in: ${where}` : ''}`}>{usageLabel(usage)}</Badge> : null
+}
+
+/** "session on demo-host $1.20 · clone i-3f9a on demo-host $0.40 · job on demo-linux $2.10": the places that worked on a card; '' when none is known. */
+export function placesText(places: { label: string; costUsd: number | null }[] | undefined): string {
+  return (places ?? []).map(p => `${p.label} ${p.costUsd === null ? 'n/a' : usageLabel({ costUsd: p.costUsd, tokens: 0 }).split(' · ')[0]}`).join(' · ')
 }

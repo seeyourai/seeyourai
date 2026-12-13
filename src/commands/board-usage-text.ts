@@ -14,6 +14,9 @@ export function rebuildText(r: RebuildResult): string {
   return [`Rebuilt the turn lines of ${r.agent}: ${r.removed} replaced by ${r.written}.`, `  before: ${side(r.before)}`, `  after:  ${side(r.after)}`].join('\n')
 }
 
+/** "session on demo-host $1.20 · clone i-3f9a on demo-host $0.40 · job on demo-linux $2.10": the places that worked on a card. */
+export const placesLine = (places: readonly { label: string; costUsd: number | null }[]): string => places.map(p => `${p.label} ${dollars(p.costUsd)}`).join(' · ')
+
 export function usageText(id: string, u: CardUsage | null): string {
   if (!u) return `${id}: no LLM usage recorded.`
   const t = u.tokens
@@ -21,17 +24,19 @@ export function usageText(id: string, u: CardUsage | null): string {
   return [
     `${id}: ${usageLabel({ costUsd: u.costUsd, tokens: u.totalTokens })}`,
     `  ${kinds.join(', ')}`,
+    ...(u.places.length ? [`  where: ${placesLine(u.places)}`] : []),
     `  tokens: ${t.input} input, ${t.output} output, ${t.cacheRead} cache read, ${t.cacheWrite} cache write`,
     '  (cost is the equivalent API price at list prices)',
   ].join('\n')
 }
 
 export function usageJson(id: string, u: CardUsage | null): unknown {
-  return u ? { id, ...u, card: undefined } : { id, slices: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, totalTokens: 0, costUsd: null, byKind: { job: { slices: 0, costUsd: null }, turns: { slices: 0, costUsd: null } } }
+  return u ? { id, ...u, card: undefined } : { id, slices: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, totalTokens: 0, costUsd: null, byKind: { job: { slices: 0, costUsd: null }, turns: { slices: 0, costUsd: null } }, places: [] }
 }
 
 /** The grouped report as text: one line per group, then the outliers (only those, with `onlyOutliers`). */
 export function reportText(r: UsageReport, onlyOutliers = false): string {
+  if (r.by === 'where') return whereText(r)
   const out: string[] = []
   const span = r.since ? ` over the last ${r.since}` : ''
   if (!onlyOutliers) {
@@ -46,5 +51,16 @@ export function reportText(r: UsageReport, onlyOutliers = false): string {
   }
   out.push(r.outliers.length ? `Outliers (above p90 of their label, groups of ${OUTLIER_MIN_CARDS}+ cards, over ${money(OUTLIER_MIN_USD)}):` : `No outliers (a label needs ${OUTLIER_MIN_CARDS}+ costed cards, and a card over ${money(OUTLIER_MIN_USD)} above its p90).`)
   for (const o of r.outliers) out.push(`  ${o.id}: ${money(o.costUsd)}${o.xMedian === null ? '' : ` (${o.xMedian}x the median)`}, ${o.label}, ${o.agent}`)
+  return out.join('\n')
+}
+
+/** `--by where`: each agent's total, then its session, clones and workers, dearest first. */
+export function whereText(r: UsageReport): string {
+  const out = [`LLM usage by where it ran${r.since ? ` over the last ${r.since}` : ''} (equivalent API cost at list prices):`]
+  if (!r.agents.length) out.push('  nothing recorded yet.')
+  for (const a of r.agents) {
+    out.push(`  ${a.agent}: ${dollars(a.costUsd)} · ${a.totalTokens.toLocaleString('en-US')} tokens`)
+    for (const p of a.places) out.push(`    ${p.label}: ${dollars(p.costUsd)} · ${(p.tokens.input + p.tokens.output + p.tokens.cacheRead + p.tokens.cacheWrite).toLocaleString('en-US')} tokens`)
+  }
   return out.join('\n')
 }

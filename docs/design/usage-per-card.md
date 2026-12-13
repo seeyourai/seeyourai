@@ -105,3 +105,18 @@ The defaults above are accepted as they stand:
 - Turns with no card In Progress are written as no-card lines (card ''), one per bucket and kind. Buckets before the board feed's first line are not written, since nothing is known about the board then.
 - A local clone runs as its own Claude Code session in the agent's folder. Its Stop hook sends the session id (the transcript's file name) with each reply, and the service stores it as `clone.sessionId` on the clone's job record. Usage reads that session as the clone's: all of it goes on the clone's card (no card: the agent only) with source `clone`, from the clone's start (a forked clone's copied history is not counted), and it is not shared out over the agent's own open cards. A clone that has not replied yet has no known session, so its spend is still counted as the agent's own until it does (run `--rebuild-turns` after).
 - A clone on a worker counts what its job record says (`costUsd`, or its tokens priced); when the runner reported neither it is one line with no cost (n/a), never an estimate.
+
+## Where the work ran (SYA-741)
+
+The primary view of spend is **where the work ran**, with exact totals; a card says which places worked on it.
+
+- Every new ledger line carries `where: { kind: 'session' | 'clone' | 'job', host, clone?, worker? }`:
+  - `session`: the agent's own session; `host` is the computer it runs on.
+  - `clone`: a clone's turns; `clone` is its `i-` id, `host` the computer it runs on (for a clone on a worker, `worker` too).
+  - `job`: a job; `worker` is the job's worker (`this-computer` for this computer), `host` that computer's name.
+- Lines written earlier have no `where` and are read (`whereOf` in `lib/bot/usage-where.ts`) as a session on this computer; an old job line is a job on a worker that was not recorded ("an unrecorded computer"); an old clone line is a clone with no id. The field is plain JSON, so older readers ignore it.
+- **Turns are no longer split across cards.** Each closed 5-minute slice of the agent's session is written once with its full cost. It goes on a card only when that is unambiguous: exactly one card was In Progress in that slice. With several (or none) it is written on no card (`card: ""`, "not on one card"). This replaces the even split described in section 2. (Naming a card from the turn's own tool calls is not built yet.)
+- **Only new lines.** Lines already written under the even split stay as they were, so they still show the same dollars on each card. `recordTurnUsage` skips any bucket that already has a line for the same agent, session and bucket (whatever its card), so a re-run, or the migration 005 backfill, never counts a bucket twice. `seeyourai board usage --rebuild-turns` rewrites an agent's turn lines under the new rule.
+- **Report.** `seeyourai board usage --by where [--since 7d] [--json]` (and `GET /api/board/usage?by=where`) gives, per agent, its total and each place (session, each clone, each worker or this computer) with cost and tokens, dearest first. Every line counts, on a card or not, so the totals are exact. The owner sees every agent; an agent sees its own, as for the other groupings.
+- **Card.** `board usage <id>` prints `where: session on demo-host $1.20 · clone i-3f9a on demo-host $0.40 · job on demo-linux $2.10`; the board read carries `usage.places`, shown in the card's chip tooltip and under the title on the card page.
+- **Dashboard.** The Usage page's "By where it ran" section: one block per agent, listing its places with cost.

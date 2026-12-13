@@ -33,7 +33,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ErrorBox, Loading, ReadError, ReadOnlyNote } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
-import { PriorityChip, UsageChip, WHO_BADGE } from './board-chips.tsx'
+import { placesText, PriorityChip, UsageChip, WHO_BADGE } from './board-chips.tsx'
 import { RichText } from './RichText.tsx'
 import { Markdown } from './Markdown.tsx'
 import { Property, PropertyChoices, PropertyList, PropertyOption } from './PropertyList.tsx'
@@ -157,6 +157,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
           <UsageChip usage={task.usage} />
           {!readOnly && <Menu bot={bot} task={task} statuses={statuses} onDone={() => leave({ action: 'done', id: task.id })} onSendBack={() => leave({ action: 'sendback', id: task.id })} />}
         </div>
+        {task.usage?.places?.length ? <p className="m-0 mt-1 text-xs text-dim" data-testid="usage-places">Worked on in: {placesText(task.usage.places)}</p> : null}
         <Title task={task} act={act} readOnly={readOnly} />
         {!readOnly && !isDone(task.status, statuses) && <div className="mt-3"><RunNowBox bot={bot} task={task} /></div>}
       </header>

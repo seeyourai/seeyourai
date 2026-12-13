@@ -6,12 +6,12 @@ import { loadBoard } from './board.ts'
 import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
 import { mayUse } from './board-access.ts'
-import { cardUsage, readUsageLines, type CardUsage, type UsageLine, type UsageTokens } from './board-usage.ts'
+import { cardUsage, placesOf, readUsageLines, type CardUsage, type PlaceUsage, type UsageLine, type UsageTokens } from './board-usage.ts'
 import { recordTurnUsage, type RecordTurnsOpts } from './board-usage-turns.ts'
 import type { BotDirRef } from './board-all.ts'
 
-export type UsageBy = 'agent' | 'label' | 'model'
-export const USAGE_BYS: readonly UsageBy[] = ['agent', 'label', 'model']
+export type UsageBy = 'agent' | 'label' | 'model' | 'where'
+export const USAGE_BYS: readonly UsageBy[] = ['agent', 'label', 'model', 'where']
 /** An outlier needs a group of at least this many costed cards ... */
 export const OUTLIER_MIN_CARDS = 10
 /** ... and a cost over this many dollars. */
@@ -20,6 +20,8 @@ export const UNLABELED = 'unlabeled'
 
 export interface UsageGroup { key: string; cards: number; meanUsd: number; medianUsd: number; p90Usd: number; totalUsd: number; tokens: UsageTokens }
 export interface UsageOutlier { id: string; agent: string; label: string; costUsd: number; xMedian: number | null }
+/** One agent's spend by where it ran: its own session, each clone, each worker or this computer that ran jobs for it. Exact totals: every line counts, on a card or not. */
+export interface AgentPlaces { agent: string; costUsd: number | null; totalTokens: number; tokens: UsageTokens; places: PlaceUsage[] }
 export interface UsageReport {
   since: string | null
   by: UsageBy
@@ -27,6 +29,8 @@ export interface UsageReport {
   unattributed: { costUsd: number; tokens: UsageTokens; byAgent: Record<string, number>; bySource: Record<string, number>; tokensBySource: Record<string, number> }
   groups: UsageGroup[]
   outliers: UsageOutlier[]
+  /** With `by: 'where'`: one entry per agent, dearest first (empty otherwise). */
+  agents: AgentPlaces[]
 }
 
 /** The p-th percentile (0..1) of numbers, by linear interpolation between the closest ranks. */
@@ -70,8 +74,22 @@ function groupOf(key: string, rs: readonly { costUsd: number; tokens: UsageToken
   return { key, cards: rs.length, meanUsd: round(total / rs.length), medianUsd: round(percentile(costs, 0.5)), p90Usd: round(percentile(costs, 0.9)), totalUsd: round(total), tokens }
 }
 
+/** Every line (on a card or not) grouped by agent, then by place. */
+export function agentPlaces(lines: readonly UsageLine[], host?: string): AgentPlaces[] {
+  const by = new Map<string, UsageLine[]>()
+  for (const l of lines) by.set(l.agent || 'unknown', [...(by.get(l.agent || 'unknown') ?? []), l])
+  const out = [...by].map(([agent, ls]): AgentPlaces => {
+    const places = placesOf(ls, host).map(p => ({ ...p, costUsd: p.costUsd === null ? null : round(p.costUsd) }))
+    const cost = places.reduce<number | null>((a, p) => (p.costUsd === null ? a : (a ?? 0) + p.costUsd), null)
+    const tokens = zero()
+    for (const p of places) for (const t of Object.keys(tokens) as (keyof UsageTokens)[]) tokens[t] += p.tokens[t]
+    return { agent, costUsd: cost === null ? null : round(cost), tokens, totalTokens: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite, places }
+  })
+  return out.sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || a.agent.localeCompare(b.agent))
+}
+
 /** Pure. `labelsOf(card)` is the card's labels (none known: unlabeled); a card with several labels counts once under each. */
-export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) => readonly string[], o: { by?: UsageBy; since?: string; now: number }): UsageReport {
+export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) => readonly string[], o: { by?: UsageBy; since?: string; now: number; host?: string }): UsageReport {
   const by = o.by ?? 'label'
   if (!USAGE_BYS.includes(by)) throw new Error(`--by is one of ${USAGE_BYS.join(', ')} (got '${by}')`)
   const from = o.since ? o.now - sinceMs(o.since) : -Infinity
@@ -103,7 +121,8 @@ export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) 
   for (const r of cardRows) for (const lb of labelsFor(r.key)) labelGroups.set(lb, [...(labelGroups.get(lb) ?? []), r])
 
   let groups: UsageGroup[]
-  if (by === 'label') groups = [...labelGroups].map(([k, rs]) => groupOf(k, rs))
+  if (by === 'where') groups = []
+  else if (by === 'label') groups = [...labelGroups].map(([k, rs]) => groupOf(k, rs))
   else {
     // A card is counted once per agent (or model) that spent on it, with that agent's (or model's) share.
     const perKey = new Map<string, Row[]>()
@@ -135,7 +154,7 @@ export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) 
     }
   }
   outliers.sort((a, b) => b.costUsd - a.costUsd || a.id.localeCompare(b.id))
-  return { since: o.since ?? null, by, unattributed, groups, outliers }
+  return { since: o.since ?? null, by, unattributed, groups, outliers, agents: by === 'where' ? agentPlaces(lines, o.host) : [] }
 }
 
 export interface ReportScope {

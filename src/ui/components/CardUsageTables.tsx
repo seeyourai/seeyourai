@@ -57,6 +57,32 @@ function GroupTable({ title, what, groups, plans, byAgent }: { title: string; wh
   )
 }
 
+/** One block per agent: its own session, its clones and the workers that ran jobs for it, with host and cost, dearest first. Totals are exact: spend on no card counts too. */
+export function WhereTables({ report }: { report: CardUsageReport }) {
+  const agents = report.agents ?? []
+  if (!agents.length) return <p className="m-0 text-xs text-dim">Nothing costed yet.</p>
+  return (
+    <div className="grid cols2">
+      {agents.map(a => (
+        <Card key={a.agent}><CardContent data-testid="where-block">
+          <div className="mb-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono text-xs font-semibold">{a.agent}</span>
+            <span className="font-mono text-xs" title={`${compact(a.totalTokens)} tokens`}>{a.costUsd === null ? 'n/a' : money(a.costUsd)}</span>
+          </div>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
+            {a.places.map(p => (
+              <li key={p.label} className="flex flex-wrap items-baseline gap-x-2" title={`${compact(tokensOf(p.tokens))} tokens`}>
+                <span>{p.label}</span>
+                <span className="ml-auto font-mono">{p.costUsd === null ? 'n/a' : money(p.costUsd)}</span>
+              </li>
+            ))}
+          </ul>
+        </CardContent></Card>
+      ))}
+    </div>
+  )
+}
+
 /** The two tables, the outliers and the line for spend on no card. `byLabel` and `byAgent` are the report grouped each way. */
 export function CardUsageTables({ byLabel, byAgent, plans = [] }: { byLabel: CardUsageReport; byAgent: CardUsageReport; plans?: readonly PlanMeterAccount[] }) {
   const un = byLabel.unattributed
