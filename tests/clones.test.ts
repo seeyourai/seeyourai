@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { isCloneDiagnostic } from '../src/lib/jobs/clone-chat.ts'
+import { cloneTitle, deriveTitle, cloneStartedLine } from '../src/lib/jobs/instance-title.ts'
+import { instanceHeader } from '../src/lib/jobs/instance.ts'
 import { cloneFormText, cloneFormTitle, cloneHref, cloneLine, cloneName, cloneSpeaker, clonesRunning, groupClones, shortId } from '../src/ui/clones.ts'
 
 describe('clones in the sidebar', () => {
@@ -20,6 +22,29 @@ describe('clones in the sidebar', () => {
   test('the line is the card, then the task', () => {
     expect(cloneLine({ task: ' fix  the\nlinks ', card: 'SYA-1' })).toBe('SYA-1 · fix the links')
     expect(cloneLine({ task: 'fix' })).toBe('fix')
+  })
+  test('the line uses the title, not the long brief', () => {
+    expect(cloneLine({ task: 'Sort the tomato notes. Sources: a, b, c.', card: 'SYA-1' })).toBe('SYA-1 · Sort the tomato notes')
+    expect(cloneLine({ task: 'long brief', title: 'Tomato plan' })).toBe('Tomato plan')
+  })
+  test('title derivation: sentence, word boundary, very long, empty', () => {
+    expect(deriveTitle('  Sort the\n tomato notes.  Then rest. ')).toBe('Sort the tomato notes')
+    expect(deriveTitle('Check the seed order')).toBe('Check the seed order')
+    const long = deriveTitle('Compare every variety of tomato in the notes folder against the seed order and the garden calendar for the spring beds')
+    expect(long.endsWith('…')).toBe(true)
+    expect(long.length).toBeLessThanOrEqual(61)
+    expect(long).toBe('Compare every variety of tomato in the notes folder against…')
+    expect(deriveTitle('x'.repeat(300))).toBe(`${'x'.repeat(60)}…`)
+    expect(deriveTitle('   \n ')).toBe('')
+    expect(cloneTitle({ task: 'abc. def', title: '  Mine ' })).toBe('Mine')
+    expect(cloneTitle({ task: 'abc. def', title: '' })).toBe('abc')
+    expect(cloneStartedLine('Mine')).toBe('Clone started: Mine')
+  })
+  test('the clone is told to greet in a line or two without restating the brief', () => {
+    const h = instanceHeader({ id: 'i-1', agent: 'helperbot', task: 'Sort the tomato notes. Sources: x.', base: 'abc', address: 'helperbot+i-1' })
+    expect(h).toContain('one or two short lines')
+    expect(h).toContain('"Sort the tomato notes"')
+    expect(h).toContain('Do not restate your task or brief')
   })
   test('addresses and words', () => {
     expect(cloneHref('helper bot', 'i-063dabcd')).toBe('/bot/helper%20bot/clone/i-063dabcd')

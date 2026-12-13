@@ -80,14 +80,49 @@ describe('start', () => {
     // The card is on the agent's own board, with a note naming the instance.
     const board = await loadBoard(f.agentDir, 'helperbot')
     const card = board.tasks.find(t => t.id === i.card?.id)
-    expect(card?.title).toContain('Instance i-00000001')
+    expect(card?.title).toBe('Instance i-00000001: sort the tomato notes')
     expect(JSON.stringify(card)).toContain('helperbot+i-00000001')
     expect(card?.comments.some(c => c.body.includes('/bot/helperbot/clone/i-00000001'))).toBe(true)
     // Its thread exists and starts with a line saying so; its own tmux session runs in the agent's folder.
-    expect((await readThread(f.home, 'helperbot', i.thread)).map(m => m.text).join('\n')).toContain('started for: sort the tomato notes')
+    expect((await readThread(f.home, 'helperbot', i.thread)).map(m => m.text).join('\n')).toContain('Clone started: sort the tomato notes')
     expect(f.tmux.sessions.get('helperbot--i-00000001')?.cwd).toBe(f.agentDir)
     // Its mailbox exists.
     expect((await readdir(join(resolveMailDir(f.home), 'helperbot+i-00000001'))).sort()).toContain('inbox')
+  })
+
+  test('a long brief gets a short title everywhere; the brief itself is kept whole', async () => {
+    const f = await fixture()
+    const brief = 'Sort the tomato notes into one plan for the spring beds. Sources: the notes folder, the seed order, and the garden calendar. Never delete a note.'
+    const r = await f.svc.start({ agent: 'helperbot', task: brief })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.instance.task).toBe(brief)
+    expect(r.instance.title).toBeUndefined()
+    const text = (await readThread(f.home, 'helperbot', r.instance.thread)).map(m => m.text).join('\n')
+    expect(text).toContain('Clone started: Sort the tomato notes into one plan for the spring beds')
+    expect(text).not.toContain('Sources')
+    const card = (await loadBoard(f.agentDir, 'helperbot')).tasks.find(t => t.id === r.instance.card?.id)
+    expect(card?.title).toBe('Instance i-00000001: Sort the tomato notes into one plan for the spring beds')
+  })
+
+  test('a given title is kept and used, and the CLI flag and the route carry it', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'a long brief '.repeat(20), title: ' Tomato   plan ' })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.instance.title).toBe('Tomato plan')
+    expect((await readThread(f.home, 'helperbot', r.instance.thread)).map(m => m.text).join('\n')).toContain('Clone started: Tomato plan')
+    const list = await instanceRoutes(new Request('http://x/api/instances?agent=helperbot'), new URL('http://x/api/instances?agent=helperbot'), { access: 'full', via: 'loopback' } as never, { instances: f.svc })
+    const body = await list!.json() as { instances: { title: string }[] }
+    expect(body.instances.map(i => i.title)).toEqual(['Tomato plan'])
+  })
+
+  test('the CLI --title flag names the clone', async () => {
+    const f = await fixture()
+    const lines: string[] = []
+    const d = { home: f.home, env: {}, cwd: f.agentDir, write: (s: string) => lines.push(s), service: f.svc, now: () => Date.now() }
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'cli brief. more', '--title', 'CLI name'], d)).toBe(0)
+    expect(lines.join('')).toContain('title:   CLI name')
   })
 
   test('five starts get five IDs', async () => {

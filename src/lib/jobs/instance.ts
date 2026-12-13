@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs'
 // `Instance` is how that record reads to the instance code. Old records of their own
 // (`<home>/instances/<id>.json`) are still read and run until they end.
 
+import { cloneTitle } from './instance-title.ts'
 import { words } from '../bot/provider.ts'
 export { instanceAge } from './instance-age.ts'
 import { JOB_TOOLS_SERVER_NAME, type JobToolServer } from './job-command.ts'
@@ -33,6 +34,8 @@ export interface Instance {
   id: string
   agent: string
   task: string
+  /** A short name for it (the person sees this); without one, the first sentence of the task. The task is its brief. */
+  title?: string
   /** The brain's HEAD when it started: what its copy of the agent is a copy of ('unknown' outside git). */
   base: string
   created: number
@@ -65,7 +68,7 @@ export const instanceSession = (agent: string, id: string): string => `${agent}-
 export const instanceAddress = (agent: string, id: string): string => `${agent}+${id}`
 
 /** The instance header, appended to the system prompt. It says what the copy is and what it must not do. */
-export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'base' | 'address' | 'card'>, shell?: { selfRun: readonly string[]; bridgeDir: string }, on?: string): string {
+export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'title' | 'base' | 'address' | 'card'>, shell?: { selfRun: readonly string[]; bridgeDir: string }, on?: string): string {
   return [
     `# You are a CLONE of ${i.agent}, not ${i.agent} itself`,
     '',
@@ -78,7 +81,7 @@ export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'base
     '- Act on what they say in your thread (within the rules below). Their word there is theirs, not a relay.',
     `- Keep your report to ${i.agent} for the end, or for a decision they make: by mail or the done call, never instead of answering them.`,
     '- When you are waiting on them, say so plainly in your reply ("Your call: A or B?"). An idle clone shows no status, so a silent wait looks like a crash.',
-    '- Your first reply, if you speak first, is one or two short lines: you are a clone of the agent, what you are on, and where they want to start. Do not restate your task.',
+    `- If you speak first, say it in one or two short lines: you are a clone of ${i.agent}, you are on "${cloneTitle(i)}", and ask where they want to start. Do not restate your task or brief: they have not read it.`,
     '',
     `You are a clone of the agent "${i.agent}", started to do one task. Your ID is ${i.id}; your address is ${i.address}.`,
     ...(on

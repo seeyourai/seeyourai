@@ -30,7 +30,7 @@ export function newCloneJob(o: { jobId: string; inst: Instance; prompt: string }
     interactive: true, trust: 'brain', lifetime: 'open',
   }, now)
   const clone: JobClone = {
-    id: i.id, task: i.task, session: i.session, address: i.address, thread: i.thread,
+    id: i.id, task: i.task, ...(i.title ? { title: i.title } : {}), session: i.session, address: i.address, thread: i.thread,
     ...(i.tool ? { tool: i.tool } : {}), ...(i.forkSession ? { forkSession: i.forkSession } : {}),
     questions: i.questions.map(q => ({ ...q })), ...(i.card ? { card: { ...i.card } } : {}),
   }
@@ -43,7 +43,7 @@ export function instanceOfJob(j: Job): Instance | null {
   const c = j.clone
   if (!c || !j.agent) return null
   return {
-    id: c.id, agent: j.agent, task: c.task, base: j.brainBase ?? 'unknown', created: j.createdAt,
+    id: c.id, agent: j.agent, task: c.task, ...(c.title ? { title: c.title } : {}), base: j.brainBase ?? 'unknown', created: j.createdAt,
     state: isFinal(j.status) ? 'ended' : 'running', lifetime: 'persistent',
     session: c.session, address: c.address, thread: c.thread,
     ...(c.forkSession ? { forkSession: c.forkSession } : {}),
