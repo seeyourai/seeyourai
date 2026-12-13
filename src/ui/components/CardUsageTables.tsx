@@ -2,15 +2,30 @@
 // design: docs/design/usage-per-card.md, section 6). Every figure is equivalent API cost at list prices.
 
 import { Card, CardContent } from '@/components/ui/card'
-import type { CardUsageGroup, CardUsageReport } from '../api.ts'
+import type { CardUsageGroup, CardUsageReport, PlanMeterAccount } from '../api.ts'
 import { compact, money, unattributedSplit } from '../format.ts'
 import { taskHref } from '../bot-tabs.ts'
 import { Section } from './Section.tsx'
 import { Link } from './bot-parts.tsx'
 
+/** "≈ 3% of week" for a cost, from the account's calibration; '' when there is none. */
+export function weekShare(costUsd: number, a: Pick<PlanMeterAccount, 'calibration'> | undefined): string {
+  const c = a?.calibration
+  if (!c || !(costUsd >= 0)) return ''
+  const p = costUsd / c.dollarsPer1Pct
+  return p < 0.1 ? '≈ <0.1% of week' : `≈ ${p < 10 ? p.toFixed(1) : Math.round(p)}% of week`
+}
+
+/** Which account an agent's cost counts against: the one whose computer runs it; for a kind of task (any agent), only when there is one estimated account. */
+export function accountFor(plans: readonly PlanMeterAccount[], agent: string | null): PlanMeterAccount | undefined {
+  const estimated = plans.filter(p => p.calibration)
+  if (agent === null) return estimated.length === 1 ? estimated[0] : undefined
+  return estimated.find(p => p.agents.includes(agent))
+}
+
 const tokensOf = (t: CardUsageGroup['tokens']): number => t.input + t.output + t.cacheRead + t.cacheWrite
 
-function GroupTable({ title, what, groups }: { title: string; what: string; groups: readonly CardUsageGroup[] }) {
+function GroupTable({ title, what, groups, plans, byAgent }: { title: string; what: string; groups: readonly CardUsageGroup[]; plans: readonly PlanMeterAccount[]; byAgent: boolean }) {
   return (
     <Card><CardContent>
       <div className="mb-2 text-[11px] text-faint uppercase tracking-[.08em]">{title}</div>
@@ -32,7 +47,7 @@ function GroupTable({ title, what, groups }: { title: string; what: string; grou
                 <td className="text-right font-mono">{g.cards}</td>
                 <td className="text-right font-mono">{money(g.medianUsd)}</td>
                 <td className="text-right font-mono">{money(g.p90Usd)}</td>
-                <td className="text-right font-mono">{money(g.totalUsd)}</td>
+                <td className="text-right font-mono">{money(g.totalUsd)}{weekShare(g.totalUsd, accountFor(plans, byAgent ? g.key : null)) && <span className="ml-2 text-dim" title="An estimate from the plan meter's history">{weekShare(g.totalUsd, accountFor(plans, byAgent ? g.key : null))}</span>}</td>
               </tr>
             ))}
           </tbody>
@@ -43,15 +58,15 @@ function GroupTable({ title, what, groups }: { title: string; what: string; grou
 }
 
 /** The two tables, the outliers and the line for spend on no card. `byLabel` and `byAgent` are the report grouped each way. */
-export function CardUsageTables({ byLabel, byAgent }: { byLabel: CardUsageReport; byAgent: CardUsageReport }) {
+export function CardUsageTables({ byLabel, byAgent, plans = [] }: { byLabel: CardUsageReport; byAgent: CardUsageReport; plans?: readonly PlanMeterAccount[] }) {
   const un = byLabel.unattributed
   const outliers = byLabel.outliers
   const split = unattributedSplit(un)
   return (
     <>
       <div className="grid cols2">
-        <GroupTable title="By kind of task" what="Label" groups={byLabel.groups} />
-        <GroupTable title="By agent" what="Agent" groups={byAgent.groups} />
+        <GroupTable title="By kind of task" what="Label" groups={byLabel.groups} plans={plans} byAgent={false} />
+        <GroupTable title="By agent" what="Agent" groups={byAgent.groups} plans={plans} byAgent />
       </div>
       <Section title="Outliers" note="over the p90 of their label, and over $0.50" className="mt-3">
         <Card><CardContent>
@@ -69,7 +84,7 @@ export function CardUsageTables({ byLabel, byAgent }: { byLabel: CardUsageReport
         </CardContent></Card>
       </Section>
       <p className="mt-2 mb-0 text-xs text-dim">
-        {un.costUsd > 0 ? `${money(un.costUsd)} was spent on no card.` : 'No cost was recorded on no card.'}{split ? ` By kind: ${split}.` : ''} Figures are what the work would cost at API list prices.
+        {un.costUsd > 0 ? `${money(un.costUsd)} was spent on no card.` : 'No cost was recorded on no card.'}{split ? ` By kind: ${split}.` : ''} Figures are what the work would cost at API list prices. “% of week” is an estimate from the plan meter’s history, not a measurement.
       </p>
     </>
   )

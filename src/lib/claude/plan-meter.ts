@@ -1,0 +1,329 @@
+// The Claude plan meter over time, per account: a small history of the 7-day meter, and what can
+// be worked out from it (all estimates).
+//
+//   <home>/usage/plan-meter.jsonl   {at, account, computer, fiveHourPct, sevenDayPct, sevenDayResetsAt}
+//
+// One line per account per change (plus a heartbeat so a flat meter still shows it was watched),
+// kept 60 days. `account` is the masked label the AI setup shows, never an address.
+//
+// From the samples and the equivalent API cost of the same account's usage over the same windows:
+//   - dollars per 1% of the weekly meter (calibration; hidden until there is enough to say),
+//   - burn rate in % per day over the last 24 hours, and where that lands at the next reset,
+//   - pace: % of the week used against % of the week gone.
+// There is no one-to-one mapping between dollars and the meter; every derived number is an estimate
+// and carries the window and sample size it came from. All the maths here is pure and takes `now`.
+
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeFileAtomicSync } from '../core/atomic-write.ts'
+
+export const RETENTION_DAYS = 60
+/** An unchanged meter is written again after this long, so the history shows it was still watched. */
+export const HEARTBEAT_MS = 60 * 60_000
+/** The estimate stays hidden until the samples span this long ... */
+export const MIN_SPAN_MS = 6 * 3_600_000
+/** ... and the meter has risen this many points. */
+export const MIN_RISE_PTS = 5
+export const WEEK_MS = 7 * 86_400_000
+const DAY_MS = 86_400_000
+const BUCKET_MS = 10 * 60_000
+
+export interface MeterSample {
+  /** ISO time the meter was read. */
+  at: string
+  /** The masked account label the AI setup shows. */
+  account: string
+  computer: string
+  fiveHourPct: number
+  sevenDayPct: number
+  sevenDayResetsAt: string | null
+}
+
+export const meterFile = (home: string): string => join(home, 'usage', 'plan-meter.jsonl')
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+function parseLine(line: string): MeterSample | null {
+  try {
+    const o = JSON.parse(line) as Record<string, unknown>
+    const at = typeof o.at === 'string' && Number.isFinite(Date.parse(o.at)) ? o.at : null
+    const seven = num(o.sevenDayPct)
+    if (!at || typeof o.account !== 'string' || typeof o.computer !== 'string' || seven === null) return null
+    return {
+      at, account: o.account, computer: o.computer, fiveHourPct: num(o.fiveHourPct) ?? 0, sevenDayPct: seven,
+      sevenDayResetsAt: typeof o.sevenDayResetsAt === 'string' ? o.sevenDayResetsAt : null,
+    }
+  } catch {
+    return null // a torn last line
+  }
+}
+
+export function readSamples(home: string): MeterSample[] {
+  try {
+    return readFileSync(meterFile(home), 'utf8').split('\n').flatMap(l => (l.trim() ? parseLine(l) ?? [] : []))
+  } catch {
+    return []
+  }
+}
+
+/** Samples inside the retention window (pure). */
+export function pruneSamples(samples: readonly MeterSample[], now: number, days = RETENTION_DAYS): MeterSample[] {
+  const from = now - days * DAY_MS
+  return samples.filter(s => Date.parse(s.at) >= from)
+}
+
+function tail(file: string, bytes = 8192): string {
+  const fd = openSync(file, 'r')
+  try {
+    const size = statSync(file).size
+    const len = Math.min(size, bytes)
+    const buf = Buffer.alloc(len)
+    readSync(fd, buf, 0, len, size - len)
+    return buf.toString('utf8')
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** The newest line of `account` + `computer` in the file's tail, or null. */
+function lastOf(file: string, account: string, computer: string): MeterSample | null {
+  const lines = tail(file).split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const s = lines[i]!.trim() ? parseLine(lines[i]!) : null
+    if (s && s.account === account && s.computer === computer) return s
+  }
+  return null
+}
+
+/** True when `next` says nothing the last line did not, and that line is not yet old. */
+export function unchanged(last: MeterSample | null, next: MeterSample): boolean {
+  return !!last && last.fiveHourPct === next.fiveHourPct && last.sevenDayPct === next.sevenDayPct &&
+    last.sevenDayResetsAt === next.sevenDayResetsAt && Date.parse(next.at) - Date.parse(last.at) < HEARTBEAT_MS
+}
+
+/** Append a sample unless nothing changed; drop what is past 60 days (checked on the first line, so
+ *  the file is rewritten about once a day, not read every minute). True when a line was written. */
+export function recordSample(home: string, sample: MeterSample, now = Date.parse(sample.at)): boolean {
+  const file = meterFile(home)
+  mkdirSync(join(home, 'usage'), { recursive: true })
+  if (existsSync(file) && unchanged(lastOf(file, sample.account, sample.computer), sample)) return false
+  // A torn last line (a write cut short) must not swallow this one.
+  const torn = existsSync(file) && statSync(file).size > 0 && !tail(file, 1).endsWith('\n')
+  appendFileSync(file, (torn ? '\n' : '') + JSON.stringify(sample) + '\n')
+  pruneFile(home, now)
+  return true
+}
+
+/** Rewrite the file without lines past retention, only when its first line is more than a day too old. */
+export function pruneFile(home: string, now: number): void {
+  const file = meterFile(home)
+  let head: string
+  try {
+    const fd = openSync(file, 'r')
+    try {
+      const buf = Buffer.alloc(1024)
+      head = buf.subarray(0, readSync(fd, buf, 0, 1024, 0)).toString('utf8').split('\n')[0]!
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    return
+  }
+  const first = parseLine(head)
+  if (!first || Date.parse(first.at) >= now - (RETENTION_DAYS + 1) * DAY_MS) return
+  const kept = pruneSamples(readSamples(home), now)
+  writeFileAtomicSync(file, kept.map(s => JSON.stringify(s)).join('\n') + (kept.length ? '\n' : ''))
+}
+
+// ---- the maths (pure) ----
+
+/** Equivalent cost per 10-minute bucket (key = bucket start, epoch ms as text), one computer's. */
+export type CostBuckets = Record<string, number>
+
+export interface Calibration {
+  /** Equivalent API dollars per 1% of the 7-day meter. */
+  dollarsPer1Pct: number
+  /** The windows it was measured over: first and last sample, ISO. */
+  from: string
+  to: string
+  hours: number
+  /** Points the meter rose across them. */
+  risePts: number
+  dollars: number
+  samples: number
+}
+
+export interface AccountReport {
+  account: string
+  computers: string[]
+  /** The newest sample. */
+  latest: MeterSample
+  nowPct: number
+  resetsAt: string | null
+  /** % of the weekly meter used per day over the last 24 hours; null with under an hour of samples. */
+  burnPerDay: number | null
+  /** Where the meter lands at the next reset at that rate; null without a burn rate or a reset time. */
+  projectedAtReset: number | null
+  /** Used vs elapsed: `weekGonePct` of the 7 days have passed; ratio > 1 is ahead of an even pace. */
+  pace: { usedPct: number; weekGonePct: number; ratio: number | null } | null
+  calibration: Calibration | null
+  /** Why `calibration` is missing, in words. */
+  calibrationNote: string | null
+  /** Up to ~84 points of the meter over the last 7 days. */
+  spark: { at: string; pct: number }[]
+  samples: number
+}
+
+const ms = (iso: string): number => Date.parse(iso)
+
+function bucketsCost(b: CostBuckets, from: number, to: number): number {
+  let t = 0
+  for (let k = Math.floor(from / BUCKET_MS) * BUCKET_MS; k <= to; k += BUCKET_MS) t += b[String(k)] ?? 0
+  return t
+}
+
+/** Samples of one reset period, keyed by the reset time rounded to the hour (the API's own jitters). */
+function periods(samples: readonly MeterSample[]): MeterSample[][] {
+  const by = new Map<number, MeterSample[]>()
+  for (const s of samples) {
+    if (!s.sevenDayResetsAt || !Number.isFinite(ms(s.sevenDayResetsAt))) continue
+    const k = Math.round(ms(s.sevenDayResetsAt) / 3_600_000)
+    by.set(k, [...(by.get(k) ?? []), s])
+  }
+  return [...by.values()].map(p => p.sort((a, b) => ms(a.at) - ms(b.at)))
+}
+
+/** The meter's rise over one period's samples: the sum of its upward steps. */
+function rise(p: readonly MeterSample[]): number {
+  let r = 0
+  for (let i = 1; i < p.length; i++) r += Math.max(0, p[i]!.sevenDayPct - p[i - 1]!.sevenDayPct)
+  return r
+}
+
+/**
+ * Dollars per 1% of the 7-day meter: the equivalent cost of the account's usage over each reset
+ * period's sampled window divided by the meter's rise over it, summed over the periods. Windows never
+ * cross a reset. `costs` is per computer; a computer in the samples with no costs here (another
+ * computer's usage this one cannot see) makes the estimate unavailable rather than wrong.
+ */
+export function calibrate(samples: readonly MeterSample[], costs: Readonly<Record<string, CostBuckets>>): { calibration: Calibration | null; note: string | null } {
+  const blind = [...new Set(samples.map(s => s.computer))].filter(c => !costs[c])
+  if (blind.length) {
+    return { calibration: null, note: `Usage on ${blind.join(', ')} is not visible from here, so what this account costs per 1% cannot be told.` }
+  }
+  let spanMs = 0, risePts = 0, dollars = 0, n = 0
+  let from = Infinity, to = -Infinity
+  for (const p of periods(samples)) {
+    if (p.length < 2) continue
+    const a = ms(p[0]!.at), b = ms(p[p.length - 1]!.at)
+    const r = rise(p)
+    if (r <= 0 || b <= a) continue
+    for (const c of new Set(p.map(s => s.computer))) dollars += bucketsCost(costs[c]!, a, b)
+    spanMs += b - a
+    risePts += r
+    n += p.length
+    from = Math.min(from, a)
+    to = Math.max(to, b)
+  }
+  if (!n) return { calibration: null, note: 'Not enough yet: the meter has not moved across samples in one week.' }
+  const hours = Math.round((spanMs / 3_600_000) * 10) / 10
+  if (spanMs < MIN_SPAN_MS || risePts < MIN_RISE_PTS) {
+    return { calibration: null, note: `Not enough yet: ${hours} h of samples and a ${Math.round(risePts * 10) / 10}-point rise; it needs ${MIN_SPAN_MS / 3_600_000} h and ${MIN_RISE_PTS} points.` }
+  }
+  if (dollars <= 0) return { calibration: null, note: 'No usage was costed over the sampled windows.' }
+  return {
+    calibration: { dollarsPer1Pct: dollars / risePts, from: new Date(from).toISOString(), to: new Date(to).toISOString(), hours, risePts: Math.round(risePts * 10) / 10, dollars, samples: n },
+    note: null,
+  }
+}
+
+/** Burn rate over the last 24 hours of the current reset period, and the pace against the week. */
+export function burnAndPace(samples: readonly MeterSample[], now: number): Pick<AccountReport, 'burnPerDay' | 'projectedAtReset' | 'pace'> {
+  const sorted = [...samples].sort((a, b) => ms(a.at) - ms(b.at))
+  const last = sorted[sorted.length - 1]
+  if (!last) return { burnPerDay: null, projectedAtReset: null, pace: null }
+  const resetsMs = last.sevenDayResetsAt ? ms(last.sevenDayResetsAt) : NaN
+  const hasReset = Number.isFinite(resetsMs) && resetsMs > now
+  const key = hasReset ? Math.round(resetsMs / 3_600_000) : null
+  const window = sorted.filter(s => ms(s.at) >= now - DAY_MS && (key === null || (s.sevenDayResetsAt !== null && Math.round(ms(s.sevenDayResetsAt) / 3_600_000) === key)))
+  let burnPerDay: number | null = null
+  if (window.length >= 2) {
+    const span = ms(window[window.length - 1]!.at) - ms(window[0]!.at)
+    if (span >= 3_600_000) burnPerDay = (rise(window) / span) * DAY_MS
+  }
+  const projectedAtReset = burnPerDay !== null && hasReset ? last.sevenDayPct + burnPerDay * ((resetsMs - now) / DAY_MS) : null
+  let pace: AccountReport['pace'] = null
+  if (hasReset) {
+    const gone = Math.min(100, Math.max(0, (1 - (resetsMs - now) / WEEK_MS) * 100))
+    pace = { usedPct: last.sevenDayPct, weekGonePct: gone, ratio: gone >= 1 ? last.sevenDayPct / gone : null }
+  }
+  return { burnPerDay, projectedAtReset, pace }
+}
+
+/** At most `max` points, always keeping the first and last. */
+export function downsample<T>(xs: readonly T[], max: number): T[] {
+  if (xs.length <= max) return [...xs]
+  const out: T[] = []
+  for (let i = 0; i < max; i++) out.push(xs[Math.round((i * (xs.length - 1)) / (max - 1))]!)
+  return out
+}
+
+/** One report per account that has a sample in the last 7 days; most recently seen first. */
+export function reportAccounts(all: readonly MeterSample[], costs: Readonly<Record<string, CostBuckets>>, now: number): AccountReport[] {
+  const samples = pruneSamples(all, now)
+  const accounts = [...new Set(samples.map(s => s.account))]
+  const out: AccountReport[] = []
+  for (const account of accounts) {
+    const mine = samples.filter(s => s.account === account).sort((a, b) => ms(a.at) - ms(b.at))
+    if (ms(mine[mine.length - 1]!.at) < now - WEEK_MS) continue
+    const latest = mine[mine.length - 1]!
+    const { calibration, note } = calibrate(mine, costs)
+    out.push({
+      account,
+      computers: [...new Set(mine.map(s => s.computer))],
+      latest,
+      nowPct: latest.sevenDayPct,
+      resetsAt: latest.sevenDayResetsAt,
+      ...burnAndPace(mine, now),
+      calibration,
+      calibrationNote: note,
+      spark: downsample(mine.filter(s => ms(s.at) >= now - WEEK_MS).map(s => ({ at: s.at, pct: s.sevenDayPct })), 84),
+      samples: mine.length,
+    })
+  }
+  return out.sort((a, b) => ms(b.latest.at) - ms(a.latest.at))
+}
+
+/** "≈ 3% of week" for a cost; null when the account has no calibration yet. */
+export function shareOfWeek(costUsd: number, calibration: Calibration | null): number | null {
+  if (!calibration || !(costUsd >= 0)) return null
+  return costUsd / calibration.dollarsPer1Pct
+}
+
+export function shareText(pct: number | null): string {
+  if (pct === null) return ''
+  if (pct < 0.1) return '≈ <0.1% of week'
+  return `≈ ${pct < 10 ? pct.toFixed(1) : Math.round(pct)}% of week`
+}
+
+// ---- the printed form (`seeyourai limits --history`) ----
+
+const pct1 = (n: number): string => `${Math.round(n * 10) / 10}%`
+
+export function formatHistory(reports: readonly AccountReport[]): string {
+  if (!reports.length) return 'No plan meter history yet. The tick records a sample about once a minute while Claude is signed in.'
+  const lines: string[] = []
+  for (const r of reports) {
+    lines.push(`${r.account}  (${r.computers.join(', ')})`)
+    lines.push(`  7-day meter   ${pct1(r.nowPct)}${r.resetsAt ? ` (resets ${r.resetsAt})` : ''}`)
+    lines.push(`  burn rate     ${r.burnPerDay === null ? 'not enough samples yet' : `≈ ${pct1(r.burnPerDay)} per day over the last 24 h (estimate)`}`)
+    if (r.projectedAtReset !== null) lines.push(`  at the reset  ≈ ${pct1(r.projectedAtReset)} if it keeps this pace (estimate)${r.projectedAtReset > 100 ? ' — over the cap' : ''}`)
+    if (r.pace) lines.push(`  pace          ${pct1(r.pace.usedPct)} used, ${pct1(r.pace.weekGonePct)} of the week gone${r.pace.ratio === null ? '' : ` (${r.pace.ratio.toFixed(2)}x an even pace)`}`)
+    if (r.calibration) {
+      const c = r.calibration
+      lines.push(`  $ per 1%      ≈ $${c.dollarsPer1Pct.toFixed(2)} (estimate: $${c.dollars.toFixed(2)} of equivalent API cost for a ${pct1(c.risePts)} rise over ${c.hours} h, ${c.samples} samples, ${c.from.slice(0, 16)} to ${c.to.slice(0, 16)})`)
+    } else lines.push(`  $ per 1%      ${r.calibrationNote ?? 'unknown'}`)
+    lines.push('')
+  }
+  return lines.join('\n').trimEnd()
+}

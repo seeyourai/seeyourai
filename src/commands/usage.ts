@@ -83,7 +83,12 @@ export interface Usage {
   // The trailing window (SERIES_DAYS), every day present, gaps as 0, oldest first.
   series: UsageDay[]
   seriesDays: number // window length, so the UI can label "last N days" honestly
+  /** Equivalent cost per 10-minute bucket (key = bucket start, epoch ms) over the last
+   *  COST_BUCKET_DAYS days: what plan-meter calibration divides the meter's rise by. */
+  buckets: Record<string, number>
 }
+export const COST_BUCKET_MS = 10 * 60_000
+export const COST_BUCKET_DAYS = 14
 
 // Local calendar boundaries, not rolling windows. Weeks start on Monday.
 function startOfDay(d: Date): Date {
@@ -267,6 +272,8 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
   const dayLabelCost = new Map<string, Map<string, number>>()
   // Same, but keyed by model, for the by-model breakdown of the same series.
   const dayModelCost = new Map<string, Map<string, number>>()
+  const buckets: Record<string, number> = {}
+  const bucketFrom = now.getTime() - COST_BUCKET_DAYS * 86_400_000
   // Claude Code copies prior history into new transcripts on resume and compaction. Message
   // ids are globally unique, so dedupe across all files.
   const seen = new Set<string>()
@@ -378,6 +385,11 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
           let byModel = dayModelCost.get(dk)
           if (!byModel) { byModel = new Map(); dayModelCost.set(dk, byModel) }
           byModel.set(r.model, (byModel.get(r.model) ?? 0) + c)
+          const at = when.getTime()
+          if (at >= bucketFrom) {
+            const b = String(Math.floor(at / COST_BUCKET_MS) * COST_BUCKET_MS)
+            buckets[b] = (buckets[b] ?? 0) + c
+          }
         }
         if (ts) {
           if (!lastActive || ts > lastActive) lastActive = ts
@@ -441,6 +453,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
     projects,
     series: buildSeries(dayLabelCost, dayModelCost, now, SERIES_DAYS),
     seriesDays: SERIES_DAYS,
+    buckets,
   }
 }
 
@@ -483,6 +496,7 @@ function emptyUsage(now: Date): Usage {
     projects: [],
     series: buildSeries(new Map(), new Map(), now, SERIES_DAYS),
     seriesDays: SERIES_DAYS,
+    buckets: {},
   }
 }
 

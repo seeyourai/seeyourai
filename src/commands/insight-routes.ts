@@ -54,6 +54,7 @@ import { configSet } from './bots.ts'
 import { join } from 'node:path'
 import { skillSourcesForBot } from '../lib/bot/skill-sources.ts'
 import { gatherUsage } from './usage.ts'
+import { gatherPlanMeter } from './plan-meter-run.ts'
 
 export interface InsightOpts {
   botsDir?: string
@@ -294,7 +295,17 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   if (url.pathname === '/api/usage') {
     try {
       const known = (await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir }))
-      return Response.json(await gatherUsage({ bots: known }), nostore)
+      const { buckets: _buckets, ...usage } = await gatherUsage({ bots: known })
+      return Response.json(usage, nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // The 7-day plan meter per Claude account, its burn rate and pace, and what a dollar of work is
+  // worth in meter points: all estimates (lib/claude/plan-meter.ts).
+  if (url.pathname === '/api/plan-meter') {
+    try {
+      return Response.json(await gatherPlanMeter({ home: homeOf(o), bots }), nostore)
     } catch (err) {
       return failed(err)
     }

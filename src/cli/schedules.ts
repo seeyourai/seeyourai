@@ -217,6 +217,12 @@ async function cmdTick(): Promise<void> {
   await checkTickLiveness(SEEYOURAI_HOME, SELF_HARNESS, { log })
   try {
     await tickAll(SEEYOURAI_HOME, SELF_HARNESS, log, ctx => autosync(ctx, log), {
+      // The plan meter's history, for burn rate and cost as a share of the plan (SYA-708).
+      planMeter: async () => {
+        const { recordPlanMeter } = await import('../commands/plan-meter-record.ts')
+        const { shortHostName } = await import('../lib/system/system-info.ts')
+        return recordPlanMeter({ home: SEEYOURAI_HOME, computer: shortHostName })
+      },
       // An update asked agents to restart onto the new code when idle (lib/bot/restart-after-update.ts).
       restart: async ctx => {
         const { restartService, freshly } = await import('../commands/restart.ts')

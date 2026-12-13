@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { CardUsageReport } from '../src/ui/api.ts'
-import { CardUsageTables } from '../src/ui/components/CardUsageTables.tsx'
+import { accountFor, CardUsageTables, weekShare } from '../src/ui/components/CardUsageTables.tsx'
 
 const tok = { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 }
 const report = (over: Partial<CardUsageReport>): CardUsageReport => ({ since: null, by: 'label', unattributed: { costUsd: 0, byAgent: {} }, groups: [], outliers: [], ...over })
@@ -34,5 +34,15 @@ describe('card usage tables', () => {
     expect(h).toContain('Nothing costed yet.')
     expect(h).toContain('No outliers.')
     expect(h).toContain('No cost was recorded on no card.')
+  })
+
+  test('shows "≈ N% of week" beside an agent\'s cost only where its account has an estimate', () => {
+    const cal = { dollarsPer1Pct: 1, from: '', to: '', hours: 12, risePts: 10, dollars: 10, samples: 3 }
+    const plan = { account: 'ow•••er@example.com · 1a2b', computers: ['demo-host'], agents: ['gardenbot'], calibration: cal } as never
+    const h = renderToStaticMarkup(createElement(CardUsageTables, { byLabel, byAgent, plans: [plan] }))
+    expect(h).toContain('≈ 3.0% of week') // gardenbot's $3
+    expect(weekShare(3, { calibration: null })).toBe('')
+    expect(accountFor([plan], 'helperbot')).toBeUndefined()
+    expect(html(byLabel, byAgent)).not.toContain('% of week</span>')
   })
 })
