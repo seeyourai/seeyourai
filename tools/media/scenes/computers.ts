@@ -124,9 +124,18 @@ const oneMachine = (clip: string): Omit<Shot, 'size'> => ({
   ...still,
   path: '/machines',
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
-  ready: `document.querySelectorAll('[data-testid^="computer-summary-"]').length >= 1 && document.body.innerText.includes('laptop-worker')`,
+  ready: `document.querySelectorAll('[data-testid^="computer-summary-"]').length >= 1 && document.body.innerText.includes('demo-mac')`,
   clip,
 })
+// The Computers overview: this computer and two workers, each card with its week of jobs and what runs there now.
+const overview: Omit<Shot, 'size'> = {
+  ...still,
+  path: '/machines',
+  init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+  ready: `document.querySelectorAll('[data-testid^="computer-summary-"]').length === 3
+    && document.querySelectorAll('[data-testid="computer-trend"]').length === 3 && document.body.innerText.includes('1 job')`,
+  clip: '[data-testid="computers"]',
+}
 // Add worker offering the computer's own name.
 const ownName: Omit<Shot, 'size'> = {
   ...workers,
@@ -147,6 +156,8 @@ const computerPage: Omit<Shot, 'size'> = {
 export const scenes: Scene[] = [
   ...pair('machines-computer-page', 'One computer\'s page: what runs there now (jobs and clones), its card with version, trust and harnesses, and its recent runs', 'worker-busy', computerPage),
   shot('machines-one-machine-phone', 'Computers on a phone: a computer that is also a worker is ONE card, whose page holds its worker details', 'one-machine', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
+  shot('machines-overview-phone', 'Computers overview on a phone: a summary card for this computer and each worker, with what runs there now and its jobs over the last 7 days', 'overview', { ...overview, size: [390, 844] }),
+  shot('machines-overview-desktop', 'Computers overview on desktop: a summary card for this computer and each worker, with what runs there now and its jobs over the last 7 days', 'overview', { ...overview, size: [1280, 880] }),
   shot('machines-two-cards-phone', 'Computers on a phone, a computer that gives no machine id: the same machine shows as a computer card and, apart, as a worker (how it looked before the merge)', 'two-cards', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
   shot('machines-add-worker-own-name-phone', 'Add worker on a phone: the name starts as the computer\'s own tailnet name', 'one-machine', { ...ownName, size: [390, 844] }),
   shot('machines-defaults-phone', 'Computers: Defaults for every agent (model, effort, permission checks, Remote Control, start at login), on a phone', 'local-jobs', { ...defaults, size: [390, 844] }),

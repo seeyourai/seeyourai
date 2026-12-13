@@ -113,7 +113,7 @@ export interface ExampleOpts {
   home?: string
   botsDir?: string
   harnessDir?: string
-  /** The version this computer says it runs. Default 'example'. */
+  /** The version this computer says it runs. Default '2026.12.99'. */
   version?: string
 }
 
@@ -126,7 +126,7 @@ export async function startExample(o: ExampleOpts): Promise<void> {
   // Discovery is off under the test sandbox; what it would find on the example tailnet is this
   // computer, with its bots.
   const findComputers = async () => [{
-    name: o.ctx.host, hostname: o.ctx.host, ip: TAILNET_IP, os: 'macOS', port, online: true, reachable: true, self: true, version: o.version ?? 'example', rttMs: 1,
+    name: o.ctx.host, hostname: o.ctx.host, ip: TAILNET_IP, os: 'macOS', port, online: true, reachable: true, self: true, version: o.version ?? '2026.12.99', rttMs: 1,
     bots: await Promise.all(readdirSync(botsDir).filter(f => f.endsWith('.env')).sort().map(async f => {
       const name = f.slice(0, -4)
       return { name, status: (await o.hasSession(name)) ? 'RUNNING' : 'stopped' }
@@ -147,7 +147,7 @@ export async function startExample(o: ExampleOpts): Promise<void> {
     seeyouraiHome: home,
     harnessDir: o.harnessDir ?? REPO,
     hasSession: async (s: string) => o.hasSession(s),
-    version: o.version ?? 'example',
+    version: o.version ?? '2026.12.99',
     startedOn: null,
     tlsAutoRenew: false,
     appApiPort: null,

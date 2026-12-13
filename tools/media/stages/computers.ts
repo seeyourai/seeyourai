@@ -22,9 +22,11 @@ import { hostStandIns, MIN, psStandIn, standIns, startExample, TAILNET_IP, type 
 const IP = { host: TAILNET_IP, mac: '100.64.0.2', linux: '100.64.0.3', lab: '100.64.0.4' }
 // What each bot's pane shows: Claude Code waiting at its prompt, so both read as healthy.
 const SCREEN = ['────────────────────────────────────────────', '❯ ', '────────────────────────────────────────────']
+/** What the overview's computers say they run (a release number, as a real one reads). */
+const OVERVIEW_VERSION = '2026.12.99'
 const LINUX_SEEN = (3 * 60 + 5) * MIN
 
-function exampleMachine(root: string, host: string, now: number): void {
+function exampleMachine(root: string, host: string, now: number, overview = false): void {
   const home = join(root, '.seeyourai')
   const botsDir = join(home, 'bots')
   mkdirSync(botsDir, { recursive: true })
@@ -42,7 +44,8 @@ function exampleMachine(root: string, host: string, now: number): void {
   // Seen before: demo-mac a minute ago (it still answers), demo-linux 3h 5m ago (it does not),
   // and demo-lab, hidden two days ago.
   const seen = (ago: number) => new Date(now - ago).toISOString()
-  writeFileSync(join(home, 'computers.json'), JSON.stringify({
+  // The overview stage has only this computer and its two workers: nothing remembered from earlier.
+  if (!overview) writeFileSync(join(home, 'computers.json'), JSON.stringify({
     computers: [
       { name: 'demo-linux', hostname: 'demo-linux', ip: IP.linux, port: 4300, os: 'linux', version: '2026.12.1', lastSeen: seen(LINUX_SEEN),
         bots: [{ name: 'buildbot', status: 'RUNNING' }, { name: 'testbot', status: 'stopped' }] },
@@ -73,7 +76,7 @@ esac`)
 }
 
 export async function serve(ctx: StageCtx): Promise<void> {
-  exampleMachine(ctx.root, ctx.host, ctx.now)
+  exampleMachine(ctx.root, ctx.host, ctx.now, ctx.arg === 'overview')
   const host = ctx.host
   // Discovery, stubbed: this computer and demo-mac answer; demo-linux does not.
   // The same machine: demo-mac is also a worker the owner named laptop-worker. 'one-machine' knows the machine by its node id
@@ -81,17 +84,18 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const sameMachine = ctx.arg === 'one-machine' || ctx.arg === 'two-cards'
   const MAC_NODE = 'n-demo-mac'
   const findComputers = async () => [
-    { name: host, hostname: host, ip: IP.host, os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: 'example', rttMs: 1,
+    { name: host, hostname: host, ip: IP.host, os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: ctx.arg === 'overview' ? OVERVIEW_VERSION : '2026.12.1', rttMs: 1,
       bots: [{ name: 'helperbot', status: 'RUNNING' }, { name: 'notesbot', status: 'RUNNING' }] },
-    { name: 'demo-mac', hostname: 'demo-mac', ip: IP.mac, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
+    ...(ctx.arg === 'overview' ? [] : [{ name: 'demo-mac', hostname: 'demo-mac', ip: IP.mac, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
       ...(ctx.arg === 'one-machine' ? { nodeId: MAC_NODE } : {}),
-      bots: [{ name: 'researchbot', status: 'RUNNING' }] },
+      bots: [{ name: 'researchbot', status: 'RUNNING' }] }]),
   ]
   // The harness this page reports on: a folder of the example machine, not this checkout.
   const harnessDir = join(ctx.root, 'seeyourai')
   mkdirSync(harnessDir, { recursive: true })
   const home = join(ctx.root, '.seeyourai')
-  const worker = ctx.arg === 'workers' || ctx.arg === 'worker-busy' ? await exampleWorker(home, ctx.now, ctx.arg === 'worker-busy')
+  const worker = ctx.arg === 'overview' ? await exampleOverview(home, ctx.now)
+    : ctx.arg === 'workers' || ctx.arg === 'worker-busy' ? await exampleWorker(home, ctx.now, ctx.arg === 'worker-busy')
     : sameMachine ? await exampleWorker(home, ctx.now, false, { name: 'laptop-worker', nodeId: MAC_NODE })
     : ctx.arg === 'worker-signin-off' || ctx.arg === 'worker-no-pin' ? await exampleSignInOff(home, ctx.now, ctx.arg === 'worker-signin-off')
     : ctx.arg === 'local-jobs' ? await exampleLocalJobs(home, ctx.now) : {}
@@ -209,4 +213,57 @@ async function exampleWorker(home: string, now: number, busy: boolean, as: { nam
     },
   }
   return { jobs, workerCommands }
+}
+
+/**
+ * The Computers overview: this computer and two workers, each with jobs over the last week (so each card has a
+ * trend line). demo-linux is busy with a job now; demo-laptop is online and idle.
+ */
+async function exampleOverview(home: string, now: number) {
+  const dir = authDir(home)
+  const username = await digest('example-media-owner')
+  await saveAuth(dir, { ...await loadAuth(dir), enforce: true, pinHash: await digest('example-pin'), sessions: {
+    [username]: { label: 'Example owner', createdAt: now, expiresAt: now + 3650 * 24 * 60 * MIN },
+  } })
+  await saveLocalJobs(home, { enabled: true })
+  await saveTrustedComputers(home, [LOCAL_WORKER])
+  const commands = createWorkerCommandService({ home, authDirPath: dir, now: () => now })
+  const GiB = 1024 ** 3
+  const join_ = async (name: string, nodeId: string, platform: string, cores: number, freeGiB: number, totalGiB: number, agents: { name: string; status: string }[]) => {
+    const invite = await createInvite(dir, name, now)
+    if (!invite.ok) throw new Error(invite.error)
+    const joined = await consumeInvite(dir, invite.token, { nodeId, publicKey: newWorkerKeys().publicKey }, now)
+    if (!joined.ok) throw new Error(joined.error)
+    await commands.reportInfo(name, {
+      version: OVERVIEW_VERSION,
+      os: { platform, release: '24.04', arch: 'x64' },
+      cpuCores: cores,
+      memory: { freeBytes: freeGiB * GiB, totalBytes: totalGiB * GiB },
+      disk: { freeBytes: 128 * GiB, totalBytes: 256 * GiB },
+      uptimeSec: 2 * 86400 + 3 * 3600,
+      collectedAt: now,
+      harnesses: { claude: true, antigravity: false, grok: false, codex: true, ollama: false },
+      agents,
+    }, joined.worker.tokenHash)
+  }
+  await join_('demo-linux', 'n-demo-linux', 'Ubuntu', 8, 14, 24, [{ name: 'gardenbot', status: 'RUNNING' }])
+  await join_('demo-laptop', 'n-demo-laptop', 'Ubuntu', 4, 6, 16, [{ name: 'notesbot', status: 'stopped' }])
+  mkdirSync(jobsDir(home), { recursive: true })
+  const put = (j: { id: string } & Record<string, unknown>) => writeFileSync(join(jobsDir(home), `${j.id}.json`), JSON.stringify(j))
+  const DAY = 24 * 60 * MIN
+  // Finished jobs over the last week, then one running now on demo-linux.
+  const past: [string, number, number][] = [
+    [LOCAL_WORKER, 6 * DAY, 9], [LOCAL_WORKER, 4 * DAY, 14], [LOCAL_WORKER, 2 * DAY, 6], [LOCAL_WORKER, 1 * DAY, 11],
+    ['demo-linux', 6 * DAY + 3 * 60 * MIN, 42], ['demo-linux', 5 * DAY, 35], ['demo-linux', 3 * DAY, 58], ['demo-linux', 2 * DAY, 27], ['demo-linux', 1 * DAY + 5 * 60 * MIN, 49], ['demo-linux', 4 * 60 * MIN, 31],
+    ['demo-laptop', 3 * DAY, 18], ['demo-laptop', 1 * DAY, 12],
+  ]
+  past.forEach(([worker, ago, minutes], n) => {
+    const id = `j-${String(100 + n).padStart(10, '0')}`
+    const started = now - ago
+    const job = newJob({ id, worker, prompt: 'Tidy the example notes.', harness: 'claude', askedBy: 'helperbot' }, started - MIN)
+    put({ ...job, status: 'done', claimedAt: started, startedAt: started, endedAt: started + minutes * MIN, outcome: 'done', billing: 'plan' })
+  })
+  const running = newJob({ id: 'j-0000000001', worker: 'demo-linux', prompt: 'Summarize the example garden notes.', harness: 'claude', askedBy: 'helperbot' }, now - 5 * MIN)
+  put({ ...running, status: 'running', claimedAt: now - 4 * MIN, startedAt: now - 4 * MIN, beatAt: now })
+  return { workerCommands: commands, jobs: createJobService({ home, authDirPath: dir, botDir: async () => null, now: () => now, localEnabled: async () => true }) }
 }
