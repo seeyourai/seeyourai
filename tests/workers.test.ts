@@ -1,3 +1,4 @@
+import { shortHostName } from '../src/lib/system/system-info.ts'
 import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
 // WORKERS (docs/WORKERS.md): another of the owner's computers runs one-off jobs for this one.
 // What the tests prove, from the design's threat model:
@@ -1110,6 +1111,43 @@ describe('the primary instance manages its worker instances', () => {
           expect((await primaryFetch(primary)(primary.url + route)).status).toBe(401)
         }
         expect(await worker.done).toEqual({ stopped: 'revoked' })
+      } finally {
+        ac.abort()
+        await worker.done
+      }
+    })
+  })
+
+  test('a worker sends its plan meter samples once, and the primary lists that account under the worker\'s name', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
+      const at = new Date(Date.now() - 60_000).toISOString()
+      const resets = new Date(Date.now() + 3 * 86_400_000).toISOString()
+      const sample = { at, account: 'he•••er@example.com · 9f3c', computer: await shortHostName(), fiveHourPct: 20, sevenDayPct: 41, sevenDayResetsAt: resets }
+      await mkdir(join(h.workerHome, 'usage'), { recursive: true })
+      await writeFile(join(h.workerHome, 'usage', 'plan-meter.jsonl'), JSON.stringify(sample) + '\n')
+      const ac = new AbortController()
+      const bodies: Record<string, unknown>[] = []
+      const worker = h.start({ signal: ac.signal, now: () => managementInfo.collectedAt, maxJobs: undefined, manage: { collectInfo: async () => managementInfo },
+        fetch: async (url: string, init?: RequestInit) => {
+          if (new URL(url).pathname === '/api/worker/info' && init?.body) bodies.push(JSON.parse(String(init.body)))
+          return fetch(url, init)
+        } })
+      try {
+        const file = join(h.home, 'usage', 'plan-meter.jsonl')
+        for (let i = 0; i < 400 && !(await readFile(file, 'utf8').catch(() => '')).includes('9f3c'); i++) await new Promise(r => setTimeout(r, 10))
+        const lines = (await readFile(file, 'utf8')).trim().split('\n').map(l => JSON.parse(l))
+        expect(lines).toEqual([{ at, account: sample.account, computer: 'worker-box', fiveHourPct: 20, sevenDayPct: 41, sevenDayResetsAt: resets }])
+        // a later report carries nothing more: each sample is sent once
+        worker.beat()
+        await new Promise(r => setTimeout(r, 200))
+        expect(bodies.filter(b => b.planMeter).length).toBe(1)
+        // only meter numbers and the masked label travel
+        expect(Object.keys((bodies.find(b => b.planMeter)!.planMeter as object[])[0]!).sort()).toEqual(['account', 'at', 'fiveHourPct', 'sevenDayPct', 'sevenDayResetsAt'])
+        expect((await readFile(file, 'utf8')).trim().split('\n').length).toBe(1)
+        const api = await (await fetch(h.url + '/api/plan-meter', { headers: { cookie } })).json() as { accounts: { account: string; computers: string[]; nowPct: number }[] }
+        expect(api.accounts.find(a => a.account === sample.account)).toMatchObject({ computers: ['worker-box'], nowPct: 41 })
       } finally {
         ac.abort()
         await worker.done
