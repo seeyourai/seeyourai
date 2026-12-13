@@ -79,3 +79,36 @@ describe('portable checks', () => {
     expect(found[0]!.where).toBe('claude-memory')
   })
 })
+
+describe('working data and board folder checks', () => {
+  test('big files, data extensions and state folders are flagged; notes are not', async () => {
+    const { o, botDir } = await setup({
+      'memory/note.md': 'a note\n',
+      'schedules/state/last.json': '{}',
+      'memory/chart.png': 'x',
+      'schedules/export.csv': 'a,b\n',
+      'memory/huge.md': 'x'.repeat(1024 * 1024 + 1),
+    })
+    void botDir
+    const found = (await portableChecks(o)).filter(f => f.fix.includes('data/<agent>'))
+    expect(found.map(f => f.where).sort()).toEqual(['memory/chart.png', 'memory/huge.md', 'schedules/export.csv', 'schedules/state'])
+  })
+
+  test("the agent's own avatar and its still are not working data", async () => {
+    const { o } = await setup({ 'avatar.vrm': 'x', 'avatar-still.webp': 'x', 'memory/photo.webp': 'x' })
+    const found = (await portableChecks(o)).filter(f => f.fix.includes('data/<agent>'))
+    expect(found.map(f => f.where)).toEqual(['memory/photo.webp'])
+  })
+
+  test('many data files in one folder are one finding for the folder', async () => {
+    const { o } = await setup({ 'design/a.png': 'x', 'design/b.png': 'x', 'design/c.png': 'x', 'design/d.png': 'x' })
+    const found = (await portableChecks(o)).filter(f => f.fix.includes('data/<agent>'))
+    expect(found.map(f => f.where)).toEqual(['design/'])
+  })
+
+  test('home paths in skills/ and .agents/skills are found', async () => {
+    const { o } = await setup({ 'skills/a/SKILL.md': 'see /home/demo-user/x/\n', '.agents/skills/b/SKILL.md': 'see /Users/demo-user/y/\n' })
+    const found = (await portableChecks(o)).filter(f => f.text.includes('absolute home path'))
+    expect(found.map(f => f.where).sort()).toEqual(['.agents/skills/b/SKILL.md', 'skills/a/SKILL.md'])
+  })
+})
