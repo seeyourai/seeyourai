@@ -34,7 +34,7 @@ import {
   type AccessProfile,
   type PersonRecord,
 } from '../lib/access/auth-store.ts'
-import { SIGN_IN_OFF_FOR_PERSON } from '../lib/access/people.ts'
+import { SIGN_IN_OFF_FOR_PERSON, whyNotRelaxSignIn } from '../lib/access/people.ts'
 import { personByRef } from './people.ts'
 import { inAgentSession } from '../lib/bot/lead-bot.ts'
 import { addListedHost, removeListedHost, type Tailnet } from '../lib/access/host-credential.ts'
@@ -389,7 +389,8 @@ export async function authRequire(want: 'on' | 'off' | 'watch', deps: AuthCliDep
   let refusal = ''
   const state = await updateAuth(authDir(deps.seeyouraiHome), s => {
     refusal = want === 'on' ? whyNotRequire(s) : ''
-    if (want !== 'on' && accessProfile(s) === 'locked') refusal = 'Refusing: this computer is Locked, so sign-in is always required. To change that: seeyourai auth profile home\n'
+    if (want !== 'on') { const why = whyNotRelaxSignIn(s); if (why) refusal = `Refusing: ${why}\n` }
+    if (!refusal && want !== 'on' && accessProfile(s) === 'locked') refusal = 'Refusing: this computer is Locked, so sign-in is always required. To change that: seeyourai auth profile home\n'
     return refusal ? null : { ...s, enforce: want === 'on', watch: want === 'watch' }
   })
   if (refusal) return refusal

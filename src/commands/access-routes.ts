@@ -18,6 +18,7 @@ import { addListedHost, removeListedHost, unlistedHosts, type Tailnet } from '..
 import { sessionHandle } from '../lib/access/device-requests.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { createPinGuard, type PinGuard } from '../lib/access/pin-guard.ts'
+import { whyNotRelaxSignIn } from '../lib/access/people.ts'
 import { memberDeniedResponse } from '../lib/access/member-policy.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
 import { isOwnerSession, no, nostore, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
@@ -172,6 +173,10 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
   if (which === 'require-signin') {
     // Only ever ON, and only with a way to sign in: never lock the owner out, and no new way in is made here.
     // Like turning the profile Locked, it asks for a sign-in under 5 minutes old, even from an Owner browser.
+    if (body?.on === false) {
+      const why = whyNotRelaxSignIn(await loadAuth(dir), (o.now ?? Date.now)())
+      if (why) return no(why, 409, { reason: 'member-devices' })
+    }
     if (body?.on !== true) return no('on must be true: sign-in is turned off at this computer (seeyourai auth require off)', 400)
     const cur = await loadAuth(dir)
     if (cur.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)

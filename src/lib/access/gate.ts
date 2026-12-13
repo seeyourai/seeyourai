@@ -232,6 +232,9 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const person = foundRec?.person ? (Object.hasOwn(auth.people ?? {}, foundRec.personId ?? '') ? auth.people![foundRec.personId!] : undefined) : undefined
     const personOk = person?.role === 'member' ? person : undefined
     const sessionRec = foundRec?.person && !personOk ? null : foundRec
+    // A person's cookie that no longer holds a member (the person is gone) is never read as "no cookie": with sign-in off or
+    // watching, that would let it through as the network (perimeter) with full access. It is unauthenticated, refused.
+    if (foundRec?.person && !personOk && mode !== 'on') return { response: isNavigation(req) ? toLogin(url) : refusalResponse() }
     const session = sessionRec ? token! : null
     const member = sessionRec?.person && personOk ? { id: personOk.id, name: personOk.name, agents: memberAgentsNow(personOk) } : undefined
     // A session made at localhost has a cookie every localhost port is sent: once its sign-in is over 5 minutes old it

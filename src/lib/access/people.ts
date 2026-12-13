@@ -24,6 +24,17 @@ export const PERSON_NAME_MAX = DEVICE_NAME_MAX
 /** Why approving a device for a person needs sign-in on: without it, the network lets anyone in and a person's device would not be held to their agents. */
 export const SIGN_IN_OFF_FOR_PERSON = "Turn on Require sign-in first: without it, any device on your network gets in without signing in, so a person's device would not be held to their agents."
 
+/**
+ * Why sign-in may not be turned off, or to watch, while a member's device is signed in: with it off the network, not the
+ * person's agents, holds a device, and a member who clears their cookies would be let in with full access. Null when nothing
+ * stands in the way. The owner's fix: remove the member's devices first, or remove the person.
+ */
+export function whyNotRelaxSignIn(s: Pick<AuthState, 'people' | 'personSessions'>, now = Date.now()): string | null {
+  const live = Object.values(s.personSessions ?? {}).filter(v => v.expiresAt > now && s.people?.[v.personId]?.role === 'member')
+  if (!live.length) return null
+  const names = [...new Set(live.map(v => s.people![v.personId]!.name))]
+  return `Sign-in must stay on while ${names.join(', ')} ${names.length === 1 ? 'has a device' : 'have devices'} signed in: with it off, any device on your network gets in without signing in, and a member who clears their cookies would get full access. First remove the member's devices (seeyourai people), or remove the person.`
+}
 
 const B32 = 'abcdefghijklmnopqrstuvwxyz234567'
 

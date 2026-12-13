@@ -23,7 +23,8 @@ import { feedForPerson } from '../src/commands/notify-routes.ts'
 import { createPush, type PushSender } from '../src/commands/push.ts'
 
 import { peopleOf, sessionsOf, webRoute } from '../src/commands/web-routes.ts'
-import { authDir, createSession, loadAuth, saveAuth, updateAuth } from '../src/lib/access/auth-store.ts'
+import { authRequire } from '../src/commands/auth.ts'
+import { authDir, createSession, loadAuth, saveAuth, signInMode, updateAuth } from '../src/lib/access/auth-store.ts'
 import { createDeviceRequestStore, mintPersonSession } from '../src/lib/access/device-requests.ts'
 import { createGate, type Admitted } from '../src/lib/access/gate.ts'
 import { MEMBER_RULES, memberAllows } from '../src/lib/access/member-policy.ts'
@@ -846,6 +847,38 @@ describe('owner flows need the owner', () => {
     const id2 = await ask(r)
     const off = await r.call('/api/devices/approve', r.ownerToken, { method: 'POST', body: { id: id2, person: r.alex.id } })
     expect([off.res.status, (await r.json(off.res)).reason]).toEqual([409, 'sign-in-off'])
+  })
+  test('sign-in cannot be turned off or to watch while a member has a device: the CLI and the route refuse, with the fix named', async () => {
+    const r = await rig()
+    for (const want of ['off', 'watch'] as const) {
+      const said = await authRequire(want, { seeyouraiHome: r.home })
+      expect(said).toContain('Refusing')
+      expect(said).toContain('Alex')
+      expect(said).toContain("remove the member's devices")
+      expect(said).toContain('remove the person')
+    }
+    expect(signInMode(await loadAuth(r.dir))).toBe('on')
+    const route = await r.call('/api/access/require-signin', r.ownerToken, { method: 'POST', body: { on: false } })
+    expect([route.res.status, (await r.json(route.res)).reason]).toEqual([409, 'member-devices'])
+    expect(signInMode(await loadAuth(r.dir))).toBe('on')
+    // With her gone it is allowed again.
+    await removePerson(r.dir, r.alex.id)
+    await removePerson(r.dir, r.blake.id)
+    expect(await authRequire('off', { seeyouraiHome: r.home })).toContain('no longer required')
+    expect(signInMode(await loadAuth(r.dir))).toBe('off')
+  })
+  test('second guard: sign-in off by a hand edit, a person cookie whose member is gone is refused, never let in as the network', async () => {
+    const r = await rig()
+    await updateAuth(r.dir, s => { const { [r.alex.id]: _, ...people } = s.people!; return { ...s, enforce: false, people } })
+    for (const mode of ['off', 'watch'] as const) {
+      await updateAuth(r.dir, s => ({ ...s, watch: mode === 'watch' }))
+      const api = await r.call('/api/access', asAlex(r))
+      expect([mode, api.gated, api.res.status]).toEqual([mode, true, 403])
+      const page = await r.call('/', asAlex(r), { headers: { accept: 'text/html', 'sec-fetch-mode': 'navigate' } })
+      expect([mode, page.gated]).toEqual([mode, true])
+      // A device with no cookie at all is the network, as for anyone else.
+      expect([mode, (await r.call('/api/access', null)).gated]).toEqual([mode, false])
+    }
   })
   test('removing her ends her sign-in at once, and her push subscription is gone from the file', async () => {
     const r = await rig()

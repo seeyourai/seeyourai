@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp } from './tmp'
 import { allSessions, anySession, authDir, createSession, digest, loadAuth, revokeAllSessions, revokeSession, saveAuth, sessionRecord, updateAuth, type AuthState, type PersonSessionRecord } from '../src/lib/access/auth-store.ts'
-import { addPerson, cleanPersonName, dropPushFor, findPerson, isPersonId, MAX_PEOPLE, MAX_PERSON_AGENTS, newPersonId, personAgentNamesNow, personAgentsNow, removePerson, updatePerson } from '../src/lib/access/people.ts'
+import { addPerson, cleanPersonName, dropPushFor, findPerson, isPersonId, MAX_PEOPLE, MAX_PERSON_AGENTS, newPersonId, personAgentNamesNow, personAgentsNow, removePerson, updatePerson, whyNotRelaxSignIn } from '../src/lib/access/people.ts'
 import { removeDevice } from '../src/lib/access/devices.ts'
 import { listSessions, revokeSessionByHandle, sessionHandle } from '../src/lib/access/device-requests.ts'
 import { sessionScope } from '../src/lib/access/scope-policy.ts'
@@ -308,5 +308,22 @@ describe('rollback: an older daemon reads this file', () => {
     expect(await oldSessionRecord(onDisk, token)).toBeNull()
     // and the same file, today: the cookie is a member's
     expect((await sessionRecord(await loadAuth(dir), token))?.person).toBe(true)
+  })
+})
+
+describe('whyNotRelaxSignIn', () => {
+  test('names the member and the fix while a live member session exists, and is null otherwise', async () => {
+    const { dir } = await rig()
+    const a = await addPerson(dir, { name: 'Alex', agents: ['helperbot'] }, BOTS, NOW)
+    if (!a.ok) throw new Error('person')
+    expect(whyNotRelaxSignIn(await loadAuth(dir))).toBeNull()
+    await withDevice(dir, a.person.id)
+    const why = whyNotRelaxSignIn(await loadAuth(dir))!
+    expect(why).toContain('Alex')
+    expect(why).toContain('remove')
+    // An expired session does not count.
+    expect(whyNotRelaxSignIn(await loadAuth(dir), Date.now() + 1e11)).toBeNull()
+    await removePerson(dir, a.person.id)
+    expect(whyNotRelaxSignIn(await loadAuth(dir))).toBeNull()
   })
 })
