@@ -20,6 +20,13 @@ const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-
   && [...document.querySelectorAll('[data-testid="sidebar-host"]')].some(e => e.textContent.includes('offline'))`
 
 export const scenes: Scene[] = [
+  shot('bot-list-sleeping-desktop', 'The 💤 Sleeping section of the agent list opened: a plain header like OTHER, then Idle (running, nobody has talked to it lately) and Not running (stopped, asleep, or on an offline computer), the rows dimmed', 'worker-busy', {
+    path: '/machines', size: [1280, 900], motion: 'reduce', init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+    ready: `!!document.querySelector('[data-testid="sidebar-sleeping-toggle"]')`,
+    act: `document.querySelector('[data-testid="sidebar-sleeping-toggle"]').click()`,
+    then: `!!document.querySelector('[data-testid="sidebar-sleeping-list"]')`,
+    clip: '[data-sidebar="sidebar"]',
+  }),
   shot('bot-list-desktop', 'The agent list down the left of a wide screen: Everything with "3 need you", the agents that need you first, then those working, each with one line; the open agent marked', 'board', {
     path: '/bot/researchbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: listed,
