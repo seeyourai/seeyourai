@@ -17,7 +17,7 @@ import { declaredBotDir } from '../lib/bot/config.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { expandTilde } from '../lib/core/paths.ts'
-import { agentsDirOf, brainRoot } from '../lib/core/brain-root.ts'
+import { agentsDirOf, brainRepoAt, brainRoot, sharedMemoryImport } from '../lib/core/brain-root.ts'
 import { readAboutYou } from '../lib/bot/about-you.ts'
 import { mailServerSpec, missingChannelServer } from '../lib/channels/channel-setup.ts'
 import { execGroup } from '../lib/system/proc.ts'
@@ -85,6 +85,8 @@ export interface NewBotDeps {
   harnessDir: string
   /** Where `~` is. */
   home?: string
+  /** Where the command was typed (the CLI sets it; the dashboard never does). Inside a brain repo, a new agent's folder defaults to `<brain>/<name>`. */
+  cwd?: string
   /** Where shortcuts go, and what they run; null = make none. */
   shortcut: { bindir: string; runner: string[] } | null
   hasSession?: (session: string) => Promise<boolean>
@@ -247,7 +249,8 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
 
   // --- folder
   const typed = oneLine(r.dir ?? '')
-  const asked = expandTilde(typed || join(agentsDirOf(brainRoot(d.seeyouraiHome)), id), home)
+  const inBrain = !typed && d.cwd && r.where === 'new' && !badName ? brainRepoAt(d.cwd) : null
+  const asked = expandTilde(typed || (inBrain ? join(inBrain, name) : join(agentsDirOf(brainRoot(d.seeyouraiHome)), id)), home)
   const dir = isAbsolute(asked) ? resolve(asked) : asked
   let instructionsFile: string | null = null
   const folder = (): string | null => {
@@ -270,7 +273,8 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
         return 'You cannot write there.'
       }
     } else if (st) {
-      const empty = r.where === 'new' && st.isDirectory() && readdirSync(dir).length === 0
+      if (inBrain) return `${dir} already exists; choose another name, or another folder with --dir.`
+      const empty = !inBrain && r.where === 'new' && st.isDirectory() && readdirSync(dir).length === 0
       if (!empty) return r.where === 'new' ? 'That folder already exists. To use it, choose "A folder I already have".' : 'That folder already exists; the repository needs a new one.'
     }
     const parent = others.find(o => within(dirname(real), o.dir))
@@ -376,7 +380,7 @@ export function cleanPurpose(text: string): string {
 /** Where the owner profile is, and whether it already says something: the first-conversation text follows. */
 export interface OwnerProfile { known: boolean }
 
-export function renderAgentsMd(name: string, purpose: string, template?: BotTemplate, owner?: OwnerProfile): string {
+export function renderAgentsMd(name: string, purpose: string, template?: BotTemplate, owner?: OwnerProfile, sharedImport?: string | null): string {
   return `# ${name}
 
 You are ${name}, an agent that runs on this machine and is reached from the See Your AI
@@ -415,7 +419,7 @@ your owner reads the board's Timeline to see what was done and when, and an unre
 invisible. On your own, work from the queue.
 The seeyourai skill has the details.
 
-${owner?.known ? ownerKnownSection() : firstConversationSection()}`
+${owner?.known ? ownerKnownSection() : firstConversationSection()}${sharedImport ? `\n@memory/MEMORY.md\n${sharedImport}\n` : ''}`
 }
 
 function ownerKnownSection(): string {
@@ -527,7 +531,9 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const clone = d.clone ?? cloneQuietly
   const purpose = cleanPurpose(r.purpose ?? '')
   const template = findTemplate(r.template) as BotTemplate
-  const agentsMd = plan.instructionsFile ? undefined : renderAgentsMd(name, purpose, template, { known: !!(await readAboutYou(d.seeyouraiHome).catch(() => '')) })
+  const brainTop = d.cwd ? brainRepoAt(d.cwd) : null
+  const sharedImport = brainTop ? sharedMemoryImport(dir, brainTop) : null
+  const agentsMd = plan.instructionsFile ? undefined : renderAgentsMd(name, purpose, template, { known: !!(await readAboutYou(d.seeyouraiHome).catch(() => '')) }, sharedImport)
   const files = plan.instructionsFile ? undefined : template.files
   const botsDir = botsDirOf(d.seeyouraiHome)
   const envPath = botEnvPath(botsDir, name)

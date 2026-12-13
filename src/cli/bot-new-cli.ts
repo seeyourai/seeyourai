@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from '../lib/core/args.ts'
 import { expandTilde, tildeify } from '../lib/core/paths.ts'
 import { newBotId } from '../lib/bot/bot-id.ts'
-import { agentsDirOf, brainRoot } from '../lib/core/brain-root.ts'
+import { agentsDirOf, brainRepoAt, brainRoot } from '../lib/core/brain-root.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
 import { chooseModel, chooseReplies } from '../commands/bot-create.ts'
 import { listModels } from '../commands/bot-provider.ts'
@@ -22,7 +22,7 @@ export interface NewCliIO {
   say: (line: string) => void
 }
 
-const NEW_USAGE = 'usage: seeyourai agent new [name] [--dir PATH] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--harness claude-code|antigravity|grok|codex | --provider ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--no-service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
+const NEW_USAGE = 'usage: seeyourai agent new [name] [--dir PATH] [--from AGENT] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--harness claude-code|antigravity|grok|codex | --provider ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--no-service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
 
 const FLAG: Record<NewBotField, string> = {
   name: 'name', displayName: '--display-name', template: '--template', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', effort: 'reasoning effort', context: '--context', replies: '--replies', consent: '--yes',
@@ -42,7 +42,7 @@ function inUse(dir: string): boolean {
 
 export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO): Promise<NewBotRequest> {
   const { positionals, values, bools } = parseArgs(args, {
-    valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'harness', 'model', 'context', 'ollama-url', 'replies', 'git-sync', 'template', 'display-name'],
+    valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'harness', 'model', 'context', 'ollama-url', 'replies', 'git-sync', 'template', 'display-name', 'from'],
     boolFlags: ['yes', 'service', 'no-service', 'no-alias', 'no-remote-control', 'no-thinking', 'reuse-retired-id'],
   })
   if (positionals.length > 1) throw new Error(NEW_USAGE)
@@ -108,7 +108,8 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
     await need('name', 'Name? ', v => { r.name = v }, r.name !== '')
     if (values.dir === undefined && values.repo === undefined) {
       say('Where does it live?')
-      say(`  1) A new folder in your brain, ${tildeify(join(agentsDirOf(brainRoot(d.seeyouraiHome)), r.id ?? ''), d.home ?? homedir())}  (Enter)`)
+      const top = d.cwd ? brainRepoAt(d.cwd) : null
+      say(`  1) A new folder in your brain, ${tildeify(top && r.name ? join(top, r.name) : join(agentsDirOf(brainRoot(d.seeyouraiHome)), r.id ?? ''), d.home ?? homedir())}  (Enter)`)
       say('  2) A folder you have')
       const kinds: Record<string, Where> = { '': 'new', 1: 'new', 2: 'existing' }
       let w: Where | undefined
@@ -155,6 +156,9 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
   if (ask && r.service && !r.consent) r.service = !/^no?$/i.test((await ask('Start it at login too? (Y/n) ')).trim())
 
   const plan = await planBot(r, d)
+  if (values.from !== undefined) {
+    say(`Spun out of ${values.from}: move the notes that belong to ${r.name} with \`git mv\` (no files are moved for you), then rewrite any [[links]] that now cross folders.`)
+  }
   const bad = Object.entries(plan.errors) as [NewBotField, string][]
   if (bad.length) throw new Error(bad.map(([f, e]) => `${FLAG[f]}: ${e}`).join('\n             '))
   say('')
