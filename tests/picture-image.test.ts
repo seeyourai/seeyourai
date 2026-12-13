@@ -273,7 +273,7 @@ describe('who may ask', () => {
     const dir = declare('helperbot')
     writeFileSync(join(dir, 'picture.jpg'), jpeg())
     expect((await call('helperbot', 'picture-image', {}, CHAT)).status).toBe(404)
-    expect((await call('helperbot', 'picture-image?stored=1', { method: 'HEAD' })).status).toBe(404)
+    expect((await call('helperbot', 'picture-image?stored=1', { method: 'HEAD' })).status).toBe(204)
     expect((await postImage('helperbot', png())).status).toBe(200)
     for (const ctx of [FULL, CHAT]) {
       expect((await call('helperbot', 'picture-image', {}, ctx)).status).toBe(404)
@@ -281,7 +281,7 @@ describe('who may ask', () => {
       expect((await call('helperbot', 'picture-image?stored=1', {}, ctx)).status).toBe(404)
     }
     const stored = await call('helperbot', 'picture-image?stored=1', { method: 'HEAD' }, { ...FULL, scope: 'no-terminal' })
-    expect(stored.status).toBe(204)
+    expect(stored.status).toBe(200)
     expect(stored.body).toBeNull()
     expect((await call('helperbot', 'picture-image?stored=1', { method: 'HEAD' }, CHAT)).status).toBe(403)
 

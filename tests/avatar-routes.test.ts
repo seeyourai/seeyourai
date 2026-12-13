@@ -94,10 +94,17 @@ describe('the default: Eye-bot', () => {
 })
 
 describe("a bot's own", () => {
-  test('none: 404, so the page shows the default', async () => {
-    declare('alphabot')
-    const base = await up()
-    expect((await fetch(`${base}/api/bot/alphabot/avatar`)).status).toBe(404)
+  test('no custom model: GET and HEAD answer with no content', async () => {
+    const dir = declare('helperbot')
+    const url = new URL('http://localhost/api/bot/helperbot/avatar')
+    const call = (method: string) => avatarRoutes(new Request(url.href, { method }), url, { access: 'full' }, { seeyouraiHome: bh, botsDir: join(bh, 'bots') })
+    for (const method of ['GET', 'HEAD']) {
+      const res = (await call(method))!
+      expect(res.status).toBe(204)
+      expect(await res.text()).toBe('')
+    }
+    writeFileSync(join(dir, AVATAR_FILE), glb())
+    expect((await call('HEAD'))?.status).toBe(200)
   })
 
   test('its avatar.vrm, as it is', async () => {
@@ -126,7 +133,7 @@ describe("a bot's own", () => {
     ]
     for (const [what, make] of bad) {
       make()
-      expect([what, (await fetch(`${base}/api/bot/alphabot/avatar`)).status]).toEqual([what, 404])
+      expect([what, (await fetch(`${base}/api/bot/alphabot/avatar`)).status]).toEqual([what, 204])
     }
   })
 
@@ -254,7 +261,7 @@ describe('use default', () => {
     expect(await r.json()).toEqual({ ok: true, moved: true })
     expect(existsSync(join(dir, AVATAR_FILE))).toBe(false)
     expect(holds(join(dir, AVATAR_ASIDE), file)).toBe(true)
-    expect((await fetch(`${base}/api/bot/gammabot/avatar`)).status).toBe(404)
+    expect((await fetch(`${base}/api/bot/gammabot/avatar`)).status).toBe(204)
     // Again: nothing to move.
     expect(await (await post(`${base}/api/bot/gammabot/avatar/reset`, '{}', { 'content-type': 'application/json' })).json()).toEqual({ ok: true, moved: false })
     expect(existsSync(join(dir, AVATAR_ASIDE))).toBe(true)
@@ -274,5 +281,5 @@ test('a symlinked avatar.vrm that leads out of the bot: served only if it is a r
   writeFileSync(join(root, 'secret.txt'), 'not for the page')
   symlinkSync(join(root, 'secret.txt'), join(dir, AVATAR_FILE))
   const base = await up()
-  expect((await fetch(`${base}/api/bot/alphabot/avatar`)).status).toBe(404)
+  expect((await fetch(`${base}/api/bot/alphabot/avatar`)).status).toBe(204)
 })

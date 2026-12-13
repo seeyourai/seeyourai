@@ -18,7 +18,7 @@ export async function hasPictureImage(bot: string): Promise<boolean> {
   if (bot.includes('@')) return false
   try {
     const res = await fetch(`${pictureImageUrl(bot)}?stored=1`, { method: 'HEAD', cache: 'no-store' })
-    return res.ok
+    return res.status === 200
   } catch {
     return false
   }

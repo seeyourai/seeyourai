@@ -53,6 +53,12 @@ const { Form } = (await ui('views/NewBotView.tsx')) as { Form: (p: { settled?: o
 const markup = (settled?: object) => renderToStaticMarkup(createElement(Form, { settled }))
 const switches = (h: string) => [...h.matchAll(/<button[^>]*role="switch"[^>]*>/g)].map(m => m[0])
 
+test('a created agent that did not start links to its Settings', async () => {
+  const { StoppedAfterCreate } = await ui('views/NewBotView.tsx') as { StoppedAfterCreate: (p: { name: string }) => import('react').ReactElement }
+  const html = renderToStaticMarkup(createElement(StoppedAfterCreate, { name: 'helperbot' }))
+  expect(html).toMatch(/Start or remove it on <a[^>]*href="\/bot\/helperbot\/settings"[^>]*>its page<\/a>\./)
+})
+
 test('New bot: the same fields, ids and defaults on the shared components', () => {
   const h = markup()
   for (const id of ['nb-name', 'nb-purpose']) expect(h).toContain(`id="${id}"`)

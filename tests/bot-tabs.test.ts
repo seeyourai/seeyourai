@@ -15,7 +15,7 @@ const ui = (f: string) => import(`../src/ui/${f}`)
 type Route = { kind: string; tab: string; bot?: string; botTab?: string; path?: string }
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Route }
 const { BotBackToChat } = (await ui('components/BotTabs.tsx')) as { BotBackToChat: (p: { bot: string; tab: BotTab }) => ReactElement }
-type MenuConfig = { bot: string; tab: BotTab; remote?: boolean; disabled?: boolean; terminalAllowed?: boolean }
+type MenuConfig = { bot: string; tab: BotTab; remote?: boolean; disabled?: boolean; terminalAllowed?: boolean; onStartClone?: () => void; onArchivedClones?: () => void }
 const { BotPageMenu } = (await ui('components/BotPageMenu.tsx')) as {
   BotPageMenu: (p: MenuConfig) => ReactElement | null
 }
@@ -114,6 +114,19 @@ describe('the agent menu and sub-view bar', () => {
       expect(parseRoute(href)).toMatchObject({ kind: 'bot', bot, botTab: 'board' })
       expect(boardViewOf(href)).toBe('timeline')
       expect(boardViewOf(boardViewHref(bot, 'board'))).toBe('board')
+    }
+  })
+  test('the agent menu puts Archived clones beside Start a clone even away from Chat', () => {
+    function cloneActions(node: ReactNode): string[] {
+      return Children.toArray(node).flatMap(child => {
+        if (!isValidElement<{ 'data-testid'?: string; children?: ReactNode }>(child)) return []
+        const id = child.props['data-testid']
+        return id === 'menu-start-clone' || id === 'menu-archived-clones' ? [id] : cloneActions(child.props.children)
+      })
+    }
+    for (const tab of ['chat', 'settings'] as const) {
+      const menu = BotPageMenu({ bot: 'helperbot', tab, onStartClone() {}, onArchivedClones() {} })
+      expect(cloneActions(menu)).toEqual(['menu-start-clone', 'menu-archived-clones'])
     }
   })
   test('the chat menu includes the current agent’s terminal only with confirmed access', () => {

@@ -34,12 +34,23 @@ describe('clones in the sidebar', () => {
 const ui = (file: string) => import(`../src/ui/${file}`)
 
 describe('saved clone chats', () => {
-  test('the agent offers archived clones and each row shows its task, end time, reason and chat link', async () => {
-    const { BotInstances, ArchivedCloneList } = await ui('components/BotInstances.tsx') as {
-      BotInstances: (props: { bot: string }) => ReactElement
+  test('the chat shows clone links only when there are running or archived clones', async () => {
+    const { CloneLinks } = await ui('components/BotInstances.tsx') as {
+      CloneLinks: (props: { bot: string; running: object[]; archivedCount: number }) => ReactElement | null
+    }
+    const { Dialog } = await ui('components/ui/dialog.tsx')
+    const html = (running: object[], archivedCount: number) => renderToStaticMarkup(createElement(Dialog, {}, createElement(CloneLinks, { bot: 'helperbot', running, archivedCount })))
+    expect(html([], 0)).toBe('')
+    expect(html([], 1)).toContain('Archived clones')
+    expect(html([{ agent: 'helperbot', id: 'i-00000001', state: 'running' }], 0)).toContain('1 clone running')
+    expect(html([{ agent: 'helperbot', id: 'i-00000001', state: 'running' }], 0)).toContain('Archived clones')
+  })
+
+  test('each archived clone shows its task, end time, reason and chat link', async () => {
+    const { ArchivedCloneList } = await ui('components/BotInstances.tsx') as {
       ArchivedCloneList: (props: { clones: Record<string, unknown>[] }) => ReactElement
     }
-    expect(renderToStaticMarkup(createElement(BotInstances, { bot: 'helperbot' }))).toContain('Archived clones')
+    expect(renderToStaticMarkup(createElement(ArchivedCloneList, { clones: [] }))).toContain('No archived clones yet.')
     const ended = '2026-12-11T12:00:00.000Z'
     const html = renderToStaticMarkup(createElement(ArchivedCloneList, { clones: [{
       agent: 'helperbot', id: 'i-00000001', task: 'Sort\n notes', ended: Date.parse(ended), endReason: 'done (blocked)',

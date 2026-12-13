@@ -31,6 +31,7 @@ import { TooltipProvider } from './ui/tooltip.tsx'
 
 // Where the header says you are: the page, or the bot's name on its page.
 function currentLabel(route: Route): string {
+  if (route.unknown) return 'Page not found'
   if (route.kind === 'new') return 'New agent'
   if (route.kind === 'bot') return route.bot ?? 'Agent'
   if (route.kind === 'task') return route.task ?? 'Card'

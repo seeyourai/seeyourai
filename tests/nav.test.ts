@@ -137,6 +137,21 @@ describe('no bottom tab bar', () => {
   // Talk reads browser-only stores, so the page cannot be drawn to a string; the layout around it can.
   const layout = (href: string) => at(href, () => renderToStaticMarkup(createElement(AppLayout, { route: parseRoute(href), signOut: null })))
 
+  test.each(['/settings', '/account'])('%s shows a not-found page with links back into the dashboard', href => {
+    const html = draw(href)
+    expect(html).toContain('<h1 class="m-0 text-lg font-semibold">Page not found</h1>')
+    expect(html).not.toContain('Welcome')
+    const links = html.match(/<nav aria-label="Dashboard pages"[^>]*>(.*?)<\/nav>/)?.[1] ?? ''
+    expect(links).toMatch(/href="\/"[^>]*>Home<\/a>/)
+    expect(links).toMatch(/href="\/machines"[^>]*>Computers<\/a>/)
+    expect(links).toMatch(/href="\/access"[^>]*>Sign-in &amp; devices<\/a>/)
+  })
+
+  test('the sidebar Account row links to Sign-in & devices', () => {
+    expect(layout('/')).toMatch(/<a[^>]*aria-label="Account"[^>]*href="\/access"/)
+    expect(parseRoute('/access')).toMatchObject({ kind: 'tab', tab: 'access' })
+  })
+
   const ROUTES = [
     '/', '/new', '/new?made=helperbot', '/setup', '/setup?on=ollama', '/nowhere', '/agenda', '/schedules/alpha/plant-check',
     '/bot/helperbot', '/bot/helperbot/chat', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory?path=notes', '/bot/helperbot/settings',
@@ -315,11 +330,10 @@ describe('the phone menu', () => {
     expect(html).not.toContain('menu-i sub')
     expect(html.indexOf('Schedules')).toBeLessThan(html.indexOf('menu-label'))
     expect(html.indexOf('menu-label')).toBeLessThan(html.indexOf('Notifications'))
-    // Every row has the same class, so the same indent.
-    const rows = [...html.matchAll(/<a [^>]*?class="([^"]*)"/g)].map(m => m[1]!.replace(' on', ''))
+    // Every link has the same indent, including Account alongside its actions button.
+    const rows = [...html.matchAll(/<a [^>]*?class="([^"]*)"/g)].map(m => m[1]!.split(' '))
     expect(rows.length).toBeGreaterThan(5)
-    expect(new Set(rows).size).toBe(1)
-    expect([...rows][0]).toContain('menu-i')
+    for (const row of rows) expect(row).toEqual(expect.arrayContaining(['menu-i', 'px-3']))
   })
 
   test('draws every row as a link, the current one marked, and a count on its row', () => {
@@ -335,7 +349,8 @@ describe('the phone menu', () => {
     expect(html.endsWith('Reload</span></button></nav>')).toBe(true)
     // The count is a shared Badge.
     expect(html).toMatch(/data-slot="badge" data-variant="count" class="[^"]*menu-badge[^"]*" aria-label="4 waiting"/)
-    expect(html.split('<button').length - 1).toBe(4) // Back, Forward, Reload + the Account row
+    expect(html.split('<button').length - 1).toBe(3) // Back, Forward and Reload
+    expect(html).toMatch(/<a[^>]*aria-label="Account"[^>]*href="\/access"/)
     expect(renderToStaticMarkup(createElement(MenuPanel, { items: at('/'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))).not.toContain('menu-badge')
   })
 })
@@ -365,11 +380,11 @@ describe('Back, Forward and Reload', () => {
 
   test('are the last three rows, in that order, each a button', () => {
     const html = renderToStaticMarkup(createElement(MenuPanel, { items: menuItems({ kind: 'tab', tab: 'home' }), id: 'm', actions: none }))
-    expect(html.split('<button').length - 1).toBe(4) // Back, Forward, Reload + the Account row
+    expect(html.split('<button').length - 1).toBe(3)
     expect(html).toMatch(/>Back<\/span><\/button><button[^>]*><span[^>]*>→<\/span><span class="l[^"]*">Forward<\/span><\/button><button[^>]*><span[^>]*>↻<\/span><span class="l[^"]*">Reload<\/span><\/button><\/nav>$/)
     // Shared Buttons, 44px rows, still carrying the marker class.
     expect(html.split('data-slot="button"').length - 1).toBe(html.split('menu-i ').length - 1)
-    // The places and pages above them are links (the Account row, a button, sits among them under Other).
+    // The places and pages above them are links.
     expect(html.lastIndexOf('</a>')).toBeLessThan(html.indexOf('>Back<'))
   })
 

@@ -181,10 +181,11 @@ class AppUpdater(context: Context, private val server: String) : AppUpdates {
         val (latestUrl, _) = updateUrls(server) ?: return null
         val h = open(latestUrl)
         try {
-            if (h.responseCode == 404) return null // the dashboard offers no build
+            if (h.responseCode == 404) return null // older dashboards answer 404 when no build is offered
             if (h.responseCode != 200) throw IOException("the dashboard answered ${h.responseCode}")
             val text = h.inputStream.use { i -> String(readAtMost(i, 64 * 1024), Charsets.UTF_8) }
             val o = JSONObject(text)
+            if (o.opt("available") == false) return null
             val map = o.keys().asSequence().associateWith { k -> o.opt(k).takeUnless { it == JSONObject.NULL } }
             return parseLatest(map) ?: throw IOException("the dashboard's latest.json is not usable")
         } finally {
