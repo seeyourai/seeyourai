@@ -22,6 +22,7 @@ import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { cloneHref, isCloneDiagnostic } from '../lib/jobs/clone-chat.ts'
+import { cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
 import { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
@@ -119,7 +120,7 @@ export interface InstanceDeps {
 }
 
 export interface InstanceService {
-  start(o: { agent: string; task: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
+  start(o: { agent: string; task: string; title?: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
   list(o?: { agent?: string; all?: boolean; recent?: boolean }): Promise<Instance[]>
   get(id: string): Promise<Instance | null>
   end(id: string, o?: { reason?: string; by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
@@ -131,7 +132,7 @@ export interface InstanceService {
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string }
+interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string }
 const TASK_MAX = 2000
 /** Ended instances keep their run files and appear in the CLI's list for one day. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
@@ -242,10 +243,11 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   /** The card: on the agent's own board, in In Progress when the board has it. */
   async function openCard(inst: Instance, agentDir: string): Promise<void> {
     const { id, agent, task } = inst
+    const title = cloneTitle(inst)
     try {
       const board = await loadBoard(agentDir, agent)
       const lane = inProgressLane(board.statuses)
-      const ch = await changeBoard(agentDir, { action: 'add', title: `Instance ${id}: ${task.slice(0, 80)}`, description: `${task}\n\nInstance ${id}, talk to it at ${inst.address} or in its dashboard thread.`, ...(lane ? { status: lane } : {}), why: 'an instance was started for this' }, new Date(now()), author(inst), { bot: agent, by: 'bot' })
+      const ch = await changeBoard(agentDir, { action: 'add', title: `Instance ${id}: ${title}`, description: `${task}\n\nInstance ${id}, talk to it at ${inst.address} or in its dashboard thread.`, ...(lane ? { status: lane } : {}), why: 'an instance was started for this' }, new Date(now()), author(inst), { bot: agent, by: 'bot' })
       const cid = /^added (\S+) "/.exec(ch.summary)?.[1]
       if (cid) inst.card = { id: cid, bot: agent }
     } catch (e) { log(`${id}: no card: ${e instanceof Error ? e.message : String(e)}`) }
@@ -269,10 +271,11 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (a.tier !== undefined || a.forkSession !== undefined) return { ok: false as const, error: 'an instance on another computer takes neither --tier nor --fork-session yet' }
     if (a.tool !== undefined && parseInstanceTool(a.tool) !== 'claude') return { ok: false as const, error: 'an instance on another computer runs on Claude Code' }
     const runner = a.runner === 'agent-sdk' ? ('agent-sdk' as const) : undefined
+    const ttl = oneLine(a.title ?? '')
     const limits = runner === 'agent-sdk' ? jobLimits({ decl: info.declared, owner: await readOwnerLimits(o.home) }) : undefined
     const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
-    const inst: Instance = { id, agent, task, base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, tool: 'claude', remote: { worker: on, job: '', after: 0 }, questions: [] }
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, tool: 'claude', remote: { worker: on, job: '', after: 0 }, questions: [] }
     await openCard(inst, info.dir)
     // The record is saved BEFORE the job exists: a job is never open without an instance that owns it (the tick cancels any that is).
     let jobId = ''
@@ -298,7 +301,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       await cardBack(inst, info.dir)
       return { ok: false as const, error: why }
     }
-    await appendMessage(o.home, agent, inst.thread, 'out', `Instance ${id} started on ${on} for: ${task}`).catch(() => {})
+    await appendMessage(o.home, agent, inst.thread, 'out', cloneStartedLine(cloneTitle(inst), on)).catch(() => {})
     await cardNote(inst, `Started instance ${id} on ${on}. Open its chat at ${cloneHref(agent, id)} or reach it by mail at ${inst.address}. It runs Claude Code with its own sign-in and a snapshot of brain ${base.slice(0, 12)}.${a.outside ? ` Its proposals are held because it works on input from ${a.outside}.` : ''}`)
     return { ok: true as const, instance: inst, command: [] as string[] }
   }
@@ -338,6 +341,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   async function startLocked(a: StartArgs) {
     const agent = a.agent.trim()
     const task = oneLine(a.task)
+    const ttl = oneLine(a.title ?? '')
     if (!agent) return { ok: false as const, error: 'name the agent: seeyourai instance start <agent> --task "…"' }
     if (!task) return { ok: false as const, error: 'say what it is for: --task "…"' }
     if (task.length > TASK_MAX) return { ok: false as const, error: `the task is over ${TASK_MAX} characters: shorten it` }
@@ -374,7 +378,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const session = instanceSession(agent, id)
-    const inst: Instance = { id, agent, task, base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), tool, ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), questions: [] }
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), tool, ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), questions: [] }
 
     await openCard(inst, info.dir)
 
@@ -385,7 +389,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     await mkdir(bridge, { recursive: true, mode: 0o700 })
     await registerMailbox(o.home, inst.address)
     await createThread(o.home, agent, inst.thread)
-    await appendMessage(o.home, agent, inst.thread, 'out', `Instance ${id} started for: ${task}`).catch(() => {})
+    await appendMessage(o.home, agent, inst.thread, 'out', cloneStartedLine(cloneTitle(inst))).catch(() => {})
 
     const toolServer = toolServerCommand({ runDir: dir, argv: [...selfRun(), 'internal', 'job-tools'], bridgeDir: bridge })
     const args = tool === 'claude'

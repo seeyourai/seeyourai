@@ -6,6 +6,7 @@
 // The list is read-only for any admitted caller of the dashboard; ending is a shell-level action
 // (it stops a process), so it is the owner's hand and no one else's.
 
+import { cloneTitle } from '../lib/jobs/instance-title.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { callerIsInstance, callerIsJob } from '../lib/jobs/job-caller.ts'
 import type { InstanceService } from './instances.ts'
@@ -53,7 +54,7 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (str('tier') && !isOwner) return no('a tier is the owner\'s to choose', 403)
     // A clone on the Agent SDK is billed to an API key: only the owner starts one (docs/WORKERS.md), never an agent for itself.
     if (str('runner') && str('runner') !== 'claude-code' && !isOwner) return no('a clone billed to an API key (Agent SDK) is the owner\'s to start', 403, { reason: 'owner-only' })
-    const r = await o.instances.start({ agent: str('agent'), task: str('task'), ...(str('on') ? { on: str('on') } : {}), ...(str('tier') ? { tier: str('tier') } : {}), ...(str('tool') ? { tool: str('tool') } : {}), ...(str('runner') ? { runner: str('runner') } : {}), ...(ownerSessionRefusal(ctx) === null ? {} : { outside: 'agent' }) })
+    const r = await o.instances.start({ agent: str('agent'), task: str('task'), ...(str('title') ? { title: str('title') } : {}), ...(str('on') ? { on: str('on') } : {}), ...(str('tier') ? { tier: str('tier') } : {}), ...(str('tool') ? { tool: str('tool') } : {}), ...(str('runner') ? { runner: str('runner') } : {}), ...(ownerSessionRefusal(ctx) === null ? {} : { outside: 'agent' }) })
     if (!r.ok) return no(r.error, 409)
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: INSTANCE ${r.instance.id} of ${r.instance.agent} started ${str('on') ? `on ${str('on')}` : 'on this computer'} by ${ownerSessionRefusal(ctx) === null ? 'the owner' : `the agent ${r.instance.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
     return Response.json({ ok: true, instance: r.instance }, { status: 201, ...nostore })
@@ -62,7 +63,7 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (req.method !== 'GET') return no('GET only', 405)
     const agent = url.searchParams.get('agent') ?? undefined
     const list = await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1', recent: url.searchParams.get('recent') === '1' })
-    return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), instances: list.map(i => ({ id: i.id, agent: i.agent, task: i.task, state: i.state, created: i.created, ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
+    return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), instances: list.map(i => ({ id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
   }
   const m = /^\/api\/instances\/([^/]+)\/(end|say)$/.exec(p)
   if (!m) return no('not found', 404)

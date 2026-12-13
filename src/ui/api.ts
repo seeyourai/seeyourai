@@ -1228,7 +1228,7 @@ import type { AccessInfo } from './access-banner.ts'
 export type { AccessInfo }
 export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean; approvedDevice?: boolean }
 
-export interface InstanceBrief { id: string; agent: string; task: string; state: 'running' | 'ended'; created: number; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string }
+export interface InstanceBrief { id: string; agent: string; task: string; /** Its short name (always sent by the server). */ title?: string; state: 'running' | 'ended'; created: number; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string }
 
 export const api = {
   /** The running instances (copies you can talk to) of an agent. */
@@ -1237,7 +1237,7 @@ export const api = {
   /** Every running clone of every agent (the left list's rows). */
   allInstances: () => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>('/api/instances'),
   /** The owner's Start a clone: on a worker (`on`), or on this computer (with an optional tier). */
-  startInstance: (body: { agent: string; task: string; on?: string; tier?: string; tool?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ ok: true; instance: InstanceBrief }>('/api/instances', body),
+  startInstance: (body: { agent: string; task: string; title?: string; on?: string; tier?: string; tool?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ ok: true; instance: InstanceBrief }>('/api/instances', body),
   /** The owner's End button. */
   endInstance: (id: string) => postJSON<{ ok: true; id: string }>(`/api/instances/${encodeURIComponent(id)}/end`, {}),
   /** A message typed to an instance: sent in its own thread, which the dashboard types into its pane. */

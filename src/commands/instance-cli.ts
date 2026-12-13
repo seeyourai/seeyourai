@@ -1,12 +1,13 @@
 // `seeyourai instance <verb>`: copies of an agent you can talk to (lib/jobs/instance.ts).
 //
-//   start [AGENT] --task "…" [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only)
+//   start [AGENT] --task "…" [--title "short name"] [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only)
 //   list [--agent A] [--all]                        the running ones (--all: ended too)
 //   end ID                                          stop its pane and mark it ended
 //
 // It works on this computer's own files and tmux, like `seeyourai board`: whoever can run it has the shell
 // already. The dashboard's End button is the owner-gated route (commands/instance-routes.ts).
 
+import { cloneTitle } from '../lib/jobs/instance-title.ts'
 import { INSTANCE_TOOL_LABEL } from '../lib/jobs/instance-tool.ts'
 import { instanceAge } from '../lib/jobs/instance.ts'
 import { callerInstance, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
@@ -22,11 +23,11 @@ export interface InstanceCliDeps {
   service: InstanceService
   instanceCaller?: InstanceCallerDeps
   /** Start one on a worker computer, as the owner signed in at the terminal: it goes through the dashboard service, which holds the jobs. */
-  startRemoteAsOwner?: (body: { agent: string; task: string; on: string; tool?: string }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
+  startRemoteAsOwner?: (body: { agent: string; task: string; title?: string; on: string; tool?: string }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
   /** End its own copy on a worker, as the agent itself. */
   endRemoteAsAgent?: (id: string, bot: string) => Promise<{ ok: true } | { ok: false; error: string }>
   /** The same, as the agent itself starting a copy of ITSELF (no sign-in: the dashboard checks it is that agent calling from this computer). */
-  startRemoteAsAgent?: (body: { agent: string; task: string; on: string; tool?: string; bot: string }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
+  startRemoteAsAgent?: (body: { agent: string; task: string; title?: string; on: string; tool?: string; bot: string }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
   /** Where a copy would go when --on is left out: the router's pick, or null when it could not say (then it starts here, as before). */
   place?: () => Promise<{ computer: string; local: boolean; line: string } | null>
   /** End one that runs on a worker, as the owner signed in at the terminal (through the dashboard service, which holds its job). */
@@ -58,7 +59,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     const caller = d.env.SEEYOURAI_INSTANCE ? 'clone' : await callerInstance(process.pid, d.home, d.instanceCaller)
     if (caller === 'unknown') { out('refused: a clone is running and this caller could not be traced (end it, or wait for the tick to notice it is gone)'); return 1 }
     if (caller !== 'no') { out('a clone cannot start a clone'); return 1 }
-    const p = parse(rest, ['task', 'fork-session', 'tool', 'tier', 'on'], [])
+    const p = parse(rest, ['task', 'title', 'fork-session', 'tool', 'tier', 'on'], [])
     if (typeof p === 'string') { out(p); return 2 }
     let agent = p.pos[0]
     if (!agent) {
@@ -77,11 +78,12 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       // An agent starts a copy of itself with its own hand; anyone else is the owner, signed in at this terminal.
       const own = !!d.env.BOT_NAME && d.env.BOT_NAME === agent && !!d.startRemoteAsAgent
       if (!own && !d.startRemoteAsOwner) { out('this build cannot start an instance on another computer from here'); return 1 }
-      const body = { agent, task: p.v.task ?? '', on, ...(p.v.tool ? { tool: p.v.tool } : {}) }
+      const body = { agent, task: p.v.task ?? '', ...(p.v.title ? { title: p.v.title } : {}), on, ...(p.v.tool ? { tool: p.v.tool } : {}) }
       const rr = own ? await d.startRemoteAsAgent!({ ...body, bot: agent }) : await d.startRemoteAsOwner!(body)
       if (!rr.ok) { out(rr.error); return 1 }
       if (sent) out(sent)
       out(`Started instance ${rr.instance.id} of ${rr.instance.agent} on ${on}.`)
+      out(`  title:   ${cloneTitle(rr.instance)}`)
       out(`  task:    ${rr.instance.task}`)
       out(`  mail:    ${rr.instance.address}`)
       out(`  thread:  ${rr.instance.thread} (the agent's chat in the dashboard)`)
@@ -89,11 +91,12 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       out(`End it with: seeyourai instance end ${rr.instance.id} (it stops on ${on} within a poll). Steer it: seeyourai job say ${rr.instance.id} "..."`)
       return 0
     }
-    const r = await d.service.start({ agent, task: p.v.task ?? '', ...(p.v['fork-session'] ? { forkSession: p.v['fork-session'] } : {}), ...(p.v.tool ? { tool: p.v.tool } : {}), ...(p.v.tier ? { tier: p.v.tier } : {}) })
+    const r = await d.service.start({ agent, task: p.v.task ?? '', ...(p.v.title ? { title: p.v.title } : {}), ...(p.v['fork-session'] ? { forkSession: p.v['fork-session'] } : {}), ...(p.v.tool ? { tool: p.v.tool } : {}), ...(p.v.tier ? { tier: p.v.tier } : {}) })
     if (!r.ok) { out(r.error); return 1 }
     const i = r.instance
     out(`Started instance ${i.id} of ${i.agent}.`)
     out(`  tool:    ${INSTANCE_TOOL_LABEL[i.tool ?? 'claude']}${i.tier ? ` (${i.tier} tier${i.model ? `, ${i.model}` : ''})` : ''}`)
+    out(`  title:   ${cloneTitle(i)}`)
     out(`  task:    ${i.task}`)
     out(`  base:    ${i.base}`)
     out(`  mail:    ${i.address}`)
@@ -127,6 +130,6 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     out(`Ended instance ${id}.`)
     return 0
   }
-  out('usage: seeyourai instance start [AGENT] --task "…" [--tool T | --tier T] [--fork-session ID] [--on WORKER] | list [--agent A] [--all] | end ID')
+  out('usage: seeyourai instance start [AGENT] --task "…" [--title "short name"] [--tool T | --tier T] [--fork-session ID] [--on WORKER] | list [--agent A] [--all] | end ID')
   return verb ? 2 : 0
 }

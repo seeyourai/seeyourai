@@ -225,6 +225,7 @@ export interface Job {
 export interface JobClone {
   id: string
   task: string
+  title?: string
   session: string
   address: string
   thread: string

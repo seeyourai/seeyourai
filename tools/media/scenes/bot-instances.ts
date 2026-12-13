@@ -10,7 +10,7 @@ const READY = { bot: 'helperbot', state: 'ready', detail: 'It is running and can
 const INSTANCES = {
   isOwner: true, now: NOW,
   instances: [
-    { id: 'i-3f9a1c20', agent: 'helperbot', task: 'Sort the tomato notes into one plan for the spring beds', state: 'running', created: NOW - 12 * 60_000, address: 'helperbot+i-3f9a1c20', thread: 'i-3f9a1c20', card: 'HELP-7' },
+    { id: 'i-3f9a1c20', agent: 'helperbot', title: 'Tomato notes: one plan for the spring beds', task: 'Sort the tomato notes into one plan for the spring beds. Sources: the notes folder, the seed order and the garden calendar. Rules: keep every variety name as written, never delete a note, list questions for helperbot at the end. Report the plan as one page with a bed-by-bed table.', state: 'running', created: NOW - 12 * 60_000, address: 'helperbot+i-3f9a1c20', thread: 'i-3f9a1c20', card: 'HELP-7' },
     { id: 'i-9c04be71', agent: 'helperbot', task: 'Check the seed order against the garden calendar', state: 'running', on: 'demo-linux', created: NOW - 95 * 60_000, address: 'helperbot+i-9c04be71', thread: 'i-9c04be71', card: 'HELP-9' },
   ],
 }
@@ -42,13 +42,14 @@ export const scenes: Scene[] = [
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),
-  shot('clone-chat-phone', 'One clone\'s own chat on a phone: named "helperbot · clone i-3f9a" with a clone badge, "A clone of helperbot, which is in charge", and its task', 'chat-ticks', {
+  shot('clone-chat-phone', 'One clone\'s own chat on a phone: named "helperbot · clone i-3f9a" with a clone badge, "A clone of helperbot, which is in charge", its short title, and a closed Brief disclosure (the long brief stays out of the way)', 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [390, 844],
-    ready: `!!document.querySelector('[data-testid="clone-task"]') && document.body.innerText.includes('sunny beds')`,
+    ready: `!!document.querySelector('[data-testid="clone-brief"]') && document.querySelector('[data-testid="clone-brief"]').open === false && document.body.innerText.includes('sunny beds')`,
     answer: {
       '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES,
       '**/api/chat/helperbot/threads/i-3f9a1c20*': { messages: [
-        { id: 'c1', direction: 'out', ts: '2026-12-02T14:42:00Z', text: 'Hello. I am a clone of helperbot, working on the tomato notes. I will report back to helperbot when the plan is done.' },
+        { id: 'c0', direction: 'out', ts: '2026-12-02T14:41:00Z', text: 'Clone started: Tomato notes: one plan for the spring beds' },
+        { id: 'c1', direction: 'out', ts: '2026-12-02T14:42:00Z', text: 'Hi, I am a clone of helperbot, working on the tomato notes plan. Where would you like to start?' },
         { id: 'c2', direction: 'in', ts: '2026-12-02T14:47:00Z', text: 'Which beds are you planning first?' },
         { id: 'c3', direction: 'out', ts: '2026-12-02T14:48:00Z', text: 'The two sunny beds by the fence. Helperbot decides anything beyond that.' },
       ] },

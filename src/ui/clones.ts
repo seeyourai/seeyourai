@@ -2,9 +2,11 @@
 // task. Everywhere one shows it is marked a clone and is never the agent itself; the original is in charge.
 // Pure, so the tests compile it. Internal names (instance, routes) stay.
 
+import { cloneTitle } from '../lib/jobs/instance-title.ts'
+
 export { cloneHref } from '../lib/jobs/clone-chat.ts'
 
-export interface CloneFacts { id: string; agent: string; task: string; card?: string; state?: string }
+export interface CloneFacts { id: string; agent: string; task: string; title?: string; card?: string; state?: string }
 
 /** The clones under each agent, in the order given (oldest first is the list's order); agents with none are absent. */
 export function groupClones<C extends { agent: string }>(clones: readonly C[]): Map<string, C[]> {
@@ -19,10 +21,10 @@ export const cloneName = (c: Pick<CloneFacts, 'id' | 'agent'>): string => `${c.a
 /** i-063dabcd -> i-063d: enough to tell clones of one agent apart. */
 export const shortId = (id: string): string => (/^i-[a-f0-9]{8}$/.test(id) ? id.slice(0, 6) : id)
 
-/** The row's one line: its card when it has one, else its task. */
-export function cloneLine(c: Pick<CloneFacts, 'task' | 'card'>): string {
-  const task = c.task.replace(/\s+/g, ' ').trim()
-  return c.card ? `${c.card}${task ? ` · ${task}` : ''}` : task
+/** The row's one line: its card when it has one, else its title (never the long brief). */
+export function cloneLine(c: Pick<CloneFacts, 'task' | 'title' | 'card'>): string {
+  const title = cloneTitle(c)
+  return c.card ? `${c.card}${title ? ` · ${title}` : ''}` : title
 }
 
 /** The quiet line on the agent's own chat: '2 clones running', nothing when none. */

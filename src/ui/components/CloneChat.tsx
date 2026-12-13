@@ -8,9 +8,10 @@ import { api } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { useChatThread } from '../useChatThread.ts'
 import { botTabHref, taskHref } from '../bot-tabs.ts'
-import { cloneLine, cloneName, cloneSpeaker } from '../clones.ts'
+import { cloneName, cloneSpeaker } from '../clones.ts'
 import { cloneComputer, computerHref } from '../computer-page.ts'
 import { computerLabel } from '../../lib/jobs/run-record.ts'
+import { cloneTitle } from '../../lib/jobs/instance-title.ts'
 import { instanceAge } from '../../lib/jobs/instance-age.ts'
 import { isCloneDiagnostic } from '../../lib/jobs/clone-chat.ts'
 import type { ChatSender } from './ChatThread.tsx'
@@ -51,7 +52,13 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
             A clone of <Link to={botTabHref(bot, 'chat')}>{bot}</Link>, which is in charge.
             {clone && <> {instanceAge(clone, q.data!.now)} old · on <Link to={computerHref(cloneComputer(clone))} data-testid="clone-computer">{computerLabel(cloneComputer(clone))}</Link>{clone.card && <> · <Link to={taskHref(bot, clone.card)}>card {clone.card}</Link></>}</>}
           </p>
-          {clone && <p className="m-0 mt-0.5 text-sm [overflow-wrap:anywhere]" data-testid="clone-task">{cloneLine({ task: clone.task })}</p>}
+          {clone && <p className="m-0 mt-0.5 truncate text-sm font-medium" data-testid="clone-title" title={cloneTitle(clone)}>{cloneTitle(clone)}</p>}
+          {clone && clone.task.trim() && cloneTitle(clone) !== clone.task.trim() && (
+            <details className="mt-1 text-xs text-muted-foreground" data-testid="clone-brief">
+              <summary className="cursor-pointer select-none">Brief</summary>
+              <p className="m-0 mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]" data-testid="clone-task">{clone.task}</p>
+            </details>
+          )}
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
