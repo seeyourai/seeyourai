@@ -22,7 +22,7 @@ export function CloneTerminal({ id, computer }: { id: string; computer?: string 
       <pre
         ref={box}
         onScroll={e => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }}
-        className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre rounded-md border bg-black p-2 font-mono text-xs leading-snug text-neutral-100"
+        className="m-0 min-h-[60vh] flex-1 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border bg-black p-2 font-mono text-[11px] leading-snug text-neutral-100 sm:text-xs"
         tabIndex={0}
         aria-label="Clone terminal (read only)"
         data-testid="clone-terminal-pane"
