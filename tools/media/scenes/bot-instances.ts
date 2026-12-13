@@ -11,7 +11,7 @@ const INSTANCES = {
   isOwner: true, now: NOW,
   instances: [
     { id: 'i-3f9a1c20', agent: 'helperbot', task: 'Sort the tomato notes into one plan for the spring beds', state: 'running', created: NOW - 12 * 60_000, address: 'helperbot+i-3f9a1c20', thread: 'i-3f9a1c20', card: 'HELP-7' },
-    { id: 'i-9c04be71', agent: 'helperbot', task: 'Check the seed order against the garden calendar', state: 'running', created: NOW - 95 * 60_000, address: 'helperbot+i-9c04be71', thread: 'i-9c04be71', card: 'HELP-9' },
+    { id: 'i-9c04be71', agent: 'helperbot', task: 'Check the seed order against the garden calendar', state: 'running', on: 'demo-linux', created: NOW - 95 * 60_000, address: 'helperbot+i-9c04be71', thread: 'i-9c04be71', card: 'HELP-9' },
   ],
 }
 
@@ -33,7 +33,7 @@ export const scenes: Scene[] = [
       await page.waitForFunction(`document.body.innerText.includes('rain barrels') && document.getAnimations().every(a => a.playState !== 'running')`)
     },
   }),
-  shot('clones-sidebar-phone', 'The phone\'s Menu open: the agent with two clones as indented rows under it, each marked "clone" with its card and task', 'chat-ticks', {
+  shot('clones-sidebar-phone', 'The phone\'s Menu open: the agent with two clones as indented rows under it, each its card and task, with a quiet "Clone" line that names the computer when it runs on another one (demo-linux)', 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [390, 844], ready: drawn,
     answer: { '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES },
     act: async page => {
