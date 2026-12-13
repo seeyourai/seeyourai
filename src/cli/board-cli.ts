@@ -28,7 +28,7 @@ const board: Command = {
     '  seeyourai board summary [--json]            [whole computer] what is going on across every agent and computer: in progress, done in the last 24 hours, waiting on you',
     '  seeyourai board usage <id> [--json]         [this agent\'s folder] what a card cost in LLM use: tokens and dollars over its jobs and own turns (equivalent API cost at list prices)',
     '  seeyourai board usage --rebuild-turns [--bot NAME]   rewrite an agent\'s own-turn usage lines from its transcripts with the current card attribution (jobs untouched; the owner, or the agent itself)',
-    '  seeyourai board usage [--by agent|label|model] [--since 7d] [--outliers] [--json]   averages (mean, median, p90, total) and outliers; an agent reads its own board, the owner every board',
+    '  seeyourai board usage [--by agent|label|model|where] [--since 7d] [--outliers] [--json]   averages (mean, median, p90, total) and outliers; --by where: each agent\'s own session, clones and workers, with host and cost; an agent reads its own board, the owner every board',
     '  seeyourai board show <id>                   [this agent\'s folder] one card in full',
     '  seeyourai board add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L] [--link URL]   [this agent\'s folder] a new card (--link repeats)',
     '  seeyourai board start <id> [--as WORKER]    [this agent\'s folder] move a card to In Progress and assign it to you (or WORKER): only the one you are working on',

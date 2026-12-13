@@ -15,7 +15,7 @@ import { Panel, Stat } from '../components/basics.tsx'
 import { CostTimeline } from '../components/CostTimeline.tsx'
 import { Card, CardContent } from '@/components/ui/card'
 import { Bar } from '../components/Bar.tsx'
-import { CardUsageTables } from '../components/CardUsageTables.tsx'
+import { CardUsageTables, WhereTables } from '../components/CardUsageTables.tsx'
 import { Section } from '../components/Section.tsx'
 import { PlansSection } from '../components/PlansSection.tsx'
 
@@ -108,6 +108,12 @@ function CardUsage() {
   return <Panel state={state} what="Reading card usage">{r => <CardUsageTables byLabel={r.byLabel} byAgent={r.byAgent} plans={r.plans} />}</Panel>
 }
 
+/** Where the work ran, per agent. Its own read: a failure shows its own error. */
+function WhereUsage() {
+  const state = usePoll(() => api.boardUsage('where'), 60_000)
+  return <Panel state={state} what="Reading where the work ran">{r => <WhereTables report={r} />}</Panel>
+}
+
 /** The plan meter per Claude account. Its own read: a failure shows its own error. */
 function Plans() {
   const state = usePoll(() => api.planMeter(), 60_000)
@@ -140,6 +146,10 @@ function SpendTab() {
 
           <Section title="Cost over time" className="mt-6">
             <CostTimeline usage={u} />
+          </Section>
+
+          <Section title="By where it ran" note="each agent's own session, its clones and the computers that ran jobs for it" className="mt-6">
+            <WhereUsage />
           </Section>
 
           <Section title="Cost per card" className="mt-6">

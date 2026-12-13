@@ -3,8 +3,8 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { CardUsageReport } from '../src/ui/api.ts'
-import { accountFor, CardUsageTables, weekShare } from '../src/ui/components/CardUsageTables.tsx'
+import type { CardUsagePlace, CardUsageReport } from '../src/ui/api.ts'
+import { accountFor, CardUsageTables, WhereTables, weekShare } from '../src/ui/components/CardUsageTables.tsx'
 
 const tok = { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 }
 const report = (over: Partial<CardUsageReport>): CardUsageReport => ({ since: null, by: 'label', unattributed: { costUsd: 0, byAgent: {} }, groups: [], outliers: [], ...over })
@@ -44,5 +44,19 @@ describe('card usage tables', () => {
     expect(weekShare(3, { calibration: null })).toBe('')
     expect(accountFor([plan], 'helperbot')).toBeUndefined()
     expect(html(byLabel, byAgent)).not.toContain('% of week</span>')
+  })
+})
+
+describe('by where it ran', () => {
+  test('one block per agent lists each place with its cost', () => {
+    const place = (label: string, costUsd: number, where: CardUsagePlace['where']): CardUsagePlace => ({ where, label, slices: 1, costUsd, tokens: tok })
+    const r = report({ by: 'where', agents: [{ agent: 'helperbot', costUsd: 3.3, totalTokens: 2400, places: [place('job on demo-linux', 2.1, { kind: 'job', host: 'demo-linux', worker: 'demo-linux' }), place('session on demo-host', 1.2, { kind: 'session', host: 'demo-host' })] }] })
+    const out = renderToStaticMarkup(createElement(WhereTables, { report: r }))
+    expect(out).toContain('session on demo-host')
+    expect(out).toContain('job on demo-linux')
+    expect(out).toContain('$2.10')
+  })
+  test('no agents: says nothing is costed yet', () => {
+    expect(renderToStaticMarkup(createElement(WhereTables, { report: report({ by: 'where' }) }))).toContain('Nothing costed yet.')
   })
 })

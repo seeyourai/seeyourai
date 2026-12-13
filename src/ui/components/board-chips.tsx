@@ -6,7 +6,7 @@ import { useBotNames } from '../useBotLabel.ts'
 import { BotPicture } from './BotPicture.tsx'
 import { assigneeKind, priorityOf } from '../../lib/bot/board-model.ts'
 import { chipLabel } from '../board-view.ts'
-import { usageLabel } from '../format.ts'
+import { placesText, usageLabel } from '../format.ts'
 import type { BoardTask } from '../../lib/bot/board-model.ts'
 import { Badge } from '@/components/ui/badge'
 
@@ -41,5 +41,6 @@ export function WhoChip({ assignee, bot }: { assignee: string; bot: string }) {
 
 /** What the card cost in LLM use ("$0.42 · 38k tok"); nothing when there is no data. */
 export function UsageChip({ usage }: { usage: BoardTask['usage'] }) {
-  return usage ? <Badge variant="outline" data-testid="usage-chip" title="LLM use of this card's jobs: equivalent API cost at list prices">{usageLabel(usage)}</Badge> : null
+  const where = placesText(usage?.places)
+  return usage ? <Badge variant="outline" data-testid="usage-chip" title={`LLM use of this card: equivalent API cost at list prices${where ? `. Worked on in: ${where}` : ''}`}>{usageLabel(usage)}</Badge> : null
 }

@@ -230,3 +230,8 @@ export function unattributedSplit(u: { bySource?: Record<string, number>; tokens
   const names = order.filter(k => tok[k] !== undefined)
   return names.map(k => (by[k] !== undefined ? `${k} ${money(by[k]!)}` : `${k} n/a (${tok[k]!.toLocaleString('en-US')} tokens)`)).join(', ')
 }
+
+/** "session on demo-host $1.20 · clone i-3f9a on demo-host $0.40 · job on demo-linux $2.10": the places that worked on a card; '' when none is known. */
+export function placesText(places: { label: string; costUsd: number | null }[] | undefined): string {
+  return (places ?? []).map(p => `${p.label} ${p.costUsd === null ? 'n/a' : usageLabel({ costUsd: p.costUsd, tokens: 0 }).split(' · ')[0]}`).join(' · ')
+}

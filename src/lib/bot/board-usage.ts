@@ -11,9 +11,12 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
+import { LOCAL_WORKER } from '../jobs/run-record.ts'
 import { breakTotal, costParts } from '../claude/pricing.ts'
 import type { Job } from '../jobs/job-store.ts'
-import { LOCAL_WORKER } from '../jobs/run-record.ts'
+import { hostOfWorker, localHost, whereKey, whereLabel, whereOf, type UsageWhere } from './usage-where.ts'
+
+export type { UsageWhere } from './usage-where.ts'
 
 export type UsageSource = 'chat' | 'schedule' | 'mail' | 'clone'
 export const USAGE_SOURCES: readonly UsageSource[] = ['chat', 'schedule', 'mail', 'clone']
@@ -32,7 +35,11 @@ export interface UsageLine {
   model: string | null
   tokens: UsageTokens
   costUsd: number | null
+  /** Where the work ran. Absent on lines written before it was kept: `whereOf` reads those. Older readers ignore it. */
+  where?: UsageWhere
 }
+/** One place that worked on a card (or an agent), with what it cost. */
+export interface PlaceUsage { where: UsageWhere; label: string; slices: number; costUsd: number | null; tokens: UsageTokens }
 /** A card's usage added up. `costUsd` is null when no slice has a cost; a slice with none counts nothing toward it. */
 export interface CardUsage {
   card: string
@@ -43,6 +50,8 @@ export interface CardUsage {
   costUsd: number | null
   /** Cost by kind of slice, null when that kind has no cost. */
   byKind: Record<'job' | 'turns', { slices: number; costUsd: number | null }>
+  /** The places that worked on it (session, clones, workers), dearest first. */
+  places: PlaceUsage[]
 }
 
 const ledgerPath = (botDir: string): string => join(boardDir(botDir), USAGE_LEDGER)
@@ -62,6 +71,7 @@ export async function readUsageLines(botDir: string): Promise<UsageLine[]> {
         at: typeof o.at === 'string' ? o.at : '', model: typeof o.model === 'string' ? o.model : null,
         tokens: { input: num(t.input), output: num(t.output), cacheRead: num(t.cacheRead), cacheWrite: num(t.cacheWrite) },
         costUsd: typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) ? o.costUsd : null,
+        ...(o.where && typeof o.where === 'object' && typeof o.where.kind === 'string' ? { where: o.where } : {}),
       })
     } catch { /* a torn last line */ }
   }
@@ -85,7 +95,9 @@ export function jobUsageLine(job: Job): UsageLine | null {
     const r = costParts(model, { input_tokens: tokens.input, output_tokens: tokens.output, cache_read_input_tokens: tokens.cacheRead, cache_creation_input_tokens: tokens.cacheWrite }, undefined, new Date(at))
     if (r.priced) costUsd = breakTotal(r.parts)
   }
-  return { key: `job:${job.id}`, card: card.id, agent: job.agent ?? card.bot, kind: 'job', ...(clone ? { source: 'clone' as const } : {}), at: new Date(at).toISOString(), model, tokens, costUsd }
+  const host = hostOfWorker(job.worker)
+  const where: UsageWhere = clone ? { kind: 'clone', host, clone: clone.id, worker: job.worker } : { kind: 'job', host, worker: job.worker }
+  return { key: `job:${job.id}`, card: card.id, agent: job.agent ?? card.bot, kind: 'job', ...(clone ? { source: 'clone' as const } : {}), at: new Date(at).toISOString(), model, tokens, costUsd, where }
 }
 
 /** Add a slice to the board's ledger unless its key is there already. True when a line was written. */
@@ -113,6 +125,21 @@ export async function recordJobUsage(botDir: string, job: Job): Promise<boolean>
   return line ? appendUsage(botDir, line) : false
 }
 
+/** Lines added up per place, dearest first (a place with no cost last). `local` names this computer for lines that do not say. */
+export function placesOf(lines: readonly UsageLine[], local = localHost()): PlaceUsage[] {
+  const by = new Map<string, PlaceUsage>()
+  for (const l of lines) {
+    const where = whereOf(l, local)
+    const k = whereKey(where)
+    const p = by.get(k) ?? { where, label: whereLabel(where), slices: 0, costUsd: null, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
+    p.slices++
+    if (l.costUsd !== null) p.costUsd = (p.costUsd ?? 0) + l.costUsd
+    for (const t of Object.keys(p.tokens) as (keyof UsageTokens)[]) p.tokens[t] += l.tokens[t]
+    by.set(k, p)
+  }
+  return [...by.values()].sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || a.label.localeCompare(b.label))
+}
+
 function total(card: string, lines: UsageLine[]): CardUsage {
   const tokens: UsageTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   const byKind: CardUsage['byKind'] = { job: { slices: 0, costUsd: null }, turns: { slices: 0, costUsd: null } }
@@ -123,7 +150,7 @@ function total(card: string, lines: UsageLine[]): CardUsage {
     b.slices++
     if (l.costUsd !== null) { b.costUsd = (b.costUsd ?? 0) + l.costUsd; cost = (cost ?? 0) + l.costUsd }
   }
-  return { card, slices: lines.length, tokens, totalTokens: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite, costUsd: cost, byKind }
+  return { card, slices: lines.length, tokens, totalTokens: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite, costUsd: cost, byKind, places: placesOf(lines) }
 }
 
 /** What one card cost; null when the ledger has nothing for it. `id` matches without regard to case. */

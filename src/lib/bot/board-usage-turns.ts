@@ -17,6 +17,7 @@ import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
 import type { FeedEvent } from './board-feed-event.ts'
 import { appendUsageBatch, jobUsageLine, readUsageLines, USAGE_LEDGER, type UsageLine } from './board-usage.ts'
+import { localHost } from './usage-where.ts'
 import { cloneJobReader } from '../jobs/clone-jobs.ts'
 import { isFinal } from '../jobs/job-store.ts'
 
@@ -29,10 +30,10 @@ export interface SessionTokens {
   /** The same tokens by what started the turn; absent = all chat. */
   kinds?: ReadonlyMap<number, ReadonlyMap<TurnKind, Tokens>>
   /** Set for a local clone's own session: its card ('' when it has none) and when it started. All its spend goes on that card. */
-  clone?: { card: string; since: number }
+  clone?: { card: string; since: number; id?: string }
 }
 /** A local clone's session, as the job record says it: where its spend lands. */
-export interface CloneSession { sessionId: string; card: string; since: number }
+export interface CloneSession { sessionId: string; card: string; since: number; /** The clone's `i-` id. */ id?: string }
 
 const IN_PROGRESS = 'in progress'
 const isIn = (s: string | undefined): boolean => (s ?? '').trim().toLowerCase() === IN_PROGRESS
@@ -98,27 +99,27 @@ export function openCards(intervals: readonly Interval[], from: number, to: numb
 }
 
 /** The ledger lines for an agent's closed buckets (those that ended by `now` and began at or after `since`). Pure. A clone's own session goes whole on the clone's card. */
-export function turnSlices(agent: string, intervals: readonly Interval[], sessions: readonly SessionTokens[], now: number, since: number): UsageLine[] {
+export function turnSlices(agent: string, intervals: readonly Interval[], sessions: readonly SessionTokens[], now: number, since: number, host = localHost()): UsageLine[] {
   const out: UsageLine[] = []
   for (const s of sessions) {
     for (const [start, t] of s.buckets) {
       if (start + BUCKET_MS > now) continue
       if (s.clone ? start < Math.floor(s.clone.since / BUCKET_MS) * BUCKET_MS : start < since) continue
+      // Recorded once with its full cost. It lands on a card only when that is unambiguous (exactly one card open in the bucket);
+      // otherwise on no card (''). It is never split across cards: a split would show the same dollars on each.
       const cards = s.clone ? [s.clone.card] : openCards(intervals, start, start + BUCKET_MS)
-      const targets = cards.length ? cards : ['']
+      const card = cards.length === 1 ? cards[0]! : ''
+      const where = s.clone ? { kind: 'clone' as const, host, ...(s.clone.id ? { clone: s.clone.id } : {}) } : { kind: 'session' as const, host }
       const split = s.kinds?.get(start)
       const parts: [TurnKind, Tokens][] = split ? TURN_KINDS.flatMap(k => (split.get(k) ? [[k, split.get(k)!] as [TurnKind, Tokens]] : [])) : [['chat', t]]
       for (const [kind, kt] of parts) {
         const source: UsageLine['source'] = s.clone ? 'clone' : kind
         const priced = s.model ? costParts(s.model, { input_tokens: kt.input, output_tokens: kt.output, cache_read_input_tokens: kt.cacheRead, cache_creation_input_tokens: kt.cacheWrite }, undefined, new Date(start)) : null
         const cost = priced?.priced ? breakTotal(priced.parts) : null
-        const n = targets.length
-        for (const card of targets) {
-          out.push({
-            key: `turns:${agent}:${s.sessionId}:${start}:${card || 'unattributed'}${source === 'chat' ? '' : `:${source}`}`, card, agent, kind: 'turns', source, at: new Date(start + BUCKET_MS).toISOString(), model: s.model,
-            tokens: { input: kt.input / n, output: kt.output / n, cacheRead: kt.cacheRead / n, cacheWrite: kt.cacheWrite / n }, costUsd: cost === null ? null : cost / n,
-          })
-        }
+        out.push({
+          key: `turns:${agent}:${s.sessionId}:${start}:${card || 'unattributed'}${source === 'chat' ? '' : `:${source}`}`, card, agent, kind: 'turns', source, at: new Date(start + BUCKET_MS).toISOString(), model: s.model,
+          tokens: { input: kt.input, output: kt.output, cacheRead: kt.cacheRead, cacheWrite: kt.cacheWrite }, costUsd: cost, where,
+        })
       }
     }
   }
@@ -138,7 +139,7 @@ export async function readSessions(botDir: string, cache: ScanCache, root = proj
     const sc = await cache.scan(file, 'agent', { size: st.size, mtimeMs: st.mtimeMs })
     const sessionId = basename(f, '.jsonl')
     const c = cloneOf.get(sessionId)
-    out.push({ sessionId, model: sc.model, buckets: sc.buckets, kinds: sc.kindBuckets, ...(c ? { clone: { card: c.card, since: c.since } } : {}) })
+    out.push({ sessionId, model: sc.model, buckets: sc.buckets, kinds: sc.kindBuckets, ...(c ? { clone: { card: c.card, since: c.since, ...(c.id ? { id: c.id } : {}) } } : {}) })
   }
   return out
 }
@@ -156,7 +157,7 @@ export async function cloneSessionsOf(home: string, agent: string): Promise<Clon
   for (const j of await cloneJobReader(home)()) {
     const c = j.clone
     if (!c?.sessionId || (j.agent ?? '').toLowerCase() !== agent.toLowerCase()) continue
-    out.push({ sessionId: c.sessionId, card: c.card?.id ?? '', since: j.createdAt })
+    out.push({ sessionId: c.sessionId, card: c.card?.id ?? '', since: j.createdAt, id: c.id })
   }
   return out
 }
@@ -189,7 +190,11 @@ export async function recordTurnUsage(botDir: string, agent: string, o: RecordTu
   const board = await loadBoard(botDir, agent)
   const view = boardView(board)
   const remote = o.home ? await remoteCloneLines(o.home, agent).catch(() => []) : []
-  return appendUsageBatch(botDir, [...turnSlices(agent, workIntervals(events, now.getTime(), view), sessions, now.getTime(), Math.floor(since / BUCKET_MS) * BUCKET_MS), ...remote])
+  // A bucket already in the ledger is left as it is, whatever its key: lines written before turns stopped being split across cards
+  // have one line per card, and a new whole line beside them would count the bucket twice.
+  const written = new Set((await readUsageLines(botDir)).filter(l => l.kind === 'turns' && l.agent === agent).map(l => `${turnSession(l.key)}:${turnBucket(l.key)}`))
+  const fresh = turnSlices(agent, workIntervals(events, now.getTime(), view), sessions, now.getTime(), Math.floor(since / BUCKET_MS) * BUCKET_MS).filter(l => !written.has(`${turnSession(l.key)}:${turnBucket(l.key)}`))
+  return appendUsageBatch(botDir, [...fresh, ...remote])
 }
 
 export interface TurnTotals { unattributedUsd: number; topCards: { card: string; costUsd: number }[] }
