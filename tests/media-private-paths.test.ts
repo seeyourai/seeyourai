@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { pathLeaks } from '../examples/demo/kit/check.ts'
+import { stageHomePaths } from '../tools/media/lib/stage.ts'
 
 const bad = [
   'tmux -S /private/tmp/seeyourai-media/terminal-attach/tmux/default attach',
@@ -27,4 +31,31 @@ test('seeyourai\'s own install folder under ~ may show; other home paths may not
   expect(pathLeaks('see ~/.seeyourai', [])).toEqual([])
   expect(pathLeaks('see ~/.seeyourai-old/x', [])).toEqual(['home path ~/.seeyourai-old/x'])
   expect(pathLeaks('see ~/Development/x', [])).toEqual(['home path ~/Development/x'])
+})
+
+test('only the active stage can vouch for its home-relative fixture paths', () => {
+  const run = mkdtempSync(join(tmpdir(), 'media-paths-'))
+  try {
+    const root = join(run, 'stage')
+    const home = join(root, 'home')
+    const folder = join(home, 'bots', 'helperbot')
+    const outside = join(run, 'outside')
+    mkdirSync(folder, { recursive: true })
+    mkdirSync(outside)
+    symlinkSync(outside, join(home, 'linked'))
+    const own = [run]
+    const stage = stageHomePaths(root, home)
+    expect(pathLeaks('<input value="~/bots/helperbot">\nFolder ~/bots/helperbot', own, stage)).toEqual([])
+    expect(pathLeaks('~/bots/helperbot', own)).toEqual(['home path ~/bots/helperbot'])
+    expect(pathLeaks('~/bots/helperbot', own, stageHomePaths(run, outside))).toEqual(['home path ~/bots/helperbot'])
+    expect(pathLeaks('~/bots/helperbot-private ~/bots/helperbot/private ~/bots/../linked ~/linked', own, stage)).toEqual([
+      'home path ~/bots/helperbot-private', 'home path ~/bots/helperbot/private', 'home path ~/bots/../linked', 'home path ~/linked',
+    ])
+    expect(pathLeaks('/Users/someone/bots/helperbot /home/someone/bots/helperbot', own, stage)).toEqual([
+      'home path /Users/someone', 'home path /home/someone',
+    ])
+    expect(pathLeaks(folder, own, stage)).toContain(`this run's folder ${run}`)
+  } finally {
+    rmSync(run, { recursive: true, force: true })
+  }
 })
