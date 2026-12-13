@@ -1259,6 +1259,8 @@ export const api = {
   allInstances: () => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>('/api/instances'),
   /** The owner's Start a clone: on a worker (`on`), or on this computer (with an optional tier). */
   startInstance: (body: { agent: string; task: string; title?: string; on?: string; tier?: string; tool?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ ok: true; instance: InstanceBrief }>('/api/instances', body),
+  /** A running local clone's pane as text, read only (the owner's). */
+  cloneTerminal: (id: string) => getJSON<{ id: string; text: string }>(`/api/instances/${encodeURIComponent(id)}/terminal`),
   /** The owner's End button. */
   endInstance: (id: string) => postJSON<{ ok: true; id: string }>(`/api/instances/${encodeURIComponent(id)}/end`, {}),
   /** A message typed to an instance: sent in its own thread, which the dashboard types into its pane. */

@@ -70,6 +70,8 @@ export interface InstanceTmux {
   free?(session: string): Promise<boolean>
   /** The pane's text, for the stall watchdog (lib/jobs/stall-watchdog.ts); null = it cannot be read. Missing = no watchdog. */
   capture?(session: string): Promise<string | null>
+  /** The pane's text with some scrollback, for the dashboard's read-only terminal view; null = it cannot be read. Read only: nothing is sent to the pane. */
+  pane?(session: string): Promise<string | null>
 }
 
 export const realInstanceTmux: InstanceTmux = {
@@ -79,6 +81,7 @@ export const realInstanceTmux: InstanceTmux = {
   type: async (s, text) => (await realTmux.pasteBlock(s, text)) && (await realTmux.sendEnter(s)),
   free: async s => paneFree(await realTmux.capturePane(s)) === 'free',
   capture: s => realTmux.capturePane(s),
+  pane: s => realTmux.capturePane(s, { scrollbackLines: 300 }),
 }
 
 /** What an instance on a worker computer needs of the job service: its job is the carrier (sandbox, package, tools, events, change queue). */
@@ -128,6 +131,8 @@ export interface InstanceService {
   say(id: string, from: string, text: string): Promise<boolean>
   /** The running instance of this id, for the route's checks. */
   get(id: string): Promise<Instance | null>
+  /** A running clone's pane, read only (the dashboard's Terminal tab). Refuses an unknown, ended or remote clone, or one whose session is gone. */
+  pane(id: string): Promise<{ ok: true; text: string; session: string } | { ok: false; status: number; error: string }>
   /** Serve tool calls, hand over mail, end what is gone. Called by the daemon every half second. */
   tick(): Promise<void>
 }
@@ -843,6 +848,16 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       return records.filter(i => i.state === 'running' || (f?.all && now() - endedAt(i) <= KEEP_ENDED_MS))
     },
     get: read,
+    pane: async id => {
+      const i = await read(id)
+      if (!i) return { ok: false, status: 404, error: 'no such clone' }
+      if (i.state !== 'running') return { ok: false, status: 409, error: 'this clone has ended; its terminal is gone' }
+      if (i.remote) return { ok: false, status: 409, error: `This clone runs on ${i.remote.worker}; its terminal isn't viewable from here yet.` }
+      if (!tmux.pane || !(await tmux.has(i.session))) return { ok: false, status: 409, error: 'this clone has no terminal running' }
+      const text = await tmux.pane(i.session)
+      if (text === null) return { ok: false, status: 502, error: 'its terminal could not be read' }
+      return { ok: true, text, session: i.session }
+    },
     end,
     say: async (id, from, text) => {
       const i = await read(id)
