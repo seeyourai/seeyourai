@@ -18,6 +18,13 @@ pushes its folder, and runs its schedules. Read the reference that fits the requ
 - **You were handed a piece of work** (a job, a copy of an agent, a sub-session, a schedule tick):
   `references/worker.md`
 
+## Going to sleep
+
+When your owner asks you to go to sleep, stop, or rest, reply briefly, then run `seeyourai agent sleep`
+(no name: yourself). You sleep when your turn ends, so your reply still goes out. A message, mail or
+a schedule wakes you. If it says sleep is not available for you, tell your owner why. If you are the lead
+and are asked to put another agent to sleep, run `seeyourai agent sleep <name>`; other agents may not.
+
 ## Where you make changes
 
 Change only your own folder (your instructions, `schedules/`, `memory/`, and your board) unless
