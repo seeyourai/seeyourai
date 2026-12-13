@@ -12,7 +12,8 @@ import { peopleAdd, peopleAgents, peopleList, peopleRemove, peopleRename } from 
 import { peopleRoutes } from '../src/commands/people-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { touchIdActionFor } from '../src/cli/auth.ts'
-import { authDir, loadAuth, saveAuth, updateAuth } from '../src/lib/access/auth-store.ts'
+import { createPush } from '../src/commands/push.ts'
+import { authDir, digest, loadAuth, saveAuth, updateAuth } from '../src/lib/access/auth-store.ts'
 import { createDeviceRequestStore, mintPersonSession } from '../src/lib/access/device-requests.ts'
 import { createSeenTracker } from '../src/lib/access/device-requests.ts'
 import { classifyRoute } from '../src/lib/access/scope-policy.ts'
@@ -95,6 +96,23 @@ describe('/api/people', () => {
     expect(await j(gone)).toEqual({ ok: true, endedSessions: 1 })
     expect((await j(await r.call('/api/people'))).people).toEqual([])
     expect((await r.call(`/api/people/${person.id}/remove`, 'POST', {})).status).toBe(404)
+  })
+  test('removing a person drops their subscription from the daemon\'s live push service, not only the file', async () => {
+    const r = await rig()
+    const person = (await j(await r.call('/api/people', 'POST', { name: 'Alex', agents: ['helperbot'] }))).person
+    const q = await r.ask()
+    expect((await r.dev('/api/devices/approve', { id: q.id, person: person.id })).status).toBe(200)
+    const c = await q.store.claim(q.id, q.secret, NOW)
+    if (c.kind !== 'approved') throw new Error()
+    const minted = (await mintPersonSession(r.dir, c.request, { shortSignIn: false, ttlMs: 1e9, now: NOW, secure: true }))!
+    const feed = { next: async () => ({ items: [], cursor: 0 }) } as unknown as Parameters<typeof createPush>[0]['feed']
+    const push = createPush({ dir: join(r.home, 'push'), feed, log: () => {}, later: () => {}, send: async () => ({ status: 201 }) })
+    expect(push.subscribe({ endpoint: 'https://push.example.com/alex', keys: { p256dh: 'k'.repeat(10), auth: 'a'.repeat(10) } } as never, null, await digest(minted.token), person.id)).toBe(true)
+    expect(push.count()).toBe(1)
+    const res = await peopleRoutes(new Request('https://127.0.0.1:4300/api/people/' + person.id + '/remove', { method: 'POST', headers: { host: '127.0.0.1:4300', 'content-type': 'application/json' }, body: '{}' }), new URL('https://127.0.0.1:4300/api/people/' + person.id + '/remove'), owner, { seeyouraiHome: r.home, now: () => NOW, log: () => {}, push })
+    expect(res!.status).toBe(200)
+    expect(push.count()).toBe(0)
+    push.stop()
   })
   test('refusals: unknown agent 400, other computer 400, no BOT_ID 400, no name 400, duplicate name 409, bad id 404, wrong method, not JSON', async () => {
     const r = await rig()

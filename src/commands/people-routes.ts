@@ -27,6 +27,8 @@ export type PeopleRouteOpts = {
   seen?: SeenTracker
   /** Open terminals, chats: ended by session handle when a person's devices are removed. */
   terminals?: { closeHandle(handle: string, why: string): number }
+  /** The daemon's live push service: a removed person's subscriptions leave its in-memory list at once. Absent: the file store is edited. */
+  push?: { dropSessions(keys: readonly string[]): number }
   /** Extra Host names the dashboard is served on (SEEYOURAI_DASHBOARD_HOSTS). */
   extraHosts?: readonly string[]
   now?: () => number
@@ -101,7 +103,7 @@ export const peopleRoutes: Route<PeopleRouteOpts> = async (req, url, ctx, o) => 
     if (!gone) return no('no such person', 404)
     // Their open chats and every notification subscription of theirs end now, not at the next check.
     for (const handle of gone.endedHandles) o.terminals?.closeHandle(handle, 'signed out')
-    const dropped = dropPushFor(createPushStore(join(home, 'push')), gone.endedKeys)
+    const dropped = o.push ? o.push.dropSessions(gone.endedKeys) : dropPushFor(createPushStore(join(home, 'push')), gone.endedKeys)
     log(`daemon: PEOPLE removed ${id}: ${gone.endedSessions} device sign-in(s) ended, ${dropped} push subscription(s) dropped`)
     return Response.json({ ok: true, endedSessions: gone.endedSessions }, nostore)
   }

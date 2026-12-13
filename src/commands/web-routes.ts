@@ -297,7 +297,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     }
     // People the owner lets in (people-routes.ts): owner only.
     {
-      const r = await peopleRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, seen: opts.deviceSeen, terminals: opts.terminals, extraHosts })
+      const r = await peopleRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, seen: opts.deviceSeen, terminals: opts.terminals, push, extraHosts })
       if (r) return r
     }
     // Device approval: request/status (login surface) and the owner's side.

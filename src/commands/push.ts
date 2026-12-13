@@ -28,7 +28,7 @@ import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { talkHref } from '../ui/links.ts'
 import type { ChatFeed, FeedItem } from './chat-feed.ts'
 import type { MessagePriority } from './notify-settings.ts'
-import { PERSON_ID_RE } from '../lib/access/people.ts'
+import { dropPushFor, PERSON_ID_RE } from '../lib/access/people.ts'
 import { threadOk } from '../lib/access/member-policy.ts'
 import { noticeTag, openedText, terminalText, type PermissionEventKind } from '../lib/channels/permission-notice.ts'
 
@@ -218,6 +218,8 @@ export interface PushService {
   /** `personId`: a member's call, which may remove only a subscription that is theirs. */
   unsubscribe(endpoint: string, personId?: string): boolean
   count(): number
+  /** Drop every subscription made by these sessions (their keys), from the live list at once. Returns how many. */
+  dropSessions(keys: readonly string[]): number
   /** Send a notice to the subscriptions made by these sessions (and no one else's). Returns how many were sent to. */
   notifyHandles(handles: readonly string[], msg: { title: string; body: string; url: string }): Promise<number>
   /** Send one reply to every subscription (what the pump does for each feed item). */
@@ -377,6 +379,11 @@ export function createPush(d: PushDeps): PushService {
       return had
     },
     count: () => store.list().length,
+    dropSessions(keys) {
+      const n = dropPushFor(store, keys)
+      if (store.list().length === 0) stopPump()
+      return n
+    },
     deliver,
     start: startPump,
     stop: stopPump,
