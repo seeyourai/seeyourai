@@ -15,6 +15,7 @@ import { Panel, Stat } from '../components/basics.tsx'
 import { CostTimeline } from '../components/CostTimeline.tsx'
 import { Card, CardContent } from '@/components/ui/card'
 import { Bar } from '../components/Bar.tsx'
+import { CardUsageTables } from '../components/CardUsageTables.tsx'
 import { Section } from '../components/Section.tsx'
 
 /** Input and output costs at list prices, as one proportional bar. */
@@ -96,6 +97,12 @@ function Ranked({ title, rows }: { title: string; rows: { label: string; value: 
   )
 }
 
+/** Card usage is its own read: a failure shows its own error and the rest of the page still shows. */
+function CardUsage() {
+  const state = usePoll(async () => ({ byLabel: await api.boardUsage('label'), byAgent: await api.boardUsage('agent') }), 60_000)
+  return <Panel state={state} what="Reading card usage">{r => <CardUsageTables byLabel={r.byLabel} byAgent={r.byAgent} />}</Panel>
+}
+
 function SpendTab() {
   const state = usePoll(() => api.usage(), 60_000)
   return (
@@ -118,6 +125,10 @@ function SpendTab() {
 
           <Section title="Cost over time" className="mt-6">
             <CostTimeline usage={u} />
+          </Section>
+
+          <Section title="Cost per card" className="mt-6">
+            <CardUsage />
           </Section>
 
           <Section title="Breakdown" className="mt-6">

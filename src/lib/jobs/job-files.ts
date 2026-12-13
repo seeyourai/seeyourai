@@ -291,7 +291,15 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   /** Write what is due on the job's card, then remember it. Inside serial. */
   const toCard = async (job: Job): Promise<Job> => {
-    if (!job.card || job.card.closed) return job
+    if (!job.card) return job
+    if (job.card.closed) {
+      // The card was closed before the job settled: nothing more is written on it, but the job's usage still counts.
+      if (isFinal(job.status)) {
+        const dir = await o.botDir(job.card.bot)
+        if (dir) await recordJobUsage(dir, job).catch(e => log(`job ${job.id}: could not record its usage: ${e instanceof Error ? e.message : String(e)}`))
+      }
+      return job
+    }
     const plan = planCard(job, await allEvents(job.id), now())
     if (!plan) return job
     const botDir = await o.botDir(job.card.bot)

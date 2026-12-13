@@ -961,6 +961,16 @@ export interface BotPermissions {
 }
 export type { PromptView }
 
+/** One group of the card usage report (lib/bot/board-usage-report.ts). */
+export interface CardUsageGroup { key: string; cards: number; meanUsd: number; medianUsd: number; p90Usd: number; totalUsd: number; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } }
+export interface CardUsageReport {
+  since: string | null
+  by: 'label' | 'agent' | 'model'
+  unattributed: { costUsd: number; byAgent: Record<string, number> }
+  groups: CardUsageGroup[]
+  outliers: { id: string; agent: string; label: string; costUsd: number; xMedian: number | null }[]
+}
+
 /** A bot's board (GET /api/bot/<name>/board), and the tasks waiting on the person (GET /api/board/waiting). */
 export type BotBoard = Board & { bot: string }
 export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
@@ -1304,6 +1314,8 @@ export const api = {
     return getJSON<HistoryPage>(`/api/bot/${encodeURIComponent(bot)}/history${qs ? `?${qs}` : ''}`)
   },
   usage: () => getJSON<Usage>('/api/usage'),
+  /** What cards cost in LLM use, grouped by label, agent or model (GET /api/board/usage). */
+  boardUsage: (by: 'label' | 'agent' | 'model') => getJSON<CardUsageReport>(`/api/board/usage?by=${by}`),
   /** Which of this computer's bots notify the person (commands/notify-settings.ts); changing one needs the owner's own signed-in session. */
   notifySettings: () => getJSON<NotifySettings>('/api/notify/settings'),
   setNotifyMode: (bot: string, mode: NotifyMode) => postJSON<NotifySettings>('/api/notify/settings', { bot, mode }),

@@ -4,5 +4,6 @@ import { recordBrainVersion } from './001-record-brain-version.ts'
 import { botIds } from './002-bot-ids.ts'
 import { agentsFolder } from './003-agents-folder.ts'
 import { mailTrustedComputers } from './004-mail-trusted-computers.ts'
+import { cardUsageBackfill } from './005-card-usage-backfill.ts'
 
-export const MIGRATIONS: readonly Migration[] = [recordBrainVersion, botIds, agentsFolder, mailTrustedComputers]
+export const MIGRATIONS: readonly Migration[] = [recordBrainVersion, botIds, agentsFolder, mailTrustedComputers, cardUsageBackfill]
