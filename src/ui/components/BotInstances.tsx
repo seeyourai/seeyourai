@@ -1,17 +1,17 @@
-// Clones (the owner's word for the live instances of an agent, commands/instances.ts): the Start a clone form (opened from the
-// agent's ⋯ menus) and, on the agent's chat, one quiet line, 'N clones running', that goes to them. The clones themselves are rows
-// in the left list (BotSidebar) and each opens as its own chat (CloneChat.tsx).
+// Start a clone from the agent's menu and revisit archived clones from the agent's chat.
 
 import { useState } from 'react'
-import { api } from '../api.ts'
+import { api, type InstanceBrief } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { Button } from './ui/button.tsx'
 import { Textarea } from './ui/textarea.tsx'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog.tsx'
+import { Item, ItemContent, ItemDescription, ItemGroup } from './ui/item.tsx'
+import { Link } from './bot-parts.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select.tsx'
 import { COPY_TIER_CHOICES, EMPTY_COPY_FORM, copyFormProblem, copyPlaces, copyRequest, type CopyForm } from '../start-copy.ts'
 import { AGENT_SDK_HINT, claudeHarnessOptions } from '../harness-choices.ts'
-import { cloneFormText, cloneFormTitle, cloneHref, clonesRunning } from '../clones.ts'
+import { cloneFormText, cloneFormTitle, cloneHref, cloneLine, cloneName, clonesRunning } from '../clones.ts'
 import { ErrorBox } from './basics.tsx'
 
 // Radix Select cannot hold an empty value, so the "this computer" / "agent's own" choices go by a word.
@@ -71,14 +71,55 @@ export function StartCloneDialog({ bot, open, onOpenChange, onStarted }: { bot: 
   )
 }
 
-/** A quiet line on the agent's chat: '2 clones running' (it opens the first). Nothing when none. */
+export function ArchivedCloneList({ clones }: { clones: InstanceBrief[] }) {
+  if (!clones.length) return <p className="m-0 text-sm text-muted-foreground">No archived clones yet.</p>
+  return (
+    <ItemGroup aria-label="Archived clones">
+      {clones.map(clone => {
+        const ended = clone.ended === undefined ? null : new Date(clone.ended)
+        return (
+          <div key={clone.id} role="listitem">
+            <Item asChild variant="outline" size="sm" className="min-h-11">
+              <Link to={cloneHref(clone.agent, clone.id)}>
+                <ItemContent className="min-w-0">
+                  <span className="line-clamp-2 text-sm font-medium wrap-anywhere">{cloneLine(clone) || cloneName(clone)}</span>
+                  <ItemDescription className="line-clamp-none text-xs wrap-anywhere">
+                    {ended && <><time dateTime={ended.toISOString()}>{ended.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</time> · </>}
+                    {clone.endReason || 'Ended'}
+                  </ItemDescription>
+                </ItemContent>
+              </Link>
+            </Item>
+          </div>
+        )
+      })}
+    </ItemGroup>
+  )
+}
+
 export function BotInstances({ bot }: { bot: string }) {
   const q = usePoll(() => api.instances(bot), 5000, [bot])
-  const list = q.data?.instances ?? []
-  if (!list.length) return null
+  const running = q.data?.instances.filter(i => i.agent === bot && i.state === 'running') ?? []
+  const [open, setOpen] = useState(false)
+  const recent = usePoll(() => api.archivedClones(bot), 5000, [bot], open)
   return (
-    <p className="m-0 mb-2 text-xs text-muted-foreground" data-testid="bot-instances">
-      <a href={cloneHref(bot, list[0]!.id)} onClick={e => { e.preventDefault(); navigate(cloneHref(bot, list[0]!.id)) }} className="underline-offset-2 hover:underline" data-testid="instances-toggle">{clonesRunning(list.length)}</a>
-    </p>
+    <div className="flex flex-wrap items-center gap-x-4 text-xs text-muted-foreground" data-testid="bot-instances">
+      {running[0] && <Link to={cloneHref(bot, running[0].id)} className="inline-flex min-h-11 items-center underline-offset-2 hover:underline" data-testid="instances-toggle">{clonesRunning(running.length)}</Link>}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger asChild>
+          <Button variant="link" className="min-h-11 px-0 text-xs font-normal text-muted-foreground">Archived clones</Button>
+        </DialogTrigger>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)]">
+          <DialogHeader className="pr-8">
+            <DialogTitle>Archived clones</DialogTitle>
+            <DialogDescription className="sr-only">Saved clone chats for {bot}</DialogDescription>
+          </DialogHeader>
+          <div className="overflow-y-auto overscroll-contain">
+            {recent.error && <ErrorBox error={recent.error} />}
+            {recent.data ? <ArchivedCloneList clones={recent.data.instances} /> : recent.loading && <p role="status" className="m-0 text-sm text-muted-foreground">Loading…</p>}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
   )
 }

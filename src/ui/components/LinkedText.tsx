@@ -43,8 +43,10 @@ function render(text: string, cards: CardIds | undefined, bot: string | undefine
 }
 
 function renderLinks(text: string, cards: CardIds | undefined, bot: string | undefined, bots: readonly BotNames[], at: string, peek: boolean): ReactNode[] {
-  return splitLinks(text).map((p, i) => {
-    if (p.kind === 'link') return <a key={at + i} className="chat-link" href={p.href} target="_blank" rel="noopener noreferrer">{p.text}</a>
+  return splitLinks(text, true).map((p, i) => {
+    if (p.kind === 'link') return p.href.startsWith('/')
+      ? <Link key={at + i} className="chat-link" to={p.href}>{p.text}</Link>
+      : <a key={at + i} className="chat-link" href={p.href} target="_blank" rel="noopener noreferrer">{p.text}</a>
     if (!cards || !bot) return renderMentions(p.text, bots, `${at}${i}.`)
     return splitCardIds(p.text, cards).map((c, j) => c.kind === 'card'
       ? (peek

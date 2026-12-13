@@ -165,6 +165,8 @@ describe('instance start --on', () => {
     const job = await p.jobs.get(r.instance.remote!.job)
     expect(job).toMatchObject({ instance: 'i-00000001', lifetime: 'open', worker: 'worker-box' })
     expect(job?.package).toBeDefined()
+    const board = await (await import('../src/lib/bot/board.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot')
+    expect(board.tasks[0]?.comments.some(c => c.body.includes('/bot/helperbot/clone/i-00000001'))).toBe(true)
   })
 
   test('refuses an unknown worker and a worker that is too old', async () => {
@@ -187,15 +189,24 @@ describe('instance start --on', () => {
     const inbox = await p.jobs.inbox(jobId, 'worker-box', c.jobKey, 0)
     expect(inbox.ok && inbox.job.messages[0]!.text).toContain('hello there')
     // The copy speaks: its words show in the instance's own thread after a tick.
-    await p.jobs.report(jobId, 'worker-box', c.jobKey, 1, [{ type: 'text', text: 'I sorted three notes.' }])
+    await p.jobs.report(jobId, 'worker-box', c.jobKey, 1, [
+      { type: 'text', text: 'Claude Code 2.1.346' },
+      { type: 'tool', text: 'Bash' },
+      { type: 'text', text: 'I sorted three notes.' },
+    ])
     await p.svc.tick()
     const thread = JSON.stringify(await readThread(p.home, 'helperbot', inst.thread))
     expect(thread).toContain('I sorted three notes.')
+    expect(thread).not.toContain('Claude Code 2.1.346')
+    expect(thread).not.toContain('· Bash')
     // End on the primary: the worker's next poll says stop.
     const ended = await p.svc.end(inst.id, { by: 'the owner' })
     expect(ended.ok).toBe(true)
     expect(await p.jobs.inbox(jobId, 'worker-box', c.jobKey, 1)).toMatchObject({ ok: true, job: { ended: true } })
     expect((await p.svc.get(inst.id))?.state).toBe('ended')
+    p.advance(25 * 3600 * 1000)
+    await p.svc.tick()
+    expect(await p.svc.list({ agent: 'helperbot', recent: true })).toMatchObject([{ id: inst.id, endReason: 'ended', remote: { worker: 'worker-box' } }])
   })
 
   test('when its job fails (the worker went away) the instance ends with that reason', async () => {
@@ -262,6 +273,7 @@ describe('the worker runs an instance', () => {
     expect(turns).toEqual(['be a copy', 'hello from the owner'])
     expect(await Bun.file(join(rig.scratch, 'args.txt')).text()).toContain('--input-format stream-json')
     expect(rig.events.filter(e => e.text === 'heard you').length).toBeGreaterThanOrEqual(2)
+    expect(rig.events.some(e => e.text === 'Claude Code 2.1.337')).toBe(false)
     expect(rig.finished[0]).toMatchObject({ status: expect.stringMatching(/done|failed|cancelled/) })
   }, 20_000)
 

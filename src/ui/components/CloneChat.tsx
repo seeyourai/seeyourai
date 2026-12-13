@@ -2,7 +2,7 @@
 // the clone (the instance say route); what it writes back shows in order. It always says it is a CLONE of its agent: the header, the badge and
 // the name its messages carry. End clone is in the ⋯ menu (the owner's).
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { EllipsisIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
@@ -10,6 +10,7 @@ import { useChatThread } from '../useChatThread.ts'
 import { botTabHref, taskHref } from '../bot-tabs.ts'
 import { cloneLine, cloneName, cloneSpeaker } from '../clones.ts'
 import { instanceAge } from '../../lib/jobs/instance-age.ts'
+import { isCloneDiagnostic } from '../../lib/jobs/clone-chat.ts'
 import type { ChatSender } from './ChatThread.tsx'
 import { ChatThread } from './ChatThread.tsx'
 import { ErrorBox } from './basics.tsx'
@@ -24,6 +25,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const clone = q.data?.instances.find(i => i.id === id)
   const owner = q.data?.isOwner === true
   const t = useChatThread(bot, id, false)
+  const lines = useMemo(() => t.lines.filter(line => line.direction !== 'out' || !isCloneDiagnostic(line.text)), [t.lines])
   const [ending, setEnding] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -64,16 +66,16 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
       <ChatThread
         bot={bot}
         thread={id}
-        lines={t.lines}
+        lines={lines}
         live={t.live}
         composer
         sender={sender}
         history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: t.seenAt }}
-        readOnly={q.data ? !clone : false}
+        readOnly={!clone}
         youLabel="you"
         botLabel={cloneSpeaker({ agent: bot, id })}
         fit
-        emptyText={`Nothing from this clone yet. Say hello.`}
+        emptyText={clone ? 'Nothing from this clone yet. Say hello.' : 'No saved messages from this clone.'}
       />
       <Dialog open={ending} onOpenChange={o => { if (!busy) setEnding(o) }}>
         <DialogContent>

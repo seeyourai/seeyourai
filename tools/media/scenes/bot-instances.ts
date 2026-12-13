@@ -15,7 +15,24 @@ const INSTANCES = {
   ],
 }
 
+const ARCHIVED = {
+  isOwner: true, now: NOW,
+  instances: [
+    { id: 'i-7d21e0aa', agent: 'helperbot', task: 'Compare three rain barrels and pick one for the shed', state: 'ended', created: NOW - 200 * 60_000, ended: NOW - 150 * 60_000, endReason: 'Done: picked the 200-litre barrel', address: 'helperbot+i-7d21e0aa', thread: 'i-7d21e0aa', card: 'HELP-5' },
+    { id: 'i-52b8f3c1', agent: 'helperbot', task: 'Draft the spring planting calendar', state: 'ended', created: NOW - 26 * 3_600_000, ended: NOW - 25 * 3_600_000, endReason: 'Ended by helperbot', address: 'helperbot+i-52b8f3c1', thread: 'i-52b8f3c1', card: 'HELP-3' },
+  ],
+}
+
 export const scenes: Scene[] = [
+  shot('clones-archived-phone', 'The agent\'s Archived clones list on a phone: ended clones, newest first, each with its task, when it ended and how, opening its saved chat', 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [390, 844], ready: drawn,
+    // Playwright: the route added last wins, so the archived list answers its own query.
+    answer: { '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES, '**/api/instances*recent=1*': ARCHIVED },
+    act: async page => {
+      await page.getByRole('button', { name: 'Archived clones' }).click()
+      await page.waitForFunction(`document.body.innerText.includes('rain barrels') && document.getAnimations().every(a => a.playState !== 'running')`)
+    },
+  }),
   shot('clones-sidebar-phone', 'The phone\'s Menu open: the agent with two clones as indented rows under it, each marked "clone" with its card and task', 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [390, 844], ready: drawn,
     answer: { '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES },

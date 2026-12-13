@@ -1379,7 +1379,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
             if (!localNames) { guardStop('a skill, agent or command folder could not be read, so user files could not be ruled out'); return false }
             const c = checkInit(o, { withTools: !!toolServer, localNames, syncedNames: [...syncedNames], ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}), ...(web ? { web: true } : {}) })
             if (typeof o.model === 'string') modelUsed = o.model.slice(0, 120)
-            if (typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
+            if (!persistent && typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
             if (!c.ok) { guardStop(c.why); return false }
             // A new bare command with nothing else unexpected is taken as Claude Code's own; say so once per name.
             // The owner sees it in the job's transcript (the same path as the Claude Code version line); the names told

@@ -1216,11 +1216,12 @@ import type { AccessInfo } from './access-banner.ts'
 export type { AccessInfo }
 export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean }
 
-export interface InstanceBrief { id: string; agent: string; task: string; state: 'running' | 'ended'; created: number; ended?: number; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string }
+export interface InstanceBrief { id: string; agent: string; task: string; state: 'running' | 'ended'; created: number; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string }
 
 export const api = {
   /** The running instances (copies you can talk to) of an agent. */
   instances: (bot: string) => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}`),
+  archivedClones: (bot: string) => getJSON<{ instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}&recent=1`),
   /** Every running clone of every agent (the left list's rows). */
   allInstances: () => getJSON<{ isOwner: boolean; now: number; instances: InstanceBrief[] }>('/api/instances'),
   /** The owner's Start a clone: on a worker (`on`), or on this computer (with an optional tier). */
