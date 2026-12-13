@@ -70,7 +70,15 @@ export function failed(err: unknown, status = 500): Response {
   return Response.json({ error: errorText(err) }, { status })
 }
 
-/** Full access, or a request no gate has looked at. */
+/**
+ * Full access, or a request no gate has looked at.
+ *
+ * WARNING: a member (a person's device, scope 'member') is stamped access 'full' by the gate, so this and requireFull say
+ * YES for them. What keeps a member out of every other route is the gate's allowlist (lib/access/member-policy), asked
+ * BEFORE any route runs: a route a member may not call never runs for them. So a route that must refuse a member even if it
+ * were ever allowlisted by mistake has to check `ctx.scope`/`ctx.person` too (see requireOwner). A separate 'member' access
+ * value was not made because 78 callers compare against 'full'; tests/member-access.test.ts pins this behaviour.
+ */
 export function hasFullAccess(access: RequestAccess | undefined): boolean {
   return !access || access === 'full'
 }

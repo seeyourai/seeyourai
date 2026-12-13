@@ -19,6 +19,7 @@ import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'
 import { appendMessage, readThread, saveAttachment } from '../src/commands/chat.ts'
 import type { ChatFeed, FeedItem, FeedPage } from '../src/commands/chat-feed.ts'
+import { hasFullAccess, requireFull } from '../src/commands/route-kit.ts'
 import { feedForPerson } from '../src/commands/notify-routes.ts'
 import { createPush, type PushSender } from '../src/commands/push.ts'
 
@@ -847,6 +848,23 @@ describe('owner flows need the owner', () => {
     const id2 = await ask(r)
     const off = await r.call('/api/devices/approve', r.ownerToken, { method: 'POST', body: { id: id2, person: r.alex.id } })
     expect([off.res.status, (await r.json(off.res)).reason]).toEqual([409, 'sign-in-off'])
+  })
+  test('a member is stamped access full: requireFull alone would let them in, so the allowlist is the only guard, and it holds on a route that uses requireFull', async () => {
+    const r = await rig()
+    // Admitted on an allowed route: the stamp says full, scope member, with the person.
+    const ok = await r.call('/api/me', asAlex(r), { gateOnly: true })
+    expect(ok.gated).toBe(false)
+    expect(ok.admitted).toMatchObject({ access: 'full', scope: 'member', person: { id: r.alex.id } })
+    // So the kit's helpers, given only that stamp, say yes (pinned: if this ever changes, the allowlist's role must be re-read).
+    expect(hasFullAccess(ok.admitted!.access)).toBe(true)
+    expect(requireFull(ok.admitted!.access)).toBeNull()
+    // Routes that use requireFull are never reached by a member: the gate refuses first, for every method.
+    for (const p of ['/api/bot-states', '/api/activity', '/api/board/work', '/api/access/terminal']) {
+      for (const method of ['GET', 'POST']) {
+        const g = await r.call(p, asAlex(r), { method, gateOnly: true, ...(method === 'POST' ? { body: {} } : {}) })
+        expect([method, p, g.gated, g.res.status]).toEqual([method, p, true, 403])
+      }
+    }
   })
   test('sign-in cannot be turned off or to watch while a member has a device: the CLI and the route refuse, with the fix named', async () => {
     const r = await rig()

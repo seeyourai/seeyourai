@@ -266,6 +266,8 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
       // (A member is not let by this widening: their own list names the sign-in surface, with its methods, and nothing else of it.)
       if (!member && isSignInRoute(url.pathname, directLocal, auth)) return stamp({ access: 'full', via: 'session', signIn })
       if (member) {
+        // NOTE: a member is stamped access 'full' (and scope 'member', with `person`): requireFull/hasFullAccess alone do NOT refuse
+        // them. The allowlist on this line is the guard; see the warning on hasFullAccess in commands/route-kit.ts.
         if (memberAllows({ personId: member.id, agents: member.agents }, req.method, url)) return stamp({ access: 'full', via: 'session', signIn })
         // A page loaded in the address bar goes to the messenger, never to JSON or the sign-in page.
         if (isNavigation(req)) return { response: new Response(null, { status: 302, headers: { location: '/', 'cache-control': 'no-store' } }) }
