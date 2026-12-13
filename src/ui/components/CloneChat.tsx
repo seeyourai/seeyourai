@@ -86,6 +86,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         composerNote={waiting ? <WaitingOnOriginal text={waiting} /> : undefined}
         youLabel="you"
         botLabel={cloneSpeaker({ agent: bot, id })}
+        {...(clone ? { clone: { original: bot, originalLabel: bot } } : {})}
         fit
         emptyText={clone ? 'Nothing from this clone yet. Say hello.' : 'No saved messages from this clone.'}
       />
