@@ -158,6 +158,12 @@ describe('the header', () => {
     expect(h).toContain('Your task: sort notes')
     expect(instanceHeader({ id: 'i-0', agent: 'a', task: 't', base: 'b', address: 'a+i-0' })).toContain('not a')
     expect(instanceHeader({ id: 'i-0', agent: 'a', task: 't', base: 'b', address: 'a+i-0' }, undefined, 'demo-host')).toContain('Answer them in plain text')
+    // The person in the thread is the owner the task talks about: talk with them, not about them, and say plainly when waiting.
+    const h = instanceHeader({ id: 'i-0', agent: 'helperbot', task: 'Talk the garden plan through with Alex', base: 'b', address: 'helperbot+i-0' })
+    expect(h).toContain('Talk to the person in your thread')
+    expect(h).toContain('even when it names them in the third person')
+    expect(h).toContain('say so plainly')
+    expect(h).not.toContain('report back to it')
   })
 })
 
