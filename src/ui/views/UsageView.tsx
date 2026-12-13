@@ -97,7 +97,7 @@ function Ranked({ title, rows }: { title: string; rows: { label: string; value: 
   )
 }
 
-/** Card usage is a second read; if it fails the rest of the page still shows, so it says nothing rather than blocking. */
+/** Card usage is its own read: a failure shows its own error and the rest of the page still shows. */
 function CardUsage() {
   const state = usePoll(async () => ({ byLabel: await api.boardUsage('label'), byAgent: await api.boardUsage('agent') }), 60_000)
   return <Panel state={state} what="Reading card usage">{r => <CardUsageTables byLabel={r.byLabel} byAgent={r.byAgent} />}</Panel>
