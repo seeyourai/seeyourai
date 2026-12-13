@@ -32,8 +32,10 @@ const GET_HEAD = ['GET', 'HEAD'] as const
 export const MEMBER_RULES: readonly MemberRule[] = [
   // The sign-in surface (the gate lets it through for every session; kept here so the list is complete).
   { methods: ['GET', 'HEAD', 'POST'], match: /^\/(?:login|auth\/state|auth\/logout|auth\/pin|auth\/password|auth\/login\/(?:begin|finish)|api\/devices\/(?:request|status)|manifest\.webmanifest)$/, label: 'sign-in surface' },
-  // Static assets and the page shell. Never /api/, /ws/, /auth/ or /mcp.
-  { methods: GET_HEAD, match: /^\/(?!api\/|ws\/|auth\/|mcp(?:\/|$)).*$/, label: 'static assets and SPA pages' },
+  // Static assets and the page shell. Safe on its own, not because the routes match case-sensitively: never a path that starts
+  // with `//` (a proxy or router may read it as another path), one with a `%` (an encoded slash or dot), or one whose first
+  // segment is api, ws, auth or mcp in any letter case.
+  { methods: GET_HEAD, match: /^(?!\/\/)(?!.*%)\/(?!(?:api|ws|auth|mcp)(?:\/|$)).*$/i, label: 'static assets and SPA pages' },
   { methods: ['POST'], match: /^\/api\/devices\/app-version$/, label: 'device app version report' },
   { methods: ['POST'], match: /^\/api\/applog$/, label: 'client error log' },
   { methods: ['GET'], match: /^\/api\/me$/, label: 'who I am and my agents' },

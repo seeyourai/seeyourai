@@ -159,7 +159,7 @@ const refused = (c: { gated: boolean; res: Response }) => c.gated && (c.res.stat
  */
 const MEMBER_DECISIONS: Record<string, 'allow' | 'deny'> = {
   "/": 'allow',
-  "//api/devices": 'allow',
+  "//api/devices": 'deny',
   "/LOGIN": 'allow',
   "/access": 'allow',
   "/anything-else": 'allow',
@@ -332,9 +332,9 @@ const MEMBER_DECISIONS: Record<string, 'allow' | 'deny'> = {
   "/icon.svg/x": 'allow',
   "/idle-fit": 'allow',
   "/index.html": 'allow',
-  "/login%2f..%2fapi/fleet": 'allow',
+  "/login%2f..%2fapi/fleet": 'deny',
   "/login/": 'allow',
-  "/login/..%2fapi%2ffleet": 'allow',
+  "/login/..%2fapi%2ffleet": 'deny',
   "/login/../api/fleet": 'deny',
   "/login;/api/fleet": 'allow',
   "/mail": 'allow',
@@ -1001,13 +1001,13 @@ describe('the real daemon, Alex\'s cookie', () => {
     })
   }, 240_000)
 
-  test('a path fetch() would rewrite is sent as it is, over a raw socket: the plain shell, no agent names', async () => {
+  test('a path fetch() would rewrite is sent as it is, over a raw socket: refused for a member, with no agent names', async () => {
     await withDaemon(async h => {
       const odd = Object.keys(MEMBER_DECISIONS).filter(p => new URL(h.base + p).pathname !== p)
       expect(odd.length).toBeGreaterThan(0)
       for (const p of odd) {
-        const res = await rawRequest(h.base, p, { cookie: h.cookie, accept: 'text/html' })
-        expect([p, res.status]).toEqual([p, 200])
+        const res = await rawRequest(h.base, p, { cookie: h.cookie, accept: 'text/html', 'sec-fetch-mode': 'navigate' })
+        expect([p, res.status]).toEqual([p, 302])
         expect(res.body).not.toMatch(/helperbot|gardenbot|alphabot/)
       }
     })
