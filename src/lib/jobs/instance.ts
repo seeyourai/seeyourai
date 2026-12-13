@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 // An INSTANCE: a copy of an agent you can talk to, running in its own tmux session beside the agent's
 // own. Pure parts only (the record, its words, the launch command); commands/instances.ts does the
 // files, the tmux session and the card.
@@ -142,16 +143,49 @@ export const INSTANCE_TOOLS = ['ask', 'propose', 'note', 'link', 'mail', 'done']
 export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: string; toolServer: JobToolServer; stopHook?: string; forkSession?: string; model?: string | null }): string[] {
   const kept = keptLaunch(o.botCmd)
   // A model chosen for it (a tier's) replaces the agent's own.
-  const flags = o.model ? kept.flags.filter((f, i, all) => f !== '--model' && all[i - 1] !== '--model') : kept.flags
+  let flags = o.model ? kept.flags.filter((f, i, all) => f !== '--model' && all[i - 1] !== '--model') : kept.flags
+  // Claude Code takes ONE --settings: a second would replace the agent's own (a kid's locked-down rules, say). So the
+  // Stop hook is merged into the agent's settings, and the agent's own --settings flags are dropped for the merged one.
+  const settings = o.stopHook ? mergedSettings(flags, o.stopHook) : null
+  if (settings) flags = flags.filter((f, i, all) => f !== '--settings' && all[i - 1] !== '--settings')
   return [
     o.bin, ...flags, ...(o.model ? ['--model', o.model] : []),
     '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: { [JOB_TOOLS_SERVER_NAME]: { command: o.toolServer.command, args: o.toolServer.args } } }),
     '--allowedTools', INSTANCE_TOOLS.join(','),
     // The Stop hook that brings each finished turn's plain text into the thread (lib/jobs/clone-reply.ts).
-    ...(o.stopHook ? ['--settings', o.stopHook] : []),
+    ...(settings ? ['--settings', settings] : []),
     '--append-system-prompt-file', o.headerFile,
     ...(o.forkSession ? ['--resume', o.forkSession, '--fork-session'] : []),
   ]
+}
+
+/** A --settings value as an object: inline JSON, or a JSON file's contents. Null when it can't be read (the merge then refuses to drop it). */
+function settingsObject(v: string): Record<string, unknown> | null {
+  try {
+    const text = v.trim().startsWith('{') ? v : readFileSync(v, 'utf8')
+    const o = JSON.parse(text) as unknown
+    return o && typeof o === 'object' && !Array.isArray(o) ? o as Record<string, unknown> : null
+  } catch { return null }
+}
+
+/**
+ * The agent's own --settings (every one, later winning, as Claude Code would) with the clone's hook settings merged in:
+ * hook lists are added to, never replaced. Throws when an agent setting can't be read, so a clone never starts without it.
+ */
+export function mergedSettings(flags: readonly string[], hook: string): string {
+  const own: Record<string, unknown>[] = []
+  flags.forEach((f, i) => {
+    if (f !== '--settings' || flags[i + 1] === undefined) return
+    const o = settingsObject(flags[i + 1]!)
+    if (!o) throw new Error(`the agent's --settings could not be read (${flags[i + 1]!.slice(0, 80)}); a clone does not start without them`)
+    own.push(o)
+  })
+  const add = JSON.parse(hook) as { hooks?: Record<string, unknown[]> }
+  const out: Record<string, unknown> = Object.assign({}, ...own)
+  const hooks: Record<string, unknown[]> = { ...((out.hooks as Record<string, unknown[]> | undefined) ?? {}) }
+  for (const [event, list] of Object.entries(add.hooks ?? {})) hooks[event] = [...(Array.isArray(hooks[event]) ? hooks[event]! : []), ...list]
+  out.hooks = hooks
+  return JSON.stringify(out)
 }
 
 /** The only variables of the launching process a copy gets. No provider key, GitHub token, mail folder or Telegram value comes through. */
