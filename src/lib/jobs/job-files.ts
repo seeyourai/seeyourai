@@ -19,7 +19,8 @@ import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import { recordJobUsage } from '../bot/board-usage.ts'
-import { asksForSecret, endsWithQuestion, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
+import { onOutsideInput } from './trusted-computers.ts'
+import { asksForSecret, cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange } from './brain-changes.ts'
 import { dropChange, quarantineChange } from './quarantine.ts'
@@ -50,6 +51,8 @@ export interface JobServiceOpts {
   mail?: {
     send(o: { agent: string; jobId: string; subject: string; body: string }): Promise<void>
     replies(agent: string, jobId: string): Promise<{ from: string; body: string }[]>
+    /** Mail from a clone to any agent (commands/job-mail.ts); absent = clones cannot send mail. */
+    sendAs?(o: { from: string; conversationId: string; to: string; subject: string; body: string }): Promise<{ ok: true; id: string; to: string } | { ok: false; error: string; status: number }>
   }
   /** The brain's git HEAD for an agent folder, recorded on each job as the base of what it proposes (default: git rev-parse). */
   brainHead?: (dir: string) => Promise<string | undefined>
@@ -467,12 +470,28 @@ export function createJobService(o: JobServiceOpts): JobService {
       let job = g.job
       const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...job.toolUse }
       if (use.total >= TOOL_LIMITS.total) return refuse(`this job has used its ${TOOL_LIMITS.total} tool calls`, 429)
-      const kind = call.tool === 'done' ? null : call.tool
+      const kind = call.tool === 'done' || call.tool === 'mail' ? null : call.tool
       if (kind && use[kind] >= TOOL_LIMITS[kind]) return refuse(`this job has used its ${TOOL_LIMITS[kind]} ${kind} calls`, 429)
       use.total++
       if (kind) use[kind]++
       job = { ...job, toolUse: use }
 
+      if (call.tool === 'mail') {
+        // Clones only. The sender is made here from the job's own record (its agent and its instance id), never from the call.
+        if (!job.instance || !job.agent) return refuse(MAIL_ONLY_CLONES, 403)
+        if (!o.mail?.sendAs) return refuse('this computer cannot send mail for a clone', 501)
+        const why = cloneMailRefusal({ agent: job.agent, outside: job.outside }, call.to)
+        if (why) return refuse(why, 403)
+        if (secretKinds(`${call.subject}\n${call.body}`).length) return refuse('the mail looks like it holds a secret (a token, key or password); it was not sent. Take it out and send again.', 422)
+        const task = /(?:^|\n)Your task: ([^\n]*)/.exec(job.prompt)?.[1] ?? ''
+        const env = cloneMail({ agent: job.agent, id: job.instance, task, ...(job.outside ? { outside: job.outside } : {}) }, call)
+        const sent = await o.mail.sendAs({ from: env.from, conversationId: job.instance, to: call.to, subject: env.subject, body: env.body })
+        if (!sent.ok) return refuse(sent.error, sent.status)
+        job = await addEvent(job, { type: 'note', text: `Clone ${job.instance} mailed ${sent.to}${onOutsideInput(job.outside) ? ` (marked as outside input: ${job.outside})` : ''}: ${oneLine(call.subject || call.body, 200)}` })
+        await save(job)
+        await toCard(job)
+        return { ok: true, sent: sent.to, id: sent.id }
+      }
       if (call.tool === 'ask') {
         const alarm = asksForSecret(call.question)
         const qid = `q${(job.questions?.length ?? 0) + 1}`

@@ -67,6 +67,7 @@ export function shellCallLines(o: { selfRun: readonly string[]; bridgeDir: strin
     `    {"tool":"note","text":"what you just did"}`,
     '    JSON',
     '  The calls: {"tool":"ask","question":"…"} (blocks until the agent answers; never ask for a password, token or key), {"tool":"propose","kind":"note|skill","name":"a-slug","content":"…"} for a note or skill worth keeping,',
+    `  {"tool":"mail","to":"<agent>","subject":"…","body":"…"} (mail to an agent, marked as from you, a clone),`,
     `  {"tool":"note","text":"…"} and {"tool":"link","url":"https://…"} for progress${o.card ? ` on card ${o.card}` : ''}, and {"tool":"done","summary":"…","blocked":false} when you finish. The command prints the answer; a failed call prints why.`,
   ]
 }

@@ -497,7 +497,7 @@ describe('the tool server (MCP over stdio) through the runner\'s file bridge', (
     return { ask }
   }
 
-  test('lists the five tools; ask blocks until the answer comes, then the tool returns it as data', async () => {
+  test('lists the six tools; ask blocks until the answer comes, then the tool returns it as data', async () => {
     const t = await setup()
     const j = await t.start()
     const dir = join(await temp('bridge'), 'j.bridge')
@@ -506,7 +506,7 @@ describe('the tool server (MCP over stdio) through the runner\'s file bridge', (
     const pump = (async () => { while (!stop) { await runner.tick(); await yieldTurn() } })()
     const s = serve(dir)
     const list = await (await s.ask('tools/list')).done()
-    expect(list.result.tools.map((x: { name: string }) => x.name)).toEqual(['ask', 'propose', 'note', 'link', 'done'])
+    expect(list.result.tools.map((x: { name: string }) => x.name)).toEqual(['ask', 'propose', 'note', 'link', 'mail', 'done'])
 
     const asking = await s.ask('tools/call', { name: 'ask', arguments: { question: 'Which branch?' } })
     await until(async () => ((await t.jobs.get(j.id))!.questions?.length ?? 0) === 1, 'the question to reach the primary')

@@ -255,6 +255,18 @@ describe('its tools, through the bridge folder', () => {
     return p
   }
 
+  test('mail goes out from the clone\'s own address, marked as a clone; a `from` in the call is ignored', async () => {
+    const out: { from: string; conversationId: string; to: string; subject: string; body: string }[] = []
+    const f = await fixture({ mail: { send: async () => {}, replies: async () => [], sendAs: async m => { out.push(m); return { ok: true as const, id: 'm1', to: m.to } } } })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'tidy the demo notes' })
+    if (!r.ok) throw new Error('start failed')
+    expect(await via(f, r.instance.id, { tool: 'mail', to: 'otherbot', subject: 'hi', body: 'status?', from: 'otherbot' })).toMatchObject({ ok: true, sent: 'otherbot' })
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ from: r.instance.address, conversationId: r.instance.id, to: 'otherbot' })
+    expect(out[0]!.body.split('\n')[0]).toBe(`From a clone of helperbot (${r.instance.id}), working on: tidy the demo notes. helperbot, the original, is in charge: check bigger decisions with it.`)
+    expect((await readThread(f.home, 'helperbot', r.instance.id)).map(m => m.text).join('\n')).toContain('Mailed otherbot')
+  }, 20000)
+
   test('note goes on the card and in the thread; ask mails the agent and is answered by its reply; done ends it', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
