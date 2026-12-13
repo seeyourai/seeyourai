@@ -2,16 +2,20 @@
 import { CREDIT_READING_MAX_AGE_MS } from '../ai-setup/credit.ts'
 import type { AiSetup, AiToolId } from '../ai-setup/types.ts'
 import type { ProviderLimitWindow } from '../harness/provider-limit-window.ts'
+import type { Job } from './job-store.ts'
 
 export type PlanSize = 'small' | 'normal' | 'big'
+
+type PlanWindow = ProviderLimitWindow & { durationMs?: number }
 
 export interface Plan {
   id: string
   name: string
   tool: AiToolId
+  runner?: 'agent-sdk'
   computers: readonly string[]
   size: PlanSize
-  windows: readonly ProviderLimitWindow[]
+  windows: readonly PlanWindow[]
   readAt: string | null
   /** The default choice across the reported plans. The owner can replace it in PLAN_HARD_WORK. */
   best: boolean
@@ -36,8 +40,8 @@ export interface PlanStanding {
   best: boolean
   spareBestPlan: boolean
   behind: number | null
-  tightestWindow: ProviderLimitWindow | null
-  longestWindow: ProviderLimitWindow | null
+  tightestWindow: PlanWindow | null
+  longestWindow: PlanWindow | null
 }
 
 const DEFAULT_CAPS: Record<PlanSize, number> = { big: 95, normal: 90, small: 50 }
@@ -135,6 +139,9 @@ function windowHours(label: string): number {
   return match[2] === 'hour' ? amount : amount * 24
 }
 
+const durationHours = (window: PlanWindow): number =>
+  window.durationMs === undefined ? windowHours(window.windowLabel) : window.durationMs / HOUR_MS
+
 export function planOrderRank(name: string, order: readonly string[]): number {
   const index = order.indexOf(name)
   const wildcard = order.indexOf('*')
@@ -165,10 +172,10 @@ export function planStanding(
   const [first, ...rest] = windows
   let tightest = first!
   let longest = first!
-  let duration = windowHours(longest.windowLabel)
+  let duration = durationHours(longest)
   for (const window of rest) {
     if (window.pct > tightest.pct) tightest = window
-    const hours = windowHours(window.windowLabel)
+    const hours = durationHours(window)
     if (hours > duration) {
       longest = window
       duration = hours
@@ -237,18 +244,42 @@ export function parsePlanNames(raw: string): { names: Record<string, string> } |
 export interface ApiKeyBudget {
   amountUsd: number
   expiresAt: number
+  startsAt?: number
 }
 
-/** The budget expires at the start of the stated UTC date. */
+function utcDate(date: string): number {
+  const time = Date.parse(date)
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(time) && new Date(time).toISOString().startsWith(date + 'T') ? time : NaN
+}
+
+/** The start and expiry are both midnight UTC. Auto mode needs both dates to count spend. */
 export function parseApiKeyBudget(raw: string): { budget: ApiKeyBudget | null } | { error: string } {
   if (!raw.trim()) return { budget: null }
-  const [amount = '', date = '', ...more] = raw.split(',').map(part => part.trim())
+  const [amount = '', expiry = '', start, ...more] = raw.split(',').map(part => part.trim())
   const amountUsd = Number(amount)
-  const expiresAt = Date.parse(date)
+  const expiresAt = utcDate(expiry)
+  const startsAt = start === undefined ? undefined : utcDate(start)
   if (more.length || !UNSIGNED_DECIMAL.test(amount) || !Number.isFinite(amountUsd) || amountUsd <= 0
-    || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(expiresAt)
-    || !new Date(expiresAt).toISOString().startsWith(date + 'T')) {
-    return { error: 'write API_KEY_BUDGET as amount in USD, YYYY-MM-DD' }
+    || !Number.isFinite(expiresAt) || (startsAt !== undefined && !(startsAt < expiresAt))) {
+    return { error: 'write API_KEY_BUDGET as amount in USD, expiry YYYY-MM-DD, start YYYY-MM-DD (before expiry)' }
   }
-  return { budget: { amountUsd, expiresAt } }
+  return { budget: { amountUsd, expiresAt, ...(startsAt === undefined ? {} : { startsAt }) } }
+}
+
+export const API_KEY_PLAN_ID = 'api-key'
+
+export function apiKeyPlan(budget: ApiKeyBudget, jobs: readonly Pick<Job, 'billing' | 'createdAt' | 'costUsd'>[],
+  computers: readonly string[], settings: PlanSettings, now: number): Plan | null {
+  const { amountUsd, startsAt, expiresAt } = budget
+  if (startsAt === undefined || now < startsAt || now >= expiresAt) return null
+  const spent = jobs.reduce((sum, job) => job.billing === 'api-key' && job.createdAt >= startsAt && job.createdAt <= now
+    ? sum + (job.costUsd ?? 0) : sum, 0)
+  // Keep floating-point noise from admitting another job at a decimal cap.
+  const pct = Number((spent / amountUsd * 100).toFixed(12))
+  return {
+    id: API_KEY_PLAN_ID, name: ownValue(settings.names, API_KEY_PLAN_ID) ?? API_KEY_PLAN_ID,
+    tool: 'claude-code', runner: 'agent-sdk', computers, size: 'small', best: false, readAt: new Date(now).toISOString(),
+    windows: [{ group: '', window: 'API key budget', windowLabel: 'Budget', pct,
+      durationMs: expiresAt - startsAt, remainingPct: Math.max(0, 100 - pct), resetsAt: new Date(expiresAt).toISOString() }],
+  }
 }

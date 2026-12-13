@@ -14,7 +14,7 @@
 import { computerLabel } from './run-record.ts'
 import { outOfCreditReason } from '../ai-setup/credit.ts'
 import { parseTier, resolveTier, TIER_NAMES, TIER_ROUTES, TIERS, tierOfModel, unknownTierText, type Tier, type TierRoutes } from './model-tiers.ts'
-import { planOrderRank, planStanding, unmeteredPlanKey, type Plan, type PlanSettings, type PlanStanding } from './plan-capacity.ts'
+import { API_KEY_PLAN_ID, planOrderRank, planStanding, unmeteredPlanKey, type Plan, type PlanSettings, type PlanStanding } from './plan-capacity.ts'
 
 type JobHarness = 'claude' | 'antigravity' | 'grok' | 'codex' | 'ollama'
 
@@ -55,7 +55,11 @@ export interface PlacementCandidate {
 /** What a job may need of a computer besides its tool (`job run --needs`). */
 export type PlacementNeed = 'browser'
 
-export interface PlacementRequest { tier?: string; model?: string; harness?: string; needs?: readonly PlacementNeed[] }
+export interface PlacementRequest {
+  tier?: string; model?: string; harness?: string; needs?: readonly PlacementNeed[]
+  /** Set by the server for owner sessions that have no runner override. */
+  allowApiKey?: boolean
+}
 
 export interface AutoPlacement {
   plans: ReadonlyMap<string, Plan>
@@ -83,7 +87,7 @@ export function missingNeed(c: Pick<PlacementCandidate, 'browser'>, needs: reado
 }
 
 export type Placement =
-  | { ok: true; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; reason: string }
+  | { ok: true; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; runner?: 'agent-sdk'; reason: string }
   /** `invalid`: the request itself is wrong (an unknown tier), not a matter of which computers are there. */
   | { ok: false; error: string; invalid?: true }
 
@@ -142,7 +146,10 @@ function planReason(rated: RatedPlan): string {
   const reset = Date.parse(window.resetsAt ?? '')
   if (!Number.isFinite(reset)) return `${plan.name} has ${Math.round(standing.room!)}% to use`
   const room = Math.round(standing.longestRoom!)
-  return `${plan.name} resets at ${new Date(reset).toISOString().slice(11, 16)} UTC with ${room}% to use`
+  const at = new Date(reset).toISOString()
+  return plan.id === API_KEY_PLAN_ID
+    ? `${plan.name} expires on ${at.slice(0, 10)} at ${at.slice(11, 16)} UTC with ${room}% to use`
+    : `${plan.name} resets at ${at.slice(11, 16)} UTC with ${room}% to use`
 }
 
 function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidate[], routes: Readonly<TierRoutes>, auto?: AutoPlacement): Placement {
@@ -153,7 +160,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
 
   // What to try, in order: [harness, model, tier] triples. A tier is its routes (the owner's order), the asked tier first, then
   // the more capable ones. A tool named outright keeps only that tool's routes; a model named is never replaced.
-  type Try = { h: JobHarness | null; model: string | null; tier: Tier | null; route?: true }
+  type Try = { h: JobHarness | null; model: string | null; tier: Tier | null; route?: true; runner?: 'agent-sdk' }
   let tries: Try[]
   if (tier) {
     tries = ladder(tier).flatMap(t => routes[t].filter(r => !harness || r.harness === harness).map(r => ({ h: r.harness, model: r.model, tier: t, route: true as const })))
@@ -166,9 +173,12 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
   } else {
     tries = [{ h: harness ?? 'claude', model: null, tier: null }]
   }
+  const apiPlan = req.allowApiKey && tier ? auto?.plans.get(API_KEY_PLAN_ID) : undefined
+  if (apiPlan?.runner) tries = tries.flatMap(t => t.h === 'claude' ? [t, { ...t, runner: apiPlan.runner }] : [t])
 
   // `spent`: also count a tool whose meter shows no credit; false answers the plain "is it there" for the error words.
   const fitsWith = (c: PlacementCandidate, t: Try, spent: boolean): JobHarness | null => {
+    if (t.runner === 'agent-sdk') return apiPlan?.computers.includes(c.computer) && c.harnesses.includes('claude') ? 'claude' : null
     const found = ((): JobHarness | null => {
       if (t.h) return has(c, t.h, t.model) && !(t.route && c.signedOut?.[t.h]) ? t.h : null
       // A model with no tool named: the tool whose list holds it on this computer, else Claude Code (its aliases).
@@ -206,7 +216,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       const h = fitsWith(c, t, false)
       if (!h) return []
       const id = c.planIds?.[h]
-      const plan = auto && tier && id ? auto.plans.get(id) : undefined
+      const plan = t.runner === 'agent-sdk' ? apiPlan : auto && tier && id ? auto.plans.get(id) : undefined
       let rated: RatedPlan | undefined
       if (plan && auto) {
         const openJobs = auto.openJobs.get(plan.id) ?? 0
@@ -216,7 +226,8 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       const unmetered = auto && tier && !rated ? `${named(h)} on ${computerLabel(c.computer)} has no meter` : undefined
       const unmeteredHeld = !!unmetered && (auto?.openJobs.get(unmeteredPlanKey(c.computer, h)) ?? 0) > 0
       // Use the same meter on every computer in a pool, including for the spent check.
-      const spent = plan && auto ? outOfCreditReason(plan.windows, auto.now, plan.readAt) : c.outOfCredit?.[h]
+      const spent = t.runner === 'agent-sdk' ? null
+        : plan && auto ? outOfCreditReason(plan.windows, auto.now, plan.readAt) : c.outOfCredit?.[h]
       let reason: string | undefined
       if (spent || standing?.outOfCredit) {
         if (rated) reason = `${rated.plan.name} is out of credit${spent ? ` (${spent})` : ''}`
@@ -272,7 +283,7 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       } else if (chosen.unmetered) {
         reason = [chosen.unmetered, ...(!known ? ['using the fixed route order'] : []), ...blocked, reason].join('; ')
       } else if (blocked.size) reason = [...blocked, reason].join('; ')
-      return { ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, reason }
+      return { ok: true, computer: c.computer, local: !!c.local, harness: h, model: t.model, tier: t.tier, ...(t.runner ? { runner: t.runner } : {}), reason }
     }
   }
 

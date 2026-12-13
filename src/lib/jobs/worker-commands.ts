@@ -45,6 +45,8 @@ export interface WorkerInfo {
   commands?: string[]
   /** A headless browser a job could drive is installed (lib/jobs/browser-check.ts); absent from an older worker (= not known, so none). */
   browser?: boolean
+  /** A jobs API key is configured on this worker. The key stays on the worker. */
+  jobsApiKey?: boolean
 }
 
 /** The wire report comes from another machine. Validate it before rendering or caching it. */
@@ -56,7 +58,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands, browser } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands, browser, jobsApiKey } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -83,7 +85,8 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     ? commands as string[] : undefined
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
     harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
-    ...(known ? { commands: known } : {}), ...(typeof browser === 'boolean' ? { browser } : {}) }
+    ...(known ? { commands: known } : {}), ...(typeof browser === 'boolean' ? { browser } : {}),
+    ...(jobsApiKey === true ? { jobsApiKey } : {}) }
 }
 
 export type WorkerCommandSpec =

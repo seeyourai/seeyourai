@@ -3,17 +3,19 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { jobRoutes, placementCandidates } from '../src/commands/job-routes.ts'
+import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { authDir } from '../src/lib/access/auth-store.ts'
-import type { AiSetup } from '../src/lib/ai-setup/types.ts'
+import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
 import type { ProviderLimitWindow } from '../src/lib/harness/provider-limit-window.ts'
 import { buildAgentPackage } from '../src/lib/jobs/agent-package.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
+import { computerKeyFile } from '../src/lib/jobs/job-key.ts'
 import type { Job } from '../src/lib/jobs/job-store.ts'
 import { LOCAL_WORKER } from '../src/lib/jobs/local-jobs.ts'
 import { readAutoMode, TIER_ROUTES } from '../src/lib/jobs/model-tiers.ts'
 import { pickPlacement, type AutoPlacement, type PlacementCandidate, type PlacementRequest } from '../src/lib/jobs/placement.ts'
-import { unmeteredPlanKey, type Plan } from '../src/lib/jobs/plan-capacity.ts'
-import type { WorkerCommandService } from '../src/lib/jobs/worker-commands.ts'
+import { apiKeyPlan, parseApiKeyBudget, planStanding, unmeteredPlanKey, type Plan } from '../src/lib/jobs/plan-capacity.ts'
+import { parseWorkerInfo, type WorkerCommandService } from '../src/lib/jobs/worker-commands.ts'
 import { consumeInvite, createInvite } from '../src/lib/jobs/worker-tokens.ts'
 import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
 
@@ -305,6 +307,141 @@ test('a slow package build leaves another auto start free to take an unmetered s
     clearTimeout(timer)
     release.resolve()
     await Promise.allSettled([slow, fast])
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('the API-key window sums billed jobs since the start and uses expiry for its reset and pace', () => {
+  const parsed = parseApiKeyBudget('20, 2026-12-02, 2026-12-01')
+  if (!('budget' in parsed) || !parsed.budget) throw new Error('expected a budget')
+  const start = Date.parse('2026-12-01')
+  const expiry = Date.parse('2026-12-02')
+  const costs: Pick<Job, 'billing' | 'createdAt' | 'costUsd'>[] = [
+    { billing: 'api-key', createdAt: start - 1, costUsd: 60 },
+    { billing: 'api-key', createdAt: start, costUsd: 3 },
+    { billing: 'api-key', createdAt: NOW, costUsd: 2 },
+    { billing: 'api-key', createdAt: NOW },
+    { billing: 'api-key', createdAt: NOW + 1, costUsd: 60 },
+    { createdAt: NOW, costUsd: 60 },
+  ]
+  const build = (now: number) => apiKeyPlan(parsed.budget!, costs, ['demo-linux'], {}, now)
+  const plan = build(NOW)!
+  expect(plan).toMatchObject({ id: 'api-key', runner: 'agent-sdk', size: 'small',
+    windows: [{ pct: 25, remainingPct: 75, resetsAt: iso(expiry), durationMs: 24 * HOUR }] })
+  expect(planStanding(plan, 'sonnet', 0, {}, NOW).behind).toBeCloseTo((NOW - start) / (expiry - start) * 100 - 25)
+  expect(planStanding(plan, 'sonnet', 0, { caps: { 'api-key': 25 } }, NOW)).toMatchObject({ held: true, outOfCredit: false })
+  expect(planStanding(plan, 'sonnet', 0, {}, NOW)).toMatchObject({ held: false, room: 25 })
+  expect(build(start - 1)).toBeNull()
+  expect(build(expiry)).toBeNull()
+  expect(build(expiry + 1)).toBeNull()
+  const decimal = apiKeyPlan({ ...parsed.budget, amountUsd: 1.6 },
+    [0.1, 0.7].map(costUsd => ({ billing: 'api-key', createdAt: NOW, costUsd })), [], {}, NOW)!
+  expect(planStanding(decimal, 'sonnet', 0, {}, NOW)).toMatchObject({ held: true, room: 0 })
+})
+
+test('owner tier starts can spend the API-key plan, while agent starts and fixed mode use their existing routes', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'syai-auto-budget-'))
+  try {
+    let now = NOW
+    const dir = authDir(home)
+    const invite = await createInvite(dir, 'demo-linux', now)
+    if (!invite.ok) throw new Error(invite.error)
+    const enrolled = await consumeInvite(dir, invite.token, { nodeId: 'demo-linux', publicKey: newWorkerKeys().publicKey }, now)
+    if (!enrolled.ok) throw new Error(enrolled.error)
+    const jobs = createJobService({ home, authDirPath: dir, botDir: async () => null, now: () => now, localEnabled: async () => true })
+    const report: AiSetup = {
+      computer: 'demo-linux', readAt: iso(now), tools: [{
+        id: 'claude-code', installed: { version: null }, signedIn: { account: 'demo-account', plan: 'Max' },
+        usage: [window(30, 2)], models: [],
+      }],
+    }
+    let jobsApiKey = true
+    const workerCommands = {
+      cachedInfo: async () => ({ connected: true, lastSeen: now, info: parseWorkerInfo({
+        version: 'demo', os: { platform: 'Linux', release: 'demo', arch: 'x64' }, cpuCores: 1,
+        memory: { totalBytes: 100, freeBytes: 50 }, disk: null, agents: [], uptimeSec: 0, collectedAt: now,
+        harnesses: { claude: true, antigravity: false, grok: false, codex: false, ollama: false },
+        aiSetup: { ...report, tools: AI_TOOLS.map(id => report.tools.find(t => t.id === id)
+          ?? { id, installed: null, signedIn: null, usage: null, models: [] }) },
+        jobsApiKey,
+      }) }),
+    } as unknown as WorkerCommandService
+    const opts = {
+      seeyouraiHome: home, jobs, identify: async () => null, now: () => now,
+      readAiSetup: async () => ({ ...report, computer: 'demo-host', tools: [{ ...report.tools[0]!, signedIn: null }] }),
+      localBrowser: async () => false, workerCommands,
+    }
+    const owner: RouteCtx = { via: 'session', access: 'full', signIn: true }
+    const agent: RouteCtx = { via: 'loopback', access: 'full' }
+    const send = async (path: string, ctx = owner, extra = {}) => {
+      const req = new Request(`http://demo-host${path}`, { method: 'POST',
+        body: JSON.stringify({ tier: 'workhorse', prompt: 'example task', ...extra }) })
+      return (await jobRoutes(req, new URL(req.url), ctx, opts))!
+    }
+    const configure = (mode: 'on' | 'off', cap = 50) => writeFile(join(home, 'config'),
+      `AUTO_MODE=${mode}\nAPI_KEY_BUDGET=10, 2026-12-02, 2026-12-01\nPLAN_ORDER=api-key\nPLAN_CAPS=api-key=${cap}\nTIER_ROUTES_WORKHORSE=claude:sonnet\n`)
+    const preview = async (ctx = owner, extra = {}) => (await send('/api/jobs/placement', ctx, extra)).json()
+    const record = async (costUsd: number, extra = {}) => {
+      const response = await send('/api/jobs', owner, extra)
+      expect(response.status).toBe(201)
+      const { job } = await response.json() as { job: Job }
+      const claim = await jobs.claimNext('demo-linux', 0, 1, { sdk: true })
+      expect(claim?.job.id).toBe(job.id)
+      expect((await jobs.finish(job.id, 'demo-linux', claim!.jobKey, { status: 'done', costUsd })).ok).toBe(true)
+      return claim!.job
+    }
+
+    await configure('on')
+    expect(await preview()).toMatchObject({ computer: 'demo-linux', model: 'sonnet', runner: 'agent-sdk',
+      reason: expect.stringContaining('api-key expires on 2026-12-02 at 00:00 UTC with 50% to use') })
+    jobsApiKey = false
+    expect(await preview()).not.toHaveProperty('runner')
+    jobsApiKey = true
+    expect(await preview(agent, { runner: 'agent-sdk', allowApiKey: true })).not.toHaveProperty('runner')
+    const agentStart = await send('/api/jobs', agent, { startedBy: 'helperbot', allowApiKey: true })
+    expect(agentStart.status).toBe(201)
+    const { job: agentJob } = await agentStart.json() as { job: Job }
+    expect(agentJob.runner).not.toBe('agent-sdk')
+    expect(agentJob.billing).not.toBe('api-key')
+    await jobs.cancel(agentJob.id)
+    expect((await send('/api/jobs', agent, { runner: 'agent-sdk' })).status).toBe(403)
+    expect(await preview(owner, { runner: 'claude-code' })).not.toHaveProperty('runner')
+
+    await configure('on', 3)
+    const simultaneous = await Promise.all([send('/api/jobs'), send('/api/jobs')])
+    expect(simultaneous.map(r => r.status)).toEqual([201, 201])
+    const saved = await Promise.all(simultaneous.map(async r => (await r.json() as { job: Job }).job))
+    expect(saved.filter(j => j.billing === 'api-key')).toHaveLength(1)
+    for (const job of saved) await jobs.cancel(job.id)
+    await configure('on')
+    expect(await record(5, { billing: 'plan' })).toMatchObject({ runner: 'agent-sdk', billing: 'api-key' })
+    expect(await preview()).toMatchObject({ reason: expect.stringContaining('api-key kept at its cap of 50%') })
+    expect(await preview()).not.toHaveProperty('runner')
+    await configure('on', 100)
+    expect(await record(5)).toMatchObject({ runner: 'agent-sdk', billing: 'api-key' })
+    expect(await preview()).toMatchObject({ reason: expect.stringContaining('api-key is out of credit') })
+    expect(await preview()).not.toHaveProperty('runner')
+
+    now = Date.parse('2026-12-02') + 1
+    expect(await preview()).toMatchObject({ ok: true, computer: 'demo-linux' })
+    expect(JSON.stringify(await preview())).not.toContain('api-key')
+    now = NOW
+    await configure('off', 100)
+    const fixed = await preview()
+    expect(await record(0)).toMatchObject({ runner: 'claude-code' })
+    const fixedConfig = join(home, 'config')
+    await writeFile(fixedConfig, 'AUTO_MODE=off\nTIER_ROUTES_WORKHORSE=claude:sonnet\n')
+    expect(await preview()).toEqual(fixed)
+    expect(await record(0)).toMatchObject({ runner: 'claude-code' })
+    await writeFile(fixedConfig, 'AUTO_MODE=on\nTIER_ROUTES_WORKHORSE=claude:sonnet\n')
+    expect(await preview()).not.toHaveProperty('runner')
+
+    await writeFile(fixedConfig, 'AUTO_MODE=on\nAPI_KEY_BUDGET=40, 2026-12-03, 2026-12-01\nPLAN_ORDER=api-key\n')
+    jobsApiKey = false
+    await mkdir(join(home, 'job-credentials'))
+    await writeFile(computerKeyFile(home), 'helperbot\n', { mode: 0o600 })
+    expect(await preview()).toMatchObject({ computer: LOCAL_WORKER, runner: 'agent-sdk' })
+  } finally {
     await rm(home, { recursive: true, force: true })
   }
 })
