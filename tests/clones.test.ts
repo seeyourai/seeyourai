@@ -111,3 +111,33 @@ describe('saved clone chats', () => {
     expect(isCloneDiagnostic('· Bash\nThe check passed.')).toBe(false)
   })
 })
+
+describe('clone thread side rows', () => {
+  test('labels name both parties and never say the job', async () => {
+    const { sideLabel, sidePreview, waitingOnOriginal } = await import('../src/lib/jobs/clone-chat.ts')
+    expect(sideLabel('to-original', 'helperbot', true)).toBe('Asked helperbot ↗')
+    expect(sideLabel('to-original', 'helperbot')).toBe('Wrote to helperbot ↗')
+    expect(sideLabel('from-original', 'helperbot')).toBe('helperbot answered ↘')
+    expect(sidePreview('a\n  b')).toBe('a b')
+    expect(sidePreview('x'.repeat(200)).length).toBe(90)
+    expect(waitingOnOriginal([{}, { side: 'to-original', ask: true }], 'helperbot')).toBe("Waiting on helperbot's answer")
+    expect(waitingOnOriginal([{ side: 'to-original', ask: true }, { side: 'from-original' }, {}], 'helperbot')).toBeNull()
+    expect(waitingOnOriginal([{ side: 'to-original' }], 'helperbot')).toBeNull()
+    expect(waitingOnOriginal([], 'helperbot')).toBeNull()
+  })
+  test('the row shows the preview, marks its side, and old messages are untouched', async () => {
+    const { CloneSideRow } = await ui('components/CloneSideRow.tsx') as { CloneSideRow: (p: object) => ReactElement }
+    const h = renderToStaticMarkup(createElement(CloneSideRow as never, { original: 'helperbot', side: 'to-original', ask: true, text: 'Which beds?' }))
+    expect(h).toContain('Asked helperbot ↗')
+    expect(h).toContain('data-side="to-original"')
+    expect(h).toContain('Which beds?')
+  })
+})
+
+import { sideFromJobNote } from '../src/lib/jobs/clone-chat.ts'
+test('a remote clone\'s question and mail to its original become side rows; other notes stay notes', () => {
+  expect(sideFromJobNote('Question q3, the job is blocked until it is answered: Which bed gets the tomatoes?', 'helperbot')).toEqual({ side: 'to-original', text: 'Which bed gets the tomatoes?', ask: true })
+  expect(sideFromJobNote('Clone i-1 mailed helperbot: Plan ready', 'helperbot')).toEqual({ side: 'to-original', text: 'Plan ready', ask: false })
+  expect(sideFromJobNote('Clone i-1 mailed otherbot: hello', 'helperbot')).toBeNull()
+  expect(sideFromJobNote('Sorted the notes into three beds.', 'helperbot')).toBeNull()
+})

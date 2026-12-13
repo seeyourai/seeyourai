@@ -256,6 +256,9 @@ describe('talking to it', () => {
     if (!r.ok) throw new Error('start failed')
     expect(await f.svc.say(r.instance.id, 'the owner', 'please\ncheck the plan')).toBe(true)
     expect(f.tmux.typed.at(-1)).toEqual({ session: 'helperbot--i-00000001', text: '[message from the owner] please check the plan' })
+    // The owner's words are not a side row; the original's steer is.
+    expect(await f.svc.say(r.instance.id, 'helperbot', 'use the sunny beds')).toBe(true)
+    expect((await readThread(f.home, 'helperbot', r.instance.id)).filter(m => m.side).map(m => [m.side, m.text])).toEqual([['from-original', 'use the sunny beds']])
     await f.svc.end(r.instance.id)
     expect(await f.svc.say(r.instance.id, 'the owner', 'hello?')).toBe(false)
   })
@@ -305,7 +308,10 @@ describe('its tools, through the bridge folder', () => {
     expect(out).toHaveLength(1)
     expect(out[0]).toMatchObject({ from: r.instance.address, conversationId: r.instance.id, to: 'otherbot' })
     expect(out[0]!.body.split('\n')[0]).toBe(`From a clone of helperbot (${r.instance.id}), working on: tidy the demo notes. helperbot, the original, is in charge: check bigger decisions with it.`)
-    expect((await readThread(f.home, 'helperbot', r.instance.id)).map(m => m.text).join('\n')).toContain('Mailed otherbot')
+    expect((await readThread(f.home, 'helperbot', r.instance.id)).map(m => m.text).join('\n')).not.toContain('Mailed otherbot')
+    // A mail to the original is a side row.
+    await via(f, r.instance.id, { tool: 'mail', to: 'helperbot', subject: 'plan', body: 'is the plan ok?' })
+    expect((await readThread(f.home, 'helperbot', r.instance.id)).filter(m => m.side).map(m => [m.side, m.text])).toEqual([['to-original', 'plan: is the plan ok?']])
   }, 20000)
 
   test('a reply (its Stop hook) is posted to the thread as an out message; a long one is cut; a secret is held back; a note is not repeated', async () => {
@@ -348,6 +354,10 @@ describe('its tools, through the bridge folder', () => {
     await writeFile(join(inbox, '1-x.json'), JSON.stringify({ from: 'helperbot', to: r.instance.address, text: '8080', id: 'x', ts: '2026-12-11T12:00:00Z', hops: 0, conversation_id: 'c' }))
     await f.svc.tick()
     expect(await via(f, id, { tool: 'wait', question: 'q1', waitS: 0 })).toMatchObject({ ok: true, answered: true, answer: '8080' })
+    // The thread tells the three parties apart: the question and the original's answer are side rows, not bubbles to the owner.
+    const sides = (await readThread(f.home, 'helperbot', id)).filter(m => m.side)
+    expect(sides.map(m => [m.side, m.text, m.ask])).toEqual([['to-original', 'which port?', true], ['from-original', '8080', undefined]])
+    expect(sides.every(m => m.direction === 'out' && !/the job/.test(m.text))).toBe(true)
 
     // A question that asks for a secret is never sent.
     const before = f.sent.length

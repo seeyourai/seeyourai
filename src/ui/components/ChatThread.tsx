@@ -29,6 +29,7 @@ import { namesVersion, registeredBotNames, subscribeNames } from '../bot-identit
 import { applyMention, filterMentionCandidates, mentionQueryAt, resolveMentionKey } from '../chat-mentions.ts'
 import { visibleViewportBox } from '../visible-viewport.ts'
 import { BotPicture } from './BotPicture.tsx'
+import { CloneSideRow } from './CloneSideRow.tsx'
 import {
   Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type ClipboardEvent as ReactClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject,
@@ -71,7 +72,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { ArrowDownIcon, ClockIcon, LoaderCircleIcon, XIcon } from 'lucide-react'
+import { ArrowDownIcon, ClockIcon, LoaderCircleIcon, XIcon, CopyIcon } from 'lucide-react'
 import { TaskChip } from './TaskChip.tsx'
 import { Link } from './bot-parts.tsx'
 import { scheduleHref } from '../links.ts'
@@ -174,6 +175,8 @@ export interface ChatThreadProps {
   /** Labels for the two sides. */
   youLabel?: string
   botLabel?: string
+  /** A clone's thread: its messages carry a clone badge on the agent's picture, and the original's (answers, steers) show as messages from the original. */
+  clone?: { original: string; originalLabel: string }
   /** Called with the new line's id (and the text sent) after a successful send/attach. */
   onSent?: (id: string, text: string) => void
   /** How text and files are sent (default: straight to the chat API). The talk pages pass their talk SDK's. */
@@ -847,7 +850,7 @@ function QuoteHeader({ quote, onTap }: { quote: QuoteView; onTap?: () => void })
 
 /** One message row: the bubble, its reactions, and (when open) the picker. */
 function MessageRow({
-  bot, line, text, reactions, canReact, canReply, canEdit, canDelete, quote, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker, onReply, onEdit, onDelete, onQuote, footer,
+  bot, line, text, reactions, canReact, canReply, canEdit, canDelete, quote, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker, onReply, onEdit, onDelete, onQuote, footer, cloneBadge,
 }: {
   bot: string; line: ChatLine; text: string; reactions: readonly ReactionSummary[] | undefined; canReact: boolean; picking: boolean; links: boolean
   youLabel: string; botLabel: string
@@ -873,6 +876,8 @@ function MessageRow({
   onQuote?: () => void
   /** Under the bubble (ChatThreadProps.lineFooter). */
   footer?: ReactNode
+  /** A clone speaking: the agent's picture with a small clone badge. */
+  cloneBadge?: boolean
 }) {
   const canMenu = !!(canReact || canReply || canEdit || canDelete)
   const gestures = useReactGestures(canReact, canMenu, () => onReact(DEFAULT_REACTION), () => onPicker(true))
@@ -883,7 +888,9 @@ function MessageRow({
   const about = line.direction === 'in' ? parseAbout(text) : null
   return (
     <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}${found ? ' chat-hit' : ''}`} data-state={pending?.state} data-line-id={line.id}>
-      {line.direction === 'out' && <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />}
+      {line.direction === 'out' && (cloneBadge
+        ? <span className="relative mr-2 mt-0.5 shrink-0 self-start" data-testid="clone-avatar"><BotPicture bot={bot} size="sm" /><span className="absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full bg-background ring-1 ring-border" title="Clone"><CopyIcon className="size-2.5 text-muted-foreground" aria-hidden="true" /></span><span className="sr-only">clone</span></span>
+        : <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />)}
       <div className="chat-col">
         {picking && (
           <ReactionPicker reactions={reactions} onClose={() => onPicker(false)}
@@ -1105,7 +1112,7 @@ const FIT_MIN_SHARE = 0.6
 
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
-  formatText, youLabel = 'you', botLabel: givenLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
+  formatText, youLabel = 'you', botLabel: givenLabel, clone, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
 }: ChatThreadProps) {
   // The bot's display name (BOT_DISPLAY_NAME) unless the page names it itself; else its address.
@@ -1565,6 +1572,12 @@ export function ChatThread({
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
           if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} />
           const l = r.line!
+          if (l.side === 'from-original' && clone) {
+            return <MessageRow key={r.key} bot={clone.original} line={l} text={lineText(l)} reactions={undefined} canReact={false} picking={false} links={links}
+              canReply={false} canEdit={false} canDelete={false} youLabel={youLabel} botLabel={clone.originalLabel}
+              onRetry={() => {}} onDiscard={() => {}} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} onReact={() => {}} onPicker={() => {}} />
+          }
+          if (l.side) return <CloneSideRow key={r.key} original={bot} side={l.side} ask={l.ask === true} text={lineText(l)} time={timeOf(l.ts)} />
           const decision = l.direction === 'out' ? parseDecision(l.decision) : null
           if (decision) {
             return (
@@ -1598,7 +1611,7 @@ export function ChatThread({
               quote={quoteOf(l)} onQuote={l.replyTo && onJumpTo ? () => goToQuote(l.replyTo!) : undefined}
               youLabel={youLabel} botLabel={botLabel} tags={others ? r.channels : undefined}
               pending={pendingOf(l.id)} found={focus?.id === l.id} onRetry={() => retry(l.id)} onDiscard={() => dropPending(l.id)} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
-              onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} footer={lineFooter?.(l)} />
+              onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} footer={lineFooter?.(l)} cloneBadge={!!clone} />
           )
           })()
           if (!unread) return row
