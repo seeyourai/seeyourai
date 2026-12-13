@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'job-sdk', 'job-browser-probe', 'exec-disclaimed'].includes(args[0] ?? ''),
+  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -58,6 +58,15 @@ async function cmdInternal(args: string[]): Promise<void> {
     if (!dir) die('usage: seeyourai internal job-tools --dir <folder>')
     const { runJobTools } = await import('../commands/job-tools-server.ts')
     await runJobTools(dir)
+    return
+  }
+
+  // A local clone's Stop hook: the text of the turn that ended goes to its chat thread (lib/jobs/clone-reply.ts). Never fails the turn.
+  if (sub === 'clone-reply') {
+    const dir = args[1] === '--dir' ? args[2] : undefined
+    if (!dir) return
+    const { runCloneReply } = await import('../commands/job-tools-server.ts')
+    await runCloneReply(dir, await new Response(Bun.stdin.stream()).text())
     return
   }
 

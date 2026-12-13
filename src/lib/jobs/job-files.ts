@@ -464,6 +464,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       }
       } finally { waiting.delete(wkey) }
     }
+    // `reply` is a local clone's Stop hook (instances.ts); a job has no thread of its own to post to.
+    if (call.tool === 'reply') return refuse('a job cannot send a reply', 400)
     return serial(async (): Promise<ToolResult> => {
       const g = await pre()
       if (g.fail) return g.fail

@@ -16,6 +16,7 @@
 
 import { secretKinds } from '../core/mask-secrets.ts'
 import { onOutsideInput } from './trusted-computers.ts'
+import { capReply } from './clone-reply.ts'
 import { SLUG_RE } from './brain-changes.ts'
 import { isFinal, JOB_ID_RE, type Job } from './job-store.ts'
 import { endsWithQuestion, type JobQuestion } from './run-record.ts'
@@ -50,6 +51,7 @@ export type ToolCall =
   | { tool: 'wait'; question: string; waitS?: number }
   | { tool: 'propose'; kind: 'skill' | 'note'; name: string; content: string; op: 'add' | 'replace' | 'archive' }
   | { tool: 'note'; text: string }
+  | { tool: 'reply'; text: string }
   | { tool: 'link'; url: string; label?: string }
   | { tool: 'mail'; to: string; subject: string; body: string }
   | { tool: 'done'; summary: string; blocked?: boolean }
@@ -94,6 +96,12 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
       if (!text) return { ok: false, error: 'note needs text' }
       if (bytes(text) > TOOL_LIMITS.noteBytes) return { ok: false, error: `the note is over ${TOOL_LIMITS.noteBytes} bytes` }
       return { ok: true, call: { tool: 'note', text } }
+    }
+    case 'reply': {
+      // Not a tool the clone is given: its Stop hook sends it (lib/jobs/clone-reply.ts). Cut, not refused, when long.
+      const text = capReply(str('text'))
+      if (!text) return { ok: false, error: 'reply needs text' }
+      return { ok: true, call: { tool: 'reply', text } }
     }
     case 'link': {
       const url = str('url').trim()

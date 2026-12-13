@@ -23,7 +23,8 @@ import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { cloneHref, isCloneDiagnostic } from '../lib/jobs/clone-chat.ts'
 import { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
-import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
+import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
+import { findHarnessBin,toolServerCommand } from '../lib/jobs/job-command.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../lib/jobs/agent-package.ts'
 import { isFinal, type Job } from '../lib/jobs/job-store.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
@@ -151,6 +152,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   const mail = o.mail ?? createJobMail({ home: o.home, botsDir })
   const file = (id: string) => join(dir, `${id}.json`)
   const bridges = new Map<string, ReturnType<typeof bridgeRunner>>()
+  /** The last note each clone wrote, so a reply that is only that note is not posted twice. */
+  const lastNote = new Map<string, string>()
   let chain: Promise<unknown> = Promise.resolve()
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = chain.then(fn)
@@ -386,7 +389,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
 
     const toolServer = toolServerCommand({ runDir: dir, argv: [...selfRun(), 'internal', 'job-tools'], bridgeDir: bridge })
     const args = tool === 'claude'
-      ? instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, ...(a.forkSession ? { forkSession: a.forkSession } : {}), model })
+      ? instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, stopHook: stopHookSettings({ selfRun: selfRun(), bridgeDir: bridge }), ...(a.forkSession ? { forkSession: a.forkSession } : {}), model })
       : otherToolArgs({ tool, bin: o.bins?.[tool] ?? findHarnessBin(tool === 'antigravity' ? 'agy' : tool, (o.env ?? process.env).PATH) ?? (tool === 'antigravity' ? 'agy' : tool), model, prompt: await readFile(headerFile, 'utf8') })
     const env = instanceEnv(o.env ?? process.env, info.declared ?? {}, { home: o.home, ...(process.env.SEEYOURAI_PORT ? { port: process.env.SEEYOURAI_PORT } : {}), agentDir: info.dir, agent })
     Object.assign(env, otherToolEnv(tool))
@@ -525,7 +528,13 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         await say1(cur, `Mailed ${r.to}: ${oneLine(c.subject || c.body).slice(0, 200)}`)
         return { ok: true, sent: r.to, id: r.id }
       }
-      case 'note': await cardNote(cur, c.text); await say1(cur, c.text); return { ok: true }
+      case 'note': await cardNote(cur, c.text); await say1(cur, c.text); lastNote.set(cur.id, c.text.trim()); return { ok: true }
+      case 'reply': {
+        // The clone's plain-text answer to the owner (its Stop hook sends it). A turn whose text is the note it just wrote is not shown twice.
+        if (lastNote.get(cur.id) === c.text.trim()) { lastNote.delete(cur.id); return { ok: true, skipped: true } }
+        await say1(cur, secretKinds(c.text).length ? 'A reply that looked like it held a secret was not shown.' : c.text)
+        return { ok: true }
+      }
       case 'link': await cardAct(cur, { action: 'link', id: cur.card?.id ?? '', url: c.url, label: c.label ?? `instance ${cur.id}` }); return { ok: true }
       case 'done': {
         await cardNote(cur, `Clone ${cur.id} finished${c.blocked ? ' blocked' : ''}. ${cur.agent} decides what happens to this card.\n\n${c.summary.slice(0, 3000)}`)
