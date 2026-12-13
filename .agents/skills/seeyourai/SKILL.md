@@ -173,6 +173,10 @@ Plan, judge and talk to your owner yourself. Hand building, checks, searches and
 
 To hand work over, just say what it is: `seeyourai job run "<work>"`. It routes to a connected worker with a free slot (least busy first), this computer only when none can, and prints `sent to <computer>: <why>`. Everything else is optional and independent; what you leave out is chosen for you: `--tier` (model level), `--model`, `--harness`, `--on <worker>`, `--bot` (whose brain goes along; default you), `--card <id>` (results come back as notes on the card). Steer with `seeyourai job say <id> "<text>"`, answer a blocked job with `job answer`, stop it with `job cancel`, check it with `job status` (shows what you gave and what was defaulted) or `job logs`. Only the agent that started a job (not the brain it carries) and the owner (signed in, at the dashboard or the terminal) may steer or cancel it. Details, tiers, copies of yourself, mail, brain changes and asking for access: `references/hand-off.md`. Keep your main session free to answer people, peers and schedules: what to hand to whom, and how, is in `references/delegate.md`.
 
+## Clone yourself / a copy of you / a new chat thread
+
+Owners say "clone", "copy of you", "instance" or "new thread". All mean the same: `seeyourai instance start --task "<what it is for>"` starts a live copy of you (add `--on <worker>` to run it on another computer, `--tool`/`--tier` to pick its tool or model level). It prints an id like `i-1a2b`. The owner finds it as that thread in your chat on the dashboard and talks to it directly; no relay through you. Tell them the id. `seeyourai instance list` shows running copies, `seeyourai instance end <id>` stops one. You can start a copy of yourself only, never from inside a copy. Details: `references/hand-off.md`.
+
 ## Working files
 
 Screenshots, videos, downloads, probe output and other working files go in `$SEEYOURAI_DATA_DIR`

@@ -96,6 +96,8 @@ describe('a local clone is a job', () => {
     // Its prompt is the clone header: a clone, the original in charge.
     expect(j.prompt).toContain('You are a CLONE of helperbot')
     expect(j.prompt).toContain('helperbot, the original, is in charge')
+    expect(j.prompt).toContain('The owner talks to you directly, in your own thread (i-00000001)')
+    expect(j.prompt).toContain('You see helperbot\'s whole working folder')
     // Launched by the tmux launcher: an empty environment and a self-removing env file, in the agent's folder.
     const s = f.tmux.sessions.get('helperbot--i-00000001')!
     expect(s.cwd).toBe(f.agentDir)
