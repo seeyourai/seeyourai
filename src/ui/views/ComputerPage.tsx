@@ -17,7 +17,7 @@ import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, Loading } from '../components/basics.tsx'
 import { Badge } from '@/components/ui/badge'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item'
-import { ComputerCard, LocalJobsPanel, WorkerCard } from './MachinesView.tsx'
+import { ComputerCard, LocalJobsPanel, ThisComputerPanels, WorkerCard } from './MachinesView.tsx'
 
 /** Jobs not ended and clones running on this computer. */
 function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
@@ -91,6 +91,7 @@ export function ComputerPage({ name }: { name: string }) {
             <WorkerCard here worker={ref.worker} isOwner={isOwner} newest={newest} onChanged={workers.reload} />
           ) : null}
           {ref.self && <LocalJobsPanel />}
+          {ref.self && <ThisComputerPanels isOwner={isOwner} />}
           {ref.peer && !ref.worker && !ref.self && (
             <div className="tiny faint" data-testid="computer-not-worker">This computer is not enrolled as a worker, so no jobs run here.</div>
           )}

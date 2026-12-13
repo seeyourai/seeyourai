@@ -1,22 +1,15 @@
-// Machines — how many computers and bots are up (the boxes that were on Home), this harness
-// (its version and the Update button), every seeyourai computer on the tailnet (online, or seen
-// before and offline, which can be forgotten; any of them can be hidden, and the hidden ones are
-// listed apart with Unhide), the worker instances (and, for the owner, Add worker: one join
-// link to copy to the new worker, and the links not used yet, which can be revoked), and the
-// mail bots send each other.
-//
-// Both panels are read-only renderings of endpoints that already existed. The
-// message bodies are shown as TEXT and never as markup: this is content written
-// by autonomous agents, which is exactly the sort of thing that should not be
-// able to inject anything into the page that watches them. React escaping does
-// that by default here, and that default is the point — it is not to be
-// replaced with dangerouslySetInnerHTML for formatting's sake.
+// Computers — the overview of every computer: totals (online, jobs and clones running), then one compact
+// card per computer (this one first, then workers and peers) that opens that computer's own page
+// (ComputerPage.tsx), where its specs, AI setup, jobs and settings are. Here too: Hidden and Forget, the workers
+// (Add worker, join links not used yet, updating them all). The panels about agents moved to Agent settings
+// (AgentSettingsView.tsx), About you to its own page; the panels about one computer are on its page.
+// Read-only renderings of endpoints that already existed; the "last 7 days" line is read from the job records.
 
 import { useState, type ReactNode } from 'react'
 import { Link } from '../components/bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
 import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
-import { mergeWorkers, workerAlias } from '../computer-merge.ts'
+import { workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerInspectResult, type WorkerInstance } from '../api.ts'
 import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
@@ -35,14 +28,9 @@ import { Item, ItemContent, ItemGroup } from '@/components/ui/item'
 import { cn } from '@/lib/utils'
 import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, ErrorBox, Panel, Stat } from '../components/basics.tsx'
-import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { RunsList } from '../components/RunsList.tsx'
 import { COMMAND_TIMEOUT_MS, commandErrorWords, commandWaitWords } from '../../lib/jobs/worker-command-words.ts'
-import { ChannelsCheck } from '../components/ChannelsCheck.tsx'
-import { InstallDefaults } from '../components/InstallDefaults.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
-import { BrainFolderPanel } from '../components/BrainFolderPanel.tsx'
-import { AboutYouPanel } from '../components/AboutYouPanel.tsx'
 import { OldBuildsRow } from '../components/OldBuildsRow.tsx'
 import { AllowedHostsSection } from '../components/AllowedHostsSection.tsx'
 import { TrustedReposSection } from '../components/TrustedReposSection.tsx'
@@ -50,26 +38,10 @@ import { TrustedComputerSwitch } from '../components/TrustedComputerSwitch.tsx'
 import { autoWords, shareOf } from '../local-jobs-words.ts'
 import { Input } from '@/components/ui/input'
 import { OwnResponsibilityRow } from '../components/OwnResponsibilityRow.tsx'
-import { networkStats } from '../home-list.ts'
-
-/** "2/3", and its colour: all up is green, some down amber. */
-function Count({ c, k }: { c: { up: number; of: number } | null; k: string }) {
-  return <Stat n={c ? `${c.up}/${c.of}` : '…'} k={k} tone={c ? (c.up === c.of ? 'ok' : 'warn') : undefined} />
-}
-
-// A mail from/to may ALREADY be qualified (bot@host, stamped on a cross-host
-// send) or a bare local name. Render both as bot@host: split an existing
-// qualifier, else resolve the host from discovery.
-function MailParty({ name, hostOf }: { name: string; hostOf: (b: string) => string | null }) {
-  const at = name.indexOf('@')
-  // The harness sets this: it could not tell which machine the message came from.
-  if (name.endsWith('@unverified')) return <><span>{name.slice(0, at)}</span><Badge variant="warn" title="Came from a machine this host does not recognise. The name is only a claim.">unverified sender</Badge></>
-  if (at > 0) return <BotName bot={name.slice(0, at)} host={name.slice(at + 1)} picture />
-  return <BotName bot={name} host={hostOf(name)} picture />
-}
-
-const stateTone = (s: string): 'ok' | 'destructive' | 'warn' =>
-  s === 'processed' ? 'ok' : s === 'dropped' || s === 'failed' ? 'destructive' : 'warn'
+import { runsOf, durationWords } from '../run-rows.ts'
+import { bytes } from '../format.ts'
+import { peerUpdateLine } from '../update-home.ts'
+import { summarize, totals, runningWords, trendWords, type ComputerSummary } from '../computer-overview.ts'
 
 // Forget and Hide, and Unhide on the Hidden list: one way to call them, and say a failure.
 function useComputerAction(done: () => void) {
@@ -641,7 +613,7 @@ function InviteRow({ invite, onChanged }: { invite: { name: string; expiresAt: n
   )
 }
 
-function DashboardService() {
+export function DashboardService() {
   const service = usePoll(api.daemonService, 30_000)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -669,61 +641,116 @@ function DashboardService() {
   )
 }
 
+/** The panels about this one computer (not a worker): shown on its page. */
+export function ThisComputerPanels({ isOwner }: { isOwner: boolean }) {
+  return (
+    <>
+      <HarnessPanel />
+      <DashboardService />
+      <OwnResponsibilityRow />
+      <OldBuildsRow />
+      <AllowedHostsSection isOwner={isOwner} />
+      <TrustedReposSection isOwner={isOwner} />
+    </>
+  )
+}
+
+/** One computer, compact: the whole card opens its page; Forget and Hide sit under it, apart from the link. */
+export function SummaryCard({ row, newest, trusted, onChanged }: { row: ComputerSummary; newest: string | null; trusted: boolean; onChanged: () => void }) {
+  const { busy, error, run } = useComputerAction(onChanged)
+  const running = runningWords(row)
+  const mem = row.memory, disk = row.disk
+  const load = [
+    row.cpuCores ? `${row.cpuCores} CPU` : null,
+    mem ? `RAM ${bytes(mem.freeBytes)} free` : null,
+    disk ? `disk ${bytes(disk.freeBytes)} free` : null,
+  ].filter(Boolean).join(' · ')
+  const peer = row.peer
+  const update = peer ? peerUpdateLine(peer, newest, undefined) : row.worker ? workerUpdateLine(row.worker, newest, false) : null
+  return (
+    <Card data-testid={`computer-summary-${row.to}`} data-self={row.self ? 'true' : undefined}>
+      <CardContent>
+        <Link to={computerHref(row.to)} className="block no-underline hover:no-underline" data-testid="computer-link">
+          <div className="row between">
+            <div className="row gap-2 min-w-0">
+              <span className={`dot ${row.online ? 'ok' : 'err'}`} />
+              <b className="[overflow-wrap:anywhere]">{row.name}</b>
+              {row.self && <span className="tiny faint">this computer</span>}
+              {trusted && <Badge variant="ok" data-testid="computer-trusted">trusted</Badge>}
+            </div>
+            {peer && <Badge variant="dashed">{peer.os}</Badge>}
+          </div>
+          <div className={`small mt-1.5 ${row.online ? 'muted' : 'text-err'}`}>
+            {peer ? computerState(peer) : row.online ? 'Connected worker' : 'Worker not connected'}
+          </div>
+          <div className="tiny faint mono-sm mt-1" data-testid="computer-version">
+            {row.version ? `v${row.version.split('+')[0]}` : 'version unknown'}
+            {update ? ` · ${update.text}` : row.version && newest ? ' · up to date' : ''}
+          </div>
+          <div className="small mt-1.5" data-testid="computer-running">{running ?? <span className="faint">Nothing running</span>}</div>
+          {load && <div className="tiny faint mt-1" data-testid="computer-load">{load}</div>}
+          {row.trend && <div className="tiny faint mt-1" data-testid="computer-trend">{trendWords(row.trend, durationWords)}</div>}
+        </Link>
+        {peer && !row.self && (
+          <div className="row mt-3 gap-2 flex-wrap">
+            {!peer.reachable && (
+              <Button variant="outline" size="sm" disabled={busy} title="Listed again if it is ever seen on the tailnet"
+                onClick={() => void run(FORGET_ASK(peer.name), () => api.forgetComputer(peer.name))}>Forget this computer</Button>
+            )}
+            <Button variant="outline" size="sm" disabled={busy} title="Not contacted until you unhide it"
+              onClick={() => void run(HIDE_ASK(peer.name), () => api.hideComputer(peer.name, true))}>Hide</Button>
+            {error && <span className="tiny text-err">{error}</span>}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function MachinesView() {
-  const mail = usePoll(api.mail, 20_000)
   const peers = usePoll(api.peers, 60_000)
-  const localSetup = usePoll(signal => api.aiSetup(undefined, signal), 60_000)
-  const bots = usePoll(api.bots, 30_000)
   const workers = usePoll(api.workers, 15_000)
-  const stats = networkStats(peers.data?.peers, bots.data?.bots)
-  const { hostOf } = useHostMap()
-  const [open, setOpen] = useState<string | null>(null)
-  const workerList = workers.data?.workers ?? []
+  const jobs = usePoll(() => api.jobs({}), 30_000)
+  const clones = usePoll(api.allInstances, 15_000)
+  const trusted = usePoll(api.trustedComputers, 60_000)
   const selfUpdate = useSelfUpdate()
-  const newest = newestKnown([...(peers.data?.peers ?? []), ...workerList.map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
+  const workerList = workers.data?.workers ?? []
+  const peerList = peers.data?.peers ?? []
+  const newest = newestKnown([...peerList, ...workerList.map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const invites = workers.data?.invites ?? []
   const isOwner = workers.data?.isOwner === true
   const [adding, setAdding] = useState(false)
-  // A worker that is a computer listed above is part of that computer's card, not a second one.
-  const merged = mergeWorkers(peers.data?.peers ?? [], workerList)
+  const rows = summarize(peerList, workerList, runsOf(jobs.data?.jobs ?? []), clones.data?.instances ?? [], Date.now())
+  const sum = totals(rows)
+  const trustedNames = trusted.data?.computers ?? []
+  const known = !!(peers.data || workers.data)
 
   return (
     <SectionStack>
       <div className="grid cols4 pairs" data-testid="network-stats">
-        <Count c={stats.computers} k="computers online" />
-        <Count c={stats.bots} k="agents online" />
+        <Stat n={known ? `${sum.online}/${sum.of}` : '…'} k="computers online" tone={known ? (sum.online === sum.of ? 'ok' : 'warn') : undefined} />
+        <Stat n={jobs.data ? sum.jobs : '…'} k="jobs running" />
+        <Stat n={clones.data ? sum.clones : '…'} k="clones running" />
       </div>
-      <HarnessPanel />
-      <BrainFolderPanel />
-      <AboutYouPanel />
       <Section
         title="Computers"
-        note={peers.data ? `${peers.data.peers.filter(p => p.reachable).length} / ${peers.data.peers.length} online` : undefined}
+        note={known ? `${sum.online} / ${sum.of} online` : undefined}
         testid="computers"
       >
         <div className="tiny faint">
-          Forget a computer that is gone for good: it is listed again if it is ever seen. Hide one this dashboard should leave alone: it is not contacted until you unhide it.
+          Open a computer to see its specs, AI setup, jobs and settings. Forget a computer that is gone for good: it is listed again if it is ever seen. Hide one this dashboard should leave alone: it is not contacted until you unhide it.
         </div>
-        {!peers.data?.peers.some(p => p.self) && (
-          <Card data-testid="local-computer-card">
-            <CardContent>
-              <NameLink to={computerHref(LOCAL_WORKER)}>{localSetup.data?.computer ?? 'This computer'}</NameLink>
-              {localSetup.data && <span className="ml-2 text-xs text-dim">this computer</span>}
-              <InsightsSection />
-              <AiSetupSection setup={localSetup.data} pending={localSetup.loading} tiers />
-            </CardContent>
-          </Card>
-        )}
         <Panel state={peers} what="Looking for computers">
           {p => (
             <>
-              {p.peers.length === 0 ? (
+              {rows.length === 0 ? (
                 <Empty>No seeyourai computers found on the tailnet.</Empty>
               ) : (
                 <div className="grid cols3">
-                  {[...merged.computers]
-                    .sort((a, b) => Number(b.peer.self) - Number(a.peer.self) || Number(b.peer.reachable) - Number(a.peer.reachable) || a.peer.name.localeCompare(b.peer.name))
-                    .map(({ peer, worker }) => <ComputerCard key={`${peer.name}-${peer.ip}`} peer={peer} localSetup={localSetup} onChanged={peers.reload} worker={worker} isOwner={isOwner} newest={newest} onWorkerChanged={workers.reload} />)}
+                  {rows.map(r => (
+                    <SummaryCard key={`${r.name}-${r.peer?.ip ?? 'worker'}`} row={r} newest={newest} onChanged={peers.reload}
+                      trusted={trustedNames.includes(r.self ? LOCAL_WORKER : r.worker?.name ?? r.name)} />
+                  ))}
                 </div>
               )}
               {!!p.mailRefused?.length && <RefusedMail senders={p.mailRefused} />}
@@ -742,15 +769,6 @@ export function MachinesView() {
         </Panel>
       </Section>
 
-      <DashboardService />
-      <Section title="Defaults for every agent"><InstallDefaults /></Section>
-      <Section title="Agent messages"><ChannelsCheck /></Section>
-      <OwnResponsibilityRow />
-      <OldBuildsRow />
-      <LocalJobsPanel />
-      <AllowedHostsSection isOwner={isOwner} />
-      <TrustedReposSection isOwner={isOwner} />
-
       {(workerList.length > 0 || invites.length > 0 || workers.data !== null) && (
         <Section
           title="Worker instances"
@@ -763,16 +781,7 @@ export function MachinesView() {
           )}
           <UpdateAllWorkers workers={workerList} newest={newest} isOwner={isOwner} onChanged={workers.reload} />
           {(workers.data?.legacyWorkers ?? 0) > 0 && <div className="small text-warn" data-testid="legacy-workers">Some workers joined before join links and are no longer accepted: revoke each and add it again.</div>}
-          {workerList.length > merged.loose.length && (
-            <div className="tiny faint" data-testid="workers-on-computers">{workerList.length - merged.loose.length === 1 ? 'One worker is' : `${workerList.length - merged.loose.length} workers are`} shown on its computer's card above.</div>
-          )}
-          {merged.loose.length > 0 ? (
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,380px),1fr))] gap-3">
-              {[...merged.loose]
-                .sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name))
-                .map(w => <WorkerCard key={w.name} worker={w} isOwner={isOwner} newest={newest} onChanged={workers.reload} />)}
-            </div>
-          ) : workerList.length > 0 ? null : (
+          {workerList.length === 0 && (
             <Empty>No workers yet. A worker is another of your computers that runs jobs for this one.</Empty>
           )}
           {invites.length > 0 && (
@@ -785,40 +794,6 @@ export function MachinesView() {
           <AddWorkerDialog open={adding} onOpenChange={setAdding} onMade={workers.reload} />
         </Section>
       )}
-
-      <Section title="Agent-to-agent mail">
-        <Panel state={mail} what="Reading the mail log">
-          {m => m.messages.length === 0 ? (
-            <Empty>No mail traffic recorded.</Empty>
-          ) : (
-            <Card className="gap-0 py-0">
-              <ItemGroup role={undefined} className="gap-0 divide-y divide-border">
-                {[...m.messages].reverse().slice(0, 60).map(msg => {
-                  const isOpen = open === msg.id
-                  return (
-                    <Item key={msg.id} size="sm" className="cursor-pointer flex-nowrap items-start rounded-none" onClick={() => setOpen(isOpen ? null : msg.id)}>
-                      <span className="w-[84px] flex-none font-mono text-xs text-faint" title={new Date(msg.ts).toLocaleString()}>{relative(msg.ts)}</span>
-                      <ItemContent className="min-w-0 gap-0">
-                        <div className="row small gap-[7px] flex-wrap">
-                          <MailParty name={msg.from} hostOf={hostOf} />
-                          <span className="faint">→</span>
-                          <MailParty name={msg.to} hostOf={hostOf} />
-                          {msg.hops > 1 && <Badge variant="dashed">{msg.hops} hops</Badge>}
-                          <Badge variant={stateTone(msg.state)}>{msg.state}</Badge>
-                        </div>
-                        {msg.subject && <div className="small mt-1">{msg.subject}</div>}
-                        <div className={`small muted mt-1 ${isOpen ? 'whitespace-pre-wrap [word-break:break-word]' : 'overflow-hidden text-ellipsis whitespace-nowrap'}`}>
-                          {msg.text}
-                        </div>
-                      </ItemContent>
-                    </Item>
-                  )
-                })}
-              </ItemGroup>
-            </Card>
-          )}
-        </Panel>
-      </Section>
     </SectionStack>
   )
 }

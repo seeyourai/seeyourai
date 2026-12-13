@@ -1,0 +1,91 @@
+// The Computers page as an overview: one summary per computer (this one, then workers and peers), the totals above
+// them, and a "last 7 days" line from the job records already listed. Pure, so the tests compile it. Nothing here is
+// measured anew: a number that is not known is left out, never made up.
+
+import { LOCAL_WORKER, type RunRecordJob } from '../lib/jobs/run-record.ts'
+import { mergeWorkers } from './computer-merge.ts'
+import { clonesOn } from './computer-page.ts'
+import type { InstanceBrief, Peer, WorkerInstance } from './api.ts'
+
+export const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+
+export interface WeekTrend {
+  /** Jobs that ended in the last 7 days on this computer. */
+  jobs: number
+  /** Their run time together, from start to end (ms). 0 when no record has both times. */
+  runMs: number
+}
+
+export interface ComputerSummary {
+  /** The name the page opens: `this-computer` for this one, else the computer's (or the worker's) name. */
+  to: string
+  name: string
+  self: boolean
+  online: boolean
+  version?: string
+  peer?: Peer
+  worker?: WorkerInstance
+  /** Every name a job or clone carries for it, lower-cased. */
+  names: string[]
+  jobsRunning: number
+  clonesRunning: number
+  /** Agents running on it, when it reports them. */
+  agentsRunning: number
+  trend: WeekTrend | null
+  memory: { totalBytes: number; freeBytes: number } | null
+  disk: { totalBytes: number; freeBytes: number } | null
+  cpuCores: number | null
+}
+
+/** Jobs that ended within the week before `now`, on one of `names`; null when there are none (nothing is shown then). */
+export function weekTrend(jobs: readonly Pick<RunRecordJob, 'worker' | 'startedAt' | 'endedAt'>[], names: readonly string[], now: number): WeekTrend | null {
+  const mine = jobs.filter(j => j.endedAt !== undefined && now - j.endedAt <= WEEK_MS && names.includes(j.worker.toLowerCase()))
+  if (mine.length === 0) return null
+  const runMs = mine.reduce((sum, j) => sum + (j.startedAt !== undefined && j.endedAt! >= j.startedAt ? j.endedAt! - j.startedAt : 0), 0)
+  return { jobs: mine.length, runMs }
+}
+
+type JobFacts = Pick<RunRecordJob, 'worker' | 'startedAt' | 'endedAt' | 'outcome'>
+
+/** Every computer once: this one first, then the online ones, then the rest by name; a worker that is no listed computer follows as its own. */
+export function summarize(peers: readonly Peer[], workers: readonly WorkerInstance[], jobs: readonly JobFacts[], clones: readonly InstanceBrief[], now: number): ComputerSummary[] {
+  const merged = mergeWorkers(peers, workers)
+  const make = (peer: Peer | undefined, worker: WorkerInstance | undefined): ComputerSummary => {
+    const self = !!peer?.self
+    const name = peer?.name ?? worker!.name
+    const names = [...new Set([peer?.name, worker?.name, self ? LOCAL_WORKER : undefined].filter((n): n is string => !!n).map(n => n.toLowerCase()))]
+    const info = worker?.info ?? null
+    const version = peer?.version || info?.version || undefined
+    return {
+      to: self ? LOCAL_WORKER : name, name, self,
+      online: peer ? peer.reachable : !!worker?.connected,
+      ...(version ? { version } : {}),
+      ...(peer ? { peer } : {}), ...(worker ? { worker } : {}), names,
+      jobsRunning: jobs.filter(j => !j.outcome && names.includes(j.worker.toLowerCase())).length,
+      clonesRunning: clonesOn({ names }, clones).length,
+      agentsRunning: (peer?.bots ?? []).filter(b => b.status === 'RUNNING').length,
+      trend: weekTrend(jobs, names, now),
+      memory: info?.memory ?? null, disk: info?.disk ?? null, cpuCores: info?.cpuCores ?? null,
+    }
+  }
+  const all = [...merged.computers.map(c => make(c.peer, c.worker)), ...merged.loose.map(w => make(undefined, w))]
+  return all.sort((a, b) => Number(b.self) - Number(a.self) || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
+}
+
+export interface OverviewTotals { online: number; of: number; jobs: number; clones: number }
+export const totals = (rows: readonly ComputerSummary[]): OverviewTotals => ({
+  online: rows.filter(r => r.online).length, of: rows.length,
+  jobs: rows.reduce((n, r) => n + r.jobsRunning, 0), clones: rows.reduce((n, r) => n + r.clonesRunning, 0),
+})
+
+/** "What runs there now", in words: "2 jobs, 1 clone, 3 agents", or null when nothing does. */
+export function runningWords(r: Pick<ComputerSummary, 'jobsRunning' | 'clonesRunning' | 'agentsRunning'>): string | null {
+  const part = (n: number, one: string, many: string) => (n > 0 ? [`${n} ${n === 1 ? one : many}`] : [])
+  const parts = [...part(r.jobsRunning, 'job', 'jobs'), ...part(r.clonesRunning, 'clone', 'clones'), ...part(r.agentsRunning, 'agent', 'agents')]
+  return parts.length ? parts.join(', ') : null
+}
+
+/** "Last 7 days: 12 jobs, 3h 20m of run time". */
+export function trendWords(t: WeekTrend, duration: (ms: number) => string): string {
+  return `Last 7 days: ${t.jobs} ${t.jobs === 1 ? 'job' : 'jobs'}${t.runMs > 0 ? `, ${duration(t.runMs)} of run time` : ''}`
+}

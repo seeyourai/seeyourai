@@ -5,7 +5,7 @@ import type { Page } from 'playwright-core'
 import { pair, shot, type Scene } from '../scene-kit.ts'
 
 const owner = "document.cookie = 'sya_session=example-media-owner; Path=/'"
-const base = { path: '/machines', scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, init: owner, clip: '[data-testid="allowed-hosts"]', pad: [8, 8, 8] as [number, number, number], act: async (page: Page) => { await page.evaluate(() => document.querySelector('[data-testid="allowed-hosts"]')!.scrollIntoView({ block: 'center' })) } } as const
+const base = { path: '/machines/this-computer', scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, init: owner, clip: '[data-testid="allowed-hosts"]', pad: [8, 8, 8] as [number, number, number], act: async (page: Page) => { await page.evaluate(() => document.querySelector('[data-testid="allowed-hosts"]')!.scrollIntoView({ block: 'center' })) } } as const
 
 export const scenes: Scene[] = [
   ...pair('allowed-hosts', 'The Computers page, Allowed hosts for jobs: the sentence about the risk, two hosts (registry.example.org, files.example.org) each with a Remove button, and a box to add a host with an Add button', 'local-jobs', {

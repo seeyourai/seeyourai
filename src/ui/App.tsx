@@ -13,6 +13,7 @@ import { ActivityView } from './views/ActivityView.tsx'
 import { UsageView } from './views/UsageView.tsx'
 import { ComputerPage } from './views/ComputerPage.tsx'
 import { MachinesView } from './views/MachinesView.tsx'
+import { AboutYouView, AgentSettingsView } from './views/AgentSettingsView.tsx'
 import { TerminalView } from './views/TerminalView.tsx'
 import { SchedulesPage } from './views/SchedulesPage.tsx'
 import { TalkView } from './views/TalkView.tsx'
@@ -198,6 +199,8 @@ function TabView({ tab }: { tab: PageId }) {
     case 'appearance': return <AppearanceView />
     case 'machines': return <MachinesView />
     case 'usage': return <UsageView />
+    case 'about-you': return <AboutYouView />
+    case 'agent-settings': return <AgentSettingsView />
     case 'access': return <AccessView />
     case 'boards': return <BoardsView />
     case 'links': return <LinksView />
