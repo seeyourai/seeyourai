@@ -127,3 +127,9 @@ describe('the page', () => {
     expect(readOnly).not.toContain('rule-edit')
   })
 })
+
+test('removing someone from the Telegram list asks first', () => {
+  const g = groupRules({ permission: null, telegram: { enabled: true, access: { dmPolicy: 'allowlist', allowFrom: ['1001'], pending: 0 } }, instructions: null })
+  const remove = g.may.find(r => r.id === 'access:allow:1001')!
+  expect(remove.confirm).toContain('user 1001')
+})

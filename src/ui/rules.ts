@@ -123,6 +123,7 @@ function accessRules(t: NonNullable<RuleInputs['telegram']>): Rule[] {
     rules.push({
       id: `access:allow:${id}`, group: 'may', source: 'access', text: `Be messaged on Telegram by user ${id}`,
       editLabel: 'Remove', edit: { call: 'telegramAccess', change: { disallow: id } },
+      confirm: `Take user ${id} off the Telegram list? They can no longer message this agent until they pair again${dmPolicy === 'allowlist' ? ' (and pairing is off now)' : ''}.`,
     })
   }
   if (dmPolicy === 'pairing') {
