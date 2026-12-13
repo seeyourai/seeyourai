@@ -108,6 +108,8 @@ export interface JobFull extends RunRecordJob {
   steerable?: true
   turnDone?: true
   instance?: string
+  /** A clone's job (an interactive session, not a task): its id and chat thread. It writes no event log; its record is its conversation. */
+  clone?: { id: string; thread?: string }
   bundle?: { bytes: number; commits: number; branches: string[]; at: number }
   commitsLost?: string
   diffStat?: DiffStat
