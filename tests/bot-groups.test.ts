@@ -123,7 +123,11 @@ describe('the list drawn', () => {
     const had = Object.getOwnPropertyDescriptor(globalThis, 'location')
     Object.defineProperty(globalThis, 'location', { value: { pathname: '/', search: '' }, configurable: true, writable: true })
     let html = ''
+    // The fixtures' times are fixed around T0, so "now" is too (nobody is idle for 7 days and folded into Sleeping).
+    const realNow = Date.now
+    Date.now = () => T0
     try { html = renderToStaticMarkup(createElement(AppLayout as never, { route: parseRoute('/'), signOut: null })) } finally {
+      Date.now = realNow
       if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location
       pollStore.prime('bot-groups', { groups: [] })
     }
