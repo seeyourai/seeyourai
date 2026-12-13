@@ -6,7 +6,9 @@ import { ComputersSheet } from './components/ComputersSheet.tsx'
 import { OwnerSignInSheet } from './components/OwnerSignInSheet.tsx'
 import { pageReport, selfVersion } from './app-version-report.ts'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
-import { navigate, usePathname } from './hooks.ts'
+import { navigate, useAccess, usePathname } from './hooks.ts'
+import { isMember } from './access-state.ts'
+import { MessengerView } from './views/MessengerView.tsx'
 import { HomeView } from './views/HomeView.tsx'
 import { ScheduleDetailView } from './views/ScheduleDetailView.tsx'
 import { ActivityView } from './views/ActivityView.tsx'
@@ -119,7 +121,17 @@ export const tabHref = (id: PageId): string => pageOf(id).path
 /** Which of the four places a route is under (lit in the sidebar and the menu). */
 export const destOf = (route: Route): Dest => pageOf(route.tab).dest
 
+/**
+ * The page. A device approved for a person (GET /api/access says `member`) gets the messenger instead of the dashboard:
+ * the server serves it the messenger shell already (main.tsx), and this is the check for a shell kept by the service
+ * worker from before. The dashboard is not mounted for it.
+ */
 export function App() {
+  const access = useAccess()
+  return isMember(access) ? <MessengerView /> : <Dashboard />
+}
+
+function Dashboard() {
   const pathname = usePathname()
   const route = useMemo(() => parseRoute(pathname), [pathname])
   // The canvas's frame (embed.ts): the page, with none of the dashboard's own chrome around it.
