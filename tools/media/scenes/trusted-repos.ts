@@ -8,7 +8,7 @@ const owner = "document.cookie = 'sya_session=example-media-owner; Path=/'"
 
 export const scenes: Scene[] = [
   ...pair('trusted-repos', 'The Computers page, Repos trusted to install: the sentence about the risk, two repos (example-org/demo-app, example-org/demo-tools) each with a Remove button, and a box to add a repo with an Add button', 'local-jobs', {
-    path: '/machines', scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, init: owner,
+    path: '/machines/this-computer', scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, init: owner,
     answer: { '**/api/jobs/trusted-repos': { repos: ['https://github.com/example-org/demo-app', 'https://github.com/example-org/demo-tools'] } },
     ready: `!!document.querySelector('[data-testid="trusted-repo-https://github.com/example-org/demo-app"]') && !!document.querySelector('[data-testid="trusted-repo-input"]')`,
     clip: '[data-testid="trusted-repos"]', pad: [8, 8, 8] as [number, number, number],

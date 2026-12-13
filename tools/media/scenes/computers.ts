@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto'
 import { pair, shot, text, type Scene, type Shot } from '../scene-kit.ts'
 import { WORKER_BUSY } from '../../../src/lib/jobs/worker-commands.ts'
+import { commandErrorWords } from '../../../src/lib/jobs/worker-command-words.ts'
 import { formatJoinLink } from '../../../src/lib/jobs/worker-trust.ts'
 import { exampleAiSetup } from '../lib/ai-setup-example.ts'
 import { NOW } from '../lib/clock.ts'
@@ -16,10 +17,10 @@ const still = { motion: 'reduce' } as const
 
 const workers = {
   ...still,
-  path: '/machines',
+  path: '/machines/demo-linux',
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
   ready: `['Stop gardenbot', 'Start helperbot'].every(label => !!document.querySelector('[data-testid="worker-card-demo-linux"] button[aria-label="' + label + '"]'))`,
-  clip: '[data-testid="worker-instances"]',
+  clip: '[data-testid="worker-card-demo-linux"]',
 }
 
 // Add worker, typed and made. The link's token and pin are fixed example values (the stage would
@@ -33,6 +34,8 @@ export const EXAMPLE_LINK = formatJoinLink({
 })
 const addWorker: Omit<Shot, 'size'> = {
   ...workers,
+  path: '/machines',
+  ready: `!!document.querySelector('[data-testid="worker-instances"]')`,
   answer: { '**/api/workers/invite': { ok: true, name: 'demo-box', expiresAt: NOW + 60 * 60_000, link: EXAMPLE_LINK, command: `seeyourai worker join '${EXAMPLE_LINK}'`, warnings: [], version: '2026.12.40', code: 'K7P-4QX', address: '100.64.0.1:4303', fingerprint: '1A2B3-C4D5E' } },
   act: async page => {
     await page.getByRole('button', { name: 'Add worker', exact: true }).click()
@@ -61,8 +64,9 @@ const busy: Omit<Shot, 'size'> = {
     await page.getByTestId('worker-card-demo-linux').getByRole('button', update).click()
     await page.getByRole('dialog').getByRole('button', update).click()
   },
-  then: text(WORKER_BUSY),
-  final: text(WORKER_BUSY),
+  // The page words the refusal for the owner (commandErrorWords), not the worker's raw error.
+  then: text(commandErrorWords(WORKER_BUSY, 'demo-linux')),
+  final: text(commandErrorWords(WORKER_BUSY, 'demo-linux')),
 }
 
 // Inspect on a worker card: its facts and the tail of its manage log (the answer stands in for the worker's reply).
@@ -89,7 +93,7 @@ const inspect: Omit<Shot, 'size'> = {
 // Jobs on this computer itself: on (Auto), trusted, one run done and one running.
 const localJobs = {
   ...still,
-  path: '/machines',
+  path: '/machines/this-computer',
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
   ready: `!!document.querySelector('[data-testid="local-runs"] [data-testid="run-j-0000000003"]') && !!document.querySelector('[data-testid="local-runs"] [data-testid="run-j-0000000002"]')`,
   clip: '[data-testid="local-jobs"]',
@@ -98,7 +102,7 @@ const localJobs = {
 // "Claude Code channels" on this computer: found off by the organization, so all agents here start typed.
 const channels: Omit<Shot, 'size'> = {
   ...still,
-  path: '/machines',
+  path: '/agent-settings',
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
   answer: { '**/api/channels-check': { check: { state: 'off', kind: 'policy', reason: 'not enabled by org policy', at: new Date(NOW - 4 * 60_000).toISOString() }, text: 'Turned off by your organization, checked 4 min ago', delivery: 'auto', running: false, isOwner: true } },
   ready: `!!document.querySelector('[data-testid="channels-check"]') && document.body.innerText.includes('Turned off by your organization')`,
@@ -108,7 +112,7 @@ const channels: Omit<Shot, 'size'> = {
 // "Defaults for every agent" on this computer: model and effort set once, auto permission checks, Remote Control on.
 const defaults: Omit<Shot, 'size'> = {
   ...still,
-  path: '/machines',
+  path: '/agent-settings',
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
   answer: { '**/api/install-defaults': { defaults: { model: 'opus[1m]', effort: 'medium', permissionMode: 'auto', remoteControl: true, startAtLogin: true, stopAccountSync: false }, isOwner: true } },
   ready: `!!document.querySelector('[data-testid="install-defaults"]') && document.body.innerText.includes('Defaults for every agent')`,
@@ -120,12 +124,22 @@ const oneMachine = (clip: string): Omit<Shot, 'size'> => ({
   ...still,
   path: '/machines',
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
-  ready: `!!document.querySelector('[data-testid="worker-card-laptop-worker"]') && document.body.innerText.includes('researchbot')`,
+  ready: `document.querySelectorAll('[data-testid^="computer-summary-"]').length >= 1 && document.body.innerText.includes('demo-mac')`,
   clip,
 })
+// The Computers overview: this computer and two workers, each card with its week of jobs and what runs there now.
+const overview: Omit<Shot, 'size'> = {
+  ...still,
+  path: '/machines',
+  init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+  ready: `document.querySelectorAll('[data-testid^="computer-summary-"]').length === 3
+    && document.querySelectorAll('[data-testid="computer-trend"]').length === 3 && document.body.innerText.includes('1 job')`,
+  clip: '[data-testid="computers"]',
+}
 // Add worker offering the computer's own name.
 const ownName: Omit<Shot, 'size'> = {
   ...workers,
+  path: '/machines',
   ready: `!!document.querySelector('[data-testid="worker-instances"]')`,
   answer: { '**/api/workers/candidates': { names: ['demo-linux'] } },
   act: async page => { await page.getByRole('button', { name: 'Add worker', exact: true }).click() },
@@ -141,45 +155,46 @@ const computerPage: Omit<Shot, 'size'> = {
 
 export const scenes: Scene[] = [
   ...pair('machines-computer-page', 'One computer\'s page: what runs there now (jobs and clones), its card with version, trust and harnesses, and its recent runs', 'worker-busy', computerPage),
-  shot('machines-one-machine-phone', 'Computers on a phone: a computer that is also a worker is ONE card, its worker details in a section, the worker name as an alias', 'one-machine', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
+  shot('machines-one-machine-phone', 'Computers on a phone: a computer that is also a worker is ONE card, whose page holds its worker details', 'one-machine', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
+  shot('machines-overview-phone', 'Computers overview on a phone: a summary card for this computer and each worker, with what runs there now and its jobs over the last 7 days', 'overview', { ...overview, size: [390, 844] }),
+  shot('machines-overview-desktop', 'Computers overview on desktop: a summary card for this computer and each worker, with what runs there now and its jobs over the last 7 days', 'overview', { ...overview, size: [1280, 880] }),
   shot('machines-two-cards-phone', 'Computers on a phone, a computer that gives no machine id: the same machine shows as a computer card and, apart, as a worker (how it looked before the merge)', 'two-cards', { ...oneMachine('[data-testid="computers"]'), size: [390, 844] }),
-  shot('machines-two-cards-workers-phone', 'Worker instances on a phone, for a computer that gives no machine id: the worker card listed apart', 'two-cards', { ...oneMachine('[data-testid="worker-instances"]'), size: [390, 844] }),
   shot('machines-add-worker-own-name-phone', 'Add worker on a phone: the name starts as the computer\'s own tailnet name', 'one-machine', { ...ownName, size: [390, 844] }),
   shot('machines-defaults-phone', 'Computers: Defaults for every agent (model, effort, permission checks, Remote Control, start at login), on a phone', 'local-jobs', { ...defaults, size: [390, 844] }),
   shot('machines-defaults-desktop', 'Computers: Defaults for every agent, on desktop', 'local-jobs', { ...defaults, size: [1280, 880] }),
   shot('machines-insights-phone', 'Computers: this computer\'s specs, disk, and the space See Your AI uses per agent, on a phone', 'insights', {
-    ...still, path: '/machines', size: [390, 844],
+    ...still, path: '/machines/this-computer', size: [390, 844],
     init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
     ready: `!!document.querySelector('[data-testid="space-helperbot"]')`,
     clip: '[data-testid="computer-insights"]',
   }),
   shot('machines-insights-desktop', 'Computers: this computer\'s specs, disk, and the space See Your AI uses per agent, on desktop', 'insights', {
-    ...still, path: '/machines', size: [1280, 880],
+    ...still, path: '/machines/this-computer', size: [1280, 880],
     init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
     ready: `!!document.querySelector('[data-testid="space-helperbot"]')`,
     clip: '[data-testid="computer-insights"]',
   }),
   shot('machines-ai-setup-phone', 'Computers: installed AI tools, sign-in, plan usage and model counts, then the model tiers with their one-line notes, on a phone', 'ai-setup', {
-    ...still, path: '/machines', size: [390, 844],
+    ...still, path: '/machines/this-computer', size: [390, 844],
     ready: `${text('Max plan')} && !!document.querySelector('[data-testid="tier-workhorse"] input')`,
     clip: '[data-testid="ai-setup"]',
   }),
   shot('machines-ai-accounts-phone', 'Computers: which account each AI tool is signed in with, as the Owner sees it, on a phone', 'ai-setup', {
-    ...still, path: '/machines', size: [390, 844],
+    ...still, path: '/machines/this-computer', size: [390, 844],
     // The Owner's view: a picture's own browser is on localhost, where Owner needs a fresh sign-in.
     answer: { '**/api/ai-setup': exampleAiSetup('demo-host', NOW) },
     ready: text('person@example.com'),
     clip: '[data-testid="ai-setup"]',
   }),
   shot('machines-ai-accounts-desktop', 'Computers: which account each AI tool is signed in with, as the Owner sees it, on desktop', 'ai-setup', {
-    ...still, path: '/machines', size: [1280, 880],
+    ...still, path: '/machines/this-computer', size: [1280, 880],
     // The Owner's view: a picture's own browser is on localhost, where Owner needs a fresh sign-in.
     answer: { '**/api/ai-setup': exampleAiSetup('demo-host', NOW) },
     ready: text('person@example.com'),
     clip: '[data-testid="ai-setup"]',
   }),
   shot('machines-ai-out-of-credit-phone', 'Computers: AI tools with nothing left on their meter shown muted with the reason (Grok out of credit, Antigravity back at a set time), the meter still visible, on a phone', 'ai-setup', {
-    ...still, path: '/machines', size: [390, 844],
+    ...still, path: '/machines/this-computer', size: [390, 844],
     answer: { '**/api/ai-setup': exampleAiSetup('demo-host', NOW, true) },
     ready: `${text('Out of credit')} && ${text('Limit reached, back')}`,
     clip: '[data-testid="ai-setup"]',
@@ -188,8 +203,8 @@ export const scenes: Scene[] = [
   shot('machines-channels-check-desktop', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on desktop', 'local-jobs', { ...channels, size: [1280, 880] }),
   shot('machines-local-jobs-phone', 'Jobs on this computer itself, on a phone: the switch, how many at once, and its runs', 'local-jobs', { ...localJobs, size: [390, 844] }),
   shot('machines-local-jobs-desktop', 'Jobs on this computer itself, on desktop', 'local-jobs', { ...localJobs, size: [1280, 880] }),
-  shot('machines-worker-phone', 'Computers with an enrolled worker instance on a phone', 'worker-management', { ...workers, size: [390, 844] }),
-  shot('machines-worker-desktop', 'Computers with an enrolled worker instance on desktop', 'worker-management', { ...workers, size: [1280, 880] }),
+  shot('machines-worker-phone', 'A worker\'s own page on a phone', 'worker-management', { ...workers, size: [390, 844] }),
+  shot('machines-worker-desktop', 'A worker\'s own page on desktop', 'worker-management', { ...workers, size: [1280, 880] }),
   shot('machines-worker-inspect-phone', 'A worker card with Inspect open on a phone: version, self-check, disk, uptime, agents and its log tail', 'worker-management', { ...inspect, size: [390, 844] }),
   shot('machines-worker-inspect-desktop', 'A worker card with Inspect open on desktop', 'worker-management', { ...inspect, size: [1280, 880] }),
   shot('machines-add-worker-phone', 'Add worker on a phone: one join link to copy to the new worker', 'worker-management', { ...addWorker, size: [390, 844] }),

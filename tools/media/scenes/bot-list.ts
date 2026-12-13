@@ -15,6 +15,7 @@ const listed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-bot
   && ${tabOpen()} && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
 
 /** The list holds bots from other computers, each tagged, and no per-computer heading. */
+const sleepingToggle = `!!document.querySelector('[data-testid="sidebar-sleeping-toggle"]')`
 const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-host"]').length >= 2
   && !document.querySelector('[data-testid="sidebar-section"]')?.textContent.includes('Agents ·')
   && [...document.querySelectorAll('[data-testid="sidebar-host"]')].some(e => e.textContent.includes('offline'))`
@@ -55,14 +56,19 @@ export const scenes: Scene[] = [
   // ONE list for every computer: demo-mac's codebot answers, demo-linux's buildbot is offline (dimmed, below); no heading per computer, a muted tag after the name of a bot elsewhere.
   shot('bot-list-one-desktop', 'The one agent list on a wide screen: this computer\'s agents and those on other computers together, no heading per computer, a small muted tag (demo-mac) after the name of an agent elsewhere, and the one on the offline computer dimmed (demo-linux (offline))', 'bots', {
     path: '/', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
-    ready: oneListed,
+    // The offline computer's agent sits in the Sleeping section (closed by default): open it so the dimmed row shows.
+    ready: `${drawn} && ${sleepingToggle}`,
+    act: `document.querySelector('[data-testid="sidebar-sleeping-toggle"]').click()`,
+    then: oneListed,
   }),
   shot('bot-list-one-phone', "The phone's Menu open: the same one agent list, tags after the names of agents on other computers, the offline one dimmed", 'bots', {
     path: '/', size: [390, 844], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('.menu-btn')`,
     act: async page => {
       await page.locator('.menu-btn').click()
-      await page.waitForFunction(`!!document.querySelector('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-host"]') && document.getAnimations().every(a => a.playState !== 'running')`)
+      await page.waitForFunction(`!!document.querySelector('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-sleeping-toggle"]')`)
+      await page.locator('[data-testid="sidebar-sleeping-toggle"]').click()
+      await page.waitForFunction(`[...document.querySelectorAll('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-host"]')].some(e => e.textContent.includes('demo-linux')) && document.getAnimations().every(a => a.playState !== 'running')`)
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),

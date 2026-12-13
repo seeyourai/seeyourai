@@ -12,7 +12,7 @@ export const scenes: Scene[] = [
   shot('chat-trimmed-phone', 'Agent chat on a phone: trimmed header with Call and menu button, no tab row, no side panel', 'board', {
     path: '/bot/helperbot', size: PHONE, motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE,
     ready: `${drawn} && !!document.querySelector('.chat-scroll') && !!document.querySelector('[data-testid="topbar-bot"] [data-testid="bot-menu-button"]')`,
-    final: `!document.querySelector('[role="tablist"]') && !document.querySelector('[data-testid="right-now"]')`,
+    final: `!document.querySelector('[role="tablist"]') && document.querySelector('[data-testid="right-now"]')?.getAttribute('data-collapsed') === 'true'`,
   }),
   shot('chat-trimmed-menu-phone', 'Agent menu open on a phone: Search, Shared, source filter, Terminal, Timeline, Board, Activity, Schedules, Memory, About, Settings', 'board', {
     path: '/bot/helperbot', size: PHONE, motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE,
@@ -33,8 +33,8 @@ export const scenes: Scene[] = [
     },
     final: `!!document.querySelector('[data-testid="back-to-chat"]') && location.pathname === '/bot/helperbot/board'`,
   }),
-  shot('chat-trimmed-desktop', 'Agent chat on desktop: left agent list, trimmed header with Call and menu button, no tab row, right side panel hidden', 'board', {
-    path: '/bot/helperbot', size: DESKTOP, motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE,
+  shot('chat-trimmed-desktop', 'Agent chat on desktop: left agent list, trimmed header with Call and menu button, no tab row, right side panel folded to its button', 'board', {
+    path: '/bot/helperbot', size: DESKTOP, motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, storage: { 'sya:right-now': 'closed' },
     ready: `${drawn} && !!document.querySelector('.chat-scroll') && !!document.querySelector('[data-testid="bot-title"] [data-testid="bot-menu-button"]')`,
     final: `!document.querySelector('[role="tablist"]') && !document.querySelector('[data-testid="right-now"]')`,
   }),

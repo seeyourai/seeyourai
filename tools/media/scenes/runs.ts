@@ -35,7 +35,7 @@ export const scenes: Scene[] = [
     final: `${text('Claude Code · API key · $0.37')}`,
   }),
   shot('runs-computer-phone', "A computer's card on Machines: the runs that ran on it (phone)", 'worker-management', {
-    ...still, path: '/machines', size: [390, 1300],
+    ...still, path: '/machines/demo-linux', size: [390, 1300],
     init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
     ready: `!!document.querySelector('[data-testid="worker-card-demo-linux"]') && ${rows('computer-runs-demo-linux', 4)}`,
     clip: '[data-testid="worker-card-demo-linux"]',

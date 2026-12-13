@@ -175,7 +175,7 @@ export const scenes: Scene[] = [
       // Out of the way of the picture: the focus ring on the first row is the keyboard's, not what the menu looks like.
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
-    then: `document.querySelectorAll('.menu-panel a').length === 11
+    then: `document.querySelectorAll('.menu-panel a').length === 14
       && document.querySelector('[data-slot="sidebar"] a[aria-current="page"]')?.getAttribute('href') === '/'
       && document.querySelectorAll('[data-testid="sidebar-bot"]').length >= 3
       && [...document.querySelectorAll('.menu-panel button')].map(b => b.textContent).join() === '←Back,→Forward,↻Reload'`,

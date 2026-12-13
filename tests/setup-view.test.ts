@@ -69,7 +69,7 @@ test('New bot: the same fields, ids and defaults on the shared components', () =
   expect(h).not.toContain('id="nb-dir"')
   expect(h).not.toContain('id="nb-repo"')
   expect(h).toContain('your brain folder')
-  expect(h).toContain('/machines#brain-folder')
+  expect(h).toContain('/agent-settings#brain-folder')
   // Runs on defaults to Claude Code (only installed tools are shown once loaded).
   expect(h).toMatch(/name="nb-on"[^>]*checked=""[^>]*|checked=""[^>]*name="nb-on"/)
   expect(h).toContain('Claude Code')

@@ -24,6 +24,7 @@ import { ErrorBox, Loading } from '../components/basics.tsx'
 import { refreshDeviceNames } from '../device-names.ts'
 import { shortDeviceId } from '../../lib/channels/sender.ts'
 import { Section } from '../components/Section.tsx'
+import { Link } from '../components/bot-parts.tsx'
 import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
 import { AddPasskey } from '../components/AddPasskey.tsx'
 import { SetPinForm } from '../components/SetPinForm.tsx'
@@ -35,7 +36,13 @@ const IPV4_RE = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/
 const isIPv4 = (s: string) => IPV4_RE.test(s) && s.split('.').every(p => Number(p) <= 255)
 
 export function AccessView() {
-  return <div><ProfilePanel /><DevicesPanel /></div>
+  return (
+    <div>
+      <ProfilePanel />
+      <div className="small muted my-3" data-testid="about-you-link">What your agents know about you has its own page: <Link to="/about-you">About you</Link>.</div>
+      <DevicesPanel />
+    </div>
+  )
 }
 
 // ---------------------------------------------------------------- profile

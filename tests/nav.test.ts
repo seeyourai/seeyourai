@@ -54,6 +54,8 @@ const OLD: [string, { tab?: string; kind?: string; to?: string }][] = [
   ['/terminal', { tab: 'terminal' }],
   ['/terminal?bot=helperbot&cmd=%2Fclear', { tab: 'terminal' }],
   ['/access', { tab: 'access' }],
+  ['/about-you', { tab: 'about-you' }],
+  ['/agent-settings', { tab: 'agent-settings' }],
   ['/setup', { kind: 'setup' }],
   ['/setup?on=ollama&model=a-32k&bot=b', { kind: 'setup' }],
   ['/new', { kind: 'new' }],
@@ -119,7 +121,7 @@ describe('the three places', () => {
     expect(lit(detailsHref('helperbot')!)).toBe('bots')
     expect(lit('/new')).toBe('bots')
     expect(lit('/schedules/week')).toBe('schedules')
-    for (const href of ['/boards', '/machines', '/usage', '/usage?tab=agents&window=week', '/access', '/links', '/terminal?bot=helperbot', '/setup', '/notifications', '/appearance']) expect(lit(href)).toBe('other')
+    for (const href of ['/boards', '/machines', '/usage', '/usage?tab=agents&window=week', '/access', '/about-you', '/agent-settings', '/links', '/terminal?bot=helperbot', '/setup', '/notifications', '/appearance']) expect(lit(href)).toBe('other')
   })
 })
 
@@ -427,7 +429,7 @@ describe('Back, Forward and Reload', () => {
 describe('Other', () => {
   test('lists every page under Other, each once, in a fixed order, Notifications near the top', () => {
     expect(OTHER_ITEMS.map(i => pageOf(i.page).label)).toEqual([
-      'Notifications', 'Boards', 'Computers', 'Usage', 'Sign-in & devices', 'Links', 'Terminal', 'Appearance', 'Set up this computer',
+      'Notifications', 'Boards', 'Computers', 'Usage', 'Sign-in & devices', 'About you', 'Agent settings', 'Links', 'Terminal', 'Appearance', 'Set up this computer',
     ])
     const under = PAGES.filter(p => p.dest === 'other').map(p => p.id).sort()
     expect(OTHER_ITEMS.map(i => i.page).sort()).toEqual(under)

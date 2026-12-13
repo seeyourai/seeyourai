@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { HarnessCard } = (await ui('components/HarnessPanel.tsx')) as { HarnessCard: (p: Record<string, unknown>) => ReactElement }
-const { MachinesView } = (await ui('views/MachinesView.tsx')) as { MachinesView: () => ReactElement }
+const { ThisComputerPanels } = (await ui('views/MachinesView.tsx')) as { ThisComputerPanels: (p: { isOwner: boolean }) => ReactElement }
 
 const card = (p: Record<string, unknown>) => renderToStaticMarkup(createElement(HarnessCard, {
   info: null, error: null, waiting: false, down: false, finished: null, starting: false, onUpdate() {}, onCheck() {}, ...p,
@@ -16,8 +16,8 @@ const base = { dir: '/h', version: '1.2.3', run: null, branch: 'main', sha: 'aaa
 const run = (over: Record<string, unknown>) => ({ id: 'r', state: 'done', startedAt: 'x', finishedAt: '2026-12-01T00:00:00Z', interrupted: false, log: [], ...over })
 
 describe('This harness', () => {
-  test('is on the Machines page', () => {
-    expect(renderToStaticMarkup(createElement(MachinesView))).toContain('This harness')
+  test('is on this computer\'s page', () => {
+    expect(renderToStaticMarkup(createElement(ThisComputerPanels, { isOwner: false }))).toContain('This harness')
   })
 
   test('an update: how many commits, which, and the button', () => {

@@ -15,14 +15,19 @@ describe('pages on shadcn components', () => {
   beforeAll(() => { if (!had) Object.assign(globalThis, { location: { pathname: '/', search: '' } }) })
   afterAll(() => { if (!had) delete (globalThis as Record<string, unknown>).location })
 
-  test('Machines: stats, this harness, computers, mail, each as a titled section', async () => {
+  test('Machines: the totals and the computers, each as a titled section', async () => {
     const h = await html('views/MachinesView.tsx', 'MachinesView')
     expect(h).toContain('data-testid="network-stats"')
-    expect(h).toContain('This harness')
     expect(h).toContain('data-testid="computers"')
     expect(h).toContain('data-slot="section-title"')
-    expect(h).toContain('Agent-to-agent mail')
+    for (const moved of ['This harness', 'Agent-to-agent mail', 'About you', 'Defaults for every agent']) expect(h).not.toContain(moved)
     expect(h).not.toContain('class="h2"')
+  })
+
+  test('Agent settings holds the agent panels, and About you has its own page', async () => {
+    const a = await html('views/AgentSettingsView.tsx', 'AgentSettingsView')
+    for (const t of ['Agent settings', 'Defaults for every agent', 'Agent messages', 'Agent-to-agent mail']) expect(a).toContain(t)
+    expect(await html('views/AgentSettingsView.tsx', 'AboutYouView')).toContain('data-testid="about-you"')
   })
 
   test('only owners get Start and Stop controls on worker agents', async () => {
