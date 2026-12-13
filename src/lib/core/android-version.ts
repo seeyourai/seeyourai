@@ -12,6 +12,12 @@
 // beta past K = 98, would break that order: it has no versionCode here (null), and the release
 // workflow then refuses to build the app rather than ship one that sorts wrong.
 //
+// December 2026 went past 99 releases, so every release AFTER 2026.12.99 uses a roomier scheme:
+//   versionCode  (YYYY-2000)*10_000_000 + M*100_000 + N*100 + (K for a beta, else 99), N up to 999
+//                2026.12.100 -> 261210099, 2027.1.1 -> 270100199
+// Its smallest code (261_210_099) is far above the old scheme's last (2026.12.99 = 26_129_999), so
+// phones upgrade across the switch; 2099.12.999 is 991_299_999, under Android's limit.
+//
 // A build without the version properties keeps the Gradle file's small defaults (versionCode 6),
 // so a local build can never outrank a release.
 //
@@ -30,7 +36,13 @@ export function androidVersionCode(version: string): number | null {
   if (!m) return null
   const year = Number(m[1]), month = Number(m[2]), n = Number(m[3])
   const beta = m[4] ? Number(m[4].slice('-beta.'.length)) : null
-  if (n > 99 || (beta !== null && beta > 98)) return null
+  if (beta !== null && beta > 98) return null
+  // Releases after 2026.12.99 (December 2026 went past 99 releases) use the roomier scheme; earlier ones keep the code phones already have.
+  if (year > 2026 || (year === 2026 && month === 12 && n >= 100)) {
+    if (n > 999) return null
+    return (year - 2000) * 10_000_000 + month * 100_000 + n * 100 + (beta ?? 99)
+  }
+  if (n > 99) return null
   return (year - 2000) * 1_000_000 + month * 10_000 + n * 100 + (beta ?? 99)
 }
 

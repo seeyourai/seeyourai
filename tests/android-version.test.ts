@@ -15,12 +15,16 @@ const TABLE: [string, number | null][] = [
   ['2026.12.18-beta.2', 26121802],
   ['2026.12.18', 26121899],
   ['2026.1.1', 26010199],
-  ['2027.1.1', 27010199],
-  ['2027.1.1-beta.98', 27010198],
   ['2026.12.99', 26129999],
-  ['2099.12.99', 99129999],
+  // After 2026.12.99: the roomier scheme (December 2026 went past 99 releases).
+  ['2026.12.100', 261210099],
+  ['2026.12.101-beta.3', 261210103],
+  ['2026.12.999', 261299999],
+  ['2027.1.1', 270100199],
+  ['2027.1.1-beta.98', 270100198],
+  ['2099.12.99', 991209999],
   // No room in the scheme: no versionCode rather than one that sorts wrong.
-  ['2026.12.100', null],
+  ['2026.12.1000', null],
   ['2026.12.2-beta.99', null],
   // Not releases.
   ['2026.12.1-dev+abc1234', null],
@@ -48,6 +52,10 @@ describe('androidVersionCode', () => {
     expect(androidVersionCode('2026.12.99')!).toBeLessThan(androidVersionCode('2027.1.1-beta.1')!)
     // Android refuses a versionCode over 2_100_000_000; Int's limit is 2_147_483_647.
     expect(androidVersionCode('2099.12.99')!).toBeLessThan(2_100_000_000)
+    expect(androidVersionCode('2099.12.999-beta.98')!).toBeLessThan(2_100_000_000)
+    // Across the switch: every new-scheme release sorts above every old one.
+    expect(androidVersionCode('2026.12.100')!).toBeGreaterThan(androidVersionCode('2026.12.99')!)
+    expect(androidVersionCode('2026.12.100-beta.1')!).toBeGreaterThan(androidVersionCode('2026.12.99')!)
     // Today's local builds (the Gradle default, 6) are far below every release.
     expect(androidVersionCode('2026.12.1')!).toBeGreaterThan(1_000_000)
   })
@@ -55,7 +63,7 @@ describe('androidVersionCode', () => {
   test('the Gradle properties, and a refusal for a version with no code', () => {
     expect(androidGradleProps('2026.12.17')).toEqual(['-PappVersionName=2026.12.17', '-PappVersionCode=26121799'])
     expect(androidGradleProps('2026.12.18-beta.2')).toEqual(['-PappVersionName=2026.12.18-beta.2', '-PappVersionCode=26121802'])
-    expect(() => androidGradleProps('2026.12.100')).toThrow('not a release')
+    expect(() => androidGradleProps('2026.12.1000')).toThrow('not a release')
   })
 
   test('scripts/android-version.ts says what the function says (the release workflow uses it)', () => {
