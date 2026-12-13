@@ -42,7 +42,7 @@ export interface CardUsage {
 const ledgerPath = (botDir: string): string => join(boardDir(botDir), USAGE_LEDGER)
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
 
-async function readLines(botDir: string): Promise<UsageLine[]> {
+export async function readUsageLines(botDir: string): Promise<UsageLine[]> {
   const text = await readFile(ledgerPath(botDir), 'utf8').catch(() => '')
   const out: UsageLine[] = []
   for (const line of text.split('\n')) {
@@ -79,10 +79,21 @@ export function jobUsageLine(job: Job): UsageLine | null {
 
 /** Add a slice to the board's ledger unless its key is there already. True when a line was written. */
 export async function appendUsage(botDir: string, line: UsageLine): Promise<boolean> {
-  if ((await readLines(botDir)).some(l => l.key === line.key)) return false
+  if ((await readUsageLines(botDir)).some(l => l.key === line.key)) return false
   await mkdir(boardDir(botDir), { recursive: true })
   await appendFile(ledgerPath(botDir), `${JSON.stringify(line)}\n`)
   return true
+}
+
+/** Add many slices at once, skipping keys already there; the ledger is read once. Returns how many were written. */
+export async function appendUsageBatch(botDir: string, batch: UsageLine[]): Promise<number> {
+  if (!batch.length) return 0
+  const have = new Set((await readUsageLines(botDir)).map(l => l.key))
+  const fresh = batch.filter(l => !have.has(l.key) && have.add(l.key))
+  if (!fresh.length) return 0
+  await mkdir(boardDir(botDir), { recursive: true })
+  await appendFile(ledgerPath(botDir), fresh.map(l => `${JSON.stringify(l)}\n`).join(''))
+  return fresh.length
 }
 
 /** A finished job's slice on its card's board. False when it has none to write or it was written before. */
@@ -107,13 +118,13 @@ function total(card: string, lines: UsageLine[]): CardUsage {
 /** What one card cost; null when the ledger has nothing for it. `id` matches without regard to case. */
 export async function cardUsage(botDir: string, id: string): Promise<CardUsage | null> {
   const want = id.toLowerCase()
-  const lines = (await readLines(botDir)).filter(l => l.card.toLowerCase() === want)
+  const lines = (await readUsageLines(botDir)).filter(l => l.card && l.card.toLowerCase() === want)
   return lines.length ? total(id, lines) : null
 }
 
 /** Every card's total on the board, by card id (lower case), for the board read. */
 export async function boardUsage(botDir: string): Promise<Map<string, CardUsage>> {
   const by = new Map<string, UsageLine[]>()
-  for (const l of await readLines(botDir)) by.set(l.card.toLowerCase(), [...(by.get(l.card.toLowerCase()) ?? []), l])
+  for (const l of await readUsageLines(botDir)) if (l.card) by.set(l.card.toLowerCase(), [...(by.get(l.card.toLowerCase()) ?? []), l])
   return new Map([...by].map(([id, ls]) => [id, total(ls[0]!.card, ls)]))
 }
