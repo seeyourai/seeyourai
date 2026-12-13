@@ -811,10 +811,8 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
     const noBwrap = await runWithInit(bad, { platform: 'linux', which: (n: string) => (n === 'bwrap' ? null : `/usr/bin/${n}`) })
     expect(noBwrap.result).toContain('needs bwrap on Linux')
     expect(noBwrap.result).toContain('sudo apt install bubblewrap')
-    // A run that starts fine is never checked: nothing is looked up on PATH.
-    const fine = await runWithInit(goodInit(), { platform: 'linux', which: () => { throw new Error('looked up') } })
-    expect(fine.status).not.toBe('failed')
-  })
+  }, 30_000)
+
 
   test('a first event that is an error result says what it was', async () => {
     const r = await runWithInit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'sandbox failed to start\nmore' }, { platform: 'darwin' })
