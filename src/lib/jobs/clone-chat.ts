@@ -33,3 +33,12 @@ export function waitingOnOriginal(lines: readonly SideLine[], original: string):
   }
   return null
 }
+
+/** A remote clone's job note that is really the clone talking to its original (lib/jobs/job-files.ts writes these): a question, or a mail to the original. Null = a normal note. */
+export function sideFromJobNote(note: string, original: string): { side: CloneSide; text: string; ask: boolean } | null {
+  const q = /^Question q\d+, the job is blocked until it is answered: ([\s\S]*)$/.exec(note)
+  if (q) return { side: 'to-original', text: q[1]!, ask: true }
+  const m = /^Clone \S+ mailed (\S+?)(?: \(marked as outside input: [^)]*\))?: ([\s\S]*)$/.exec(note)
+  if (m && m[1] === original) return { side: 'to-original', text: m[2]!, ask: false }
+  return null
+}

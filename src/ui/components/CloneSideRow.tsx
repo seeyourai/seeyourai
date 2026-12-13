@@ -13,7 +13,7 @@ export function CloneSideRow({ original, side, ask, text, time }: { original: st
   return (
     <div className={`flex w-full ${from ? 'justify-start' : 'justify-end'}`} role="note" data-testid="clone-side-row" data-side={side}>
       <div className="min-w-0 max-w-[92%] rounded-md border border-dashed border-border px-2.5 py-1.5 text-xs text-muted-foreground">
-        <button type="button" className="flex w-full min-h-8 items-center gap-1.5 bg-transparent text-left text-xs text-muted-foreground" aria-expanded={open} onClick={() => setOpen(o => !o)} data-testid="clone-side-toggle">
+        <button type="button" className="flex w-full min-h-8 appearance-none items-center gap-1.5 border-0 bg-transparent p-0 text-left font-[inherit] text-xs text-muted-foreground" aria-expanded={open} onClick={() => setOpen(o => !o)} data-testid="clone-side-toggle">
           {from && <BotPicture bot={original} size="sm" className="size-4 shrink-0" />}
           <span className="shrink-0 font-medium text-foreground/80">{sideLabel(side, original, ask)}</span>
           {!open && <span className="min-w-0 flex-1 truncate">{sidePreview(text)}</span>}

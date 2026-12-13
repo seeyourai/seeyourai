@@ -133,3 +133,11 @@ describe('clone thread side rows', () => {
     expect(h).toContain('Which beds?')
   })
 })
+
+import { sideFromJobNote } from '../src/lib/jobs/clone-chat.ts'
+test('a remote clone\'s question and mail to its original become side rows; other notes stay notes', () => {
+  expect(sideFromJobNote('Question q3, the job is blocked until it is answered: Which bed gets the tomatoes?', 'helperbot')).toEqual({ side: 'to-original', text: 'Which bed gets the tomatoes?', ask: true })
+  expect(sideFromJobNote('Clone i-1 mailed helperbot: Plan ready', 'helperbot')).toEqual({ side: 'to-original', text: 'Plan ready', ask: false })
+  expect(sideFromJobNote('Clone i-1 mailed otherbot: hello', 'helperbot')).toBeNull()
+  expect(sideFromJobNote('Sorted the notes into three beds.', 'helperbot')).toBeNull()
+})

@@ -21,7 +21,7 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
-import { cloneHref, isCloneDiagnostic } from '../lib/jobs/clone-chat.ts'
+import { cloneHref, isCloneDiagnostic, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
 import { cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
 import { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
@@ -614,7 +614,9 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           if (!t) continue
           const secret = secretKinds(t).length > 0
           // Nothing a clone says to its owner is card-only: notes and progress both show in its thread too (same secret filter as the card).
-          await say1(inst, secret ? 'A note that looked like it held a secret was not shown.' : t.slice(0, 1500))
+          const sideNote = secret ? null : sideFromJobNote(t, inst.agent)
+          if (sideNote) await side1(inst, sideNote.side, sideNote.text.slice(0, 1500), sideNote.ask)
+          else await say1(inst, secret ? 'A note that looked like it held a secret was not shown.' : t.slice(0, 1500))
           notes.push(secret ? 'A note that looked like it held a secret was not written.' : t.slice(0, 600))
         }
         else if (ev.type === 'link') await cardAct(inst, { action: 'link', id: inst.card?.id ?? '', url: ev.url, label: ev.label ?? `instance ${inst.id}` })
