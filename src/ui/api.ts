@@ -1210,7 +1210,8 @@ export interface DeviceRequestInfo {
   /** The owner's optional words with the answer. */
   reason?: string
   /** The request came from a browser that already holds a person's session (design 7, re-approval). */
-  heldPerson?: { id: string; name: string }
+  /** The person whose session this browser holds (`per_…`): lib/access/device-requests. */
+  heldPerson?: string
 }
 export interface SessionInfo {
   id: string; kind: 'device' | 'login'; label: string; createdAt: number; expiresAt: number

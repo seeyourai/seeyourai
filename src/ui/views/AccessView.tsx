@@ -270,9 +270,9 @@ function DevicesPanel() {
                 {r.shortSignIn ? <span className="access-err"> · ⚠️ short sign-in (2 hours){r.shortSignIn.label ? `: ${String(r.shortSignIn.label)}` : ''}</span> : null}
               </span>
               <span className="spacer flex-1" />
-              <ApprovalSelect request={r} target={targets[r.id] ?? startTarget(heldPersonOf(r))} people={people.data?.people ?? null} signIn={d?.signIn?.mode}
+              <ApprovalSelect request={r} target={targets[r.id] ?? startTarget(heldPersonOf(r, people.data?.people))} people={people.data?.people ?? null} signIn={d?.signIn?.mode}
                 disabled={busy === r.id} onChange={t => setTargets(prev => ({ ...prev, [r.id]: t }))} agents={agentChoices} />
-              <Button size="sm" disabled={busy === r.id || !targetReady(targets[r.id] ?? startTarget(heldPersonOf(r)), people.data?.people ?? null)} onClick={() => void act(r.id, 'approve', String(r.code ?? ''))}>{approveLabel(targets[r.id] ?? startTarget(heldPersonOf(r)), people.data?.people ?? null)}</Button>
+              <Button size="sm" disabled={busy === r.id || !targetReady(targets[r.id] ?? startTarget(heldPersonOf(r, people.data?.people)), people.data?.people ?? null)} onClick={() => void act(r.id, 'approve', String(r.code ?? ''))}>{approveLabel(targets[r.id] ?? startTarget(heldPersonOf(r, people.data?.people)), people.data?.people ?? null)}</Button>
               <Button variant="outline" size="sm" disabled={busy === r.id} onClick={() => void act(r.id, 'deny', String(r.code ?? ''))}>Deny</Button>
             </div>
           ))}

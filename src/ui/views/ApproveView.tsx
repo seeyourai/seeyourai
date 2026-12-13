@@ -192,7 +192,7 @@ export function ApproveView({ requestId }: { requestId?: string }) {
                     role="radio"
                     aria-checked={active}
                     disabled={busy !== null}
-                    onClick={() => setTarget({ kind: 'level', scope: c.value as Exclude<typeof c.value, 'owner'> })}
+                    onClick={() => setTarget({ kind: 'level', scope: c.value as Exclude<typeof c.value, 'owner' | 'member'> })}
                     className={`flex flex-col items-start gap-0.5 rounded-ctl border px-3 py-2 text-left transition-colors ${active ? 'border-brand bg-raised text-fg' : 'border-line bg-surface text-dim hover:bg-raised'}`}
                   >
                     <span className="text-sm font-medium">{c.label} <span className="font-normal text-faint">{c.github}</span></span>

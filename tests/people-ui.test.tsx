@@ -75,6 +75,10 @@ describe('people-ui words and rules', () => {
     expect(heldPersonOf({ heldPerson: { id: alex.id, name: 'Alex' } })).toEqual({ id: alex.id, name: 'Alex' })
     expect(heldPersonOf({ heldPerson: { id: 1 } })).toBeNull()
     expect(heldPersonOf({})).toBeNull()
+    // What the server sends: the id alone; the name comes from the people list.
+    expect(heldPersonOf({ heldPerson: alex.id }, [alex])).toEqual({ id: alex.id, name: alex.name })
+    expect(heldPersonOf({ heldPerson: alex.id })).toEqual({ id: alex.id, name: 'a person' })
+    expect(heldPersonOf({ heldPerson: 'per_short' })).toBeNull()
     expect(startTarget({ id: alex.id, name: 'Alex' })).toEqual({ kind: 'person', id: alex.id })
     expect(startTarget(null)).toEqual({ kind: 'level', scope: 'no-terminal' })
   })

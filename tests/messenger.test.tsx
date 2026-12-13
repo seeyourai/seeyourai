@@ -11,6 +11,7 @@
 // a list the test itself keeps honest by reading those files.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { memberAllows } from '../src/lib/access/member-policy.ts'
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -154,7 +155,8 @@ function memberAllowed(personId: string, agents: readonly string[], method: stri
   if (r) return (m === 'GET' || m === 'HEAD') && A(r[1])
   return false
 }
-const allowed = (r: Req) => memberAllowed(PERSON, ['helperbot'], r.method, r.url)
+// Both the table copy and the real gate policy (lib/access/member-policy.ts) must allow it.
+const allowed = (r: Req) => memberAllowed(PERSON, ['helperbot'], r.method, r.url) && memberAllows({ personId: PERSON, agents: ['helperbot'] }, r.method, r.url)
 
 describe('the allowlist written from the table (checks the checker)', () => {
   const at = (method: string, p: string) => memberAllowed(PERSON, ['helperbot'], method, new URL(p, 'https://demo-host'))

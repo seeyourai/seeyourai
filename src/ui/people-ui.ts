@@ -82,9 +82,13 @@ export function personSummary(p: Pick<PersonInfo, 'role' | 'agents' | 'devices'>
 
 /** What a request that asks again from a device holding a person's session carries (design 3.3). */
 export interface HeldPerson { id: string; name: string }
-export const heldPersonOf = (r: { heldPerson?: unknown }): HeldPerson | null => {
-  const h = r.heldPerson as { id?: unknown; name?: unknown } | undefined
-  return h && typeof h.id === 'string' && typeof h.name === 'string' ? { id: h.id, name: h.name } : null
+/** The server sends the person's id (`per_…`); its name comes from the people list when there is one ("a person" otherwise). An `{ id, name }` is read too. */
+export const heldPersonOf = (r: { heldPerson?: unknown }, people?: readonly { id: string; name: string }[] | null): HeldPerson | null => {
+  const h = r.heldPerson
+  const id = typeof h === 'string' ? h : h && typeof (h as { id?: unknown }).id === 'string' ? (h as { id: string }).id : null
+  if (!id || !/^per_[a-z2-7]{26}$/.test(id)) return null
+  const given = typeof h === 'object' && h && typeof (h as { name?: unknown }).name === 'string' ? (h as { name: string }).name : null
+  return { id, name: people?.find(p => p.id === id)?.name ?? given ?? 'a person' }
 }
 
 /** The target to start from: the held person when there is one (so a re-ask does not default to a level above them). */
