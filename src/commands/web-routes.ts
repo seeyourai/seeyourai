@@ -5,7 +5,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
-import { authDir, checkSession, loadAuth, signInMode } from '../lib/access/auth-store.ts'
+import { anySession, authDir, checkSession, loadAuth, signInMode } from '../lib/access/auth-store.ts'
 import type { RosterOpts } from '../lib/bot/bot-roster.ts'
 import { clientAddress } from '../lib/access/caller.ts'
 import { notifierFromEnv, type DeviceNotifier } from '../lib/access/device-notifier.ts'
@@ -414,8 +414,10 @@ export function localWorkerCommands(o: { seeyouraiHome?: string }): WorkerComman
 export function sessionsOf(dir: string): PushDeps['sessions'] {
   return async key => {
     const auth = await loadAuth(dir)
-    const rec = Object.hasOwn(auth.sessions, key) ? auth.sessions[key] : undefined
+    const rec = anySession(auth, key)
     if (!rec || rec.expiresAt <= Date.now()) return { live: false, answers: false }
+    // A person's device is signed in, and never answers an agent's prompt.
+    if (rec.person) return { live: true, answers: false }
     const scope = sessionScope(rec)
     return { live: true, answers: signInMode(auth) === 'on' && (scope === 'full' || scope === 'owner') }
   }

@@ -2,7 +2,7 @@
 // computer relayed it (shape and rules: sender.ts). It only READS the sign-in file.
 
 import { parseCookies, SESSION_COOKIE } from '../../commands/auth-routes.ts'
-import { digest, type AuthState, type SessionRecord } from '../access/auth-store.ts'
+import { anySession, digest, type AuthState, type SessionRecord } from '../access/auth-store.ts'
 import { summarizeUserAgent } from '../access/device-requests.ts'
 import { deviceOf, ensureDeviceFor, labelName } from '../access/devices.ts'
 import { parseAuthMethod, plain, readSenderHeader, THIS_COMPUTER, VIA_MAX, type AuthMethod, type Sender } from './sender.ts'
@@ -49,7 +49,7 @@ export async function senderOf(req: Request, ctx: SenderCtx, state: AuthState, d
   if (ctx.via === 'session') {
     const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
     const key = token ? await digest(token) : null
-    const rec = key && Object.hasOwn(state.sessions, key) ? state.sessions[key] : undefined
+    const rec = key ? anySession(state, key) : undefined
     if (rec && key) {
       const { name, auth } = fromSession(rec, state)
       if (name) out.device = `${name} · ${ua}`

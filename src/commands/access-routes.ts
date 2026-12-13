@@ -10,7 +10,7 @@
 // Owner only means a signed-in browser, in either profile: never this machine by itself, so a
 // bot asked in chat to "let that computer in" has no route here that does it.
 
-import { accessProfile, authDir, revokeAllSessions, setRecoveryCode, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
+import { accessProfile, allSessions, authDir, revokeAllSessions, setRecoveryCode, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
 import { remotePasskeys } from '../lib/access/local-link.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
 import { looksLikeBrowser } from '../lib/access/access-profile.ts'
@@ -273,7 +273,7 @@ async function secretsRoute(which: 'logout-all' | 'recovery-code', req: Request,
   if (stale) return stale
   if ((await loadAuth(dir)).damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
   if (which === 'logout-all') {
-    const gone = Object.entries((await loadAuth(dir)).sessions).filter(([k]) => k !== ctx.sessionKey).map(([k, v]) => sessionHandle(k, v))
+    const gone = allSessions(await loadAuth(dir)).filter(([k]) => k !== ctx.sessionKey).map(([k, v]) => sessionHandle(k, v))
     const n = await revokeAllSessions(dir, (o.now ?? Date.now)(), ctx.sessionKey)
     // Their open terminals and chats end now, not at the next check.
     for (const h of gone) o.terminals?.closeHandle(h, 'signed out')

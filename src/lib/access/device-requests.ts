@@ -28,7 +28,7 @@ import { reverse } from 'node:dns/promises'
 import { hostname as osHostname } from 'node:os'
 import { join } from 'node:path'
 import { addDevice, defaultDeviceName, deviceOf, newDeviceId } from './devices.ts'
-import { createSession, digest, timingSafeEqual, updateAuth, toB64Url, type AuthState } from './auth-store.ts'
+import { allSessions, createSession, digest, timingSafeEqual, updateAuth, toB64Url, type AuthState } from './auth-store.ts'
 import { withMachineLock } from '../system/machine-lock.ts'
 import { normalizeIp } from './peer-access.ts'
 import { cleanLabel } from './short-signin.ts'
@@ -482,11 +482,13 @@ export type SessionView = {
   ownerUntil?: number
   /** Its cookie was set on the HTTPS address, so it can be made Owner. */
   secure: boolean
+  /** The person this device was approved for (lib/access/people); null for every other session. Its scope is then 'member'. */
+  personId: string | null
 }
 
 /** Every live session, as the Access page / CLI lists them. Never includes a token or digest. */
 export function listSessions(state: AuthState, seen?: { get(key: string): number | undefined }, now = Date.now()): SessionView[] {
-  return Object.entries(state.sessions)
+  return allSessions(state)
     .filter(([, s]) => s.expiresAt > now)
     .map(([key, s]) => ({
       id: sessionHandle(key, s),
@@ -507,6 +509,7 @@ export function listSessions(state: AuthState, seen?: { get(key: string): number
       appSeenAt: deviceOf(state, s)?.seenAt ?? null,
       scope: sessionScope(s, now),
       secure: s.secure === true,
+      personId: s.person ? s.personId ?? null : null,
       ...(s.scope === 'owner' && typeof s.ownerUntil === 'number' ? { ownerUntil: s.ownerUntil } : {}),
     }) as SessionView)
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -516,14 +519,17 @@ export function listSessions(state: AuthState, seen?: { get(key: string): number
 export async function revokeSessionByHandle(authDirPath: string, handle: string): Promise<number> {
   let removed = 0
   await updateAuth(authDirPath, s => {
-    const keep = Object.entries(s.sessions).filter(([k, v]) => sessionHandle(k, v) !== handle)
-    removed = Object.keys(s.sessions).length - keep.length
+    const all = allSessions(s)
+    const keep = all.filter(([k, v]) => sessionHandle(k, v) !== handle)
+    removed = all.length - keep.length
     if (!removed) return null
     // A revoked device is a removed device: its record (and so its id) goes too.
     const still = new Set(keep.map(([, v]) => v.deviceId).filter(Boolean))
-    const gone = Object.entries(s.sessions).filter(([k, v]) => sessionHandle(k, v) === handle && v.deviceId && !still.has(v.deviceId)).map(([, v]) => v.deviceId!)
+    const gone = all.filter(([k, v]) => sessionHandle(k, v) === handle && v.deviceId && !still.has(v.deviceId)).map(([, v]) => v.deviceId!)
     const devices = Object.fromEntries(Object.entries(s.devices ?? {}).filter(([id]) => !gone.includes(id)))
-    return { ...s, sessions: Object.fromEntries(keep), devices }
+    const kept = new Set(keep.map(([k]) => k))
+    const personSessions = Object.fromEntries(Object.entries(s.personSessions ?? {}).filter(([k]) => kept.has(k)))
+    return { ...s, sessions: Object.fromEntries(Object.entries(s.sessions).filter(([k]) => kept.has(k))), ...(s.personSessions ? { personSessions } : {}), devices }
   })
   return removed
 }

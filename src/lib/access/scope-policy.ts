@@ -72,7 +72,9 @@ export const FRESH_PROOF_MS = 5 * 60 * 1000
  * stored its scope, so one at Full stays Full (it can no longer approve others). An approved device
  * record with no scope (older) is Full, never Owner.
  */
-export function sessionScope(s: { scope?: unknown; kind?: unknown; ownerUntil?: unknown } | null | undefined, now: number = Date.now()): SessionScope {
+export function sessionScope(s: { scope?: unknown; kind?: unknown; ownerUntil?: unknown; person?: unknown } | null | undefined, now: number = Date.now()): SessionScope {
+  // A person's session (read from personSessions, lib/access/auth-store) is always a member, whatever else it says.
+  if (s?.person === true) return 'member'
   // A device raised to Owner is Owner for 30 days, then Full until it signs in again.
   if (s?.scope === 'owner' && typeof s.ownerUntil === 'number' && now >= s.ownerUntil) return 'full'
   if (isSessionScope(s?.scope)) return s.scope
