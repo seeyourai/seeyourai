@@ -97,8 +97,8 @@ describe('every address the dashboard has had', () => {
 })
 
 describe('the three places', () => {
-  test('are Bots, Unread, Boards, Activity and Schedules, each at a page of its own', () => {
-    expect(DESTS.map(d => d.label)).toEqual(['Agents', 'Unread', 'Boards', 'Activity', 'Schedules'])
+  test('are Bots, Unread, Activity and Schedules, each at a page of its own', () => {
+    expect(DESTS.map(d => d.label)).toEqual(['Agents', 'Unread', 'Activity', 'Schedules'])
     for (const d of DESTS) {
       const r = parseRoute(d.href)
       expect(r.kind).toBe('tab')
@@ -119,7 +119,7 @@ describe('the three places', () => {
     expect(lit(detailsHref('helperbot')!)).toBe('bots')
     expect(lit('/new')).toBe('bots')
     expect(lit('/schedules/week')).toBe('schedules')
-    for (const href of ['/machines', '/usage', '/usage?tab=agents&window=week', '/access', '/links', '/terminal?bot=helperbot', '/setup', '/notifications', '/appearance']) expect(lit(href)).toBe('other')
+    for (const href of ['/boards', '/machines', '/usage', '/usage?tab=agents&window=week', '/access', '/links', '/terminal?bot=helperbot', '/setup', '/notifications', '/appearance']) expect(lit(href)).toBe('other')
   })
 })
 
@@ -273,15 +273,15 @@ describe('the phone menu', () => {
   }
   const current = (href: string) => at(href).filter(i => i.current).map(i => `${i.id}:${i.current}`)
 
-  test('lists Bots, Boards, Activity, Schedules, then each page of Other, all at one level, in order', () => {
+  test('lists Bots, Unread, Activity, Schedules, then each page of Other, all at one level, in order', () => {
     const items = at('/')
-    expect(items.map(i => i.label)).toEqual(['Agents', 'Unread', 'Boards', 'Activity', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
-    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', 'places', ...OTHER_ITEMS.map(() => 'other' as const)])
-    expect(items.slice(0, 5).map(i => i.href)).toEqual(DESTS.map(d => d.href))
-    for (const i of items.slice(5)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
+    expect(items.map(i => i.label)).toEqual(['Agents', 'Unread', 'Activity', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
+    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', ...OTHER_ITEMS.map(() => 'other' as const)])
+    expect(items.slice(0, 4).map(i => i.href)).toEqual(DESTS.map(d => d.href))
+    for (const i of items.slice(4)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
     // No "More" row, and Notifications is its own item, first in Other.
     expect(items.map(i => i.id)).not.toContain('more')
-    expect(items[5]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: '🔔', href: '/notifications' })
+    expect(items[4]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: '🔔', href: '/notifications' })
     expect(new Set(items.map(i => i.id)).size).toBe(items.length)
     expect(new Set(items.map(i => i.href)).size).toBe(items.length)
   })
@@ -427,7 +427,7 @@ describe('Back, Forward and Reload', () => {
 describe('Other', () => {
   test('lists every page under Other, each once, in a fixed order, Notifications near the top', () => {
     expect(OTHER_ITEMS.map(i => pageOf(i.page).label)).toEqual([
-      'Notifications', 'Computers', 'Usage', 'Sign-in & devices', 'Links', 'Terminal', 'Appearance', 'Set up this computer',
+      'Notifications', 'Boards', 'Computers', 'Usage', 'Sign-in & devices', 'Links', 'Terminal', 'Appearance', 'Set up this computer',
     ])
     const under = PAGES.filter(p => p.dest === 'other').map(p => p.id).sort()
     expect(OTHER_ITEMS.map(i => i.page).sort()).toEqual(under)
