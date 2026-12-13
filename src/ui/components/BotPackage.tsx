@@ -116,7 +116,7 @@ export function PackageBody({ v, title, shared }: { v: PackageView; title: strin
       <Card size="sm" className="gap-1 px-4 py-3.5" data-testid="package-total">
         <div className="text-sm font-medium">{title}</div>
         <div className="font-mono text-2xl font-semibold tracking-tight">{v.package.files} files · {bytes(v.package.bytes)}</div>
-        <div className={HINT}>A worker gets this small bundle instead of the whole agent: {count(v.skills.length, 'skill')}, {count(of('memory').filter(f => !index.includes(f)).length, 'memory note')}{card.length ? ', the task card' : ''} and {count(v.mcpServers.length, 'tool connection')}.</div>
+        <div className={HINT}>A worker gets this small bundle instead of the whole agent: {count(v.skills.length, 'skill')}, {count(of('memory').filter(f => !index.includes(f)).length, 'memory note')}{card.length ? (card.length > 1 ? ', the task cards' : ', the task card') : ''} and {count(v.mcpServers.length, 'tool connection')}.</div>
         <div className="font-mono text-[11px] break-all text-faint" title={v.package.sha256}>{v.package.sha256 && `sha256 ${v.package.sha256}`}</div>
         {v.package.manifest?.omitted && <div className="text-xs text-warn" data-testid="package-omitted">Cut to stay small: {Object.entries(v.package.manifest.omitted).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ')} not listed.</div>}
       </Card>
@@ -192,7 +192,7 @@ export function PackageBody({ v, title, shared }: { v: PackageView; title: strin
 
       {card.length > 0 && (
         <Section title="The task" testid="package-task">
-          <Card className="gap-0 p-2">{card.map(f => <ItemRow key={f.path} label="The card for this job" line="What it is being asked to do." file={f} />)}</Card>
+          <Card className="gap-0 p-2">{card.map(f => <ItemRow key={f.path} label={f.path.startsWith('cards/') ? `Card ${f.path.slice(6, -3)}` : 'The card for this job'} line={f.path.startsWith('cards/') ? 'Named in the task: its description and notes, since a worker cannot read the board.' : 'What it is being asked to do.'} file={f} />)}</Card>
         </Section>
       )}
 

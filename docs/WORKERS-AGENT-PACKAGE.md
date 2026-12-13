@@ -5,7 +5,7 @@
 A job asked for by an agent (`--bot`, or from a card) goes with a small package of that agent: one `.tar.gz`
 of its instructions (`CLAUDE.md` and `AGENTS.md` merged into one `AGENTS.md`, never twice, with the files they import
 written in, inside its own folder only; any other `@path` is made inert; a short `CLAUDE.md` in the package points at
-it), its own skills, the card (title, description, acceptance, the last 10 notes, links), the list of its MCP servers
+it), its own skills, the card (title, status, description, acceptance, the last 10 notes, links), the list of its MCP servers
 (`mcp.json`, below), the shared memory index when asked for (`--memory shared:index`, below) and
 the memory notes the rules below pick. The job record keeps the package's SHA-256; the worker fetches the package
 over its pinned connection with the job's key, checks the hash, and unpacks it into a **read-only folder outside the
@@ -30,8 +30,16 @@ A skill whose front matter says `package: never` (or `metadata: package: never`)
 memory limit (50 KB) is left out and named with its size, so one huge note cannot starve the rest; name it with `--memory` to include it; a note you name with `--memory` that does not fit is an error. Over a limit, or a file that looks like a secret
 (token patterns), and the job does not start: the error names the part or the file, never the secret.
 
+**Cards the task names.** A worker cannot read its agent's board, so the package also carries the cards the task text
+names. Any id of *that agent's own board* in the task or brief (its prefix or an earlier one, any case: `continue hb-12`)
+goes in as `cards/HB-12.md`, with the same parts as the job's card. This holds for a job and for a clone started with
+`--task`; the job's own card (and a clone's own card) is not repeated. At most 5 cards go in, each cut to 8 KB and all
+together to 24 KB: the oldest notes go first, then the end of the description. A last line in a cut card, and a warning in
+the package view, say what was left out. An id of another agent's board is never read. `seeyourai job package` (with
+`--task "continue HB-12"` to name cards) and the Package tab list these files under the card part.
+
 ```
-seeyourai job package helperbot --card HELP-7 --memory tomato-plan   # list what would be sent; nothing is sent
+seeyourai job package helperbot --card HELP-7 --task "continue HELP-3" --memory tomato-plan   # list what would be sent; nothing is sent
 seeyourai job run --on demo-linux --bot helperbot --card HELP-7 --memory tomato-plan
 ```
 

@@ -27,6 +27,7 @@ import { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArg
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../lib/jobs/agent-package.ts'
+import { relatedCardsOf } from '../lib/jobs/package-cards.ts'
 import { isFinal, type Job } from '../lib/jobs/job-store.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
@@ -304,7 +305,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         worker: on, prompt: instanceHeader(inst, undefined, on), askedBy: agent, startedBy: agent, instance: id,
         ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
         ...(a.outside ? { outside: a.outside } : {}),
-        buildPackage: jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES }),
+        buildPackage: async jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, brief: task, ...(await relatedCardsOf(info.dir, agent, task, inst.card ? [inst.card.id] : [])), now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES }),
       })
       if (!made.ok) throw new Error(made.error)
       jobId = made.job.id
