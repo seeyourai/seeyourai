@@ -1,16 +1,16 @@
 // The bot list, always there: down the left of a wide screen (1024px and up) on every page, and the same
 // list in a sheet when the phone's Menu button is pressed. Built on shadcn's Sidebar (ui/sidebar.tsx).
 //
-// Top to bottom: Everything (Home, with "N need you"), Boards (the overview of the work), one row per bot (its picture with its status mark,
+// Top to bottom: Everything (Home, with "N need you"), Unread, one row per bot (its picture with its status mark,
 // its name, ONE line, an unread count or a filled "needs you"), grouped by computer only when there is
-// more than one, then the places the navigation has always had (Activity, Schedules, then the "Other" section's pages; on a phone
+// more than one, then the places the navigation has always had (Activity, Schedules, then the "Other" section's pages, Boards among them; on a phone
 // all in the sheet, and Back, Forward and Reload for an app with no browser buttons). On a
 // wide screen it folds to pictures only, remembered on this device (shadcn's own cookie).
 //
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
 
 import { useEffect } from 'react'
-import { BellIcon, ClipboardListIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
+import { BellIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
 import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
@@ -43,8 +43,8 @@ import {
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator, SidebarTrigger, useSidebar,
 } from './ui/sidebar.tsx'
 
-/** The places the list itself shows at its top (Everything, Boards), so the pages below leave them out. */
-const TOP = ['bots', 'boards', 'unread']
+/** The places the list itself shows at its top (Everything, Unread), so the pages below leave them out. */
+const TOP = ['bots', 'unread']
 
 /** The page shown, as the list needs it (App.tsx Route). */
 export interface SidebarRoute extends ListRoute { tab: PageId }
@@ -134,7 +134,7 @@ function Places({ route }: { route: SidebarRoute }) {
   const row = (i: (typeof items)[number]) => (
         <SidebarMenuItem key={i.id}>
           <SidebarMenuButton asChild isActive={!!i.current} tooltip={i.label} className="h-10 gap-3 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:justify-center">
-            <Link to={i.href} current={i.current === 'location' ? 'location' : i.current === 'page'}>
+            <Link to={i.href} current={i.current === 'location' ? 'location' : i.current === 'page'} data-testid={i.id === 'boards' ? 'sidebar-boards' : undefined}>
               <span aria-hidden className="w-10 flex-none text-center text-[16px] group-data-[collapsible=icon]:w-auto">{i.icon}</span>
               <span className="text-[14px] text-dim group-data-[collapsible=icon]:hidden">{i.label}</span>
             </Link>
@@ -170,7 +170,6 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   const close = () => setOpenMobile(false)
   const seen = list.data ? seedSeen(deviceKV, list.data.bots) : {}
   const home = route.kind === 'tab' && route.tab === 'home'
-  const boards = route.kind === 'tab' && route.tab === 'boards'
   const unreadPage = route.kind === 'tab' && route.tab === 'unread'
   const unreadN = useUnreadCount()
   const need = needYouText(needCount)
@@ -214,14 +213,6 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                     <span className="text-[14px] font-semibold text-fg">Unread</span>
                     {unreadN > 0 && <span className="ml-auto min-w-5 rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-(--on-brand)" data-testid="sidebar-unread-count">{badgeText(unreadN)}</span>}
                   </span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton asChild size="lg" isActive={boards} tooltip="Boards" className={ROW}>
-                <Link to="/boards" current={boards} onClick={close} aria-label="Boards" data-testid="sidebar-boards">
-                  <span className="flex size-10 flex-none items-center justify-center text-dim"><ClipboardListIcon className="size-5!" aria-hidden /></span>
-                  <span className="min-w-0 flex-1 text-[14px] font-semibold text-fg group-data-[collapsible=icon]:hidden">Boards</span>
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>

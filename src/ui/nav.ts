@@ -1,16 +1,15 @@
-// The dashboard's navigation: three places to go (Bots, Activity, Schedules), every page and
+// The dashboard's navigation: the places to go (Bots, Unread, Activity, Schedules), every page and
 // the place it sits under, and an "Other" section listing the rest, each at the same level as the places.
 // The sidebar (desktop), the menu in the phone's top header and the router all read these tables, so a
 // page is added in one place.
 // Pure and import-free, so the tests compile it.
 
 /** What a page sits under: one of the three places, or the Other section. */
-export type Dest = 'bots' | 'unread' | 'boards' | 'activity' | 'schedules' | 'other'
+export type Dest = 'bots' | 'unread' | 'activity' | 'schedules' | 'other'
 
 export const DESTS: readonly { id: Dest; label: string; icon: string; href: string }[] = [
   { id: 'bots', label: 'Agents', icon: '💬', href: '/' },
   { id: 'unread', label: 'Unread', icon: '🔔', href: '/unread' },
-  { id: 'boards', label: 'Boards', icon: '📋', href: '/boards' },
   { id: 'activity', label: 'Activity', icon: '🕘', href: '/activity' },
   { id: 'schedules', label: 'Schedules', icon: '⏰', href: '/schedules' },
 ]
@@ -27,7 +26,7 @@ export const PAGES = [
   { id: 'machines', path: '/machines', label: 'Computers', dest: 'other' },
   { id: 'usage', path: '/usage', label: 'Usage', dest: 'other' },
   { id: 'access', path: '/access', label: 'Sign-in & devices', dest: 'other' },
-  { id: 'boards', path: '/boards', label: 'Boards', dest: 'boards' },
+  { id: 'boards', path: '/boards', label: 'Boards', dest: 'other' },
   { id: 'links', path: '/links', label: 'Links', dest: 'other' },
   { id: 'terminal', path: '/terminal', label: 'Terminal', dest: 'other' },
   { id: 'appearance', path: '/appearance', label: 'Appearance', dest: 'other' },
@@ -47,6 +46,7 @@ export function pageAt(path: string): (typeof PAGES)[number] | undefined {
 /** What the Other section lists, in order (a finite set): each page with one plain line on what it is for. */
 export const OTHER_ITEMS: readonly { page: PageId; icon: string; blurb: string }[] = [
   { page: 'notifications', icon: '🔔', blurb: 'Message alerts on this device, and which agents notify you' },
+  { page: 'boards', icon: '📋', blurb: 'The overview of the work: every board and its cards' },
   { page: 'machines', icon: '🖥️', blurb: 'This computer and the others on your network, and updates' },
   { page: 'usage', icon: '📊', blurb: 'What your agents cost, the workers they run, and your plan limits' },
   { page: 'access', icon: '🔐', blurb: 'Who can open this dashboard, and the devices you let in' },
@@ -67,7 +67,7 @@ export interface MenuItem {
   current: false | 'page' | 'location'
   /** A count to show on the row (0 = none). */
   badge: number
-  /** `places`: Bots, Boards, Activity, Schedules. `other`: the rows under the "Other" label. All rows are at one level. */
+  /** `places`: Bots, Unread, Activity, Schedules. `other`: the rows under the "Other" label. All rows are at one level. */
   group: 'places' | 'other'
 }
 
@@ -75,7 +75,7 @@ export interface MenuItem {
 export const OTHER_LABEL = 'Other'
 
 /**
- * What the menu lists, in order, for the page being shown: Bots, Activity, Schedules, then every
+ * What the menu lists, in order, for the page being shown: Bots, Unread, Activity, Schedules, then every
  * page of the Other section, all at the same level (the label "Other" is drawn by the menu, between
  * the two groups). `badges` are counts by item id; a count given here shows on its row
  * and, summed (menuBadge), on the menu button, so nothing a row carries is hidden behind the closed menu.
