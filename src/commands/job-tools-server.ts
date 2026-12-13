@@ -1,5 +1,5 @@
 // The JOB TOOL SERVER: one MCP server on stdio that a job's Claude Code starts (the only server in
-// its allowed MCP config). Tools: ask, propose, note, link, done. It holds no key and no address;
+// its allowed MCP config). Tools: ask, propose, note, link, mail (clones only), done. It holds no key and no address;
 // each call goes through the runner by files (lib/jobs/tool-bridge.ts) to this job's own primary.
 // `ask` waits for the answer in short rounds up to a cap, so the job carries on with the answer, or
 // is told the question stays on the card.
@@ -28,6 +28,11 @@ export const TOOLS = [
     name: 'link',
     description: 'Add a link (for example a pull request) to the task card.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' }, label: { type: 'string' } }, required: ['url'] },
+  },
+  {
+    name: 'mail',
+    description: 'CLONES ONLY: send mail to another agent (an agent name, or name@host), including the original you are a copy of. The harness sends it as your own address and marks it plainly as coming from a clone of your agent, with your task; the original is in charge, so check bigger decisions with it (ask) before you act on them. A limited number of mails; never include secrets. A one-shot job is refused.',
+    inputSchema: { type: 'object', properties: { to: { type: 'string', description: 'The agent to mail: a name, or name@host' }, subject: { type: 'string' }, body: { type: 'string' } }, required: ['to', 'body'] },
   },
   {
     name: 'done',
@@ -85,10 +90,11 @@ export function createJobToolsServer(o: JobToolsOpts): StdioMcpServer {
         if (now() >= until) return text(`No answer yet. Question ${qid} stays on the card for the agent. If you cannot go on, call done with blocked=true and say what you need.`)
       }
     }
-    if (name === 'propose' || name === 'note' || name === 'link' || name === 'done') {
+    if (name === 'propose' || name === 'note' || name === 'link' || name === 'mail' || name === 'done') {
       const r = await call({ ...a, tool: name })
       if (!r.ok) return fail(r)
       const told = declinedText(r)
+      if (name === 'mail') return text(`Sent to ${String(r.sent)}, marked as from your clone address. A reply comes to your address as mail.`)
       return text(name === 'done' ? 'Recorded. The job is over: stop now.' : name === 'propose' ? `Queued for your agent as ${String(r.change ?? 'a change')}. It is not saved unless they accept it.${told}` : `Done.${told}`)
     }
     throw new Error(`unknown tool: ${String(name)}`)
@@ -112,7 +118,7 @@ export async function runJobCall(dir: string, input: string, o: Pick<JobToolsOpt
   let a: Record<string, unknown>
   try { const v = JSON.parse(input) as unknown; a = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {} } catch { return { out: 'the call must be one JSON object on standard input', code: 2 } }
   const name = a.tool
-  if (name !== 'ask' && name !== 'propose' && name !== 'note' && name !== 'link' && name !== 'done') return { out: 'tool must be one of ask, propose, note, link, done', code: 2 }
+  if (name !== 'ask' && name !== 'propose' && name !== 'note' && name !== 'link' && name !== 'mail' && name !== 'done') return { out: 'tool must be one of ask, propose, note, link, mail, done', code: 2 }
   const now = o.now ?? Date.now
   const call = (c: unknown, timeoutMs = 60_000): Promise<ToolResult> => callBridge(dir, c, { timeoutMs, ...o.bridge })
   const bad = (r: ToolResult) => ({ out: r.ok ? 'failed' : r.error, code: 1 })
@@ -132,5 +138,6 @@ export async function runJobCall(dir: string, input: string, o: Pick<JobToolsOpt
   }
   const r = await call({ ...a, tool: name })
   if (!r.ok) return bad(r)
+  if (name === 'mail') return { out: `Sent to ${String(r.sent)}, marked as from your clone address.`, code: 0 }
   return { out: name === 'propose' ? `Queued for your agent as ${String(r.change ?? 'a change')}. It is not saved unless they accept it.${declinedText(r)}` : `Done.${declinedText(r)}`, code: 0 }
 }

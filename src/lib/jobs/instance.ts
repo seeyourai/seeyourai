@@ -85,6 +85,7 @@ export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'base
     '- You do not save memory, skills or notes yourself. To suggest one, use the propose tool; the agent decides.',
     '- A line starting "[message from <agent>] Brain changed:" (sent by the agent) says a note or skill of the agent changed after you started (and who made it). Your folder is the live brain, so read that path again before you rely on what you remember of it.',
     ...(shell ? shellCallLines({ ...shell, ...(i.card ? { card: i.card.id } : {}) }) : [`- Use mcp__${JOB_TOOLS_SERVER_NAME}__ask when you cannot go on without an answer from ${i.agent} (never ask for a password, token or key), mcp__${JOB_TOOLS_SERVER_NAME}__propose for a note or skill worth keeping, mcp__${JOB_TOOLS_SERVER_NAME}__note and mcp__${JOB_TOOLS_SERVER_NAME}__link for progress${i.card ? ` on card ${i.card.id}` : ''}, and mcp__${JOB_TOOLS_SERVER_NAME}__done to report when you finish.`]),
+    `- You may mail other agents (including ${i.agent}) with the mail tool${shell ? ' ({"tool":"mail","to":"<agent>","subject":"…","body":"…"})' : ''}. It is sent from your own address and marked to the reader as coming from a clone of ${i.agent}; a limited number of mails. Anything bigger than your task (a decision, a commitment, a change to someone else's work): confirm it with ${i.agent} first (ask).`,
     '- If you need an answer from whoever started you, call the ask tool; a question in plain text ends the job unanswered.',
     `- Ask for help while you can still act on the answer. The done call ends your clone. In its summary, state what you finished or what blocked you, without asking the owner to confirm or approve. ${i.agent} decides what happens to the card.`,
     ...(!on ? [`- You may use seeyourai job run to delegate one-shot work for this task. Give the job ID to ${i.agent}, who reviews the result and decides whether to merge any commits.`] : []),
@@ -124,7 +125,7 @@ export function keptLaunch(botCmd: string | undefined): { bin: string; flags: st
   return { bin: prog, flags }
 }
 
-export const INSTANCE_TOOLS = ['ask', 'propose', 'note', 'link', 'done'].map(t => `mcp__${JOB_TOOLS_SERVER_NAME}__${t}`)
+export const INSTANCE_TOOLS = ['ask', 'propose', 'note', 'link', 'mail', 'done'].map(t => `mcp__${JOB_TOOLS_SERVER_NAME}__${t}`)
 
 /** The Claude Code command line of an instance: the agent's launch flags, the job tool server only, the header, and the fork when asked. */
 export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: string; toolServer: JobToolServer; forkSession?: string; model?: string | null }): string[] {

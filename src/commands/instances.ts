@@ -35,7 +35,7 @@ import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { localAiSetupReader } from './ai-setup.ts'
 import { creditOf, lowCreditOf, signedOutOf } from './job-routes.ts'
-import { asksForSecret, parseToolCall, proposalMail, quoted, TOOL_LIMITS, type ToolResult } from '../lib/jobs/job-tools.ts'
+import { asksForSecret, cloneMail, parseToolCall, proposalMail, quoted, TOOL_LIMITS, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { assets, compiledBinary } from '../lib/core/assets.ts'
@@ -510,6 +510,17 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         catch (e) { await deleteChange(o.home, cur.agent, change); return { ok: false, error: `the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, status: 502 } }
         await cardNote(cur, `Instance ${cur.id} proposed a ${c.kind} '${c.name}' as change ${change}. It waits for ${cur.agent} to accept or decline; nothing is saved until it accepts.`)
         return { ok: true, change }
+      }
+      case 'mail': {
+        if (!mail.sendAs) return { ok: false, error: 'this computer cannot send mail for a clone', status: 501 }
+        if (secretKinds(c.body).length) return { ok: false, error: 'the mail looks like it holds a secret (a token, key or password); it was not sent. Take it out and send again.', status: 422 }
+        // The envelope comes from this instance's record (its agent, id and task), never from the call. A local clone has no outside input.
+        const env = cloneMail({ agent: cur.agent, id: cur.id, task: cur.task }, c)
+        const r = await mail.sendAs({ from: env.from, conversationId: cur.id, to: c.to, subject: env.subject, body: env.body })
+        if (!r.ok) return r
+        await cardNote(cur, `Clone ${cur.id} mailed ${r.to}: ${oneLine(c.subject || c.body).slice(0, 200)}`)
+        await say1(cur, `Mailed ${r.to}: ${oneLine(c.subject || c.body).slice(0, 200)}`)
+        return { ok: true, sent: r.to, id: r.id }
       }
       case 'note': await cardNote(cur, c.text); await say1(cur, c.text); return { ok: true }
       case 'link': await cardAct(cur, { action: 'link', id: cur.card?.id ?? '', url: c.url, label: c.label ?? `instance ${cur.id}` }); return { ok: true }

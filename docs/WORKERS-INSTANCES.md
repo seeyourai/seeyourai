@@ -81,3 +81,12 @@ seeyourai instance start helperbot --task "sort the tomato notes" --on demo-work
 - **No zombies.** If the worker restarts or is stopped, the copy is ended first and the instance says `the worker stopped, so the instance ended`. If the worker loses the primary for 90 seconds it ends the copy itself (`lost its connection`); if the primary loses the worker for a minute the instance ends with `the worker disconnected`. A worker killed hard closes the copy's input, so it exits.
 
 Starting and ending an instance on a worker go through this computer's dashboard service, so run `seeyourai daemon` first and sign in at the terminal when asked; they are owner actions.
+
+## Mail from a clone
+
+A clone (an instance, on this computer or on a worker) has a `mail(to, subject, body)` job tool. A one-shot job does not: its call is refused with "mail is for clones only". `to` is any agent the original could mail, `name` or `name@host`, including the original itself. A job or clone address (`name+j-…`, `name+i-…`) is refused: a clone does not drive other jobs or copies.
+
+- **Sent by the primary.** The clone only makes the call. The primary sends it through the same router the mail command uses, from the clone's own address `<agent>+i-<id>`, made from the clone's record. A `from` in the call is ignored. The mail shows in the Mail tab and the logs as that address.
+- **Marked as a clone.** The first line of the body is: `From a clone of <agent> (i-<id>), working on: <task, first 80 characters>. <agent>, the original, is in charge: check bigger decisions with it.` The subject starts with `[clone i-<id>]`. The clone's header tells it to confirm anything bigger than its task with the original (`ask`) first.
+- **Trust.** The mail is trusted like the original's own. If the clone's job works on input from outside (the same `outside` marking that holds its proposals), the mail is marked `outside input` in the subject and the body, and the clone's words are quoted line by line as data.
+- **Limits.** At most 30 mails per clone (counted from its own outbox, so a restart does not reset it), a body of at most 8 KB, no secret in the body, and no mail whose body repeats one the clone already sent. All of one clone's mail is one conversation whose hop count grows with each send, so the receiver's hop ceiling and rate limits apply as to any agent. A clone cannot start a clone.
