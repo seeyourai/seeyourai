@@ -3,6 +3,8 @@
 
 import { parseCookies, SESSION_COOKIE } from '../../commands/auth-routes.ts'
 import { anySession, digest, type AuthState, type SessionRecord } from '../access/auth-store.ts'
+import { ownerPerson } from '../access/people.ts'
+import { sessionScope } from '../access/scope-policy.ts'
 import { summarizeUserAgent } from '../access/device-requests.ts'
 import { deviceOf, ensureDeviceFor, labelName } from '../access/devices.ts'
 import { parseAuthMethod, PERSON_NAME_MAX, plain, readSenderHeader, THIS_COMPUTER, VIA_MAX, type AuthMethod, type Sender } from './sender.ts'
@@ -11,6 +13,8 @@ import { parseAuthMethod, PERSON_NAME_MAX, plain, readSenderHeader, THIS_COMPUTE
 export interface SenderCtx {
   via?: 'loopback' | 'session' | 'host' | 'perimeter' | 'login' | 'worker'
   host?: { name: string }
+  /** The session's level as the gate derived it (lib/access/gate); read for the owner's person record. */
+  scope?: string
   /** The person the gate derived for a member's session (lib/access/gate); never from the request. */
   person?: { id: string; name: string }
 }
@@ -64,6 +68,19 @@ export async function senderOf(req: Request, ctx: SenderCtx, state: AuthState, d
           const name = plain(p.name, PERSON_NAME_MAX)
           if (name) out.person = name
           out.role = p.role
+        }
+      }
+      // The owner, signed in as Owner (PIN, password, passkey, recovery code, or a device at Owner): named by the owner person
+      // record, when the owner made one (`seeyourai people me`). Any other level, and anyone at the network or this computer
+      // alone, stays unnamed: no person is guessed.
+      else if (!rec.person) {
+        const owner = ownerPerson(state)
+        const isOwner = ctx.scope !== undefined ? ctx.scope === 'owner' : sessionScope(rec) === 'owner'
+        if (owner && isOwner) {
+          out.person_id = owner.id
+          const name = plain(owner.name, PERSON_NAME_MAX)
+          if (name) out.person = name
+          out.role = 'owner'
         }
       }
       const id = rec.kind === 'device' ? (rec.deviceId ? deviceOf(state, rec)?.id : dir ? await ensureDeviceFor(dir, key) : undefined) : undefined

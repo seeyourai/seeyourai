@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { authDir, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
+import { authDir, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
+import { peopleList, peopleMe } from '../src/commands/people.ts'
 import { createDeviceRequestStore, mintPersonSession } from '../src/lib/access/device-requests.ts'
-import { addPerson } from '../src/lib/access/people.ts'
+import { addPerson, ownerPerson, setOwnerPerson, updatePerson } from '../src/lib/access/people.ts'
 import type { BotNames } from '../src/lib/bot/bot-resolve.ts'
 import { parseSender, readSenderHeader, senderHeader, SENDER_HEADER } from '../src/lib/channels/sender.ts'
 import { senderOf } from '../src/lib/channels/sender-request.ts'
@@ -150,3 +151,90 @@ describe('the badge shows the person', () => {
     expect(html({ person: 'Alex' })).toBe('')
   })
 })
+
+// ------------------------------------------------------------------ the owner's own person record (step 8)
+
+
+describe('`seeyourai people me`: the owner names themselves to agents', () => {
+  test('makes the one owner person, with no agents; asked again it renames', async () => {
+    const r = await rig()
+    const made = await peopleMe('Casey', { seeyouraiHome: r.home, now: NOW })
+    expect(made.ok).toBe(true)
+    const owner = ownerPerson(await loadAuth(r.dir))!
+    expect(owner).toMatchObject({ name: 'Casey', role: 'owner', agents: [] })
+    expect(owner.id).toMatch(PERSON_ID)
+    const again = await peopleMe('Casey B', { seeyouraiHome: r.home, now: NOW + 1 })
+    expect(again.text).toContain('Renamed')
+    const people = Object.values((await loadAuth(r.dir)).people!)
+    expect(people.filter(p => p.role === 'owner')).toHaveLength(1)
+    expect(people.find(p => p.role === 'owner')!.id).toBe(owner.id)
+    expect((await peopleList({ seeyouraiHome: r.home }))).toContain('[owner]')
+  })
+  test('a name already a member\'s is refused; a bad name is refused', async () => {
+    const r = await rig()
+    expect((await peopleMe('Alex', { seeyouraiHome: r.home })).ok).toBe(false)
+    expect((await peopleMe('   ', { seeyouraiHome: r.home })).ok).toBe(false)
+    expect(ownerPerson(await loadAuth(r.dir))).toBeUndefined()
+  })
+  test('it is not a way in: no agents to give it, no device approved for it, and a forged session of it is no session', async () => {
+    const r = await rig()
+    const made = await setOwnerPerson(r.dir, 'Casey', NOW)
+    if (!made.ok) throw new Error('owner')
+    expect((await updatePerson(r.dir, made.person.id, { agents: ['helperbot'] }, BOTS, NOW)).ok).toBe(false)
+    const store = createDeviceRequestStore(r.dir)
+    const q = await store.request({ ip: '192.0.2.12', name: 'demo-tablet', device: 'Chrome on Android', shortSignIn: null, https: true }, NOW)
+    if (q.kind !== 'created') throw new Error()
+    expect((await store.decide(q.request.id, 'approved-member', NOW, undefined, undefined, { personId: made.person.id })).kind).toBe('ok')
+    const c = await store.claim(q.request.id, q.secret, NOW)
+    if (c.kind !== 'approved') throw new Error()
+    expect(await mintPersonSession(r.dir, c.request, { shortSignIn: false, ttlMs: 86_400_000, now: NOW, secure: true })).toBeNull()
+  })
+})
+
+describe('an Owner sign-in names the owner, once the owner made a record; nothing else does', () => {
+  const owner = async (r: Awaited<ReturnType<typeof rig>>, label: string, meta: Record<string, unknown> = {}) => (await createSession(r.dir, label, { meta: meta as never }))!
+  const sender = async (r: Awaited<ReturnType<typeof rig>>, token: string, ctx: Record<string, unknown> = { via: 'session' }) =>
+    senderOf(req({ cookie: `sya_session=${token}`, 'user-agent': ANDROID }), ctx as never, await loadAuth(r.dir))
+
+  test('no record, no person', async () => {
+    const r = await rig()
+    const s = await sender(r, await owner(r, 'password', { method: 'password' }))
+    expect(s.person_id).toBeUndefined()
+  })
+  test('PIN, password, passkey and recovery code sign-ins, and a device at Owner, carry person_id, person and role=owner', async () => {
+    const r = await rig()
+    const made = await setOwnerPerson(r.dir, 'Casey', NOW)
+    if (!made.ok) throw new Error()
+    for (const [label, meta] of [['PIN (demo)', { method: 'PIN' }], ['password', { method: 'password' }], ['Demo laptop', { method: 'passkey' }], ['recovery code', { method: 'recovery code' }], ['"Demo" — device', { kind: 'device', scope: 'owner', ownerUntil: Date.now() + 1e9 }]] as [string, Record<string, unknown>][]) {
+      const s = await sender(r, await owner(r, label, meta), { via: 'session', scope: 'owner' })
+      expect([label, s.person_id, s.person, s.role]).toEqual([label, made.person.id, 'Casey', 'owner'])
+    }
+    // without the gate's scope the session's own record says it
+    expect((await sender(r, await owner(r, 'password', { method: 'password' }))).role).toBe('owner')
+  })
+  test('devices at Full, No Terminal and Chat only, this computer and the network alone stay unnamed', async () => {
+    const r = await rig()
+    await setOwnerPerson(r.dir, 'Casey', NOW)
+    for (const scope of ['full', 'no-terminal', 'chat'] as const) {
+      const s = await sender(r, await owner(r, `"Demo" — device ${scope}`, { kind: 'device', scope }), { via: 'session', scope })
+      expect([scope, s.person_id]).toEqual([scope, undefined])
+    }
+    for (const via of ['loopback', 'perimeter'] as const) expect(Object.keys(await senderOf(req(), { via }, await loadAuth(r.dir)))).not.toContain('person_id')
+    // an Owner session that is stale at localhost is lowered by the gate: not named
+    expect((await sender(r, await owner(r, 'password', { method: 'password' }), { via: 'session', scope: 'no-terminal' })).person_id).toBeUndefined()
+  })
+  test('a member is never taken for the owner, whatever the owner record says', async () => {
+    const r = await rig()
+    await setOwnerPerson(r.dir, 'Casey', NOW)
+    const s = await sender(r, r.token)
+    expect([s.person_id, s.role]).toEqual([r.alex.id, 'member'])
+  })
+  test('the relay of another computer never names the owner', async () => {
+    const r = await rig()
+    await setOwnerPerson(r.dir, 'Casey', NOW)
+    const raw = encodeURIComponent(JSON.stringify({ device: 'Demo laptop', role: 'owner' }))
+    const s = await senderOf(req({ [SENDER_HEADER]: raw }), { via: 'host', host: { name: 'demo-linux' } }, await loadAuth(r.dir))
+    expect(s.role).toBeUndefined()
+  })
+})
+const PERSON_ID = /^per_[a-z2-7]{26}$/

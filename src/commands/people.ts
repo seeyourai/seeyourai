@@ -5,7 +5,7 @@
 
 import { join } from 'node:path'
 import { authDir, loadAuth, type AuthState, type PersonRecord } from '../lib/access/auth-store.ts'
-import { addPerson, devicesOfPerson, dropPushFor, findPerson, personAgentsNow, removePerson, resolvePersonAgents, updatePerson } from '../lib/access/people.ts'
+import { addPerson, setOwnerPerson, devicesOfPerson, dropPushFor, findPerson, personAgentsNow, removePerson, resolvePersonAgents, updatePerson } from '../lib/access/people.ts'
 import { readBotNames } from '../lib/bot/bot-username.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { createPushStore } from './push.ts'
@@ -35,6 +35,7 @@ export async function peopleList(deps: PeopleCliDeps = {}): Promise<string> {
     const now = new Set(personAgentsNow(p, bots))
     const agents = p.agents.map(a => (now.has(a.name) ? a.name : `${a.name} (gone: not reachable)`)).join(', ') || '(none)'
     const devices = devicesOfPerson(state, p.id)
+    if (p.role === 'owner') { lines.push(`${p.name}  [owner]  ${p.id}`, '    the owner: named to agents on messages from an Owner sign-in; no agents list, no devices'); continue }
     lines.push(`${p.name}  [${p.role}]  ${p.id}`, `    agents: ${agents}`, `    devices: ${devices.length ? devices.map(d => d.name).join(', ') : '(none yet)'}`)
   }
   lines.push('', 'Let a device in for someone with: seeyourai auth devices approve <code> --person <name or id>')
@@ -46,6 +47,13 @@ export async function peopleAdd(name: string, agents: string | undefined, deps: 
   const r = await addPerson(authDir(deps.seeyouraiHome), { name, agents: list(agents) }, readBotNames(homeOf(deps)), deps.now)
   if (!r.ok) return { ok: false, text: `Not added: ${r.error}\n` }
   return { ok: true, text: `Added ${r.person.name} (${r.person.id}), who may talk with ${r.person.agents.map(a => a.name).join(', ')} and nothing else.\nLet a device in for them with: seeyourai auth devices approve <code> --person ${JSON.stringify(r.person.name)}\n` }
+}
+
+/** `seeyourai people me "Casey"`: the owner's own person record, so their messages name them to the agent. */
+export async function peopleMe(name: string, deps: PeopleCliDeps = {}): Promise<Said> {
+  const r = await setOwnerPerson(authDir(deps.seeyouraiHome), name, deps.now)
+  if (!r.ok) return { ok: false, text: `Not saved: ${r.error}\n` }
+  return { ok: true, text: `${r.created ? 'Made' : 'Renamed'} the owner: ${r.person.name} (${r.person.id}). Messages typed after signing in as the owner (PIN, password, passkey, recovery code, or a device at Owner) now name ${r.person.name} to the agent. Devices at other levels stay unnamed.\n` }
 }
 
 /** `seeyourai people agents <person> --add a,b --remove c` */

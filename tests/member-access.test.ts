@@ -27,7 +27,7 @@ import { authDir, createSession, loadAuth, saveAuth, updateAuth } from '../src/l
 import { createDeviceRequestStore, mintPersonSession } from '../src/lib/access/device-requests.ts'
 import { createGate, type Admitted } from '../src/lib/access/gate.ts'
 import { MEMBER_RULES, memberAllows } from '../src/lib/access/member-policy.ts'
-import { addPerson, removePerson, updatePerson } from '../src/lib/access/people.ts'
+import { addPerson, removePerson, setOwnerPerson, updatePerson } from '../src/lib/access/people.ts'
 import { ROUTE_SCOPE_RULES } from '../src/lib/access/scope-policy.ts'
 import type { BotNames } from '../src/lib/bot/bot-resolve.ts'
 import { parseSender } from '../src/lib/channels/sender.ts'
@@ -863,12 +863,20 @@ describe('owner flows need the owner', () => {
     expect((await r.call('/api/chat/helperbot/threads', asAlex(r))).gated).toBe(true)
     expect((await r.call('/api/chat/gardenbot/threads', asAlex(r))).gated).toBe(false)
   })
-  test('an owner device\'s sender carries no person unless an owner person record exists (step 8)', async () => {
+  test('the owner\'s messages carry no person unless the owner made a record (`seeyourai people me`), and then role owner', async () => {
     const r = await rig()
-    const res = await r.call('/api/chat/helperbot/threads/main/send', r.ownerToken, { method: 'POST', body: { text: 'hello' } })
-    const id = (await r.json(res.res)).id as string
-    const line = (await readThread(r.home, 'helperbot', 'main')).find(m => m.id === id)!
-    expect(line.person_id).toBeUndefined()
+    const send = async (text: string) => {
+      const res = await r.call('/api/chat/helperbot/threads/main/send', r.ownerToken, { method: 'POST', body: { text } })
+      const id = (await r.json(res.res)).id as string
+      return (await readThread(r.home, 'helperbot', 'main')).find(m => m.id === id)!
+    }
+    expect((await send('before')).person_id).toBeUndefined()
+    const made = await setOwnerPerson(r.dir, 'Casey', NOW)
+    if (!made.ok) throw new Error('owner')
+    const line = await send('after')
+    expect([line.person_id, line.person, line.role]).toEqual([made.person.id, 'Casey', 'owner'])
+    // the owner's person record is listed for the owner (and is no way in: see tests/sender-person.test.ts)
+    expect((await r.call('/api/people', r.ownerToken)).res.status).toBe(200)
   })
 })
 

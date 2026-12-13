@@ -114,6 +114,37 @@ export async function addPerson(dir: string, input: { name: unknown; agents: unk
   return out
 }
 
+/**
+ * The owner's own person record: the one `owner` person, who has no agents and no devices (only members have devices).
+ * It exists so the owner's messages can name them (person_id, person, role=owner) in the agent's envelope. Made once; asked
+ * again it renames. Never a way in: the gate treats an `owner` person as no session, and nothing mints a session for one.
+ */
+export async function setOwnerPerson(dir: string, nameIn: unknown, now = Date.now()): Promise<PersonOk<{ person: PersonRecord; created: boolean }> | PersonError> {
+  const name = cleanPersonName(nameIn)
+  if (!name) return bad(`a person needs a name (letters, digits and spaces, at most ${PERSON_NAME_MAX})`)
+  let out: PersonOk<{ person: PersonRecord; created: boolean }> | PersonError = bad('not saved')
+  await updateAuth(dir, s => {
+    const people = s.people ?? {}
+    const was = Object.values(people).find(p => p.role === 'owner')
+    if (Object.values(people).some(p => p.id !== was?.id && p.name === name)) { out = bad(`there is already a person called '${name}'`, 409); return null }
+    if (was) {
+      const person: PersonRecord = { ...was, name, updatedAt: now }
+      out = { ok: true, person, created: false }
+      return { ...s, people: { ...people, [was.id]: person } }
+    }
+    if (Object.keys(people).length >= MAX_PEOPLE) { out = bad(`at most ${MAX_PEOPLE} people`, 409); return null }
+    let id = newPersonId()
+    while (Object.hasOwn(people, id)) id = newPersonId()
+    const person: PersonRecord = { id, name, role: 'owner', agents: [], createdAt: now, updatedAt: now }
+    out = { ok: true, person, created: true }
+    return { ...s, people: { ...people, [id]: person } }
+  })
+  return out
+}
+
+/** The owner's person record, if one was made. */
+export const ownerPerson = (s: Pick<AuthState, 'people'>): PersonRecord | undefined => Object.values(s.people ?? {}).find(p => p.role === 'owner')
+
 /** Rename a person and/or set their agents (the whole new list). Devices follow at once: the gate reads the person on every request. */
 export async function updatePerson(dir: string, id: string, change: { name?: unknown; agents?: unknown }, bots: readonly BotNames[], now = Date.now()): Promise<PersonOk<{ person: PersonRecord }> | PersonError> {
   if (!isPersonId(id)) return bad('no such person', 404)
@@ -129,6 +160,8 @@ export async function updatePerson(dir: string, id: string, change: { name?: unk
   await updateAuth(dir, s => {
     const was = Object.hasOwn(s.people ?? {}, id) ? s.people![id] : undefined
     if (!was) return null
+    // An owner person names the owner; it has no agents to give (the owner reaches everything already).
+    if (was.role === 'owner' && agents !== undefined) { out = bad('the owner has no agent list: it reaches every agent already', 400); return null }
     if (name !== undefined && Object.values(s.people!).some(p => p.id !== id && p.name === name)) { out = bad(`there is already a person called '${name}'`, 409); return null }
     const person: PersonRecord = { ...was, ...(name !== undefined ? { name } : {}), ...(agents ? { agents } : {}), updatedAt: now }
     out = { ok: true, person }
