@@ -252,3 +252,25 @@ export async function noticeNewCommands(list: readonly string[], file: string): 
   await writeFileAtomic(file, `${JSON.stringify([...known, ...fresh].slice(-MAX_SEEN_NAMES))}\n`, { mode: 0o600 }).catch(() => {})
   return fresh
 }
+
+/**
+ * Claude Code's Linux sandbox needs `bwrap` (bubblewrap) and `socat`. With one missing it stops before its start-up
+ * report (it is set to fail rather than run unsandboxed). Returns the first message when one is missing, else null.
+ * `which` and `platform` are passed so tests need no real PATH.
+ */
+export function missingSandboxTool(which: (name: string) => string | null | undefined, platform: NodeJS.Platform = process.platform): string | null {
+  if (platform !== 'linux') return null
+  for (const name of ['bwrap', 'socat']) {
+    if (!which(name)) return `Claude Code's sandbox needs ${name} on Linux: install it (for example: sudo apt install ${name === 'bwrap' ? 'bubblewrap' : name})`
+  }
+  return null
+}
+
+/** What a first event that is not the start-up report was: its type/subtype and a short error text when it has one. */
+export function describeFirstEvent(o: Record<string, unknown>): string {
+  const kind = [o.type, o.subtype].filter((x): x is string => typeof x === 'string').map(x => x.slice(0, 40)).join('/') || 'unknown'
+  const text = typeof o.result === 'string' ? o.result : typeof o.error === 'string' ? o.error : typeof (o.error as { message?: unknown } | undefined)?.message === 'string' ? (o.error as { message: string }).message : ''
+  const line = text.replace(/\r/g, '').split('\n').map(l => l.trim()).find(Boolean) ?? ''
+  const err = o.is_error === true || o.type === 'error' ? ' error' : ''
+  return `the first event was ${kind}${err}${line ? `: ${line.length > 200 ? `${line.slice(0, 199)}…` : line}` : ''}, not the start-up report`
+}
