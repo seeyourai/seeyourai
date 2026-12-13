@@ -31,6 +31,7 @@ export interface PlanStanding {
   held: boolean
   outOfCredit: boolean
   room: number | null
+  longestRoom: number | null
   urgency: number | null
   best: boolean
   spareBestPlan: boolean
@@ -154,7 +155,7 @@ export function planStanding(
   if (!windows.length) {
     return {
       cap, rank, best, known: false, held: openJobs > 0, outOfCredit: false, spareBestPlan: false,
-      room: null, urgency: null, behind: null, tightestWindow: null, longestWindow: null,
+      room: null, longestRoom: null, urgency: null, behind: null, tightestWindow: null, longestWindow: null,
     }
   }
 
@@ -172,15 +173,16 @@ export function planStanding(
   }
   const reserved = 3 * openJobs
   const room = cap - tightest.pct - reserved
+  const longestRoom = cap - longest.pct - reserved
   const hoursLeft = (Date.parse(longest.resetsAt ?? '') - now) / HOUR_MS
-  const urgency = Number.isFinite(hoursLeft) ? (cap - longest.pct - reserved) / Math.max(0.5, hoursLeft) : null
+  const urgency = Number.isFinite(hoursLeft) ? longestRoom / Math.max(0.5, hoursLeft) : null
   const behind = Number.isFinite(hoursLeft) && duration > 0
     ? 100 * Math.max(0, 1 - hoursLeft / duration) - longest.pct - reserved
     : null
   return {
     cap, rank, best, known: true, held: room <= 0,
     outOfCredit: windows.some(window => window.remainingPct <= 0),
-    room, urgency, behind, spareBestPlan: best && behind !== null && behind >= 15,
+    room, longestRoom, urgency, behind, spareBestPlan: best && behind !== null && behind >= 15,
     tightestWindow: tightest, longestWindow: longest,
   }
 }

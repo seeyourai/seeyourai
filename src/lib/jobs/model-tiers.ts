@@ -148,6 +148,11 @@ export const TIER_ROUTE_KEYS: Record<Tier, string> = {
   frontier: 'TIER_ROUTES_FRONTIER', flagship: 'TIER_ROUTES_FLAGSHIP', workhorse: 'TIER_ROUTES_WORKHORSE', small: 'TIER_ROUTES_SMALL', local: 'TIER_ROUTES_LOCAL',
 }
 
+/** Plan-aware placement is opt-in in the install config. */
+export function readAutoMode(config: Readonly<Record<string, string | undefined>>): boolean {
+  return config.AUTO_MODE?.trim().toLowerCase() === 'on'
+}
+
 /** A route as the owner writes it: `codex`, `claude:haiku`. */
 export const routeText = (r: TierRoute): string => (r.model ? `${r.harness}:${r.model}` : r.harness)
 export const routesText = (rs: readonly TierRoute[]): string => rs.map(routeText).join(', ')
