@@ -18,6 +18,7 @@ import { addListedHost, removeListedHost, unlistedHosts, type Tailnet } from '..
 import { sessionHandle } from '../lib/access/device-requests.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { createPinGuard, type PinGuard } from '../lib/access/pin-guard.ts'
+import { memberDeniedResponse } from '../lib/access/member-policy.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
 import { isOwnerSession, no, nostore, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
@@ -84,6 +85,8 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
   if (p !== '/api/access' && !p.startsWith('/api/access/')) return null
   const refused = requireFull(ctx.access)
   if (refused) return refused
+  // A member has the trimmed summary and nothing else here (the gate refuses the rest before this runs).
+  if (ctx.scope === 'member' && p !== '/api/access') return memberDeniedResponse()
   const dir = authDir(o.seeyouraiHome)
   const env = o.peerAccess ?? peerAccessFromEnv()
   const log = o.log ?? ((l: string) => process.stderr.write(l + '\n'))
@@ -92,6 +95,8 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
 
   if (p === '/api/access') {
     if (req.method !== 'GET') return no('GET only', 405)
+    // A member learns only who they are signed in as: none of the profile, sign-in methods, widening settings or Terminal state.
+    if (ctx.scope === 'member') return Response.json({ scope: 'member', session: true, owner: false, person: ctx.person ? { id: ctx.person.id, name: ctx.person.name } : null }, nostore)
     return Response.json(accessSummary(await loadAuth(dir), ctx, env, { tlsServing }), nostore)
   }
 

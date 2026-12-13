@@ -47,6 +47,10 @@ export interface ChatMessage {
   auth?: Sender['auth']
   /** The approved device's id (lib/access/devices.ts), "dev_…" or "dev_…@<computer>" when relayed. Absent = not an approved device. */
   device_id?: string
+  /** The person it is from ("per_…", lib/access/people), their display name and role: from the session's person record, never the page. Absent = no person known. */
+  person_id?: string
+  person?: string
+  role?: 'owner' | 'member'
   /** Where an outside app SAYS it was written (lib/channels/message-source.ts): claimed by the poster, never checked, never an access fact. */
   source?: MessageSource
   /** Ids of the messages this "out" line answers because the bot never called `reply` (reply-fallback.ts). */
@@ -540,7 +544,7 @@ export function editMessage(
   home: string,
   bot: string,
   threadId: string,
-  e: { id: string; text: string; fromHost?: string; now?: () => Date },
+  e: { id: string; text: string; fromHost?: string; now?: () => Date; /** A member: only a message from this person. */ personId?: string },
 ): Promise<{ id: string; text: string; edited: string; noChange?: boolean }> {
   const thread = sanitizeId(threadId)
   return oneAtATime(`${bot}/${thread}`, async () => {
@@ -551,6 +555,7 @@ export function editMessage(
     const target = msgs.find(m => m.id === e.id)
     if (!target) throw new ReactionError(`no message '${e.id}' in thread '${thread}'`, 404)
     if (target.direction !== 'in') throw new ReactionError('only your own messages can be edited', 403)
+    if (e.personId !== undefined && target.person_id !== e.personId) throw new ReactionError('only your own messages can be edited', 403)
     if (target.text === text) return { id: target.id, text: target.text, edited: target.edited ?? '', noChange: true }
     const ts = (e.now ?? (() => new Date()))().toISOString()
     await appendThreadLine(home, bot, thread, { ...editLine(target.id, text, target.text, ts), ...(e.fromHost ? { from_host: e.fromHost } : {}) })
@@ -566,7 +571,7 @@ export function deleteMessage(
   home: string,
   bot: string,
   threadId: string,
-  d: { id: string; fromHost?: string; now?: () => Date },
+  d: { id: string; fromHost?: string; now?: () => Date; /** A member: only a message from this person. */ personId?: string },
 ): Promise<{ id: string }> {
   const thread = sanitizeId(threadId)
   return oneAtATime(`${bot}/${thread}`, async () => {
@@ -575,6 +580,7 @@ export function deleteMessage(
     const target = msgs.find(m => m.id === d.id)
     if (!target) throw new ReactionError(`no message '${d.id}' in thread '${thread}'`, 404)
     if (target.direction !== 'in') throw new ReactionError('only your own messages can be deleted', 403)
+    if (d.personId !== undefined && target.person_id !== d.personId) throw new ReactionError('only your own messages can be deleted', 403)
     const ts = (d.now ?? (() => new Date()))().toISOString()
     await appendThreadLine(home, bot, thread, { ...deleteLine(target.id, ts), ...(d.fromHost ? { from_host: d.fromHost } : {}) })
     return { id: target.id }

@@ -32,6 +32,8 @@ import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import { isHostCall } from '../lib/access/host-credential.ts'
 import { isTailnet, normalizeIp } from '../lib/access/peer-access.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
+import { fileOk, memberAllows, memberDeniedResponse, threadOk } from '../lib/access/member-policy.ts'
+import { randomBytes } from 'node:crypto'
 import type { InstanceService } from './instances.ts'
 import type { RemoteServices } from './remote-services.ts'
 import { failed, homeOf, knownBots, no, nostore, requireFullDevice, type RouteCtx } from './route-kit.ts'
@@ -65,6 +67,12 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
     try { botName = decodeURIComponent(chatMatch[1]!) } catch { return Response.json({ error: 'bad agent name encoding' }, { status: 400 }) }
     const rest = chatMatch[2] ?? ''
     const home = homeOf(o)
+    // A member (a person's device): the gate has already held every path to the person's own agent, thread and files; this asks
+    // the same question again, on the path this route reads, so a route-level mistake cannot widen it. No member reaches a
+    // path the allowlist does not name (the `main` aliases among them).
+    const person = ctx.scope === 'member' ? ctx.person : undefined
+    if (ctx.scope === 'member' && (!person || !memberAllows({ personId: person.id, agents: person.agents }, req.method, url))) return memberDeniedResponse()
+    const me = person ? { personId: person.id, agents: person.agents } : undefined
     // Not typed on this machine's dashboard: kept with the message (lib/access/gate).
     const fromHost = ctx.via === 'host' ? ctx.host?.name : undefined
     // Who is typing: the device, the computer it came through, how it got in. From the request, never the body.
@@ -95,6 +103,8 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
           if (err instanceof SourceError) return Response.json({ error: err.message }, { status: 400 })
           throw err
         }
+        // Where a message "came from" picks the thread it lands in (sourceThreadId): never for a member, who has their own threads.
+        if (person && body.source !== undefined && body.source !== null) return no('a member cannot name a source', 400)
         if (source && perSource) thread = sourceThreadId(source)
         // An instance's thread types into a live process: a signed-in Full or Owner device on this computer, never a relayed call, and only on its own agent's thread.
         let instance: Awaited<ReturnType<InstanceService['get']>> = null
@@ -186,7 +196,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
         const body = (await req.json().catch(() => ({}))) as { id?: unknown; text?: unknown }
         try {
-          const r = await editMessage(home, botName, thread, { id: String(body.id ?? ''), text: String(body.text ?? ''), fromHost })
+          const r = await editMessage(home, botName, thread, { id: String(body.id ?? ''), text: String(body.text ?? ''), fromHost, ...(person ? { personId: person.id } : {}) })
           return Response.json({ ok: true, thread, ...r }, nostore)
         } catch (err) {
           if (err instanceof ReactionError) return Response.json({ error: err.message }, { status: err.status })
@@ -199,7 +209,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
         const body = (await req.json().catch(() => ({}))) as { id?: unknown }
         try {
-          const r = await deleteMessage(home, botName, thread, { id: String(body.id ?? ''), fromHost })
+          const r = await deleteMessage(home, botName, thread, { id: String(body.id ?? ''), fromHost, ...(person ? { personId: person.id } : {}) })
           return Response.json({ ok: true, thread, ...r }, nostore)
         } catch (err) {
           if (err instanceof ReactionError) return Response.json({ error: err.message }, { status: err.status })
@@ -223,14 +233,21 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
       if (rest === 'threads') {
         if (req.method === 'POST') {
           const body = (await req.json().catch(() => ({}))) as { id?: string }
+          if (me) {
+            // A person's thread: the one the server makes (their id and 8 hex), or one they name that is theirs.
+            if (body.id !== undefined && body.id !== null && (typeof body.id !== 'string' || !threadOk(me, encodeURIComponent(body.id)))) return no('that is not one of your threads', 400)
+            return Response.json(await createThread(home, botName, typeof body.id === 'string' ? body.id : `${me.personId}-${randomBytes(4).toString('hex')}`), nostore)
+          }
           return Response.json(await createThread(home, botName, body.id), nostore)
         }
-        return Response.json({ bot: botName, threads: await listThreads(home, botName) }, nostore)
+        const all = await listThreads(home, botName)
+        return Response.json({ bot: botName, threads: me ? all.filter(t => threadOk(me, encodeURIComponent(t.id))) : all }, nostore)
       }
       const aMatch = rest.match(/^attachments\/(.+)$/)
       if (aMatch) {
         if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
         const id = decodeURIComponent(aMatch[1]!)
+        if (me && !fileOk(me, aMatch[1]!)) return memberDeniedResponse()
         const abs = attachmentPath(home, botName, id)
         if (!abs) return Response.json({ error: 'bad attachment id' }, { status: 400 })
         if (url.search === `?${HTML_ATTACHMENT_QUERY}`) {
@@ -246,6 +263,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
       const tMatch = rest.match(/^threads\/([^/]+)(?:\/(send|attach|react|edit|delete|answer|search))?$/)
       if (tMatch) {
         const tid = decodeURIComponent(tMatch[1]!)
+        if (me && !threadOk(me, tMatch[1]!)) return memberDeniedResponse()
         if (tMatch[2] === 'send') return sendInto(tid)
         if (tMatch[2] === 'attach') return attachInto(tid)
         if (tMatch[2] === 'react') return reactInto(tid)

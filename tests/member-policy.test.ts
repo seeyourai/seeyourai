@@ -195,7 +195,7 @@ describe("the 'member' level in scope-policy", () => {
     ['device pairing request/status', '/api/devices/request'], ['device app version report', '/api/devices/app-version'], ['client error log', '/api/applog'],
     ['chat API', '/api/chat/helperbot/threads'], ['chat websocket', '/ws/chat/helperbot/main'], ['voice API', '/api/voice'], ['speech setup status', '/api/speech'],
     ['agent canvas state', '/api/bot/helperbot/canvas'], ['agent canvas tap', '/api/bot/helperbot/canvas/action'],
-    ['access summary', '/api/access'], ['fleet and machine info', '/api/bots'], ['dashboard telemetry', '/api/usage'], ['release and app info', '/api/android/latest'],
+    ['access summary', '/api/access'], ['who I am and my agents', '/api/me'], ['fleet and machine info', '/api/bots'], ['dashboard telemetry', '/api/usage'], ['release and app info', '/api/android/latest'],
     ['read-only agent files', '/api/bot-files'], ['read-only schedules', '/api/schedules'], ['read-only boards', '/api/boards'], ['read-only mail and peers', '/api/mail'],
     ['read-only notifications', '/api/notify/feed'], ['avatar assets', '/api/avatar-stills'], ['read-only agent activity and board', '/api/bot/helperbot/activity'],
     ['agent image picture', '/api/bot/helperbot/picture-image'], ['read-only agent states, many at once', '/api/bot-states'], ['read-only agent details', '/api/bot/helperbot/state'],

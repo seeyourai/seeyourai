@@ -146,6 +146,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
 
   // ---- Read-only dashboard & agent views: 'chat' ----
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/access$/, label: 'access summary' },
+  { minScope: 'chat', methods: ['GET'], match: /^\/api\/me$/, label: 'who I am and my agents' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:bots|fleet|identity|machine|ai-setup|bot-inventory|bot-skill-sources)$/, label: 'fleet and machine info' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:activity|usage|plan-meter|telemetry|capacity|capacity\/plan|links)$/, label: 'dashboard telemetry' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:harness\/releases|harness\/update|android\/latest|android\/apk)$/, label: 'release and app info' },

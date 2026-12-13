@@ -49,6 +49,8 @@ import { chatFeedFor, type ChatFeed } from './chat-feed.ts'
 import { notifyRoutes } from './notify-routes.ts'
 import { createPush, type PushDeps, type PushService } from './push.ts'
 import { sessionScope } from '../lib/access/scope-policy.ts'
+import { personAgentNamesNow } from '../lib/access/people.ts'
+import { memberRoutes } from './member-routes.ts'
 import { pushRoutes } from './push-routes.ts'
 import { sessionHandleOf } from './session-handle.ts'
 import { botEnvPath, botRefs, botsDirOf } from '../lib/bot/bot-roster.ts'
@@ -363,6 +365,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await releaseNotesRoutes(req, url, ctx, { deps: opts.releaseNotes })) ??
       (await speechRoutes(req, url, ctx, speech)) ??
       (await applogRoutes(req, url, ctx, opts)) ??
+      (await memberRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, hasSession: opts.hasSession, voice, push })) ??
       (await staticRoutes(req, url, ctx, opts))
     )
   }
@@ -436,7 +439,16 @@ export function sessionsOf(dir: string): PushDeps['sessions'] {
 
 /** Web Push over this computer's own chat feed; its keys and subscriptions live in <home>/push. */
 export function localPush(o: { seeyouraiHome?: string }, feed: ChatFeed): PushService {
-  return createPush({ dir: join(homeOf(o), 'push'), feed, log: l => console.error(`daemon: ${l}`), sessions: sessionsOf(authDir(o.seeyouraiHome)) })
+  return createPush({ dir: join(homeOf(o), 'push'), feed, log: l => console.error(`daemon: ${l}`), sessions: sessionsOf(authDir(o.seeyouraiHome)), people: peopleOf(o.seeyouraiHome) })
+}
+
+/** A person NOW, for push: the agents they may still reach, or null when they are gone or no longer a member. */
+export function peopleOf(seeyouraiHome?: string): NonNullable<PushDeps['people']> {
+  return async id => {
+    const auth = await loadAuth(authDir(seeyouraiHome))
+    const p = Object.hasOwn(auth.people ?? {}, id) ? auth.people![id] : undefined
+    return p?.role === 'member' ? { agents: personAgentNamesNow(p, homeOf({ seeyouraiHome })) } : null
+  }
 }
 
 async function applogRoutes(req: Request, url: URL, _ctx: RouteCtx, o: { seeyouraiHome?: string }): Promise<Response | null> {

@@ -28,6 +28,8 @@ import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { talkHref } from '../ui/links.ts'
 import type { ChatFeed, FeedItem } from './chat-feed.ts'
 import type { MessagePriority } from './notify-settings.ts'
+import { PERSON_ID_RE } from '../lib/access/people.ts'
+import { threadOk } from '../lib/access/member-policy.ts'
 import { noticeTag, openedText, terminalText, type PermissionEventKind } from '../lib/channels/permission-notice.ts'
 
 export interface PushSubscription {
@@ -35,6 +37,8 @@ export interface PushSubscription {
   keys: { p256dh: string; auth: string }
   /** The session (lib/access/device-requests sessionHandle) that subscribed, so a notice can go to some devices and not others. */
   handle?: string
+  /** The person ("per_…") whose device subscribed, from the session's person record, never the body. Absent: the owner's (or an older) device. A person's subscription gets only that person's own messages (4.7 of docs/design/agent-scoped-access.md). */
+  personId?: string
 }
 
 export interface PushMessage {
@@ -114,9 +118,9 @@ export function loadOrCreateVapid(dir: string, make: () => VapidKeys = newVapidK
 const sized = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= KEY_MAX
 
 /** What a browser's `subscription.toJSON()` must look like, or null. Only https endpoints. */
-/** `keepHandle` only for our own file: a handle sent by a browser is never believed. */
+/** `keepHandle` only for our own file: a handle (or a person) sent by a browser is never believed. */
 export function parseSubscription(v: unknown, keepHandle = false): PushSubscription | null {
-  const s = v as { endpoint?: unknown; handle?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null
+  const s = v as { endpoint?: unknown; handle?: unknown; personId?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null
   if (!s || typeof s !== 'object' || typeof s.endpoint !== 'string' || !s.keys || typeof s.keys !== 'object') return null
   const { p256dh, auth } = s.keys
   if (!sized(p256dh) || !sized(auth)) return null
@@ -124,7 +128,7 @@ export function parseSubscription(v: unknown, keepHandle = false): PushSubscript
   let u: URL
   try { u = new URL(s.endpoint) } catch { return null }
   if (u.protocol !== 'https:') return null
-  return { endpoint: s.endpoint, keys: { p256dh, auth }, ...(keepHandle && typeof s.handle === 'string' && /^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(s.handle) ? { handle: s.handle } : {}) }
+  return { endpoint: s.endpoint, keys: { p256dh, auth }, ...(keepHandle && typeof s.handle === 'string' && /^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(s.handle) ? { handle: s.handle } : {}), ...(keepHandle && typeof s.personId === 'string' && PERSON_ID_RE.test(s.personId) ? { personId: s.personId } : {}) }
 }
 
 /** A subscription and the session that made it (a digest; absent on one made before sessions were kept: it gets replies, never a prompt). */
@@ -210,8 +214,9 @@ export interface PushService {
   /** The public key a browser subscribes with. */
   publicKey(): string
   /** `handle`: the caller's session handle (for notices to some devices). `session`: its key (the route's `sessionKey`); without it the device gets replies but never an agent's prompt. */
-  subscribe(sub: PushSubscription, handle?: string | null, session?: string): boolean
-  unsubscribe(endpoint: string): boolean
+  subscribe(sub: PushSubscription, handle?: string | null, session?: string, personId?: string): boolean
+  /** `personId`: a member's call, which may remove only a subscription that is theirs. */
+  unsubscribe(endpoint: string, personId?: string): boolean
   count(): number
   /** Send a notice to the subscriptions made by these sessions (and no one else's). Returns how many were sent to. */
   notifyHandles(handles: readonly string[], msg: { title: string; body: string; url: string }): Promise<number>
@@ -236,6 +241,11 @@ export interface PushDeps {
    * a session that is gone is dropped. Absent: no prompt notices go anywhere (fail closed), nothing is dropped.
    */
   sessions?: (key: string) => Promise<{ live: boolean; answers: boolean }>
+  /**
+   * The person NOW, for a subscription made by a person's device: the agents they may still reach (by name), or null when the
+   * person is gone (or no longer a member). Asked at every send. Absent: a person's subscription gets nothing (fail closed).
+   */
+  people?: (personId: string) => Promise<{ agents: string[] } | null>
   /** Run `fn` after `ms` (the pump's retry after a failed feed read); injectable for tests. */
   later?: (fn: () => void, ms: number) => void
 }
@@ -282,6 +292,12 @@ export function createPush(d: PushDeps): PushService {
     const reached = new Set<string>()
     await Promise.all(store.list().map(async sub => {
       if (closing && !closing.has(sub.endpoint)) return
+      if (sub.personId) {
+        // A person's device: only that person's own replies, never a prompt or a terminal notice; dropped once the person is gone.
+        const who = await d.people?.(sub.personId).catch(() => undefined)
+        if (who === null) { store.remove(sub.endpoint); log('push: dropped a subscription whose person is gone'); return }
+        if (!who || notice || !who.agents.includes(item.bot) || !threadOk({ personId: sub.personId, agents: who.agents }, encodeURIComponent(item.thread))) return
+      }
       if (sub.session && d.sessions) {
         const now = await d.sessions(sub.session).catch(() => null)
         if (now && !now.live) { store.remove(sub.endpoint); log('push: dropped a subscription whose session ended'); return }
@@ -334,7 +350,7 @@ export function createPush(d: PushDeps): PushService {
     publicKey: () => vapid().publicKey,
     async notifyHandles(handles, msg) {
       const want = new Set(handles)
-      const subs = store.list().filter(x => x.handle !== undefined && want.has(x.handle))
+      const subs = store.list().filter(x => x.handle !== undefined && want.has(x.handle) && !x.personId)
       const payload = JSON.stringify({ ...msg, bot: '', thread: '', id: `notice-${Date.now()}` })
       await Promise.all(subs.map(async sub => {
         let status = 0
@@ -344,14 +360,18 @@ export function createPush(d: PushDeps): PushService {
       }))
       return subs.length
     },
-    subscribe(sub, handle, session) {
+    subscribe(sub, handle, session, personId) {
+      // Whose it is is decided here, from the caller: a member's is bound to the person, an owner's carries none.
+      const { personId: _ignored, ...bare } = sub
+      sub = personId ? { ...bare, personId } : bare
       if (handle) sub = { ...sub, handle }
       else { const had = store.list().find(x => x.endpoint === sub.endpoint)?.handle; if (had) sub = { ...sub, handle: had } }
       if (!store.add(sub, session)) return false
       startPump()
       return true
     },
-    unsubscribe(endpoint) {
+    unsubscribe(endpoint, personId) {
+      if (personId !== undefined && store.list().find(x => x.endpoint === endpoint)?.personId !== personId) return false
       const had = store.remove(endpoint)
       if (store.list().length === 0) stopPump()
       return had

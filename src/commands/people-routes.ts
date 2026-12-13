@@ -36,7 +36,7 @@ export type PeopleRouteOpts = {
 const isJson = (req: Request) => (req.headers.get('content-type') ?? '').toLowerCase().split(';')[0]!.trim() === 'application/json'
 const homeOf = (o: PeopleRouteOpts) => o.seeyouraiHome ?? defaultHarnessHome()
 
-function displayNameOf(home: string, name: string): string {
+export function displayNameOf(home: string, name: string): string {
   try {
     const raw = parseEnvFile(readFileSync(join(home, 'bots', `${name}.env`), 'utf8'))[DISPLAY_NAME_KEY]
     return (raw ?? '').trim() || name
@@ -110,6 +110,9 @@ export const peopleRoutes: Route<PeopleRouteOpts> = async (req, url, ctx, o) => 
   if (body?.name === undefined && body?.agents === undefined) return no('send { name } and/or { agents: [names] }', 400)
   const r = await updatePerson(dir, id, { name: body?.name, agents: body?.agents }, readBotNames(home), now())
   if (!r.ok) return no(r.error, r.status)
+  // Their open chats are asked again at once (daemon: closeHandle ends them and re-asks the gate), so an agent taken away,
+  // or a rename, is not waiting for the next sweep. The page reconnects and is judged like anyone else.
+  for (const [, v] of allSessions(await loadAuth(dir))) if (v.person && v.personId === id && v.requestId) o.terminals?.closeHandle(v.requestId, 'your access changed')
   log(`daemon: PEOPLE changed ${id}`)
   return Response.json({ person: r.person }, nostore)
 }
