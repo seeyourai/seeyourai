@@ -74,12 +74,13 @@ Order of tries in `pickAmong` with auto mode on:
    tier. Its order is used only when auto mode is off.
 3. Each (route, computer) pair maps to a plan, and the pairs are sorted by:
    1. not held;
-   2. the owner's rank: their position in the plan order. Plans not in the list take the place of `*`, or go at the
+   2. routes with a plan before routes without a plan when the tier has a known meter;
+   3. the owner's rank: their position in the plan order. Plans not in the list take the place of `*`, or go at the
       end when there is no `*`;
-   3. for Small and Workhorse: a best plan goes last unless it is a spare best plan;
-   4. known before unknown;
-   5. urgency, highest first;
-   6. today's computer rules: a worker before this computer, the least busy, then by name.
+   4. for Small and Workhorse: a best plan goes last unless it is a spare best plan;
+   5. known before unknown;
+   6. urgency, highest first;
+   7. today's computer rules: a worker before this computer, the least busy, then by name.
 
 The existing `lowCredit` reshuffle is replaced by the cap. One rule now covers "nearly out" and "keep some back".
 
@@ -93,6 +94,14 @@ minutes, or a tool that cannot report, such as some Grok accounts) is still usab
 room at the same owner rank, it is never treated as a spare best plan, and it takes **one job at a time** so it
 cannot be drained without anyone seeing it. A small plan with an unknown meter is used only when no other route
 fits. If every plan is unknown, auto mode falls back to the fixed route order, which is today's behaviour.
+
+A route without a plan, such as an API-key tool with no budget meter, takes one open job per computer and
+tool. Queued jobs count toward that slot. When it is occupied, the reason names the tool and computer,
+for example “Codex on demo-linux has no meter and a job already open”.
+
+Auto starts parse the request, load cards, and build the agent package before joining the start chain.
+The chain takes a fresh placement snapshot and saves the job so another start can see it. If the pick changes,
+the request prepares the new route outside the chain and checks placement again before saving.
 
 ## Owner settings (few, by design)
 
@@ -152,6 +161,8 @@ Every function takes `now`. No test reads a real meter. Fixtures build windows r
 - Open jobs add their step, so a burst of five jobs does not all go to one plan.
 - A reading older than 15 minutes is unknown: one job at a time, a small plan only as a last resort, and all unknown
   falls back to the fixed order.
+- A route without a plan allows one open job per computer and tool. Two starts see each other's saved jobs even
+  when one package build is paused.
 - The same account on two computers counts as one plan, and only the plan's id and name appear in output, never the
   account.
 - API-key budget: the money spent comes from jobs' `costUsd`, the expiry acts as the reset, and the plan is held

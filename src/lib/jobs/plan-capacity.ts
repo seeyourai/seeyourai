@@ -141,6 +141,9 @@ export function planOrderRank(name: string, order: readonly string[]): number {
   return index >= 0 ? index : wildcard >= 0 ? wildcard : order.length
 }
 
+/** A route without a billable pool shares its one open slot with the same tool on the same computer. */
+export const unmeteredPlanKey = (computer: string, harness: string): string => `unmetered:${computer}:${harness}`
+
 export function planStanding(
   plan: Plan, routeModel: string | null, openJobs: number, settings: PlanSettings, now: number,
 ): PlanStanding {

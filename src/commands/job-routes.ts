@@ -50,13 +50,13 @@ import { setupRunProblem } from '../lib/jobs/job-setup.ts'
 import { setupGrantFor, trustedForSetup } from '../lib/jobs/setup-phase.ts'
 import { normalizeJobHarness, repoHarnessRefusal, REPO_HARNESSES, validateJobModel } from '../lib/jobs/job-command.ts'
 import { parseTier, readAutoMode, readTierRoutes, resolveTier, TIER_ROUTES, type TierRoutes } from '../lib/jobs/model-tiers.ts'
-import { parsePlanCaps, parsePlanHardWork, parsePlanNames, parsePlanOrder, plansFromAiSetup } from '../lib/jobs/plan-capacity.ts'
+import { parsePlanCaps, parsePlanHardWork, parsePlanNames, parsePlanOrder, plansFromAiSetup, unmeteredPlanKey } from '../lib/jobs/plan-capacity.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { lowCreditReason, outOfCreditReason } from '../lib/ai-setup/credit.ts'
 import { placedWords } from '../lib/jobs/run-record.ts'
 import { HARNESS_NAMES, missingNeed, NEED_FIX, NEED_WORDS, pickPlacement, placedNote, type AutoPlacement, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
-import type { JobService } from '../lib/jobs/job-files.ts'
+import { newJobId, type JobService } from '../lib/jobs/job-files.ts'
 import { typedMessage } from '../lib/jobs/instance.ts'
 import { ago, BRIEFLY_AWAY_MS } from '../lib/jobs/worker-list.ts'
 import { DEFAULT_TIMEOUT_S, isFinal, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, JOB_NEEDS, withRunRecord, type Job, type JobBilling, type JobHarness, type JobNeed } from '../lib/jobs/job-store.ts'
@@ -137,6 +137,8 @@ export interface JobRouteOpts {
   brainGit?: BrainChangeOpts['brainGit']
   /** Does this computer have a usable browser (lib/jobs/browser-check.ts)? Tests pass a fake; absent = look. */
   localBrowser?: () => Promise<boolean>
+  /** Builds the agent package for a job start. Tests can pause the build. */
+  buildPackage?: typeof buildAgentPackage
 }
 
 /** The longest a long poll is held, in seconds. */
@@ -838,18 +840,23 @@ const autoStarts = new WeakMap<JobService, Promise<unknown>>()
 
 const configOf = (o: JobRouteOpts): Record<string, string> => { try { return loadGlobalConfig(homeOf(o)) } catch { return {} } }
 
-function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, opts?: CreateJobOpts): Promise<Response> {
-  const config = configOf(o)
-  if (!readAutoMode(config)) return createJobWithConfig(req, ctx, o, config, opts)
+function serialAutoStart<T>(jobs: JobService, start: () => Promise<T>): Promise<T> {
   // Keep a second start from taking the same snapshot before the first has saved its job.
-  const result = (autoStarts.get(o.jobs) ?? Promise.resolve()).then(() => createJobWithConfig(req, ctx, o, config, opts))
+  const result = (autoStarts.get(jobs) ?? Promise.resolve()).then(start)
   const settled = result.catch(() => {})
-  autoStarts.set(o.jobs, settled)
-  void settled.then(() => { if (autoStarts.get(o.jobs) === settled) autoStarts.delete(o.jobs) })
+  autoStarts.set(jobs, settled)
+  void settled.then(() => { if (autoStarts.get(jobs) === settled) autoStarts.delete(jobs) })
   return result
 }
 
-async function createJobWithConfig(req: Request, ctx: RouteCtx, o: JobRouteOpts, config: Record<string, string>, { parsed, grant, clone }: CreateJobOpts = {}): Promise<Response> {
+type PlacedJob = Extract<Placement, { ok: true }>
+type JobStart = Parameters<JobService['create']>[0]
+const refusePlacement = (p: Extract<Placement, { ok: false }>) =>
+  no(p.error, p.invalid ? 400 : 409, p.invalid ? undefined : { reason: 'no-placement' })
+
+async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed, grant, clone }: CreateJobOpts = {}): Promise<Response> {
+  const config = configOf(o)
+  const auto = readAutoMode(config)
   // A queue run's grant stands in for the owner's session it was started from (only for the API key, which asks for it).
   if (grant?.apiKey) ctx = { ...ctx, access: 'full', via: 'session', scope: 'owner', signIn: true }
   let b = parsed ?? await body(req)
@@ -910,17 +917,78 @@ async function createJobWithConfig(req: Request, ctx: RouteCtx, o: JobRouteOpts,
   if (!worker && cardTask) worker = cardWorker(cardTask) ?? ''
   // Still nothing said: the SERVER picks (lib/jobs/placement.ts): a connected worker with a free slot and the tool the job needs
   // (Claude Code unless told), the least busy first; this computer only when no worker can take it. Naming `on` still forces one.
-  let placed: Extract<Placement, { ok: true }> | undefined
+  let placed: PlacedJob | undefined
   const vn = needsOf(b.needs)
   if (!vn.ok) return no(vn.error, 400)
   const needs = vn.needs
   const askedWhat = placementRequest(b)
   if (!worker) {
     const pk = await placeJob(o, askedWhat, config)
-    if (!pk.ok) return no(pk.error, pk.invalid ? 400 : 409, pk.invalid ? undefined : { reason: 'no-placement' })
+    if (!pk.ok) return refusePlacement(pk)
     placed = pk
-    worker = pk.computer
   }
+  const finish = async (result: Awaited<ReturnType<JobService['create']>>) =>
+    result.ok
+      ? Response.json({ job: (await withWorkerAway([jobView(result.job)], o))[0] }, { status: 201, ...nostore })
+      : no(result.error, result.status)
+
+  // A placement that keeps moving while it is prepared is retried a few times, never forever.
+  for (let attempt = 0; ; attempt++) {
+    if (attempt >= 4) return no('the placement kept changing while the job was prepared: try again', 409, { reason: 'no-placement' })
+    const start = await prepareJobStart(req, ctx, o, {
+      b, parsed, grant, clone, worker: placed?.computer ?? worker, placed, needs, askedBy, startedBy,
+      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly,
+    })
+    if (start instanceof Response) return start
+    if (!auto) return finish(await o.jobs.create(start))
+    if (start.buildPackage) {
+      try { start.preparedPackage = await start.buildPackage(newJobId()) }
+      catch (e) { return no(e instanceof Error ? e.message : String(e), 422) }
+      delete start.buildPackage
+    }
+    const result = await serialAutoStart(o.jobs, async () => {
+      if (placed && askedWhat.tier) {
+        const fresh = await placeJob(o, askedWhat, config)
+        if (!fresh.ok) return { refusal: refusePlacement(fresh) }
+        // A different route can change permissions, runner, and package contents. Prepare it outside the chain.
+        if (fresh.computer !== placed.computer || fresh.harness !== placed.harness || fresh.model !== placed.model || fresh.tier !== placed.tier) {
+          return { retry: fresh }
+        }
+        start.placed = placedWords(placedNote(fresh))
+      }
+      return { created: await o.jobs.create(start) }
+    })
+    if (result.refusal) return result.refusal
+    if (result.created) return finish(result.created)
+    placed = result.retry
+  }
+}
+
+async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: {
+  b: Record<string, unknown>
+  parsed: CreateJobOpts['parsed']
+  grant: CreateJobOpts['grant']
+  clone: CreateJobOpts['clone']
+  worker: string
+  placed: PlacedJob | undefined
+  needs: JobNeed[]
+  askedBy: string | undefined
+  startedBy: string | undefined
+  startedByOwner: boolean
+  label: string | undefined
+  outside: string | undefined
+  prompt: string
+  timeoutSec: number
+  queueTimeoutSec: number | undefined
+  card: { bot: string; id: string } | undefined
+  cardTask: BoardTask | undefined
+  cardBot: { dir: string; statuses: string[] } | undefined
+  memory: string[]
+  cardTierOnly: boolean
+}): Promise<JobStart | Response> {
+  const { b, parsed, grant, clone, placed, needs, askedBy, startedBy, startedByOwner, label, outside, prompt,
+    timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly } = p
+  let { worker } = p
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
   if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}, or leave it out and the dashboard picks one', 400)
   // A computer named outright must still have what the job needs (the placement only ever picks one that has it).
@@ -1080,7 +1148,7 @@ async function createJobWithConfig(req: Request, ctx: RouteCtx, o: JobRouteOpts,
   const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
   if (!agentRef && memory.length) return no('--memory needs the asking agent: send {bot}', 400)
   const buildPackage = agentRef
-    ? (jobId: string) => buildAgentPackage({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, primary: primaryName(), tools: JOB_TOOL_NAMES, ...(repo ? { repo: true } : {}), ...(web ? { web: true } : {}) })
+    ? (jobId: string) => (o.buildPackage ?? buildAgentPackage)({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, primary: primaryName(), tools: JOB_TOOL_NAMES, ...(repo ? { repo: true } : {}), ...(web ? { web: true } : {}) })
     : undefined
   // An API-key job the owner pressed Run now on: refused if its caps are now higher than the ones the page showed.
   const limits = pick.runner === 'agent-sdk' ? jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}), owner: await readOwnerLimits(homeOf(o)) }) : undefined
@@ -1091,7 +1159,7 @@ async function createJobWithConfig(req: Request, ctx: RouteCtx, o: JobRouteOpts,
   if (grant && limits && grant.remainingUsd !== undefined && limits.maxBudgetUsd > grant.remainingUsd + 0.005) {
     return no(`its API-key cap ($${limits.maxBudgetUsd.toFixed(2)}) does not fit in what is left of the queue's budget ($${grant.remainingUsd.toFixed(2)})`, 409)
   }
-  const r = await o.jobs.create({
+  return {
     worker, prompt, timeoutSec,
     ...(queueTimeoutSec !== undefined ? { queueTimeoutSec } : {}),
     ...(buildPackage ? { buildPackage } : {}),
@@ -1119,9 +1187,7 @@ async function createJobWithConfig(req: Request, ctx: RouteCtx, o: JobRouteOpts,
     // The card is In Progress while its job is open: moved inside the jobs chain, right after the job is saved, so the
     // board says so before anything can end the job.
     ...(parsed && card && cardBot ? { afterCreate: () => startCard(cardBot, card, ctx, o) } : {}),
-  })
-  if (!r.ok) return no(r.error, r.status)
-  return Response.json({ job: (await withWorkerAway([jobView(r.job)], o))[0] }, { status: 201, ...nostore })
+  }
 }
 
 /** The owner's tier routes (install-wide, in the global config), or the defaults. */
@@ -1290,9 +1356,12 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
 
   const openJobs = new Map<string, number>()
   for (const job of open) {
-    if (isFinal(job.status) || job.runner === 'agent-sdk') continue
-    const id = byComputer.get(job.worker)?.planIds?.[job.harness ?? 'claude']
-    if (id) openJobs.set(id, (openJobs.get(id) ?? 0) + 1)
+    if (isFinal(job.status)) continue
+    const harness = job.harness ?? 'claude'
+    const id = byComputer.get(job.worker)?.planIds?.[harness]
+    if (id && job.runner === 'agent-sdk') continue
+    const key = id ?? unmeteredPlanKey(job.worker, harness)
+    openJobs.set(key, (openJobs.get(key) ?? 0) + 1)
   }
   return {
     candidates: out,

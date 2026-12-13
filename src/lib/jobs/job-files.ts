@@ -101,6 +101,8 @@ export interface JobService {
     instance?: string
     /** Makes the agent package for the job once its id is known; an error refuses the job (nothing is saved). */
     buildPackage?: (jobId: string) => Promise<BuiltPackage>
+    /** A package built before taking the placement lock, with the id in its manifest. */
+    preparedPackage?: BuiltPackage
     /** Runs inside the jobs chain right after the job is saved (the card moves here, so nothing can end the job between). Must not throw. */
     afterCreate?: (job: Job) => Promise<void>
   }): Promise<Step>
@@ -552,13 +554,17 @@ export function createJobService(o: JobServiceOpts): JobService {
       }
       if (!c.prompt.trim()) return { ok: false, error: 'a job needs a prompt', status: 400 }
       if (Buffer.byteLength(c.prompt) > MAX_PROMPT_BYTES) return { ok: false, error: `the prompt is over ${MAX_PROMPT_BYTES / 1024} KB`, status: 400 }
-      let id = newJobId()
-      while (await read(id)) id = newJobId()
-      let built: BuiltPackage | undefined
+      let id = c.preparedPackage?.manifest.job ?? newJobId()
+      if (!JOB_ID_RE.test(id)) return { ok: false, error: 'invalid job id in the package', status: 422 }
+      while (await read(id)) {
+        if (c.preparedPackage) return { ok: false, error: 'job id already in use: try starting the job again', status: 409 }
+        id = newJobId()
+      }
+      let built = c.preparedPackage
       if (c.buildPackage) {
         try { built = await c.buildPackage(id) } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e), status: 422 } }
       }
-      const { buildPackage: _b, afterCreate, ...rest } = c
+      const { buildPackage: _b, preparedPackage: _p, afterCreate, ...rest } = c
       const agent = c.askedBy ?? c.card?.bot
       const agentDir = agent ? await o.botDir(agent).catch(() => null) : null
       const brainBase = agentDir ? await (o.brainHead ?? (d => brainHead(d)))(agentDir).catch(() => undefined) : undefined
