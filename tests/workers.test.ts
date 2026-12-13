@@ -851,6 +851,25 @@ describe('the card a job came from', () => {
     expect(await cardUsage(botDir, card.id)).toMatchObject({ slices: 1, costUsd: 0.25, totalTokens: 1200 })
   })
 
+  test('a job whose card was closed before it settled still writes its usage', async () => {
+    const home = await authHome(true)
+    await enrolled(home)
+    const { botDir, card } = await botWithCard(home)
+    const clock = { t: 1_700_000_100_000 }
+    const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async b => (b === 'helperbot' ? botDir : null), now: () => clock.t, log: () => {} })
+    const made = await jobs.create({ worker: 'worker-box', prompt: 'do it', card: { bot: 'helperbot', id: card.id } })
+    if (!made.ok) throw new Error(made.error)
+    const got = await jobs.claimNext('worker-box')
+    const file = join(home, 'jobs', `${made.job.id}.json`)
+    const rec = JSON.parse(await Bun.file(file).text())
+    rec.card.closed = true
+    await Bun.write(file, JSON.stringify(rec))
+    await jobs.finish(made.job.id, 'worker-box', got!.jobKey, { status: 'done', result: 'ok', exitCode: 0, costUsd: 0.25, tokens: { input: 1000, output: 200 } })
+    await jobs.sweepAll()
+    await jobs.sweepAll()
+    expect(await cardUsage(botDir, card.id)).toMatchObject({ slices: 1, costUsd: 0.25 })
+  })
+
   test('a lost worker ends the job and says so on the card', async () => {
     const home = await authHome(true)
     await enrolled(home)
