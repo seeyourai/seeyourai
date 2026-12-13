@@ -15,7 +15,7 @@ import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
-import { isLead, isOpenBot, hostTag, pinLead, readSleepingOpen, sidebarOpenFrom, sleepingLabel, idleLine, splitSleeping, writeSleepingOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
+import { isLead, isOpenBot, hostTag, pinLead, readSleepingOpen, readStoppedOpen, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, splitSleeping, writeSleepingOpen, writeStoppedOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
@@ -104,7 +104,7 @@ function JobsRow({ agent, jobs, onPick }: { agent: string; jobs: AgentJob[]; onP
             {shown.map(j => (
               <li key={j.id}>
                 <button type="button" className="flex min-h-11 w-full min-w-0 flex-col items-start justify-center py-1 text-left" data-testid="sidebar-job" onClick={() => setJob(j.id)}>
-                  <span className="max-w-full truncate text-[13px] font-medium text-fg">{j.label}</span>
+                  <span className="max-w-full truncate text-[13px] font-medium text-fg">{j.label}{j.title ? <span className="font-normal text-dim"> · {j.title}</span> : null}</span>
                   <span className="max-w-full truncate text-[12px] text-dim">{jobWhereLine(j, now)}</span>
                 </button>
               </li>
@@ -222,6 +222,8 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   const need = needYouText(needCount)
   // Agents nobody talks to fold into one group at the bottom of the list (bot-list.ts isSleeping), closed unless opened here (kept on this device).
   const [sleepOpen, setSleepOpen] = useState(() => readSleepingOpen(deviceKV))
+  const [stoppedOpen, setStoppedOpen] = useState(() => readStoppedOpen(deviceKV))
+  const toggleStopped = () => setStoppedOpen(o => { writeStoppedOpen(deviceKV, !o); return !o })
   const toggleSleep = () => setSleepOpen(o => { writeSleepingOpen(deviceKV, !o); return !o })
   // The lead bot stands alone above the rest, with a divider under it.
   const pinned = pinLead([{ bots }])
@@ -280,9 +282,11 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
         )}
         {(() => {
           // ONE list: every computer's bots together, a bot elsewhere tagged with its computer (the tag, not a heading).
-          const { awake: rest, sleeping, idle, stopped } = splitSleeping(pinned.groups[0]!.bots, factsOf, b => unreadCount(b.lastChat, seen[b.bot]), Date.now(), b => isOpenBot(b, route))
+          const { awake: rest, sleeping, stopped } = splitSleeping(pinned.groups[0]!.bots, factsOf, b => unreadCount(b.lastChat, seen[b.bot]), Date.now(), b => isOpenBot(b, route))
           // Folded to pictures, the sleepers show too (a hidden group would hide its pictures).
           const sleepShown = sleepOpen || (!isMobile && !open)
+          const stoppedShown = stoppedOpen || (!isMobile && !open)
+          const stoppedUnread = stopped.reduce((n, b) => n + unreadCount(b.lastChat, seen[b.bot]), 0)
           const parts = groupSections(rest, bg.groups)
           const grouped = bg.groups.length > 0
           const row = (b: BotBrief) => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} jobs={jobsOf.get(b.bot)} />
@@ -326,14 +330,27 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                   </div>
                   {sleepShown && (
                     <div data-testid="sidebar-sleeping-list">
-                      {([['Idle', idle, 'idle'], ['Not running', stopped, 'stopped']] as const).filter(([, l]) => l.length > 0).map(([title, list, key]) => (
-                        <div key={key} data-testid={`sidebar-sleeping-${key}`}>
-                          <p className="m-0 px-3 pt-1 text-[11px] text-faint group-data-[collapsible=icon]:hidden">{title}</p>
-                          <SidebarMenu aria-label={`${title} agents`}>
-                            {list.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} jobs={jobsOf.get(b.bot)} dim line={title === 'Idle' ? idleLine(b, Date.now()) : undefined} />)}
-                          </SidebarMenu>
-                        </div>
-                      ))}
+                      <SidebarMenu aria-label="Sleeping agents">
+                        {sleeping.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} jobs={jobsOf.get(b.bot)} dim line={factsOf(b).kind === 'sleeping' ? undefined : idleLine(b, Date.now())} />)}
+                      </SidebarMenu>
+                    </div>
+                  )}
+                </SidebarGroup>
+              )}
+              {stopped.length > 0 && (
+                <SidebarGroup className="pt-0 pb-1" data-testid="sidebar-stopped">
+                  <div className="group-data-[collapsible=icon]:hidden">
+                    <button type="button" aria-expanded={stoppedOpen} onClick={toggleStopped} data-testid="sidebar-stopped-toggle"
+                      className="flex min-h-11 w-full appearance-none items-center gap-1.5 rounded-md border-0 bg-transparent px-3 text-left font-[inherit] text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+                      {stoppedOpen ? <ChevronDownIcon className="size-3.5 flex-none" aria-hidden /> : <ChevronRightIcon className="size-3.5 flex-none" aria-hidden />}
+                      <span>{stoppedLabel(stopped.length, stoppedUnread)}</span>
+                    </button>
+                  </div>
+                  {stoppedShown && (
+                    <div data-testid="sidebar-stopped-list">
+                      <SidebarMenu aria-label="Stopped agents">
+                        {stopped.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} jobs={jobsOf.get(b.bot)} dim />)}
+                      </SidebarMenu>
                     </div>
                   )}
                 </SidebarGroup>

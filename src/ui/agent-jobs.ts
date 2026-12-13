@@ -15,6 +15,8 @@ export interface AgentJob {
   cardId: string | null
   /** What a line says it is: the card id, else "Job". */
   label: string
+  /** The start of what it was asked to do, one line (null: not sent). */
+  title: string | null
   /** "this computer" or the worker's name. */
   where: string
   /** When it started (ms). */
@@ -26,14 +28,24 @@ export function runningJobsByAgent(jobs: readonly RunRecordJob[] | null | undefi
   const out = new Map<string, AgentJob[]>()
   for (const j of jobs ?? []) {
     if (j.outcome || (j.status !== 'claimed' && j.status !== 'running')) continue
+    // A clone runs as a job underneath; it has its own row, so it is not counted twice.
+    if ((j as { instance?: string }).instance) continue
     const agent = j.agent ?? j.card?.bot
     if (!agent) continue
     const list = out.get(agent) ?? []
-    list.push({ id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', where: computerLabel(j.worker), since: j.startedAt ?? j.claimedAt ?? j.createdAt })
+    list.push({ id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', title: titleOf((j as { prompt?: string }).prompt), where: computerLabel(j.worker), since: j.startedAt ?? j.claimedAt ?? j.createdAt })
     out.set(agent, list)
   }
   for (const l of out.values()) l.sort((a, b) => a.since - b.since)
   return out
+}
+
+/** The first real line of a job's prompt, cut to 80 characters (a "Build SYA-740 in the … repo." opener is skipped). */
+export function titleOf(prompt: string | undefined): string | null {
+  const lines = (prompt ?? '').split('\n').map(l => l.trim()).filter(Boolean)
+  const line = lines.find(l => !/^build [A-Z]+-\d+\b/i.test(l) && !/^commit on the job branch/i.test(l)) ?? lines[0]
+  if (!line) return null
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line
 }
 
 /** "1 job running", "3 jobs running". */

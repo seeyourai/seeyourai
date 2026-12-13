@@ -206,21 +206,26 @@ export function lastTalkTs(b: Pick<ListBot, 'lastChat' | 'lastActivity'>): numbe
 }
 
 /**
- * The list split: the agents awake, and the ones sleeping, the sleepers in two groups. `idle` is running but nobody
- * has talked to it for 7 days (it keeps its green dot); `stopped` is not running: stopped, put to sleep, or on a computer that is offline (shown as "Not running"). `sleeping` is both together, order kept.
+ * The list split: the agents awake, the ones sleeping, and the ones stopped. `sleeping` is idle (running, but nobody has
+ * talked to it for 7 days) or put to sleep. `stopped` is not running: stopped, or on a computer that is offline. An unread
+ * message does not keep a stopped agent in the main list (its badge shows in the Stopped section); the pinned lead, the
+ * agent open on screen and one that needs you do stay awake. Order kept.
  */
-export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b: B) => RowFacts, unreadOf: (b: B) => number, now: number, isOpen: (b: B) => boolean = () => false): { awake: B[]; sleeping: B[]; idle: B[]; stopped: B[] } {
-  const awake: B[] = [], sleeping: B[] = [], idle: B[] = [], stopped: B[] = []
-  // The agent open on screen always stays in view.
+export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b: B) => RowFacts, unreadOf: (b: B) => number, now: number, isOpen: (b: B) => boolean = () => false): { awake: B[]; sleeping: B[]; stopped: B[] } {
+  const awake: B[] = [], sleeping: B[] = [], stopped: B[] = []
   for (const b of bots) {
     const f = factsOf(b)
-    if (isOpen(b) || !isSleeping(b, f, unreadOf(b), now)) { awake.push(b); continue }
-    sleeping.push(b)
-    // Idle only when it is really running here or on a reachable computer; stopped, asleep or on an offline computer is not running.
-    ;(f.kind === 'stopped' || f.kind === 'sleeping' || f.kind === 'offline' ? stopped : idle).push(b)
+    // The agent open on screen, the lead and one that needs you always stay in view.
+    if (isOpen(b) || isLead(b) || f.needsYou) { awake.push(b); continue }
+    if (f.kind === 'stopped' || f.kind === 'offline') { stopped.push(b); continue }
+    if (isSleeping(b, f, unreadOf(b), now)) sleeping.push(b)
+    else awake.push(b)
   }
-  return { awake, sleeping, idle, stopped }
+  return { awake, sleeping, stopped }
 }
+
+/** The label of the folded Stopped group: "⏹ Stopped · 2", with the unread total when there is one: "⏹ Stopped · 2 · 3 unread". */
+export const stoppedLabel = (n: number, unread = 0): string => `⏹ Stopped · ${n}${unread > 0 ? ` · ${unread} unread` : ''}`
 
 /** The label of the folded group: "💤 Sleeping · 3". */
 export const sleepingLabel = (n: number): string => `💤 Sleeping · ${n}`
@@ -238,3 +243,8 @@ export const SLEEP_OPEN_KEY = 'sya:sleeping-open'
 interface KVLike { get(key: string): string | null; set(key: string, value: string): void }
 export const readSleepingOpen = (kv: KVLike): boolean => kv.get(SLEEP_OPEN_KEY) === 'open'
 export const writeSleepingOpen = (kv: KVLike, open: boolean): void => kv.set(SLEEP_OPEN_KEY, open ? 'open' : 'closed')
+
+/** Where the open/closed choice of the Stopped group is kept on this device (closed unless "open"). */
+export const STOPPED_OPEN_KEY = 'sya:stopped-open'
+export const readStoppedOpen = (kv: KVLike): boolean => kv.get(STOPPED_OPEN_KEY) === 'open'
+export const writeStoppedOpen = (kv: KVLike, open: boolean): void => kv.set(STOPPED_OPEN_KEY, open ? 'open' : 'closed')

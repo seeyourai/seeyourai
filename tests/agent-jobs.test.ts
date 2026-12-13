@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { jobListOf, jobsRunningText, jobWhereLine, runningJobsByAgent } from '../src/ui/agent-jobs.ts'
+import { titleOf, jobListOf, jobsRunningText, jobWhereLine, runningJobsByAgent } from '../src/ui/agent-jobs.ts'
 import type { RunRecordJob } from '../src/lib/jobs/run-record.ts'
 
 const job = (o: Partial<RunRecordJob>): RunRecordJob => ({ id: 'j-1', worker: 'demo-host', status: 'running', createdAt: 1000, agent: 'helperbot', ...o })
@@ -7,7 +7,7 @@ const job = (o: Partial<RunRecordJob>): RunRecordJob => ({ id: 'j-1', worker: 'd
 describe('runningJobsByAgent', () => {
   test('a running job on a worker is counted with its card and place', () => {
     const m = runningJobsByAgent([job({ card: { bot: 'helperbot', id: 'HELP-7' }, startedAt: 5000 })])
-    expect(m.get('helperbot')).toEqual([{ id: 'j-1', cardId: 'HELP-7', label: 'HELP-7', where: 'demo-host', since: 5000 }])
+    expect(m.get('helperbot')).toEqual([{ id: 'j-1', cardId: 'HELP-7', label: 'HELP-7', title: null, where: 'demo-host', since: 5000 }])
   })
   test('a local job says this computer; one with no card says Job', () => {
     const l = runningJobsByAgent([job({ worker: 'this-computer', status: 'claimed', claimedAt: 2000 })]).get('helperbot')!
@@ -32,14 +32,26 @@ describe('words and list', () => {
     expect(jobsRunningText(3)).toBe('3 jobs running')
   })
   test('where and how long', () => {
-    expect(jobWhereLine({ id: 'x', cardId: null, label: 'Job', where: 'demo-host', since: 0 }, 12 * 60_000)).toBe('on demo-host · 12m')
-    expect(jobWhereLine({ id: 'x', cardId: null, label: 'Job', where: 'this computer', since: 0 }, 5000)).toBe('on this computer · 5s')
+    expect(jobWhereLine({ id: 'x', cardId: null, label: 'Job', title: null, where: 'demo-host', since: 0 }, 12 * 60_000)).toBe('on demo-host · 12m')
+    expect(jobWhereLine({ id: 'x', cardId: null, label: 'Job', title: null, where: 'this computer', since: 0 }, 5000)).toBe('on this computer · 5s')
   })
   test('at most 20 lines, the rest counted', () => {
-    const many = Array.from({ length: 23 }, (_, i) => ({ id: `j${i}`, cardId: null, label: 'Job', where: 'demo-host', since: i }))
+    const many = Array.from({ length: 23 }, (_, i) => ({ id: `j${i}`, cardId: null, label: 'Job', title: null, where: 'demo-host', since: i }))
     const l = jobListOf('helperbot', many)
     expect(l.shown.length).toBe(20)
     expect(l.more).toBe(3)
     expect(l.boardHref).toContain('helperbot')
   })
+})
+
+test('a clone is not counted as a job, and a job line carries the start of its prompt', () => {
+  const base = { worker: 'demo-linux', status: 'running', createdAt: 1, agent: 'helperbot' }
+  const m = runningJobsByAgent([
+    { ...base, id: 'j-clone', instance: 'i-1' } as never,
+    { ...base, id: 'j-real', card: { bot: 'helperbot', id: 'HELP-3' }, prompt: 'Build HELP-3 in the garden repo.\n\nWater the sunny beds every morning.' } as never,
+  ])
+  expect(m.get('helperbot')!.map(j => j.id)).toEqual(['j-real'])
+  expect(m.get('helperbot')![0]!.title).toBe('Water the sunny beds every morning.')
+  expect(titleOf(undefined)).toBeNull()
+  expect(titleOf('x'.repeat(100))!.length).toBe(80)
 })
