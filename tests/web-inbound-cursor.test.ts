@@ -149,22 +149,51 @@ test('a replaced file with the same lines plus one new delivers only the new one
   expect(after.resumed).toBe(true)
 })
 
+// Linux can give a replacement file the freed inode back: simulate it through the Io (same ino, new content).
+const sameInoIo = (ino: number): Io => ({ stat: p => { const st = realIo.stat(p); return st && { ...st, ino } }, read: (p, s, e) => realIo.read(p, s, e) })
+
 test('a replaced file whose lines moved is searched for the last line read; an unrelated file is read from the start', () => {
+  const rio = sameInoIo(42)
   writeFileSync(join(dir, F), line('m01') + line('m02'))
+  const state = emptyState()
+  const cur = cursorFor(rio, dir, F, state).cursor!
+  const got = newInbound(rio, dir, F, cur, [])!
+  commitCursor(rio, dir, F, state, cur, got, got.end)
+  // A line added in front: the old offset no longer ends the line, but the line is still found (same inode reused).
+  writeFileSync(join(dir, 'tmp.jsonl'), line('m00') + line('m01') + line('m02') + line('m03'))
+  renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
+  expect(ids(newInbound(rio, dir, F, state.cursors.demo!, [])!)).toEqual(['m03'])
+  // Nothing of it is there: read all again.
+  writeFileSync(join(dir, 'tmp.jsonl'), line('z01') + line('z02'))
+  renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
+  const again = newInbound(rio, dir, F, state.cursors.demo!, [])!
+  expect(again.resumed).toBe(false)
+  expect(ids(again)).toEqual(['z01', 'z02'])
+})
+
+test('a replaced file with a new inode is searched the same way', () => {
+  writeFileSync(join(dir, F), line('q01') + line('q02'))
   const state = emptyState()
   const cur = cursorFor(io, dir, F, state).cursor!
   const got = newInbound(io, dir, F, cur, [])!
   commitCursor(io, dir, F, state, cur, got, got.end)
-  // A line added in front: the old offset no longer ends the line, but the line is still found.
-  writeFileSync(join(dir, 'tmp.jsonl'), line('m00') + line('m01') + line('m02') + line('m03'))
+  writeFileSync(join(dir, 'tmp.jsonl'), line('q00') + line('q01') + line('q02') + line('q03'))
   renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
-  expect(ids(newInbound(io, dir, F, state.cursors.demo!, [])!)).toEqual(['m03'])
-  // Nothing of it is there: read all again.
-  writeFileSync(join(dir, 'tmp.jsonl'), line('z01') + line('z02'))
+  expect(ids(newInbound(io, dir, F, state.cursors.demo!, [])!)).toEqual(['q03'])
+})
+
+test('same inode, same size, different content: treated as replaced', () => {
+  const rio = sameInoIo(7)
+  writeFileSync(join(dir, F), line('s01') + line('s02'))
+  const state = emptyState()
+  const cur = cursorFor(rio, dir, F, state).cursor!
+  const got = newInbound(rio, dir, F, cur, [])!
+  commitCursor(rio, dir, F, state, cur, got, got.end)
+  writeFileSync(join(dir, 'tmp.jsonl'), line('t01') + line('t02'))
   renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
-  const again = newInbound(io, dir, F, state.cursors.demo!, [])!
-  expect(again.resumed).toBe(false)
-  expect(ids(again)).toEqual(['z01', 'z02'])
+  const r = newInbound(rio, dir, F, state.cursors.demo!, [])!
+  expect(r.rescanned).toBe(true)
+  expect(ids(r)).toEqual(['t01', 't02'])
 })
 
 test('the line-count migration fills the recent keys, so a replaced file does not redeliver them', () => {

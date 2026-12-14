@@ -111,6 +111,17 @@ export function fingerprint(line: Uint8Array): string {
   return `${line.length}:${createHash('sha1').update(line).digest('hex').slice(0, 12)}`
 }
 
+/** True when the file still has the saved last line ending at the cursor offset (nothing saved or an offset of 0 = nothing to check). */
+export function endsWithLast(io: Io, path: string, cur: Cursor): boolean {
+  if (!cur.last || cur.off <= 0) return true
+  const m = /^(\d+):([0-9a-f]+)$/.exec(cur.last)
+  if (!m) return true
+  const len = Number(m[1])
+  if (cur.off < len + 1) return false
+  const b = io.read(path, cur.off - len - 1, cur.off)
+  return b.length === len + 1 && b[len] === 10 && fingerprint(b.subarray(0, len)) === cur.last
+}
+
 /** How far back a replaced file is searched for the last line read. */
 export const RESUME_SEARCH_BYTES = 4 * 1024 * 1024
 
@@ -410,7 +421,8 @@ export function newInbound(
   const path = join(dir, f)
   const st = io.stat(path)
   if (!st) return null
-  const rescanned = st.ino !== cur.ino || st.size < cur.off
+  // A same inode is not proof (a freed inode can be reused by a replacement file): the saved last line must still end at the offset.
+  const rescanned = st.ino !== cur.ino || st.size < cur.off || !endsWithLast(io, path, cur)
   let from = cur.off
   let resumed = false
   let baseLines: number | null = null
