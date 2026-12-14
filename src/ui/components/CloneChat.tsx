@@ -37,7 +37,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const t = useChatThread(bot, id, false)
   const lines = useMemo(() => t.lines.filter(line => line.direction !== 'out' || !isCloneDiagnostic(line.text)), [t.lines])
   const waiting = clone ? waitingOnOriginal(lines, bot) : null
-  const [view, setView] = useState<'chat' | 'terminal'>('chat')
+  const [view, setView] = useState<'chat' | 'terminal'>(() => new URLSearchParams(window.location.search).get('view') === 'terminal' ? 'terminal' : 'chat')
   const [ending, setEnding] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
