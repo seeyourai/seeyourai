@@ -558,3 +558,134 @@ describe('events reach the instance in full, with the job card rules', () => {
     expect(await p.svc.list({ all: true } as never).catch(() => [])).toEqual([])
   })
 })
+
+// ------------------------------------------------------------------ git work: --repo, and a folder that is kept
+
+describe('instance start --repo', () => {
+  test('hands the repo and ref to its job, checked like job run --repo', async () => {
+    const p = await primary()
+    const r = await p.svc.start({ agent: 'helperbot', task: 'fix it', on: 'worker-box', repo: 'https://example.com/demo/repo.git', ref: 'main' } as never)
+    if (!r.ok) throw new Error(r.error)
+    expect(r.instance).toMatchObject({ repo: 'https://example.com/demo/repo.git', ref: 'main' })
+    expect(await p.jobs.get(r.instance.remote!.job)).toMatchObject({ repo: 'https://example.com/demo/repo.git', ref: 'main', instance: 'i-00000001' })
+    const c = (await p.jobs.claimNext('worker-box', 0, 1, NEW))!
+    expect(c.job).toMatchObject({ repo: 'https://example.com/demo/repo.git', ref: 'main' })
+  })
+  test('refuses a local path, file://, a bad ref, a ref alone, and a repo with no worker', async () => {
+    const p = await primary()
+    for (const repo of ['file:///tmp/x', '/tmp/x', '../x']) expect(await p.svc.start({ agent: 'helperbot', task: 't', on: 'worker-box', repo } as never)).toMatchObject({ ok: false })
+    expect(await p.svc.start({ agent: 'helperbot', task: 't', on: 'worker-box', repo: 'https://example.com/demo/repo.git', ref: '--bad' } as never)).toMatchObject({ ok: false })
+    expect(await p.svc.start({ agent: 'helperbot', task: 't', on: 'worker-box', ref: 'main' } as never)).toMatchObject({ ok: false, error: expect.stringContaining('--ref requires --repo') })
+    expect(await p.svc.start({ agent: 'helperbot', task: 't', repo: 'https://example.com/demo/repo.git' } as never)).toMatchObject({ ok: false, error: expect.stringContaining('worker') })
+    expect(await p.jobs.list()).toHaveLength(0)
+  })
+})
+
+describe('what became of an instance\'s git work', () => {
+  const ended = async (finish: Record<string, unknown>, endFirst: boolean) => {
+    const p = await primary()
+    const r = await p.svc.start({ agent: 'helperbot', task: 'sort notes', on: 'worker-box' } as never)
+    if (!r.ok) throw new Error(r.error)
+    const c = (await p.jobs.claimNext('worker-box', 0, 1, NEW))!
+    if (endFirst) {
+      // The owner ends it: the job is only asked to stop, and the worker reports afterwards.
+      expect((await p.svc.end(r.instance.id, { by: 'the owner' })).ok).toBe(true)
+      await p.svc.tick()
+      expect((await p.svc.get(r.instance.id))?.work).toBeUndefined()
+    }
+    await p.jobs.finish(c.job.id, 'worker-box', c.jobKey, { status: 'done', result: 'ok', exitCode: 0, ...finish } as never)
+    await p.svc.tick()
+    return { p, id: r.instance.id }
+  }
+  const KEPT = 'The instance\'s folder held git work that exists nowhere else (demo-repo has 2 commits that no remote branch has). The folder was kept on demo-host at /demo/jobs/.kept/j-1 for 3 days.'
+  test.each([false, true])('a kept folder is said in the thread, on the card and on the record (owner ended first: %s)', async endFirst => {
+    const { p, id } = await ended({ commitsLost: KEPT }, endFirst)
+    const inst = await p.svc.get(id)
+    expect(inst?.work).toContain('kept on demo-host at /demo/jobs/.kept/j-1')
+    expect(JSON.stringify(await readThread(p.home, 'helperbot', inst!.thread))).toContain('kept on demo-host at /demo/jobs/.kept/j-1')
+    const board = await (await import('../src/lib/bot/board.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot')
+    expect(board.tasks[0]?.comments.some(c => c.body.includes('/demo/jobs/.kept/j-1'))).toBe(true)
+    // said once
+    await p.svc.tick(); await p.svc.tick()
+    expect(board.tasks[0]?.comments.filter(c => c.body.includes('/demo/jobs/.kept/j-1'))).toHaveLength(1)
+  })
+  test('nothing is said when it had no git work', async () => {
+    const { p, id } = await ended({}, false)
+    expect((await p.svc.get(id))?.work).toBeUndefined()
+  })
+})
+
+describe('the worker keeps an instance\'s folder that holds git work', () => {
+  /** A stand-in for Claude Code that makes a repository in its folder, commits once, then answers each turn. */
+  async function repoClaude(dir: string, commitIt: boolean): Promise<string> {
+    const p = join(dir, 'fake-claude')
+    await writeFile(p, `#!/bin/bash
+echo '{"type":"system","subtype":"init","model":"claude-example-1","mcp_servers":[],"plugins":[],"tools":["Bash"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"none","claude_code_version":"2.1.337"}'
+mkdir -p demo-repo && cd demo-repo && git init -q && echo hi > a.txt
+${commitIt ? "git add a.txt && git -c user.name=Demo -c user.email=demo@example.com -c commit.gpgsign=false commit -q -m work" : ':'}
+cd ..
+while IFS= read -r line; do echo '{"type":"assistant","message":{"content":[{"type":"text","text":"heard you"}]}}'; done
+`)
+    await chmod(p, 0o755)
+    return p
+  }
+  const gitHere = async (args: string[], o: { cwd?: string; isolate?: boolean }) => {
+    const { execCapture } = await import('../src/lib/system/proc.ts')
+    const { safeGitArgs } = await import('../src/lib/jobs/job-bundle.ts')
+    return execCapture(['git', ...safeGitArgs({ fileOk: false }), ...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...(o.isolate && o.cwd ? { GIT_DIR: join(o.cwd, '.git') } : {}) } })
+  }
+  async function run(commitIt: boolean) {
+    const home = await temp()
+    const scratch = await temp()
+    const events: { type: string; text?: string }[] = []
+    const finished: Record<string, unknown>[] = []
+    let n = 0
+    const link: JobLink = {
+      report: async b => { events.push(...(b.events as never[])); return { cancel: false } },
+      finish: async b => { finished.push(b as never) },
+      inbox: async () => { n++; if (n > 1) await wait(() => events.some(e => e.text === 'heard you')); return { messages: n === 1 ? [{ n: 1, text: 'go' }] : [], ended: n > 1 } },
+    }
+    const d = { home, tailnet: {} as never, claudeBin: await repoClaude(scratch, commitIt), userHome: scratch, botDirs: [], toolServer: null, env: { PATH: process.env.PATH, HOME: scratch }, beat: () => () => {}, waitS: 0, scanGit: gitHere } as unknown as RunDeps
+    const job = { id: 'j-inst00002', prompt: 'be a copy', timeoutSec: 60, jobKey: 'k', agent: 'helperbot', instance: 'i-00000001' } as never
+    await runJob(job, link, d, () => {})
+    return { home, finished }
+  }
+  test('a repository with a commit in it: the folder is kept, and the end says where', async () => {
+    const r = await run(true)
+    const kept = join(r.home, 'jobs', '.kept', 'j-inst00002')
+    expect((await Bun.file(join(kept, 'demo-repo', 'a.txt')).text())).toContain('hi')
+    expect(String(r.finished[0]!.commitsLost)).toContain('The folder was kept on')
+    expect(String(r.finished[0]!.commitsLost)).toContain(kept.replace(/^\/private/, ''))
+    await expect(Bun.file(join(r.home, 'jobs', 'j-inst00002')).exists()).resolves.toBe(false)
+  }, 20_000)
+  test('a repository with no commit and no changes: nothing is kept and the folder goes', async () => {
+    const r = await run(false)
+    expect(r.finished[0]!.commitsLost).toBeUndefined()
+    await expect(Bun.file(join(r.home, 'jobs', '.kept', 'j-inst00002', 'demo-repo', 'a.txt')).exists()).resolves.toBe(false)
+  }, 20_000)
+})
+
+describe('a folder a stopped worker left behind', () => {
+  test('is kept when it holds a commit, and removed when it holds none', async () => {
+    const { execCapture } = await import('../src/lib/system/proc.ts')
+    const { safeGitArgs } = await import('../src/lib/jobs/job-bundle.ts')
+    const { sweepLeftovers } = await import('../src/commands/worker-agent.ts')
+    const home = await temp()
+    const mk = async (id: string, commit: boolean) => {
+      const repo = join(home, 'jobs', id, 'demo-repo')
+      await mkdir(repo, { recursive: true })
+      const g = (...a: string[]) => execCapture(['git', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: repo })
+      await g('init', '-q'); await writeFile(join(repo, 'a.txt'), 'hi')
+      if (commit) { await g('add', 'a.txt'); await g('commit', '-q', '-m', 'work') }
+    }
+    await mk('j-old000001', true)
+    await mk('j-old000002', false)
+    const scanGit = (args: string[], o: { cwd?: string; isolate?: boolean }) => execCapture(['git', ...safeGitArgs({ fileOk: false }), ...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...(o.isolate && o.cwd ? { GIT_DIR: join(o.cwd, '.git') } : {}) } })
+    const lines: string[] = []
+    await sweepLeftovers({ home, botDirs: [], scanGit } as never, l => lines.push(l))
+    const { readdir } = await import('node:fs/promises')
+    expect((await readdir(join(home, 'jobs'))).sort()).toEqual(['.kept'])
+    expect(await readdir(join(home, 'jobs', '.kept'))).toEqual(['j-old000001'])
+    expect(lines.some(l => l.includes('kept a folder left by an earlier run'))).toBe(true)
+  })
+})

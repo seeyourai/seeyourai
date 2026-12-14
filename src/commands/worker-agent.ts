@@ -51,13 +51,14 @@ import { clearSelfCheck, ensureSelfCheck, readSelfCheck, type SelfCheckRun } fro
 import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, WORKER_EXTRA_COMMANDS, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, type WorkerInspect } from '../lib/jobs/worker-inspect.ts'
 import { semverOrder } from '../lib/core/semver-order.ts'
-import { bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, type KeptCheckout, type MadeBundle } from '../lib/jobs/job-bundle.ts'
+import { bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, type BundleGit, type KeptCheckout, type MadeBundle } from '../lib/jobs/job-bundle.ts'
 import type { DiffStat } from '../lib/jobs/diff-stat.ts'
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
 import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
 import { saveInboxFiles } from '../lib/jobs/inbox-files.ts'
 import type { InboxFile } from '../lib/jobs/job-files.ts'
+import { findUnsavedWork, unsavedWorkWords } from '../lib/jobs/unsaved-work.ts'
 import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
 import { trackJob, JOB_TAG_ENV } from '../lib/jobs/job-sweep.ts'
 import { execCapture } from '../lib/system/proc.ts'
@@ -466,6 +467,8 @@ export interface RunDeps {
   /** Allow file:// / local repo paths (tests only; production refuses them). */
   allowLocalRepo?: boolean
   gitExec?: GitExec
+  /** Git for looking through a finished instance's folder for work to keep (tests only; production runs it in the sandbox, lib/jobs/unsaved-work.ts). */
+  scanGit?: BundleGit
   /** Own limit for each clone or fetch of a job's repo (default 15 min). */
   checkoutTimeoutMs?: number
   /** The environment the worker was started with; a job gets only the allowlist of it (lib/jobs/job-command). */
@@ -795,6 +798,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           id: j.id, prompt: j.prompt, timeoutSec: 0, jobKey: j.jobKey, instance: j.instance,
           ...(trustedComputerOf(j.trustedComputer) ? { trustedComputer: true as const } : {}),
           ...(harness ? { harness } : {}), ...(typeof j.model === 'string' ? { model: j.model } : {}),
+          ...(typeof j.repo === 'string' ? { repo: j.repo } : {}), ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
           ...(typeof j.agent === 'string' ? { agent: j.agent } : {}), ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
         }
         d.onJobLoop?.('instance-start')
@@ -1040,6 +1044,15 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
       }
       if (!JOB_ID_RE.test(name)) continue
       if (isPkg) await unlockForRemoval(join(base, name)).catch(() => {})
+      // A folder a stopped worker left may hold an instance's git work that exists nowhere else: keep it (3 days, at most 5), never delete it.
+      if (!isPkg && !await refuseRemoval(d.home, name, d.botDirs, base)) {
+        const w = await findUnsavedWork(join(base, name), d.scanGit ? { git: d.scanGit } : {})
+        if (w.keep) {
+          const k = await keepJobDir(d.home, name, d.botDirs, base)
+          log(k.kept ? `kept a folder left by an earlier run, it holds git work (${w.why}): ${k.dir}, for ${KEEP_DAYS} days` : `left a folder from an earlier run in place, it holds git work (${w.why}) and could not be moved aside: ${k.why}`)
+          continue
+        }
+      }
       const r = await removeJobDir(d.home, name, d.botDirs, base)
       if (r.removed) log(`removed a folder left by an earlier run: ${join(base, name)}`)
       else if (r.why !== 'not there') log(`could not remove ${join(base, name)}: ${r.why}`)
@@ -1184,8 +1197,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   const persistent = !!job.instance
   // A steerable job takes `job say` messages as further turns while it works; it is still a job: it has its timeout and ends with its result.
   const steer = !persistent && job.steerable === true && harness === 'claude' && !sdk && !!link.inbox
-  if (persistent && (harness !== 'claude' || sdk || job.repo)) {
-    await failEarly('a live instance runs on Claude Code from an agent package only (no repo, no API-key runner)')
+  if (persistent && (harness !== 'claude' || sdk)) {
+    await failEarly('a live instance runs on Claude Code from an agent package only (no API-key runner)')
     return 'ok'
   }
   // Web search is a tool of Anthropic's API, given to Claude Code by `claude -p` only: never dropped without a word.
@@ -1258,6 +1271,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   let setupStartedAt: number | undefined
   /** The commit a repo job was given: what its own commits are counted from. */
   let baseSha: string | null = null
+  /** What the job could not read (set once known): the sandbox the folder's git work is looked at in hides the same places. */
+  let scanDeny: string[] = []
+  /** A live instance's folder has been looked through for git work, and kept when it held some (never twice). */
+  let unsavedChecked: { kept: KeptCheckout | null; why: string } | null = null
   let revoked = false
   // The primary no longer wants this job: nothing further is set up, and the folders go in the finally below.
   const stoppedInSetup = async (): Promise<'ok' | 'revoked'> => {
@@ -1269,6 +1286,17 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   // Where an agent package is unpacked: read-only, beside the jobs' folders and never inside one.
   const pkgRoot = packageRoot(d)
   let pkgDir: string | null = null
+  /** Look through a live instance's folder (no repo of its own) for git work found nowhere else, and keep the folder if there is some. Once. */
+  const keepUnsavedWork = async (): Promise<{ kept: KeptCheckout | null; why: string } | null> => {
+    if (!persistent || job.repo) return null
+    if (unsavedChecked) return unsavedChecked
+    const w = await findUnsavedWork(dir, { readDeny: scanDeny, ...(d.scanGit ? { git: d.scanGit } : {}) })
+    if (!w.keep) return (unsavedChecked = { kept: null, why: '' })
+    const k = await keepJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
+    if (k.kept) log(`job ${job.id}: its folder held git work (${w.why}); kept at ${k.dir} for ${KEEP_DAYS} days`)
+    else log(`job ${job.id}: its folder held git work (${w.why}) but could not be kept: ${k.why}`)
+    return (unsavedChecked = { why: w.why, kept: k.kept ? { computer: hostname(), dir: k.dir, days: KEEP_DAYS } : null })
+  }
   /** A trusted computer's agent network: the worker's own any-host proxy, for the job's life. */
   let openProxy: EgressProxy | null = null
   try {
@@ -1391,6 +1419,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const web = job.web === true || (persistent && job.trustedComputer === true && harness === 'claude' && !sdk)
     const allowHosts = allowHostsOf(job.allowHosts)
     const { privateDirs, otherJobSet, closedRoots, denyGlobs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null || web)
+    scanDeny = privateDirs
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
     if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
     const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined })
@@ -1733,14 +1762,22 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         return { computer: hostname(), dir: k.dir, days: KEEP_DAYS }
       }
       let diffStat: DiffStat | undefined
-      if (job.repo && !baseSha && !persistent) {
+      // A live instance without a repo may have cloned and committed in its own folder: keep that folder when it holds work that exists nowhere else.
+      if (persistent && !job.repo) {
+        const u = await keepUnsavedWork()
+        if (u?.kept || u?.why) {
+          commitsLost = unsavedWorkWords(u.why, u.kept)
+          commitsNote = `\n\n[${commitsLost}]`
+        }
+      }
+      if (job.repo && !baseSha) {
         // Without the commit it started from, nothing can be counted: say so, never stay silent.
         const made: MadeBundle = { kind: 'failed', why: 'the worker never learned which commit the job started from' }
         const kept = await keepCheckout()
         commitsLost = bundleLostWhy(made, null, [secret], kept) ?? undefined
         commitsNote = bundleNote(made, null, job.id, kept)
       }
-      if (job.repo && baseSha && !persistent) {
+      if (job.repo && baseSha) {
         const file = join(runDir(d.home), `${job.id}.bundle`)
         let made: MadeBundle = { kind: 'none' }
         let sent: { ok: true } | { ok: false; error: string } | null = null
@@ -1789,7 +1826,13 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (!g.removed) log(`job ${job.id}: left its Grok home in place: ${g.why}`)
     }
     if (pkgDir) await removePackageDir(d, job.id, log)
-    const r = await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
+    // However the instance ended (revoked, a failure, the worker stopping), a folder with git work in it is kept, not deleted.
+    await keepUnsavedWork().catch(e => log(`job ${job.id}: could not check its folder for git work: ${e instanceof Error ? e.message : String(e)}`))
+    // Git work that could not be kept is not deleted either: it stays where it is, and the log says so.
+    const uc = unsavedChecked as { kept: KeptCheckout | null; why: string } | null // set inside keepUnsavedWork, which TypeScript cannot see
+    const r = uc && uc.why && !uc.kept
+      ? { removed: false as const, why: `it holds git work that could not be moved aside (${uc.why.slice(0, 120)})` }
+      : await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
     if (!r.removed && r.why !== 'not there') log(`job ${job.id}: left its folder in place: ${r.why}`)
     if (cloneDir) await pruneJobWorktree(cloneDir, d.gitExec)
     d.onState?.({ job: job.id, state: 'cleaned', detail: r.removed ? 'removed' : r.why })

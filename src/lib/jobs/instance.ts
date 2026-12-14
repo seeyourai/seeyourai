@@ -69,6 +69,11 @@ export interface Instance {
   endReason?: string
   /** The clone job that is its record (lib/jobs/clone-jobs.ts); absent = an old `<home>/instances/<id>.json` record. */
   job?: string
+  /** The repository it was given a checkout of (`instance start --repo`, on a worker): its commits come back like a job's (`seeyourai job fetch <job>`). */
+  repo?: string
+  ref?: string
+  /** What became of its git work when it ended, in one sentence: its commits came back (job fetch), or its folder was kept, on which computer and where. */
+  work?: string
 }
 
 export const instanceSession = (agent: string, id: string): string => `${agent}--${id}`
