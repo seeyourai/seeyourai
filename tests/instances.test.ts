@@ -233,7 +233,7 @@ describe('list and end', () => {
     expect(await runInstanceCli(['list'], d)).toBe(0)
     expect(lines.join('')).toContain('i-00000001  helperbot  running  5m')
     expect(await runInstanceCli(['end', 'i-00000001'], d)).toBe(0)
-    expect(await runInstanceCli(['start', 'helperbot'], d)).toBe(1)
+    expect(await runInstanceCli(['start', 'helperbot'], d)).toBe(2)
   })
 })
 

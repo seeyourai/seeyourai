@@ -23,10 +23,12 @@ import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { cloneHref, isCloneDiagnostic, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
 import { cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
-import { AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
+import { TASK_MAX, AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../lib/jobs/agent-package.ts'
+import { loadRecentChat, type ContextSpec } from './recent-chat-read.ts'
+import { RECENT_CHAT_PATH } from '../lib/jobs/recent-chat.ts'
 import { relatedCardsOf } from '../lib/jobs/package-cards.ts'
 import { isFinal, type Job } from '../lib/jobs/job-store.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
@@ -127,7 +129,7 @@ export interface InstanceDeps {
 }
 
 export interface InstanceService {
-  start(o: { agent: string; task: string; title?: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
+  start(o: { agent: string; task: string; title?: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string; context?: ContextSpec }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
   list(o?: { agent?: string; all?: boolean; recent?: boolean }): Promise<Instance[]>
   get(id: string): Promise<Instance | null>
   end(id: string, o?: { reason?: string; by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
@@ -147,8 +149,7 @@ export interface InstanceService {
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string }
-const TASK_MAX = 2000
+interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec }
 /** Ended instances keep their run files and appear in the CLI's list for one day. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
 const dirOf = (home: string) => join(home, 'instances')
@@ -265,7 +266,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     try {
       const board = await loadBoard(agentDir, agent)
       const lane = inProgressLane(board.statuses)
-      const ch = await changeBoard(agentDir, { action: 'add', title: `Instance ${id}: ${title}`, description: `${task}\n\nInstance ${id}, talk to it at ${inst.address} or in its dashboard thread.`, ...(lane ? { status: lane } : {}), why: 'an instance was started for this' }, new Date(now()), author(inst), { bot: agent, by: 'bot' })
+      const ch = await changeBoard(agentDir, { action: 'add', title: `Instance ${id}: ${title}`, description: `${task || 'No task: started to pick up a conversation from its recent chat.'}\n\nInstance ${id}, talk to it at ${inst.address} or in its dashboard thread.`, ...(lane ? { status: lane } : {}), why: 'an instance was started for this' }, new Date(now()), author(inst), { bot: agent, by: 'bot' })
       const cid = /^added (\S+) "/.exec(ch.summary)?.[1]
       if (cid) inst.card = { id: cid, bot: agent }
     } catch (e) { log(`${id}: no card: ${e instanceof Error ? e.message : String(e)}`) }
@@ -280,6 +281,16 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     } catch (e) { log(`${inst.id}: could not move its card back: ${e instanceof Error ? e.message : String(e)}`) }
   }
 
+  /** The recent chat a start asked for: its text (absent when nothing in the thread is recent), or why it cannot be had. */
+  async function recentChatFor(agent: string, a: { context?: ContextSpec }): Promise<{ ok: true; text?: string } | { ok: false; error: string }> {
+    if (!a.context) return { ok: true }
+    const r = await loadRecentChat(o.home, agent, a.context, now())
+    return r.ok ? { ok: true, ...(r.chat ? { text: r.chat.text } : {}) } : r
+  }
+  const noTaskError = (a: { context?: ContextSpec; restartOf?: string }): string => a.restartOf ? '' : a.context
+    ? `nothing in ${a.context.from} is recent enough to start from (the last ${a.context.messages ?? 20} messages within ${a.context.minutes ?? 30} minutes): give --task, or widen --context-minutes`
+    : 'say what it is for: --task "…", or start from a chat with --context-from web:<thread>'
+
   /** An instance on a worker: its job is the carrier. Nothing of the brain folder or the owner's credentials goes: the worker gets the agent package and uses its own sign-in. */
   async function startRemote(a: StartArgs, agent: string, task: string, info: { dir: string; declared?: Record<string, string> }) {
     const jobs = o.jobs
@@ -291,6 +302,9 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const runner = a.runner === 'agent-sdk' ? ('agent-sdk' as const) : undefined
     const ttl = oneLine(a.title ?? '')
     const limits = runner === 'agent-sdk' ? jobLimits({ decl: info.declared, owner: await readOwnerLimits(o.home) }) : undefined
+    const ctx = await recentChatFor(agent, a)
+    if (!ctx.ok) return ctx
+    if (!task && !ctx.text) return { ok: false as const, error: noTaskError(a) }
     const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', remote: { worker: on, job: '', after: 0 }, questions: [] }
@@ -302,10 +316,10 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       await createThread(o.home, agent, inst.thread)
       await save(inst)
       const made = await jobs.create({
-        worker: on, prompt: instanceHeader(inst, undefined, on), askedBy: agent, startedBy: agent, instance: id,
+        worker: on, prompt: instanceHeader(inst, undefined, on, ctx.text ? `${RECENT_CHAT_PATH} in the package folder (named at the end of your instructions)` : undefined), askedBy: agent, startedBy: agent, instance: id,
         ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
         ...(a.outside ? { outside: a.outside } : {}),
-        buildPackage: async jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, brief: task, ...(await relatedCardsOf(info.dir, agent, task, inst.card ? [inst.card.id] : [])), now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES }),
+        buildPackage: async jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, brief: task, ...(await relatedCardsOf(info.dir, agent, task, inst.card ? [inst.card.id] : [])), now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES, ...(ctx.text ? { context: ctx.text } : {}) }),
       })
       if (!made.ok) throw new Error(made.error)
       jobId = made.job.id
@@ -361,7 +375,6 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const task = oneLine(a.task)
     const ttl = oneLine(a.title ?? '')
     if (!agent) return { ok: false as const, error: 'name the agent: seeyourai instance start <agent> --task "…"' }
-    if (!task) return { ok: false as const, error: 'say what it is for: --task "…"' }
     if (task.length > TASK_MAX) return { ok: false as const, error: `the task is over ${TASK_MAX} characters: shorten it` }
     if (a.forkSession !== undefined && !FORK_ID_RE.test(a.forkSession)) return { ok: false as const, error: '--fork-session needs a session id (a UUID: letters, digits and dashes, 8 to 64)' }
     if (!AGENT_NAME_OK(agent)) return { ok: false as const, error: `'${agent}' ends like an instance's session name; start an instance of the agent itself` }
@@ -370,6 +383,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (info.restricted) return { ok: false as const, error: `${agent} is a restricted agent: a copy of it would not be restricted. Instances are not made of restricted agents.` }
     if ((await all()).filter(i => i.agent === agent && i.state === 'running').length >= MAX_RUNNING_PER_AGENT) return { ok: false as const, error: `${agent} already has ${MAX_RUNNING_PER_AGENT} instances running: end one first` }
     if (a.runner !== undefined && !isRunnerChoice(a.runner)) return { ok: false as const, error: `runner must be one of ${RUNNER_CHOICES.join(', ')}` }
+    if (!task && !a.context && !a.restartOf) return { ok: false as const, error: noTaskError(a) }
     if (a.on !== undefined) return startRemote(a, agent, task, info)
     if (a.runner === 'agent-sdk') return startRemote({ ...a, on: LOCAL_WORKER }, agent, task, info)
     // The tool: named (--tool), or by tier (--tier: the tier's route, skipping a tool with no plan left), or the agent's own.
@@ -393,6 +407,9 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     } else tool = agentTool(info.declared)
     const refused = toolRefusal(tool, { ...(a.forkSession ? { forkSession: a.forkSession } : {}) })
     if (refused) return { ok: false as const, error: refused }
+    const ctx = await recentChatFor(agent, a)
+    if (!ctx.ok) return ctx
+    if (!task && a.context && !ctx.text) return { ok: false as const, error: noTaskError(a) }
     const id = a.id ?? o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const session = instanceSession(agent, id)
@@ -404,7 +421,10 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     const headerFile = join(dir, `${id}.header.md`)
     const bridge = join(dir, `${id}.bridge`)
-    await writeFile(headerFile, instanceHeader(inst, tool === 'claude' ? undefined : { selfRun: selfRun(), bridgeDir: bridge }), { mode: 0o600 })
+    // The recent chat is a file beside the header; the clone is told its path.
+    const contextFile = ctx.text ? join(dir, `${id}.context.md`) : undefined
+    if (contextFile) await writeFile(contextFile, ctx.text!, { mode: 0o600 })
+    await writeFile(headerFile, instanceHeader(inst, tool === 'claude' ? undefined : { selfRun: selfRun(), bridgeDir: bridge }, undefined, contextFile), { mode: 0o600 })
     await mkdir(bridge, { recursive: true, mode: 0o700 })
     await registerMailbox(o.home, inst.address)
     await createThread(o.home, agent, inst.thread)
@@ -933,6 +953,6 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
 export async function removeInstanceFiles(home: string, id: string, { keepRecord = false } = {}): Promise<void> {
   if (!INSTANCE_ID_RE.test(id)) return
   if (!keepRecord) await rm(join(dirOf(home), `${id}.json`), { force: true })
-  for (const n of [`${id}.header.md`, `${id}.env`, `${id}.held.json`]) await rm(join(dirOf(home), n), { force: true })
+  for (const n of [`${id}.header.md`, `${id}.context.md`, `${id}.env`, `${id}.held.json`]) await rm(join(dirOf(home), n), { force: true })
   await rm(join(dirOf(home), `${id}.bridge`), { recursive: true, force: true })
 }
