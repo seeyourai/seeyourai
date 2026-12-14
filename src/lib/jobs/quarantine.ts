@@ -1,6 +1,6 @@
 // QUARANTINE: memory proposed from outside input is kept, never loaded.
 //
-// A change whose source is untrusted (the job worked on outside input: mail from a peer, Buzz, Slack, a web chat
+// A change whose source is untrusted (the job worked on outside input: mail from a peer, a chat app, Slack, a web chat
 // that is not the owner, or any job not started by the owner) is not queued for accept. Its text is written to
 //   <seeyourai home>/data/<agent>/quarantine/<change-id>.held
 // which is outside the brain: not in git or autosync, not under any folder Claude Code or another tool reads

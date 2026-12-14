@@ -182,7 +182,7 @@ describe('the grant: decided on the primary, only for marked computers', () => {
     await saveTrustedComputers(home, ['demo-mac', LOCAL_WORKER])
     const other = 'https://github.com/example-org/other-app'
     expect(await setupGrantFor(home, { repo: other, worker: 'demo-mac', outside: 'agent' })).toEqual({ trusted: true, open: true, hosts: [] })
-    for (const outside of ['mail', 'buzz']) {
+    for (const outside of ['mail', 'chatapp']) {
       expect(await setupGrantFor(home, { repo: other, worker: 'demo-mac', outside })).toEqual({ trusted: false, hosts: [] })
       expect(await setupGrantFor(home, { repo: other, worker: LOCAL_WORKER, outside })).toEqual({ trusted: false, hosts: [] })
     }

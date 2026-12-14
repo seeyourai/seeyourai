@@ -641,7 +641,7 @@ describe('chat, for a member', () => {
   test('`source` on a send is refused: it would move the message to a thread of its own', async () => {
     const r = await rig()
     const before = (await readThread(r.home, 'helperbot', r.alex.id)).length
-    const res = (await r.call(`/api/chat/helperbot/threads/${r.alex.id}/send`, asAlex(r), { method: 'POST', body: { text: 'hi', source: { app: 'buzz', place: 'dm', conversation: 'c1' } } })).res
+    const res = (await r.call(`/api/chat/helperbot/threads/${r.alex.id}/send`, asAlex(r), { method: 'POST', body: { text: 'hi', source: { app: 'chatapp', place: 'dm', conversation: 'c1' } } })).res
     expect(res.status).toBe(400)
     expect((await readThread(r.home, 'helperbot', r.alex.id)).length).toBe(before)
     // the `main` alias, which `source` steers, is not hers at all

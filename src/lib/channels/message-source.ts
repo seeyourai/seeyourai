@@ -17,7 +17,7 @@ export const SOURCE_PLACES = ['dm', 'channel', 'thread', 'call'] as const
 export type SourcePlace = (typeof SOURCE_PLACES)[number]
 
 export interface MessageSource {
-  /** Short lowercase name of the app: "buzz". */
+  /** Short lowercase name of the app: "chatapp". */
   app: string
   place: SourcePlace
   /** The app's own id for the conversation. Opaque: only compared and hashed, never interpreted. */

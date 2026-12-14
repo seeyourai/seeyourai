@@ -204,7 +204,7 @@ export interface Job {
   proposals?: JobProposal[]
   /** The agent's brain git HEAD when the job was made; absent = not known (a change then has base 'unknown'). */
   brainBase?: string
-  /** A short label (a channel such as 'mail' or 'buzz') when the job works on input from outside the owner; what it proposes is quarantined, never queued for accept. Set by whoever starts the job, never by the job. */
+  /** A short label (a channel such as 'mail' or 'chatapp') when the job works on input from outside the owner; what it proposes is quarantined, never queued for accept. Set by whoever starts the job, never by the job. */
   outside?: string
   /** The agent declined a change this job proposed; `told` once the job's next tool result carried it. */
   declines?: { change: string; reason: string; at: number; told?: true }[]

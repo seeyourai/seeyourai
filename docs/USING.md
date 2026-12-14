@@ -886,7 +886,7 @@ to the send call:
 ```json
 POST /api/chat/<bot>/send
 { "text": "Can you check the build?",
-  "source": { "app": "buzz", "place": "channel", "conversation": "C0123:general", "label": "general" } }
+  "source": { "app": "chatapp", "place": "channel", "conversation": "C0123:general", "label": "general" } }
 ```
 
 - `app`: a short lowercase name, up to 24 characters (letters, digits, hyphen).
@@ -1031,7 +1031,7 @@ Disturb), so sound and Do Not Disturb can be set per agent there too.
 
 **On a watch.** Android passes these notifications to a paired Wear OS watch by itself: one
 conversation per agent with a short line, Reply and Mark as read, and a tap on the watch opens the chat
-on the phone. A message marked low is silent and does not buzz the watch. The "Connected to
+on the phone. A message marked low is silent and does not vibrate the watch. The "Connected to
 <computer>" line stays on the phone. (Written to the platform's rules; not yet tried on a real watch.)
 
 **What leaves your network: nothing.** The app keeps one quiet connection to your own computer,
