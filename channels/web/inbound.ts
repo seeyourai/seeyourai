@@ -1,0 +1,359 @@
+// The web channel's inbound watcher: which lines of a thread file the bot has not been told yet.
+//
+// A thread file only grows, so the read position per thread is a BYTE OFFSET with the file's
+// inode: `{ ino, off }`. A change costs only its new bytes, never the whole file. A line is
+// consumed only when whole (ends in a newline): a half-written last line stays for the next read.
+// A smaller file or a new inode means it was replaced: it is read again from the start, and a
+// message already delivered (the bounded `recent` ids) is not delivered twice.
+//
+// What a reaction or a reply needs from above the new bytes (the message it points at) is found
+// by reading the file backwards in chunks until that message is found (`contextFor`).
+//
+// The file system is a parameter (`Io`), so a test can count the bytes read. Self-contained on
+// purpose, like the thread layout in src/commands/chat.ts: it re-implements it, it imports none of it.
+
+import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { applyEditsToRecords, deleteNote, editNote, isDelete, isEdit } from './edits.ts'
+import { fromHost, hostNote, reactionDeliveries } from './reactions.ts'
+import { readSource, sourceMeta } from '../../src/lib/channels/message-source.ts'
+import { parseSurface } from '../../src/lib/channels/surface.ts'
+import { parseSender, type Sender } from '../../src/lib/channels/sender.ts'
+import { replyNoteFor } from '../../src/lib/channels/chat-reply.ts'
+
+export interface Io {
+  stat(path: string): { ino: number; size: number } | null
+  /** Bytes [start, end) of the file (fewer when it is shorter). */
+  read(path: string, start: number, end: number): Buffer
+}
+
+export const realIo: Io = {
+  stat(path) {
+    try {
+      const st = statSync(path)
+      return { ino: st.ino, size: st.size }
+    } catch {
+      return null
+    }
+  },
+  read(path, start, end) {
+    const fd = openSync(path, 'r')
+    try {
+      const buf = Buffer.alloc(Math.max(0, end - start))
+      const n = readSync(fd, buf, 0, buf.length, start)
+      return buf.subarray(0, n)
+    } finally {
+      closeSync(fd)
+    }
+  },
+}
+
+export interface Cursor {
+  ino: number
+  off: number
+}
+
+/** The server's saved state. `processed` is the old per-thread line count, migrated on first read. */
+export interface InboundState {
+  processed: Record<string, number>
+  cursors: Record<string, Cursor>
+  /** Per thread, the keys of the newest items delivered. */
+  recent: Record<string, string[]>
+}
+
+export const RECENT_MAX = 500
+/** How far back one step of a backward read goes. */
+export const BACK_CHUNK_BYTES = 64 * 1024
+
+export function emptyState(): InboundState {
+  return { processed: {}, cursors: {}, recent: {} }
+}
+
+export function parseState(raw: unknown): InboundState {
+  const s = emptyState()
+  if (!raw || typeof raw !== 'object') return s
+  const r = raw as Record<string, unknown>
+  if (r.processed && typeof r.processed === 'object') {
+    for (const [k, v] of Object.entries(r.processed)) if (typeof v === 'number' && v >= 0) s.processed[k] = v
+  }
+  if (r.cursors && typeof r.cursors === 'object') {
+    for (const [k, v] of Object.entries(r.cursors)) {
+      const c = v as Partial<Cursor> | null
+      if (c && typeof c.ino === 'number' && typeof c.off === 'number' && c.off >= 0) s.cursors[k] = { ino: c.ino, off: c.off }
+    }
+  }
+  if (r.recent && typeof r.recent === 'object') {
+    for (const [k, v] of Object.entries(r.recent)) if (Array.isArray(v)) s.recent[k] = v.filter(x => typeof x === 'string').slice(-RECENT_MAX)
+  }
+  return s
+}
+
+/** Remember a delivered item's key, keeping the newest RECENT_MAX. */
+export function remember(state: InboundState, tid: string, key: string): void {
+  if (!key) return
+  const list = (state.recent[tid] ??= [])
+  if (list.includes(key)) return
+  list.push(key)
+  if (list.length > RECENT_MAX) list.splice(0, list.length - RECENT_MAX)
+}
+
+/** What makes an item the same one again after a file was replaced (its place in the file is not). */
+export function itemKey(meta: Record<string, string>): string {
+  if (!meta.kind) return meta.id ?? ''
+  return `${meta.kind}:${meta.reply_to ?? meta.reaction_to ?? ''}:${meta.ts ?? ''}`
+}
+
+/** Byte offsets: the start of the `n`th non-blank line (0-based), or the end of the last whole line if there are fewer. */
+function offsetOfLine(io: Io, path: string, n: number, size: number): number {
+  const buf = io.read(path, 0, size)
+  let pos = 0
+  let count = 0
+  let lastWhole = 0
+  while (pos < buf.length) {
+    const nl = buf.indexOf(10, pos)
+    if (nl < 0) break
+    if (buf.subarray(pos, nl).toString('utf8').trim().length > 0) {
+      if (count === n) return pos
+      count++
+    }
+    lastWhole = nl + 1
+    pos = nl + 1
+  }
+  return lastWhole
+}
+
+/**
+ * The read position for a thread file. A thread with only an old line count is migrated here: the
+ * file is read once to find where that line starts. Returns the cursor (null when the file is gone)
+ * and whether the state changed.
+ */
+export function cursorFor(io: Io, dir: string, f: string, state: InboundState): { cursor: Cursor | null; changed: boolean } {
+  const tid = f.replace(/\.jsonl$/, '')
+  const path = join(dir, f)
+  const st = io.stat(path)
+  if (!st) return { cursor: null, changed: false }
+  const have = state.cursors[tid]
+  if (have) return { cursor: have, changed: false }
+  const n = state.processed[tid]
+  let off = 0
+  if (typeof n === 'number') off = offsetOfLine(io, path, n, st.size)
+  state.cursors[tid] = { ino: st.ino, off }
+  delete state.processed[tid]
+  return { cursor: state.cursors[tid]!, changed: true }
+}
+
+/** Parsed lines of a chunk, oldest first. Unparseable lines are null. */
+function parseChunkLines(buf: Buffer): unknown[] {
+  return buf
+    .toString('utf8')
+    .split('\n')
+    .filter(l => l.trim().length > 0)
+    .map(l => {
+      try {
+        return JSON.parse(l)
+      } catch {
+        return null
+      }
+    })
+}
+
+/**
+ * The lines above `before` that mention message `id` (the message itself, its reactions, its
+ * edits), oldest first, found by reading the file backwards in chunks until the message is found.
+ * Empty when the file has no such message.
+ */
+export function contextFor(io: Io, path: string, before: number, id: string): unknown[] {
+  const found: unknown[] = []
+  let end = before
+  let carry: Buffer = Buffer.alloc(0) // the start of a line whose end is already scanned
+  const mentions = (r: unknown): boolean => {
+    const o = r as { id?: unknown; target?: unknown; direction?: unknown } | null
+    return !!o && typeof o === 'object' && (o.target === id || (o.id === id && (o.direction === 'in' || o.direction === 'out')))
+  }
+  while (end > 0) {
+    const start = Math.max(0, end - BACK_CHUNK_BYTES)
+    const piece = Buffer.concat([io.read(path, start, end), carry])
+    end = start
+    let lines = piece
+    if (start > 0) {
+      const nl = piece.indexOf(10)
+      if (nl < 0) {
+        carry = piece
+        continue
+      }
+      carry = piece.subarray(0, nl + 1)
+      lines = piece.subarray(nl + 1)
+    } else carry = Buffer.alloc(0)
+    const recs = parseChunkLines(lines)
+    for (let i = recs.length - 1; i >= 0; i--) {
+      if (!mentions(recs[i])) continue
+      found.push(recs[i])
+      const o = recs[i] as { id?: unknown; direction?: unknown }
+      if (o.id === id && (o.direction === 'in' || o.direction === 'out')) return found.reverse()
+    }
+  }
+  return found.reverse()
+}
+
+/** Is `id` a message in the file? Reads backwards in chunks until it is found. */
+export function threadHasMessage(io: Io, path: string, id: string): boolean | null {
+  const st = io.stat(path)
+  if (!st) return null
+  const ctx = contextFor(io, path, st.size, id)
+  return ctx.some(r => {
+    const o = r as { id?: unknown; direction?: unknown }
+    return o.id === id && (o.direction === 'in' || o.direction === 'out')
+  })
+}
+
+/** Does any line above `before` contain `needle` (a raw search, read backwards)? */
+export function threadHasText(io: Io, path: string, needle: string): boolean {
+  const st = io.stat(path)
+  if (!st) return false
+  let end = st.size
+  let carry: Buffer = Buffer.alloc(0)
+  const marker = Buffer.from(needle)
+  while (end > 0) {
+    const start = Math.max(0, end - BACK_CHUNK_BYTES)
+    const piece = Buffer.concat([io.read(path, start, end), carry])
+    if (piece.includes(marker)) return true
+    carry = piece.subarray(0, Math.min(piece.length, marker.length - 1))
+    end = start
+  }
+  return false
+}
+
+export interface Inbound {
+  /** Byte offset where this item's line starts and where it ends (just past its newline). */
+  start: number
+  end: number
+  content: string
+  meta: Record<string, string>
+}
+
+/** The person fields of a sender, as envelope attributes (person_id, person, role). Only what parseSender kept: a person needs a valid id. */
+export function personMeta(s: Sender | undefined): Record<string, string> {
+  return { ...(s?.person_id ? { person_id: s.person_id } : {}), ...(s?.person ? { person: s.person } : {}), ...(s?.role ? { role: s.role } : {}), ...(s?.trust ? { trust: s.trust } : {}), ...(s?.agents?.length ? { agents: s.agents.join(',') } : {}) }
+}
+
+export interface NewInbound {
+  ino: number
+  /** Where reading stopped: just past the last whole line. */
+  end: number
+  items: Inbound[]
+  /** The file was replaced (smaller, or a new inode) and read again from the start. */
+  rescanned: boolean
+}
+
+/**
+ * The deliverable items of a thread file from its cursor on, reading only the bytes after it.
+ * An item whose key is in `recent` was delivered before (the file was replaced) and is left out.
+ */
+export function newInbound(
+  io: Io, dir: string, f: string, cur: Cursor, recent: readonly string[], log: (s: string) => void = () => {},
+): NewInbound | null {
+  const tid = f.replace(/\.jsonl$/, '')
+  const path = join(dir, f)
+  const st = io.stat(path)
+  if (!st) return null
+  const rescanned = st.ino !== cur.ino || st.size < cur.off
+  const from = rescanned ? 0 : cur.off
+  if (st.size === from) return { ino: st.ino, end: from, items: [], rescanned }
+  let buf = io.read(path, from, st.size)
+  const lastNl = buf.lastIndexOf(10)
+  if (lastNl < 0) return { ino: st.ino, end: from, items: [], rescanned } // a half-written line: wait for it
+  buf = buf.subarray(0, lastNl + 1)
+  const end = from + buf.length
+
+  // The lines, with where each starts.
+  const raw: { start: number; end: number; text: string }[] = []
+  let pos = 0
+  while (pos < buf.length) {
+    const nl = buf.indexOf(10, pos)
+    const text = buf.subarray(pos, nl).toString('utf8')
+    if (text.trim().length > 0) raw.push({ start: from + pos, end: from + nl + 1, text })
+    pos = nl + 1
+  }
+  const parsed = raw.map(l => {
+    try {
+      return JSON.parse(l.text) as unknown
+    } catch (e) {
+      log(`skipping unparseable line at byte ${l.start} in ${f}: ${e}`)
+      return null
+    }
+  })
+
+  // A human's reaction is delivered as a note at its line. It needs its target's text and what
+  // came before: the lines about that message above the new bytes, found by reading backwards.
+  const notes = new Map<number, { text: string; ts: string; target: string; sender: Record<string, unknown> }>()
+  if (raw.some(l => l.text.includes('"reaction"'))) {
+    const targets = new Set<string>()
+    for (const r of parsed) {
+      const o = r as { kind?: unknown; target?: unknown } | null
+      if (o && o.kind === 'reaction' && typeof o.target === 'string') targets.add(o.target)
+    }
+    const above: unknown[] = []
+    for (const t of targets) above.push(...contextFor(io, path, from, t))
+    const records = [...above, ...parsed.map(r => r ?? {})]
+    for (const d of reactionDeliveries(records, above.length)) notes.set(d.index - above.length, d)
+  }
+
+  const items: Inbound[] = []
+  for (let k = 0; k < raw.length; k++) {
+    const rec = parsed[k] as any
+    if (rec === null) continue
+    const { start, end: lend } = raw[k]!
+    const push = (content: string, meta: Record<string, string>) => {
+      if (recent.includes(itemKey(meta)) && itemKey(meta)) return
+      items.push({ start, end: lend, content, meta })
+    }
+    const note = notes.get(k)
+    if (note) {
+      const rs = parseSender(note.sender)
+      push(note.text, { id: `reaction-${note.target}-${start}`, ts: note.ts, thread: tid, kind: 'reaction', reaction_to: note.target, ...(rs?.device ? { device: rs.device } : {}), ...(rs?.via ? { via: rs.via } : {}), ...(rs?.auth ? { auth: rs.auth } : {}), ...(rs?.device_id ? { device_id: rs.device_id } : {}), ...personMeta(rs) })
+      continue
+    }
+    if (isEdit(rec)) {
+      const host = fromHost(rec)
+      push(hostNote(host) + editNote(rec.target, rec.text), { id: `edit-${rec.target}-${start}`, ts: String(rec.ts ?? ''), thread: tid, kind: 'edit', reply_to: rec.target, ...(host ? { from_host: host } : {}) })
+      continue
+    }
+    if (isDelete(rec)) {
+      const host = fromHost(rec)
+      push(hostNote(host) + deleteNote(rec.target), { id: `delete-${rec.target}-${start}`, ts: String(rec.ts ?? ''), thread: tid, kind: 'delete', reply_to: rec.target, ...(host ? { from_host: host } : {}) })
+      continue
+    }
+    if (rec?.direction !== 'in') continue // "out" lines are our own replies; reaction/edit/delete lines have no direction
+    const host = fromHost(rec)
+    const surface = parseSurface(rec.surface)
+    // Who sent it, as the server worked it out when the line was stored (lib/channels/sender.ts); cleaned again here.
+    // Where an outside app said it was written: claimed by that app, cleaned again here, kept apart from the sender's attributes.
+    const source = readSource(rec.source)
+    const sender = parseSender({ device: rec.device, via: rec.via, auth: rec.auth, device_id: rec.device_id, person_id: rec.person_id, person: rec.person, role: rec.role, trust: rec.trust, agents: rec.agents })
+    // A reply: the bot is told which message it answers, so it needs no lookup. The target is found
+    // above this line (its edits too), reading backwards, not by reading the whole thread.
+    let quote = ''
+    if (rec.replyTo !== undefined && typeof rec.replyTo === 'string') {
+      const inBatch = parsed.slice(0, k).filter(r => {
+        const o = r as { id?: unknown; target?: unknown } | null
+        return !!o && (o.id === rec.replyTo || o.target === rec.replyTo)
+      })
+      const above = contextFor(io, path, from, rec.replyTo)
+      quote = replyNoteFor(applyEditsToRecords([...above, ...inBatch]), rec)
+    }
+    push(hostNote(host) + quote + String(rec.text ?? ''), { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}), ...(surface ? { surface } : {}), ...(sender?.device ? { device: sender.device } : {}), ...(sender?.via ? { via: sender.via } : {}), ...(sender?.auth ? { auth: sender.auth } : {}), ...(sender?.device_id ? { device_id: sender.device_id } : {}), ...personMeta(sender), ...sourceMeta(source), ...(quote ? { reply_to: String(rec.replyTo) } : {}) })
+  }
+  return { ino: st.ino, end, items, rescanned }
+}
+
+/** The end of the last whole line of a file of `size` bytes (a half-written last line is left out). */
+export function wholeEnd(io: Io, path: string, size: number): number {
+  let end = size
+  while (end > 0) {
+    const start = Math.max(0, end - BACK_CHUNK_BYTES)
+    const nl = io.read(path, start, end).lastIndexOf(10)
+    if (nl >= 0) return start + nl + 1
+    end = start
+  }
+  return 0
+}
