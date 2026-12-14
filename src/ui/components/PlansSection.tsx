@@ -2,26 +2,62 @@
 // worth in dollars, and a week of the meter. The history comes from the tick's samples
 // (lib/claude/plan-meter.ts). Everything derived is an estimate and says what it rests on.
 
+import { useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import type { PlanMeterAccount } from '../api.ts'
 import { money } from '../format.ts'
+import { chartLabel, dayTicks, nearest, timeWindow, xFor, yFor, Y_GRID, Y_TICKS, type ChartBox, type MeterPoint } from '../plan-chart.ts'
 
 const pct = (n: number): string => `${Math.round(n * 10) / 10}%`
 
-/** A small line of the meter over the week, plain SVG. */
-export function Sparkline({ points }: { points: readonly { at: string; pct: number }[] }) {
+const W = 300, H = 120
+const BOX: ChartBox = { left: 28, right: 294, top: 8, bottom: 100 }
+const day = (t: number): string => new Date(t).toLocaleDateString(undefined, { weekday: 'short' })
+
+/** The meter over the week on a fixed 0-100% scale, with day labels, the next reset marked, and a readout on hover or touch. */
+export function Sparkline({ points, resetsAt = null }: { points: readonly MeterPoint[]; resetsAt?: string | null }) {
+  const [sel, setSel] = useState<MeterPoint | null>(null)
   if (points.length < 2) return <span className="text-xs text-dim">Not enough samples for a chart yet.</span>
-  const t0 = Date.parse(points[0]!.at)
-  const span = Math.max(1, Date.parse(points[points.length - 1]!.at) - t0)
-  // The y-axis is the data's own range (padded), so a week's climb reads as a climb, not a flat line on 0-100%.
-  const ys = points.map(p => Math.min(100, p.pct))
-  const lo = Math.max(0, Math.min(...ys) - 5), hi = Math.min(100, Math.max(...ys) + 5)
-  const yr = Math.max(1, hi - lo)
-  const xy = points.map(p => `${(((Date.parse(p.at) - t0) / span) * 200).toFixed(1)},${(38 - ((Math.min(100, p.pct) - lo) / yr) * 36).toFixed(1)}`).join(' ')
+  const win = timeWindow(points, resetsAt)
+  const x = (t: number) => xFor(t, win, BOX), y = (p: number) => yFor(p, BOX)
+  const line = points.map(p => `${x(Date.parse(p.at)).toFixed(1)},${y(p.pct).toFixed(1)}`).join(' ')
+  const reset = resetsAt ? Date.parse(resetsAt) : NaN
+  const showReset = Number.isFinite(reset) && reset >= win.t0 && reset <= win.t1
+  const pick = (e: React.PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    if (r.width === 0) return
+    const px = ((e.clientX - r.left) / r.width) * W
+    const f = Math.max(0, Math.min(1, (px - BOX.left) / (BOX.right - BOX.left)))
+    setSel(nearest(points, win.t0 + f * (win.t1 - win.t0)))
+  }
+  const sx = sel ? x(Date.parse(sel.at)) : 0
   return (
-    <svg viewBox="0 0 200 40" preserveAspectRatio="none" role="img" aria-label={`The 7-day meter over the last week, from ${Math.round(ys[0]!)}% to ${Math.round(ys[ys.length - 1]!)}%`} className="mt-2 h-12 w-full">
-      <polyline points={xy} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" className="text-accent-from" />
-    </svg>
+    <div>
+      <div className="h-4 text-xs font-mono text-dim" aria-live="polite">
+        {sel ? `${new Date(sel.at).toLocaleString(undefined, { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${pct(Math.min(100, sel.pct))}` : 'Touch the chart to read a point'}
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={chartLabel(points, resetsAt)} className="w-full touch-none select-none"
+        onPointerDown={pick} onPointerMove={pick} onPointerLeave={() => setSel(null)}>
+        {Y_GRID.map(g => <line key={g} x1={BOX.left} x2={BOX.right} y1={y(g)} y2={y(g)} stroke="var(--border-soft)" strokeWidth="1" />)}
+        {Y_TICKS.map(g => (<g key={g}>
+          <line x1={BOX.left} x2={BOX.right} y1={y(g)} y2={y(g)} stroke="var(--border)" strokeWidth="1" />
+          <text x={BOX.left - 4} y={y(g)} textAnchor="end" dominantBaseline="middle" fontSize="9" fill="var(--text-dim)">{g}%</text>
+        </g>))}
+        {dayTicks(win).map(t => (<g key={t}>
+          <line x1={x(t)} x2={x(t)} y1={BOX.bottom} y2={BOX.bottom + 3} stroke="var(--border-strong)" strokeWidth="1" />
+          <text x={x(t)} y={BOX.bottom + 12} textAnchor="middle" fontSize="9" fill="var(--text-dim)">{day(t)}</text>
+        </g>))}
+        {showReset && (<g>
+          <line x1={x(reset)} x2={x(reset)} y1={BOX.top} y2={BOX.bottom} stroke="var(--text-dim)" strokeWidth="1" strokeDasharray="3 3" />
+          <text x={x(reset) - 3} y={BOX.top + 8} textAnchor="end" fontSize="9" fill="var(--text-dim)">reset</text>
+        </g>)}
+        <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" className="text-accent-from" />
+        {sel && (<g>
+          <line x1={sx} x2={sx} y1={BOX.top} y2={BOX.bottom} stroke="var(--border-strong)" strokeWidth="1" />
+          <circle cx={sx} cy={y(sel.pct)} r="3" fill="currentColor" className="text-accent-from" />
+        </g>)}
+      </svg>
+    </div>
   )
 }
 
@@ -50,7 +86,7 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
             : <span className="text-dim">{a.calibrationNote ?? 'unknown'}</span>}
         </dd>
       </dl>
-      <div className="mt-2"><Sparkline points={a.spark} /></div>
+      <div className="mt-2"><Sparkline points={a.spark} resetsAt={a.resetsAt} /></div>
     </CardContent></Card>
   )
 }
