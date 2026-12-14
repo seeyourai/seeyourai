@@ -9,7 +9,7 @@ export type Dest = 'bots' | 'unread' | 'activity' | 'schedules' | 'other'
 
 export const DESTS: readonly { id: Dest; label: string; icon: string; href: string }[] = [
   { id: 'bots', label: 'Agents', icon: '💬', href: '/' },
-  { id: 'unread', label: 'Unread', icon: '🔔', href: '/unread' },
+  { id: 'unread', label: 'Recent', icon: '🔔', href: '/unread' },
   { id: 'activity', label: 'Activity', icon: '🕘', href: '/activity' },
   { id: 'schedules', label: 'Schedules', icon: '⏰', href: '/schedules' },
 ]
@@ -19,7 +19,7 @@ export const DESTS: readonly { id: Dest; label: string; icon: string; href: stri
 export const PAGES = [
   { id: 'home', path: '/', label: 'Agents', dest: 'bots' },
   { id: 'talk', path: '/talk', label: 'Talk', dest: 'bots' },
-  { id: 'unread', path: '/unread', label: 'Unread', dest: 'unread' },
+  { id: 'unread', path: '/unread', label: 'Recent', dest: 'unread' },
   { id: 'activity', path: '/activity', label: 'Activity', dest: 'activity' },
   { id: 'schedules', path: '/schedules', label: 'Schedules', dest: 'schedules' },
   { id: 'notifications', path: '/notifications', label: 'Notifications', dest: 'other' },

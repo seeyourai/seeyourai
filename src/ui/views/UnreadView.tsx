@@ -1,5 +1,5 @@
-// Unread (`/unread`): a quick glance at what the agents said that this device has not seen, newest
-// first, so nothing needs opening to find out. Each row is an agent's message (ui/unread-glance.ts);
+// Recent (`/unread`): a quick glance at what the agents said lately, newest first, so nothing needs
+// opening to find out. Unread ones are marked; read ones stay listed, quieter; "Unread only" narrows it. Each row is an agent's message (ui/unread-glance.ts);
 // a tap opens that agent's chat, which marks it read, and "Mark all read" does the same for all. What
 // counts as unread is the per-device mark Home and the menu use (chat-seen.ts), not a second one.
 
@@ -9,7 +9,7 @@ import { THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { api, type BotBrief, type ChatLine } from '../api.ts'
 import { deviceKV, markSeen, onSeen, seedSeen, totalUnread, unreadByBot } from '../chat-seen.ts'
 import { rowHref } from '../bot-list.ts'
-import { ago, botsWithUnread, GLANCE_READ, markAllRead, unreadRows, type GlanceRow } from '../unread-glance.ts'
+import { ago, botsWithRecent, botsWithUnread, GLANCE_PAGE, GLANCE_READ, markAllRead, readUnreadOnly, recentRows, RECENT_DAYS, writeUnreadOnly, type GlanceRow } from '../unread-glance.ts'
 import { useBots } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { useBotLabel } from '../useBotLabel.ts'
@@ -17,6 +17,7 @@ import { BotPicture } from '../components/BotPicture.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { Loading } from '../components/basics.tsx'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 
 /** The count of unread replies on this device, live (the sidebar row's badge). */
 export function useUnreadCount(): number {
@@ -41,7 +42,8 @@ function Row({ b, r, now }: { b: BotBrief; r: GlanceRow; now: number }) {
       <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
-          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">{name}</span>
+          {r.unread && <span aria-label="unread" className="size-2 flex-none self-center rounded-full bg-brand" data-testid="unread-dot" />}
+          <span className={`min-w-0 flex-1 truncate text-[14px] text-fg ${r.unread ? 'font-semibold' : 'font-normal'}`}>{name}</span>
           <span className="flex-none text-[12px] text-faint" title={new Date(r.ts).toLocaleString()}>{ago(r.ts, now)}</span>
         </span>
         <span className="mt-0.5 line-clamp-3 text-[14px] leading-[1.35] text-dim [overflow-wrap:anywhere]" data-testid="unread-preview">{r.preview}</span>
@@ -50,7 +52,7 @@ function Row({ b, r, now }: { b: BotBrief; r: GlanceRow; now: number }) {
   )
   const cls = 'flex min-h-14 items-start gap-3 border-t border-line-soft px-3.5 py-3 text-inherit first:border-t-0'
   return (
-    <li data-testid="unread-row">
+    <li data-testid="unread-row" data-unread={r.unread ? '1' : '0'} className={r.unread ? '' : 'opacity-70'}>
       {href
         ? <Link className={cls} to={href} onClick={() => { if (b.lastChat?.ts) markSeen(deviceKV, b.bot, b.lastChat.ts) }}>{inner}</Link>
         : <div className={cls}>{inner}</div>}
@@ -61,12 +63,15 @@ function Row({ b, r, now }: { b: BotBrief; r: GlanceRow; now: number }) {
 export function UnreadView() {
   const list = useBots()
   const [, tick] = useState(0)
+  const [only, setOnly] = useState(() => readUnreadOnly(deviceKV))
+  const [limit, setLimit] = useState(GLANCE_PAGE)
   useEffect(() => onSeen(() => tick(n => n + 1)), [])
   const bots = list.data?.bots ?? []
   const seen = list.data ? seedSeen(deviceKV, bots) : {}
   const by = unreadByBot(bots, seen)
-  const who = botsWithUnread(by)
-  // The key names what is read: these agents, as of their newest message.
+  const now = Date.now()
+  // Read: every agent with a message this week or anything unread. The key names what is read: these agents, as of their newest message.
+  const who = [...new Set([...botsWithRecent(bots, now), ...botsWithUnread(by)])].sort()
   const key = who.map(w => `${w}@${bots.find(b => b.bot === w)?.lastChat?.ts}`).join(',')
   const lines = useSharedPoll(`unread:${key}`, async () => {
     const got = await Promise.all(who.map(async w => [w, (await api.chatThread(w, THREAD, { limit: GLANCE_READ })).messages] as const))
@@ -75,29 +80,39 @@ export function UnreadView() {
 
   if (!list.data) return <Loading />
   const count = totalUnread(by)
-  const rows = unreadRows(lines.data ?? {}, seen)
-  // The heading counts the messages listed (the menu's count is replies per agent, which can include one the mark already covers).
-  const shown = lines.data ? rows.length : count
+  const all = recentRows(lines.data ?? {}, seen, { unreadOnly: only, since: now - RECENT_DAYS * 86_400_000 })
+  const rows = all.slice(0, limit)
+  // The heading counts the unread messages listed (the menu's count is replies per agent, which can include one the mark already covers).
+  const shown = lines.data ? all.filter(r => r.unread).length : count
   const byName = new Map(bots.map(b => [b.bot, b]))
-  const now = Date.now()
+  const toggle = (on: boolean) => { setOnly(on); setLimit(GLANCE_PAGE); writeUnreadOnly(deviceKV, on) }
   return (
     <div className="mx-auto w-full max-w-[640px]" data-testid="unread">
       <div className="ph mb-2 flex items-center gap-2">
-        <h1 className="flex-1">Unread{shown > 0 && <span className="unread ml-2 align-middle" data-testid="unread-count">{shown}</span>}</h1>
+        <h1 className="flex-1">Recent{shown > 0 && <span className="unread ml-2 align-middle" data-testid="unread-count">{shown}</span>}</h1>
         {count > 0 && (
           <Button variant="outline" size="sm" className="max-desk:h-11" onClick={() => markAllRead(deviceKV, bots)} data-testid="unread-mark-all">
             <CheckCheckIcon aria-hidden /> Mark all read
           </Button>
         )}
       </div>
-      {count === 0
-        ? <div className="empty" data-testid="unread-empty">All caught up</div>
-        : !lines.data ? <Loading />
-        : (
-          <ul className="botlist m-0 list-none p-0" aria-label="Unread messages">
-            {rows.map(r => { const b = byName.get(r.bot); return b ? <Row key={`${r.bot}/${r.id}`} b={b} r={r} now={now} /> : null })}
-          </ul>
-        )}
+      <label className="mb-2 flex min-h-9 items-center gap-2 text-[14px] text-dim">
+        <Switch checked={only} onCheckedChange={toggle} aria-label="Unread only" data-testid="unread-only" />
+        Unread only
+      </label>
+      {!lines.data && who.length > 0 ? <Loading />
+        : rows.length === 0
+          ? <div className="empty" data-testid="unread-empty">{only ? 'All caught up' : 'Nothing recent'}</div>
+          : (
+            <>
+              <ul className="botlist m-0 list-none p-0" aria-label="Recent messages">
+                {rows.map(r => { const b = byName.get(r.bot); return b ? <Row key={`${r.bot}/${r.id}`} b={b} r={r} now={now} /> : null })}
+              </ul>
+              {all.length > limit && (
+                <Button variant="outline" size="sm" className="mx-auto mt-3 flex max-desk:h-11" onClick={() => setLimit(n => n + GLANCE_PAGE)} data-testid="unread-more">Show more</Button>
+              )}
+            </>
+          )}
     </div>
   )
 }
