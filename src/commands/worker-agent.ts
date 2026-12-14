@@ -23,7 +23,7 @@ import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { digest, timingSafeEqual } from '../lib/access/auth-store.ts'
 import { assets, compiledBinary } from '../lib/core/assets.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
-import { createNodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
+import { createNodeIdentifier, sameOwner, type Tailnet } from '../lib/access/host-credential.ts'
 import { newWorkerKeys, parseJoinLink, peekCert, pinFingerprint, pinnedTls, probeCert, signWorkerRequest, workerUrl, DEFAULT_WORKER_PORT } from '../lib/jobs/worker-trust.ts'
 import { normalizeShortCode } from '../lib/jobs/worker-tokens.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
@@ -341,9 +341,12 @@ async function pinPrimary(u: URL, d: Pick<JoinDeps, 'tailnet' | 'resolve'>): Pro
   if (!ip) return { error: `cannot find the address of ${host}` }
   const who = await createNodeIdentifier(d.tailnet)(ip)
   if (!who) {
-    // `answered`: Tailscale did name a machine at this address, but not one that passes the owner checks (another machine now holds it), as against a lookup that failed.
-    const named = await d.tailnet.whois(ip).catch(() => null)
-    return { error: `${host} (${ip}) is not one of your own untagged computers on this tailnet (or Tailscale is not running here)`, ...(named?.ips.includes(ip) ? { answered: true as const } : {}) }
+    // `answered`: Tailscale did name a machine at this address, and it fails the owner checks (someone else's, or tagged), as against a
+    // lookup that failed. Two lookups stand behind `who` (that machine, and this one): one that was slow says nothing about the other
+    // machine, so without both answers it is only unknown, and the worker asks again instead of ending its jobs.
+    const [named, me] = await Promise.all([d.tailnet.whois(ip).catch(() => null), d.tailnet.status().then(s => s?.self ?? null, () => null)])
+    const another = !!named?.ips.includes(ip) && (named.tagged || (!!me && !sameOwner(named, me)))
+    return { error: `${host} (${ip}) is not one of your own untagged computers on this tailnet (or Tailscale is not running here)`, ...(another ? { answered: true as const } : {}) }
   }
   if (who.node.nodeId === who.me.nodeId) return { error: `${host} is this computer: a worker joins another one`, answered: true }
   return { ip, nodeId: who.node.nodeId }
@@ -1700,9 +1703,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     child.stderr.on('data', (c: string) => { stderrTail = (stderrTail + c).slice(-2000) })
 
     // Told to stop (Ctrl-C, the service stopping): the job goes first, never left running.
-    const onAbort = () => { if (persistent && !killedFor) workerStopped = true; kill('cancel') }
+    const onAbort = () => { if (!killedFor) workerStopped = true; kill('cancel') }
     d.signal?.addEventListener('abort', onAbort)
-    if (d.signal?.aborted) { if (persistent) workerStopped = true; kill('cancel') }
+    if (d.signal?.aborted) onAbort()
     const started = now()
     await setup.stop() // the run's own beat takes over
     const stopBeat = (d.beat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => {
@@ -1758,7 +1761,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       // An instance is not judged by output: ended on purpose = cancelled, lost or crashed = failed, a clean exit = done.
       const status = persistent
         ? (killedFor ? (killedFor === 'lost' || killedFor === 'guard' ? 'failed' : 'cancelled') : code === 0 ? 'done' : 'failed')
-        : killedFor ? (killedFor === 'timeout' || killedFor === 'guard' ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
+        // The worker itself stopped: nobody cancelled this job, so it failed, and whoever asked is told.
+        : killedFor ? (killedFor === 'timeout' || killedFor === 'guard' || workerStopped ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
       const tail = redactSecrets(stderrTail.trim().slice(-500), [secret])
       const failMsg = code !== 0
         ? `${harness} exited ${code ?? 'abnormally'}${tail ? `: ${tail}` : ''}`
@@ -1832,6 +1836,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const reason = status === 'done' ? undefined
         : persistent && killedFor === 'lost' ? 'the instance lost its connection to the primary'
         : persistent && workerStopped ? 'the worker stopped, so the instance ended'
+        : workerStopped ? 'the worker stopped while the job ran (nobody cancelled it)'
         : killedFor === 'guard' ? guardWhy
         : killedFor === 'timeout' ? `timed out after ${job.timeoutSec}s`
         : killedFor ? undefined

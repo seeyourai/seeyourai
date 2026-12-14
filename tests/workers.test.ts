@@ -2207,6 +2207,20 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
     })
   }, 30_000)
 
+  test('a worker that stops while a job runs ends it as failed and says why: nobody cancelled it', async () => {
+    await withPair(async h => {
+      await enrolPair(h)
+      expect(await h.job(['run', '--on', 'worker-box', '--detach', 'HANG please'])).toBe(0)
+      const id = h.out.join('').trim()
+      const ac = new AbortController()
+      const w = h.start({ signal: ac.signal })
+      await w.until('reported')
+      ac.abort()
+      expect(await w.done).toEqual({ stopped: 'signal' })
+      expect(await h.jobs.get(id)).toMatchObject({ status: 'failed', reason: 'the worker stopped while the job ran (nobody cancelled it)' })
+    })
+  }, 30_000)
+
   test('revoke stops the worker mid-job and ends the job as failed', async () => {
     await withPair(async h => {
       await enrolPair(h)
