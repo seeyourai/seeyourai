@@ -5,7 +5,7 @@
 // so nothing sleeps. The last test runs it through a real daemon, signed in with a PIN.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createChatFeed, FEED_HELD_SCAN_MS, FEED_RING, FEED_TEXT_CHARS, feedItemOf, parseCursor, type ChatFeed } from '../src/commands/chat-feed.ts'
@@ -244,6 +244,53 @@ describe('the feed', () => {
     h.feed.stop()
     expect(h.watchers.size).toBe(0)
     expect(h.feed.stats().running).toBe(false)
+  })
+})
+
+describe('the feed with archives (a thread file that rolled into <id>.archive/)', () => {
+  /** What a roll does: the live file is renamed into the archive folder, and a fresh live file takes the next line. */
+  function roll(bot: string, thread: string, month: string, next: string) {
+    const live = join(dirOf(bot), `${thread}.jsonl`)
+    mkdirSync(join(dirOf(bot), `${thread}.archive`), { recursive: true })
+    renameSync(live, join(dirOf(bot), `${thread}.archive`, `${month}.jsonl`))
+    writeFileSync(live, next)
+  }
+
+  test('the archive folder is not a thread, and an old archive is never read', async () => {
+    mkdirSync(join(dirOf('helperbot'), 'voice.archive'), { recursive: true })
+    writeFileSync(join(dirOf('helperbot'), 'voice.archive', '2026-10.jsonl'), line('out', 'ancient'))
+    write('helperbot', 'voice', line('out', 'before'))
+    const { feed, changed } = track(harness())
+    const { cursor } = await feed.read({})
+    write('helperbot', 'voice', line('out', 'new'))
+    changed('helperbot', 'voice')
+    expect((await feed.read({ cursor })).items.map(i => i.text)).toEqual(['new'])
+  })
+
+  test('a roll loses nothing and repeats nothing: the rest of the old file, then the new file from its start', async () => {
+    write('helperbot', 'voice', line('out', 'read before'))
+    const { feed, changed } = track(harness())
+    const { cursor } = await feed.read({})
+    // Written to the old file, not yet seen by the feed, then the roll, then the first line of the new month.
+    write('helperbot', 'voice', line('out', 'last of the old month'))
+    roll('helperbot', 'voice', '2026-12', line('out', 'first of the new month'))
+    changed('helperbot', 'voice')
+    expect((await feed.read({ cursor })).items.map(i => i.text)).toEqual(['last of the old month', 'first of the new month'])
+    const again = await feed.read({ cursor: 'e1.2' })
+    expect(again.items).toEqual([])
+    write('helperbot', 'voice', line('out', 'later'))
+    changed('helperbot', 'voice')
+    expect((await feed.read({ cursor: 'e1.2' })).items.map(i => i.text)).toEqual(['later'])
+  })
+
+  test('a backfill after a restart reaches into the newest archive when the live file is short', async () => {
+    const old = line('out', 'in the archive')
+    const since = (JSON.parse(old) as { ts: string }).ts
+    write('helperbot', 'voice', old + line('out', 'also in the archive'))
+    roll('helperbot', 'voice', '2026-12', line('out', 'in the live file'))
+    const { feed } = track(harness())
+    const r = await feed.read({ cursor: 'old.7', since })
+    expect(r.items.map(i => i.text)).toEqual(['also in the archive', 'in the live file'])
   })
 })
 

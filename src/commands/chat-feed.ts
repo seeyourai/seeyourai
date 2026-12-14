@@ -45,6 +45,7 @@ import { watchOffThread } from '../lib/core/off-thread-watch.ts'
 import { splitMarkers, stripMarkers } from '../lib/channels/chat-markers.ts'
 import { APP_THREAD } from './app-api.ts'
 import { chatDir, HIDDEN_THREADS, threadsDir } from './chat.ts'
+import { archiveFilesSync } from '../lib/core/segments.ts'
 import { PERMISSIONS_FILE } from '../lib/channels/permission-log.ts'
 import { noticeHref, shortPreview, terminalText, type PermissionEventKind } from '../lib/channels/permission-notice.ts'
 import { agentRelays, createPermissionWatch, type PermissionEvent, type PermissionWatch } from './permission-watch.ts'
@@ -206,7 +207,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
   const epoch = d.epoch ?? randomBytes(6).toString('hex')
   const log = d.log ?? (() => {})
 
-  interface Bot { name: string; dir: string; handle: WatchHandle | null; permHandle?: WatchHandle | null; offsets: Map<string, number> }
+  interface Bot { name: string; dir: string; handle: WatchHandle | null; permHandle?: WatchHandle | null; offsets: Map<string, number>; inos: Map<string, number> }
   const bots = new Map<string, Bot>()
   const ring: FeedItem[] = []
   let seq = 0
@@ -222,6 +223,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
     try { return readdirSync(dir).filter(f => f.endsWith('.jsonl') && !f.startsWith('.')) } catch { return [] }
   }
   const sizeOf = (p: string): number | null => { try { return statSync(p).size } catch { return null } }
+  const inoOf = (p: string): number | null => { try { return statSync(p).ino } catch { return null } }
 
   function push(item: Omit<FeedItem, 'seq'>): void {
     ring.push({ ...item, seq: ++seq })
@@ -231,30 +233,54 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
   /** Read what was appended to one thread file since its offset. */
   function readFile(b: Bot, file: string): boolean {
     const path = join(b.dir, file)
-    const size = sizeOf(path)
-    if (size === null) { b.offsets.delete(file); return false }
+    const st = (() => { try { const x = statSync(path); return { size: x.size, ino: x.ino } } catch { return null } })()
+    if (st === null) { b.offsets.delete(file); b.inos.delete(file); return false }
+    let added = false
+    // A new inode is a live file that rolled into an archive (docs/design/history-at-scale.md 2.2): the
+    // newest archive has the rest of what the old file held after our offset, and the new file is read from 0.
+    const was = b.inos.get(file)
+    if (was !== undefined && was !== st.ino && b.offsets.has(file)) {
+      const archives = archiveFilesSync(path)
+      const newest = archives.at(-1)
+      const from = b.offsets.get(file)!
+      if (newest) added = readRange(b, file, newest, from, sizeOf(newest) ?? 0, false).added
+      b.offsets.set(file, 0)
+    }
+    b.inos.set(file, st.ino)
     const from = b.offsets.get(file) ?? 0 // a file new since the baseline is read from its start
-    if (size < from) { b.offsets.set(file, size); return false } // shrank or replaced: start again at its end
-    if (size === from) return false
+    if (st.size < from) { b.offsets.set(file, st.size); return added } // shrank or replaced: start again at its end
+    if (st.size === from) return added
+    const r = readRange(b, file, path, from, st.size, true)
+    if (r.next !== null) b.offsets.set(file, r.next)
+    return r.added || added
+  }
+
+  /**
+   * Feed the whole lines of path[from, size) (at most FEED_READ_MAX of them, the newest) to the ring.
+   * `next` is the offset after the last whole line (null when nothing could be read); `added`
+   * says whether any item was pushed. `keepPartial`: set the offset when only a partial line was in reach.
+   */
+  function readRange(b: Bot, file: string, path: string, from: number, size: number, keepPartial: boolean): { next: number | null; added: boolean } {
+    const none = { next: null, added: false }
+    if (size <= from) return none
     let start = from
     let skipFirst = false
     if (size - from > FEED_READ_MAX) { start = size - FEED_READ_MAX; skipFirst = true }
     const buf = Buffer.allocUnsafe(size - start)
     let fd: number
-    try { fd = openSync(path, 'r') } catch { return false }
-    try { readSync(fd, buf, 0, buf.length, start) } catch { return false } finally { closeSync(fd) }
+    try { fd = openSync(path, 'r') } catch { return none }
+    try { readSync(fd, buf, 0, buf.length, start) } catch { return none } finally { closeSync(fd) }
     // Only whole lines: a line still being written is read next time, from its start.
     const lastNl = buf.lastIndexOf(0x0a)
-    if (lastNl < 0) { if (skipFirst) b.offsets.set(file, size); return false }
+    if (lastNl < 0) { if (skipFirst && keepPartial) b.offsets.set(file, size); return none }
     let text = buf.subarray(0, lastNl + 1).toString('utf8')
     if (skipFirst) text = text.slice(text.indexOf('\n') + 1)
-    b.offsets.set(file, start + lastNl + 1)
     let added = false
     for (const rec of parseLines(text)) {
       const item = feedItemOf(b.name, threadOf(file), rec)
       if (item) { push(item); added = true }
     }
-    return added
+    return { next: start + lastNl + 1, added }
   }
 
   function wake(): void {
@@ -286,8 +312,8 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
       }
       known?.handle?.close()
       known?.permHandle?.close()
-      const b: Bot = { name, dir, handle: null, offsets: new Map() }
-      for (const f of listFiles(dir)) b.offsets.set(f, sizeOf(join(dir, f)) ?? 0)
+      const b: Bot = { name, dir, handle: null, offsets: new Map(), inos: new Map() }
+      for (const f of listFiles(dir)) { b.offsets.set(f, sizeOf(join(dir, f)) ?? 0); const i = inoOf(join(dir, f)); if (i !== null) b.inos.set(f, i) }
       b.handle = watch(dir, n => onEvent(b, n))
       watchPerm(b)
       bots.set(name, b)
@@ -388,13 +414,18 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
         let mtime = 0
         try { mtime = statSync(join(b.dir, f)).mtimeMs } catch { continue }
         if (mtime < sinceMs) continue
-        const t = readTail(join(b.dir, f), FEED_BACKFILL_BYTES)
-        if (!t) continue
-        const lines = t.text.split('\n')
-        if (t.truncated) lines.shift()
-        for (const rec of parseLines(lines.join('\n'))) {
-          const item = feedItemOf(b.name, threadOf(f), rec)
-          if (item && Date.parse(item.ts) > sinceMs) found.push(item)
+        // The live file, and when all of it fits (a thread that just rolled) the newest archive's end too.
+        const live = join(b.dir, f)
+        for (const path of [live, ...(archiveFilesSync(live).slice(-1))]) {
+          const t = readTail(path, FEED_BACKFILL_BYTES)
+          if (!t) continue
+          const lines = t.text.split('\n')
+          if (t.truncated) lines.shift()
+          for (const rec of parseLines(lines.join('\n'))) {
+            const item = feedItemOf(b.name, threadOf(f), rec)
+            if (item && Date.parse(item.ts) > sinceMs) found.push(item)
+          }
+          if (t.truncated) break
         }
       }
     }
