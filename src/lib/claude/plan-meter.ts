@@ -238,11 +238,18 @@ const safeComputer = (c: string): boolean => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 /** Buckets from another machine, kept only if well formed: a bucket start that is a multiple of 10 minutes within the
  *  retention window, a finite cost between 0 and 100000, at most MAX_WIRE_BUCKETS of them. */
 export function parseWireBuckets(value: unknown, now = Date.now()): CostBuckets {
+  return parseBuckets(value, now, MAX_WIRE_BUCKETS)
+}
+
+/** The stored file holds up to the whole retention window (a bucket every 10 minutes), not just one request's worth. */
+export const MAX_STORED_BUCKETS = RETENTION_DAYS * 144
+
+function parseBuckets(value: unknown, now: number, cap: number): CostBuckets {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   const out: CostBuckets = {}
   let n = 0
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (n >= MAX_WIRE_BUCKETS) break
+    if (n >= cap) break
     const start = /^\d{1,15}$/.test(k) ? Number(k) : NaN
     if (!Number.isFinite(start) || start % BUCKET_MS !== 0 || start < now - RETENTION_DAYS * DAY_MS || start > now + 3_600_000) continue
     if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100_000) continue
@@ -272,7 +279,7 @@ export function readRemoteBuckets(home: string, now = Date.now()): Record<string
   for (const f of names) {
     const computer = f.replace(/\.json$/, '')
     if (!f.endsWith('.json') || !safeComputer(computer)) continue
-    try { out[computer] = parseWireBuckets(JSON.parse(readFileSync(join(costsDir(home), f), 'utf8')), now) } catch { /* torn or foreign file */ }
+    try { out[computer] = parseBuckets(JSON.parse(readFileSync(join(costsDir(home), f), 'utf8')), now, MAX_STORED_BUCKETS) } catch { /* torn or foreign file */ }
   }
   return out
 }

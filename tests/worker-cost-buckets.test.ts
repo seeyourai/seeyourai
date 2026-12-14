@@ -45,6 +45,19 @@ describe('record and read per worker', () => {
   })
 })
 
+describe('a stored file longer than one request', () => {
+  test('is read whole and keeps taking new buckets after 450', () => {
+    const home = mkdtempSync('buckets-')
+    const t = Math.floor(NOW / B) * B
+    for (let i = 0; i < 3; i++) recordRemoteBuckets(home, 'demo-linux', flat(t - (i + 1) * 400 * B, t - i * 400 * B + B), NOW)
+    expect(Object.keys(readRemoteBuckets(home, NOW)['demo-linux']!).length).toBeGreaterThan(MAX_WIRE_BUCKETS)
+    recordRemoteBuckets(home, 'demo-linux', { [String(t)]: 7 }, NOW)
+    const got = readRemoteBuckets(home, NOW)['demo-linux']!
+    expect(got[String(t)]).toBe(7)
+    expect(got[String(t - 1200 * B)]).toBe(1)
+  })
+})
+
 describe('bucketsToSend', () => {
   test('only buckets from the last one sent on, oldest first, capped', () => {
     const b = flat(NOW - 5 * 86_400_000, NOW)
