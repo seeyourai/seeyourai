@@ -2,7 +2,7 @@
 // messages lie in the thread files; the files stay the truth. Temp homes and invented data only.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
@@ -438,5 +438,27 @@ describe('a rebuild that fails in part says so', () => {
     expect(r.indexed).toBe(1)
     expect(r.failed).toEqual([gone])
     expect(r.messages).toBe(5)
+  })
+})
+
+describe('one unreadable file does not stop the others', () => {
+  const asRoot = typeof process.getuid === 'function' && process.getuid() === 0
+  const unreadable = (home: string): string => {
+    const bad = fixture(home, 'bad', 3)
+    chmodSync(bad, 0o000)
+    return bad
+  }
+
+  test.skipIf(asRoot)('rebuild with an unreadable file finishes: failed=1, indexed=1, no throw', async () => {
+    const home = newHome()
+    const bad = unreadable(home)
+    const ok = fixture(home, 't1', 5)
+    const index = new HistoryIndex(home, { throttleMs: 0 })
+    try {
+      const r = await index.rebuild([bad, ok])
+      expect(r.failed).toEqual([bad])
+      expect(r.indexed).toBe(1)
+      expect(r.messages).toBe(5)
+    } finally { index.close(); chmodSync(bad, 0o600) }
   })
 })

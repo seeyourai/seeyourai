@@ -425,7 +425,9 @@ export class HistoryIndex {
       if (this.failed.has(f)) failed.push(f)
       progress?.(f, ++i, ordered.length)
     }
-    const messages = (db.query('SELECT count(*) AS n FROM messages').get() as { n: number }).n
+    // The handle may have been closed and reopened by a failed catch-up: ask the current one.
+    let messages = 0
+    try { messages = ((this.open()?.query('SELECT count(*) AS n FROM messages').get() as { n: number } | undefined)?.n) ?? 0 } catch { /* reported by failed */ }
     return { sources: ordered.length, indexed: ordered.length - failed.length, failed, messages }
   }
 
