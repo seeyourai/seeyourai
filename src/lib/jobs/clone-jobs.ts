@@ -111,3 +111,26 @@ export function cloneJobReader(home: string): () => Promise<Job[]> {
     return out
   }
 }
+
+/** Every job record, finished ones remembered (their files no longer change). For reports that need a job's worker, whether or not it is a clone. */
+export function allJobsReader(home: string): () => Promise<Job[]> {
+  const finished = new Map<string, Job>()
+  return async () => {
+    const out: Job[] = []
+    const names = await readdir(jobsFolder(home)).catch(() => [] as string[])
+    const present = new Set<string>()
+    for (const n of names) {
+      const m = /^(j-[a-z0-9]{6,32})\.json$/.exec(n)
+      if (!m) continue
+      present.add(m[1]!)
+      const fin = finished.get(m[1]!)
+      if (fin) { out.push(fin); continue }
+      const j = await readFile(join(jobsFolder(home), n), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
+      if (!j || typeof j.id !== 'string') continue
+      out.push(j)
+      if (isFinal(j.status)) finished.set(m[1]!, j)
+    }
+    for (const id of finished.keys()) if (!present.has(id)) finished.delete(id)
+    return out
+  }
+}

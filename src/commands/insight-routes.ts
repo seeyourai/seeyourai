@@ -296,6 +296,18 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       return failed(err)
     }
   }
+  // The last N hours by what started each turn, by card and by where it ran (commands/usage-window.ts). ?hours= (default 24, at most 720).
+  if (url.pathname === '/api/usage/window') {
+    try {
+      const known = (await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir }))
+      const hours = Math.min(720, Math.max(0.1, Number(url.searchParams.get('hours')) || 24))
+      const { gatherWindow } = await import('./usage-window.ts')
+      const { allJobsReader } = await import('../lib/jobs/clone-jobs.ts')
+      return Response.json(await gatherWindow({ hours, bots: known, jobs: allJobsReader(homeOf(o)) }), nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
   if (url.pathname === '/api/usage') {
     try {
       const known = (await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir }))

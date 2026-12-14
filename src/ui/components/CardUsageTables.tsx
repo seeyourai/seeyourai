@@ -73,7 +73,7 @@ export function WhereTables({ report }: { report: CardUsageReport }) {
             {a.places.map(p => (
               <li key={p.label} className="flex flex-wrap items-baseline gap-x-2" title={`${compact(tokensOf(p.tokens))} tokens`}>
                 <span>{p.label}{p.subagentUsd ? <span className="text-dim"> (incl. sub-agents {money(p.subagentUsd)})</span> : null}</span>
-                <span className="ml-auto font-mono">{p.costUsd === null ? 'n/a' : money(p.costUsd)}</span>
+                <span className="ml-auto font-mono">{p.costUsd === null ? 'n/a' : `${p.approxUsd ? '≈ ' : ''}${money(p.costUsd)}`}</span>
               </li>
             ))}
           </ul>
@@ -161,7 +161,7 @@ export function SessionTables({ report }: { report: CardUsageReport }) {
         <Card key={`${s.agent}:${s.id}`}><CardContent data-testid="session-block">
           <div className="mb-1 flex items-baseline justify-between gap-2">
             <span className="font-mono text-xs font-semibold">{s.agent} · {s.id}</span>
-            <span className="font-mono text-xs" title={`${compact(s.totalTokens)} tokens`}>{s.costUsd === null ? 'n/a' : money(s.costUsd)}</span>
+            <span className="font-mono text-xs" title={`${compact(s.totalTokens)} tokens`}>{s.costUsd === null ? 'n/a' : `${s.approxUsd ? '≈ ' : ''}${money(s.costUsd)}`}</span>
           </div>
           <div className="mb-2 text-xs text-dim">
             {s.label.slice(s.id.length + 3)} · {day(s.started)} to {day(s.lastActive)}{s.costPerDayUsd !== null ? ` · ${money(s.costPerDayUsd)}/day` : ''}{s.subagentUsd ? ` · incl. sub-agents ${money(s.subagentUsd)}` : ''}

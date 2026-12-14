@@ -8,19 +8,32 @@ import { grokLimits, formatGrokLimits } from '../lib/harness/grok-limits.ts'
 import { codexLimits, formatCodexLimits } from '../lib/harness/codex-limits.ts'
 import { planAdvice } from '../lib/claude/plan-advice.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
+import { formatWindowText, windowHours, WINDOW_BYS, type WindowBy } from '../lib/bot/usage-window.ts'
 import { gatherUsage, formatUsageText } from '../commands/usage.ts'
 import { SEEYOURAI_HOME, SELF_RUN } from './context.ts'
 import type { Command } from './command.ts'
 
 const usage: Command = {
   name: 'usage',
-  help: ['  seeyourai usage [--json]             [whole computer] per-agent token usage + equivalent API cost (from Claude Code logs)'],
+  help: [
+    '  seeyourai usage [--json]             [whole computer] per-agent token usage + equivalent API cost (from Claude Code logs)',
+    '  seeyourai usage --since 24h [--by trigger|card|where] [--json]   [whole computer] the last N hours: what started each turn, which cards, where it ran, each with its cost and share',
+  ],
   run: cmdUsage,
 }
 
 async function cmdUsage(args: string[]): Promise<void> {
-  const { values, bools } = parseArgs(args, { valueFlags: ['bots-dir'], boolFlags: ['json'] })
+  const { values, bools } = parseArgs(args, { valueFlags: ['bots-dir', 'since', 'by'], boolFlags: ['json'] })
   const bots = await botRefs({ botsDir: values['bots-dir'], seeyouraiHome: SEEYOURAI_HOME, includeDeclared: true })
+  if (values.since || values.by) {
+    const by = (values.by ?? 'trigger') as WindowBy
+    if (!WINDOW_BYS.includes(by)) throw new Error(`--by is one of ${WINDOW_BYS.join(', ')} (got '${values.by}')`)
+    const { gatherWindow } = await import('../commands/usage-window.ts')
+    const { allJobsReader } = await import('../lib/jobs/clone-jobs.ts')
+    const report = await gatherWindow({ hours: windowHours(values.since ?? '24h'), bots: bots.map(b => ({ name: b.name, dir: b.dir })), jobs: allJobsReader(SEEYOURAI_HOME) })
+    process.stdout.write((bools.json ? JSON.stringify(report, null, 2) : formatWindowText(report, by)) + '\n')
+    return
+  }
   const usage = await gatherUsage({ bots: bots.map(b => ({ name: b.name, dir: b.dir })) })
   process.stdout.write((bools.json ? JSON.stringify(usage, null, 2) : formatUsageText(usage)) + '\n')
 }
