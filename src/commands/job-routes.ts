@@ -17,6 +17,8 @@
 //   POST /api/jobs/<id>/answer {text, question?, bot?}     answers a blocked job's question
 //   POST /api/jobs/<id>/fetch {into}                       owner session only: land a repo job's commits as branch job/<id> in that checkout (what `job fetch` does)
 //   POST /api/worker/jobs/<id>/bundle (x-job-key, x-commits)  raw git bundle of a repo job's commits, before finish
+//   POST /api/worker/jobs/<id>/file?name=<name> (x-job-key)   raw bytes of one file the job brings back, before finish (lib/jobs/job-outputs.ts)
+//   GET  /api/jobs/<id>/files/<name>[?download=1]           a file a job brought back: pictures and videos as themselves, everything else as a download
 //   GET  /api/workers   and, for the owner's full signed-in session only (a bot, this machine's
 //   programs and a limited device must not grant trust):
 //   POST /api/workers/invite {name} → {link, command, expiresAt}
@@ -35,7 +37,8 @@ import { localTailnet, type NodeIdentifier, type Tailnet } from '../lib/access/h
 import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
 import { botEnvPath, botRefs, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { LEAD_KEY } from '../lib/bot/lead-bot.ts'
-import { readFile } from 'node:fs/promises'
+import { open, readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
 import { agentAllowsJobsFrom, findJobApiKey } from '../lib/jobs/job-key.ts'
@@ -84,6 +87,8 @@ import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT } from '../
 import type { LocalJobRunner } from './local-jobs.ts'
 import { capacityHeader, capacityWords, cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, workerSlots } from '../lib/jobs/worker-tokens.ts'
 import { BUNDLE_MAX_BYTES, fetchJobBundle, jobBundlePath } from '../lib/jobs/job-bundle.ts'
+import { checkOutputName, jobOutputPath, OUTPUT_LIMITS, servedType, shownKind, sizeWords } from '../lib/jobs/job-outputs.ts'
+import { contentDisposition, parseRange } from './chat.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { TERMINAL_REFUSAL_TEXT, terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { brainChangeRoutes, isBrainChangePath, type BrainChangeOpts } from './brain-changes-routes.ts'
@@ -291,6 +296,8 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.package ? { package: { sha256: got.job.package.sha256, files: got.job.package.files, bytes: got.job.package.bytes } } : {}),
         ...(got.job.instance ? { instance: got.job.instance, lifetime: 'open' } : {}),
         ...(got.job.steerable ? { steerable: true } : {}),
+        // This computer keeps files a one-shot job brings back (lib/jobs/job-outputs.ts): the worker makes the folder and tells the job. An older worker ignores it.
+        ...(got.job.instance ? {} : { files: true }),
       },
     }, { headers: { ...nostore.headers, ...told } })
   }
@@ -365,7 +372,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.workerCommands.finish(cm[1]!, worker, enrollment, { nonce: b.nonce, ok: b.ok, result: b.result, error: b.error, auditWriteFailed: b.auditWriteFailed })
     return r.ok ? Response.json({ ok: true, status: r.command.status }, nostore) : no(r.error, r.status)
   }
-  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package|tool|inbox|bundle)$/.exec(p)
+  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package|tool|inbox|bundle|file)$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return null
   if (m[2] === 'inbox') {
     if (req.method !== 'GET') return no('GET only', 405)
@@ -390,6 +397,20 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.jobs.putBundle(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')))
     return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
   }
+  if (m[2] === 'file') {
+    // One file the job brings back (lib/jobs/job-outputs.ts): raw bytes, the job's own key, before it ends; the name is in the signed URL.
+    // Like the bundle, the gate checked the content-length first and left the body it read for the signature.
+    if (req.method !== 'POST') return no('POST only', 405)
+    const name = url.searchParams.get('name') ?? ''
+    if (!checkOutputName(name)) return no('that file name is not allowed (letters, digits, . _ - only, at most 100)', 400)
+    const len = Number(req.headers.get('content-length'))
+    const tooBig = `a file is 1 byte to ${sizeWords(OUTPUT_LIMITS.fileBytes)}`
+    if (!Number.isFinite(len) || len <= 0 || len > OUTPUT_LIMITS.fileBytes) return no(tooBig, 413)
+    const got = verifiedBodies.get(req) ?? new Uint8Array(await req.arrayBuffer())
+    if (got.length > OUTPUT_LIMITS.fileBytes) return no(tooBig, 413)
+    const r = await o.jobs.putFile(m[1]!, worker, req.headers.get('x-job-key'), name, Buffer.from(got.buffer, got.byteOffset, got.length))
+    return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
+  }
   if (req.method !== 'POST') return no('POST only', 405)
   const b = (await body(req)) ?? {}
   const key = req.headers.get('x-job-key')
@@ -402,7 +423,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
     return r.ok ? Response.json({ cancel: r.job.cancel }, nostore) : no(r.error, r.status)
   }
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat })
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft })
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }
 
@@ -775,6 +796,18 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     }
     if (req.method !== 'POST') return no('GET or POST only', 405)
     return previewPackage(await body(req), o, false)
+  }
+  const fm = /^\/api\/jobs\/([^/]+)\/files\/([^/]+)$/.exec(p)
+  if (fm) {
+    // A file a job brought back: the same reach as its log (GET /api/jobs/<id>/events). Only names the record lists are served.
+    if (req.method !== 'GET' && req.method !== 'HEAD') return no('GET only', 405)
+    const id = fm[1]!
+    const name = (() => { try { return decodeURIComponent(fm[2]!) } catch { return '' } })()
+    const job = JOB_ID_RE.test(id) ? await o.jobs.get(id) : null
+    const kept = job?.files?.find(f => f.name === name)
+    const path = kept ? jobOutputPath(homeOf(o), id, name) : null
+    if (!job || !kept || !path) return no(job?.filesExpired ? 'its files were kept two weeks and have been removed' : 'no such file', 404)
+    return outputResponse(path, name, req.headers.get('range'), url.searchParams.get('download') === '1')
   }
   const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel|answer|say|fetch))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
@@ -1657,4 +1690,35 @@ async function previewPackage(b: Record<string, unknown> | null | undefined, o: 
     return no(e instanceof Error ? e.message : String(e), e instanceof PackageError ? 422 : 500)
   }
   return Response.json(packageView(built, { content }), nostore)
+}
+
+/**
+ * A file a job brought back, from the dashboard's own address. It came from another computer, so it is never served as a page:
+ * only the shown list (pictures, mp4 and webm) goes out as its own type, for an <img> or a <video>; everything else (HTML,
+ * SVG, a zip) is application/octet-stream as an attachment. nosniff, and a sandbox with nothing allowed, either way. Ranges
+ * are answered, so a video can be played and sought. Opened without following a link, and only a plain file.
+ */
+export async function outputResponse(path: string, name: string, range: string | null, download: boolean): Promise<Response> {
+  const fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null)
+  if (!fh) return no('no such file', 404)
+  const st = await fh.stat().catch(() => null)
+  await fh.close().catch(() => {})
+  if (!st || !st.isFile()) return no('no such file', 404)
+  const shown = !download && shownKind(name) !== null
+  const headers: Record<string, string> = {
+    'content-type': shown ? servedType(name) : 'application/octet-stream',
+    'accept-ranges': 'bytes',
+    'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff',
+    // As chat attachments (commands/chat.ts): a picture or a video opened in its own tab loads; a video needs allow-same-origin there
+    // (Chrome gives a bare sandbox's media document an opaque origin), which is harmless without allow-scripts, never granted.
+    'content-security-policy': `${shown && shownKind(name) === 'video' ? 'sandbox allow-same-origin' : 'sandbox'}; default-src 'none'; img-src 'self'; media-src 'self'`,
+    'cross-origin-resource-policy': 'same-origin',
+    ...(shown ? {} : { 'content-disposition': contentDisposition(name) ?? 'attachment' }),
+  }
+  const r = parseRange(range, st.size)
+  if (r === 'unsatisfiable') return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${st.size}` } })
+  const f = Bun.file(path)
+  if (r) return new Response(f.slice(r.start, r.end + 1), { status: 206, headers: { ...headers, 'content-range': `bytes ${r.start}-${r.end}/${st.size}`, 'content-length': String(r.end - r.start + 1) } })
+  return new Response(f, { headers: { ...headers, 'content-length': String(st.size) } })
 }

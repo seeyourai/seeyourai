@@ -237,6 +237,7 @@ seeyourai job status ID          # state, who it runs on, questions, commits
 seeyourai job list               # recent jobs, newest first
 seeyourai job cancel ID          # stop it
 seeyourai job fetch ID           # bring a --repo job's commits back as branch job/ID
+seeyourai job fetch ID --files DIR  # copy the files a job brought back (a video, screenshots, a zip) into DIR
 ```
 
 Nothing else is required. The primary picks a connected worker with a free slot and the tool the job needs
@@ -466,6 +467,41 @@ the job says it is doing (joined into one note at most once a minute), any links
 (a pull request, say), and one closing note. Every note is signed by the job. The closing note
 **proposes** the card is done. Only the agent or you move the card. A job never changes a card's
 status or assignee, and the worker never touches the board.
+
+### Files a job brings back
+
+Some work is not a commit: a screen recording, screenshots, a built site, a report. A one-shot job can bring files back
+with its result. Its task tells it about one folder in its working folder, `.seeyourai-files`; whatever it leaves there,
+flat, comes back. The folder's own `.gitignore` keeps it out of the job's commits.
+
+```sh
+seeyourai job status j-abc123
+# 2 files came back: seeyourai job fetch j-abc123 --files <folder>
+#   login-flow.mp4  video/mp4  4.2 MB
+#   home.png  image/png  310 KB
+seeyourai job fetch j-abc123 --files ~/Downloads/j-abc123
+# 2 files copied to /home/demo/Downloads/j-abc123. They came from another computer: open them as you would a download.
+```
+
+- When the job and everything it started has ended, the worker (outside the sandbox) reads the folder and sends each
+  file to the primary with the job's key, before the job's end report. The primary checks each one again and keeps it
+  with the job for two weeks, like its commits; then it is removed, and `job status` says so.
+- **Only plain files, directly in the folder.** A link, a subfolder, a device, a hard link, an empty file or a name with
+  anything but letters, digits, `.`, `_` and `-` (at most 100, not starting with a dot) is left out. A site goes as a `.zip`.
+- **Caps:** 25 MB a file, 50 MB a job (the same as its commits), 20 files. A file over a cap is left out; the rest still come.
+  Everything left out is listed by name with the reason in `job status`, on the card and on the job's page.
+- `job status`, `job logs` and the end of `job run` list each file's name, type (from its name) and size; the closing
+  note on the card does too. The job-ended notice gives only the count, the kinds and the size, never the names (a name
+  such as `example.com` would be a link in a chat app).
+- **In the dashboard**, the job's page (Runs, then tap the run) has a Files part: pictures (png, jpg, gif, webp) and
+  videos (mp4, webm) are shown; every file has a Download link, and the `job fetch --files` command is there to copy.
+  The files are read from `GET /api/jobs/<id>/files/<name>`, with the same access as the job's log. Nothing a job sends
+  is ever served as a page or a script: only those picture and video types go out as themselves, everything else
+  (HTML and SVG included) as an `application/octet-stream` download, always with `nosniff` and a sandbox policy.
+- `job fetch --files DIR` makes `DIR` when it is missing and never overwrites: a name already there stops the copy before
+  anything is written.
+- Not covered: a live, running site (try it on the worker itself), files from a copy you talk to (`instance`), and jobs
+  started by an older primary or run on an older worker, which work as before, without files.
 
 ## Jobs on this computer, no worker needed
 

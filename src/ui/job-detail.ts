@@ -41,3 +41,7 @@ export function cloneLastReply(lines: readonly { direction: string; ts: string; 
   }
   return best
 }
+
+/** Where the dashboard reads a file a job brought back (same reach as its log); `download` asks for it as an attachment. */
+export const jobFileUrl = (id: string, name: string, download = false): string =>
+  `/api/jobs/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}${download ? '?download=1' : ''}`

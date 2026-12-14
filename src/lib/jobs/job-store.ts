@@ -10,6 +10,7 @@ import { breakTotal, costParts } from '../claude/pricing.ts'
 import { billingOfRunner, cleanTokens } from './job-runner.ts'
 import type { WorkKind } from '../bot/work-kind.ts'
 import { cleanDiffStat, type DiffStat } from './diff-stat.ts'
+import { cleanLeftOut, type JobOutput, type OutputLeftOut } from './job-output-words.ts'
 import { endsWithQuestion, PACKAGE_TTL_MS, runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 
@@ -172,6 +173,12 @@ export interface Job {
   diffStat?: DiffStat
   /** The bundle was removed after its keeping time. */
   bundleExpired?: true
+  /** Files the job brought back besides its commits (lib/jobs/job-outputs.ts), kept in `<home>/jobs/<id>.files/`: `seeyourai job fetch <id> --files <folder>`. */
+  files?: JobOutput[]
+  /** Files the job made that did not come back, and why (the worker's list, cleaned). */
+  filesLeft?: OutputLeftOut[]
+  /** The files were removed after their keeping time (the same as the commits'). */
+  filesExpired?: true
   /** The bot that asked, if a bot did. */
   askedBy?: string
   card?: JobCard
@@ -453,7 +460,7 @@ function equivCost(model: string, t: JobTokens, at: number): number | undefined 
   return priced && Number.isFinite(v) && v > 0 ? Math.round(v * 1e6) / 1e6 : undefined
 }
 
-export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}: this report (a result or commits) came too late and was refused`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -478,9 +485,11 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   const commitsLost = typeof o.commitsLost === 'string' && o.commitsLost.trim() ? cleanText(o.commitsLost, 500).replace(/ +/g, ' ').trim() : undefined
   // Only a repo job whose commits came back has commits to describe (lib/jobs/diff-stat.ts); the worker's numbers are checked and capped again here.
   const diffStat = job.repo && job.bundle ? cleanDiffStat(o.diffStat) : undefined
+  // The files the worker could not send, by name with why (lib/jobs/job-outputs.ts); data from the wire, cleaned and capped.
+  const filesLeft = cleanLeftOut(o.filesLeft)
   // No done tool, and the plain result ends on a question with nothing asked through the ask tool: nobody could answer it.
   const plainQuestion = status === 'done' && !dc && o.blocked !== true && !job.questions?.length && endsWithQuestion(result)
-  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
+  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 

@@ -8,13 +8,14 @@
 // exists (lib/bot/board.ts changeBoard), signed as the job.
 
 import { createReadStream } from 'node:fs'
-import { appendFile, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { digest, randomToken, timingSafeEqual } from '../access/auth-store.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { changeBoard, loadBoard } from '../bot/board.ts'
 import { BUNDLE_MAX_BYTES, inspectBundle, jobBundlePath } from './job-bundle.ts'
+import { jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { JobEventReader } from './job-events-read.ts'
@@ -133,8 +134,13 @@ export interface JobService {
   putBundle(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number): Promise<Step>
   /** The job's kept bundle, or null. */
   getBundle(id: string): Promise<Buffer | null>
+  /**
+   * One file the job brings back (lib/jobs/job-outputs.ts), sent by its worker with the job's key before it ends. The name, the size
+   * and the job's count and total are checked here again; the type comes from the name. Kept with the record like the bundle.
+   */
+  putFile(id: string, worker: string, jobKey: string | null, name: string, data: Buffer | { file: string }): Promise<Step>
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown }): Promise<Step>
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }): Promise<Step>
   /** A job's tool call (lib/jobs/job-tools.ts): only with the job's own key, only about that job. */
   tool(id: string, worker: string, jobKey: string | null, call: unknown): Promise<ToolResult>
   /** The agent or owner answers a question (the oldest open one when none is named). */
@@ -805,6 +811,34 @@ export function createJobService(o: JobServiceOpts): JobService {
       return { ok: true, job: next }
     }),
     getBundle: id => serial(async () => (JOB_ID_RE.test(id) ? readFile(jobBundlePath(o.home, id)).catch(() => null) : null)),
+    putFile: (id, worker, jobKey, name, data) => serial(async () => {
+      const job = await read(id)
+      if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
+      if (isFinal(job.status)) return { ok: false, error: `the job already ended (${job.status}), so its files were refused`, status: 403 }
+      if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
+      const path = jobOutputPath(o.home, id, name)
+      if (!path) return { ok: false, error: 'that file name is not allowed (letters, digits, . _ - only, at most 100)', status: 400 }
+      const have = job.files ?? []
+      if (have.some(f => sameName(f.name, name))) return { ok: false, error: `${name} was already sent`, status: 409 }
+      if (have.length >= OUTPUT_LIMITS.files) return { ok: false, error: `over the limit of ${OUTPUT_LIMITS.files} files`, status: 413 }
+      const size = Buffer.isBuffer(data) ? data.length : (await stat(data.file).catch(() => null))?.size ?? 0
+      if (size === 0 || size > OUTPUT_LIMITS.fileBytes) return { ok: false, error: `a file is 1 byte to ${sizeWords(OUTPUT_LIMITS.fileBytes)}`, status: 413 }
+      if (have.reduce((n, f) => n + f.bytes, 0) + size > OUTPUT_LIMITS.jobBytes) return { ok: false, error: `over the limit of ${sizeWords(OUTPUT_LIMITS.jobBytes)} for one job`, status: 413 }
+      const fdir = jobOutputsDir(o.home, id)
+      // The folder is ours (made here, mode 700); a link at its name (never made by us) is refused rather than followed.
+      const at = await lstat(fdir).catch(() => null)
+      if (at && (at.isSymbolicLink() || !at.isDirectory())) return { ok: false, error: 'the files folder is not a plain folder', status: 500 }
+      await mkdir(fdir, { recursive: true, mode: 0o700 })
+      const tmp = join(fdir, `.${name}.part`)
+      if (Buffer.isBuffer(data)) await writeFile(tmp, data, { mode: 0o600 })
+      else await copyFile(data.file, tmp)
+      const sha256 = await sha256OfFile(tmp)
+      await rename(tmp, path)
+      // A file arriving is the worker heard from: a slow upload of several files never reads as a lost worker.
+      const next: Job = { ...job, beatAt: now(), files: [...have, { name, type: outputType(name), bytes: size, sha256, at: now() }] }
+      await save(next)
+      return { ok: true, job: next }
+    }),
     report: (id, worker, jobKey, seq, events) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
@@ -892,6 +926,14 @@ export function createJobService(o: JobServiceOpts): JobService {
           await rm(jobBundlePath(o.home, j.id), { force: true }).catch(() => {})
           const { bundle: _b, ...rest } = j
           await save({ ...rest, bundleExpired: true })
+        }
+      }
+      // So do the files it brought back, at the same time.
+      for (const j of await all()) {
+        if (j.files && j.endedAt !== undefined && now() - j.endedAt > BUNDLE_KEEP_MS) {
+          await rm(jobOutputsDir(o.home, j.id), { recursive: true, force: true }).catch(() => {})
+          const { files: _f, ...rest } = j
+          await save({ ...rest, filesExpired: true })
         }
       }
       for (const j of await all()) if (!isFinal(j.status) || (j.card && !j.card.closed) || j.notice?.state === 'due') await settle(j, enrolled)

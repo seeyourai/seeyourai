@@ -1,10 +1,12 @@
 // Job detail: tap a run in Runs and a sheet opens with its state, computer, time, result, live log, the
 // questions it asked (each with an Answer box), Say for a job that reads messages, Cancel, and for a repo job
-// whose commits came back the `seeyourai job fetch` command to copy. Example jobs, answered here: the stages
-// have no worker to run one.
+// whose commits came back the `seeyourai job fetch` command to copy, and for a job that brought files back its pictures shown
+// with a download link each. Example jobs, answered here: the stages have no worker to run one.
 
+import type { Page } from 'playwright-core'
 import { shot, text, type Scene } from '../scene-kit.ts'
 import { ago, NOW } from '../lib/clock.ts'
+import { gradientPng } from '../lib/placeholder-media.ts'
 
 const rec = (id: string, o: Record<string, unknown>) => ({
   id, worker: 'demo-linux', prompt: 'x', status: 'done', createdAt: NOW - ago('3h'), timeoutSec: 1800, seq: 1, events: 4, eventBytes: 200,
@@ -39,7 +41,23 @@ const PACKAGED = rec('j-pkg444', {
     },
   },
 })
-const JOBS = [RUNNING, DONE, FAILED, PACKAGED]
+const FILES = rec('j-fil555', {
+  createdAt: NOW - ago('40m'), startedAt: NOW - ago('39m'), endedAt: NOW - ago('25m'), outcome: 'done',
+  result: 'Took screenshots of the sign-in page and the home page, and zipped the built site.',
+  files: [
+    { name: 'sign-in.png', type: 'image/png', bytes: 214_000, at: NOW - ago('25m') },
+    { name: 'home.png', type: 'image/png', bytes: 318_000, at: NOW - ago('25m') },
+    { name: 'site.zip', type: 'application/zip', bytes: 2_400_000, at: NOW - ago('25m') },
+  ],
+  filesLeft: [{ name: 'node_modules', why: 'it is a folder (zip it to bring it back)' }],
+  card: { bot: 'helperbot', id: 'TASK-4', written: 2, noteAt: 0, started: true, closed: true },
+})
+const JOBS = [RUNNING, DONE, FAILED, PACKAGED, FILES]
+/** The two made-up screenshots the file route answers with (a gradient each: no real page, nothing to license). */
+const SHOTS: Record<string, Buffer> = {
+  'sign-in.png': Buffer.from(gradientPng(640, 400, [30, 60, 110], [200, 210, 235], false)),
+  'home.png': Buffer.from(gradientPng(640, 400, [40, 110, 80], [235, 220, 170])),
+}
 const EVENTS: Record<string, { type: string; text: string }[]> = {
   'j-pkg444': [{ type: 'text', text: 'Watered the beds' }],
   'j-run111': [
@@ -50,6 +68,7 @@ const EVENTS: Record<string, { type: string; text: string }[]> = {
     { type: 'text', text: 'Found the redirect in login.ts' }, { type: 'tool', text: 'Edit: login.ts' }, { type: 'tool', text: 'Bash: bun test' }, { type: 'text', text: 'All tests pass. Committed.' },
   ],
   'j-fai333': [{ type: 'text', text: 'Starting' }, { type: 'error', text: 'lost contact with the worker' }],
+  'j-fil555': [{ type: 'text', text: 'Built the site' }, { type: 'tool', text: 'Bash: bun run build' }, { type: 'text', text: 'Saved two screenshots and site.zip.' }],
 }
 const answer = Object.fromEntries([
   ['**/api/jobs?*', { jobs: JOBS }],
@@ -60,6 +79,15 @@ const drawn = (id: string) => `!!document.querySelector('[data-testid="run-${id}
 const open = (id: string) => `document.querySelector('[data-testid="run-${id}"]').click()`
 const shown = `!!document.querySelector('[data-testid="job-detail"]') && document.querySelectorAll('[data-testid="job-event"]').length > 0`
 const shown_pkg = `!!document.querySelector('[data-testid="job-package"]')`
+const shown_files = `document.querySelectorAll('[data-testid="job-file-image"]').length === 2 && [...document.querySelectorAll('[data-testid="job-file-image"]')].every(i => i.complete && i.naturalWidth > 0)`
+/** The file route answers with the made-up screenshots, then the run is opened. */
+const openFiles = async (page: Page) => {
+  await page.route('**/api/jobs/j-fil555/files/*', r => {
+    const name = decodeURIComponent(new URL(r.request().url()).pathname.split('/').pop() ?? '')
+    return SHOTS[name] ? r.fulfill({ status: 200, contentType: 'image/png', body: SHOTS[name] }) : r.fulfill({ status: 404, json: { error: 'no such file' } })
+  })
+  await page.locator('[data-testid="run-j-fil555"]').click()
+}
 const PHONE: [number, number] = [390, 940]
 const WIDE: [number, number] = [1440, 900]
 const LIGHT = { 'sya:theme': 'light' }
@@ -83,6 +111,12 @@ export const scenes: Scene[] = [
   }),
   shot('job-detail-package-desktop', 'A finished job (desktop, dark): the package it was given', 'board', {
     ...base, size: WIDE, ready: drawn('j-pkg444'), act: open('j-pkg444'), then: shown_pkg, final: `${text('watering-days.md')}`,
+  }),
+  shot('job-detail-files-phone', 'A finished job that brought files back (phone, light): its two screenshots shown, each file with its type, size and a Download link, the `job fetch --files` command, and what was left out', 'board', {
+    ...base, size: PHONE, storage: LIGHT, ready: drawn('j-fil555'), act: openFiles, then: shown_files, final: `${text('3 files came back')} && ${text('node_modules')}`,
+  }),
+  shot('job-detail-files-desktop', 'A finished job that brought files back (desktop, dark)', 'board', {
+    ...base, size: WIDE, ready: drawn('j-fil555'), act: openFiles, then: shown_files, final: `!!document.querySelector('[data-testid="job-files-copy"]')`,
   }),
   shot('job-detail-failed-phone', 'A failed job (phone, light): why it failed and its log, no Cancel or Say', 'board', {
     ...base, size: PHONE, storage: LIGHT, ready: drawn('j-fai333'), act: open('j-fai333'), then: shown, final: `${text('the worker disconnected')} && !document.querySelector('[data-testid="job-cancel"]')`,
