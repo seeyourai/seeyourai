@@ -64,7 +64,7 @@ A computer that ran seeyourai before is **Home**: it keeps the behaviour it had,
 update never locks anyone out. Its dashboard shows a banner saying devices get in without
 signing in (and that this includes Terminal), with **Lock it down**. That asks you to set
 a PIN first if there is none, then to sign in on that browser, then to confirm. You can go
-back on the Access page, or in a terminal:
+back on the Sign-in & devices page, or in a terminal:
 
 <img src="media/access-banner-phone.webp" alt="The banner on Home, on a phone" width="260"> <img src="media/access-lock-confirm-phone.webp" alt="The Lock it down confirm" width="260">
 
@@ -104,13 +104,13 @@ browser at this machine (direct loopback). Other devices pair via QR code / appr
 passkey (note: WebAuthn passkeys require a hostname, not an IP address). Existing sessions keep
 working, and direct loopback on this machine always keeps PIN/password sign-in so an install with
 only a PIN can still sign in locally to pair other devices. To opt in to remote PIN/password
-sign-in, the owner can turn it on from the Access page or in a terminal:
+sign-in, the owner can turn it on from the Sign-in & devices page or in a terminal:
 
 ```bash
 seeyourai auth remote-signin pin,password   # or: none
 ```
 
-<img src="media/pairing-login-remote-phone.webp" alt="Sign-in page from another device pointing to QR pairing" width="260"> <img src="media/pairing-approve-scope-phone.webp" alt="Approve page with device scope choice" width="260"> <img src="media/pairing-access-scopes-phone.webp" alt="Access page showing sessions with scopes" width="260">
+<img src="media/pairing-login-remote-phone.webp" alt="Sign-in page from another device pointing to QR pairing" width="260"> <img src="media/pairing-approve-scope-phone.webp" alt="Approve page with device scope choice" width="260"> <img src="media/pairing-access-scopes-phone.webp" alt="Sign-in & devices page showing sessions with scopes" width="260">
 
 Every signed-in browser has one of four **access levels**. Ours come first, GitHub's name for the
 same idea in brackets:
@@ -133,12 +133,12 @@ device's approval stays). A refusal for lack of
 Owner says "needs Owner" and opens the sign-in sheet in place.
 
 **Granting and taking away Owner.** An approved device is raised with **Make Owner** on its row
-on the Access page (or `seeyourai auth owner grant <id>`, or approving with `--scope owner`).
+on the Sign-in & devices page (or `seeyourai auth owner grant <id>`, or approving with `--scope owner`).
 - *Fresh proof.* Granting, approving as Owner, turning bypass on and loosening the profile from Locked to Home ask the Owner to sign in again, even from an Owner browser: the sign-in must be under 5 minutes old, otherwise the sheet opens ("Confirm it's you"). At a terminal the PIN, password or Touch ID is asked as for any change.
 - *HTTPS only.* Only a request that was made over the https address can be approved as Owner (its id and secret never crossed plain http); one made over http is refused with "ask again from the https address". If an Owner approval is collected over plain http anyway, the approval is cancelled, so a copy of its secret seen on http is useless on https. Behind Tailscale Serve the daemon sees https only through the forwarded-protocol header from this computer, which a program on this computer could also send; it can still only collect what the owner approved as Owner with a fresh proof, and the other Owner devices are told.
 - *30 days.* Owner sessions last 30 days (a PIN, password or passkey sign-in too). A raised device falls back to Full when its Owner ends, until it signs in again.
 - *Told.* Every other Owner device gets a push notification, and the alert channel (the computer's own agent to the owner) gets a message: "<device> is now Owner on this computer. Not you? Revoke." The new device is not told. A notice that reached no one is kept and tried again (up to 20 tries, a few seconds apart), then dropped with a loud line in the dashboard log.
-- *This Mac's own browser.* `seeyourai auth browser`, at a real terminal (Touch ID, else the Mac password; on Linux the PIN, password or recovery code, as for any change; with none of these available, such as inside tmux or under an agent, it refuses), prints a link `http://localhost:<port>/auth/local/<token>` good for 2 minutes and once (stored only as a digest), and a short code the page shows so the person can match the two. It works only for a request from loopback, with Host `localhost` (the passkey step needs that name; `127.0.0.1` is refused there) and no forwarded or proxy header: a request that came through Tailscale Serve or any proxy is refused. It signs that browser in as Owner for this computer and offers "Add a passkey (Touch ID)", registered for `localhost` and labelled "This Mac's browser passkey". The dashboard has the same step as a button (Settings, Sign-in & devices, "Add a passkey"): it is allowed only for an Owner session whose own sign-in (PIN, password or passkey) is under 5 minutes old, checked from the stored session at both the begin and the finish call; an older one is asked to sign in again first (the same proof as making a device Owner), and the one-time link keeps working. The same button on an https address registers a passkey for that address, with the same proof (a registration from an enrollment code is unchanged). Loopback alone is never Owner (a program running as you can call the API). Setting up needs the terminal step, so a headless browser cannot enrol through the sanctioned path; it does not stop a program that can already write `auth.json` (see below). The passkey is marked local-only: it is listed and accepted only for sign-in at `localhost` (the origin, including the port, is checked), never on another address, and the passkeys of other addresses are not offered there. It is never counted as a way in for the lock-out checks (removing the last PIN, password or remote passkey is refused even if one exists). Spending the link tells the other Owner devices at once, and the Access page lists the passkey with a Remove button, which also ends every session made at localhost, PIN and password sign-ins included.
+- *This Mac's own browser.* `seeyourai auth browser`, at a real terminal (Touch ID, else the Mac password; on Linux the PIN, password or recovery code, as for any change; with none of these available, such as inside tmux or under an agent, it refuses), prints a link `http://localhost:<port>/auth/local/<token>` good for 2 minutes and once (stored only as a digest), and a short code the page shows so the person can match the two. It works only for a request from loopback, with Host `localhost` (the passkey step needs that name; `127.0.0.1` is refused there) and no forwarded or proxy header: a request that came through Tailscale Serve or any proxy is refused. It signs that browser in as Owner for this computer and offers "Add a passkey (Touch ID)", registered for `localhost` and labelled "This Mac's browser passkey". The dashboard has the same step as a button (Settings, Sign-in & devices, "Add a passkey"): it is allowed only for an Owner session whose own sign-in (PIN, password or passkey) is under 5 minutes old, checked from the stored session at both the begin and the finish call; an older one is asked to sign in again first (the same proof as making a device Owner), and the one-time link keeps working. The same button on an https address registers a passkey for that address, with the same proof (a registration from an enrollment code is unchanged). Loopback alone is never Owner (a program running as you can call the API). Setting up needs the terminal step, so a headless browser cannot enrol through the sanctioned path; it does not stop a program that can already write `auth.json` (see below). The passkey is marked local-only: it is listed and accepted only for sign-in at `localhost` (the origin, including the port, is checked), never on another address, and the passkeys of other addresses are not offered there. It is never counted as a way in for the lock-out checks (removing the last PIN, password or remote passkey is refused even if one exists). Spending the link tells the other Owner devices at once, and the Sign-in & devices page lists the passkey with a Remove button, which also ends every session made at localhost, PIN and password sign-ins included.
   - *A cookie on localhost goes to every localhost port.* Cookies are not scoped to a port, so any program serving on any localhost port (a dev server an agent starts, a page in an agent link) is sent the Mac's session cookie. So every sign-in made over a loopback Host (`localhost`, `127.0.0.1`, `[::1]`), by link, passkey, PIN, password or recovery code, makes a session marked local that lasts 12 hours at most, not 30 days. Once its sign-in is more than 5 minutes old, the gate treats it as chat-level only: the shell and terminal socket, send-command, `/mcp`, schedules, new agents, jobs, mail and boards, and every Owner action, are refused until the person signs in again (the Touch ID sheet, "Confirm it's you"). That narrows a stolen cookie, it does not remove it: for 12 hours it can still chat and read what chat-level allows. Binding such a session to a second secret kept per port is possible but not built.
   - *The passkey's own data is checked, not proven.* On registration the server checks the authenticator data: made for `localhost`, user present, user verified. A software authenticator can set those flags, so this is a check on the honest path. The passkey expires after 90 days; the terminal step makes a new one.
   - *`auth.json` has no integrity protection.* A program that can write it as you can add a passkey or a session directly, so all of this raises the bar for the sanctioned paths only.
@@ -146,7 +146,7 @@ on the Access page (or `seeyourai auth owner grant <id>`, or approving with `--s
 
 Limited levels (`no-terminal`, `chat`) are enforced at the gate and route layer with a
 default-deny allowlist (`src/lib/access/scope-policy.ts`) and are never treated as the owner. The
-owner can change or revoke any session's level on the Access page.
+owner can change or revoke any session's level on the Sign-in & devices page.
 
 Full access can also make, start, stop and remove agents (New agent, and an agent's page). That
 is no wider than typing into a session or setting a launch command: the same callers,
@@ -160,7 +160,7 @@ arguments and one fixed download, checked by SHA-256; the caller chooses nothing
 start and stop. **This machine** shows full-access
 callers program versions and paths, and whether Claude Code is logged in, not the login.
 
-Full access can also **update the harness** (Machines page, This harness, Update). In a
+Full access can also **update the harness** (Computers page, This harness, Update). In a
 checkout it runs `seeyourai update` pinned to the shown commit with `--expect`, which only fast-forwards
 to what the checkout's own git remote already has, refuses uncommitted or unpushed work,
 and restarts the dashboard; the caller chooses no ref, only confirms the commit the page
@@ -291,13 +291,13 @@ a `GET` for a page is redirected (`308`) to `https://<host>:4301` when TLS is se
 APIs, `POST`s, and WebSocket upgrades get `403` (`https-only`). `/healthz` still answers
 on HTTP with the version only, and session cookies set over HTTPS carry `Secure`. Existing
 installs keep plain HTTP allowed until the owner turns it on (only possible while TLS is
-serving), on the Access page or in a terminal:
+serving), on the Sign-in & devices page or in a terminal:
 
 ```bash
 seeyourai auth https-only on    # or: off
 ```
 
-<img src="media/https-only-access-phone.webp" alt="Access page showing the HTTPS-only toggle on a phone" width="260"> <img src="media/https-only-access-desktop.webp" alt="Access page showing the HTTPS-only toggle on desktop" width="460">
+<img src="media/https-only-access-phone.webp" alt="Sign-in & devices page showing the HTTPS-only toggle on a phone" width="260"> <img src="media/https-only-access-desktop.webp" alt="Sign-in & devices page showing the HTTPS-only toggle on desktop" width="460">
 
 **Forgot the PIN?** On the machine, `seeyourai auth pin` sets a new one; like every
 command that changes access it first asks for the PIN, the password or the recovery code,

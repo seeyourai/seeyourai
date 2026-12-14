@@ -104,7 +104,7 @@ seeyourai update                      # the latest release
 seeyourai update --version v2026.12.5 # or one release
 ```
 
-Or **Update** on the dashboard's Machines page. Your agents, their brains and your
+Or **Update** on the dashboard's Computers page. Your agents, their brains and your
 settings stay as they are. [More](docs/INSTALL.md#update).
 
 ### From source (advanced)
@@ -180,7 +180,7 @@ seeyourai chat mybot "hi"    # say something, wait for the answer
 seeyourai agent peek mybot     # a snapshot of its terminal, and any prompt it is stuck on
 seeyourai agent restart mybot
 seeyourai schedules          # what runs, and when
-seeyourai update             # update seeyourai (or Update on the dashboard's Machines page)
+seeyourai update             # update seeyourai (or Update on the dashboard's Computers page)
 seeyourai --help             # the first commands; "--help all" for every one, "seeyourai agent new --help" for one
 ```
 

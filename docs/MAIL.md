@@ -131,7 +131,7 @@ it accordingly:
   computer lets it use the chats as well, and read (never change) its agents' boards,
   schedules and activity. A program on this machine that posts mail with sign-in required is
   stored as `<claimed>@unverified` with `unverified: true`: the agent reads a warning with it,
-  and the Machines page and Activity show it apart. It is never a bare agent name or the
+  and the Computers page and Activity show it apart. It is never a bare agent name or the
   operator, and not an address to reply to.
 - **Single-hop — why this is enough.** Every message is delivered *directly*:
   the origin agent's daemon → the recipient's daemon, one tailnet crossing, never
@@ -168,7 +168,7 @@ It takes mail from:
 
 - **this computer** itself, dialling its own tailnet address;
 - **a computer on its list**: `seeyourai auth hosts add <name>` at this computer's terminal, or
-  Add computer on its Access page (an Owner sign-in). It is the same list sign-in uses for
+  Add computer on its Sign-in & devices page (an Owner sign-in). It is the same list sign-in uses for
   other computers, and only one of your own, untagged machines can be on it;
 - **an enrolled worker** of this computer ([WORKERS](WORKERS.md)), and **the primary** this
   computer joined as a worker. Joining took a link or code from you.
@@ -178,7 +178,7 @@ which names the command that would let it in), one log line (at most once an hou
 a count on the **Computers** page ("Mail refused"), for 30 days or until you let that computer in.
 Refused mail never reaches an agent and never adds a computer to the list: only you do, at the
 terminal or with an Owner sign-in. An agent or a mail cannot. Take one off with
-`seeyourai auth hosts remove <name>` (or Remove on the Access page).
+`seeyourai auth hosts remove <name>` (or Remove on the Sign-in & devices page).
 
 Not trusted, whatever it calls itself: a machine Tailscale cannot name, someone else's machine
 shared into your tailnet, a machine tagged in Tailscale (it has no owner), and anything that

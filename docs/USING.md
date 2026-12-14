@@ -279,7 +279,7 @@ Linux a crontab line. Adding/removing agents never touches it.
 Install seeyourai on each computer on your tailnet; each dashboard finds the others by
 itself. It also remembers every computer it has seen (`~/.seeyourai/computers.json`), so one
 that is switched off or has dropped off the tailnet is shown as **Offline · last seen 3h ago**
-with its last-known agents greyed on Home, never left out. Machines counts **computers online
+with its last-known agents greyed on Home, never left out. Computers counts **computers online
 2 / 3**, and `seeyourai discover` lists the offline ones too.
 
 An agent on another computer has its own page here too (`/bot/<bot>@<computer>`, or **Agent page** in
@@ -296,7 +296,7 @@ Chat tab shows the web chat only, with one line saying why, and the other tabs s
 not let this computer read this." A computer whose seeyourai is older says "<computer> needs an
 update to show this.", and one that is not answering says "<computer> is not answering."
 
-On the Machines page, each other computer has two buttons:
+On the Computers page, each other computer has two buttons:
 
 - **Forget this computer** (offline ones): for a computer retired for good. It is taken off
   the list, but if it is ever seen on the tailnet again, it is listed again.
@@ -311,7 +311,7 @@ On the Machines page, each other computer has two buttons:
 
 ![Home with one computer offline](media/fleet-computer-offline.webp)
 
-![The Machines page's Computers list, with a hidden computer](media/machines-computers-hidden.webp)
+![The Computers page's list, with a hidden computer](media/machines-computers-hidden.webp)
 
 ## When your organization turns channels off
 
@@ -1110,19 +1110,19 @@ Off by default. `seeyourai auth pin`, then `auth require watch` and `auth requir
 ask every device but this machine for a PIN, once per browser for 30 days. Other hosts
 running seeyourai cannot type one: on each, `seeyourai auth hosts add <the other>`
 or their mail is refused, and with `--chat` their chats work too
-([what that lets in](SECURITY.md#sign-in)). **Access** in the dashboard shows the state and the
+([what that lets in](SECURITY.md#sign-in)). **Sign-in & devices** in the dashboard shows the state and the
 signed-in browsers. Details: [SECURITY](SECURITY.md#sign-in).
 
 ### Access levels and Owner
 
 Every signed-in browser has a level. **Chat only** talks to agents. **No Terminal** (the default for an approved device) also runs agents and changes settings. **Full** adds the Terminal, the launch command and secrets. **Owner** decides who gets in. The full list is in [SECURITY](SECURITY.md#sign-in).
 
-- **Make your phone Owner.** Approve it as Owner, or open **Access**, find the device and tap **Make Owner**. You are asked to sign in again first (under 5 minutes old), and the phone must be on the https address. At a terminal: `seeyourai auth owner grant <id>`. Your other Owner devices and your alert channel are told.
+- **Make your phone Owner.** Approve it as Owner, or open **Sign-in & devices**, find the device and tap **Make Owner**. You are asked to sign in again first (under 5 minutes old), and the phone must be on the https address. At a terminal: `seeyourai auth owner grant <id>`. Your other Owner devices and your alert channel are told.
 - **What Owner can do.** Approve, deny and revoke devices, change levels and the profile, switch the Terminal on or off, turn on remote sign-in, bypass mode and HTTPS-only, and add workers.
 - **Owner lasts 30 days.** Then the device signs in again.
 - **This Mac's own browser.** Signed in as the owner in this Mac's browser at `localhost`, open **Settings, Sign-in & devices** and press **Add a passkey** (name it if you like). If it says to confirm it is you, sign in again with the PIN or password first. Or, without being signed in: at a terminal on this Mac run `seeyourai auth browser`. Touch ID (or the Mac password) is asked, then it prints a one-time link good for 2 minutes. Open it in this Mac's browser and choose **Add a passkey (Touch ID)**. After that, **Sign in here with Touch ID** works on `localhost` with no terminal.
 - **The 12 hour and 5 minute rules at this Mac.** A sign-in made at `localhost` lasts 12 hours. For the first 5 minutes it does everything its level allows. After 5 minutes it only chats, and anything bigger (the Terminal, settings, Owner actions) opens a **Confirm it's you** sheet. Sign in again there (Touch ID, PIN or password) and the action carries on. A Terminal or live view that was already open is not cut off.
-- **Take Owner away.** On **Access**, tap **Revoke** on the device, or **Sign out all Owner devices** (`seeyourai auth owner revoke --all`). It takes effect at once and closes that device's open chats and terminals. Your PIN, password and passkeys are untouched, and this Mac's terminal always works, so you cannot lock yourself out.
+- **Take Owner away.** On **Sign-in & devices**, tap **Revoke** on the device, or **Sign out all Owner devices** (`seeyourai auth owner revoke --all`). It takes effect at once and closes that device's open chats and terminals. Your PIN, password and passkeys are untouched, and this Mac's terminal always works, so you cannot lock yourself out.
 
 ## Skills
 
@@ -1225,7 +1225,7 @@ that binary. In a checkout it checks the new code in a temporary worktree, then 
 the dashboard (if its service runs this checkout) and rolls back if the dashboard does not
 come back on the new commit; there, `--latest` (the newest `vYYYY.M.N` tag, never a beta)
 or a tag goes to a release instead, detached, and never backwards without `--force`.
-Details for both: [INSTALL](INSTALL.md#update). The dashboard's Machines page has the same
+Details for both: [INSTALL](INSTALL.md#update). The dashboard's Computers page has the same
 as an Update button, and so does **Home**: when a newer release exists, this computer's
 heading gets a line, "Update available: 2026.12.14 → 2026.12.15", with an **Update** button
 (tap it, then tap **Update now?**; there is no pop-up). The page says "Updating…" while the

@@ -293,7 +293,7 @@ flowchart LR
   subgraph W["Worker: demo-linux"]
     wk["Worker loop,<br/>its own signing key"]
   end
-  other["Another seeyourai computer,<br/>listed by you on the Access page"]
+  other["Another seeyourai computer,<br/>listed by you on the Sign-in & devices page"]
   owner -->|"invites a worker:<br/>a one-time code"| api
   wk -->|"joins with the code,<br/>then every call signed"| port
   other -->|"mail only<br/>(chat too, if you allow it)"| api
@@ -308,11 +308,11 @@ flowchart LR
 - **Enrolling a worker is a grant of control.** The primary may then update the worker, restart its dashboard
   service, and start or stop agents on it. It cannot run arbitrary commands there or copy files.
 - **Listing a computer for mail is a separate thing.** Adding another computer to the list (on the dashboard's
-  Access page, or `seeyourai auth hosts add demo-mac`) lets it send mail to the agents here and see which agents there
+  Sign-in & devices page, or `seeyourai auth hosts add demo-mac`) lets it send mail to the agents here and see which agents there
   are (and, with chat allowed, use their chats). It does not make it a worker, and enrolling a worker does not list it
   for mail.
 - **You grant trust, never an agent.** Adding a worker needs your signed-in session with full access; the server
-  refuses an agent, a limited device and the network alone. Listing a computer needs you too: on the Access page, an
+  refuses an agent, a limited device and the network alone. Listing a computer needs you too: on the Sign-in & devices page, an
   Owner session with sign-in required and a sign-in in the last few minutes; at the terminal, `auth hosts add` asks
   for your PIN or password and refuses inside an agent's session or without a real terminal. Run now, the queue, jobs
   on this computer, and jobs billed to an API key are yours to start too.

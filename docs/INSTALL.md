@@ -432,13 +432,13 @@ fetching it, is one `app:` line and changes nothing else: the update's result is
 binary's. `seeyourai update --app` does only that, for the release installed now (`--force`:
 even over a newer build). A checkout fetches no app: build it yourself.
 
-Or press **Update** under This harness on the dashboard's Machines page: in a binary
+Or press **Update** under This harness on the dashboard's Computers page: in a binary
 install it shows this version and the latest release (asked at most every 10 minutes, or
 with **Check now**), and runs the same update for the release it showed.
 
 ### A checkout
 
-Or press **Update** under This harness on the dashboard's Machines page: in a checkout it
+Or press **Update** under This harness on the dashboard's Computers page: in a checkout it
 runs the same command for the commit the page showed (if the remote moved meanwhile, it refuses and
 asks you to look again), and waits for the dashboard to come back.
 
