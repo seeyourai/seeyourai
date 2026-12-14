@@ -4,7 +4,8 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { CardUsagePlace, CardUsageReport } from '../src/ui/api.ts'
-import { accountFor, CardUsageTables, WhereTables, weekShare } from '../src/ui/components/CardUsageTables.tsx'
+import { jobUsageReport } from '../src/lib/jobs/job-usage.ts'
+import { accountFor, CardUsageTables, JobUsageTables, WhereTables, weekShare } from '../src/ui/components/CardUsageTables.tsx'
 
 const tok = { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 }
 const report = (over: Partial<CardUsageReport>): CardUsageReport => ({ since: null, by: 'label', unattributed: { costUsd: 0, byAgent: {} }, groups: [], outliers: [], ...over })
@@ -58,5 +59,22 @@ describe('by where it ran', () => {
   })
   test('no agents: says nothing is costed yet', () => {
     expect(renderToStaticMarkup(createElement(WhereTables, { report: report({ by: 'where' }) }))).toContain('Nothing costed yet.')
+  })
+})
+
+const NOW = Date.parse('2026-03-10T12:00:00Z')
+const jobAt = (id: string, o: Record<string, unknown> = {}) => ({ id, worker: 'demo-linux', status: 'done' as const, createdAt: NOW - 86_400_000, endedAt: NOW - 86_000_000, agent: 'helperbot', ...o })
+describe('JobUsageTables', () => {
+  const jobHtml = (r: ReturnType<typeof jobUsageReport>) => renderToStaticMarkup(createElement(JobUsageTables, { report: r }))
+  test('shows computers, kinds, list-price rows and the no-card line', () => {
+    const h = jobHtml(jobUsageReport([jobAt('j-a', { costUsd: 1.5, tokens: { input: 1000, output: 200 } }), jobAt('j-b', { equivCostUsd: 0.4, tokens: { input: 1000, output: 200 }, worker: 'demo-mac' })], { now: NOW, local: 'demo-host' }))
+    expect(h).toContain('demo-linux')
+    expect(h).toContain('demo-mac')
+    expect(h).toContain('≈ $0.40')
+    expect(h).toContain('list price')
+    expect(h).toContain('on no card')
+  })
+  test('says so when nothing was reported', () => {
+    expect(jobHtml(jobUsageReport([], { now: NOW }))).toContain('No job or clone has reported usage')
   })
 })

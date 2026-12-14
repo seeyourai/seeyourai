@@ -74,6 +74,7 @@ import { notify } from './notify.ts'
 import { sendPlanNotices } from './plan-notice-send.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
+import { jobUsageReport } from '../lib/jobs/job-usage.ts'
 import { parseWireBuckets, parseWireSamples, recordRemoteBuckets, recordRemoteSamples } from '../lib/claude/plan-meter.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
@@ -666,6 +667,12 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
     return createJob(req, ctx, o, { clone })
+  }
+  if (p === '/api/jobs/usage') {
+    // What jobs and clones cost, by computer and kind, with or without a card (numbers and ids only; lib/jobs/job-usage.ts).
+    if (req.method !== 'GET') return no('GET only', 405)
+    const days = Number(url.searchParams.get('days'))
+    return Response.json(jobUsageReport(await o.jobs.list(), { now: Date.now(), ...(Number.isFinite(days) && days > 0 && days <= 365 ? { days } : {}) }), nostore)
   }
   if (p === '/api/jobs/run-now') {
     // The Run now button: the owner's signed-in hand only. A bot starts a job with POST /api/jobs, and a worker never starts one.

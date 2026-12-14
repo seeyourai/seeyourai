@@ -2,7 +2,7 @@
 // design: docs/design/usage-per-card.md, section 6). Every figure is equivalent API cost at list prices.
 
 import { Card, CardContent } from '@/components/ui/card'
-import type { CardUsageGroup, CardUsageReport, PlanMeterAccount } from '../api.ts'
+import type { CardUsageGroup, CardUsageReport, JobUsageReport, JobUsageRow, JobUsageTotals, PlanMeterAccount } from '../api.ts'
 import { compact, money, unattributedSplit } from '../format.ts'
 import { taskHref } from '../bot-tabs.ts'
 import { Section } from './Section.tsx'
@@ -79,6 +79,72 @@ export function WhereTables({ report }: { report: CardUsageReport }) {
           </ul>
         </CardContent></Card>
       ))}
+    </div>
+  )
+}
+
+const tokensTotal = (t: JobUsageTotals['tokens']): number => t.input + t.output + t.cacheRead + t.cacheWrite
+/** "$1.20", "$1.20 + ≈ $0.40 list price", "≈ $0.40 list price", or "n/a" when nothing was priced. */
+export function jobCostWords(t: Pick<JobUsageTotals, 'costUsd' | 'approxUsd' | 'unpriced' | 'jobs'>): string {
+  const parts: string[] = []
+  if (t.costUsd > 0) parts.push(money(t.costUsd))
+  if (t.approxUsd > 0) parts.push(`${t.costUsd > 0 ? '+ ' : ''}≈ ${money(t.approxUsd)} list price`)
+  return parts.length ? parts.join(' ') : t.unpriced === t.jobs ? 'n/a' : money(0)
+}
+
+function RunRows({ rows, label }: { rows: JobUsageRow[]; label: string }) {
+  if (!rows.length) return <p className="m-0 text-xs text-dim">No {label} with usage yet.</p>
+  return (
+    <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs" data-testid="job-usage-rows">
+      {rows.map(r => (
+        <li key={`${r.kind}:${r.id}`} className="flex flex-wrap items-baseline gap-x-2" title={`${compact(tokensTotal(r.tokens))} tokens${r.model ? ` · ${r.model}` : ''}`}>
+          <span className="font-mono">{r.id}</span>
+          <span className="text-dim">{r.computer}{r.agent ? ` · ${r.agent}` : ''}{r.card ? ` · ${r.card}` : ' · no card'}</span>
+          <span className="ml-auto font-mono">{r.costUsd === null ? 'n/a' : `${r.approx ? '≈ ' : ''}${money(r.costUsd)}${r.approx ? ' (list price)' : ''}`}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Jobs and clones, from the job records: by computer, by kind, and the dearest of each. Counts the ones on no card too. */
+export function JobUsageTables({ report }: { report: JobUsageReport }) {
+  if (!report.computers.length) return <p className="m-0 text-xs text-dim">No job or clone has reported usage in the last {report.days} days.</p>
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid cols2">
+        <Card><CardContent data-testid="job-usage-computers">
+          <div className="mb-2 text-xs font-semibold">By computer · last {report.days} days</div>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
+            {report.computers.map(c => (
+              <li key={c.computer} className="flex flex-wrap items-baseline gap-x-2" title={`${compact(tokensTotal(c.tokens))} tokens`}>
+                <span className="font-mono">{c.computer}</span>
+                <span className="text-dim">{c.jobKind.job} job{c.jobKind.job === 1 ? '' : 's'}, {c.jobKind.clone} clone{c.jobKind.clone === 1 ? '' : 's'}</span>
+                <span className="ml-auto font-mono">{jobCostWords(c)}</span>
+              </li>
+            ))}
+          </ul>
+        </CardContent></Card>
+        <Card><CardContent data-testid="job-usage-kinds">
+          <div className="mb-2 text-xs font-semibold">By kind</div>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
+            {(['job', 'clone'] as const).map(k => (
+              <li key={k} className="flex flex-wrap items-baseline gap-x-2">
+                <span>{k === 'job' ? 'Jobs' : 'Clones'} ({report.kinds[k].jobs})</span>
+                <span className="ml-auto font-mono">{jobCostWords(report.kinds[k])}</span>
+              </li>
+            ))}
+            <li className="flex flex-wrap items-baseline gap-x-2 text-dim">
+              <span>of which on no card ({report.noCard.jobs})</span>
+              <span className="ml-auto font-mono">{jobCostWords(report.noCard)}</span>
+            </li>
+          </ul>
+        </CardContent></Card>
+      </div>
+      <div className="grid cols2">
+        <Card><CardContent><div className="mb-2 text-xs font-semibold">Dearest jobs</div><RunRows rows={report.topJobs} label="jobs" /></CardContent></Card>
+        <Card><CardContent><div className="mb-2 text-xs font-semibold">Dearest clones</div><RunRows rows={report.topClones} label="clones" /></CardContent></Card>
+      </div>
     </div>
   )
 }

@@ -988,6 +988,18 @@ export interface CardUsageSession {
   offCardUsd: number
 }
 
+/** What jobs and clones cost (GET /api/jobs/usage, lib/jobs/job-usage.ts). `approx` = a list-price equivalent, not a reported cost. */
+export interface JobUsageTotals { jobs: number; costUsd: number; approxUsd: number; unpriced: number; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } }
+export interface JobUsageRow { id: string; kind: 'job' | 'clone'; computer: string; agent: string; card?: string; costUsd: number | null; approx: boolean; tokens: JobUsageTotals['tokens']; model: string | null; at: string }
+export interface JobUsageReport {
+  days: number
+  computers: (JobUsageTotals & { computer: string; jobKind: { job: number; clone: number } })[]
+  kinds: { job: JobUsageTotals; clone: JobUsageTotals }
+  topJobs: JobUsageRow[]
+  topClones: JobUsageRow[]
+  noCard: JobUsageTotals
+}
+
 /** One Claude account's plan meter history (GET /api/plan-meter, lib/claude/plan-meter.ts). Every derived number is an estimate. */
 export interface PlanMeterAccount {
   account: string
@@ -1381,6 +1393,8 @@ export const api = {
   },
   usage: () => getJSON<Usage>('/api/usage'),
   planMeter: () => getJSON<PlanMeterReport>('/api/plan-meter'),
+  /** What jobs and clones cost, by computer and kind, with or without a card (GET /api/jobs/usage). */
+  jobUsage: () => getJSON<JobUsageReport>('/api/jobs/usage'),
   /** What cards cost in LLM use, grouped by label, agent or model (GET /api/board/usage). */
   boardUsage: (by: 'label' | 'agent' | 'model' | 'where' | 'session') => getJSON<CardUsageReport>(`/api/board/usage?by=${by}`),
   /** Which of this computer's bots notify the person (commands/notify-settings.ts); changing one needs the owner's own signed-in session. */
