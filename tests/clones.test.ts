@@ -40,11 +40,11 @@ describe('clones in the sidebar', () => {
     expect(cloneTitle({ task: 'abc. def', title: '' })).toBe('abc')
     expect(cloneStartedLine('Mine')).toBe('Clone started: Mine')
   })
-  test('the clone is told to greet in a line or two without restating the brief', () => {
+  test('the clone is told to greet in a line or two in its own words', () => {
     const h = instanceHeader({ id: 'i-1', agent: 'helperbot', task: 'Sort the tomato notes. Sources: x.', base: 'abc', address: 'helperbot+i-1' })
     expect(h).toContain('one or two short lines')
     expect(h).toContain('"Sort the tomato notes"')
-    expect(h).toContain('Do not restate your task or brief')
+    expect(h).toContain('do not restate your task or brief word for word')
   })
   test('addresses and words', () => {
     expect(cloneHref('helper bot', 'i-063dabcd')).toBe('/bot/helper%20bot/clone/i-063dabcd')
@@ -140,4 +140,30 @@ test('a remote clone\'s question and mail to its original become side rows; othe
   expect(sideFromJobNote('Clone i-1 mailed helperbot: Plan ready', 'helperbot')).toEqual({ side: 'to-original', text: 'Plan ready', ask: false })
   expect(sideFromJobNote('Clone i-1 mailed otherbot: hello', 'helperbot')).toBeNull()
   expect(sideFromJobNote('Sorted the notes into three beds.', 'helperbot')).toBeNull()
+})
+
+describe('a clone with a task speaks first', () => {
+  const task = { id: 'i-1', agent: 'helperbot', task: 'Sort the tomato notes', base: 'abc', address: 'helperbot+i-1' }
+  test('the brief tells it to post a note first, keep updating, close, and answer the owner at the next break', () => {
+    const h = instanceHeader(task)
+    expect(h).toContain('SPEAK FIRST')
+    expect(h).toContain('what you understood')
+    expect(h).toContain('posts straight to their chat thread')
+    expect(h).toContain('KEEP THEM UPDATED')
+    expect(h).toContain('closing line')
+    expect(h).toContain('answer them at your next break')
+    expect(h).not.toContain('Progress and notes are for the card')
+  })
+  test('a clone on a worker computer and a non-Claude clone get the same instructions', () => {
+    for (const h of [instanceHeader(task, undefined, 'demo-host'), instanceHeader(task, { selfRun: ['seeyourai'], bridgeDir: '/demo/bridge' })]) {
+      expect(h).toContain('SPEAK FIRST')
+      expect(h).toContain('KEEP THEM UPDATED')
+      expect(h).toContain('answer them at your next break')
+    }
+  })
+  test('a clone with no task keeps the short hello and does not get the task-speaking rules', () => {
+    const h = instanceHeader({ ...task, task: '' })
+    expect(h).not.toContain('SPEAK FIRST')
+    expect(h).toContain('ask where they want to start')
+  })
 })
