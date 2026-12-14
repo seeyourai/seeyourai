@@ -1,6 +1,7 @@
 // What a card cost in LLM use: an append-only ledger beside the board (design: docs/design/usage-per-card.md).
 //
 //   <board dir>/usage.jsonl   {key, card, agent, kind, at, model, tokens, costUsd}, one line per closed slice
+//   <board dir>/usage.archive/YYYY-MM.jsonl   finished months, read before it (lib/core/segments.ts)
 //
 // It is a separate file, not the card, so the hand-editable card files never churn. `key` is unique per source
 // (`job:<jobId>`): writing a key that is there adds nothing, so a job that is settled twice is counted once.
@@ -11,6 +12,7 @@ import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
+import { archiveFiles } from '../core/segments.ts'
 import { TranscriptCache, type TranscriptFold, type TranscriptFs } from '../claude/transcript-cache.ts'
 import { LOCAL_WORKER } from '../jobs/run-record.ts'
 import { breakTotal, costParts } from '../claude/pricing.ts'
@@ -101,11 +103,35 @@ export function setUsageLedgerFs(fs?: TranscriptFs): void {
   ledgerCache = new TranscriptCache<LedgerFold>(ledgerFold, { maxFiles: 64, ...(fs ? { fs } : {}) })
 }
 
-const ledgerState = async (botDir: string): Promise<LedgerFold> => (await ledgerCache.read(ledgerPath(botDir), undefined)) ?? { lines: [], keys: new Set() }
+/**
+ * The ledger's parts, oldest first: its archives (usage.archive/*.jsonl, finished months that never
+ * change: each is folded once and kept) then the live file. With no archive folder it is the live
+ * file's fold alone, as ever.
+ */
+async function ledgerParts(botDir: string): Promise<LedgerFold[]> {
+  const live = ledgerPath(botDir)
+  const parts: LedgerFold[] = []
+  for (const f of await archiveFiles(live)) {
+    const part = await ledgerCache.read(f, undefined)
+    if (part) parts.push(part)
+  }
+  parts.push((await ledgerCache.read(live, undefined)) ?? { lines: [], keys: new Set() })
+  return parts
+}
+
+/** Is this key anywhere in the ledger (the archives included)? A set lookup in each part. */
+const hasKey = async (botDir: string, key: string): Promise<boolean> => (await ledgerParts(botDir)).some(p => p.keys.has(key))
 
 /** Every valid line of the board's ledger, oldest first. A copy: callers may keep or change it. */
 export async function readUsageLines(botDir: string): Promise<UsageLine[]> {
-  return (await ledgerState(botDir)).lines.slice()
+  const parts = await ledgerParts(botDir)
+  return parts.length === 1 ? parts[0]!.lines.slice() : parts.flatMap(p => p.lines)
+}
+
+/** The ledger's lines split at the live file: finished months (read-only) and the live file's own, each oldest first. */
+export async function readUsageParts(botDir: string): Promise<{ archived: UsageLine[]; live: UsageLine[] }> {
+  const parts = await ledgerParts(botDir)
+  return { archived: parts.slice(0, -1).flatMap(p => p.lines), live: parts.at(-1)!.lines.slice() }
 }
 
 /** The ledger line for a finished job that came from a card; null when it has no card or reported nothing. */
@@ -132,7 +158,7 @@ export function jobUsageLine(job: Job): UsageLine | null {
 
 /** Add a slice to the board's ledger unless its key is there already. True when a line was written. */
 export async function appendUsage(botDir: string, line: UsageLine): Promise<boolean> {
-  if ((await ledgerState(botDir)).keys.has(line.key)) return false
+  if (await hasKey(botDir, line.key)) return false
   await mkdir(boardDir(botDir), { recursive: true })
   await appendFile(ledgerPath(botDir), `${JSON.stringify(line)}\n`)
   return true
@@ -141,7 +167,7 @@ export async function appendUsage(botDir: string, line: UsageLine): Promise<bool
 /** Add many slices at once, skipping keys already there; the ledger is read once. Returns how many were written. */
 export async function appendUsageBatch(botDir: string, batch: UsageLine[]): Promise<number> {
   if (!batch.length) return 0
-  const have = new Set((await ledgerState(botDir)).keys)
+  const have = new Set((await ledgerParts(botDir)).flatMap(p => [...p.keys]))
   const fresh = batch.filter(l => !have.has(l.key) && have.add(l.key))
   if (!fresh.length) return 0
   await mkdir(boardDir(botDir), { recursive: true })
