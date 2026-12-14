@@ -58,8 +58,8 @@ export interface TranscriptFold<S, C = void> {
    *  to it before decoding (see clipLongStrings). A multi-megabyte tool result then costs a few
    *  KB instead of a copy of itself. Omit to decode lines as they are. */
   clipStrings?: number
-  /** One complete line, newline stripped. */
-  line(state: S, line: string, ctx: C): void
+  /** One complete line, newline stripped. `at` is the byte offset where the line starts in the file. */
+  line(state: S, line: string, ctx: C, at: number): void
   /** True → this state cannot answer `ctx` (e.g. it kept a narrower window); re-read from 0. */
   stale?(state: S, ctx: C): boolean
   /** Called after every read, fresh or cached, to drop what `ctx` no longer needs. */
@@ -137,6 +137,11 @@ export class TranscriptCache<S, C = void> {
     for (const p of [...this.entries.keys()]) if (p.startsWith(under) && !paths.has(p)) this.drop(p)
   }
 
+  /** The byte offset the cache has folded `path` up to (just after its last complete line), or null when it holds nothing for it. */
+  offsetOf(path: string): number | null {
+    return this.entries.get(path)?.offset ?? null
+  }
+
   stats(): { files: number; weight: number } {
     return { files: this.entries.size, weight: this.totalWeight }
   }
@@ -206,7 +211,7 @@ export class TranscriptCache<S, C = void> {
               const clip = this.fold.clipStrings
               let text = decoder.decode(clip && bytes.length > clip ? clipLongStrings(bytes, clip) : bytes)
               if (text.endsWith('\r')) text = text.slice(0, -1)
-              if (text) this.fold.line(e.state, text, ctx)
+              if (text) this.fold.line(e.state, text, ctx, lineStart)
             }
           }
           carry = []
