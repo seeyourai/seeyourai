@@ -54,3 +54,6 @@ export function cloneComposer(o: { loaded: boolean; clone?: { state?: string } |
 
 /** The one line shown instead of the box once a clone has ended. */
 export const CLONE_ENDED_NOTE = 'This clone has ended, so it can no longer be messaged. Its messages are below.'
+
+/** What the Continue button is, said plainly beside it: a new clone that has read the old chat, not the old session. */
+export const CLONE_CONTINUE_NOTE = 'Starts a new clone on the same computer and gives it this chat and its card to read. It is a new clone, not this session, which is gone.'

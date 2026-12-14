@@ -4,6 +4,7 @@
 //   POST /api/instances {agent, task, on?, tier?}  start one: on a worker (`seeyourai instance start --on`), or on this computer when `on` is left out (the dashboard's Start a copy, with an optional tier): the owner's signed-in session only (an agent: its own copy, on a worker)
 //   GET  /api/instances/<id>/terminal        a running local clone's pane as text, read only: the owner's signed-in session only
 //   POST /api/instances/<id>/end             stop one: the owner's signed-in session only
+//   POST /api/instances/<id>/continue       an ENDED clone's Continue: a new clone on the same computer seeded with its chat, card, kind and repo (not its session, which is gone): who may start a clone
 //   POST /api/instances/<id>/restart         end a clone and start a new one with its task and card, forked from its session: the owner's signed-in session only
 // The list is read-only for any admitted caller of the dashboard; ending is a shell-level action
 // (it stops a process), so it is the owner's hand and no one else's.
@@ -90,7 +91,7 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     // Liveness (working, waiting, last activity) is the owner's, for running clones only; the service caches it for a few seconds.
     const owner = isOwnerSession(ctx)
     const live = await Promise.all(list.map(async i => (owner && i.state === 'running' ? await o.instances!.activity(i).catch(() => ({})) : {}) as CloneActivity))
-    return Response.json({ isOwner: owner, now: Date.now(), version: o.instances.version(), instances: list.map((i, n) => ({ ...cloneLastChat(i, ctx, o), ...cloneLiveFields(live[n]!), id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
+    return Response.json({ isOwner: owner, now: Date.now(), version: o.instances.version(), instances: list.map((i, n) => ({ ...cloneLastChat(i, ctx, o), ...cloneLiveFields(live[n]!), id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), ...(i.continuedAs ? { continuedAs: i.continuedAs } : {}), ...(i.continuedFrom ? { continuedFrom: i.continuedFrom } : {}), ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
   }
   const term = /^\/api\/instances\/([^/]+)\/terminal$/.exec(p)
   if (term) {
@@ -107,7 +108,7 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     }
     return Response.json({ id, text: r.text }, nostore)
   }
-  const m = /^\/api\/instances\/([^/]+)\/(end|say|restart)$/.exec(p)
+  const m = /^\/api\/instances\/([^/]+)\/(end|say|restart|continue)$/.exec(p)
   if (!m) return no('not found', 404)
   if (req.method !== 'POST') return no('POST only', 405)
   const id = decodeURIComponent(m[1]!)
@@ -128,6 +129,14 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (!r.ok) return no(r.error, r.status)
     log(`daemon: INSTANCE ${id} restarted as ${r.instance.id} by the owner from ${ctx.peerIp ?? 'this computer'}`)
     return Response.json({ ok: true, id, instance: r.instance.id, forked: r.forked }, nostore)
+  }
+  if (m[2] === 'continue') {
+    // The same hands as starting a clone: the owner, or the agent's own for a clone on a worker (it never starts one on this computer through here).
+    if (!owner && !inst!.remote) return no('only the owner may continue a clone that ran on this computer', 403)
+    const r = await o.instances.continue(id, { by: owner ? 'the owner' : inst!.agent, ...(owner ? {} : { outside: 'agent' }) })
+    if (!r.ok) return no(r.error, r.status)
+    log(`daemon: INSTANCE ${id} continued as ${r.instance.id} by ${owner ? 'the owner' : `its agent ${inst!.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
+    return Response.json({ ok: true, id, instance: r.instance.id }, { status: 201, ...nostore })
   }
   if (m[2] === 'say') {
     const text = typeof b?.text === 'string' ? b.text : ''

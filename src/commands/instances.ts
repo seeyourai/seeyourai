@@ -35,7 +35,10 @@ import { RECENT_CHAT_PATH } from '../lib/jobs/recent-chat.ts'
 import { relatedCardsOf } from '../lib/jobs/package-cards.ts'
 import { isFinal, type Job } from '../lib/jobs/job-store.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
-import { WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
+import { loadWorkers, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
+import { workerLines } from '../lib/jobs/worker-list.ts'
+import { authDir } from '../lib/access/auth-store.ts'
+import { continueSeed, continueSeedSecret } from '../lib/jobs/clone-continue.ts'
 import { agentTool, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, otherToolArgs, otherToolEnv, parseInstanceTool, toolRefusal, type InstanceTool } from '../lib/jobs/instance-tool.ts'
 import { parseTier, readTierRoutes, TIER_ROUTES, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { pickPlacement, type Placement } from '../lib/jobs/placement.ts'
@@ -50,7 +53,7 @@ import { assets, compiledBinary } from '../lib/core/assets.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import * as realTmux from '../lib/system/tmux.ts'
-import { appendMessage, appendSide, createThread } from './chat.ts'
+import { appendMessage, appendSide, createThread, readThread } from './chat.ts'
 import { noticeFor, partOf, takeDueNotices, queueNotice, wasAnnounced } from '../lib/jobs/brain-notice.ts'
 import { CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, readChange, realGit, saveChange, type Git } from '../lib/jobs/brain-changes.ts'
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
@@ -111,6 +114,8 @@ export interface InstanceDeps {
   /** The brain's HEAD at a folder ('unknown' outside git). */
   brainHead?: (dir: string) => Promise<string>
   tmux?: InstanceTmux
+  /** Why a worker computer cannot take a clone now (it is not connected), or null when it can (default: this computer's worker list and what it last heard). */
+  workerAway?: (worker: string) => Promise<string | null>
   mail?: JobMail
   claudeBin?: string
   /** The program of each other tool (default: found on PATH); tests name fakes. */
@@ -164,15 +169,19 @@ export interface InstanceService {
   version(): string
   /** End a clone and start a new one with the same task, title and card, forked from its Claude session when that is known. */
   restart(id: string, o?: { by?: string }): Promise<{ ok: true; instance: Instance; forked: boolean } | { ok: false; error: string; status: number }>
+  /** An ended clone's Continue: a NEW clone on the same computer with the same agent, task, card, kind and repo, seeded with its chat (the session itself is gone). */
+  continue(id: string, o?: { by?: string; /** Set when an agent, not the owner, asks: its proposals are held, as for any clone an agent starts. */ outside?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
   /** Serve tool calls, hand over mail, end what is gone. Called by the daemon every half second. */
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; /** The kind of work (lib/bot/work-kind.ts): `--kind`, or the kind of the card a restart keeps. */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec }
+interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** An ended clone this one continues, and the seed text it reads (lib/jobs/clone-continue.ts). */ continueOf?: string; seed?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; /** The kind of work (lib/bot/work-kind.ts): `--kind`, or the kind of the card a restart keeps. */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec }
 const workKindOf = (a: { kind?: string }) => normalizeKind(a.kind)
 /** Ended instances keep their run files and appear in the CLI's list for one day. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
 const dirOf = (home: string) => join(home, 'instances')
+/** The first line of a continued clone's thread: says it is new, and links the old chat. */
+const continuedLine = (oldId: string, agent: string): string => `Continues ${oldId} (${cloneHref(agent, oldId)}). This is a new clone given the old chat and card to read; it is not the old session, which is gone.`
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 async function defaultBrainHead(dir: string): Promise<string> {
@@ -238,12 +247,19 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   const readOld = async (id: string): Promise<Instance | null> => {
     try { return JSON.parse(await readFile(file(id), 'utf8')) as Instance } catch { return null }
   }
+  /** The file that says an ended clone was continued, and as which: made once with exclusive create, so a second Continue (here or in another process) cannot also start. A finished clone's record is read once and kept, so this is not written on it. */
+  const continuedFile = (id: string) => join(dir, `${id}.continued`)
+  const withContinued = async (i: Instance | null): Promise<Instance | null> => {
+    if (!i || i.continuedAs) return i
+    const to = (await readFile(continuedFile(i.id), 'utf8').catch(() => '')).trim()
+    return INSTANCE_ID_RE.test(to) ? { ...i, continuedAs: to } : i
+  }
   const read = async (id: string): Promise<Instance | null> => {
     if (!INSTANCE_ID_RE.test(id)) return null
     const old = await readOld(id)
-    if (old) return old
+    if (old) return withContinued(old)
     const j = (await cloneJobs()).find(x => x.clone?.id === id)
-    return j ? instanceOfJob(j) : null
+    return withContinued(j ? instanceOfJob(j) : null)
   }
   const save = async (i: Instance): Promise<void> => {
     if (i.job) {
@@ -315,12 +331,13 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   }
 
   /** The recent chat a start asked for: its text (absent when nothing in the thread is recent), or why it cannot be had. */
-  async function recentChatFor(agent: string, a: { context?: ContextSpec }): Promise<{ ok: true; text?: string } | { ok: false; error: string }> {
+  async function recentChatFor(agent: string, a: { context?: ContextSpec; seed?: string }): Promise<{ ok: true; text?: string } | { ok: false; error: string }> {
+    if (a.seed) return { ok: true, text: a.seed }
     if (!a.context) return { ok: true }
     const r = await loadRecentChat(o.home, agent, a.context, now())
     return r.ok ? { ok: true, ...(r.chat ? { text: r.chat.text } : {}) } : r
   }
-  const noTaskError = (a: { context?: ContextSpec; restartOf?: string }): string => a.restartOf ? '' : a.context
+  const noTaskError = (a: { context?: ContextSpec; restartOf?: string; continueOf?: string }): string => a.restartOf || a.continueOf ? '' : a.context
     ? `nothing in ${a.context.from} is recent enough to start from (the last ${a.context.messages ?? 20} messages within ${a.context.minutes ?? 30} minutes): give --task, or widen --context-minutes`
     : 'say what it is for: --task "…", or start from a chat with --context-from web:<thread>'
 
@@ -338,10 +355,11 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const ctx = await recentChatFor(agent, a)
     if (!ctx.ok) return ctx
     if (!task && !ctx.text) return { ok: false as const, error: noTaskError(a) }
-    const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
+    const id = a.id ?? o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
-    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', remote: { worker: on, job: '', after: 0 }, ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [], ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}) }
-    await openCard(inst, info.dir)
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', ...(a.continueOf ? { continuedFrom: a.continueOf } : {}), remote: { worker: on, job: '', after: 0 }, ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [], ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}) }
+    if (a.card) inst.card = a.card
+    else await openCard(inst, info.dir)
     // The record is saved BEFORE the job exists: a job is never open without an instance that owns it (the tick cancels any that is).
     let jobId = ''
     try {
@@ -368,6 +386,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       return { ok: false as const, error: why }
     }
     await appendMessage(o.home, agent, inst.thread, 'out', cloneStartedLine(cloneTitle(inst), on)).catch(() => {})
+    if (a.continueOf) await appendMessage(o.home, agent, inst.thread, 'out', continuedLine(a.continueOf, agent)).catch(() => {})
     await cardNote(inst, `Started instance ${id} on ${on}. Open its chat at ${cloneHref(agent, id)} or reach it by mail at ${inst.address}. It runs Claude Code with its own sign-in and a snapshot of brain ${base.slice(0, 12)}.${a.outside ? ` Its proposals are held because it works on input from ${a.outside}.` : ''}`)
     return { ok: true as const, instance: inst, command: [] as string[] }
   }
@@ -417,7 +436,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (info.restricted) return { ok: false as const, error: `${agent} is a restricted agent: a copy of it would not be restricted. Instances are not made of restricted agents.` }
     if ((await all()).filter(i => i.agent === agent && i.state === 'running').length >= MAX_RUNNING_PER_AGENT) return { ok: false as const, error: `${agent} already has ${MAX_RUNNING_PER_AGENT} instances running: end one first` }
     if (a.runner !== undefined && !isRunnerChoice(a.runner)) return { ok: false as const, error: `runner must be one of ${RUNNER_CHOICES.join(', ')}` }
-    if (!task && !a.context && !a.restartOf) return { ok: false as const, error: noTaskError(a) }
+    if (!task && !a.context && !a.restartOf && !a.continueOf) return { ok: false as const, error: noTaskError(a) }
     let repoArgs: { repo: string; ref?: string } | undefined
     if (a.repo !== undefined) {
       // The same checks as `job run --repo`: http(s) or ssh only, a plain ref.
@@ -461,7 +480,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const id = a.id ?? o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const session = instanceSession(agent, id)
-    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), startedOn: version(), tool, ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [] }
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), startedOn: version(), tool, ...(a.continueOf ? { continuedFrom: a.continueOf } : {}), ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [] }
 
     if (a.card) inst.card = a.card
     else await openCard(inst, info.dir)
@@ -477,6 +496,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     await registerMailbox(o.home, inst.address)
     await createThread(o.home, agent, inst.thread)
     await appendMessage(o.home, agent, inst.thread, 'out', cloneStartedLine(cloneTitle(inst))).catch(() => {})
+    if (a.continueOf) await appendMessage(o.home, agent, inst.thread, 'out', continuedLine(a.continueOf, agent)).catch(() => {})
     if (a.restartOf) await appendMessage(o.home, agent, inst.thread, 'out', `Restarted from ${a.restartOf}${a.forkSession ? ', with its conversation' : ', without its conversation (its session was not recorded)'}.`).catch(() => {})
 
     const toolServer = toolServerCommand({ runDir: dir, argv: [...selfRun(), 'internal', 'job-tools'], bridgeDir: bridge })
@@ -1060,14 +1080,77 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     return { ok: true as const, instance: r.instance, forked: Boolean(fork) }
   }
 
+  /** Continues in flight: a second Continue of the same clone, while the first is starting, does nothing. */
+  const continuing = new Set<string>()
+  /** Why a worker cannot take a clone now: it is not connected. Null = it can (or it is this computer). */
+  const workerAway = o.workerAway ?? (async (worker: string): Promise<string | null> => {
+    if (worker === LOCAL_WORKER) return null
+    const f = await loadWorkers(authDir(o.home)).catch(() => null)
+    const w = f?.workers.find(x => x.name === worker)
+    if (!w) return `${worker} is not a computer of this one any more`
+    const line = (await workerLines(o.home, [w], now()).catch(() => null))?.get(worker)
+    return line?.connected ? null : `${worker} is not connected now`
+  })
+
+  /**
+   * Continue an ended clone: a NEW clone of the same agent, on the SAME computer, with its task, title, card, kind and repo, and its chat
+   * (lib/jobs/clone-continue.ts) as a file to read. Its session is gone with its job folder, so this is not a reopening. Where it ran
+   * is where this goes: a computer that is not connected is said so, and nothing is moved elsewhere.
+   */
+  async function continueClone(id: string, e: { by?: string; outside?: string } = {}) {
+    const old = await read(id)
+    if (!old) return { ok: false as const, error: `no instance '${id}'`, status: 404 }
+    if (old.state !== 'ended') return { ok: false as const, error: `instance ${id} is still running: talk to it`, status: 409 }
+    if (old.continuedAs || continuing.has(id)) return { ok: false as const, error: old.continuedAs ? `instance ${id} was already continued as ${old.continuedAs}` : `instance ${id} is being continued now`, status: 409 }
+    continuing.add(id)
+    try {
+      const on = old.remote?.worker
+      if (on) {
+        const away = await workerAway(on)
+        if (away) return { ok: false as const, error: `${away}, and a clone continues on the computer it ran on, so it was not started. Connect ${on}, then try again.`, status: 409 }
+      }
+      // A clone that worked on outside input had its proposals held, and this one reads the same chat: it is held too, whoever
+      // continues it. A clone whose job is gone can no longer say, so it counts as outside input.
+      const oldJob = on ? await o.jobs?.get(old.remote!.job).catch(() => null) : null
+      const outside = on ? (oldJob ? oldJob.outside : 'ended-clone') ?? e.outside : undefined
+      const seed = continueSeed(await readThread(o.home, old.agent, old.thread, 500).catch(() => []), old)
+      if (seed) {
+        const secret = continueSeedSecret(seed.text)
+        if (secret) return { ok: false as const, error: secret, status: 409 }
+      }
+      if (!old.task.trim() && !seed) return { ok: false as const, error: `instance ${id} left no task and no messages to continue from`, status: 409 }
+      const newId = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      try { const fh = await open(continuedFile(id), 'wx', 0o600); await fh.writeFile(newId); await fh.close() } catch {
+        return { ok: false as const, error: `instance ${id} is being or was already continued`, status: 409 }
+      }
+      const r = await start({
+        agent: old.agent, task: old.task, ...(old.title ? { title: old.title } : {}),
+        ...(on ? { on } : old.tier ? { tier: old.tier } : old.tool ? { tool: old.tool } : {}),
+        ...(old.card ? { card: old.card } : {}), ...(old.workKind ? { kind: old.workKind } : {}),
+        ...(old.repo ? { repo: old.repo, ...(old.ref ? { ref: old.ref } : {}) } : {}),
+        ...(seed ? { seed: seed.text } : {}), ...(outside ? { outside } : {}), continueOf: id, id: newId,
+      })
+      if (!r.ok) {
+        // Nothing started: the old clone can be continued again.
+        await rm(continuedFile(id), { force: true })
+        return { ok: false as const, error: r.error, status: 409 }
+      }
+      await say1(old, `Continued as ${r.instance.id}: a new clone that has read this chat. Open ${cloneHref(old.agent, r.instance.id)}`)
+      await cardNote(r.instance, `Instance ${r.instance.id} continues ${id} (${e.by ?? 'the owner'}): a new clone seeded with its chat${old.repo ? ', on the same repo' : ''}, not its session.`)
+      return { ok: true as const, instance: r.instance }
+    } finally { continuing.delete(id) }
+  }
+
   return {
     start,
     restart,
+    continue: continueClone,
     version,
     list: async f => {
       const records = (await all()).filter(i => !f?.agent || i.agent === f.agent)
       const endedAt = (i: Instance) => i.ended ?? i.created
-      if (f?.recent && f.agent) return records.filter(i => i.state === 'ended').sort((a, b) => endedAt(b) - endedAt(a)).slice(0, 10)
+      if (f?.recent && f.agent) return Promise.all(records.filter(i => i.state === 'ended').sort((a, b) => endedAt(b) - endedAt(a)).slice(0, 10).map(async i => (await withContinued(i))!))
       return records.filter(i => i.state === 'running' || (f?.all && now() - endedAt(i) <= KEEP_ENDED_MS))
     },
     get: read,
@@ -1131,6 +1214,6 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
 export async function removeInstanceFiles(home: string, id: string, { keepRecord = false } = {}): Promise<void> {
   if (!INSTANCE_ID_RE.test(id)) return
   if (!keepRecord) await rm(join(dirOf(home), `${id}.json`), { force: true })
-  for (const n of [`${id}.header.md`, `${id}.context.md`, `${id}.env`, `${id}.held.json`]) await rm(join(dirOf(home), n), { force: true })
+  for (const n of [`${id}.header.md`, `${id}.context.md`, `${id}.env`, `${id}.held.json`, ...(keepRecord ? [] : [`${id}.continued`])]) await rm(join(dirOf(home), n), { force: true })
   await rm(join(dirOf(home), `${id}.bridge`), { recursive: true, force: true })
 }
