@@ -20,6 +20,7 @@ import { instanceAge, TASK_MAX } from '../lib/jobs/instance.ts'
 import { callerInstance, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
 import { cloneLastLine, cloneLog, LOG_DEFAULT, LOG_MAX } from '../lib/jobs/clone-log.ts'
 import { readThread } from './chat.ts'
+import { boardsRootOf, setBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { boardBot } from './board-cli.ts'
 import type { Instance } from '../lib/jobs/instance.ts'
 import type { InstanceService } from './instances.ts'
@@ -70,6 +71,8 @@ export function canReadThread(env: Record<string, string | undefined>, inst: Pic
 
 export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promise<number> {
   const out = (s: string) => d.write(`${s}\n`)
+  // The clone's card goes on the agent's own board in its space, not a new backlog/ in its folder (the daemon and `board` set this too).
+  setBoardsRoot(boardsRootOf(d.home))
   const [verb, ...rest] = args
   const now = d.now ?? Date.now
   if (verb === 'start') {

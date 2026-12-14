@@ -13,6 +13,8 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { boardsRootOf, setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
 import { loadBoard } from '../src/lib/bot/board.ts'
 import { instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, keptLaunch, typedMessage, INSTANCE_ID_RE } from '../src/lib/jobs/instance.ts'
 import { callBridge } from '../src/lib/jobs/tool-bridge.ts'
@@ -124,6 +126,23 @@ describe('start', () => {
     const d = { home: f.home, env: {}, cwd: f.agentDir, write: (s: string) => lines.push(s), service: f.svc, now: () => Date.now() }
     expect(await runInstanceCli(['start', 'helperbot', '--task', 'cli brief. more', '--title', 'CLI name'], d)).toBe(0)
     expect(lines.join('')).toContain('title:   CLI name')
+  })
+
+  test('a clone started from the command line files its card on the agent\'s board in its space, with no backlog/ in its folder', async () => {
+    const f = await fixture()
+    await rm(join(f.agentDir, 'backlog'), { recursive: true, force: true })
+    const root = boardsRootOf(f.home)
+    await mkdir(join(root, 'team', 'tasks'), { recursive: true })
+    await writeFile(join(root, 'team', 'config.yml'), 'project_name: team\ntask_prefix: TEAM\n')
+    await writeFile(join(root, 'bot-spaces.json'), JSON.stringify({ bots: { helperbot: 'team' } }))
+    setBoardsRoot(null)
+    try {
+      const lines: string[] = []
+      const d = { home: f.home, env: {}, cwd: f.agentDir, write: (s: string) => lines.push(s), service: f.svc, now: () => Date.now() }
+      expect(await runInstanceCli(['start', 'helperbot', '--task', 'sort the notes'], d)).toBe(0)
+      expect(existsSync(join(f.agentDir, 'backlog'))).toBe(false)
+      expect((await readdir(join(root, 'team', 'tasks'))).length).toBe(1)
+    } finally { setBoardsRoot(null) }
   })
 
   test('five starts get five IDs', async () => {

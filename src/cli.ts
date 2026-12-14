@@ -5,6 +5,7 @@
 
 import { usageOf } from './lib/core/args.ts'
 import { helpPath, routeCommand } from './lib/core/command-route.ts'
+import { boardsRootOf, setBoardsRoot } from './lib/bot/board-spaces.ts'
 import { ensureDaemonRunning } from './commands/daemon-service.ts'
 import { resetNote, settleAccessProfile } from './lib/access/access-profile.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME, SELF_RUN, type DaemonStart } from './cli/context.ts'
@@ -202,6 +203,8 @@ export async function main(argv: string[]): Promise<void> {
     }
 
     if (!cmd) die(`unknown command '${verb}' (setup/agent/chat/schedules/mail/dashboard/daemon/auth/app/update/version); see --help`)
+    // Every command that touches a board (a clone's card, a job's card) finds the agent's board in its space, as the daemon does.
+    setBoardsRoot(boardsRootOf(SEEYOURAI_HOME))
     await cmd.run(args, daemon)
   } catch (err) {
     fail(err, path)
