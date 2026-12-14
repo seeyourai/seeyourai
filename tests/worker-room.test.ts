@@ -36,6 +36,10 @@ describe('roomForAnotherJob', () => {
     expect(await check({ running: 0, machine: full }).go()).toBe(true)
   }, 10_000)
 
+  test('auto: an idle worker takes its next job at once, even with a job just started and a busy machine', async () => {
+    expect(await check({ running: 0, machine: full, starts: [999_900], now: 1_000_000 }).go()).toBe(true)
+  }, 10_000)
+
   test('disk floor: with nothing running it never blocks the first job; with a job running it blocks more', async () => {
     const low = 3 * GB
     const idle = check({ running: 0, disk: low })

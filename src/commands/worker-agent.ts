@@ -122,9 +122,11 @@ export async function roomForAnotherJob(o: {
     }
   }
   o.state.diskSaid = false
+  // Nothing running: the first job is always allowed, however recent starts or this machine's memory and load read.
+  if (o.running === 0) return true
   const m = await o.machine()
   // The machine cannot be read: one job at a time, never a guess.
-  if (!m) return o.running === 0
+  if (!m) return false
   return autoRoom(m, cap, { starting: recent.length, running: o.running }).room > 0
 }
 export const workerPausedPath = (home: string): string => join(home, 'worker', 'paused')
