@@ -260,20 +260,26 @@ export class HistoryIndex {
       let st
       try { st = await this.fs.stat(file) } catch { return null }
       if (!(await this.looksSame(file, row, st))) return null
-      const overlay: IndexedOverlay = { offs: new Map(), changes: new Map(), deleted: new Set() }
-      for (const m of db.query('SELECT id, off, direction FROM messages WHERE path = ? ORDER BY off').all(file) as { id: string; off: number; direction: string | null }[]) {
-        overlay.offs.set(m.id, m.off * 2 + (m.direction === 'in' ? 1 : 0))
-      }
-      for (const c of db.query('SELECT target, kind, off, rec FROM changes WHERE path = ? ORDER BY off').all(file) as { target: string; kind: string; off: number; rec: string | null }[]) {
-        let ch: { rec: unknown } | { off: number }
-        if (c.kind === 'edit') ch = { off: c.off }
-        else { try { ch = { rec: JSON.parse(c.rec ?? 'null') } } catch { return null } }
-        const list = overlay.changes.get(c.target)
-        if (list) list.push(ch)
-        else overlay.changes.set(c.target, [ch])
-        if (c.kind === 'delete') overlay.deleted.add(c.target)
-      }
-      return { overlay, offset: row.indexed_to }
+      // One read transaction, and the row looked at again inside it: the awaits above let a rebuild
+      // or another writer change the database, and the rows must be the ones `indexed_to` describes.
+      return db.transaction((): { overlay: IndexedOverlay; offset: number } | null => {
+        const now = this.row(db, file)
+        if (!now || now.indexed_to !== row.indexed_to || now.ino !== row.ino || now.head_sha !== row.head_sha || now.mark_sha !== row.mark_sha) return null
+        const overlay: IndexedOverlay = { offs: new Map(), changes: new Map(), deleted: new Set() }
+        for (const m of db.query('SELECT id, off, direction FROM messages WHERE path = ? ORDER BY off').all(file) as { id: string; off: number; direction: string | null }[]) {
+          overlay.offs.set(m.id, m.off * 2 + (m.direction === 'in' ? 1 : 0))
+        }
+        for (const c of db.query('SELECT target, kind, off, rec FROM changes WHERE path = ? ORDER BY off').all(file) as { target: string; kind: string; off: number; rec: string | null }[]) {
+          let ch: { rec: unknown } | { off: number }
+          if (c.kind === 'edit') ch = { off: c.off }
+          else { try { ch = { rec: JSON.parse(c.rec ?? 'null') } } catch { return null } }
+          const list = overlay.changes.get(c.target)
+          if (list) list.push(ch)
+          else overlay.changes.set(c.target, [ch])
+          if (c.kind === 'delete') overlay.deleted.add(c.target)
+        }
+        return { overlay, offset: row.indexed_to }
+      })()
     } catch {
       this.closeDb()
       return null
@@ -363,19 +369,27 @@ export class HistoryIndex {
     } catch { /* a summary row only */ }
   }
 
-  /** Delete the database and index `files` (archives first: they never change) from scratch. Returns what was indexed. */
+  /**
+   * Empty the database and index `files` (archives first: they never change) from scratch. Returns
+   * what was indexed. The tables are cleared inside one transaction on the same file, never
+   * unlinked: a daemon that has the database open keeps reading the live file, and sees either the
+   * old rows, no rows, or the rebuilt ones.
+   */
   async rebuild(files: string[], progress?: (file: string, done: number, total: number) => void): Promise<{ sources: number; messages: number }> {
-    this.closeDb()
-    for (const suffix of ['', '-wal', '-shm']) rmSync(this.path + suffix, { force: true })
     this.retryAt = 0
+    const db = this.open()
+    if (!db) throw new Error(`the index database cannot be opened (${this.path})`)
+    db.transaction(() => {
+      for (const t of ['changes', 'messages', 'sources', 'threads']) db.exec(`DELETE FROM ${t}`)
+      db.query("INSERT OR REPLACE INTO meta(key, value) VALUES ('built_at', ?)").run(new Date().toISOString())
+    })()
     const ordered = [...files.filter(f => describeSource(f).immutable), ...files.filter(f => !describeSource(f).immutable)]
     let i = 0
     for (const f of ordered) {
       await this.catchUp(f)
       progress?.(f, ++i, ordered.length)
     }
-    const db = this.open()
-    const messages = db ? (db.query('SELECT count(*) AS n FROM messages').get() as { n: number }).n : 0
+    const messages = (db.query('SELECT count(*) AS n FROM messages').get() as { n: number }).n
     return { sources: ordered.length, messages }
   }
 

@@ -331,3 +331,27 @@ describe('a locked database never stalls the caller', () => {
     index.close()
   })
 })
+
+describe('a rebuild leaves the database file in place', () => {
+  test('a reader open across a rebuild sees the rebuilt data or no seed, never stale rows', async () => {
+    const home = newHome()
+    const t1 = fixture(home, 't1', 20)
+    const t2 = fixture(home, 't2', 10)
+    const reader = new HistoryIndex(home, { throttleMs: 0 })
+    await reader.catchUp(t1)
+    await reader.catchUp(t2)
+    expect(await reader.seed(t1)).not.toBeNull()
+    const inode = statSync(indexPathOf(home)).ino
+
+    // The rebuild (another process in real life) knows only t2: t1 must not be answered from old rows.
+    const rebuilder = new HistoryIndex(home, { throttleMs: 0, busyMs: 3000 })
+    await rebuilder.rebuild([t2])
+    rebuilder.close()
+
+    expect(statSync(indexPathOf(home)).ino).toBe(inode)
+    expect(await reader.seed(t1)).toBeNull()
+    const s2 = await reader.seed(t2)
+    expect(s2?.overlay.offs.size).toBe(10)
+    reader.close()
+  })
+})
