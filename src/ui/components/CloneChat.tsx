@@ -108,6 +108,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         lines={lines}
         live={t.live}
         composer
+        noFiles="A clone takes text only, so a picture or file cannot be attached here."
         sender={sender}
         history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: t.seenAt }}
         readOnly={composerState === 'ended'}
