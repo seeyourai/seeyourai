@@ -2,6 +2,7 @@
 // be worked out from it (all estimates).
 //
 //   <home>/usage/plan-meter.jsonl   {at, account, computer, fiveHourPct, sevenDayPct, sevenDayResetsAt}
+//   <home>/usage/plan-meter.archive/YYYY-MM.jsonl   finished months, read before it (lib/core/segments.ts)
 //
 // One line per account per change (plus a heartbeat so a flat meter still shows it was watched),
 // kept 60 days. `account` is the masked label the AI setup shows, never an address.
@@ -16,6 +17,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
+import { archiveFilesSync } from '../core/segments.ts'
 
 export const RETENTION_DAYS = 60
 /** An unchanged meter is written again after this long, so the history shows it was still watched. */
@@ -58,9 +60,33 @@ function parseLine(line: string): MeterSample | null {
   }
 }
 
-export function readSamples(home: string): MeterSample[] {
+/** The month an archive is named for (YYYY-MM) is over by this time; null when the name is no month. */
+function archiveMonthEnd(file: string): number | null {
+  const m = /(\d{4})-(\d{2})[^/]*\.jsonl$/.exec(file)
+  return m ? Date.UTC(Number(m[1]), Number(m[2]), 1) : null
+}
+
+/**
+ * The plan meter's samples, oldest first: the archives (plan-meter.archive/YYYY-MM.jsonl, finished
+ * months) then the live file. An archive whose month ended before the retention window is skipped
+ * without being read. With no archive folder it is the live file alone, as ever.
+ */
+export function readSamples(home: string, now = Date.now()): MeterSample[] {
+  const live = meterFile(home)
+  const out: MeterSample[] = []
+  for (const f of archiveFilesSync(live)) {
+    const end = archiveMonthEnd(f)
+    if (end !== null && end < now - RETENTION_DAYS * DAY_MS) continue
+    out.push(...readFileSamples(f))
+  }
+  out.push(...readFileSamples(live))
+  return out
+}
+
+/** One file's samples. */
+function readFileSamples(file: string): MeterSample[] {
   try {
-    return readFileSync(meterFile(home), 'utf8').split('\n').flatMap(l => (l.trim() ? parseLine(l) ?? [] : []))
+    return readFileSync(file, 'utf8').split('\n').flatMap(l => (l.trim() ? parseLine(l) ?? [] : []))
   } catch {
     return []
   }
@@ -95,6 +121,16 @@ function lastOf(file: string, account: string, computer: string): MeterSample | 
   return null
 }
 
+/** The newest sample of `account` + `computer`: in the live file's tail, else (a file just started) the newest archive's. */
+function lastSample(live: string, account: string, computer: string): MeterSample | null {
+  if (existsSync(live)) {
+    const s = lastOf(live, account, computer)
+    if (s) return s
+  }
+  const newest = archiveFilesSync(live).at(-1)
+  return newest ? lastOf(newest, account, computer) : null
+}
+
 /** True when `next` says nothing the last line did not, and that line is not yet old. */
 export function unchanged(last: MeterSample | null, next: MeterSample): boolean {
   return !!last && last.fiveHourPct === next.fiveHourPct && last.sevenDayPct === next.sevenDayPct &&
@@ -106,7 +142,7 @@ export function unchanged(last: MeterSample | null, next: MeterSample): boolean 
 export function recordSample(home: string, sample: MeterSample, now = Date.parse(sample.at)): boolean {
   const file = meterFile(home)
   mkdirSync(join(home, 'usage'), { recursive: true })
-  if (existsSync(file) && unchanged(lastOf(file, sample.account, sample.computer), sample)) return false
+  if (unchanged(lastSample(file, sample.account, sample.computer), sample)) return false
   // A torn last line (a write cut short) must not swallow this one.
   const torn = existsSync(file) && statSync(file).size > 0 && !tail(file, 1).endsWith('\n')
   appendFileSync(file, (torn ? '\n' : '') + JSON.stringify(sample) + '\n')
@@ -181,7 +217,8 @@ export function pruneFile(home: string, now: number): void {
   }
   const first = parseLine(head)
   if (!first || Date.parse(first.at) >= now - (RETENTION_DAYS + 1) * DAY_MS) return
-  const kept = pruneSamples(readSamples(home), now)
+  // The live file only: finished months are not rewritten into it.
+  const kept = pruneSamples(readFileSamples(file), now)
   writeFileAtomicSync(file, kept.map(s => JSON.stringify(s)).join('\n') + (kept.length ? '\n' : ''))
 }
 
