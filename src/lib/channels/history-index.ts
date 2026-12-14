@@ -39,6 +39,14 @@ export interface IndexedOverlay {
   deleted: Set<string>
 }
 
+/** SQLite said the file is not a database or is damaged (not: busy, locked, read-only, out of space). */
+function isBrokenDatabase(e: unknown): boolean {
+  const x = e as { code?: unknown; message?: unknown } | null
+  const code = typeof x?.code === 'string' ? x.code : ''
+  if (code === 'SQLITE_NOTADB' || code === 'SQLITE_CORRUPT') return true
+  return /file is not a database|database disk image is malformed/i.test(typeof x?.message === 'string' ? x.message : '')
+}
+
 export const indexPathOf = (home: string): string => join(home, 'index', 'history.db')
 
 /** Who a thread file belongs to, from its path (`channels/<agent>/<channel>/threads/<conv>.jsonl`, or an archive of it). */
@@ -153,7 +161,7 @@ export interface IndexOpts {
   chunkBytes?: number
   /**
    * How long (ms) a locked database is waited for. bun:sqlite is synchronous, so a wait blocks the
-   * caller's event loop: the default is short and a busy database means "no seed" or "later".
+   * caller's event loop: the default is none (a short wait still sleeps for ~100 ms or more in practice) and a busy database means "no seed" or "later".
    * The CLI (`index rebuild`), which has nothing else to serve, passes a longer one.
    */
   busyMs?: number
@@ -173,13 +181,13 @@ export class HistoryIndex {
     this.fs = opts.fs ?? nodeTranscriptFs
     this.throttleMs = opts.throttleMs ?? 1000
     this.chunk = opts.chunkBytes ?? CHUNK
-    this.busyMs = opts.busyMs ?? 25
+    this.busyMs = opts.busyMs ?? 0
   }
 
   get path(): string { return indexPathOf(this.home) }
 
   /** The open database, or null when it cannot be opened (it is tried again in a while). A database deleted under us is opened again, empty. */
-  private open(): Database | null {
+  private open(again = false): Database | null {
     if (this.db && !existsSync(this.path)) this.closeDb()
     if (this.db) return this.db
     if (Date.now() < this.retryAt) return null
@@ -215,7 +223,12 @@ export class HistoryIndex {
       } catch (e) { db.close(); throw e }
       this.db = db
       return db
-    } catch {
+    } catch (e) {
+      if (!again && isBrokenDatabase(e)) {
+        // Not a database, or a damaged one: it is only a copy, so remove it and start it again empty.
+        for (const suffix of ['', '-wal', '-shm']) { try { rmSync(this.path + suffix, { force: true }) } catch { /* retried below */ } }
+        return this.open(true)
+      }
       this.retryAt = Date.now() + 30_000
       return null
     }

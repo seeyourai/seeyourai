@@ -355,3 +355,21 @@ describe('a rebuild leaves the database file in place', () => {
     reader.close()
   })
 })
+
+describe('a broken database file', () => {
+  test('garbage becomes a working empty index on the next open, not a 30 second wait', async () => {
+    const home = newHome()
+    const file = fixture(home, 't1', 20)
+    mkdirSync(join(home, 'index'), { recursive: true })
+    writeFileSync(indexPathOf(home), 'this is not a database'.repeat(200))
+    const index = new HistoryIndex(home, { throttleMs: 0 })
+    expect(await index.seed(file)).toBeNull()
+    await index.catchUp(file)
+    const seed = await index.seed(file)
+    expect(seed?.overlay.offs.size).toBe(20)
+    index.close()
+    const db = new Database(indexPathOf(home), { readonly: true })
+    expect((db.query('SELECT count(*) AS n FROM messages').get() as { n: number }).n).toBe(20)
+    db.close()
+  })
+})
