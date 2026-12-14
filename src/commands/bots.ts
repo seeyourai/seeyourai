@@ -14,7 +14,7 @@ import { ensureChannelFlag } from '../lib/channels/channel-setup.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
-import { isMaintainerEnv, maintainerWriteRefusal, ROLE_KEY } from '../lib/bot/maintainer-role.ts'
+import { isMaintainerEnv, maintainerWriteRefusal, reservedUsernameError, ROLE_KEY } from '../lib/bot/maintainer-role.ts'
 import { DEFAULT_PERMISSION_ARGS } from '../lib/bot/permission-mode.ts'
 import { botEnvPath, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { isDisabled } from '../lib/bot/disabled.ts'
@@ -146,6 +146,8 @@ export function assertBotName(name: string): void {
 /** Where a new bot's declaration goes; throws on a bad name or one that is taken. */
 export async function assertNewBot(botsDir: string, name: string, o: { reuseRetired?: boolean } = {}): Promise<string> {
   assertBotName(name)
+  const reserved = reservedUsernameError(name, false)
+  if (reserved) throw new Error(reserved)
   const home = dirname(botsDir)
   if (!o.reuseRetired) {
     const used = retiredIdError(home, name) // throws when the list is damaged

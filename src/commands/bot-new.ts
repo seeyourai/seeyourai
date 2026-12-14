@@ -41,7 +41,7 @@ import { CODEX_CONFIG_FILE } from '../lib/harness/codex.ts'
 import { isModelId } from '../lib/harness/model-choices.ts'
 import { applyHarnessToEnv, type HarnessProbe, type RunsOn } from './bot-harness.ts'
 import { trustAgyWorkspace } from '../lib/harness/agy-trust.ts'
-import { MAINTAINER_PURPOSE, MAINTAINER_ROLE, maintainerLaunchCmd, maintainerTemplate, ROLE_KEY } from '../lib/bot/maintainer-role.ts'
+import { MAINTAINER_PURPOSE, MAINTAINER_ROLE, maintainerLaunchCmd, maintainerTemplate, reservedUsernameError, ROLE_KEY } from '../lib/bot/maintainer-role.ts'
 
 export type Where = 'new' | 'existing' | 'repo'
 
@@ -172,11 +172,12 @@ async function retiredProblem(home: string, name: string): Promise<string | null
   }
 }
 
-export function nameError(name: string): string | null {
+/** Why this cannot be an agent's name, or null. `maintainer` is the Maintainer's alone (`isMaintainer`). */
+export function nameError(name: string, isMaintainer = false): string | null {
   if (!name) return 'Give it a name.'
   if (!BOT_NAME_RE.test(name)) return "Letters, digits, '-' and '_' only, starting with a letter or digit, at most 64."
   if (RESERVED.has(name.toLowerCase())) return `'${name}' is used by seeyourai itself; choose another.`
-  return null
+  return reservedUsernameError(name, isMaintainer)
 }
 
 /** Only what plainly is a repository: git also runs helpers named in a URL (`ext::sh -c …`). */
@@ -243,7 +244,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   const envPath = botEnvPath(botsDirOf(d.seeyouraiHome), name)
 
   let retiredNo: string | null = null
-  const badName = nameError(name)
+  const badName = nameError(name, d.role === MAINTAINER_ROLE)
   if (badName) errors.name = badName
   else if ((retiredNo = d.reuseRetired ? null : await retiredProblem(d.seeyouraiHome, name))) errors.name = retiredNo
   else if (existsSync(envPath) || others.some(o => o.name.toLowerCase() === name.toLowerCase())) errors.name = `There is already an agent called ${name}.`

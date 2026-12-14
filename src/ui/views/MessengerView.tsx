@@ -156,7 +156,7 @@ export function MessengerView() {
   const me = usePoll<MeInfo>(() => api.me(), 30_000)
   const agents = useMemo(() => me.data?.agents ?? [], [me.data])
   // Names are read from the page's registry; the messenger's only source for them is /api/me.
-  useLayoutEffect(() => { registerNames(agents.map(a => ({ bot: a.name, displayName: a.displayName }))) }, [agents])
+  useLayoutEffect(() => { registerNames(agents.map(a => ({ bot: a.name, displayName: a.displayName })), { partial: true }) }, [agents])
   const route = useMemo(() => (me.data ? messengerRoute(pathname, agents) : null), [pathname, agents, me.data])
   useEffect(() => { if (route?.kind === 'redirect') navigate(route.to, { replace: true }) }, [route])
   const tails = useTails(agents, route?.kind === 'list')

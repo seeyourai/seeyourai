@@ -18,6 +18,8 @@ export interface MaintainerRecord {
   name: string
   /** When it was made (ISO). */
   made: string
+  /** When its username was set to `maintainer` by `migrate` (ISO). Once set, it is never done again. */
+  usernamed?: string
 }
 
 export const maintainerRecordPath = (home: string): string => join(home, MAINTAINER_RECORD)
@@ -26,7 +28,7 @@ export const maintainerRecordPath = (home: string): string => join(home, MAINTAI
 export function readMaintainerRecord(home: string): MaintainerRecord | null {
   try {
     const v = JSON.parse(readFileSync(maintainerRecordPath(home), 'utf8')) as Partial<MaintainerRecord>
-    return typeof v.id === 'string' && v.id && typeof v.name === 'string' ? { id: v.id, name: v.name, made: typeof v.made === 'string' ? v.made : '' } : null
+    return typeof v.id === 'string' && v.id && typeof v.name === 'string' ? { id: v.id, name: v.name, made: typeof v.made === 'string' ? v.made : '', ...(typeof v.usernamed === 'string' && v.usernamed ? { usernamed: v.usernamed } : {}) } : null
   } catch {
     return null
   }

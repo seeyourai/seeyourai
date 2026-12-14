@@ -14,9 +14,22 @@ User guide: [docs/MAINTAINER.md](../MAINTAINER.md).
   `NewBotDeps.role`: a dependency, never a field of a creation request, so neither the dashboard's
   New agent page nor `agent new` can make one. Its template (`maintainer`,
   `src/lib/bot/maintainer-role.ts`) is hidden from `agent new --template`.
-- **Named after the computer.** The hostname, cleaned to an agent name. On a clash with an agent,
-  a retired name or a terminal session, `<name>-maintainer` (then `-2`, `-3`…), and it says so.
-  Never the lead agent.
+- **Named `maintainer`.** Its username is `maintainer` on every computer, reserved
+  (`reservedUsernameError`, `src/lib/bot/maintainer-name.ts`): `nameError` (New agent, `agent new`),
+  `assertNewBot` (`agent add`) and `usernameError` (`agent rename-id`) refuse it for any agent that is not
+  the Maintainer. On a clash with an agent, a retired name or a terminal session: `maintainer-2`,
+  `-3`…, and it says so. Never the lead agent.
+- **Shown as `maintainer@<computer>`.** Worked out when shown, never stored (`maintainerLabel`; the
+  page's `botLabel` in `src/ui/bot-names.ts` is the one place), with the computer name the Computers
+  list gives for this computer, so a computer rename is followed. A display name wins. Where the shown
+  name says maintainer, the sidebar badge and the header's "Maintainer ·" are left out
+  (`nameSaysMaintainer`).
+- **Old installs.** `migrate` runs `migrateMaintainerUsername` (before `ensure`): when the record in
+  `maintainer.json` matches the agent's ID and name, and it has no username or display name of the
+  owner's, it does what `rename-id` does (the username line only: ID, folder and everything under them
+  stay, nothing restarts) and writes `usernamed` in the record, so it happens once and a later rename
+  is never undone. Busy (its pane shows a turn) or refused: one line, tried at the next migrate; it
+  never fails the update.
 - **Made once.** `seeyourai maintainer ensure` runs at the end of `seeyourai setup`, after an agent
   is made on the dashboard (in the background), and after `seeyourai update` on the new code right
   after `migrate`. It does nothing when one exists, when `MAINTAINER=off` is in `~/.seeyourai/config`,

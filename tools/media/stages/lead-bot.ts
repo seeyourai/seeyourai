@@ -2,6 +2,7 @@
 // config), helperbot has the display name "Garden helper" and wears its letters (GH), tripbot is plain.
 // arg 'scope': gardenbot also has full scope (LEAD_BOT_FULL_SCOPE), and has asked to change the model of
 // Garden helper and tripbot to sonnet: a request waiting for the owner's OK (commands/fleet-change.ts).
+// arg 'maintainer': this computer's Maintainer is there too, shown as maintainer@demo-host.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,7 +15,7 @@ const BOTS = [
   { name: 'tripbot', extra: [], line: 'Two ferry times fit your Saturday.' },
 ]
 
-function exampleMachine(root: string, host: string, now: number, scope: boolean): void {
+function exampleMachine(root: string, host: string, now: number, scope: boolean, maintainer: boolean): void {
   const home = join(root, '.seeyourai')
   const botsDir = join(home, 'bots')
   mkdirSync(botsDir, { recursive: true })
@@ -26,7 +27,8 @@ function exampleMachine(root: string, host: string, now: number, scope: boolean)
       id, createdAt: new Date(now - 3 * MIN).toISOString(), askedBy: 'gardenbot', action: 'set-model', value: 'sonnet', restart: true, bots: ['helperbot', 'tripbot'], status: 'pending',
     }))
   }
-  BOTS.forEach((b, i) => {
+  const bots = maintainer ? [...BOTS, { name: 'maintainer', extra: ['BOT_ROLE=maintainer'], line: 'This computer is up to date, with 210 GB free.' }] : BOTS
+  bots.forEach((b, i) => {
     const dir = join(root, 'demo', 'bots', b.name)
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'AGENTS.md'), `# ${b.name}\n`)
@@ -42,6 +44,6 @@ function exampleMachine(root: string, host: string, now: number, scope: boolean)
 }
 
 export async function serve(ctx: StageCtx): Promise<void> {
-  exampleMachine(ctx.root, ctx.host, ctx.now, ctx.arg === 'scope')
+  exampleMachine(ctx.root, ctx.host, ctx.now, ctx.arg === 'scope', ctx.arg === 'maintainer')
   await startExample({ ctx, hasSession: () => true })
 }

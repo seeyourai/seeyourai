@@ -125,6 +125,9 @@ const escapeAttr = (s: string): string => s.replace(/[&"<>]/g, c => `&#${c.charC
 /** Tells the page, before it draws anything, that this device is a person's: it mounts the messenger and never the admin app (docs/design/agent-scoped-access.md 6.1). */
 export const SHELL_MARKER = '<meta name="sya-shell" content="messenger">'
 
+/** This computer's name, for the page: its own Maintainer is shown as `maintainer@<it>` even when no list of computers names it (a lone install). */
+export const COMPUTER_META = 'sya-computer'
+
 async function nextShell(o: { member?: boolean } = {}): Promise<string> {
   const css = await getNextCss()
   const js = await built(UI_BUNDLE)
@@ -135,7 +138,7 @@ async function nextShell(o: { member?: boolean } = {}): Promise<string> {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark light">${o.member ? `\n${SHELL_MARKER}` : ''}
+<meta name="color-scheme" content="dark light">${o.member ? `\n${SHELL_MARKER}` : host ? `\n<meta name="${COMPUTER_META}" content="${escapeAttr(host)}">` : ''}
 <meta name="theme-color" content="${THEME_COLORS.dark}">
 <script>${THEME_BOOT_SCRIPT}</script>
 <meta name="mobile-web-app-capable" content="yes">

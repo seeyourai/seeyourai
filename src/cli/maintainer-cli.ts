@@ -3,11 +3,14 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { hostname } from 'node:os'
+import { displayNameOf } from '../lib/bot/display-name.ts'
+import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { parseArgs } from '../lib/core/args.ts'
-import { setLiveEnvLine } from '../lib/bot/env-file.ts'
+import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { globalConfigPath, loadGlobalConfig } from '../lib/channels/operator.ts'
 import { cliOwnerRefusal } from '../lib/bot/lead-bot.ts'
-import { maintainerOff, MAINTAINER_SETTING } from '../lib/bot/maintainer-role.ts'
+import { maintainerLabel, maintainerOff, MAINTAINER_SETTING } from '../lib/bot/maintainer-role.ts'
 import { maintainerOf, maintainerRecordPath, readMaintainerRecord } from '../lib/bot/maintainer-store.ts'
 import { readBotNames } from '../lib/bot/bot-username.ts'
 import { DEFAULT_KEYS } from '../lib/bot/install-defaults.ts'
@@ -57,6 +60,16 @@ async function setConfigLine(key: string, value: string | null): Promise<void> {
   await writeFile(p, setLiveEnvLine(text, key, value), { mode: 0o600 })
 }
 
+/** How the Maintainer is shown: its display name if the owner set one, else `<username>@<computer>`. */
+export function maintainerShown(home: string, computer: string): string | null {
+  const there = maintainerOf(home)
+  if (!there) return null
+  const names = readBotNames(home).find(b => b.name === there.name)
+  let shown = ''
+  try { shown = displayNameOf(parseEnvFile(readFileSync(botEnvPath(botsDirOf(home), there.name), 'utf8'))) } catch { /* none */ }
+  return shown || maintainerLabel(names?.username ?? there.name, computer)
+}
+
 function status(): void {
   const there = maintainerOf(SEEYOURAI_HOME)
   const off = maintainerOff(loadGlobalConfig(SEEYOURAI_HOME))
@@ -64,7 +77,7 @@ function status(): void {
   const now = Date.now()
   const open = readProposals(SEEYOURAI_HOME).filter(p => p.state === 'open' && now - p.at <= PROPOSAL_TTL_MS)
   say([
-    there ? `Maintainer: ${there.name}` : rec && !readBotNames(SEEYOURAI_HOME).some(b => b.id === rec.id) ? `Maintainer: none (${rec.name} was removed; it is not made again until: seeyourai maintainer on)` : 'Maintainer: none yet',
+    there ? `Maintainer: ${maintainerShown(SEEYOURAI_HOME, hostname().split('.')[0] || hostname())}` : rec && !readBotNames(SEEYOURAI_HOME).some(b => b.id === rec.id) ? `Maintainer: none (${rec.name} was removed; it is not made again until: seeyourai maintainer on)` : 'Maintainer: none yet',
     `Made by seeyourai: ${off ? 'off' : 'on'}`,
     ...(open.length ? ['Waiting for your answer in the chat:', ...open.map(p => `  ${p.question}${p.why ? ` (${p.why})` : ''}`)] : []),
   ])

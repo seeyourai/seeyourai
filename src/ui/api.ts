@@ -23,7 +23,7 @@ import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import type { ChatReceipt } from '../lib/channels/chat-receipts.ts'
 import type { SearchHit } from '../lib/channels/chat-search.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
-import { registerBots, registerNames, registerPictures } from './bot-identity.ts'
+import { registerBots, registerComputer, registerNames, registerPictures } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
 export type { ChannelItem }
 import type { ActivityEvent } from './activity-rows.ts'
@@ -1399,6 +1399,7 @@ export const api = {
   setBotHarness: (bot: string, harness: RunsOnId, model: string, effort?: string, then: { trust?: boolean; restart?: boolean } = {}) => postJSON<{ ok: true; changed: boolean; current: RunsOnId; model: string | null; notes: string[]; restart: boolean; restarted?: boolean; restartError?: string }>(`/api/bot/${encodeURIComponent(bot)}/harness`, { harness, model, effort, ...then }),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[]; mailRefused?: RefusedMailSender[] }>('/api/peers').then(p => {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
+    registerComputer(p.peers.find(h => h.self)?.name)
     return p
   }),
   /** Every bot's events, newest first; with `bot`, only that bot's (and mail to it). */

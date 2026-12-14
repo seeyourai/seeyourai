@@ -5,6 +5,7 @@
 
 import { BotPicture, PictureImageFrame, usePictureLook } from './BotPicture.tsx'
 import { botLabel } from '../bot-identity.ts'
+import { nameSaysMaintainer } from '../../lib/bot/maintainer-name.ts'
 import { useBotLabel } from '../useBotLabel.ts'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { api, type BotBrief } from '../api.ts'
@@ -30,7 +31,8 @@ function PickerName({ name }: { name: string }) {
   const id = at > 0 ? name.slice(0, at) : name
   // Its display name (BOT_DISPLAY_NAME) in place of the ID, when it has one.
   const label = useBotLabel(name, id)
-  if (at <= 0) return <>{label}</>
+  // A Maintainer's label already ends in its computer (`maintainer@demo-host`): not said twice.
+  if (at <= 0 || label.includes('@')) return <>{label}</>
   return <>{label}<span className="botname-host">{name.slice(at)}</span></>
 }
 
@@ -213,8 +215,10 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
   const cur = bots?.find(b => b.bot === bot)
   const dot = cur ? (cur.running ? 'ok' : 'off') : 'unknown'
   // The Maintainer says so first: "Maintainer · Opus 4.7, high" (docs/MAINTAINER.md).
-  const role = cur?.maintainer && !cur.remote ? { text: model?.text ? `Maintainer · ${model.text}` : 'Maintainer', title: `This computer's Maintainer: it looks after this computer.${model?.title ? ` ${model.title}` : ''}` } : null
-  const sub = said ? { text: said, title: '' } : role ?? model
+  // When the name says it already (`maintainer@demo-host`), only the model; a renamed one keeps "Maintainer ·".
+  const says = nameSaysMaintainer(bot ? botLabel(bot) : '')
+  const role = cur?.maintainer && !cur.remote ? { text: says ? model?.text ?? '' : model?.text ? `Maintainer · ${model.text}` : 'Maintainer', title: `This computer's Maintainer: it looks after this computer.${model?.title ? ` ${model.title}` : ''}` } : null
+  const sub = said ? { text: said, title: '' } : role?.text ? role : model
   const liveOn = state.live.on
   const missing = liveOn ? null : sdk.live.missing()
   const speakOn = state.voice.speakReplies && !state.voice.muted

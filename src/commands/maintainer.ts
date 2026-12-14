@@ -3,12 +3,17 @@
 // the new code. Running it again does nothing new; a lock file keeps two runs from both making one.
 
 import { closeSync, openSync, rmSync, statSync, writeSync } from 'node:fs'
-import { hostname as osHostname, homedir } from 'node:os'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
-import { readBotNames } from '../lib/bot/bot-username.ts'
+import { readBotNames, usernameError } from '../lib/bot/bot-username.ts'
+import { readFileSync } from 'node:fs'
+import { renameUsername } from './bot-username.ts'
+import { displayNameOf } from '../lib/bot/display-name.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { retiredIdError } from '../lib/bot/retired-bots.ts'
-import { maintainerNameFor, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING } from '../lib/bot/maintainer-role.ts'
+import { maintainerNameFor, MAINTAINER_USERNAME, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING } from '../lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord, writeMaintainerRecord } from '../lib/bot/maintainer-store.ts'
 import { readDefaults } from './install-defaults.ts'
 import { createBot, nameError, NewBotError, type CreatedBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
@@ -26,7 +31,6 @@ export interface EnsureDeps {
   harnessDir: string
   /** Where `~` is. */
   home?: string
-  hostname?: () => string
   /** What makes it; createBot, with the role set here. */
   create?: (r: NewBotRequest, d: NewBotDeps) => Promise<CreatedBot>
   /** The rest of what createBot is given (how `claude` is looked for, sign-in, sessions). Never `role`: that is set here. */
@@ -94,11 +98,11 @@ export async function ensureMaintainer(d: EnsureDeps): Promise<EnsureResult> {
     if (again) return again
     const bots = readBotNames(home)
     const tried = new Set<string>()
-    const taken = (n: string) => tried.has(n.toLowerCase()) || nameError(n) !== null || retiredIdError(home, n) !== null
+    const taken = (n: string) => tried.has(n.toLowerCase()) || nameError(n, true) !== null || retiredIdError(home, n) !== null
       || bots.some(b => b.name.toLowerCase() === n.toLowerCase() || b.username.toLowerCase() === n.toLowerCase())
     const startAtLogin = readDefaults(home).startAtLogin ?? false
     for (;;) {
-      const { name, clash } = maintainerNameFor((d.hostname ?? osHostname)(), taken)
+      const { name, clash } = maintainerNameFor(taken)
       let made: CreatedBot
       try {
         made = await (d.create ?? createBot)(
@@ -122,5 +126,51 @@ export async function ensureMaintainer(d: EnsureDeps): Promise<EnsureResult> {
     }
   } finally {
     unlock()
+  }
+}
+
+export interface UsernameMigrationDeps {
+  seeyouraiHome: string
+  /** Is this agent on a turn right now? Absent: never busy. */
+  isBusy?: (name: string) => Promise<boolean>
+  now?: () => number
+}
+
+/**
+ * `migrate` gives an install's Maintainer the username `maintainer` once, when it still has the
+ * automatic name it was made with (its ID and name match maintainer.json, no username and no display
+ * name of the owner's). Only the username changes (the same step as `agent rename-id`): its ID, folder,
+ * memory, chat, board, schedules, mail box, picture and login entry stay, and nothing restarts, so the
+ * old name keeps reaching it as its ID. Skipped, with one line, when it is busy or the rename is refused;
+ * tried again next time. Never throws. Returns what to tell the owner, or null.
+ */
+export async function migrateMaintainerUsername(d: UsernameMigrationDeps): Promise<string | null> {
+  try {
+    const home = d.seeyouraiHome
+    const rec = readMaintainerRecord(home)
+    if (!rec || rec.usernamed) return null
+    const bot = readBotNames(home).find(b => b.id === rec.id)
+    // Gone, or not the one made here: not ours to touch.
+    if (!bot || !bot.maintainer || bot.name !== rec.name) return null
+    const record = () => writeMaintainerRecord(home, { ...rec, usernamed: new Date((d.now ?? Date.now)()).toISOString() })
+    if (bot.username.toLowerCase() === MAINTAINER_USERNAME) { await record(); return null }
+    // The owner chose a username, or a name to show: theirs.
+    if (bot.username !== bot.name) return null
+    if (displayNameOf(parseEnvFile(readFileSync(botEnvPath(botsDirOf(home), bot.name), 'utf8')))) return null
+    if (await d.isBusy?.(bot.name)) return `The Maintainer is on a turn, so its username was not changed to ${MAINTAINER_USERNAME} this time; the next \`seeyourai migrate\` tries again.`
+    let to = MAINTAINER_USERNAME
+    for (let i = 2; usernameError(home, bot, to) !== null; i++) {
+      if (i > 20) return `The Maintainer's username was not changed to ${MAINTAINER_USERNAME} (no free name); the next \`seeyourai migrate\` tries again.`
+      to = `${MAINTAINER_USERNAME}-${i}`
+    }
+    try {
+      await renameUsername(home, bot.name, to)
+    } catch (e) {
+      return `The Maintainer's username was not changed to ${to} (${e instanceof Error ? e.message : String(e)}); the next \`seeyourai migrate\` tries again.`
+    }
+    await record()
+    return `The Maintainer's username is now ${to}${to === MAINTAINER_USERNAME ? '' : ` (an agent already has ${MAINTAINER_USERNAME})`}. ${bot.name} still reaches it.`
+  } catch (e) {
+    return `The Maintainer's username was not changed (${e instanceof Error ? e.message : String(e)}); the next \`seeyourai migrate\` tries again.`
   }
 }

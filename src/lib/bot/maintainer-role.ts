@@ -1,10 +1,13 @@
-// The Maintainer: the one built-in agent of an install, named after its computer, that looks after
+// The Maintainer: the one built-in agent of an install, named `maintainer` on every computer, that looks after
 // that computer (docs/MAINTAINER.md, docs/design/maintainer.md). Pure: its role key, its name, its
 // template and its pinned permissions. Making it is commands/maintainer.ts.
 
 import { join, relative, isAbsolute } from 'node:path'
 import type { BotTemplate } from './bot-templates.ts'
 import { permissionModeOf } from './permission-mode.ts'
+import { MAINTAINER_USERNAME } from './maintainer-name.ts'
+
+export { MAINTAINER_USERNAME, maintainerLabel, reservedUsernameError } from './maintainer-name.ts'
 
 /** The .env key that says what an agent is for the install. Only ensureMaintainer writes it. */
 export const ROLE_KEY = 'BOT_ROLE'
@@ -22,27 +25,17 @@ export const isMaintainerEnv = (raw: Readonly<Record<string, string | undefined>
 export const maintainerOff = (config: Readonly<Record<string, string | undefined>>): boolean =>
   ['off', 'no', 'false', '0'].includes((config[MAINTAINER_SETTING] ?? '').trim().toLowerCase())
 
-const MAX_NAME = 64
-
-/** The computer's name as an agent name: letters, digits, '-' and '_', starting with a letter or digit. */
-export function computerAgentName(hostname: string): string {
-  const short = (hostname || '').split('.')[0] ?? ''
-  const clean = short.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/-{2,}/g, '-').replace(/^[-_]+|[-_]+$/g, '')
-  return clean.slice(0, MAX_NAME - '-maintainer-99'.length).replace(/[-_]+$/, '') || 'this-computer'
-}
-
 /**
- * The Maintainer's name: the computer's, or `<name>-maintainer` (then `-2`, `-3`…) when `taken` says
- * that one is used. `clash` is set when it is not the computer's own name, so the caller can say so.
+ * The Maintainer's name: `maintainer`, or `maintainer-2` (then `-3`…) when `taken` says that one is
+ * used by an ordinary agent. `clash` is set when it is not plain `maintainer`, so the caller can say so.
  */
-export function maintainerNameFor(hostname: string, taken: (name: string) => boolean): { name: string; clash: string | null } {
-  const base = computerAgentName(hostname)
-  if (!taken(base)) return { name: base, clash: null }
-  for (let i = 1; i < 100; i++) {
-    const name = i === 1 ? `${base}-maintainer` : `${base}-maintainer-${i}`
-    if (!taken(name)) return { name, clash: base }
+export function maintainerNameFor(taken: (name: string) => boolean): { name: string; clash: string | null } {
+  if (!taken(MAINTAINER_USERNAME)) return { name: MAINTAINER_USERNAME, clash: null }
+  for (let i = 2; i < 100; i++) {
+    const name = `${MAINTAINER_USERNAME}-${i}`
+    if (!taken(name)) return { name, clash: MAINTAINER_USERNAME }
   }
-  throw new Error(`no free name for the Maintainer: ${base} and ${base}-maintainer… are all taken`)
+  throw new Error('no free name for the Maintainer: maintainer, maintainer-2… are all taken')
 }
 
 // ---- permissions -------------------------------------------------------------------
@@ -208,7 +201,8 @@ install. Your owner talks to you to look after it, and to change its settings in
 
 const SECTION = `## How you look after this computer
 
-You are the Maintainer. You look after this computer only, and you answer only to your owner.
+You are the Maintainer, named \`maintainer\`: the dashboard shows you as \`maintainer@<this computer's name>\`. You look after this
+computer only, and you answer only to your owner.
 
 What you do:
 
