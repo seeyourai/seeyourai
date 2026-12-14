@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { appendFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cursorFor, emptyState, itemKey, newInbound, realIo, remember, threadHasMessage, type Io } from '../channels/web/inbound.ts'
+import { commitCursor, cursorFor, emptyState, itemKey, newInbound, realIo, remember, resetCursor, threadHasMessage, type Io } from '../channels/web/inbound.ts'
 import { mkdtempSync } from './tmp'
 
 let dir: string
@@ -33,7 +33,7 @@ test('a state with a line count migrates to the byte offset of that line: nothin
   state.processed.demo = 2
   const c = cursorFor(io, dir, F, state)
   expect(c.changed).toBe(true)
-  expect(state.processed.demo).toBeUndefined()
+  expect(state.processed.demo).toBe(2) // kept: an older binary still reads the line count
   const got = newInbound(io, dir, F, c.cursor!, [])
   expect(ids(got)).toEqual(['a03', 'a04'])
   // A count past the end (the file shrank): nothing delivered.
@@ -130,4 +130,97 @@ test('react / reply_to checks find an id near the start of a large thread and re
   // A reaction line is not a message.
   appendFileSync(join(dir, F), JSON.stringify({ kind: 'reaction', target: 'h01', emoji: '👍', by: 'bot', ts: 't', text: '', id: 'r1' }) + '\n')
   expect(threadHasMessage(io, join(dir, F), 'r1')).toBe(false)
+})
+
+// B1: a replaced file (new inode) must not be delivered again from byte 0.
+test('a replaced file with the same lines plus one new delivers only the new one, with nothing in the recent set', () => {
+  const lines = Array.from({ length: 20 }, (_, i) => line(`k${String(i).padStart(2, '0')}`)).join('')
+  writeFileSync(join(dir, F), lines)
+  const state = emptyState()
+  const cur = cursorFor(io, dir, F, state).cursor!
+  const got = newInbound(io, dir, F, cur, [])!
+  expect(got.items.length).toBe(20)
+  commitCursor(io, dir, F, state, cur, got, got.end)
+  // No recent keys at all (as right after a migration): the file is copied to a new inode and one line added.
+  writeFileSync(join(dir, 'tmp.jsonl'), lines + line('k20'))
+  renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
+  const after = newInbound(io, dir, F, state.cursors.demo!, [])!
+  expect(ids(after)).toEqual(['k20'])
+  expect(after.resumed).toBe(true)
+})
+
+test('a replaced file whose lines moved is searched for the last line read; an unrelated file is read from the start', () => {
+  writeFileSync(join(dir, F), line('m01') + line('m02'))
+  const state = emptyState()
+  const cur = cursorFor(io, dir, F, state).cursor!
+  const got = newInbound(io, dir, F, cur, [])!
+  commitCursor(io, dir, F, state, cur, got, got.end)
+  // A line added in front: the old offset no longer ends the line, but the line is still found.
+  writeFileSync(join(dir, 'tmp.jsonl'), line('m00') + line('m01') + line('m02') + line('m03'))
+  renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
+  expect(ids(newInbound(io, dir, F, state.cursors.demo!, [])!)).toEqual(['m03'])
+  // Nothing of it is there: read all again.
+  writeFileSync(join(dir, 'tmp.jsonl'), line('z01') + line('z02'))
+  renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
+  const again = newInbound(io, dir, F, state.cursors.demo!, [])!
+  expect(again.resumed).toBe(false)
+  expect(ids(again)).toEqual(['z01', 'z02'])
+})
+
+test('the line-count migration fills the recent keys, so a replaced file does not redeliver them', () => {
+  writeFileSync(join(dir, F), line('n01') + line('n02') + line('n03'))
+  const state = emptyState()
+  state.processed.demo = 2
+  const cur = cursorFor(io, dir, F, state).cursor!
+  expect(state.recent.demo).toEqual(['n01', 'n02'])
+  expect(cur.last).toBeTruthy()
+  // Replaced by a file where the fingerprint line is gone: read from 0, the recent keys stop the repeats.
+  writeFileSync(join(dir, 'tmp.jsonl'), line('n01') + line('n02') + line('n03') + line('n04'))
+  renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
+  expect(ids(newInbound(io, dir, F, { ino: -1, off: 9999 }, state.recent.demo!)!)).toEqual(['n03', 'n04'])
+})
+
+// B2: the old per-thread line count stays accurate, so an older binary does not replay everything.
+test('processed[thread] is kept as the non-blank line count alongside the cursor', () => {
+  writeFileSync(join(dir, F), line('p01') + '\n' + line('p02'))
+  const state = emptyState()
+  let cur = cursorFor(io, dir, F, state).cursor!
+  let got = newInbound(io, dir, F, cur, [])!
+  commitCursor(io, dir, F, state, cur, got, got.end)
+  expect(state.processed.demo).toBe(2)
+  cur = state.cursors.demo!
+  appendFileSync(join(dir, F), line('p03') + line('p04'))
+  got = newInbound(io, dir, F, cur, [])!
+  commitCursor(io, dir, F, state, cur, got, got.items[0]!.end) // only the first delivered
+  expect(state.processed.demo).toBe(3)
+  resetCursor(io, dir, F, state)
+  expect(state.processed.demo).toBe(4)
+})
+
+// S2
+test('a reply to a message in the same new batch reads nothing above the batch', () => {
+  writeFileSync(join(dir, F), line('q00', 'x'.repeat(100_000)))
+  const state = emptyState()
+  const cur = cursorFor(io, dir, F, state).cursor!
+  const first = newInbound(io, dir, F, cur, [])!
+  commitCursor(io, dir, F, state, cur, first, first.end)
+  const batch = line('q01', 'the first') + line('q02', 'answer', { replyTo: 'q01' })
+  appendFileSync(join(dir, F), batch)
+  bytes = 0
+  const got = newInbound(io, dir, F, state.cursors.demo!, [])!
+  expect(got.items[1]!.content).toContain('the first')
+  expect(bytes).toBe(Buffer.byteLength(batch))
+})
+
+// N1
+test('keys: a reaction key has its emoji; a message with no id gets a key from its place and text', () => {
+  writeFileSync(join(dir, F), line('r01') + JSON.stringify({ kind: 'reaction', target: 'r01', emoji: '👍', by: 'human', ts: 't1', text: '' }) + '\n' + JSON.stringify({ kind: 'reaction', target: 'r01', emoji: '❤️', by: 'human', ts: 't1', text: '' }) + '\n' + JSON.stringify({ direction: 'in', text: 'no id', ts: 't2' }) + '\n')
+  const got = newInbound(io, dir, F, cursorFor(io, dir, F, emptyState()).cursor!, [])!
+  const keys = got.items.map(i => i.key)
+  expect(keys[1]).not.toBe(keys[2])
+  expect(keys[1]).toContain('👍')
+  expect(keys[3]).toMatch(/^line:\d+:[0-9a-f]+$/)
+  // Read again with those keys remembered: nothing twice.
+  const again = newInbound(io, dir, F, { ino: -1, off: 0 }, keys)!
+  expect(again.items).toEqual([])
 })

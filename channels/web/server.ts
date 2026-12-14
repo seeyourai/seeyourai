@@ -54,7 +54,7 @@
  * exception handlers keep a bad delivery from silently killing the server.
  */
 import { StdioMcpServer } from '../stdio-mcp.ts'
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync } from 'fs'
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -65,7 +65,7 @@ import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { CANVAS_TOOL, runCanvas } from './canvas.ts'
 import { ASK_TOOL, runAsk } from './ask.ts'
 import { botReactionLine, isMessageId, isReactionEmoji } from './reactions.ts'
-import { cursorFor, emptyState, itemKey, newInbound, parseState, realIo, remember, threadHasMessage, threadHasText, wholeEnd, type Inbound, type InboundState } from './inbound.ts'
+import { commitCursor, cursorFor, emptyState, newInbound, parseState, realIo, remember, resetCursor, threadHasMessage, threadHasText, type Inbound, type InboundState, type NewInbound } from './inbound.ts'
 
 import { isReplyTo } from '../../src/lib/channels/chat-reply.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
@@ -326,7 +326,16 @@ function readState(): InboundState {
 }
 function writeState(s: InboundState): void {
   try {
-    writeFileSync(STATE_FILE, JSON.stringify(s))
+    // Whole or not at all: a crash mid-write must not leave half a state file. (A tiny copy of
+    // src/lib/core/atomic-write.ts: this channel imports nothing from src for it.)
+    const tmp = `${STATE_FILE}.${process.pid}.tmp`
+    try {
+      writeFileSync(tmp, JSON.stringify(s))
+      renameSync(tmp, STATE_FILE)
+    } catch (e) {
+      try { rmSync(tmp, { force: true }) } catch {}
+      throw e
+    }
   } catch (e) {
     process.stderr.write(`web channel: failed to persist state: ${e}\n`)
   }
@@ -413,7 +422,7 @@ function notifyAll(): void {
     const got = newInbound(realIo, THREADS_DIR, f, c.cursor, state.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`))
     if (!got) continue
     let off = got.end
-    for (const { content, meta, start } of got.items) {
+    for (const { content, meta, start, key } of got.items) {
       const what = `${meta.kind ?? 'inbound'} id=${meta.id || '?'} thread=${tid}`
       process.stderr.write(`web channel: delivering ${what} to ${SELF}\n`)
       if (AGENT_INBOX) {
@@ -425,11 +434,11 @@ function notifyAll(): void {
           break
         }
         process.stderr.write(`web channel: delivered ${what}\n`)
-        remember(state, tid, itemKey(meta))
+        remember(state, tid, key)
         if (meta.kind !== 'reaction') noteReached(tid, meta.id!)
         continue
       }
-      remember(state, tid, itemKey(meta))
+      remember(state, tid, key)
       pushToAgent(mcp, 'web', { content, meta })
         .then(() => {
           process.stderr.write(`web channel: delivered ${what}\n`)
@@ -438,7 +447,7 @@ function notifyAll(): void {
         .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
     }
     if (got.items.length || c.cursor.ino !== got.ino || c.cursor.off !== off) moved = true
-    state.cursors[tid] = { ino: got.ino, off }
+    commitCursor(realIo, THREADS_DIR, f, state, c.cursor, got, off)
   }
   if (moved) writeState(state)
 }
@@ -448,7 +457,7 @@ function notifyAll(): void {
 // that stays stuck is reported in its own thread, where the human is waiting.
 const STUCK_MS = Number(process.env.BOT_INJECT_STUCK_MS) || 60_000
 const RETRY_MS = Number(process.env.BOT_INJECT_RETRY_MS) || 2_000
-const injectState = INJECT ? readState() : emptyState()
+let injectState = INJECT ? readState() : emptyState()
 let injecting = false
 let again = false
 let stuck: { key: string; since: number; tries: number; reason: string; wait: boolean } | null = null
@@ -472,25 +481,26 @@ async function injectAll(): Promise<void> {
 
 /** False = something is stuck; a retry is scheduled. */
 async function injectPass(): Promise<boolean> {
-  const done = (tid: string, ino: number, off: number, key?: string) => {
+  const done = (file: string, got: NewInbound, off: number, key?: string) => {
+    const tid = file.replace(/\.jsonl$/, '')
     const was = injectState.cursors[tid]
     if (key) remember(injectState, tid, key)
-    if (was && was.ino === ino && was.off === off && !key) return
-    injectState.cursors[tid] = { ino, off }
+    if (was && was.ino === got.ino && was.off === off && !key) return
+    commitCursor(realIo, THREADS_DIR, file, injectState, was ?? { ino: got.ino, off: 0 }, got, off)
     writeState(injectState)
   }
   for (;;) {
     // The oldest one of all threads: a busy thread must not hold up the others.
-    let next: (Inbound & { file: string; tid: string; ino: number }) | null = null
+    let next: (Inbound & { file: string; tid: string; ino: number; got: NewInbound }) | null = null
     for (const file of threadFiles()) {
       const tid = file.replace(/\.jsonl$/, '')
       const c = cursorFor(realIo, THREADS_DIR, file, injectState)
       if (!c.cursor) continue
       const got = newInbound(realIo, THREADS_DIR, file, c.cursor, injectState.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`))
       const head = got?.items[0]
-      if (got && !head) done(tid, got.ino, got.end)
+      if (got && !head) done(file, got, got.end)
       else if (c.changed) writeState(injectState)
-      if (got && head && (!next || head.meta.ts! < next.meta.ts!)) next = { ...head, file, tid, ino: got.ino }
+      if (got && head && (!next || head.meta.ts! < next.meta.ts!)) next = { ...head, file, tid, ino: got.ino, got }
     }
     if (!next) return true
     const what = `id=${next.meta.id || '?'} thread=${next.tid}`
@@ -500,7 +510,7 @@ async function injectPass(): Promise<boolean> {
       return false
     }
     stuck = null
-    done(next.tid, next.ino, next.end, itemKey(next.meta) || undefined)
+    done(next.file, next.got, next.end, next.key || undefined)
     process.stderr.write(`web channel: typed ${what} into ${SELF}'s session\n`)
     if (next.meta.kind !== 'reaction') noteReached(next.tid, next.meta.id!)
   }
@@ -555,12 +565,10 @@ if (HISTORY) {
   // Lines added on top of a thread that was already there are old: not delivered again.
   if (merged.size) {
     const state = readState()
-    for (const tid of merged) {
-      const st = realIo.stat(join(THREADS_DIR, `${tid}.jsonl`))
-      delete state.processed[tid]
-      if (st) state.cursors[tid] = { ino: st.ino, off: wholeEnd(realIo, join(THREADS_DIR, `${tid}.jsonl`), st.size) }
-    }
+    for (const tid of merged) resetCursor(realIo, THREADS_DIR, `${tid}.jsonl`, state)
     writeState(state)
+    // Inject mode read its state above, before this reset: take the reset in, or it would be overwritten.
+    if (INJECT) injectState = readState()
   }
 } else {
   writeWebStore(CHAT_DIR, null)

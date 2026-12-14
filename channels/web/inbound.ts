@@ -12,6 +12,7 @@
 // The file system is a parameter (`Io`), so a test can count the bytes read. Self-contained on
 // purpose, like the thread layout in src/commands/chat.ts: it re-implements it, it imports none of it.
 
+import { createHash } from 'node:crypto'
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { applyEditsToRecords, deleteNote, editNote, isDelete, isEdit } from './edits.ts'
@@ -51,6 +52,8 @@ export const realIo: Io = {
 export interface Cursor {
   ino: number
   off: number
+  /** Fingerprint of the last whole line read (its byte length and a short hash): finds the place again in a replaced file. */
+  last?: string
 }
 
 /** The server's saved state. `processed` is the old per-thread line count, migrated on first read. */
@@ -79,7 +82,7 @@ export function parseState(raw: unknown): InboundState {
   if (r.cursors && typeof r.cursors === 'object') {
     for (const [k, v] of Object.entries(r.cursors)) {
       const c = v as Partial<Cursor> | null
-      if (c && typeof c.ino === 'number' && typeof c.off === 'number' && c.off >= 0) s.cursors[k] = { ino: c.ino, off: c.off }
+      if (c && typeof c.ino === 'number' && typeof c.off === 'number' && c.off >= 0) s.cursors[k] = { ino: c.ino, off: c.off, ...(typeof c.last === 'string' && c.last ? { last: c.last } : {}) }
     }
   }
   if (r.recent && typeof r.recent === 'object') {
@@ -103,29 +106,96 @@ export function itemKey(meta: Record<string, string>): string {
   return `${meta.kind}:${meta.reply_to ?? meta.reaction_to ?? ''}:${meta.ts ?? ''}`
 }
 
-/** Byte offsets: the start of the `n`th non-blank line (0-based), or the end of the last whole line if there are fewer. */
-function offsetOfLine(io: Io, path: string, n: number, size: number): number {
-  const buf = io.read(path, 0, size)
+/** A short fingerprint of one line's bytes (without its newline): byte length + a hash. */
+export function fingerprint(line: Uint8Array): string {
+  return `${line.length}:${createHash('sha1').update(line).digest('hex').slice(0, 12)}`
+}
+
+/** How far back a replaced file is searched for the last line read. */
+export const RESUME_SEARCH_BYTES = 4 * 1024 * 1024
+
+/**
+ * Where to resume in a replaced file: just after the line that was the last one read, if the new file
+ * has it (first where it ended at the old offset, else searched for in the newest bytes). Null = not found.
+ */
+export function resumeAfter(io: Io, path: string, size: number, off: number, last: string): number | null {
+  const m = /^(\d+):([0-9a-f]+)$/.exec(last)
+  if (!m) return null
+  const len = Number(m[1])
+  if (off > len && off <= size) {
+    const b = io.read(path, off - len - 1, off)
+    if (b.length === len + 1 && b[len] === 10 && fingerprint(b.subarray(0, len)) === last) return off
+  }
+  const start = Math.max(0, size - RESUME_SEARCH_BYTES)
+  const buf = io.read(path, start, size)
   let pos = 0
-  let count = 0
-  let lastWhole = 0
+  if (start > 0) {
+    const nl = buf.indexOf(10)
+    if (nl < 0) return null
+    pos = nl + 1
+  }
+  let found: number | null = null
   while (pos < buf.length) {
     const nl = buf.indexOf(10, pos)
     if (nl < 0) break
-    if (buf.subarray(pos, nl).toString('utf8').trim().length > 0) {
-      if (count === n) return pos
-      count++
-    }
-    lastWhole = nl + 1
+    if (nl - pos === len && fingerprint(buf.subarray(pos, nl)) === last) found = start + nl + 1
     pos = nl + 1
   }
-  return lastWhole
+  return found
+}
+
+/** The count of non-blank whole lines in bytes [0, off) (the old per-thread line count). */
+export function countLines(io: Io, path: string, off: number): number {
+  if (off <= 0) return 0
+  const buf = io.read(path, 0, off)
+  let n = 0
+  let pos = 0
+  while (pos < buf.length) {
+    const nl = buf.indexOf(10, pos)
+    if (nl < 0) break
+    if (buf.subarray(pos, nl).toString('utf8').trim().length > 0) n++
+    pos = nl + 1
+  }
+  return n
+}
+
+/** The fingerprint of the line that ends at `off` (read backwards), or undefined when it is blank or `off` is not a line end. */
+export function lastLineFingerprint(io: Io, path: string, off: number): string | undefined {
+  if (off <= 0) return undefined
+  const tail = io.read(path, off - 1, off)
+  if (tail.length !== 1 || tail[0] !== 10) return undefined
+  let end = off - 1
+  let acc: Buffer = Buffer.alloc(0)
+  while (end > 0) {
+    const start = Math.max(0, end - BACK_CHUNK_BYTES)
+    const piece = io.read(path, start, end)
+    const nl = piece.lastIndexOf(10)
+    if (nl >= 0) {
+      acc = Buffer.concat([piece.subarray(nl + 1), acc])
+      return acc.toString('utf8').trim() ? fingerprint(acc) : undefined
+    }
+    acc = Buffer.concat([piece, acc])
+    end = start
+  }
+  return acc.toString('utf8').trim() ? fingerprint(acc) : undefined
+}
+
+/** The key of one stored record for the delivered-before set: '' when it is never delivered (our own lines). */
+export function recordKey(rec: unknown, start: number, text: string): string {
+  const o = rec as { kind?: unknown; target?: unknown; ts?: unknown; emoji?: unknown; direction?: unknown; id?: unknown } | null
+  if (!o || typeof o !== 'object') return ''
+  if (o.kind === 'reaction' && typeof o.target === 'string') return `reaction:${o.target}:${String(o.ts ?? '')}:${String(o.emoji ?? '')}`
+  if ((o.kind === 'edit' || o.kind === 'delete') && typeof o.target === 'string') return `${o.kind}:${o.target}:${String(o.ts ?? '')}`
+  if (o.direction !== 'in') return ''
+  const id = String(o.id ?? '')
+  return id || `line:${start}:${createHash('sha1').update(text).digest('hex').slice(0, 12)}`
 }
 
 /**
  * The read position for a thread file. A thread with only an old line count is migrated here: the
- * file is read once to find where that line starts. Returns the cursor (null when the file is gone)
- * and whether the state changed.
+ * file is read once to find where that line starts, the keys of the lines before it are added to the
+ * delivered-before set, and the line count is kept (an older binary still reads it). Returns the
+ * cursor (null when the file is gone) and whether the state changed.
  */
 export function cursorFor(io: Io, dir: string, f: string, state: InboundState): { cursor: Cursor | null; changed: boolean } {
   const tid = f.replace(/\.jsonl$/, '')
@@ -135,11 +205,38 @@ export function cursorFor(io: Io, dir: string, f: string, state: InboundState): 
   const have = state.cursors[tid]
   if (have) return { cursor: have, changed: false }
   const n = state.processed[tid]
-  let off = 0
-  if (typeof n === 'number') off = offsetOfLine(io, path, n, st.size)
-  state.cursors[tid] = { ino: st.ino, off }
-  delete state.processed[tid]
-  return { cursor: state.cursors[tid]!, changed: true }
+  const cur: Cursor = { ino: st.ino, off: 0 }
+  if (typeof n === 'number') {
+    const buf = io.read(path, 0, st.size)
+    let pos = 0
+    let count = 0
+    let lastWhole = 0
+    let off: number | null = null
+    let lastLine: Buffer | null = null
+    const keys: string[] = []
+    while (pos < buf.length) {
+      const nl = buf.indexOf(10, pos)
+      if (nl < 0) break
+      const text = buf.subarray(pos, nl).toString('utf8')
+      if (text.trim().length > 0) {
+        if (count === n) { off = pos; break }
+        count++
+        lastLine = buf.subarray(pos, nl)
+        try {
+          const k = recordKey(JSON.parse(text), pos, text)
+          if (k) keys.push(k)
+        } catch {}
+      }
+      lastWhole = nl + 1
+      pos = nl + 1
+    }
+    cur.off = off ?? lastWhole
+    // The last non-blank line before the offset (blank lines between it and the offset are fine).
+    if (lastLine) cur.last = fingerprint(lastLine)
+    for (const k of keys.slice(-RECENT_MAX)) remember(state, tid, k)
+  }
+  state.cursors[tid] = cur
+  return { cursor: cur, changed: true }
 }
 
 /** Parsed lines of a chunk, oldest first. Unparseable lines are null. */
@@ -227,6 +324,8 @@ export interface Inbound {
   /** Byte offset where this item's line starts and where it ends (just past its newline). */
   start: number
   end: number
+  /** What makes it the same item again after a file was replaced (see recordKey); '' = none. */
+  key: string
   content: string
   meta: Record<string, string>
 }
@@ -241,8 +340,36 @@ export interface NewInbound {
   /** Where reading stopped: just past the last whole line. */
   end: number
   items: Inbound[]
-  /** The file was replaced (smaller, or a new inode) and read again from the start. */
+  /** The file was replaced (smaller, or a new inode). */
   rescanned: boolean
+  /** The replaced file was found to hold the last line read, and reading resumed after it (not from the start). */
+  resumed: boolean
+  /** The non-blank line count before the place reading started from; null = the state's own count still holds. */
+  baseLines: number | null
+  /** The cursor fields at a place in [from, end]: the line fingerprint, and how many non-blank lines were read since reading started. */
+  advance(off: number): { last: string | undefined; lines: number }
+}
+
+/** What to save after reading up to `off`: the cursor (with its line fingerprint) and the old-style line count. */
+export function commitCursor(io: Io, dir: string, f: string, state: InboundState, prev: Cursor, got: NewInbound, off: number): void {
+  const tid = f.replace(/\.jsonl$/, '')
+  const a = got.advance(off)
+  state.cursors[tid] = { ino: got.ino, off, ...(a.last ? { last: a.last } : {}) }
+  let base = got.baseLines
+  if (base === null) base = state.processed[tid] ?? (prev.off > 0 ? countLines(io, join(dir, f), prev.off) : 0)
+  state.processed[tid] = base + a.lines
+}
+
+/** Put a thread's cursor at the end of its last whole line (lines already there are not delivered). */
+export function resetCursor(io: Io, dir: string, f: string, state: InboundState): void {
+  const tid = f.replace(/\.jsonl$/, '')
+  const path = join(dir, f)
+  const st = io.stat(path)
+  if (!st) return
+  const off = wholeEnd(io, path, st.size)
+  const last = lastLineFingerprint(io, path, off)
+  state.cursors[tid] = { ino: st.ino, off, ...(last ? { last } : {}) }
+  state.processed[tid] = countLines(io, path, off)
 }
 
 /**
@@ -257,11 +384,28 @@ export function newInbound(
   const st = io.stat(path)
   if (!st) return null
   const rescanned = st.ino !== cur.ino || st.size < cur.off
-  const from = rescanned ? 0 : cur.off
-  if (st.size === from) return { ino: st.ino, end: from, items: [], rescanned }
+  let from = cur.off
+  let resumed = false
+  let baseLines: number | null = null
+  let fromLast = cur.last
+  if (rescanned) {
+    // Replaced: resume after the last line read if the new file still has it, else read it all again (deduped by key).
+    const at = cur.last ? resumeAfter(io, path, st.size, cur.off, cur.last) : null
+    if (at !== null) {
+      from = at
+      resumed = true
+      baseLines = countLines(io, path, at)
+    } else {
+      from = 0
+      baseLines = 0
+      fromLast = undefined
+    }
+  }
+  const idle = (end: number): NewInbound => ({ ino: st.ino, end, items: [], rescanned, resumed, baseLines, advance: () => ({ last: fromLast, lines: 0 }) })
+  if (st.size === from) return idle(from)
   let buf = io.read(path, from, st.size)
   const lastNl = buf.lastIndexOf(10)
-  if (lastNl < 0) return { ino: st.ino, end: from, items: [], rescanned } // a half-written line: wait for it
+  if (lastNl < 0) return idle(from) // a half-written line: wait for it
   buf = buf.subarray(0, lastNl + 1)
   const end = from + buf.length
 
@@ -303,9 +447,10 @@ export function newInbound(
     const rec = parsed[k] as any
     if (rec === null) continue
     const { start, end: lend } = raw[k]!
+    const key = recordKey(rec, start, raw[k]!.text)
     const push = (content: string, meta: Record<string, string>) => {
-      if (recent.includes(itemKey(meta)) && itemKey(meta)) return
-      items.push({ start, end: lend, content, meta })
+      if (key && recent.includes(key)) return
+      items.push({ start, end: lend, key, content, meta })
     }
     const note = notes.get(k)
     if (note) {
@@ -338,12 +483,27 @@ export function newInbound(
         const o = r as { id?: unknown; target?: unknown } | null
         return !!o && (o.id === rec.replyTo || o.target === rec.replyTo)
       })
-      const above = contextFor(io, path, from, rec.replyTo)
+      // The target is in this batch: nothing above it can be about it, so no reading above.
+      const inBatchHasIt = inBatch.some(r => {
+        const o = r as { id?: unknown; direction?: unknown }
+        return o.id === rec.replyTo && (o.direction === 'in' || o.direction === 'out')
+      })
+      const above = inBatchHasIt ? [] : contextFor(io, path, from, rec.replyTo)
       quote = replyNoteFor(applyEditsToRecords([...above, ...inBatch]), rec)
     }
     push(hostNote(host) + quote + String(rec.text ?? ''), { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}), ...(surface ? { surface } : {}), ...(sender?.device ? { device: sender.device } : {}), ...(sender?.via ? { via: sender.via } : {}), ...(sender?.auth ? { auth: sender.auth } : {}), ...(sender?.device_id ? { device_id: sender.device_id } : {}), ...personMeta(sender), ...sourceMeta(source), ...(quote ? { reply_to: String(rec.replyTo) } : {}) })
   }
-  return { ino: st.ino, end, items, rescanned }
+  const advance = (off: number): { last: string | undefined; lines: number } => {
+    let last = fromLast
+    let lines = 0
+    for (const l of raw) {
+      if (l.end > off) break
+      lines++
+      last = fingerprint(buf.subarray(l.start - from, l.end - from - 1))
+    }
+    return { last, lines }
+  }
+  return { ino: st.ino, end, items, rescanned, resumed, baseLines, advance }
 }
 
 /** The end of the last whole line of a file of `size` bytes (a half-written last line is left out). */
