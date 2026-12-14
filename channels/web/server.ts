@@ -54,13 +54,13 @@
  * exception handlers keep a bad delivery from silently killing the server.
  */
 import { StdioMcpServer } from '../stdio-mcp.ts'
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'fs'
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
 import { channelEnvelope, inject } from './inject.ts'
 import { copyOutboundFiles, withMarkers } from './outbound.ts'
-import { unknownThreadError } from './threads.ts'
+import { unknownThreadError, watchedThreadFiles } from './threads.ts'
 import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { CANVAS_TOOL, runCanvas } from './canvas.ts'
 import { ASK_TOOL, runAsk } from './ask.ts'
@@ -72,6 +72,7 @@ import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { agentInboxOf, dropForAgent, pushToAgent } from '../agent-inbox.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
 import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writeWebStore } from '../../src/lib/bot/history.ts'
+import { appendThreadChunk, threadsLockPath } from '../../src/lib/channels/thread-roll.ts'
 import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from './permissions.ts'
 import { PERMISSIONS_FILE } from '../../src/lib/channels/permission-log.ts'
 import { RECEIPTS_FILE, receiptLine, sinceLine, type ReceiptStage } from '../../src/lib/channels/chat-receipts.ts'
@@ -105,7 +106,7 @@ const PERMISSIONS = permissionsEnabled(process.env)
 // Migrate the pre-threads single-file layout into a "main" thread.
 const LEGACY = join(CHAT_DIR, 'conversation.jsonl')
 const MAIN = join(OLD_THREADS_DIR, 'main.jsonl')
-if (existsSync(LEGACY) && !existsSync(MAIN)) {
+if (existsSync(LEGACY) && !existsSync(MAIN) && !existsSync(join(OLD_THREADS_DIR, 'main.archive'))) {
   try {
     mkdirSync(OLD_THREADS_DIR, { recursive: true })
     renameSync(LEGACY, MAIN)
@@ -180,12 +181,16 @@ const sanitizeId = (id: string) => String(id).replace(/[^a-zA-Z0-9_-]/g, '').sli
 const threadFile = (tid: string) => join(THREADS_DIR, `${sanitizeId(tid)}.jsonl`)
 
 /** Append one line to a thread file: in the repo, scanned, its files kept, under the lock. */
+// Every writer of a thread holds the threads lock; the first append of a month may roll the live file
+// into its archive first (src/lib/channels/thread-roll.ts, ROLL_THREADS / SEEYOURAI_ROLL_THREADS).
+const THREADS_LOCK = threadsLockPath(CHAT_DIR)
+const rollLog = (s: string) => process.stderr.write(`web channel: ${s}\n`)
 async function keepLine(file: string, rec: object): Promise<void> {
   if (!HISTORY) {
-    appendFileSync(file, JSON.stringify(rec) + '\n')
+    await appendThreadChunk(file, () => appendWhole(file, JSON.stringify(rec) + '\n'), { lockPath: THREADS_LOCK, log: rollLog })
     return
   }
-  await HISTORY.locked(() => appendWhole(file, JSON.stringify(HISTORY.webLine(rec)) + '\n'))
+  await HISTORY.locked(() => appendThreadChunk(file, () => appendWhole(file, JSON.stringify(HISTORY.webLine(rec)) + '\n'), { lockPath: THREADS_LOCK, log: rollLog }))
 }
 
 process.on('unhandledRejection', err => process.stderr.write(`web channel: unhandled rejection: ${err}\n`))
@@ -402,21 +407,18 @@ mcp.onRequest('tools/call', async req => {
 // the human's own words; mail is a peer's and is never typed as input.
 const INJECT = process.env.BOT_CHANNEL_DELIVERY === 'inject'
 
-function threadFiles(): string[] {
-  try {
-    // An instance's thread (i-<8 hex>) is typed into that instance's pane by the dashboard, never read by the agent itself.
-    return readdirSync(THREADS_DIR).filter(f => f.endsWith('.jsonl') && !/^i-[a-f0-9]{8}\.jsonl$/.test(f))
-  } catch {
-    return []
-  }
-}
+// An instance's thread (i-<8 hex>) is typed into that instance's pane by the dashboard, never read by
+// the agent itself. A thread that is only an archive folder (a roll's append never happened) is read too.
+const threadFiles = (): string[] => watchedThreadFiles(THREADS_DIR)
+/** Reads of one thread in a pass: one per segment from the cursor's archive to the live file (a cursor several rolls back). The rest waits for the next pass. */
+const MORE_PASSES = 64
 
 function notifyAll(): void {
   const state = readState()
   let moved = false
   for (const f of threadFiles()) {
    // `more`: the live file rolled into an archive and this pass read the rest of it; the new live file is next.
-   for (let again = true, passes = 0; again && passes < 4; passes++) {
+   for (let again = true, passes = 0; again && passes < MORE_PASSES; passes++) {
     again = false
     const tid = f.replace(/\.jsonl$/, '')
     const c = cursorFor(realIo, THREADS_DIR, f, state)
@@ -499,7 +501,7 @@ async function injectPass(): Promise<boolean> {
     for (const file of threadFiles()) {
       const tid = file.replace(/\.jsonl$/, '')
       // `more`: the rest of an archive the live file rolled into was read; the new live file is next.
-      for (let again = true, passes = 0; again && passes < 4; passes++) {
+      for (let again = true, passes = 0; again && passes < MORE_PASSES; passes++) {
         again = false
         const c = cursorFor(realIo, THREADS_DIR, file, injectState)
         if (!c.cursor) break

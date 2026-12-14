@@ -57,6 +57,8 @@ export interface CreateOpts {
   maxLogBytes?: number
   /** Where the working copy is made (it holds secrets while it exists). Default: the OS temp dir. */
   stagingParent?: string
+  /** Called just before each file is copied, with its path in the backup (tests: something changes the home right then). */
+  beforeCopy?: (rel: string) => void | Promise<void>
 }
 
 export interface CreateResult { archive: string; manifest: Manifest }
@@ -161,12 +163,19 @@ export async function createBackup(o: CreateOpts): Promise<CreateResult> {
   await chmod(staging, 0o700)
   const files: ManifestFile[] = []
   const skipped: ManifestSkip[] = []
-  const skip = (path: string, reason: string, size?: number) => skipped.push({ path, reason, ...(size === undefined ? {} : { size }) })
+  // A path is listed once: a thread's archive folder is walked again with its live file (addSegmented),
+  // so the same file can be skipped twice; the newest reason stands.
+  const skip = (path: string, reason: string, size?: number) => {
+    const at = skipped.findIndex(s => s.path === path)
+    if (at >= 0) skipped.splice(at, 1)
+    skipped.push({ path, reason, ...(size === undefined ? {} : { size }) })
+  }
 
   const addFile = async (abs: string, rel: string, size: number): Promise<void> => {
     const dest = join(staging, 'files', rel)
     await mkdir(dirname(dest), { recursive: true, mode: 0o700 })
     let sqlite = false
+    await o.beforeCopy?.(rel)
     if (await isSqlite(abs, size)) {
       sqlite = true
       try { snapshotSqlite(abs, dest) } catch (err) { skip(rel, `database could not be copied safely: ${err instanceof Error ? err.message : String(err)}`, size); return }
@@ -176,6 +185,9 @@ export async function createBackup(o: CreateOpts): Promise<CreateResult> {
     const st = await stat(dest)
     await chmod(dest, st.mode & 0o700)
     files.push({ path: rel, size: st.size, sha256: await sha256(dest), ...(sqlite ? { sqlite: true } : {}) })
+    // Copied after all on a second look (a thread copied again after a roll): no longer skipped.
+    const was = skipped.findIndex(x => x.path === rel)
+    if (was >= 0) skipped.splice(was, 1)
   }
 
   const brains = await Promise.all((await listBrains(home)).map(async b => ({ ...b, real: await realpath(b.path).catch(() => resolve(b.path)) })))
@@ -200,7 +212,33 @@ export async function createBackup(o: CreateOpts): Promise<CreateResult> {
       if (/-(wal|shm|journal)$/.test(name)) { skip(r, 'database side file (covered by the database snapshot)', st.size); continue }
       if (name.endsWith('.log') && st.size > maxLog) { skip(r, `log over ${maxLog} bytes`, st.size); continue }
       if (st.size > maxFile) { skip(r, `over the ${maxFile}-byte size cap`, st.size); continue }
-      try { await addFile(abs, r, st.size) } catch (err) { skip(r, `could not be read: ${(err as NodeJS.ErrnoException).code ?? String(err)}`, st.size) }
+      if (name.endsWith('.jsonl') && !added.has(r)) { await addSegmented(abs, r, dir, rel); continue }
+      if (added.has(r)) continue
+      try { await addFile(abs, r, st.size); added.add(r) } catch (err) { skip(r, `could not be read: ${(err as NodeJS.ErrnoException).code ?? String(err)}`, st.size) }
+    }
+  }
+
+  // A history file (a web thread, lib/channels/thread-roll.ts) can roll while it is copied: the live
+  // file is renamed into <name>.archive/ and a new one takes its place. Its archives and its live file
+  // are copied as one unit, and again when the live file's inode changed meanwhile, so the backup
+  // holds the state before the roll or the state after it: never the old file twice, never neither.
+  const added = new Set<string>()
+  const addSegmented = async (abs: string, r: string, dir: string, rel: string): Promise<void> => {
+    const archName = `${basename(abs).replace(/\.jsonl$/, '')}.archive`
+    const archAbs = join(dir, archName)
+    const archRel = rel ? `${rel}/${archName}` : archName
+    for (let attempt = 0; ; attempt++) {
+      const before = await lstat(abs).catch(() => null)
+      if (await lstat(archAbs).then(a => a.isDirectory(), () => false)) await walk(archAbs, archRel)
+      const at = files.findIndex(f => f.path === r)
+      if (at >= 0) files.splice(at, 1)
+      added.delete(r)
+      if (before?.isFile()) {
+        if (before.size > maxFile) { skip(r, `over the ${maxFile}-byte size cap`, before.size); return }
+        try { await addFile(abs, r, before.size); added.add(r) } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') { skip(r, `could not be read: ${(err as NodeJS.ErrnoException).code ?? String(err)}`, before.size); return } }
+      }
+      const after = await lstat(abs).catch(() => null)
+      if ((before?.ino ?? null) === (after?.ino ?? null) || attempt >= 2) return
     }
   }
 

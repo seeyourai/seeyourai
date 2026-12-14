@@ -26,6 +26,9 @@ import { isDeleteLine, isEditLine } from './chat-edits.ts'
 import type { HistoryIndex } from './history-index.ts'
 import { listSegments, parseSegmentMeta, segmentMetaPath, type SegmentMeta } from '../core/segments.ts'
 
+/** How many times a read is done again when the thread rolled while it was read (ThreadReader.withView). */
+const VIEW_TRIES = 3
+
 /** A folder whose mtime is younger than this is listed again rather than cached (racy mtime ticks). */
 const RACY_MS = 2000
 
@@ -259,9 +262,58 @@ export class ThreadReader {
     return out
   }
 
+  /** A view of the thread's segments as they are now, or null when nothing of it exists. Readers go through withView. */
   private async view(file: string): Promise<View | null> {
     const files = await this.existing(file)
     return files.length ? new View(this, files) : null
+  }
+
+  /** What a view is built on: the live file's inode, and the archives' names. */
+  private async shape(file: string): Promise<string> {
+    const ino = await this.identity(file)
+    const names = (await listSegments(file, dir => this.listCached(dir))).slice(0, -1)
+    return JSON.stringify([ino, names])
+  }
+
+  /**
+   * Runs `fn` on a view of the thread (null when nothing of it exists: `none`), and gives its answer
+   * only when the thread had the same shape (live inode, archive names) before the view was built and
+   * after `fn` was done. The files are listed, then opened and read by path: a roll in between (the
+   * live file renamed into an archive the listing did not have, a new live file in its place) would
+   * give a page cut off at the new file, with nothing older, or "no such message" for one that is
+   * there. Then it is all done again (at most VIEW_TRIES times; the last answer stands).
+   */
+  private async withView<T>(file: string, none: T, fn: (v: View) => Promise<T>): Promise<T> {
+    let out = none
+    let before = await this.shape(file)
+    for (let i = 0; i < VIEW_TRIES; i++) {
+      const v = await this.view(file)
+      if (!v) out = none
+      else {
+        try { out = await fn(v) } finally { await v.close() }
+      }
+      const after = await this.shape(file)
+      if (after === before) return out
+      before = after
+    }
+    return out
+  }
+
+  /**
+   * Every line of the thread, archives then the live file, parsed (unparseable lines left out), in
+   * file order: for a reader that wants all of it (readThread with no limit). Read through a view,
+   * so a roll while it reads is read again, never half.
+   */
+  async records(file: string): Promise<unknown[]> {
+    return this.withView(file, [] as unknown[], async v => {
+      const out: unknown[] = []
+      for (let i = 0; i <= v.last; i++) {
+        const h = await v.handle(i)
+        if (!h) continue
+        await this.forward(h, 0, await v.size(i), (_o, b) => { const r = parse(b); if (r !== undefined) out.push(r) }, i === v.last)
+      }
+      return out
+    })
   }
 
   /**
@@ -284,12 +336,10 @@ export class ThreadReader {
 
   /** Is there a message with this id (a deleted one is not)? */
   async has(file: string, id: string): Promise<boolean> {
-    const v = await this.view(file)
-    if (!v) return false
-    try {
+    return this.withView(file, false, async v => {
       const hit = await this.findId(v, file, id)
       return hit !== null && !(isIn(hit.p) && v.deleted(id, hit.i))
-    } finally { await v.close() }
+    })
   }
 
   /**
@@ -330,9 +380,7 @@ export class ThreadReader {
    * page's last message, whose answer lies past the page. Null when there is none in reach.
    */
   async outAfter(file: string, id: string, maxBytes = 1024 * 1024): Promise<{ id?: string; direction: 'out'; ts: string; undelivered?: unknown } | null> {
-    const v = await this.view(file)
-    if (!v) return null
-    try {
+    return this.withView(file, null, async v => {
       const at = await this.findIdIn(v, id)
       if (!at) return null
       let hit: { id?: string; direction: 'out'; ts: string; undelivered?: unknown } | null = null
@@ -350,7 +398,7 @@ export class ThreadReader {
         budget -= to - from
       }
       return hit
-    } finally { await v.close() }
+    })
   }
 
   /** findId without the unterminated-last-line fallback (the overlay's own knowledge). */
@@ -386,9 +434,7 @@ export class ThreadReader {
    * since its last look is found here.
    */
   async lookup<M extends FoldableMessage>(file: string, id: string): Promise<{ msg: M; off: number } | null> {
-    const v = await this.view(file)
-    if (!v) return null
-    try {
+    return this.withView(file, null, async v => {
       const hit = await this.findId(v, file, id)
       if (!hit) return null
       const { i, p } = hit
@@ -406,7 +452,7 @@ export class ThreadReader {
       await this.changes(v, id, i, records)
       const msg = foldThread<M>(records)[0]
       return msg ? { msg, off: offOf(p) } : null
-    } finally { await v.close() }
+    })
   }
 
   /**
@@ -414,9 +460,7 @@ export class ThreadReader {
    * forward from that line, through the later segments. Null when `id` is not known to the overlay.
    */
   async inAfter(file: string, id: string): Promise<boolean | null> {
-    const v = await this.view(file)
-    if (!v) return null
-    try {
+    return this.withView(file, null, async v => {
       const at = await this.findIdIn(v, id)
       if (!at) return null
       let hit = false
@@ -429,7 +473,7 @@ export class ThreadReader {
         hit = true
       }, true)
       return hit
-    } finally { await v.close() }
+    })
   }
 
   /**
@@ -443,9 +487,7 @@ export class ThreadReader {
    * count and title come from the meta.
    */
   async summary<M extends FoldableMessage & { text: string }>(file: string, titleOf: (m: M) => string | null): Promise<{ title: string | null; lastTs: string | null; count: number } | null> {
-    const v = await this.view(file)
-    if (!v) return { title: null, lastTs: null, count: 0 }
-    try {
+    return this.withView(file, { title: null, lastTs: null, count: 0 }, async v => {
       let meta0: SegmentMeta | null = null
       if (v.last > 0 && v.files[0] !== file) {
         const m = await this.readMeta(v.files[0]!)
@@ -495,7 +537,7 @@ export class ThreadReader {
         } else if (meta0) lastTs = meta0.lastTs
       }
       return { title, lastTs, count }
-    } finally { await v.close() }
+    })
   }
 
   /** An archive's meta file through the reader's own file system; null when there is none or it does not fit the archive. */
@@ -541,9 +583,7 @@ export class ThreadReader {
    * / cursor id gives an empty page, as it always did.
    */
   async page<M extends FoldableMessage>(file: string, q: PageQuery): Promise<Page<M>> {
-    const v = await this.view(file)
-    if (!v) return { messages: [], hasMore: false }
-    try {
+    return this.withView(file, { messages: [], hasMore: false }, async v => {
       let seg = v.last
       let end = await v.size(seg)
       let trailingPartial = v.files[seg] === file
@@ -573,7 +613,7 @@ export class ThreadReader {
         trailingPartial = false
       }
       return await this.pageFrom<M>(v, seg, end, trailingPartial, q.limit)
-    } finally { await v.close() }
+    })
   }
 
   /** The newest `limit` messages, folded: what `readThread` has always answered, without reading the whole file. */
@@ -587,9 +627,7 @@ export class ThreadReader {
    * position (the talk journal, the switch check) reads only what came after it.
    */
   async since<M extends FoldableMessage>(file: string, id: string, before = 0): Promise<M[] | null> {
-    const v = await this.view(file)
-    if (!v) return null
-    try {
+    return this.withView(file, null, async v => {
       const at = await this.findId(v, file, id)
       if (!at) return null
       let seg = at.i
@@ -607,7 +645,7 @@ export class ThreadReader {
       const records: unknown[] = []
       await this.forwardAcross(v, seg, start, (_i, _off, bytes) => { const r = parse(bytes); if (r !== undefined) records.push(r) }, true)
       return foldThread<M>(records)
-    } finally { await v.close() }
+    })
   }
 
   /**

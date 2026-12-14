@@ -12,10 +12,20 @@ export const DEFAULT_THREADS = ['voice', 'main']
 /** An instance's thread (i-<8 hex>). */
 export const isInstanceThread = (tid: string): boolean => /^i-[a-f0-9]{8}$/.test(tid)
 
-/** The ids of the threads that have a file in `dir`. */
+/**
+ * The thread files the inbound watcher reads (`<id>.jsonl`), instance threads left out: those with a
+ * live file, and those that exist only as an archive folder (a roll renamed the live file and its
+ * process died before the append that makes the new one): the rest of that archive is not left
+ * waiting for the next write.
+ */
+export function watchedThreadFiles(dir: string): string[] {
+  return existingThreads(dir).filter(t => !isInstanceThread(t)).map(t => `${t}.jsonl`)
+}
+
+/** The ids of the threads that have a file in `dir`: a live file, or (just rolled, no live file yet) an archive folder. */
 export function existingThreads(dir: string): string[] {
   try {
-    return readdirSync(dir).filter(f => f.endsWith('.jsonl')).map(f => f.slice(0, -'.jsonl'.length)).sort()
+    return [...new Set(readdirSync(dir).filter(f => f.endsWith('.jsonl') || f.endsWith('.archive')).map(f => f.replace(/\.(jsonl|archive)$/, '')))].sort()
   } catch {
     return []
   }

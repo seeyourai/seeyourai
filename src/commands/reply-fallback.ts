@@ -19,6 +19,8 @@ import { providerStateDir } from '../lib/bot/provider.ts'
 import { closeTurn, forgetDropped, giveUpTurn, openTurn, readDropped, readOpenTurn } from '../lib/claude/turn.ts'
 import { sleep } from '../lib/system/proc.ts'
 import { chatDir, sanitizeId, threadHistory, threadPath, withThreadStore } from './chat.ts'
+import { archiveFilesSync } from '../lib/core/segments.ts'
+import { LOCK_WAIT_OFF_MS, rollingEnabled, threadsLockPath, withThreadsLock } from '../lib/channels/thread-roll.ts'
 import { noteTelegramTold, sendToTelegramChat, telegramOut, telegramChatOf, telegramThread, telegramTold, toldKey } from '../lib/channels/telegram-typed.ts'
 
 /** Longest text posted; the rest stays in the session. */
@@ -217,6 +219,23 @@ function readLines(file: string): Rec[] {
   return out
 }
 
+/**
+ * A thread's lines for a check about messages `ids`: the live file's, and (only when one of those
+ * messages is not in it: the live file rolled into an archive since, lib/channels/thread-roll.ts)
+ * the archives' too, newest first, until each message is found. Oldest first. None when there is
+ * no thread.
+ */
+function threadLines(file: string, ids: readonly string[]): Rec[] {
+  let recs = existsSync(file) ? readLines(file) : []
+  const has = (id: string) => recs.some(r => (r.direction === 'in' || r.direction === 'out') && r.id === id)
+  if (ids.every(has)) return recs
+  for (const a of archiveFilesSync(file).reverse()) {
+    try { recs = [...readLines(a), ...recs] } catch { continue }
+    if (ids.every(has)) break
+  }
+  return recs
+}
+
 /** Is the last thing in this transcript an interrupt (Esc), with nothing after it? */
 function endsInterrupted(file: string): boolean {
   let lines: Rec[]
@@ -267,10 +286,10 @@ export async function postNotice(o: { home: string; bot: string; messages: reado
   const threads = new Set(o.messages.map(m => m.thread).filter(t => sanitizeId(t) === t))
   if (!threads.size) return told
   const kept = threadHistory(o.home, o.bot)
-  await withThreadStore(o.home, o.bot, () => withLock(chatDir(o.home, o.bot), () => {
+  await withThreadStore(o.home, o.bot, () => withLock(chatDir(o.home, o.bot), () => threadsLocked(o.home, o.bot, () => {
     for (const thread of threads) {
       const file = threadPath(o.home, o.bot, thread)
-      const recs = existsSync(file) ? readLines(file) : []
+      const recs = threadLines(file, [...new Set(o.messages.filter(m => m.thread === thread).map(m => m.id))])
       const due = [...new Set(o.messages.filter(m => m.thread === thread && !answeredSince(recs, m.at ? new Date(m.at).toISOString() : o.since, o.except)).map(m => m.id))].filter(id =>
         recs.some(r => r.direction === 'in' && r.id === id) &&
         !recs.some(r => [r.fallback_for, r.unmatched, r.unsure].some(l => Array.isArray(l) && l.includes(id))))
@@ -279,7 +298,7 @@ export async function postNotice(o: { home: string; bot: string; messages: reado
       appendFileSync(file, `${JSON.stringify(kept ? kept.scan(rec) : rec)}\n`)
       told.push(...due)
     }
-  }))
+  })))
   return told
 }
 
@@ -288,13 +307,22 @@ const answeredSince = (recs: Rec[], since: string | undefined, except?: Readonly
   recs.some(r => r.direction === 'out' && !r.undelivered && !r.fallback_for && !r.unmatched && !r.unsure && since && r.ts >= since && !except?.has(r.id))
 
 
+/**
+ * The threads lock, taken inside withLock below (never nested in itself). This hook only appends (it
+ * never rolls), so it waits less than a writer: at most 2 s with rolling on, so that its own lock is
+ * let go well inside the 5 s another run of the hook waits for it; with rolling off the lock protects
+ * nothing and the usual short wait applies.
+ */
+const threadsLocked = (home: string, bot: string, fn: () => void): Promise<void> =>
+  withThreadsLock(threadsLockPath(chatDir(home, bot)), fn, { waitMs: rollingEnabled() ? 2_000 : LOCK_WAIT_OFF_MS })
+
 /** How long withLock waits for another run before it gives up: 5s, or BOT_REPLY_LOCK_WAIT_MS. */
 const LOCK_WAIT_MS = () => Number(process.env.BOT_REPLY_LOCK_WAIT_MS) || 5000
 /** What withLock waits by. A test swaps in a fake one, so a wait that runs out takes no time. */
 export const lockClock = { sleep: (ms: number): Promise<void> => sleep(ms) }
 
 /** Serializes the check-then-append below between two runs of the hook. */
-async function withLock(dir: string, fn: () => void): Promise<void> {
+async function withLock(dir: string, fn: () => void | Promise<void>): Promise<void> {
   const lock = join(dir, '.reply-fallback.lock')
   for (let i = 0; ; i++) {
     try {
@@ -313,7 +341,7 @@ async function withLock(dir: string, fn: () => void): Promise<void> {
     }
   }
   try {
-    fn()
+    await fn()
   } finally {
     rmdirSync(lock)
   }
@@ -337,8 +365,7 @@ async function replyFallback(input: Rec, env: Record<string, string | undefined>
   const tgTold = new Set(telegramTold(providerStateDir(home, bot)))
   const wasTold = (e: Envelope) =>
     (telegramChatOf(e.thread) !== null && tgTold.has(toldKey(telegramChatOf(e.thread)!, e.id))) ||
-    sanitizeId(e.thread) === e.thread && existsSync(threadPath(home, bot, e.thread)) &&
-    readLines(threadPath(home, bot, e.thread)).some(r => Array.isArray(r.unmatched) && r.unmatched.includes(e.id))
+    sanitizeId(e.thread) === e.thread && threadLines(threadPath(home, bot, e.thread), [e.id]).some(r => Array.isArray(r.unmatched) && r.unmatched.includes(e.id))
   const read = () => {
     const t = readTurn(readLines(transcript), promptId)
     return t && { ...t, unanswered: t.unanswered.filter(e => !wasTold(e)), told: t.unanswered.filter(e => !e.kind && wasTold(e)) }
@@ -425,10 +452,10 @@ async function replyFallback(input: Rec, env: Record<string, string | undefined>
   }
   const notes: string[] = []
   const kept = threadHistory(home, bot)
-  await withThreadStore(home, bot, () => withLock(chatDir(home, bot), () => {
+  await withThreadStore(home, bot, () => withLock(chatDir(home, bot), () => threadsLocked(home, bot, () => {
     for (const [thread, ids] of byThread) {
       const file = threadPath(home, bot, thread)
-      const recs = existsSync(file) ? readLines(file) : []
+      const recs = threadLines(file, ids)
       const due = ids.filter(id => {
         if (!recs.some(r => r.direction === 'in' && r.id === id)) notes.push(`reply fallback: skipped message ${JSON.stringify(id)}: not in thread ${thread}`)
         else return !recs.some(r => Array.isArray(r.fallback_for) && r.fallback_for.includes(id))
@@ -444,7 +471,7 @@ async function replyFallback(input: Rec, env: Record<string, string | undefined>
       appendFileSync(file, `${JSON.stringify(kept ? kept.scan(rec) : rec)}\n`)
       notes.push(`reply fallback: posted the turn's final text to thread ${thread} for ${JSON.stringify(due)} (no reply call)`)
     }
-  }))
+  })))
   // At most one origin is left here (more than one was told to send again above); a chat only ever gets a text meant for it.
   for (const [chat, id] of chats) {
     let r = await sendToTelegramChat(env, chat, cap(text), id)
