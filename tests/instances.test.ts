@@ -120,6 +120,21 @@ describe('start', () => {
     expect(body.instances.map(i => i.title)).toEqual(['Tomato plan'])
   })
 
+  test('the list tells the owner a running clone\'s newest chat line (time and replies, no words), and no one else', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'Sort the notes' })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const url = new URL('http://x/api/instances?agent=helperbot')
+    const ask = async (ctx: object) => ((await (await instanceRoutes(new Request(url.href), url, ctx as never, { instances: f.svc, home: f.home }))!.json()) as { instances: { lastChat?: { direction: string; ts: string; replies: number; text?: string } }[] }).instances[0]!
+    const owner = await ask({ access: 'full', via: 'session', signIn: true })
+    expect(owner.lastChat?.direction).toBe('out')
+    expect(owner.lastChat?.replies).toBeGreaterThan(0)
+    expect(Date.parse(owner.lastChat!.ts)).toBeGreaterThan(0)
+    expect(owner.lastChat).not.toHaveProperty('text')
+    expect((await ask({ access: 'full', via: 'session', scope: 'member' })).lastChat).toBeUndefined()
+  })
+
   test('the CLI --title flag names the clone', async () => {
     const f = await fixture()
     const lines: string[] = []

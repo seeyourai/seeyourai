@@ -3,7 +3,7 @@
 // chat-seen.ts's mark (when this device last saw each agent's chat), so a message is unread here exactly
 // when Home and the menu count it. Pure over injected data and a KV; the page fetches the lines.
 
-import { markSeen, readSeen } from './chat-seen.ts'
+import { cloneKey, markSeen, readSeen } from './chat-seen.ts'
 import type { KV } from '../../packages/talk-sdk/src/browser/prefs.ts'
 import { splitMarkers } from '../lib/channels/chat-markers.ts'
 
@@ -92,11 +92,11 @@ export function ago(iso: string, now: number): string {
 /** The agents with something unread, from the same marks as everywhere (chat-seen.ts), so the page reads only their chats. */
 export function botsWithUnread(by: Readonly<Record<string, number>>): string[] { return Object.keys(by).sort() }
 
-/** Mark all read: each agent's chat is seen up to its newest message. Returns how many agents were marked. */
-export function markAllRead(kv: KV, bots: readonly { bot: string; lastChat?: { ts: string } }[]): number {
+/** Mark all read: each agent's chat (and each running clone's) is seen up to its newest message. Returns how many agents were marked. */
+export function markAllRead(kv: KV, bots: readonly { bot: string; lastChat?: { ts: string } }[], clones: readonly { id: string; agent: string; lastChat?: { ts: string } }[] = []): number {
   const seen = readSeen(kv)
   let n = 0
-  for (const b of bots) {
+  for (const b of [...bots, ...clones.map(c => ({ bot: cloneKey(c.agent, c.id), lastChat: c.lastChat }))]) {
     const ts = b.lastChat?.ts
     if (ts && ms(ts) > ms(seen[b.bot] ?? '')) { markSeen(kv, b.bot, ts); n++ }
   }

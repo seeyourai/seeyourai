@@ -8,6 +8,7 @@
 // The list is read-only for any admitted caller of the dashboard; ending is a shell-level action
 // (it stops a process), so it is the owner's hand and no one else's.
 
+import { lastChat } from './chat.ts'
 import { cloneTitle } from '../lib/jobs/instance-title.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { callerIsInstance, callerIsJob } from '../lib/jobs/job-caller.ts'
@@ -35,6 +36,13 @@ async function ownAgent(req: Request, ctx: RouteCtx, agent: string, b: Record<st
   if (!named || !AGENT.test(named) || named !== agent || !fromThisComputer(ctx)) return false
   const inside = await (o.fromInside ?? (async r => (await callerIsInstance(r, o.home)) || (await callerIsJob(r, o.home))))(req)
   return !inside
+}
+
+/** A running clone's newest chat line (no words: its time, who spoke and how many replies end it), for the owner only: the dashboard's unread marks. */
+function cloneLastChat(i: { agent: string; thread: string; state: string; remote?: unknown }, ctx: RouteCtx, o: InstanceRouteOpts): { lastChat?: { direction: 'in' | 'out'; ts: string; replies: number } } {
+  if (!o.home || i.state !== 'running' || i.remote || !isOwnerSession(ctx)) return {}
+  const last = lastChat(o.home, i.agent, i.thread)
+  return last ? { lastChat: { direction: last.direction, ts: last.ts, replies: last.replies } } : {}
 }
 
 export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: InstanceRouteOpts): Promise<Response | null> {
@@ -68,7 +76,7 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (req.method !== 'GET') return no('GET only', 405)
     const agent = url.searchParams.get('agent') ?? undefined
     const list = await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1', recent: url.searchParams.get('recent') === '1' })
-    return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), version: o.instances.version(), instances: list.map(i => ({ id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
+    return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), version: o.instances.version(), instances: list.map(i => ({ ...cloneLastChat(i, ctx, o), id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
   }
   const term = /^\/api\/instances\/([^/]+)\/terminal$/.exec(p)
   if (term) {

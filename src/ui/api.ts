@@ -1304,7 +1304,7 @@ export interface MeInfo {
 /** GET /api/notify/feed, as far as the messenger reads it. */
 export interface MemberFeed { cursor: string; items: { seq: number; bot: string; botLabel: string; thread: string; id: string; ts: string; text: string }[]; gap?: boolean; reset?: boolean }
 
-export interface InstanceBrief { id: string; agent: string; task: string; /** Its short name (always sent by the server). */ title?: string; state: 'running' | 'ended'; created: number; /** The version it started on (absent: unknown). */ startedOn?: string; /** The clone that replaced it after a restart. */ restartedAs?: string; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string }
+export interface InstanceBrief { id: string; agent: string; task: string; /** Its short name (always sent by the server). */ title?: string; state: 'running' | 'ended'; created: number; /** The version it started on (absent: unknown). */ startedOn?: string; /** The clone that replaced it after a restart. */ restartedAs?: string; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string; /** Its newest chat line (no words; the owner's view of a running clone on this computer only). */ lastChat?: { direction: 'in' | 'out'; ts: string; replies: number } }
 
 export const api = {
   /** The running instances (copies you can talk to) of an agent. */

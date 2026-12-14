@@ -3,6 +3,7 @@
 // its own count, like a chat app signed in on two devices before they sync.
 //
 // THE KEY IS A CONTRACT: sya:chat-seen = JSON { "<bot address>": "<ISO time of the newest line seen>" }.
+// A clone's own thread is marked the same way under "<agent>/<clone id>" (cloneKey); an agent name never holds a slash.
 
 import { safeKV, type KV } from '../../packages/talk-sdk/src/browser/prefs.ts'
 
@@ -82,3 +83,29 @@ export function unreadByBot(bots: readonly { bot: string; lastChat?: ChatTail }[
 
 /** All unread replies across bots. */
 export const totalUnread = (by: Readonly<Record<string, number>>): number => Object.values(by).reduce((a, n) => a + n, 0)
+
+/** The mark's name for a clone's thread (a clone is a conversation of its own, under its agent). */
+export const cloneKey = (agent: string, id: string): string => `${agent}/${id}`
+
+/** A running clone, as the counts read it. */
+export interface CloneTail { id: string; agent: string; lastChat?: ChatTail }
+
+/**
+ * Each clone's unread replies on this device, by cloneKey (only those with some). A clone never listed before has no mark, so what it
+ * says is new (it is started for a task and speaks first), unlike an agent listed for the first time (seedSeen).
+ */
+export function unreadByClone(clones: readonly CloneTail[], seen: Readonly<Record<string, string>>): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const c of clones) {
+    const n = unreadCount(c.lastChat, seen[cloneKey(c.agent, c.id)])
+    if (n > 0) out[cloneKey(c.agent, c.id)] = n
+  }
+  return out
+}
+
+/** An agent's row count: its own unread replies plus those of its clones (one number, so the row says "something is waiting here"). */
+export function agentUnread(last: ChatTail | undefined, seenTs: string | undefined, agent: string, byClone: Readonly<Record<string, number>>): number {
+  let n = unreadCount(last, seenTs)
+  for (const [k, v] of Object.entries(byClone)) if (k.startsWith(`${agent}/`)) n += v
+  return n
+}
