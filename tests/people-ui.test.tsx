@@ -91,7 +91,7 @@ describe('the People section', () => {
     const talk = html(createElement(PeopleSectionView, { people: [alex], agents, signIn: 'on', handlers }))
     expect(talk).toContain('Talk only')
     expect(talk).toContain('Same as me')
-    expect(talk).toContain('Their phone still opens only those agents and chats.')
+    expect(talk).toContain('Their phone still opens only those agents and chats, but the agent can do anything for them that it can do for you, short of changing who gets in.')
     const full = html(createElement(PeopleSectionView, { people: [{ ...alex, trust: 'full' }], agents, signIn: 'on', handlers }))
     const checkedLabel = (h: string) => /<input type="radio"[^>]*checked=""[^>]*\/><span><strong>([^<]*)</.exec(h)?.[1]
     expect(checkedLabel(talk)).toBe('Talk only')
