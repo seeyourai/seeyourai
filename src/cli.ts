@@ -4,6 +4,7 @@
 // from their definitions, and the dispatcher. The commands themselves are in cli/.
 
 import { usageOf } from './lib/core/args.ts'
+import { BROKEN_PIPE_EXIT, endsQuietly, quietBrokenPipe } from './lib/core/broken-pipe.ts'
 import { helpPath, routeCommand } from './lib/core/command-route.ts'
 import { boardsRootOf, setBoardsRoot } from './lib/bot/board-spaces.ts'
 import { ensureDaemonRunning } from './commands/daemon-service.ts'
@@ -164,6 +165,7 @@ export function healsDaemon(verb: string, args: readonly string[]): boolean {
 
 /** Says what went wrong, and for an unknown flag where the command's help is. */
 function fail(err: unknown, path: readonly string[]): never {
+  if (endsQuietly(err)) process.exit(BROKEN_PIPE_EXIT)
   const msg = err instanceof Error ? err.message : String(err)
   process.stderr.write(`seeyourai: ${msg}\n`)
   if (msg.startsWith('unknown arg') && usageOf(usageText(), path)) process.stderr.write(`See:  seeyourai ${path.join(' ')} --help\n`)
@@ -214,7 +216,10 @@ export async function main(argv: string[]): Promise<void> {
 }
 
 /** main, with whatever escapes it reported the way any failure is. */
-export const run = (argv: string[]): Promise<void> => main(argv).catch(err => fail(err, []))
+export const run = (argv: string[]): Promise<void> => {
+  quietBrokenPipe(argv)
+  return main(argv).catch(err => fail(err, []))
+}
 
 // Only when run; tests import the table.
 if (import.meta.main) void run(process.argv.slice(2))
