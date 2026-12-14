@@ -104,7 +104,7 @@ export const scenes: Scene[] = [
     init: `document.cookie = ${JSON.stringify(`sya_session=${MEDIA_OWNER_TOKEN}; path=/`)}`,
     ready: `(() => {
       const bar = document.querySelector('[aria-label="Agent controls"]')
-      const frame = document.querySelector('.canvas-browser img[alt*="Community garden"]')
+      const frame = document.querySelector('.canvas-browser canvas[aria-label*="Community garden"]:not(.hidden)')
       return !!frame && bar?.querySelectorAll('button:enabled').length === 3
         && bar.getBoundingClientRect().bottom <= frame.getBoundingClientRect().top
     })()`,
