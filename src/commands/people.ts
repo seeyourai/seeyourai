@@ -5,7 +5,7 @@
 
 import { join } from 'node:path'
 import { authDir, loadAuth, type AuthState, type PersonRecord } from '../lib/access/auth-store.ts'
-import { addPerson, setOwnerPerson, devicesOfPerson, dropPushFor, findPerson, personAgentsNow, removePerson, resolvePersonAgents, updatePerson } from '../lib/access/people.ts'
+import { addPerson, parseTrust, setOwnerPerson, devicesOfPerson, dropPushFor, findPerson, personAgentsNow, removePerson, resolvePersonAgents, updatePerson } from '../lib/access/people.ts'
 import { readBotNames } from '../lib/bot/bot-username.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { createPushStore } from './push.ts'
@@ -36,17 +36,18 @@ export async function peopleList(deps: PeopleCliDeps = {}): Promise<string> {
     const agents = p.agents.map(a => (now.has(a.name) ? a.name : `${a.name} (gone: not reachable)`)).join(', ') || '(none)'
     const devices = devicesOfPerson(state, p.id)
     if (p.role === 'owner') { lines.push(`${p.name}  [owner]  ${p.id}`, '    the owner: named to agents on messages from an Owner sign-in; no agents list, no devices'); continue }
-    lines.push(`${p.name}  [${p.role}]  ${p.id}`, `    agents: ${agents}`, `    devices: ${devices.length ? devices.map(d => d.name).join(', ') : '(none yet)'}`)
+    lines.push(`${p.name}  [${p.role}]  ${p.id}`, `    trust: ${p.trust === 'full' ? 'same as the owner (full)' : 'talk only'}`, `    agents: ${agents}`, `    devices: ${devices.length ? devices.map(d => d.name).join(', ') : '(none yet)'}`)
   }
   lines.push('', 'Let a device in for someone with: seeyourai auth devices approve <code> --person <name or id>')
   return lines.join('\n') + '\n'
 }
 
 /** `seeyourai people add "Alex" --agents helperbot[,gardenbot]` */
-export async function peopleAdd(name: string, agents: string | undefined, deps: PeopleCliDeps = {}): Promise<Said> {
-  const r = await addPerson(authDir(deps.seeyouraiHome), { name, agents: list(agents) }, readBotNames(homeOf(deps)), deps.now)
+export async function peopleAdd(name: string, agents: string | undefined, deps: PeopleCliDeps = {}, trust?: string): Promise<Said> {
+  if (trust !== undefined && !parseTrust(trust)) return { ok: false, text: "Not added: --trust must be 'talk' or 'full'\n" }
+  const r = await addPerson(authDir(deps.seeyouraiHome), { name, agents: list(agents), trust }, readBotNames(homeOf(deps)), deps.now)
   if (!r.ok) return { ok: false, text: `Not added: ${r.error}\n` }
-  return { ok: true, text: `Added ${r.person.name} (${r.person.id}), who may talk with ${r.person.agents.map(a => a.name).join(', ')} and nothing else.\nLet a device in for them with: seeyourai auth devices approve <code> --person ${JSON.stringify(r.person.name)}\n` }
+  return { ok: true, text: `Added ${r.person.name} (${r.person.id}), who may talk with ${r.person.agents.map(a => a.name).join(', ')} and nothing else on this computer${r.person.trust === 'full' ? '; the agents act on their requests as on yours' : ''}.\nLet a device in for them with: seeyourai auth devices approve <code> --person ${JSON.stringify(r.person.name)}\n` }
 }
 
 /** `seeyourai people me "Casey"`: the owner's own person record, so their messages name them to the agent. */
@@ -72,6 +73,18 @@ export async function peopleAgents(ref: string, o: { add?: string; remove?: stri
   const r = await updatePerson(dir, found.person.id, { agents: keepable }, bots, deps.now)
   if (!r.ok) return { ok: false, text: `Not changed: ${r.error}\n` }
   return { ok: true, text: `${r.person.name} may now talk with ${r.person.agents.map(a => a.name).join(', ') || 'no agents'}. Their devices follow at once.\n` }
+}
+
+/** `seeyourai people trust <person> talk|full`: whether the agents act on their requests as on the owner's. Never widens what their device can open. */
+export async function peopleTrust(ref: string, level: string, deps: PeopleCliDeps = {}): Promise<Said> {
+  const trust = parseTrust(level)
+  if (!trust) return { ok: false, text: "usage: seeyourai people trust <person> talk|full\n" }
+  const dir = authDir(deps.seeyouraiHome)
+  const found = personByRef(await loadAuth(dir), ref)
+  if (!found.ok) return found
+  const r = await updatePerson(dir, found.person.id, { trust }, readBotNames(homeOf(deps)), deps.now)
+  if (!r.ok) return { ok: false, text: `Not changed: ${r.error}\n` }
+  return { ok: true, text: trust === 'full' ? `${r.person.name} is now trusted as you are: the agents act on their requests as on yours, on the agents you gave them. Their phone still opens only those agents and chats.\n` : `${r.person.name} is now talk only: the agents help them in conversation and check with you before anything outward-facing.\n` }
 }
 
 /** `seeyourai people rename <person> "Alex B"` */

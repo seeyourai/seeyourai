@@ -68,6 +68,8 @@ export async function senderOf(req: Request, ctx: SenderCtx, state: AuthState, d
           const name = plain(p.name, PERSON_NAME_MAX)
           if (name) out.person = name
           out.role = p.role
+          // Set here from the person record only: the page and the relay header never carry it.
+          if (p.role === 'member') out.trust = p.trust === 'full' ? 'full' : 'talk'
         }
       }
       // The owner, signed in as Owner (PIN, password, passkey, recovery code, or a device at Owner): named by the owner person

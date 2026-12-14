@@ -128,9 +128,9 @@ describe('it is stored on the message and given to the agent', () => {
   })
   test('the web channel passes them as attributes and tells the agent what they mean', async () => {
     const src = await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')
-    expect(src).toContain('person_id: rec.person_id, person: rec.person, role: rec.role')
+    expect(src).toContain('person_id: rec.person_id, person: rec.person, role: rec.role, trust: rec.trust')
     expect(src).toContain('...personMeta(sender)')
-    expect(src).toContain('`person_id`, `person` and `role`')
+    expect(src).toContain('`person_id`, `person`, `role` and `trust`')
     expect(src).toContain('do not assume it is the owner')
     const id = 'per_' + 'a'.repeat(26)
     const env = channelEnvelope('hi', { id: 'm1', ts: 't', thread: id, person_id: id, person: 'Alex', role: 'member' } as never)
@@ -238,3 +238,19 @@ describe('an Owner sign-in names the owner, once the owner made a record; nothin
   })
 })
 const PERSON_ID = /^per_[a-z2-7]{26}$/
+
+describe('trust', () => {
+  const id = `per_${'a'.repeat(26)}`
+  test('parseSender keeps trust from the closed set, for a member with an id only', () => {
+    expect(parseSender({ person_id: id, role: 'member', trust: 'full' })).toEqual({ person_id: id, role: 'member', trust: 'full' })
+    expect(parseSender({ person_id: id, role: 'member', trust: 'root' })).toEqual({ person_id: id, role: 'member' })
+    expect(parseSender({ person_id: id, role: 'owner', trust: 'full' })).toEqual({ person_id: id, role: 'owner' })
+    expect(parseSender({ role: 'member', trust: 'full' })).toBeUndefined()
+  })
+  test('a relay header never carries trust', () => {
+    const raw = encodeURIComponent(JSON.stringify({ device: 'Demo phone', person_id: id, role: 'member', trust: 'full' }))
+    const s = readSenderHeader(new Request('http://h/', { headers: { [SENDER_HEADER]: raw } }))
+    expect(s?.trust).toBeUndefined()
+    expect(senderHeader({ device: 'Demo phone', person_id: id, role: 'member', trust: 'full' })[SENDER_HEADER]).not.toContain('full')
+  })
+})

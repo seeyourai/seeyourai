@@ -548,6 +548,50 @@ describe('what Alex may call for an agent, by name', () => {
   })
 })
 
+// ------------------------------------------------------------------ trust: what the agent is told, never what the device opens
+
+describe('a member with trust "full" is held exactly like any member', () => {
+  test('every admin route and method is refused as for "talk", and only the listed agent and threads open', async () => {
+    const r = await rig()
+    const was = await r.call('/api/chat/helperbot/threads', asAlex(r), { gateOnly: true })
+    expect(was.gated).toBe(false)
+    const set = await updatePerson(r.dir, r.alex.id, { trust: 'full' }, BOTS, NOW)
+    expect(set.ok && set.person.trust).toBe('full')
+    const paths = [...new Set([...Object.keys(MEMBER_DECISIONS), ...SURFACE])]
+    for (const p of paths) {
+      const decision = SURFACE.includes(p) ? 'allow' : MEMBER_DECISIONS[p]!
+      const ok = allowedMethods(p, decision)
+      for (const method of METHODS) {
+        const c = await r.call(p, asAlex(r), { method, gateOnly: true, ...(method === 'GET' || method === 'HEAD' ? {} : { body: {} }) })
+        const label = `${method} ${p}`
+        if (ok.includes(method)) expect([label, c.gated]).toEqual([label, false])
+        else expect([label, refused(c)]).toEqual([label, true])
+      }
+    }
+    const open = async (path: string) => !(await r.call(path, asAlex(r), { gateOnly: true })).gated
+    expect(await open('/api/chat/helperbot/threads')).toBe(true)
+    for (const a of ['gardenbot', 'helperbot@demo-host']) expect([a, await open(`/api/chat/${a}/threads`)]).toEqual([a, false])
+    for (const t of ['main', r.blake.id]) expect([t, await open(`/api/chat/helperbot/threads/${t}`)]).toEqual([t, false])
+    expect(await open(`/api/chat/helperbot/threads/${r.alex.id}`)).toBe(true)
+  }, 120_000)
+
+  test('the trust on a message comes from the person record, not the body; the owner of another level never gets one from the page', async () => {
+    const r = await rig()
+    const send = async () => {
+      const res = await r.call(`/api/chat/helperbot/threads/${r.alex.id}/send`, asAlex(r), { method: 'POST', body: { text: 'hello', trust: 'full', role: 'owner' } })
+      const id = (await r.json(res.res)).id as string
+      return (await readThread(r.home, 'helperbot', r.alex.id)).find(m => m.id === id)!
+    }
+    expect((await send()).trust).toBe('talk')
+    await updatePerson(r.dir, r.alex.id, { trust: 'full' }, BOTS, NOW)
+    const line = await send()
+    expect([line.role, line.trust]).toEqual(['member', 'full'])
+    const sender = parseSender({ person_id: line.person_id, role: line.role, trust: line.trust })!
+    const env = channelEnvelope(line.text, { id: line.id, ts: line.ts, thread: r.alex.id, person_id: sender.person_id!, role: sender.role!, trust: sender.trust! } as never)
+    expect(env).toContain('trust="full"')
+  })
+})
+
 // ------------------------------------------------------------------ chat
 
 const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])

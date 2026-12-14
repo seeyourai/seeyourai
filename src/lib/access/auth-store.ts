@@ -109,6 +109,8 @@ export type PersonRecord = {
   /** Display name, cleaned like a device name (at most 40). */
   name: string
   role: 'owner' | 'member'
+  /** How far the agent trusts this person's asks: 'talk' (conversation only; the agent checks with the owner before anything outward-facing) or 'full' (as the owner's own). Missing = 'talk'. Tells the AGENT only: it never widens what the person's device can open. */
+  trust?: 'talk' | 'full'
   /** The agents this person may reach, on this computer. Bound to the agent's permanent id (BOT_ID), with the name beside it. */
   agents: { id: string; name: string }[]
   /** Reserved for a later slice (linking chat-app ids). Not read by anything yet. */

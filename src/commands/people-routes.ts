@@ -1,8 +1,8 @@
 // The owner's side of people (lib/access/people): who may talk with which agents.
 //
 //   GET  /api/people                    → { people: [{ id, name, role, agents: [{ id, name, displayName }], devices: [{ id, name, lastSeen }] }] }
-//   POST /api/people                    { name, agents: [names] }       → { person }
-//   POST /api/people/<id>               { name?, agents?: [names] }     → { person }
+//   POST /api/people                    { name, agents: [names], trust? }       → { person }   (trust: 'talk' | 'full', default 'talk')
+//   POST /api/people/<id>               { name?, agents?: [names], trust? }     → { person }
 //   POST /api/people/<id>/remove                                        → { ok, endedSessions }
 //
 // Owner only (requireOwner), and not this computer's loopback: a program or an agent here cannot widen who reaches an
@@ -57,7 +57,7 @@ export function peopleView(state: AuthState, home: string, seen?: SeenTracker): 
   return Object.values(state.people ?? {}).sort((a, b) => a.createdAt - b.createdAt).map(p => {
     const now = new Set(personAgentsNow(p, bots))
     return {
-      id: p.id, name: p.name, role: p.role,
+      id: p.id, name: p.name, role: p.role, ...(p.role === 'member' ? { trust: p.trust === 'full' ? 'full' : 'talk' } : {}),
       agents: p.agents.filter(a => now.has(a.name)).map(a => ({ id: a.id, name: a.name, displayName: displayNameOf(home, a.name) })),
       devices: Object.values(state.devices ?? {}).filter(d => d.personId === p.id).map(d => ({ id: d.id, name: d.name, lastSeen: lastSeen.get(d.id) ?? d.seenAt ?? null })),
     }
@@ -84,8 +84,8 @@ export const peopleRoutes: Route<PeopleRouteOpts> = async (req, url, ctx, o) => 
     if (req.method === 'GET') return Response.json({ people: peopleView(await loadAuth(dir), home, o.seen) }, nostore)
     if (req.method !== 'POST') return no('GET or POST only', 405)
     if (!isJson(req)) return no('send JSON', 415)
-    const body = (await req.json().catch(() => null)) as { name?: unknown; agents?: unknown } | null
-    const r = await addPerson(dir, { name: body?.name, agents: body?.agents }, readBotNames(home), now())
+    const body = (await req.json().catch(() => null)) as { name?: unknown; agents?: unknown; trust?: unknown } | null
+    const r = await addPerson(dir, { name: body?.name, agents: body?.agents, trust: body?.trust }, readBotNames(home), now())
     if (!r.ok) return no(r.error, r.status)
     log(`daemon: PEOPLE added ${r.person.id} with ${r.person.agents.length} agent(s)`)
     return Response.json({ person: r.person }, nostore)
@@ -108,9 +108,9 @@ export const peopleRoutes: Route<PeopleRouteOpts> = async (req, url, ctx, o) => 
     return Response.json({ ok: true, endedSessions: gone.endedSessions }, nostore)
   }
 
-  const body = (await req.json().catch(() => null)) as { name?: unknown; agents?: unknown } | null
-  if (body?.name === undefined && body?.agents === undefined) return no('send { name } and/or { agents: [names] }', 400)
-  const r = await updatePerson(dir, id, { name: body?.name, agents: body?.agents }, readBotNames(home), now())
+  const body = (await req.json().catch(() => null)) as { name?: unknown; agents?: unknown; trust?: unknown } | null
+  if (body?.name === undefined && body?.agents === undefined && body?.trust === undefined) return no('send { name }, { agents: [names] } and/or { trust: "talk" | "full" }', 400)
+  const r = await updatePerson(dir, id, { name: body?.name, agents: body?.agents, trust: body?.trust }, readBotNames(home), now())
   if (!r.ok) return no(r.error, r.status)
   // Their open chats are asked again at once (daemon: closeHandle ends them and re-asks the gate), so an agent taken away,
   // or a rename, is not waiting for the next sweep. The page reconnects and is judged like anyone else.

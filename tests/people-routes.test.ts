@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { mkdtemp } from './tmp'
 import { authDeviceDecide } from '../src/commands/auth.ts'
 import { deviceRoutes } from '../src/commands/device-routes.ts'
-import { peopleAdd, peopleAgents, peopleList, peopleRemove, peopleRename } from '../src/commands/people.ts'
+import { peopleAdd, peopleAgents, peopleList, peopleRemove, peopleRename, peopleTrust } from '../src/commands/people.ts'
 import { peopleRoutes } from '../src/commands/people-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { touchIdActionFor } from '../src/cli/auth.ts'
@@ -77,7 +77,7 @@ describe('/api/people', () => {
     expect(person).toMatchObject({ name: 'Alex', role: 'member', agents: [{ id: id32('a'), name: 'helperbot' }] })
 
     const list = await j(await r.call('/api/people'))
-    expect(list.people).toEqual([{ id: person.id, name: 'Alex', role: 'member', agents: [{ id: id32('a'), name: 'helperbot', displayName: 'Helper Bot' }], devices: [] }])
+    expect(list.people).toEqual([{ id: person.id, name: 'Alex', role: 'member', trust: 'talk', agents: [{ id: id32('a'), name: 'helperbot', displayName: 'Helper Bot' }], devices: [] }])
 
     const upd = await r.call(`/api/people/${person.id}`, 'POST', { name: 'Alex B', agents: ['helperbot', 'gardenbot'] })
     expect((await j(upd)).person).toMatchObject({ name: 'Alex B', agents: [{ name: 'helperbot' }, { name: 'gardenbot' }] })
@@ -195,6 +195,27 @@ describe('approve with a person', () => {
 })
 
 describe('seeyourai people, and auth devices approve --person', () => {
+  test('trust: talk by default, set at add or later, shown in the list, refused for anything else', async () => {
+    const r = await rig()
+    const deps = { seeyouraiHome: r.home, now: NOW }
+    expect((await peopleAdd('Alex', 'helperbot', deps, 'root')).ok).toBe(false)
+    expect((await peopleAdd('Alex', 'helperbot', deps)).ok).toBe(true)
+    expect((await peopleAdd('Robin', 'gardenbot', deps, 'full')).ok).toBe(true)
+    const trustOf = async (n: string) => Object.values((await loadAuth(r.dir)).people!).find(p => p.name === n)!.trust
+    expect([await trustOf('Alex'), await trustOf('Robin')]).toEqual(['talk', 'full'])
+    expect((await peopleTrust('Alex', 'full', deps)).ok).toBe(true)
+    expect(await trustOf('Alex')).toBe('full')
+    expect((await peopleTrust('Alex', 'root', deps)).ok).toBe(false)
+    expect((await peopleTrust('Nobody', 'full', deps)).ok).toBe(false)
+    expect(await peopleList(deps)).toContain('trust: same as the owner (full)')
+    // over HTTP: the owner sets it; the list says it
+    const person = Object.values((await loadAuth(r.dir)).people!).find(p => p.name === 'Robin')!
+    expect((await r.call(`/api/people/${person.id}`, 'POST', { trust: 'talk' })).status).toBe(200)
+    expect((await r.call(`/api/people/${person.id}`, 'POST', { trust: 'admin' })).status).toBe(400)
+    const list = await (await r.call('/api/people')).json() as { people: { name: string; trust?: string }[] }
+    expect(list.people.find(p => p.name === 'Robin')!.trust).toBe('talk')
+  })
+
   test('add, list, agents, rename, remove', async () => {
     const r = await rig()
     const deps = { seeyouraiHome: r.home, now: NOW }
