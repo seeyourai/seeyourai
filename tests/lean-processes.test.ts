@@ -52,7 +52,7 @@ describe('what long-lived processes load', () => {
         mcp: mcp.map(s => s.args.at(-1)),
       }
     })
-    expect(dirs.length).toBe(5) // mail, scheduler, telegram, web + the channels check probe
+    expect(dirs.length).toBe(6) // mail, scheduler, telegram, web, buzz + the channels check probe
     expect(found).toEqual(found.map(f => ({ dir: f.dir, start: 'bun server.ts', packages: [], locks: [], mcp: f.mcp.map(() => 'start') })))
   })
 })

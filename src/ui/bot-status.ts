@@ -55,7 +55,7 @@ export function statusOf(b: ListedBot, state?: Verdict | null): BotStatusKind {
 
 /** A channel's name as people know it. */
 export const channelLabel = (name: string): string =>
-  name === 'telegram' ? 'Telegram' : name === 'mail' ? 'mail' : name === 'web' ? 'the web chat' : name
+  name === 'telegram' ? 'Telegram' : name === 'buzz' ? 'Buzz' : name === 'mail' ? 'mail' : name === 'web' ? 'the web chat' : name
 
 const list = (names: string[]): string =>
   names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`

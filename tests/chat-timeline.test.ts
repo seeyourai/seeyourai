@@ -139,8 +139,8 @@ describe('the chip is remembered per bot', () => {
     expect(parseFilter(null)).toBe('all')
     for (const f of FILTERS) expect(parseFilter(f.id)).toBe(f.id)
   })
-  test('the choices are, in order: All, Just us, Telegram, Mail, Schedules', () => {
-    expect(FILTERS.map(f => f.label)).toEqual(['All', 'Just us', 'Telegram', 'Mail', 'Schedules'])
+  test('the choices are, in order: All, Just us, Telegram, Buzz, Mail, Schedules', () => {
+    expect(FILTERS.map(f => f.label)).toEqual(['All', 'Just us', 'Telegram', 'Buzz', 'Mail', 'Schedules'])
   })
   test("the filter's button says the chosen one", () => {
     expect(filterLabel('all')).toBe('All')

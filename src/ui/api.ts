@@ -132,7 +132,7 @@ export interface FleetBot {
   lastChat?: { direction: 'in' | 'out'; text: string; ts: string; replies: number }
   /** Its newest message on ANY channel (web, Telegram, mail, schedule; lib/claude/last-activity.ts).
    *  Absent: none, no full access, or a host that is older than this field (then lastChat is all there is). */
-  lastActivity?: { source: 'web' | 'telegram' | 'mail' | 'schedule'; direction: 'in' | 'out'; text: string; ts: string; who?: string }
+  lastActivity?: { source: 'web' | 'telegram' | 'buzz' | 'mail' | 'schedule'; direction: 'in' | 'out'; text: string; ts: string; who?: string }
   error?: string | null
 }
 
@@ -1840,6 +1840,9 @@ export const api = {
   workerCancelInvite: (name: string) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/cancel-invite`, {}),
   /** On a computer becoming a worker: is it one, and of what. */
   /** Jobs on this computer itself (no worker needed): the setting, and what runs now. Changing it is the owner's. */
+  buzz: () => getJSON<BuzzState>('/api/buzz'),
+  setBuzz: (change: BuzzChange) => postJSON<BuzzState & { ok: true; results: BuzzResult[] }>('/api/buzz', change),
+  retryBuzzRestart: (agent: string) => postJSON<BuzzState & { ok: true; results: BuzzResult[] }>('/api/buzz', { retry: agent }),
   localJobs: () => getJSON<LocalJobsState>('/api/local-jobs'),
   setLocalJobs: (patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number }) => postJSON<LocalJobsState>('/api/local-jobs', patch),
   workerService: () => getJSON<WorkerServiceState>('/api/worker-service'),
@@ -1861,6 +1864,32 @@ export interface WorkerInviteResult {
   address: string
   fingerprint: string
 }
+
+// Mirrors lib/buzz/apply.ts: Buzz, the chat app, for the whole computer.
+export interface BuzzAgentState {
+  agent: string
+  /** Why Buzz cannot be given to it, or null. */
+  refusal: string | null
+  wanted: boolean
+  on: boolean
+  partly: boolean
+  steps: { token: boolean; mcp: 'ours' | 'other' | 'none'; flag: boolean }
+  listening: boolean
+  restartNeeded: boolean
+  /** A restart for Buzz: waiting for the agent's turn to end, restarting, connecting, or failed. */
+  restart: { phase: 'waiting' | 'restarting' | 'connecting' | 'failed'; error?: string } | null
+}
+export interface BuzzState {
+  config: { agents: 'all' | string[] }
+  /** The Buzz app is open and listening. */
+  listener: boolean
+  token: boolean
+  /** The folder to add in Buzz (Settings → Plugins → Add), once Buzz is on for an agent. */
+  plugin: { dir: string; shown: string } | null
+  agents: BuzzAgentState[]
+}
+export interface BuzzResult { agent: string; on: boolean; changed: boolean; lines: string[]; restartNeeded: boolean; restarting?: boolean; skipped?: string }
+export type BuzzChange = { mode: 'all' } | { mode: 'pick'; agents?: string[] } | { agent: string; on: boolean }
 
 export interface LocalJobsState {
   isOwner: boolean

@@ -69,14 +69,14 @@ export const lastTs = (b: Pick<HomeBot, 'lastChat' | 'lastActivity'>): string | 
 
 /** What is read of a bot's newest line on any channel (api.ts FleetBot.lastActivity). */
 export interface HomeLast {
-  source: 'web' | 'telegram' | 'mail' | 'schedule'
+  source: 'web' | 'telegram' | 'buzz' | 'mail' | 'schedule'
   direction: 'in' | 'out'
   text: string
   ts: string
   who?: string
 }
 
-const CHANNEL_TAG: Record<string, string> = { telegram: 'Telegram', mail: 'Mail', schedule: 'Schedule' }
+const CHANNEL_TAG: Record<string, string> = { telegram: 'Telegram', buzz: 'Buzz', mail: 'Mail', schedule: 'Schedule' }
 
 /**
  * A bot's newest line on any channel, as the row shows it: the words, when, and a channel tag for

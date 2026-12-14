@@ -1,4 +1,4 @@
-// The Chat tab's other channels: what the bot did on Telegram, mail and schedules (read from the
+// The Chat tab's other channels: what the bot did on Telegram, Buzz, mail and schedules (read from the
 // host, refreshed while the page is in view), and the filter that chooses what the timeline
 // shows: one small menu at the right of the bot page's tab row (BotTabs.tsx BotTabBar `end`). The
 // choice is remembered per bot on this device. A bot on another host is read from that host
@@ -68,7 +68,7 @@ export function useChatChannels(bot: string | null): ChatChannels {
 }
 
 /**
- * The filter: a button that says what shows ("All ▾") and opens the five choices. Nothing for a
+ * The filter: a button that says what shows ("All ▾") and opens the choices. Nothing for a
  * bot that cannot have other channels. Keyboard and screen readers get the menu's own roles
  * (a radio group of menu items); the button's name says what it is for.
  */

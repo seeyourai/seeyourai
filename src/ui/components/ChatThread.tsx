@@ -1021,7 +1021,7 @@ export function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken
           {gone.length > 0 && <div className="chat-other-files tiny faint">{gone.map(m => `📎 ${m.name} ${goneNote(m)}`).join(', ')}</div>}
           {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
           <div className="chat-meta tiny faint">
-            <ChannelTags tags={['telegram']} />{item.direction === 'in' ? youLabel : botLabel}{timeOf(item.ts) ? ` · ${timeOf(item.ts)}` : ''}
+            <ChannelTags tags={[item.source === 'buzz' ? 'buzz' : 'telegram']} />{item.direction === 'in' ? youLabel : botLabel}{timeOf(item.ts) ? ` · ${timeOf(item.ts)}` : ''}
           </div>
         </div>
       </div>

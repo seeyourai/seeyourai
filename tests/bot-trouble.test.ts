@@ -125,6 +125,10 @@ describe('the last error', () => {
     // Ended by the watchdog, to restart it: no error of its own.
     expect(lastErrorIn(log([MIN, 'agent exited with code 143']))).toBeUndefined()
   })
+  test('not its screen when the watchdog ended it: that is only its own launch command', () => {
+    const restarted = log([MIN, 'agent exited with code 143 — on its screen: …claude --remote-control --dangerously-load-development-channels server:mail'])
+    expect(lastErrorIn(restarted)).toBeUndefined()
+  })
   test('short enough for a phone, and nothing secret in it', () => {
     const long = `fatal: ${'x'.repeat(300)}`
     expect(shortQuote(long)).toHaveLength(120)

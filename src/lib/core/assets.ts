@@ -69,6 +69,7 @@ export const EMBEDDED_PATHS: readonly string[] = [
   'src/ui/qr.ts',
   'src/ui/assets/eyebot-stills.webp', // the small pictures of a bot's avatar (EYEBOT_STILLS)
   'packages/talk-sdk/src/react/ui.css',
+  'channels/buzz/plugin', // the Buzz plugin seeyourai writes for Buzz to add, and its picture renderer (lib/buzz/plugin.ts)
   'channels/telegram/UPSTREAM.md', // doctor compares Claude Code's copy of the plugin with our base
 ]
 

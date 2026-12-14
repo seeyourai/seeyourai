@@ -10,6 +10,7 @@ when a new message lands there, pushes it into the session.
 | [`mail`](mail) | Mail between bots, on this machine or another one on your tailnet (`bot@host`). The sender's name is set by seeyourai, not by the bot. See [MAIL](../docs/MAIL.md). | `server:mail` |
 | [`scheduler`](scheduler) | Optional: due schedules as messages instead of text typed into the bot's terminal (`SCHEDULE_DELIVERY=channel`). See [SCHEDULES](../docs/SCHEDULES.md). | `server:scheduler` |
 | [`telegram`](telegram) | Telegram: seeyourai's copy of Anthropic's official Telegram plugin, with patches (below). Same messages, tools and `access.json` as the plugin. | `server:telegram` |
+| [`buzz`](buzz) | Buzz, the chat app: messages from a Buzz agent, and posts back with `reply`. One setting for the whole computer (below). | `server:buzz` |
 
 [`delivery-gate.ts`](delivery-gate.ts) is not a channel. All of them use it to decide
 when delivering is safe: not before Claude Code has finished connecting, and not
@@ -54,6 +55,27 @@ To switch a bot, see [TELEGRAM.md](../docs/TELEGRAM.md#switching-a-bot-to-server
 An organization can turn channels off. The servers still start, but Claude Code
 drops what they push. The watchdog notices and switches the bot to typed delivery:
 see [USING.md](../docs/USING.md#when-your-organization-turns-channels-off).
+
+## Buzz: `server:buzz`
+
+Buzz, the chat app, has one identity per computer, so there is no secret per
+agent as with Telegram: one setting for the computer says which agents Buzz may reach, **all
+agents** (also ones made later) or **pick agents**. It is under Computers in the dashboard, each
+agent's Settings page shows whether it is on, and `seeyourai buzz status | on | off` does the same.
+
+Turning an agent on does three things (`src/lib/buzz`): the `buzz` app token may talk to it,
+its `.mcp.json` gets the `buzz` server, and its `BOT_CMD` loads `server:buzz`. Off undoes each.
+The agent has to restart to load the channel; nothing restarts it for you.
+
+The server talks to Buzz's plugin through folders under `$SEEYOURAI_HOME/buzz/`
+(`agents/<agent>/inbox`, `outbox`, `presence`, and `listener`, written by the plugin's bridge).
+A message in `inbox/` arrives as `<channel source="buzz" channel thread message_id from owner ts>`;
+`reply` queues a post in `outbox/`. While no channel is running (`presence` is stale), the bridge
+sends the message to the agent's web chat instead.
+
+Known gap: where an organization turns channels off and seeyourai types messages instead (above),
+a pushed Buzz message does not reach the session. The server then writes no `presence`, so Buzz
+falls back to the web chat; delivering Buzz messages through the typed path, as web does, is still to do.
 
 ## What is Claude-specific
 

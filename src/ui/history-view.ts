@@ -3,7 +3,7 @@
 
 export interface HistoryLineLike {
   ts: string
-  source: 'web' | 'telegram' | 'mail' | 'schedule' | 'session'
+  source: 'web' | 'telegram' | 'buzz' | 'mail' | 'schedule' | 'session'
   direction: 'in' | 'out'
   kind?: 'tools'
   from?: string
@@ -20,6 +20,7 @@ export function sourceChip(l: HistoryLineLike): { label: string; tone: ChipTone 
   switch (l.source) {
     case 'web': return { label: 'Web chat', tone: 'outline' }
     case 'telegram': return { label: 'Telegram', tone: 'outline' }
+    case 'buzz': return { label: 'Buzz', tone: 'outline' }
     case 'mail': return { label: 'Mail', tone: 'ok' }
     case 'schedule': return { label: 'Schedule', tone: 'warn' }
     default: return l.kind === 'tools' ? { label: 'Tools', tone: 'outline' } : { label: 'Session', tone: 'outline' }

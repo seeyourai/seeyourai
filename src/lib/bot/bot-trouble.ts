@@ -122,15 +122,17 @@ export function shortQuote(text: string, max = QUOTE_MAX): string {
 export function lastErrorIn(log: string): string | undefined {
   const lines = logLines(log)
   const exit = lines.findLast(l => EXIT.test(l.text))
-  const said = exit && /— on its screen: (.+)$/.exec(exit.text)?.[1]
+  // 143 is the watchdog ending it to restart it (SIGTERM): its screen then shows only its own
+  // launch command, not an error.
+  const ended = exit && EXIT.exec(exit.text)![1] === '143'
+  const said = exit && !ended && /— on its screen: (.+)$/.exec(exit.text)?.[1]
   // The screen's last lines are joined with " / "; a launch command on it (wrapped, so cut mid-word) is not what went wrong.
   const words = said ? said.replace(/^"(.*)"$/, '$1').split(' / ').filter(w => ERRORISH.test(w) || !LAUNCH_PIECE.test(w)).join(' / ') : ''
   if (words) return shortQuote(words)
   const err = lines.findLast(l => !NARRATION.test(l.text) && !EXIT.test(l.text) && !FAST.test(l.text) && ERRORISH.test(l.text))
   if (err) return shortQuote(err.text)
   const code = exit && EXIT.exec(exit.text)![1]
-  // 143 is the watchdog ending it to restart it (SIGTERM): not an error of its own.
-  return code && code !== '143' ? `exited with code ${code}` : undefined
+  return code && !ended ? `exited with code ${code}` : undefined
 }
 
 /** Stuck on something a restart does not answer: a person has to. */

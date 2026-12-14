@@ -11,7 +11,7 @@ import { AGY_SCREEN_SAYS, agyScreenOf } from '../lib/harness/antigravity.ts'
 import { CODEX_SCREEN_SAYS, codexScreenOf } from '../lib/harness/codex.ts'
 import { GROK_SCREEN_SAYS, grokScreenOf } from '../lib/harness/grok.ts'
 import { botPath } from '../lib/bot/config.ts'
-import { botSubtreePids, declaredChannels, resolveChannelStates, type ChannelState, type DeclaredChannel } from '../lib/channels/channel-status.ts'
+import { botSubtreePids, declaredChannels, resolveChannelStates, withMcpProcesses, type ChannelState, type DeclaredChannel } from '../lib/channels/channel-status.ts'
 import { readProcTable } from '../lib/system/proc.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { tailFile } from '../lib/core/log.ts'
@@ -73,9 +73,9 @@ export function launchedBinary(botCmd: string): string | null {
 export function expectedChannels(bot: DeclaredBot): DeclaredChannel[] {
   const out = declaredChannels(bot.botCmd)
   if (bot.raw.BOT_PROVIDER && bot.raw.BOT_PROVIDER !== 'claude') {
-    return [...out.filter(c => c.kind !== 'plugin' && c.name !== 'web'), { spec: 'server:web', kind: 'server', name: 'web', marker: '/channels/web/server.ts' }]
+    return withMcpProcesses([...out.filter(c => c.kind !== 'plugin' && c.name !== 'web'), { spec: 'server:web', kind: 'server', name: 'web', marker: '/channels/web/server.ts' }], bot.dir)
   }
-  return out
+  return withMcpProcesses(out, bot.dir)
 }
 
 export const INSTALL_CLAUDE = 'curl -fsSL https://claude.ai/install.sh | bash'

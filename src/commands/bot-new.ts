@@ -24,6 +24,7 @@ import { execGroup } from '../lib/system/proc.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { hasSession } from '../lib/system/tmux.ts'
 import { approveOwnMcpServers } from './bot-folder.ts'
+import { buzzForNewAgent } from '../lib/buzz/apply.ts'
 import { addOllamaBot, assertWritable, mcpWith, placeBot } from './bot-create.ts'
 import { INSTRUCTIONS_FILE, instructionsFileIn } from '../lib/bot/instructions-file.ts'
 import { REPLIES, webServerSpec } from './bot-provider.ts'
@@ -584,6 +585,11 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
         return { ...mcp, said: mcp.before === null ? 'created' : 'added the channels to' }
       },
     })
+    // "All agents" in Buzz's setting covers one made later: it gets the Buzz channel too (lib/buzz).
+    if (runsOn === 'claude-code') {
+      const buzz = await buzzForNewAgent({ home: d.seeyouraiHome, botsDir, harnessDir: d.harnessDir }, name)
+      if (buzz?.changed) say('Buzz is on for it, as set for all agents')
+    }
     // Before the first launch, so Claude Code does not stop at "new MCP servers found".
     if (runsOn === 'claude-code') await approveOwnMcpServers(dir).catch(() => {})
     if (runsOn === 'antigravity' && d.trustAgy) {

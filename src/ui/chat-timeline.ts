@@ -2,7 +2,7 @@
 // bot did on its other channels (chat-activity.ts), and the chip chosen. Out, in time order:
 //
 //   bubble  a message between the operator and the bot, on the web or on the operator's own
-//           Telegram chat: a full chat bubble with a tag for each channel it was on
+//           Telegram or Buzz chat: a full chat bubble with a tag for each channel it was on
 //   event   anything else, as background: mail between bots, schedule ticks, Telegram from other
 //           people. One dimmed line, opened on tap
 //   runs    a schedule that ran two or more times in a row with no message between: one "12 runs since the last message" line
@@ -17,11 +17,12 @@
 import { stripCodeMarks } from './chat-code.ts'
 import { interleave, type ChannelItem } from './chat-activity.ts'
 
-export type ChatFilter = 'all' | 'us' | 'telegram' | 'mail' | 'schedule'
+export type ChatFilter = 'all' | 'us' | 'telegram' | 'buzz' | 'mail' | 'schedule'
 export const FILTERS: readonly { id: ChatFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'us', label: 'Just us' },
   { id: 'telegram', label: 'Telegram' },
+  { id: 'buzz', label: 'Buzz' },
   { id: 'mail', label: 'Mail' },
   { id: 'schedule', label: 'Schedules' },
 ]
@@ -37,8 +38,8 @@ export const filterLabel = (f: ChatFilter): string => FILTERS.find(x => x.id ===
 export const showsChatFilter = (tab: string, can: boolean): boolean => tab === 'chat' && can
 
 /** Where a bubble was sent or read. */
-export type Channel = 'web' | 'telegram'
-export const CHANNEL_TAG: Record<Channel, string> = { web: 'Web', telegram: 'Telegram' }
+export type Channel = 'web' | 'telegram' | 'buzz'
+export const CHANNEL_TAG: Record<Channel, string> = { web: 'Web', telegram: 'Telegram', buzz: 'Buzz' }
 
 /** A web thread line, as far as the timeline needs it. */
 export interface TimelineLine { id: string; ts: string; direction: 'in' | 'out'; text: string }
@@ -63,8 +64,8 @@ export interface FilterStore { get(key: string): string | null; set(key: string,
 export const readFilter = (kv: FilterStore, bot: string): ChatFilter => parseFilter(kv.get(filterKey(bot)))
 export const saveFilter = (kv: FilterStore, bot: string, f: ChatFilter): void => kv.set(filterKey(bot), f)
 
-/** The operator's own Telegram chat with the bot: one of "us". Everything else on another channel is background. */
-export const isUs = (item: ChannelItem): boolean => item.source === 'telegram' && item.operator === true
+/** The operator's own Telegram or Buzz chat with the bot: one of "us". Everything else on another channel is background. */
+export const isUs = (item: ChannelItem): boolean => (item.source === 'telegram' || item.source === 'buzz') && item.operator === true
 
 /** Does the chip show this item? The web thread's lines show on All and Just us only. */
 function wants(filter: ChatFilter, item: ChannelItem): boolean {
@@ -72,6 +73,7 @@ function wants(filter: ChatFilter, item: ChannelItem): boolean {
     case 'all': return true
     case 'us': return isUs(item)
     case 'telegram': return item.source === 'telegram'
+    case 'buzz': return item.source === 'buzz'
     case 'mail': return item.source === 'mail'
     case 'schedule': return item.source === 'schedule'
   }
@@ -131,7 +133,7 @@ export function buildTimeline<L extends TimelineLine>(lines: readonly L[], items
       const l = row.line
       out.push({ kind: 'bubble', key: `l:${l.id}`, ts: l.ts, direction: l.direction, channels: alsoOnTelegram.has(l.id) ? ['web', 'telegram'] : ['web'], line: l })
     } else if (isUs(row.item)) {
-      out.push({ kind: 'bubble', key: `o:${row.item.key}`, ts: row.item.ts, direction: row.item.direction, channels: ['telegram'], item: row.item })
+      out.push({ kind: 'bubble', key: `o:${row.item.key}`, ts: row.item.ts, direction: row.item.direction, channels: [row.item.source === 'buzz' ? 'buzz' : 'telegram'], item: row.item })
     } else {
       out.push({ kind: 'event', key: `o:${row.item.key}`, item: row.item })
     }

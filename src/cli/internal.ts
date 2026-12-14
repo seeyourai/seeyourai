@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed'].includes(args[0] ?? ''),
+  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -42,6 +42,12 @@ async function cmdInternal(args: string[]): Promise<void> {
     if (!executable || !tmpDir || !marker) die('job browser probe: missing executable, temp folder or marker')
     const { probeJobBrowser } = await import('../lib/jobs/browser-preflight.ts')
     await probeJobBrowser(executable, tmpDir, marker, bind ?? '1')
+    return
+  }
+  // What the bundled Buzz plugin starts: text between Buzz and the agents (commands/buzz-bridge.ts).
+  if (sub === 'buzz-bridge') {
+    const { cmdBuzzBridge } = await import('../commands/buzz-bridge.ts')
+    await cmdBuzzBridge(args.slice(1), SEEYOURAI_HOME)
     return
   }
   if (sub === 'worker-maintenance') {
@@ -104,6 +110,7 @@ async function cmdInternal(args: string[]): Promise<void> {
     else if (name === 'scheduler') await import('../../channels/scheduler/server.ts')
     else if (name === 'telegram') await import('../../channels/telegram/server.ts')
     else if (name === 'probe') await import('../../channels/probe/server.ts')
+    else if (name === 'buzz') await import('../../channels/buzz/server.ts')
     else die(`usage: seeyourai internal channel ${CHANNEL_SERVERS.join('|')}`)
     return
   }

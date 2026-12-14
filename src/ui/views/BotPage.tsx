@@ -20,6 +20,7 @@ import { Card } from '../components/ui/card.tsx'
 import { PICTURE_STATUS } from '../components/BotPicture.tsx'
 import { PictureNudge, PicturePicker } from '../components/PicturePicker.tsx'
 import { BotNameField } from '../components/BotNameField.tsx'
+import { BotBuzzRow } from '../components/BotBuzzRow.tsx'
 import { BotLeadField } from '../components/BotLeadField.tsx'
 import { FleetRequestCards } from '../components/FleetRequests.tsx'
 import { showPictureNudge } from '../bot-picture.ts'
@@ -172,6 +173,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           <InheritedSettings key={`inherited-${bot}`} bot={bot} />
           <div id="agent-model-effort"><ModelEffortPanel bot={bot} /></div>
           <ChannelStatusPanel key={life} bot={bot} />
+          <BotBuzzRow key={`buzz-${bot}`} bot={bot} />
           <BotSkillsPanel key={`skills-${bot}`} bot={bot} userHome={inv.userHome} />
           <SkillSourcesPanel key={`skill-sources-${bot}`} bot={bot} />
           <div id="agent-config"><BotConfigPanel bot={bot} userHome={inv.userHome} sdk={!mine?.harness || mine.harness === 'claude-agent-sdk'} /></div>

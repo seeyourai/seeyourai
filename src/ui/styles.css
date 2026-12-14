@@ -761,9 +761,11 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
   color: var(--text-dim); font-size: 10.5px; font-weight: 600; letter-spacing: .02em; vertical-align: 1px;
 }
 .chat-tag.tag-telegram { color: var(--info); border-color: color-mix(in srgb, var(--info) 45%, var(--border)); }
+.chat-tag.tag-buzz { color: var(--brand); border-color: color-mix(in srgb, var(--brand) 45%, var(--border)); }
 .chat-event, .chat-fold { opacity: .72; }
 .chat-event.open, .chat-fold.open { opacity: 1; }
 .chat-event.src-telegram { --src-text: var(--info); }
+.chat-event.src-buzz { --src-text: var(--brand); }
 .chat-event.src-mail { --src-text: var(--warn); }
 .chat-event.src-schedule { --src-text: var(--violet); }
 .chat-src { flex: none; font-weight: 600; letter-spacing: .02em; color: var(--src-text, var(--text-dim)); }

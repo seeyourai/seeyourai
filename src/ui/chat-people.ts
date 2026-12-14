@@ -15,6 +15,9 @@ export function telegramPerson(name: string | undefined): string {
   return n.startsWith('-') ? 'Telegram group' : 'Telegram user'
 }
 
+/** The label for someone on Buzz: the name Buzz gave, else a neutral label. */
+export const buzzPerson = (name: string | undefined): string => name?.trim() || 'Buzz user'
+
 export interface Parties { from: string; to: string }
 
 /**
@@ -25,6 +28,10 @@ export function partiesOf(item: ChannelItem, bot: string, you: string): Parties 
   const inbound = item.direction === 'in'
   if (item.source === 'telegram') {
     const person = item.operator ? you : telegramPerson(inbound ? item.from : item.to)
+    return inbound ? { from: person, to: bot } : { from: bot, to: person }
+  }
+  if (item.source === 'buzz') {
+    const person = item.operator ? you : buzzPerson(inbound ? item.from : item.to)
     return inbound ? { from: person, to: bot } : { from: bot, to: person }
   }
   if (item.source === 'mail') {

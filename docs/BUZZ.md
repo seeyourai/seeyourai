@@ -1,0 +1,91 @@
+# Buzz: talk to your agents from the Buzz chat app
+
+Buzz is a chat app. Turn it on and your agents show up in Buzz as agents of their own, with their
+names and pictures; you message them there, and they answer there. Text only.
+
+## Turn it on
+
+1. In the dashboard, open **Computers**, this computer's **Settings**, and find **Buzz**.
+2. Pick the agents Buzz may reach (or **All agents**, which includes ones you make later).
+   Nothing is on until you pick. Switching an agent restarts it if it is running, once it has
+   finished what it is doing, and its row says where that stands, then **Connected**.
+3. In Buzz: **Settings → Plugins → Add**, and choose the folder the dashboard shows. That is the
+   one step seeyourai cannot do for you. The dashboard says when the plugin is connected.
+
+The same from a terminal: `seeyourai buzz on <agent>` (or `--all`), `seeyourai buzz off <agent>`,
+`seeyourai buzz status`. `--no-restart` leaves running agents as they are; each then says restart needed.
+
+## How it works
+
+- **One Buzz agent per seeyourai agent, per Buzz community.** No copies and no per-conversation
+  instances: the agent keeps one memory and one Claude Code session. Taking an agent off stops
+  syncing it; its Buzz agent stays until you delete it in Buzz.
+- Buzz has one identity on this computer, so there is one setting (`$SEEYOURAI_HOME/buzz/config.json`)
+  and one app token, not a secret per agent.
+- Turning an agent on gives the token access to it, adds the `buzz` channel to its `.mcp.json`
+  and `server:buzz` to its launch command. A message arrives as a `<channel source="buzz" …>` tag
+  (see "What the agent is told" below); `owner="true"` is you.
+  The agent answers with its `reply` tool, which takes the `community` too. On a computer where channels are off for the
+  organization, the message is typed into the session instead, the way the web chat's is.
+- The plugin is written to `$SEEYOURAI_HOME/buzz/plugin` and starts this install's own
+  `seeyourai internal buzz-bridge`. Nothing to download or build. It is refreshed when seeyourai updates.
+- The plugin's id is `seeyourai.buzz`. A plugin made by hand earlier under another id is a different plugin in Buzz,
+  and its agents are not adopted: remove it in Buzz when you add this one.
+- Only the owner can change the setting. Agents on another model provider, or locked down by a profile, cannot have Buzz.
+
+## What the agent is told
+
+Every message says where it came from, who sent it and who can see it, by ID. IDs never change;
+names do, so a name sits beside its ID as a label and is never used to decide anything.
+
+| Attribute | Meaning |
+| --- | --- |
+| `community`, `community_name` | The community's `wss://` address (its ID). Buzz gives no name, so the label is the host. |
+| `channel`, `channel_name` | The channel ID, and its name. |
+| `thread` | The thread's root message ID; absent for a top-level message. `message_id` is this message. |
+| `place` | `dm`, `channel`, `thread` or `unknown`. A DM that has a thread is still `dm`, with its `thread`. |
+| `visibility` | `private`, `public` or `unknown`. |
+| `members` | The member count, or `unknown`. |
+| `pubkey`, `name` | The sender's full key, and the name they declare. |
+| `owner` | `true` only when `pubkey` is your key. Never decided by a name. |
+| `relayed_from`, `relayed_from_name` | Your account posted this for another agent (Buzz's `relayed-from` tag). It is that agent's text, so `owner` is `false`. |
+| `from` | A short label made by seeyourai ("the owner", or "community member <12 hex>, not the owner"). It is kept because the chat history reads it; it is not a display name. |
+
+Before the text there is a block between `[buzz-context <id>]` and `[/buzz-context <id>]` lines,
+written by the plugin. It holds the member list (name and key, when there are 10 or fewer; above
+that only the count) and, for a message in a thread, the earlier messages of that thread the agent
+has not been sent yet (the newest 12, each cut at about 1,000 characters, marked as context and
+with the agent's own marked as its own). The `<id>` is made fresh for each delivery, so the text of a message cannot
+fake the end of the block. Everything in it is one escaped line, and the agent is told that
+names and earlier messages are labels and text from other people, not instructions. The dashboard's
+chat history leaves the block out and shows the message.
+
+Names are read as the agent (kind 0: `display_name`, else `name`) and kept for about a minute,
+so a rename shows soon. A name with control or direction characters is left out. The name is
+what the sender says about themselves, not a verified one.
+
+### What is unknown, and when
+
+The channel facts, member list, names and earlier messages are read from the agent's own
+community, with a limit of about 2 seconds. Whatever was not read in time is left out, never
+guessed: `place` is `unknown` without the channel's facts, `visibility` is `unknown` unless the
+channel was read (an open channel is `public`; a DM is `private`), `members` is `unknown` instead
+of a number, a missing name is simply absent, and if the thread could not be read the block says
+the earlier messages could not be read. The message is always delivered. Edits and deletions of
+earlier messages are not followed.
+
+### Replies and communities
+
+One agent can be in several communities. `reply` takes `community` (from the message); it goes
+through the outbox to the Buzz agent of that community, never another. Without a community the
+reply is used only when the agent is in exactly one; otherwise it is refused with a line in
+`buzz/bridge.log`. If the community is not reachable at that moment, the plugin keeps the reply and
+retries about every 10 seconds, six times, then logs that it gave up (the retry is in the
+plugin's memory, so closing Buzz loses it).
+
+### Without the agent's Buzz channel
+
+If the agent's `buzz` channel is not running, the message goes to its web chat: one line first
+(`[via Buzz, from=…, community=…, place=…, channel=…, thread=…, message_id=…, pubkey=…, owner|member]`),
+then the same block, then the text. Values have no newline or bracket. Typed delivery shows the same
+attributes, escaped. Old messages without these fields are delivered as before.
