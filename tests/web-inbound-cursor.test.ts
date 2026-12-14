@@ -238,7 +238,8 @@ test('a reply to a message in the same new batch reads nothing above the batch',
   bytes = 0
   const got = newInbound(io, dir, F, state.cursors.demo!, [])!
   expect(got.items[1]!.content).toContain('the first')
-  expect(bytes).toBe(Buffer.byteLength(batch))
+  // The saved last line (the 100 kB one) is read once to confirm it is the same file, then only the batch.
+  expect(bytes).toBe(Buffer.byteLength(batch) + Buffer.byteLength(line('q00', 'x'.repeat(100_000))))
 })
 
 // N1
