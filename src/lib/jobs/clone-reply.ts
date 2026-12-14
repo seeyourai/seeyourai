@@ -8,6 +8,8 @@
 // TODO: Codex, Grok and Antigravity clones have no Stop hook wired here; their plain text stays in the pane (their header
 // still tells them to use the note call for anything the owner must see).
 
+import { openSync, fstatSync, readSync, closeSync } from 'node:fs'
+
 /** The longest reply posted to a thread; more is cut. */
 export const REPLY_MAX = 4000
 const CUT = '… (cut)'
@@ -57,4 +59,63 @@ const shq = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
 export function stopHookSettings(o: { selfRun: readonly string[]; bridgeDir: string }): string {
   const command = `${o.selfRun.map(shq).join(' ')} internal clone-reply --dir ${shq(o.bridgeDir)}`
   return JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command, timeout: 30 }] }] } })
+}
+
+/** Where a transcript is read from: its size, and `len` bytes at `pos`. Injected in tests so the bytes read can be counted. */
+export type TranscriptReader = { size: number; read: (pos: number, len: number) => Buffer; close?: () => void }
+
+/** A reader over a real file. */
+export function fileReader(path: string): TranscriptReader {
+  const fd = openSync(path, 'r')
+  return {
+    size: fstatSync(fd).size,
+    read: (pos, len) => { const b = Buffer.alloc(len); const n = readSync(fd, b, 0, len, pos); return b.subarray(0, n) },
+    close: () => closeSync(fd),
+  }
+}
+
+export const TURN_CHUNK_BYTES = 256 * 1024
+/** The most of a transcript read for one turn; a longer turn is cut at this. */
+export const TURN_READ_CAP = 4 * 1024 * 1024
+export const TURN_CUT_NOTE = '… (the start of this turn was cut)\n\n'
+
+/**
+ * The assistant text of a transcript's last turn, read from the END in chunks until the last typed user message, so a
+ * transcript of any size costs only the size of its last turn. At most `cap` bytes are read; a turn longer than that is sent
+ * from what was gathered, with a note that its start was cut. Same text as `lastTurnText(wholeFile)` otherwise.
+ */
+export function readLastTurnText(r: TranscriptReader, o: { chunk?: number; cap?: number } = {}): string {
+  const chunk = o.chunk ?? TURN_CHUNK_BYTES
+  const cap = o.cap ?? TURN_READ_CAP
+  let pos = r.size
+  let read = 0
+  let carry: Buffer = Buffer.alloc(0) // the start of the earliest line gathered so far, possibly partial
+  const after: string[] = [] // complete lines after the last typed message, newest chunk first (each chunk's lines in order)
+  let found = false
+  while (pos > 0 && !found && read < cap) {
+    const len = Math.min(chunk, pos, cap - read)
+    pos -= len
+    read += len
+    const buf = Buffer.concat([r.read(pos, len), carry])
+    const nl = pos > 0 ? buf.indexOf(10) : -1
+    carry = nl < 0 ? (pos > 0 ? buf : Buffer.alloc(0)) : buf.subarray(0, nl)
+    if (pos > 0 && nl < 0) continue
+    const lines = buf.subarray(nl + 1).toString('utf8').split('\n')
+    let keep = 0
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const raw = lines[i]!
+      if (!raw.trim()) continue
+      try { const v = JSON.parse(raw) as unknown; if (v && typeof v === 'object' && !Array.isArray(v) && isTyped(v as Record<string, unknown>)) { keep = i + 1; found = true; break } } catch { /* half-written */ }
+    }
+    after.unshift(lines.slice(keep).join('\n'))
+  }
+  // Out of cap with a partial first line pending: that line is dropped (it is not whole).
+  const text = lastTurnText(after.join('\n'))
+  return !found && pos > 0 && text ? TURN_CUT_NOTE + text : text
+}
+
+/** The last turn's text of the transcript file at `path`, read from its end. */
+export function readTranscriptTurn(path: string): string {
+  const r = fileReader(path)
+  try { return readLastTurnText(r) } finally { r.close?.() }
 }
