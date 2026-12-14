@@ -229,6 +229,42 @@ describe('the worker\'s job locks', () => {
     expect(tryJobSlot(home, 2)).toBeNull()
     a(); b()
   })
+  test('with no job of its own, a worker needs slot 0: an older release\'s update holds only that one', async () => {
+    const home = await temp('syai-slotzero-')
+    const oldUpdate = tryJobSlot(home, 1)! // what an older release's maintenance holds
+    expect(tryJobSlot(home, MAX_JOB_SLOTS, true)).toBeNull()
+    const slotOne = tryJobSlot(home, MAX_JOB_SLOTS) // the plain call would slip into slot 1
+    expect(slotOne).not.toBeNull()
+    slotOne!()
+    oldUpdate()
+    const mine = tryJobSlot(home, MAX_JOB_SLOTS, true)
+    expect(mine).not.toBeNull()
+    mine!()
+  })
+
+  test('the worker does not poll for a job while slot 0 is held by someone else', async () => {
+    const home = await temp('syai-slotzerorun-')
+    const { cert } = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
+    const file: PrimaryFile = { url: 'https://127.0.0.1:4303', pin: spkiPin(cert), cert, token: 'syaw_example', privateKey: newWorkerKeys().privateKey, primaryNodeId: PRIMARY.nodeId, name: 'demo-mac', joinedAt: 0 }
+    await mkdir(join(home, 'worker'), { recursive: true })
+    await writeFile(primaryPath(home), JSON.stringify(file))
+    const oldUpdate = tryJobSlot(home, 1)!
+    let polls = 0
+    const f = async (url: string) => {
+      await tick(1) // a real network call yields; a fake that answers at once would starve the test's own timers
+      if (new URL(url).pathname === '/api/worker/next') { polls++; return new Response(null, { status: 204, headers: { 'x-worker-slots': '3' } }) }
+      return new Response(null, { status: 204 })
+    }
+    const ac = new AbortController()
+    const done = runWorker({ home, tailnet: net, fetch: f as never, botDirs: [], env: {}, userHome: home, pause: tick, log: () => {}, waitS: 0, signal: ac.signal })
+    for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 5))
+    expect(polls).toBe(0)
+    oldUpdate()
+    for (let i = 0; i < 200 && polls === 0; i++) await new Promise(r => setTimeout(r, 5))
+    expect(polls).toBeGreaterThan(0)
+    ac.abort()
+    await done
+  })
 })
 
 // ------------------------------------------------------------ the worker runs two jobs at once

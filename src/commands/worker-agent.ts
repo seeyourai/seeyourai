@@ -682,7 +682,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     machine: () => readMachine().catch(() => null),
   })
   let started = 0
-  const slotFree = () => { const r = tryJobSlot(d.home); r?.(); return r !== null }
+  const takeSlot = () => tryJobSlot(d.home, MAX_JOB_SLOTS, running.size === 0)
+  const slotFree = () => { const r = takeSlot(); r?.(); return r !== null }
   const jobLoop = async () => {
     // A release not yet checked on this machine proves itself with a tiny job before any claim.
     if (d.selfCheck && !loopAc.signal.aborted) {
@@ -782,11 +783,11 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         continue
       }
       // Maintenance can acquire the slots while the job poll is in flight.
-      let release = tryJobSlot(d.home)
+      let release = takeSlot()
       while (!release) {
         await retry(WORKER_RETRY_MS, loopAc.signal, d.pause)
         if (!await stillPrimary()) return
-        release = tryJobSlot(d.home)
+        release = takeSlot()
       }
       started++
       starts.push((d.now ?? Date.now)())

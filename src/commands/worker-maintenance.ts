@@ -22,9 +22,13 @@ export const workerSlotLockPath = (home: string, slot: number): string =>
   slot === 0 ? workerJobLockPath(home) : join(home, 'worker', `job-or-maintenance.${slot}.lock`)
 const slotRange = (n = MAX_JOB_SLOTS): number[] => Array.from({ length: n }, (_, i) => i)
 
-/** Take the first free job slot, or null when all of the first `slots` are held (by jobs, or by maintenance). */
-export function tryJobSlot(home: string, slots = MAX_JOB_SLOTS): (() => void) | null {
-  for (const i of slotRange(Math.min(MAX_JOB_SLOTS, Math.max(1, slots)))) {
+/**
+ * Take the first free job slot, or null when all of the first `slots` are held (by jobs, or by maintenance).
+ * `firstOnly`: take slot 0 or nothing. A worker holding no slot itself uses it, because an older release's update holds only
+ * slot 0: while it does, a new daemon must not slip into slot 1 and claim a job in the middle of that update.
+ */
+export function tryJobSlot(home: string, slots = MAX_JOB_SLOTS, firstOnly = false): (() => void) | null {
+  for (const i of slotRange(firstOnly ? 1 : Math.min(MAX_JOB_SLOTS, Math.max(1, slots)))) {
     const release = tryMachineLock(workerSlotLockPath(home, i))
     if (release) return release
   }
