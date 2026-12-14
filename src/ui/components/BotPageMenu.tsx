@@ -38,7 +38,7 @@ export interface BotMenuConfig {
   onStartClone?: () => void
   onArchivedClones?: () => void
   /** Put to sleep (awake agent) or Wake (sleeping one); `refusal` = why sleep is not allowed: the item shows disabled with it as its hint. Absent: not offered. */
-  sleepItem?: { kind: 'sleep' | 'wake'; refusal?: string; run: () => void }
+  sleepItem?: { kind: 'sleep' | 'wake'; refusal?: string; note?: string; run: () => void }
   /** A canvas that is held but not showing: the menu's way back to it (given by ConnectedBotPageMenu). */
   canvas?: { title?: string; reopen: () => void }
 }
@@ -62,6 +62,7 @@ function sameMenu(a: BotMenuConfig | null, b: BotMenuConfig | null): boolean {
     && !!a.onArchivedClones === !!b.onArchivedClones
     && a.sleepItem?.kind === b.sleepItem?.kind
     && a.sleepItem?.refusal === b.sleepItem?.refusal
+    && a.sleepItem?.note === b.sleepItem?.note
 }
 
 const BotMenuCtx = createContext<{
@@ -243,6 +244,7 @@ export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatS
             <span className="flex flex-col">
               <span>{sleepItem.kind === 'sleep' ? SLEEP_LABEL : WAKE_LABEL}</span>
               {sleepItem.refusal && <span className="text-xs text-muted-foreground" data-testid="menu-sleep-reason">{sleepReasonShort(sleepItem.refusal)}</span>}
+              {!sleepItem.refusal && sleepItem.kind === 'sleep' && sleepItem.note && <span className="text-xs text-muted-foreground" data-testid="menu-sleep-note">{sleepItem.note}</span>}
             </span>
             {sleepItem.refusal && <span className="sr-only"> — {sleepItem.refusal}</span>}
           </DropdownMenuItem>

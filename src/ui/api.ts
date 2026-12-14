@@ -111,6 +111,8 @@ export interface FleetBot {
   sleep?: 'asleep' | 'sleeping' | 'waking'
   /** Why it may not be put to sleep by hand (Telegram, Remote Control); absent = it may. */
   sleepRefusal?: string
+  /** A caution for a sleep that is allowed (Remote Control); absent = none. */
+  sleepNote?: string
   /** Tool permission prompts waiting for an answer (commands/fleet.ts). Absent: none, or an older host. */
   permissionsWaiting?: number
   /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */
@@ -225,7 +227,7 @@ export interface Fleet {
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
-  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'sleep' | 'sleepRefusal' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'auth' | 'harness'>>
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'sleep' | 'sleepRefusal' | 'sleepNote' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'auth' | 'harness'>>
 /** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
   id: string

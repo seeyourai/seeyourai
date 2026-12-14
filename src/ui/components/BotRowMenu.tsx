@@ -83,7 +83,9 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
         <ContextMenuItem key={id} disabled={busy || !!b.sleepRefusal} title={b.sleepRefusal} onSelect={() => void sleepOrWake('sleep')} data-testid="menu-sleep">
           {b.sleepRefusal
             ? <span className="flex flex-col"><span>{SLEEP_LABEL}</span><span className="text-xs text-muted-foreground" data-testid="menu-sleep-reason">{sleepReasonShort(b.sleepRefusal)}</span><span className="sr-only"> — {b.sleepRefusal}</span></span>
-            : SLEEP_LABEL}
+            : b.sleepNote
+              ? <span className="flex flex-col"><span>{SLEEP_LABEL}</span><span className="text-xs text-muted-foreground" data-testid="menu-sleep-note">{b.sleepNote}</span></span>
+              : SLEEP_LABEL}
         </ContextMenuItem>
       )
       case 'wake': return <ContextMenuItem key={id} disabled={busy} onSelect={() => void sleepOrWake('wake')} data-testid="menu-wake">{WAKE_LABEL}</ContextMenuItem>

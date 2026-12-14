@@ -24,20 +24,36 @@ export function sleepMinutes(raw: string | undefined): number {
 const SLEEPS = new Set(['claude-code'])
 
 /**
- * Why this agent may not sleep, or null when it may. Claude Code's stock Telegram plugin and Remote
- * Control are refused: both reach the agent only through its running session, and nothing outside it
- * can wake it for them. seeyourai's own Telegram channel (`server:telegram`) may sleep: the service
- * polls Telegram while the agent sleeps and wakes it (lib/channels/telegram-sleep-watch.ts).
+ * Why this agent may not sleep, or null when it may. Claude Code's stock Telegram plugin is refused
+ * always: it reaches the agent only through its running session, and nothing outside it can wake it.
+ * seeyourai's own Telegram channel (`server:telegram`) may sleep: the service polls Telegram while the
+ * agent sleeps and wakes it (lib/channels/telegram-sleep-watch.ts).
+ *
+ * Remote Control is refused only for AUTOMATIC sleep (the idle timer, SLEEP_AFTER_MINUTES): the owner
+ * turned Remote Control on to reach the agent from the Claude app, so the timer must not take that
+ * away unasked. An EXPLICIT sleep (`explicit: true`: a person's menu click, the CLI or the API) is
+ * allowed; see sleepNote for what to tell them.
  */
-export function sleepRefusal(botCmd: string, harnessKind = 'claude-code'): string | null {
+export function sleepRefusal(botCmd: string, harnessKind = 'claude-code', o: { explicit?: boolean } = {}): string | null {
   if (usesStockTelegram(botCmd)) {
     return "Sleep is off for an agent with Claude Code's Telegram plugin: the plugin hears messages only while the session runs, so a sleeping agent would miss them. Switch it to the built-in Telegram channel first (Settings → Telegram → Use the built-in channel; docs/TELEGRAM.md), or turn Telegram off."
   }
-  if (/(^|\s)--remote-control(\s|=|$)/.test(botCmd)) {
-    return 'Sleep is off for an agent with Remote Control: the Claude app reaches it only while its session runs, so a sleeping agent could not be reached from there. Take --remote-control out of its launch command first.'
+  if (!o.explicit && hasRemoteControl(botCmd)) {
+    return 'Sleep when idle is off for an agent with Remote Control: the Claude app reaches it only while its session runs, so an agent that slept on its own could not be reached from there. Take --remote-control out of its launch command first, or put it to sleep by hand.'
   }
   if (!SLEEPS.has(harnessKind)) return 'Sleep works only for agents that run Claude Code.'
   return null
+}
+
+/** Remote Control (`--remote-control`) is in the launch command. */
+export function hasRemoteControl(botCmd: string): boolean {
+  return /(^|\s)--remote-control(\s|=|$)/.test(botCmd)
+}
+
+/** What to say next to an explicit sleep for an agent with Remote Control; null when there is nothing to say. */
+export const REMOTE_CONTROL_SLEEP_NOTE = "The Claude app can't reach it while asleep"
+export function sleepNote(botCmd: string): string | null {
+  return hasRemoteControl(botCmd) ? REMOTE_CONTROL_SLEEP_NOTE : null
 }
 
 /** The Settings line. */
@@ -49,7 +65,7 @@ export function sleepSummary(raw: string | undefined, refusal: string | null): s
   return `Sleep when idle: after ${words}`
 }
 
-/** configSet refused SLEEP_AFTER_MINUTES: the message says why (sleepRefusal). */
+/** configSet or an explicit sleep refused: the message says why (sleepRefusal). */
 export class SleepRefusedError extends Error {}
 
 /**

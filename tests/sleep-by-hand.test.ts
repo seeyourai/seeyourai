@@ -42,13 +42,15 @@ describe('sleepBot', () => {
     expect(out[0]).toContain('going to sleep')
     expect(readSleepRecord(botDir)).toMatchObject({ state: 'sleeping', at: T0, activeUntil: T0, why: SLEPT_BY_HAND })
   })
-  test('refused with the sleep-rules reason for Telegram and for Remote Control', async () => {
+  test('refused with the sleep-rules reason for the Telegram plugin; allowed with Remote Control, and the result says so', async () => {
     declare(TELEGRAM_CMD)
     await expect(sleepBot('helperbot', deps(), watcher)).rejects.toThrow(sleepRefusal(TELEGRAM_CMD)!)
     await expect(sleepBot('helperbot', deps(), watcher)).rejects.toBeInstanceOf(SleepRefusedError)
-    declare('claude --remote-control')
-    await expect(sleepBot('helperbot', deps(), watcher)).rejects.toThrow('Remote Control')
     expect(sleepStateOf(botDir)).toBe('awake')
+    declare('claude --remote-control')
+    const out = await sleepBot('helperbot', deps(), { now: T0, ...watcher })
+    expect(out[0]).toContain("The Claude app can't reach it while asleep")
+    expect(sleepStateOf(botDir)).toBe('sleeping')
   })
   test('not running, already asleep, and no watchdog that can sleep it', async () => {
     expect((await sleepBot('helperbot', deps(false), watcher))[0]).toContain('not running')
@@ -118,12 +120,13 @@ describe('an agent putting itself to sleep', () => {
     await watchForSleep({ botDir, alive: () => alive-- > 0, log: quiet, sleep: async () => {}, pane: async () => busyPane, stop: async () => {}, busy: async () => 'working' })
     expect(sleepStateOf(botDir)).toBe('awake')
   })
-  test('refusals still come back for Telegram and Remote Control', async () => {
+  test('refusals still come back for the Telegram plugin; Remote Control is allowed', async () => {
     declare(TELEGRAM_CMD)
     await expect(sleepBot('helperbot', deps(), { afterTurn: true, ...watcher })).rejects.toBeInstanceOf(SleepRefusedError)
-    declare('claude --remote-control')
-    await expect(sleepBot('helperbot', deps(), { afterTurn: true, ...watcher })).rejects.toThrow('Remote Control')
     expect(sleepStateOf(botDir)).toBe('awake')
+    declare('claude --remote-control')
+    const out = await sleepBot('helperbot', deps(), { afterTurn: true, ...watcher })
+    expect(out[0]).toContain("can't reach it while asleep")
   })
 })
 
