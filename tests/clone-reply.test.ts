@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { capReply, lastTurnText, stopHookSettings, REPLY_MAX } from '../src/lib/jobs/clone-reply.ts'
+import { capReply, lastTurnText, stopHookSettings, REPLY_MAX, readLastTurnText, TURN_CUT_NOTE, type TranscriptReader } from '../src/lib/jobs/clone-reply.ts'
 import { runCloneReply } from '../src/commands/job-tools-server.ts'
 import { instanceArgs, instanceHeader } from '../src/lib/jobs/instance.ts'
 
@@ -100,5 +100,47 @@ describe('the clone hook joins the agent\'s own settings (Claude Code takes one 
   })
   test('no agent settings: the hook alone', () => {
     expect(JSON.parse(mergedSettings([], hook)).hooks.Stop.length).toBe(1)
+  })
+})
+
+describe('readLastTurnText: reads from the end', () => {
+  const counting = (data: Buffer) => {
+    let bytes = 0
+    const r: TranscriptReader = { size: data.length, read: (pos, len) => { const b = data.subarray(pos, pos + len); bytes += b.length; return b } }
+    return { r, bytes: () => bytes }
+  }
+  const filler = (n: number) => Array.from({ length: n }, (_, i) => (i % 2 ? asst(text('x'.repeat(900)), tool) : user('question ' + i + ' ' + 'y'.repeat(900))))
+
+  test('a transcript of tens of MB costs only its last turn, with the same text as the whole-file read', () => {
+    const lines = [...filler(60_000), user('last question'), asst(text('Looking.'), tool), result, asst(text('Done: 4 notes sorted.'))]
+    const jsonl = lines.join('\n') + '\n'
+    const data = Buffer.from(jsonl)
+    expect(data.length).toBeGreaterThan(50_000_000)
+    const c = counting(data)
+    expect(readLastTurnText(c.r)).toBe(lastTurnText(jsonl))
+    expect(readLastTurnText(c.r)).toBe('Looking.\n\nDone: 4 notes sorted.')
+    expect(c.bytes() / 2).toBeLessThan(600 * 1024)
+  })
+
+  test('a turn longer than the cap is sent from what was gathered, and says it was cut', () => {
+    const lines = [user('go'), ...Array.from({ length: 400 }, (_, i) => asst(text(`part ${i} ` + 'z'.repeat(2000))))]
+    const data = Buffer.from(lines.join('\n') + '\n')
+    const c = counting(data)
+    const out = readLastTurnText(c.r, { chunk: 16 * 1024, cap: 100 * 1024 })
+    expect(c.bytes()).toBeLessThanOrEqual(100 * 1024)
+    expect(out.startsWith(TURN_CUT_NOTE)).toBe(true)
+    expect(out).toContain('part 399 ')
+    expect(out).not.toContain('part 0 ')
+  })
+
+  test('a transcript with no typed message gives the whole of it, not cut', () => {
+    const jsonl = [asst(text('one')), asst(text('two'))].join('\n')
+    expect(readLastTurnText(counting(Buffer.from(jsonl)).r, { chunk: 7 })).toBe('one\n\ntwo')
+    expect(readLastTurnText(counting(Buffer.alloc(0)).r)).toBe('')
+  })
+
+  test('small chunks give the same text as the whole file', () => {
+    const jsonl = [user('a'), asst(text('old')), user('b'), asst(text('Looking.'), tool), result, asst(text('End.'))].join('\n')
+    expect(readLastTurnText(counting(Buffer.from(jsonl)).r, { chunk: 13 })).toBe(lastTurnText(jsonl))
   })
 })
