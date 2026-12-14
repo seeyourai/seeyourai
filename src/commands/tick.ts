@@ -7,6 +7,7 @@
 
 import { readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { isDisabled } from '../lib/bot/disabled.ts'
 import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
 import { recordFired } from '../lib/bot/schedule-glance.ts'
 import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
@@ -73,6 +74,10 @@ export async function tickOne(
   } catch {
     await log('autosync failed')
   }
+
+  // Disabled (lib/bot/disabled.ts): no schedule fires and nothing wakes it. Its folder is still saved above, so what it
+  // wrote last (and the owner's edits to its board) are not lost when it is paused or moved.
+  if (isDisabled(ctx.raw)) return
 
   // Sleeping agents (idle-sleep.ts): a stop the watchdog never made is undone, and while the agent
   // is not awake nothing below types into its pane: what waits for it asks it to wake instead.

@@ -6,7 +6,7 @@
 import { useState, type ReactNode } from 'react'
 import { EllipsisIcon } from 'lucide-react'
 import { api, type BotBrief, type NotifyMode } from '../api.ts'
-import { botMenuItems, restartQuestion, SLEEP_LABEL, sleepReasonShort, WAKE_LABEL, type BotMenuItem } from '../bot-menu.ts'
+import { botMenuItems, disableQuestion, DISABLE_HINT, DISABLE_LABEL, ENABLE_HINT, ENABLE_LABEL, restartQuestion, SLEEP_LABEL, sleepReasonShort, WAKE_LABEL, type BotMenuItem } from '../bot-menu.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { isLead } from '../bot-list.ts'
 import { moveBot, groupOf, OTHER_BOTS } from '../bot-groups.ts'
@@ -35,7 +35,7 @@ function Choice({ inline, title, testid, children }: { inline: boolean; title: s
   )
 }
 
-type Say = { kind: 'restart' } | { kind: 'error'; text: string }
+type Say = { kind: 'restart' } | { kind: 'disable' } | { kind: 'error'; text: string }
 
 /** The row's list item, with the menu on it. `children` is the link; `href` where a click on it goes; `onPick` closes the phone's sheet. */
 export function BotRowMenu({ b, name, href, groups, onPick, children }: {
@@ -50,7 +50,7 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
   const remote = !!b.remote
   const lead = isLead(b)
   const canMove = !!groups && groups.groups.length > 0 && !remote && !lead
-  const sections = botMenuItems({ remote, running: b.running, lead, canMove, sleep: b.sleep })
+  const sections = botMenuItems({ remote, running: b.running, lead, canMove, sleep: b.sleep, disabled: b.disabled })
   const fail = (e: unknown) => setSay({ kind: 'error', text: e instanceof Error ? e.message : String(e) })
 
   const go = (tab: 'board' | 'memory' | 'settings') => { onPick(); navigate(botTabHref(b.bot, tab)) }
@@ -68,6 +68,11 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
   const sleepOrWake = async (what: 'sleep' | 'wake') => {
     setBusy(true)
     try { await (what === 'sleep' ? api.sleepBot(b.bot) : api.wakeBot(b.bot)); bots.reload() } catch (e) { fail(e) } finally { setBusy(false) }
+  }
+
+  const disableOrEnable = async (what: 'disable' | 'enable') => {
+    setBusy(true)
+    try { await (what === 'disable' ? api.disableBot(b.bot) : api.enableBot(b.bot)); setSay(null); bots.reload() } catch (e) { fail(e) } finally { setBusy(false) }
   }
 
   const item = (id: BotMenuItem): ReactNode => {
@@ -89,6 +94,16 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
         </ContextMenuItem>
       )
       case 'wake': return <ContextMenuItem key={id} disabled={busy} onSelect={() => void sleepOrWake('wake')} data-testid="menu-wake">{WAKE_LABEL}</ContextMenuItem>
+      case 'disable': return (
+        <ContextMenuItem key={id} disabled={busy} onSelect={() => setSay({ kind: 'disable' })} data-testid="menu-disable">
+          <span className="flex flex-col"><span>{DISABLE_LABEL}</span><span className="text-xs text-muted-foreground">{DISABLE_HINT}</span></span>
+        </ContextMenuItem>
+      )
+      case 'enable': return (
+        <ContextMenuItem key={id} disabled={busy} onSelect={() => void disableOrEnable('enable')} data-testid="menu-enable">
+          <span className="flex flex-col"><span>{ENABLE_LABEL}</span><span className="text-xs text-muted-foreground">{ENABLE_HINT}</span></span>
+        </ContextMenuItem>
+      )
       case 'notify': return (
         <Choice key={id} inline={isMobile} title="Notifications" testid="menu-notify">
           <ContextMenuRadioGroup value={mode} onValueChange={m => { setMode(m as NotifyMode); api.setNotifyMode(b.bot, m as NotifyMode).catch(fail) }}>
@@ -143,14 +158,15 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
       <Dialog open={!!say} onOpenChange={o => { if (!o && !busy) setSay(null) }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{say?.kind === 'restart' ? `Restart ${name}?` : 'That did not work'}</DialogTitle>
+            <DialogTitle>{say?.kind === 'restart' ? `Restart ${name}?` : say?.kind === 'disable' ? `Disable ${name}?` : 'That did not work'}</DialogTitle>
             <DialogDescription role={say?.kind === 'error' ? 'alert' : undefined}>
-              {say?.kind === 'restart' ? restartQuestion(name) : say?.kind === 'error' ? say.text : ''}
+              {say?.kind === 'restart' ? restartQuestion(name) : say?.kind === 'disable' ? disableQuestion(name) : say?.kind === 'error' ? say.text : ''}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             {say?.kind === 'restart' && <Button disabled={busy} onClick={() => void restart()} data-testid="menu-restart-yes">{busy ? '…' : 'Restart it'}</Button>}
-            <Button variant="outline" disabled={busy} onClick={() => setSay(null)}>{say?.kind === 'restart' ? 'Cancel' : 'Close'}</Button>
+            {say?.kind === 'disable' && <Button disabled={busy} onClick={() => void disableOrEnable('disable')} data-testid="menu-disable-yes">{busy ? '…' : 'Disable it'}</Button>}
+            <Button variant="outline" disabled={busy} onClick={() => setSay(null)}>{say?.kind === 'restart' || say?.kind === 'disable' ? 'Cancel' : 'Close'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -91,6 +91,7 @@ async function cmdMessage(args: string[]): Promise<void> {
   } else {
     const note = r.deliveredTo ? ` — delivered to ${r.deliveredTo}` : ''
     process.stdout.write(`sent to ${addr.bot}${note} (id ${r.id}, conversation ${r.conversationId})${subj} via mail\n`)
+    if (r.disabled) process.stdout.write(`${addr.bot} is disabled: the message is kept in its inbox, and it reads it once it is enabled (seeyourai agent enable ${addr.bot}).\n`)
   }
 }
 

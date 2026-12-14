@@ -197,7 +197,7 @@ export const IDLE_MS = 7 * 24 * 60 * 60 * 1000
  */
 export function isSleeping(b: ListBot, f: Pick<RowFacts, 'kind' | 'working' | 'needsYou'>, unread: number, now: number): boolean {
   if (f.needsYou || f.working || unread > 0 || isLead(b)) return false
-  if (f.kind === 'stopped' || f.kind === 'sleeping') return true
+  if (f.kind === 'stopped' || f.kind === 'sleeping' || f.kind === 'disabled') return true
   const ts = lastTalkTs(b)
   return ts === null || now - ts >= IDLE_MS
 }
@@ -222,7 +222,7 @@ export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b
     const f = factsOf(b)
     // The agent open on screen, the lead and one that needs you always stay in view.
     if (isOpen(b) || isLead(b) || f.needsYou) { awake.push(b); continue }
-    if (f.kind === 'stopped' || f.kind === 'offline') { stopped.push(b); continue }
+    if (f.kind === 'stopped' || f.kind === 'offline' || f.kind === 'disabled') { stopped.push(b); continue }
     if (isSleeping(b, f, unreadOf(b), now)) sleeping.push(b)
     else awake.push(b)
   }

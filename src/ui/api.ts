@@ -111,6 +111,8 @@ export interface FleetBot {
   working?: true
   /** Put to sleep when idle: 'asleep' | 'sleeping' | 'waking'; absent = awake (commands/idle-sleep.ts). */
   sleep?: 'asleep' | 'sleeping' | 'waking'
+  /** Disabled: declared and kept, nothing starts it (lib/bot/disabled.ts); absent = enabled. */
+  disabled?: true
   /** Why it may not be put to sleep by hand (Telegram, Remote Control); absent = it may. */
   sleepRefusal?: string
   /** A caution for a sleep that is allowed (Remote Control); absent = none. */
@@ -229,7 +231,7 @@ export interface Fleet {
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'maintainer' | 'lastChat' | 'lastActivity'> &
-  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'sleep' | 'sleepRefusal' | 'sleepNote' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'auth' | 'harness'>>
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'sleep' | 'disabled' | 'sleepRefusal' | 'sleepNote' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'auth' | 'harness'>>
 /** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
   id: string
@@ -668,6 +670,8 @@ export interface BotState {
   /** none = not declared (yet). */
   state: 'none' | 'stopped' | 'starting' | 'ready' | 'stuck' | 'asleep'
   stuck?: string
+  /** Disabled (lib/bot/disabled.ts): state is 'stopped'; nothing starts it until it is enabled. */
+  disabled?: true
   detail: string
   fix?: { text: string; command?: string }
   channels: { name: string; health: ChannelHealth }[]
@@ -1643,6 +1647,10 @@ export const api = {
   wakeBot: (bot: string) => postJSON<{ ok: true; did: string[] }>(`/api/bot/${encodeURIComponent(bot)}/wake`, {}),
   /** Put an awake agent to sleep by hand (owner only); a message wakes it, unlike Stop. */
   sleepBot: (bot: string) => postJSON<{ ok: true; did: string[] }>(`/api/bot/${encodeURIComponent(bot)}/sleep`, {}),
+  /** Stop it and keep it off (commands/bot-lifecycle.ts disableBot): nothing starts it until it is enabled. */
+  disableBot: (bot: string) => postJSON<{ ok: true; did: string[] }>(`/api/bot/${encodeURIComponent(bot)}/disable`, {}),
+  /** Take the disabled mark off; `start` also starts it. */
+  enableBot: (bot: string, start = false) => postJSON<{ ok: true; did: string[] }>(`/api/bot/${encodeURIComponent(bot)}/enable`, { start }),
   botAction: (bot: string, what: 'start' | 'stop' | 'remove', confirm?: string) =>
     postJSON<ActionResult>(`/api/bot/${encodeURIComponent(bot)}/${what}`, { confirm }),
   // Type a slash command into a bot's live REPL. `queued` = the pane was mid-turn and it runs next.

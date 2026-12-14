@@ -2,6 +2,7 @@
 // bot repo, prepares the bot's folder (bot-folder.ts), and relaunches $BOT_CMD; the dialogs a
 // launch shows are answered by startup-prompts.ts.
 
+import { disabledSays, isDisabled } from '../lib/bot/disabled.ts'
 import { launchCommand, readOwnResponsibility } from '../lib/bot/own-responsibility.ts'
 import { SELF_RUN } from '../cli/context.ts'
 import { readFile, rm, writeFile } from 'node:fs/promises'
@@ -543,6 +544,11 @@ export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: St
     // Its agent is down here. A folder at <brain>/bots/<id> moves to agents/<id> now, so the declaration read next names the new one.
     if (reload) await moveAtLaunch(ctx.seeyouraiHome, ctx.botEnvPath, ctx.botDir, log)
     ctx = await refreshContext(ctx, reload, log)
+    // Disabled while it ran or slept: end the session instead of launching again.
+    if (isDisabled(ctx.raw)) {
+      await log(disabledSays(ctx.botName))
+      process.exit(0)
+    }
     const startedAt = Date.now()
     let switched = false
     const ran = await launchOrWait(ctx, log, fastExits, told, undefined, { onSwitched: () => (switched = true) })

@@ -12,6 +12,7 @@ import { usePoll } from '../hooks.ts'
 import { usePeers } from '../useBotList.ts'
 import { oldVersionFor } from '../../lib/bot/started-from.ts'
 import { shortenHomePath } from '../../lib/core/home-path.ts'
+import { Badge } from './ui/badge.tsx'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { cn } from 'cn'
@@ -44,6 +45,16 @@ export function BotBanner({ live, settings }: {
     )
   }
   const down = !!s && (s.state === 'stopped' || s.state === 'stuck')
+  // Disabled: its own banner, saying what it means and offering Enable.
+  if (s?.disabled) {
+    return (
+      <Card className="bot-banner mb-3.5 gap-0 p-4" data-testid="bot-banner">
+        {live.error && <ErrorBox error={live.error} />}
+        <div className="flex flex-wrap items-center gap-2"><Badge variant="dashed" className="bot-tag" data-testid="bot-disabled">Disabled</Badge><span>Nothing starts {s.bot}: not a message, mail or a schedule.</span></div>
+        <div className="mt-2"><EnableButton bot={s.bot} reload={live.reload} /></div>
+      </Card>
+    )
+  }
   // Running and nothing wrong (or still looking): nothing to say on a phone, where the header's mark says it (styles.css).
   const quiet = !live.error && (!s || s.state === 'ready')
   const body = (
@@ -78,7 +89,24 @@ async function outcome(bot: string, what: string): Promise<{ did?: string[] }> {
 }
 
 /** "Running" / "Stopped" / "Stuck", in a word. */
-export const stateWord = (state: string | undefined): string => (!state ? 'Looking…' : state === 'stopped' ? 'Stopped' : state === 'stuck' ? 'Stuck' : state === 'asleep' ? 'Sleeping' : 'Running')
+export const stateWord = (state: string | undefined, disabled?: boolean): string => (!state ? 'Looking…' : disabled ? 'Disabled' : state === 'stopped' ? 'Stopped' : state === 'stuck' ? 'Stuck' : state === 'asleep' ? 'Sleeping' : 'Running')
+
+/** Lets a disabled agent start again (commands/bot-lifecycle.ts enableBot). It does not start it: Start does. */
+export function EnableButton({ bot, reload }: { bot: string; reload: () => unknown }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const enable = async () => {
+    setBusy(true); setErr(null)
+    try { await api.enableBot(bot) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false); void reload() }
+  }
+  return (
+    <>
+      <Button disabled={busy} onClick={() => void enable()} data-testid="enable-bot">{busy ? 'Enabling…' : 'Enable'}</Button>
+      {err && <div className="mt-2"><ErrorBox error={err} /></div>}
+    </>
+  )
+}
 
 /** Wake an agent that sleeps when idle (commands/idle-sleep.ts). Its page shows it waking, then ready. */
 export function WakeButton({ bot, reload, size }: { bot: string; reload: () => unknown; size?: 'sm' }) {
@@ -99,7 +127,7 @@ export function WakeButton({ bot, reload, size }: { bot: string; reload: () => u
 
 export function BotAdmin({ bot, live, userHome }: { bot: string; live: LiveBot; userHome?: string }) {
   const { state: s, reload } = live
-  const [ask, setAsk] = useState<'stop' | 'restart' | null>(null)
+  const [ask, setAsk] = useState<'stop' | 'restart' | 'disable' | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [did, setDid] = useState<string[]>([])
   const [err, setErr] = useState<string | null>(null)
@@ -127,6 +155,12 @@ export function BotAdmin({ bot, live, userHome }: { bot: string; live: LiveBot; 
       setDid(r.did ?? [])
       if (what === 'stop') { setStoppedAt(Date.now()); setNow(Date.now()) }
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(null); void reload() }
+  }
+
+  const disable = async () => {
+    setBusy('disable'); setErr(null); setDid([]); setStoppedAt(0); setAsk(null)
+    try { setDid((await api.disableBot(bot)).did) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(null); void reload() }
   }
 
@@ -165,12 +199,14 @@ export function BotAdmin({ bot, live, userHome }: { bot: string; live: LiveBot; 
 
       <div className="mb-3 flex flex-wrap items-baseline gap-2">
         <h2 className="text-base font-semibold">This agent</h2>
-        <span className="text-sm text-muted-foreground" data-testid="bot-state-word">{stateWord(s?.state)}</span>
+        <span className="text-sm text-muted-foreground" data-testid="bot-state-word">{stateWord(s?.state, s?.disabled)}</span>
       </div>
       <div className="flex flex-wrap gap-2">
-        {s && !running && <Button disabled={!!busy} onClick={() => act('start')}>{busy === 'start' ? 'Starting…' : 'Start'}</Button>}
+        {s?.disabled && <EnableButton bot={bot} reload={reload} />}
+        {s && !running && !s.disabled && <Button disabled={!!busy} onClick={() => act('start')}>{busy === 'start' ? 'Starting…' : 'Start'}</Button>}
         {s?.state === 'asleep' && <WakeButton bot={bot} reload={reload} />}
         {s && running && !s.managed && <Button variant="outline" disabled={!!busy} onClick={() => open('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</Button>}
+        {s && !s.disabled && !s.managed && <Button variant="outline" disabled={!!busy} onClick={() => open('disable')} data-testid="disable-bot">{busy === 'disable' ? 'Disabling…' : 'Disable'}</Button>}
         {running && <Button variant="outline" disabled={!!busy} onClick={() => open('restart')}>{busy === 'restart' ? 'Restarting…' : 'Restart'}</Button>}
       </div>
       {s?.managed && <div className="small muted wrap mt-2.5">{s.managed}</div>}
@@ -194,6 +230,11 @@ export function BotAdmin({ bot, live, userHome }: { bot: string; live: LiveBot; 
 
       {ask === 'restart' && (
         <Ask text={`Restart ${bot}? What it is doing is interrupted.`} action="Restart it" onYes={restart} onNo={() => setAsk(null)} busy={!!busy} />
+      )}
+      {ask === 'disable' && (
+        <Ask text={`Disable ${bot}?`} action="Disable it" onYes={disable} onNo={() => setAsk(null)} busy={!!busy}>
+          <p className="small muted wrap">It is stopped and kept off: nothing starts it, not a message, mail, a schedule or a restart, until you enable it. Its settings, folder and history stay.</p>
+        </Ask>
       )}
       {ask === 'stop' && s && (
         <Ask text={`Stop ${bot}? What it is doing is interrupted.`} action="Stop it" onYes={() => act('stop')} onNo={() => setAsk(null)} busy={!!busy}>

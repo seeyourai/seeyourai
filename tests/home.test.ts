@@ -216,8 +216,9 @@ describe('the list, by computer', () => {
 describe('one status vocabulary', () => {
   test('the status labels and their colours', () => {
     expect(Object.fromEntries(Object.entries(BOT_STATUS).map(([k, v]) => [k, `${v.word}/${v.tone}`]))).toEqual({
-      online: 'Online/ok', needs: 'Needs you/err', starting: 'Starting/warn', stopped: 'Stopped/off', offline: 'Offline/off', sleeping: 'Sleeping/off', limited: 'Plan limit/warn',
+      online: 'Online/ok', needs: 'Needs you/err', starting: 'Starting/warn', stopped: 'Stopped/off', offline: 'Offline/off', sleeping: 'Sleeping/off', limited: 'Plan limit/warn', disabled: 'Disabled/off',
     })
+    expect(statusOf({ ...local('a', { running: false }), disabled: true })).toBe('disabled')
     expect(statusOf(local('a'), state('a', 'asleep'))).toBe('sleeping')
     expect(statusOf({ ...local('a'), sleep: 'asleep' })).toBe('sleeping')
     expect(statusOf(local('a'), state('a', 'ready'))).toBe('online')

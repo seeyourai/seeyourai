@@ -6,6 +6,7 @@
 // model; seconds on a big machine, so nothing waits on it to draw).
 
 import { sleepStateOf, type SleepState } from '../lib/bot/sleep-state.ts'
+import { isDisabled } from '../lib/bot/disabled.ts'
 import { sleepNote, sleepRefusal } from '../lib/bot/sleep-rules.ts'
 import { displayNameOf } from '../lib/bot/display-name.ts'
 import { descriptionOf } from '../lib/bot/about.ts'
@@ -80,6 +81,8 @@ export interface BotBrief {
   channelStates: ChannelState[]
   /** Asleep, going to sleep or waking (commands/idle-sleep.ts); absent = awake or not running. */
   sleep?: SleepState
+  /** Disabled (lib/bot/disabled.ts): declared and kept, and nothing starts it. Absent = enabled. */
+  disabled?: true
   /** Why this agent may not be put to sleep (lib/bot/sleep-rules.ts sleepRefusal); absent = it may. */
   sleepRefusal?: string
   /** A caution for a sleep that is allowed (Remote Control: the Claude app can't reach it while asleep). */
@@ -316,6 +319,7 @@ async function readBrief(
       ...(queued ? { restartWhenIdle: queued } : {}),
       ...(working ? { working: true as const } : {}),
       ...(sleep !== 'awake' ? { sleep } : {}),
+      ...(isDisabled(raw) ? { disabled: true as const } : {}),
       ...(s.running && sleepRefusal(botCmd, tool, { explicit: true }) ? { sleepRefusal: sleepRefusal(botCmd, tool, { explicit: true })! } : {}),
       ...(s.running && sleepNote(botCmd) ? { sleepNote: sleepNote(botCmd)! } : {}),
       ...(permissionsWaiting ? { permissionsWaiting } : {}),

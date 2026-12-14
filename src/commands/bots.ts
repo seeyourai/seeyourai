@@ -17,6 +17,7 @@ import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { isMaintainerEnv, maintainerWriteRefusal, ROLE_KEY } from '../lib/bot/maintainer-role.ts'
 import { DEFAULT_PERMISSION_ARGS } from '../lib/bot/permission-mode.ts'
 import { botEnvPath, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
+import { isDisabled } from '../lib/bot/disabled.ts'
 import { SLEEP_KEY, SleepRefusedError, sleepMinutes, sleepRefusal } from '../lib/bot/sleep-rules.ts'
 import { harnessOf, launchCmdOf } from '../lib/harness/harness.ts'
 
@@ -117,7 +118,7 @@ export function renderBotEnvScaffold(name: string, opts: BotEnvScaffoldOpts = {}
 
 export interface BotListEntry {
   name: string
-  status: 'RUNNING' | 'stopped'
+  status: 'RUNNING' | 'stopped' | 'disabled'
   dir: string
 }
 
@@ -131,7 +132,7 @@ export async function listBots(
   const entries: BotListEntry[] = []
   for (const { name, env } of (await readDeclared(botsDir, { sort: true, unreadable: 'throw' })) ?? []) {
     const dir = expandTilde(env.BOT_DIR || join(seeyouraiHome, 'checkouts', name))
-    entries.push({ name, status: (await hasSession(sessionOf(name, env))) ? 'RUNNING' : 'stopped', dir })
+    entries.push({ name, status: isDisabled(env) ? 'disabled' : (await hasSession(sessionOf(name, env))) ? 'RUNNING' : 'stopped', dir })
   }
   return entries
 }

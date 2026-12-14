@@ -190,6 +190,21 @@ Change it on the agent's Settings page (Clear when idle), or in its `.env`: `IDL
 
 Off by default. With `SLEEP_AFTER_MINUTES=30` in its `.env` (or Settings → Sleep when idle), an agent nobody uses for 30 minutes is stopped to free its memory; its page and the fleet list say **Sleeping**. A web chat message, mail, a schedule, opening its terminal, **Wake** on its page or `seeyourai agent wake <agent>` starts it again, and whatever came in while it slept is delivered then. You can also put an agent to sleep by hand, with `SLEEP_AFTER_MINUTES` off or on: **Put to sleep** in its row or page menu (owner only), or `seeyourai agent sleep <agent>`. An agent can also sleep itself when you ask it to ("go to sleep for a bit"): it replies, then runs `seeyourai agent sleep` and sleeps when its turn ends. Your lead agent can put another agent to sleep the same way (`seeyourai agent sleep <agent>`); other agents cannot. It is the same sleep, so a message wakes it; a **Stopped** agent stays off. Not available for an agent on Claude Code's Telegram plugin: it needs the session running. An agent with Remote Control can be put to sleep by hand (the menu says the Claude app can't reach it while asleep), but the idle timer skips it. An agent on the built-in Telegram channel can sleep: a Telegram message wakes it ([Telegram](TELEGRAM.md#sleeping-an-agent-with-telegram)). How it works: [design/sleeping-agents.md](design/sleeping-agents.md).
 
+### Stop, sleep or disable
+
+Three ways to take an agent off the air, and what brings it back:
+
+| | What it does | What starts it again |
+|---|---|---|
+| **Stop** (`seeyourai agent stop`) | Ends its session and unloads its service. | `agent start`, the dashboard's Start, your next login (its service file stays), `seeyourai agent restart`. |
+| **Sleep** (`seeyourai agent sleep`, or idle) | Ends its session but keeps it waiting. | A web chat message, mail, a schedule, opening its terminal, Telegram on the built-in channel, `agent wake`, Start. |
+| **Disable** (`seeyourai agent disable`) | Stops it, then keeps it off. Its declaration, folder, history, board and channel settings all stay. | Only `seeyourai agent enable` (and `--start`, or Start afterwards). Nothing else: not the tick or a schedule, not its service or the watchdog, not a message or mail, not `agent start`, `restart` or a fleet restart or an update's restart. |
+
+Use Disable to pause an agent, or to move it: disable it here, enable it there. It is one line in the agent's `.env`
+(`AGENT_DISABLED=1`), so it belongs to this computer. Mail sent to it is kept, its folder is still synced, and no clone of it
+can be started. On the dashboard, **Disable** is in the agent's row menu and Settings; a disabled agent is in the Stopped
+section, with an **Enable** button on its page. Enabling does not start it: press Start, or use `agent enable <agent> --start`.
+
 ### Which harness an agent runs
 
 By default an agent uses the installed harness. To dogfood a source you develop, or

@@ -54,6 +54,7 @@ import { repoVersion } from '../lib/core/release-version.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import * as realTmux from '../lib/system/tmux.ts'
 import { appendMessage, appendSide, createThread, readThread } from './chat.ts'
+import { isDisabled } from '../lib/bot/disabled.ts'
 import { noticeFor, partOf, takeDueNotices, queueNotice, wasAnnounced } from '../lib/jobs/brain-notice.ts'
 import { CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, readChange, realGit, saveChange, type Git } from '../lib/jobs/brain-changes.ts'
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
@@ -433,6 +434,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!AGENT_NAME_OK(agent)) return { ok: false as const, error: `'${agent}' ends like an instance's session name; start an instance of the agent itself` }
     const info = await botInfo(agent)
     if (!info) return { ok: false as const, error: `no agent '${agent}' on this computer` }
+    if (isDisabled(info.declared)) return { ok: false as const, error: `${agent} is disabled, so no copy of it starts either. Turn it back on with: seeyourai agent enable ${agent}` }
     if (info.restricted) return { ok: false as const, error: `${agent} is a restricted agent: a copy of it would not be restricted. Instances are not made of restricted agents.` }
     if ((await all()).filter(i => i.agent === agent && i.state === 'running').length >= MAX_RUNNING_PER_AGENT) return { ok: false as const, error: `${agent} already has ${MAX_RUNNING_PER_AGENT} instances running: end one first` }
     if (a.runner !== undefined && !isRunnerChoice(a.runner)) return { ok: false as const, error: `runner must be one of ${RUNNER_CHOICES.join(', ')}` }

@@ -179,11 +179,11 @@ describe('the route', () => {
 describe('the menu items', () => {
   const mine = { remote: false, running: true, lead: false, canMove: false }
   test('Put to sleep for an awake agent, Wake for a sleeping one, neither while it changes state, stopped or remote', () => {
-    expect(botMenuItems(mine)[2]).toEqual(['notify', 'sleep', 'restart'])
-    expect(botMenuItems({ ...mine, sleep: 'asleep' })[2]).toEqual(['notify', 'wake', 'restart'])
-    expect(botMenuItems({ ...mine, sleep: 'sleeping' })[2]).toEqual(['notify', 'restart'])
-    expect(botMenuItems({ ...mine, sleep: 'waking' })[2]).toEqual(['notify', 'restart'])
-    expect(botMenuItems({ ...mine, running: false })[2]).toEqual(['notify'])
+    expect(botMenuItems(mine)[2]).toEqual(['notify', 'sleep', 'restart', 'disable'])
+    expect(botMenuItems({ ...mine, sleep: 'asleep' })[2]).toEqual(['notify', 'wake', 'restart', 'disable'])
+    expect(botMenuItems({ ...mine, sleep: 'sleeping' })[2]).toEqual(['notify', 'restart', 'disable'])
+    expect(botMenuItems({ ...mine, sleep: 'waking' })[2]).toEqual(['notify', 'restart', 'disable'])
+    expect(botMenuItems({ ...mine, running: false })[2]).toEqual(['notify', 'disable'])
     expect(botMenuItems({ ...mine, remote: true }).flat()).not.toContain('sleep')
   })
 })

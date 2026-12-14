@@ -13,6 +13,8 @@ import { isMailboxName, UNVERIFIED, type BotAddress } from '../lib/channels/mail
 import { HOST_CALL } from '../lib/access/host-credential.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
+import { isDisabled } from '../lib/bot/disabled.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { pastUsernameHint, resolveBot, type BotNames } from '../lib/bot/bot-username.ts'
 
 // A mail record is a mail envelope. `text` mirrors `body` for readers still keyed on it.
@@ -169,13 +171,14 @@ export async function messageBot(
   to: string,
   text: string,
   opts: { from?: string; conversationId?: string; subject?: string; hops?: number; inReplyTo?: string; originHost?: string } = {},
-): Promise<{ conversationId: string; id: string; to: string; deliveredTo?: string }> {
+): Promise<{ conversationId: string; id: string; to: string; deliveredTo?: string; disabled?: true }> {
   const resolved = isMailboxName(to) ? resolveBot(seeyouraiHome, to) : null
   const rec = newRecord(to, text, opts)
   await deliverRecord(seeyouraiHome, rec, { botsDir, requireKnown: true })
   const dest = resolved?.name ?? rec.to
   const deliveredTo = resolved && to !== resolved.id ? `${resolved.username} (${resolved.id ?? resolved.name})` : undefined
-  return { conversationId: rec.conversation_id, id: rec.id, to: dest, ...(deliveredTo ? { deliveredTo } : {}) }
+  const off = await readFile(join(botsDir, `${dest}.env`), 'utf8').then(t => isDisabled(parseEnvFile(t)), () => false)
+  return { conversationId: rec.conversation_id, id: rec.id, to: dest, ...(deliveredTo ? { deliveredTo } : {}), ...(off ? { disabled: true as const } : {}) }
 }
 
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
@@ -256,6 +259,8 @@ export interface RouteResult {
   to?: string
   /** Set when addressed by name rather than ID: "<username> (<ID>)". */
   deliveredTo?: string
+  /** The agent is disabled: the message is kept in its inbox and read once it is enabled (lib/bot/disabled.ts). */
+  disabled?: true
   /** The host the message was addressed to (remote only). */
   host?: string
   /** The tailnet IP it resolved to (remote only). */
@@ -284,7 +289,7 @@ export async function routeMessage(
   // rather than a pointless round-trip through our own daemon.
   const isLocal = !addr.host || (!!opts.originHost && addr.host === opts.originHost)
   if (isLocal) {
-    const { conversationId, id, to, deliveredTo } = await messageBot(seeyouraiHome, botsDir, addr.bot, text, {
+    const { conversationId, id, to, deliveredTo, disabled } = await messageBot(seeyouraiHome, botsDir, addr.bot, text, {
       from: opts.from,
       conversationId: opts.conversationId,
       subject: opts.subject,
@@ -292,7 +297,7 @@ export async function routeMessage(
       inReplyTo: opts.inReplyTo,
       originHost: opts.originHost,
     })
-    return { conversationId, id, remote: false, to, ...(deliveredTo ? { deliveredTo } : {}) }
+    return { conversationId, id, remote: false, to, ...(deliveredTo ? { deliveredTo } : {}), ...(disabled ? { disabled: true as const } : {}) }
   }
 
   const stampedFrom = opts.from && opts.originHost ? `${opts.from}@${opts.originHost}` : opts.from

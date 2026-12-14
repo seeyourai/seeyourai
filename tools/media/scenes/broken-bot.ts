@@ -18,6 +18,11 @@ export const scenes: Scene[] = [
     answer: { '**/api/bot/helperbot/state': { bot: 'helperbot', state: 'stuck', stuck: 'usage-limit', detail: 'Out of its Claude plan until 3:00 PM. Messages and schedules may fail until then.', fix: { text: 'This clears on its own. See Usage for plan limits.' }, channels: [{ name: 'web', health: 'connected' }] } },
   }),
   ...pair('broken-bot-stopped', 'A stopped agent', 'broken-bot', { ...page, path: '/bot/sleepbot', ready: helps('stopped') }),
+  // Disabled on purpose: declared and kept, nothing starts it. Its own banner, with Enable (not Start).
+  ...pair('broken-bot-disabled', 'A disabled agent: a Disabled banner saying nothing starts it, with an Enable button', 'broken-bot', {
+    ...page, path: '/bot/sleepbot', ready: `${drawn} && ${tabOpen()} && !!document.querySelector('[data-testid="bot-disabled"]') && !!document.querySelector('[data-testid="enable-bot"]')`,
+    answer: { '**/api/bot/sleepbot/state': { bot: 'sleepbot', state: 'stopped', disabled: true, detail: 'Disabled: nothing starts it, not a message, mail or a schedule. Enable it to use it again.', channels: [] } },
+  }),
   // Fine: one line above the tabs, no banner.
   ...pair('broken-bot-healthy', 'A healthy agent: no banner', 'broken-bot', {
     ...page, path: '/bot/helperbot',

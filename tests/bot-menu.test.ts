@@ -11,15 +11,18 @@ describe('botMenuItems', () => {
     expect(botMenuItems(mine)).toEqual([
       ['open-new-tab', 'copy-name'],
       ['start-clone', 'board', 'memory', 'settings'],
-      ['notify', 'sleep', 'restart'],
+      ['notify', 'sleep', 'restart', 'disable'],
     ])
   })
   test('making or stopping the lead is not in the menu (it is an owner action in Settings)', () => {
     for (const lead of [false, true]) expect(botMenuItems({ ...mine, lead }).flat()).not.toContain('make-lead' as never)
   })
   test('a stopped bot has no Restart (Settings starts it); Move to group only once there are groups', () => {
-    expect(botMenuItems({ ...mine, running: false })[2]).toEqual(['notify'])
-    expect(botMenuItems({ ...mine, canMove: true })[2]).toEqual(['notify', 'move', 'sleep', 'restart'])
+    expect(botMenuItems({ ...mine, running: false })[2]).toEqual(['notify', 'disable'])
+    expect(botMenuItems({ ...mine, canMove: true })[2]).toEqual(['notify', 'move', 'sleep', 'restart', 'disable'])
+  })
+  test('a disabled bot is offered Enable, not Sleep, Restart or Disable', () => {
+    expect(botMenuItems({ ...mine, running: false, disabled: true })[2]).toEqual(['notify', 'enable'])
   })
   test('a bot on another computer: Open in new tab and Copy name only', () => {
     expect(botMenuItems({ ...mine, remote: true, canMove: true })).toEqual([['open-new-tab', 'copy-name']])

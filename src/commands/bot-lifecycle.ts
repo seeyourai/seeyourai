@@ -9,6 +9,7 @@
 // service file is left in place: at the next login (or `seeyourai bot restart`)
 // the bot comes back, and every caller says so.
 
+import { DISABLED_KEY, assertNotDisabled, isDisabled } from '../lib/bot/disabled.ts'
 import { SleepRefusedError, sleepNote, sleepRefusal } from '../lib/bot/sleep-rules.ts'
 import { clearWakeRequest, requestWake, sleepStateOf, sleepWatcherAlive, writeSleepState } from '../lib/bot/sleep-state.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
@@ -33,7 +34,7 @@ import { assertSessionOurs, sessionHome } from '../lib/system/session-owner.ts'
 import { currentSessionName, hasSession, killSession, newSession, serverPath, tmuxAvailable } from '../lib/system/tmux.ts'
 import { missingProgram, missingProgramSays, type ReadyDeps } from './bot-ready.ts'
 import { overSsh } from './ask-daemon.ts'
-import { removeBot } from './bots.ts'
+import { configSet, configUnset, removeBot } from './bots.ts'
 import { retireBotId } from '../lib/bot/retired-bots.ts'
 import { forgetShortcut, notedShortcut, removeAlias } from './bot-shortcut.ts'
 import { addService, defaultServiceDir, retireService } from './bot-service.ts'
@@ -181,10 +182,12 @@ const ours = (bot: DeclaredBot, deps: LifecycleDeps, d: Filled) =>
 
 /** The bot's session, started and left running. False = tmux could not. */
 export async function startDetached(
-  ctx: Pick<BotContext, 'tmuxSession' | 'botDir' | 'seeyouraiHome' | 'botName' | 'botEnvPath'>,
+  ctx: Pick<BotContext, 'tmuxSession' | 'botDir' | 'seeyouraiHome' | 'botName' | 'botEnvPath'> & { raw?: BotContext['raw'] },
   watchdogCommand: string[],
   start: typeof newSession = newSession,
 ): Promise<boolean> {
+  // Every new session of an agent begins here: a disabled one never gets one.
+  assertNotDisabled(ctx.botName, ctx.raw)
   // Forward the bot's identity: tmux gives a new session the SERVER's environment,
   // not ours, and the watchdog would then resolve some other bot.
   return start(ctx.tmuxSession, { cwd: ctx.botDir, command: watchdogCommand, env: watchdogEnv(ctx) })
@@ -208,7 +211,7 @@ type StartResult = LifecycleResult & { alreadyRunning?: true }
 
 export async function startBot(name: string, deps: StartDeps, { onlyStopped = false } = {}): Promise<StartResult> {
   const locked = (viaDaemon: boolean) => withBotLock(deps.seeyouraiHome, name, 'start', () => start(name, deps, viaDaemon, onlyStopped))
-  await mustBe(name, deps)
+  assertNotDisabled(name, (await mustBe(name, deps)).raw)
   const first = await locked(true)
   if (first.ok) return first
   // The dashboard takes the lock itself.
@@ -229,6 +232,7 @@ export async function startFleet(deps: StartDeps, report: (line: string) => void
       const declared = await declaredBot(deps.seeyouraiHome, name, deps.botsDir ?? botsDirOf(deps.seeyouraiHome))
       const elsewhere = declared ? managedElsewhere(declared) : null
       if (elsewhere) { report(`${name}: skipped — ${elsewhere}`); continue }
+      if (declared && isDisabled(declared.raw)) { report(`${name}: skipped — disabled (seeyourai agent enable ${name})`); continue }
       const result = await startBot(name, deps, { onlyStopped: true })
       report(`${name}: ${result.alreadyRunning ? 'already running' : 'started'}`)
       for (const line of result.did) report(`  ${line}`)
@@ -244,6 +248,7 @@ export async function startFleet(deps: StartDeps, report: (line: string) => void
 async function start(name: string, deps: StartDeps, viaDaemon: boolean, onlyStopped: boolean): Promise<StartResult | { ok: false; did: string[] }> {
   const d = fill(deps)
   const bot = await mustBe(name, deps)
+  assertNotDisabled(name, bot.raw) // it may have been disabled while this waited for the lock
   const alreadyRunning: StartResult = { ok: true, alreadyRunning: true, did: [] }
   if (onlyStopped && await d.hasSession(bot.session)) return alreadyRunning
   if (!d.tmuxAvailable()) throw new Error('tmux is not installed')
@@ -415,6 +420,47 @@ async function stop(name: string, deps: LifecycleDeps): Promise<LifecycleResult 
   clearWakeRequest(bot.dir)
   for (const s of services) did.push(staysSays(s.file))
   return { ok: true, did, services }
+}
+
+// --- disable / enable --------------------------------------------------------
+
+/** Stops it as `agent stop` does, then writes AGENT_DISABLED=1 into its declaration. Idempotent. */
+export async function disableBot(name: string, deps: LifecycleDeps): Promise<LifecycleResult> {
+  const first = await mustBe(name, deps)
+  const elsewhere = managedElsewhere(first)
+  if (elsewhere) throw new Error(elsewhere)
+  return withBotLock(deps.seeyouraiHome, name, 'stop', async () => {
+    const d = fill(deps)
+    const bot = await mustBe(name, deps)
+    const did: string[] = []
+    const services = await botServices(name, deps)
+    // Stopped first: when it cannot be stopped (this is its own session) nothing is changed.
+    if ((await d.hasSession(bot.session)) || services.some(s => s.loaded)) {
+      const stopped = await stop(name, deps)
+      did.push(...stopped.did.filter(l => !stopped.services.some(s => l === staysSays(s.file))))
+    }
+    if (isDisabled(bot.raw)) return { ok: true, did: [`${name} is already disabled.`, ...did] }
+    await configSet(deps.botsDir ?? botsDirOf(deps.seeyouraiHome), name, DISABLED_KEY, '1')
+    did.push(`${name} is disabled: its settings, folder and history stay, and nothing starts it (not a message, mail or schedule either). Turn it on with: seeyourai agent enable ${name}`)
+    return { ok: true, did }
+  })
+}
+
+/** Takes AGENT_DISABLED out of its declaration. Starts it only with `start`. Idempotent. */
+export async function enableBot(name: string, deps: StartDeps, o: { start?: boolean } = {}): Promise<LifecycleResult> {
+  const first = await mustBe(name, deps)
+  const elsewhere = managedElsewhere(first)
+  if (elsewhere) throw new Error(elsewhere)
+  const did: string[] = []
+  await withBotLock(deps.seeyouraiHome, name, 'start', async () => {
+    const bot = await mustBe(name, deps)
+    if (!isDisabled(bot.raw)) { did.push(`${name} is not disabled.`); return }
+    await configUnset(deps.botsDir ?? botsDirOf(deps.seeyouraiHome), name, DISABLED_KEY)
+    did.push(`${name} is enabled again, with its settings as they were.`)
+  })
+  if (o.start) did.push(...(await startBot(name, deps)).did)
+  else if (!(await fill(deps).hasSession(first.session))) did.push(`It is not running. Start it with: seeyourai agent start ${name}`)
+  return { ok: true, did }
 }
 
 const staysSays = (file: string) => `${file} stays, so it starts again at your next login. To prevent that, delete the file.`

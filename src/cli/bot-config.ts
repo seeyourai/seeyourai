@@ -42,6 +42,8 @@ import { RenameError, renameBot } from '../commands/bot-rename.ts'
 import { renameUsername } from '../commands/bot-username.ts'
 import { cliOwnerRefusal, leadNamed, leadBot, LeadError, leadHasFullScope, setLeadBot, setLeadFullScope } from '../lib/bot/lead-bot.ts'
 
+import { isDisabled } from '../lib/bot/disabled.ts'
+
 const status: Command = {
   name: 'status',
   botVerb: true,
@@ -68,6 +70,7 @@ async function cmdStatus(args: string[]): Promise<void> {
         delivery,
         mcpWeb: webOverMcp(ctx.botDir, delivery),
         logFile: ctx.logFile,
+        disabled: isDisabled(ctx.raw),
       }),
     )
   }

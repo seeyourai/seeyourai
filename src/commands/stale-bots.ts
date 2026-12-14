@@ -2,6 +2,7 @@
 // A bot is only restarted when asked, so after `seeyourai update` every running bot is stale until
 // it next restarts (update-state.ts: runsOldCode).
 
+import { isDisabled } from '../lib/bot/disabled.ts'
 import { botsDirOf, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { hasSession, sessionCreated } from '../lib/system/tmux.ts'
 import { readCodeUpdatedMs, runsOldCode } from './update-state.ts'
@@ -23,6 +24,7 @@ export async function staleBots(home: string, has: (s: string) => Promise<boolea
   if (readCodeUpdatedMs(home) === null) return []
   const out: string[] = []
   for (const { name, env } of (await readDeclared(botsDirOf(home), { sort: true, unreadable: 'empty' })) ?? []) {
+    if (isDisabled(env)) continue
     const session = sessionOf(name, env)
     if ((await has(session).catch(() => false)) && (await isStale(home, session, created))) out.push(name)
   }
