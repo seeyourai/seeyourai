@@ -25,7 +25,7 @@ import { clipLongStrings, nodeTranscriptFs, type TranscriptFs, type TranscriptHa
 import { isDeleteLine, isEditLine } from './chat-edits.ts'
 import { isMessageLine, isReactionLine } from './chat-reactions.ts'
 
-export const INDEX_SCHEMA_VERSION = '1'
+export const INDEX_SCHEMA_VERSION = '2'
 const SIG = 4096
 const NL = 10
 /** Same cut as the thread overlay: a line's long strings are clipped before it is parsed. */
@@ -49,14 +49,19 @@ function isBrokenDatabase(e: unknown): boolean {
 
 export const indexPathOf = (home: string): string => join(home, 'index', 'history.db')
 
-/** Who a thread file belongs to, from its path (`channels/<agent>/<channel>/threads/<conv>.jsonl`, or an archive of it). */
+/**
+ * Who a thread file belongs to, from its path: `channels/<agent>/<channel>/threads/<conv>.jsonl`,
+ * or with HISTORY_TO_REPO=on `<bot folder>/history/web/<conv>.jsonl` (agent = the bot folder's name,
+ * channel = web); either one, or an archive of it (`<conv>.archive/<month>.jsonl`).
+ */
 export function describeSource(file: string): { agent: string; channel: string; conv: string; immutable: boolean } {
   const m = /[\\/]channels[\\/]([^\\/]+)[\\/]([^\\/]+)[\\/]/.exec(file)
+  const r = m ? null : /[\\/]([^\\/]+)[\\/]history[\\/](web)[\\/]/.exec(file)
   const parent = basename(dirname(file))
   const archive = parent.endsWith('.archive')
   return {
-    agent: m?.[1] ?? '',
-    channel: m?.[2] ?? '',
+    agent: m?.[1] ?? r?.[1] ?? '',
+    channel: m?.[2] ?? r?.[2] ?? '',
     conv: archive ? parent.slice(0, -'.archive'.length) : basename(file).replace(/\.jsonl$/, ''),
     immutable: archive,
   }
@@ -205,7 +210,7 @@ export class HistoryIndex {
         }
         db.exec(`
           CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
-          CREATE TABLE IF NOT EXISTS sources(path TEXT PRIMARY KEY, kind TEXT, agent TEXT, conv TEXT,
+          CREATE TABLE IF NOT EXISTS sources(path TEXT PRIMARY KEY, kind TEXT, agent TEXT, channel TEXT, conv TEXT,
             ino INTEGER, indexed_to INTEGER, head_sha TEXT, mark_sha TEXT, immutable INTEGER);
           CREATE TABLE IF NOT EXISTS messages(agent TEXT, channel TEXT, conv TEXT, id TEXT, ts TEXT, direction TEXT,
             path TEXT, off INTEGER, len INTEGER, PRIMARY KEY (path, id));
@@ -345,8 +350,8 @@ export class HistoryIndex {
         db.transaction(() => {
           const cur = this.row(db, file)
           if ((cur?.indexed_to ?? 0) !== expected) throw new Error('another writer')
-          if (!cur) db.query('INSERT INTO sources(path, kind, agent, conv, ino, indexed_to, head_sha, mark_sha, immutable) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)')
-            .run(file, 'thread', info.agent, info.conv, st.ino, fp.head, fp.mark, info.immutable ? 1 : 0)
+          if (!cur) db.query('INSERT INTO sources(path, kind, agent, channel, conv, ino, indexed_to, head_sha, mark_sha, immutable) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)')
+            .run(file, 'thread', info.agent, info.channel, info.conv, st.ino, fp.head, fp.mark, info.immutable ? 1 : 0)
           const im = db.query('INSERT OR IGNORE INTO messages(agent, channel, conv, id, ts, direction, path, off, len) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
           for (const m of msgs) im.run(info.agent, info.channel, info.conv, m.id, m.ts, m.direction, file, m.off, m.len)
           const ic = db.query('INSERT OR REPLACE INTO changes(path, off, target, kind, rec) VALUES (?, ?, ?, ?, ?)')
@@ -375,7 +380,7 @@ export class HistoryIndex {
         WHERE m.agent = ?1 AND m.channel = ?2 AND m.conv = ?3
           AND NOT (m.direction = 'in' AND EXISTS (
             SELECT 1 FROM changes c JOIN sources s ON s.path = c.path
-            WHERE c.kind = 'delete' AND c.target = m.id AND s.agent = m.agent AND s.conv = m.conv))
+            WHERE c.kind = 'delete' AND c.target = m.id AND s.agent = m.agent AND s.channel = m.channel AND s.conv = m.conv))
       `).get(info.agent, info.channel, info.conv) as { n: number; first_ts: string | null; last_ts: string | null }
       db.query('INSERT OR REPLACE INTO threads(agent, channel, conv, title, first_ts, last_ts, count) VALUES (?, ?, ?, NULL, ?, ?, ?)')
         .run(info.agent, info.channel, info.conv, r.first_ts, r.last_ts, r.n)

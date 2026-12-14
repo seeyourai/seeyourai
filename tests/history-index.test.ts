@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { appendReaction, listThreads, readThread, readThreadPage, threadHasMessage, threadPath } from '../src/commands/chat.ts'
-import { HistoryIndex, indexPathOf } from '../src/lib/channels/history-index.ts'
+import { describeSource, HistoryIndex, indexPathOf } from '../src/lib/channels/history-index.ts'
 import { ThreadReader } from '../src/lib/channels/thread-read.ts'
 import { nodeTranscriptFs, type TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
 import { createBackup } from '../src/lib/system/backup.ts'
@@ -102,7 +102,7 @@ describe('the index seeds a cold reader', () => {
     const db = new Database(indexPathOf(home), { readonly: true })
     expect((db.query('SELECT count(*) n FROM messages').get() as { n: number }).n).toBe(10)
     expect(db.query('SELECT agent, channel, conv, count FROM threads').get()).toEqual({ agent: BOT, channel: 'web', conv: 't1', count: 9 }) // m00002 is deleted
-    expect((db.query('SELECT value FROM meta WHERE key = ?').get('schema_version') as { value: string }).value).toBe('1')
+    expect((db.query('SELECT value FROM meta WHERE key = ?').get('schema_version') as { value: string }).value).toBe('2')
     db.close()
   })
 })
@@ -371,5 +371,36 @@ describe('a broken database file', () => {
     const db = new Database(indexPathOf(home), { readonly: true })
     expect((db.query('SELECT count(*) AS n FROM messages').get() as { n: number }).n).toBe(20)
     db.close()
+  })
+})
+
+describe('who a thread file belongs to', () => {
+  test('both layouts: channels/<agent>/<channel>/threads and <bot folder>/history/web', () => {
+    expect(describeSource('/h/channels/helperbot/web/threads/t1.jsonl')).toEqual({ agent: 'helperbot', channel: 'web', conv: 't1', immutable: false })
+    expect(describeSource('/h/channels/helperbot/web/threads/t1.archive/2026-10.jsonl')).toEqual({ agent: 'helperbot', channel: 'web', conv: 't1', immutable: true })
+    expect(describeSource('/repos/helperbot/history/web/t1.jsonl')).toEqual({ agent: 'helperbot', channel: 'web', conv: 't1', immutable: false })
+    expect(describeSource('/repos/helperbot/history/web/t1.archive/2026-10.jsonl')).toEqual({ agent: 'helperbot', channel: 'web', conv: 't1', immutable: true })
+  })
+
+  test('threads of two bots in the repo layout stay apart, and a delete in one does not hide a message in the other', async () => {
+    const home = newHome()
+    const root = mkdtempSync(join(tmpdir(), 'history-repos-'))
+    homes.push(root)
+    const a = join(root, 'helperbot', 'history', 'web')
+    const b = join(root, 'otherbot', 'history', 'web')
+    mkdirSync(a, { recursive: true })
+    mkdirSync(b, { recursive: true })
+    writeFileSync(join(a, 't1.jsonl'), `${line(0)}\n${line(1)}\n`)
+    writeFileSync(join(b, 't1.jsonl'), `${line(0)}\n${line(1)}\n${del(mid(0))}\n`)
+    const index = new HistoryIndex(home, { throttleMs: 0 })
+    await index.rebuild([join(a, 't1.jsonl'), join(b, 't1.jsonl')])
+    index.close()
+    const db = new Database(indexPathOf(home), { readonly: true })
+    const rows = db.query('SELECT agent, channel, conv, count FROM threads ORDER BY agent').all()
+    db.close()
+    expect(rows).toEqual([
+      { agent: 'helperbot', channel: 'web', conv: 't1', count: 2 },
+      { agent: 'otherbot', channel: 'web', conv: 't1', count: 1 },
+    ])
   })
 })
