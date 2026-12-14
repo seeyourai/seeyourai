@@ -29,6 +29,7 @@ const TOP_LEVEL_SKIPS: Record<string, string> = {
   bin: 'the installed command (reinstall it)',
   checkouts: 'agent brain clones (listed under brains; they have their own remote)',
   backups: 'earlier backups',
+  index: 'the history index (a rebuildable copy; `seeyourai index rebuild` makes it again)',
 }
 const RUNTIME_FILE_RE = /\.(pid|sock|lock|stamp)$|^\.launch-gate\./
 const EARLIER_ARCHIVE_RE = /^seeyourai-backup-.*\.tar\.gz$/
