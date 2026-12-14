@@ -228,8 +228,9 @@ describe('the setup proxy checks the TLS server name', () => {
             t.on('close', () => res())
           })
           s.on('error', () => res())
-          // The recorder never answers TLS: once it has the hello, end it.
-          const wait = setInterval(() => { if (up.got().length) { clearInterval(wait); for (const c of up.conns) c.destroy() } }, 5)
+          // The recorder never answers TLS: once it has the hello, end it. The refused one is ended by the proxy
+          // itself; the recorder still holds the first hello then, and ending it here would beat the refusal.
+          const wait = setInterval(() => { if (sni === 'registry.example.org' && up.got().length) { clearInterval(wait); for (const c of up.conns) c.destroy() } }, 5)
           s.on('close', () => { clearInterval(wait); res() })
         })
       }
