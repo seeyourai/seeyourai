@@ -3,7 +3,7 @@
 // with; the files already in seen/ stay where they are and are read as the OLDEST month. A reader
 // of seen/ therefore looks in seen/ itself and in each month folder, oldest first.
 
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 const MONTH = /^\d{4}-\d{2}$/
@@ -24,12 +24,32 @@ export function seenMonthOf(name: string): string | null {
   return m ? new Date(Number(m[1])).toISOString().slice(0, 7) : null
 }
 
-/** The path of the seen file `name` (a plain name): in its own month first, then seen/ itself, then the other months. Null when there is none. */
-export function findSeen(seen: string, name: string): string | null {
+const monthCache = new Map<string, { mtimeMs: number; months: string[] }>()
+
+/** The month folders of seen/, listed again only when seen/ itself changed (its mtime moves when a folder is added or a file is added to it). `list` is the lister (the test's own). */
+function cachedMonths(seen: string, list: (dir: string) => string[]): string[] {
+  let mtimeMs = -1
+  try { mtimeMs = statSync(seen).mtimeMs } catch { return [] }
+  const hit = monthCache.get(seen)
+  if (hit && hit.mtimeMs === mtimeMs) return hit.months
+  const months = list(seen)
+  monthCache.set(seen, { mtimeMs, months })
+  return months
+}
+
+/**
+ * The path of the seen file `name` (a plain name): in its own month first, then seen/ itself, then the other months. Null when there is none.
+ * A mail's name says its month, so a duplicate is found by the first two checks; the other months are only searched on a miss, from a month list that is not read again while seen/ is unchanged.
+ */
+export function findSeen(seen: string, name: string, list: (dir: string) => string[] = seenMonths): string | null {
   const month = seenMonthOf(name)
-  const candidates = [...(month ? [join(seen, month)] : []), seen, ...seenMonths(seen).map(m => join(seen, m))]
-  for (const dir of candidates) {
+  for (const dir of [...(month ? [join(seen, month)] : []), seen]) {
     const p = join(dir, name)
+    if (existsSync(p)) return p
+  }
+  for (const m of cachedMonths(seen, list)) {
+    if (m === month) continue
+    const p = join(seen, m, name)
     if (existsSync(p)) return p
   }
   return null
