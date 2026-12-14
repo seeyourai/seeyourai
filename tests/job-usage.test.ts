@@ -37,7 +37,16 @@ describe('jobUsageReport', () => {
     expect(r.topJobs.find(x => x.id === 'j-b')).toMatchObject({ approx: true, costUsd: 0.4 })
     expect(r.topClones).toHaveLength(1)
     expect(r.topClones[0]).toMatchObject({ id: 'i-3f9a', costUsd: 3, tokens: { input: 2000, output: 400 } })
-    expect(Object.keys(r.topJobs[0]!).sort()).toEqual(['agent', 'approx', 'at', 'computer', 'costUsd', 'id', 'kind', 'model', 'tokens'])
+    expect(Object.keys(r.topJobs[0]!).sort()).toEqual(['agent', 'approx', 'approxUsd', 'at', 'computer', 'costUsd', 'id', 'kind', 'model', 'tokens'])
+  })
+  test('a clone with real and list-price jobs keeps the two sums apart', () => {
+    const m = jobUsageReport([
+      job('j-1', { costUsd: 2, tokens, clone: { id: 'i-aa11' } }),
+      job('j-2', { equivCostUsd: 0.5, tokens, clone: { id: 'i-aa11' } }),
+    ], { now: NOW, local: 'demo-host' })
+    expect(m.topClones[0]).toMatchObject({ id: 'i-aa11', costUsd: 2.5, approxUsd: 0.5, approx: true })
+    expect(m.computers[0]).toMatchObject({ costUsd: 2, approxUsd: 0.5 })
+    expect(m.kinds.clone).toMatchObject({ costUsd: 2, approxUsd: 0.5 })
   })
   test('the local worker reads as this computer', () => {
     const l = jobUsageReport([job('j-l', { worker: 'this-computer', costUsd: 1, tokens })], { now: NOW, local: 'demo-host' })

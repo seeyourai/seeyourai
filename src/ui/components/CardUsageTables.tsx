@@ -100,7 +100,7 @@ function RunRows({ rows, label }: { rows: JobUsageRow[]; label: string }) {
         <li key={`${r.kind}:${r.id}`} className="flex flex-wrap items-baseline gap-x-2" title={`${compact(tokensTotal(r.tokens))} tokens${r.model ? ` · ${r.model}` : ''}`}>
           <span className="font-mono">{r.id}</span>
           <span className="text-dim">{r.computer}{r.agent ? ` · ${r.agent}` : ''}{r.card ? ` · ${r.card}` : ' · no card'}</span>
-          <span className="ml-auto font-mono">{r.costUsd === null ? 'n/a' : `${r.approx ? '≈ ' : ''}${money(r.costUsd)}${r.approx ? ' (list price)' : ''}`}</span>
+          <span className="ml-auto font-mono">{r.costUsd === null ? 'n/a' : r.approx && r.approxUsd < r.costUsd ? `${money(r.costUsd - r.approxUsd)} + ≈ ${money(r.approxUsd)} (list price)` : `${r.approx ? '≈ ' : ''}${money(r.costUsd)}${r.approx ? ' (list price)' : ''}`}</span>
         </li>
       ))}
     </ul>

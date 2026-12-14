@@ -990,7 +990,7 @@ export interface CardUsageSession {
 
 /** What jobs and clones cost (GET /api/jobs/usage, lib/jobs/job-usage.ts). `approx` = a list-price equivalent, not a reported cost. */
 export interface JobUsageTotals { jobs: number; costUsd: number; approxUsd: number; unpriced: number; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } }
-export interface JobUsageRow { id: string; kind: 'job' | 'clone'; computer: string; agent: string; card?: string; costUsd: number | null; approx: boolean; tokens: JobUsageTotals['tokens']; model: string | null; at: string }
+export interface JobUsageRow { id: string; kind: 'job' | 'clone'; computer: string; agent: string; card?: string; costUsd: number | null; approxUsd: number; approx: boolean; tokens: JobUsageTotals['tokens']; model: string | null; at: string }
 export interface JobUsageReport {
   days: number
   computers: (JobUsageTotals & { computer: string; jobKind: { job: number; clone: number } })[]

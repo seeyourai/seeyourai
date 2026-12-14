@@ -18,7 +18,8 @@ export interface JobUsageTotals { jobs: number; costUsd: number; approxUsd: numb
 export interface JobUsageRow {
   /** A job's id, or a clone's. */
   id: string; kind: 'job' | 'clone'; computer: string; agent: string; card?: string
-  costUsd: number | null; approx: boolean; tokens: JobUsageTokens; model: string | null; at: string
+  /** Real plus list-price dollars; `approxUsd` is the list-price part of it, so real = costUsd - approxUsd. */
+  costUsd: number | null; approxUsd: number; approx: boolean; tokens: JobUsageTokens; model: string | null; at: string
 }
 export interface JobUsageReport {
   days: number
@@ -36,8 +37,7 @@ const zero = (): JobUsageTotals => ({ jobs: 0, costUsd: 0, approxUsd: 0, unprice
 function add(t: JobUsageTotals, r: JobUsageRow): void {
   t.jobs++
   if (r.costUsd === null) t.unpriced++
-  else if (r.approx) t.approxUsd += r.costUsd
-  else t.costUsd += r.costUsd
+  else { t.approxUsd += r.approxUsd; t.costUsd += r.costUsd - r.approxUsd }
   for (const k of Object.keys(t.tokens) as (keyof JobUsageTokens)[]) t.tokens[k] += r.tokens[k]
 }
 
@@ -61,10 +61,10 @@ export function jobUsageReport(jobs: readonly JobLike[], o: { now: number; days?
     const cost = real ?? equiv
     const prev = rows.get(key)
     if (!prev) {
-      rows.set(key, { id, kind, computer: hostOfWorker(j.worker, local), agent: j.agent ?? j.askedBy ?? j.card?.bot ?? '', ...(j.card ? { card: j.card.id } : {}), costUsd: cost, approx: real === null && equiv !== null, tokens, model: j.modelUsed ?? null, at: new Date(when).toISOString() })
+      rows.set(key, { id, kind, computer: hostOfWorker(j.worker, local), agent: j.agent ?? j.askedBy ?? j.card?.bot ?? '', ...(j.card ? { card: j.card.id } : {}), costUsd: cost, approxUsd: equiv ?? 0, approx: equiv !== null, tokens, model: j.modelUsed ?? null, at: new Date(when).toISOString() })
       continue
     }
-    if (cost !== null) { prev.costUsd = (prev.costUsd ?? 0) + cost; prev.approx = prev.approx || (real === null) }
+    if (cost !== null) { prev.costUsd = (prev.costUsd ?? 0) + cost; prev.approxUsd += equiv ?? 0; prev.approx = prev.approxUsd > 0 }
     for (const k of Object.keys(tokens) as (keyof JobUsageTokens)[]) prev.tokens[k] += tokens[k]
     if (when > Date.parse(prev.at)) prev.at = new Date(when).toISOString()
   }
