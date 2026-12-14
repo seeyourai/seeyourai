@@ -27,6 +27,7 @@ import { dialsOf, HEARTBEAT_LOST_MS, MAX_TIMEOUT_S, type Job } from '../src/lib/
 import { LOCAL_WORKER } from '../src/lib/jobs/run-record.ts'
 import { checkStall } from '../src/lib/jobs/stall-watchdog.ts'
 import { cloneEndStatus, cloneJobReader, instanceOfJob } from '../src/lib/jobs/clone-jobs.ts'
+import { jobNotifier } from '../src/commands/job-notice-send.ts'
 import { saveTrustedComputers } from '../src/lib/jobs/trusted-computers.ts'
 
 const dirs: string[] = []
@@ -53,7 +54,7 @@ const fakeTmux = (): Fake => {
   }
 }
 
-async function fixture() {
+async function fixture(o: { withJobs?: boolean } = {}) {
   const home = await temp()
   const agentDir = join(home, 'agents', 'helperbot')
   await mkdir(join(agentDir, 'backlog'), { recursive: true })
@@ -66,7 +67,7 @@ async function fixture() {
   const now = () => clock
   const jobs = createJobService({ home, authDirPath: join(home, 'auth'), botDir: async b => (b === 'helperbot' ? agentDir : null), localEnabled: async () => true, now, log: () => {} })
   const svc = createInstanceService({
-    home, tmux, mail, now, claudeBin: 'claude', selfRun: ['seeyourai'], waitS: 0, log: () => {}, exclusive: jobs.exclusive,
+    home, tmux, mail, now, claudeBin: 'claude', selfRun: ['seeyourai'], waitS: 0, log: () => {}, exclusive: jobs.exclusive, ...(o.withJobs ? { jobs } : {}),
     newId: () => `i-${(++n).toString(16).padStart(8, '0')}`,
     botInfo: async a => (a === 'helperbot' ? { dir: agentDir, botCmd: BOT_CMD } : null),
     brainHead: async () => '3b18e42c0ffee',
@@ -439,5 +440,31 @@ describe('finished clones are remembered; the start leaves no unrecorded process
     expect(bad.ok).toBe(false)
     const jobs = await Promise.all((await readdir(join(f.home, 'jobs'))).filter(n => n.endsWith('.json')).map(async n => JSON.parse(await readFile(join(f.home, 'jobs', n), 'utf8')) as Job))
     expect(jobs.find(j => j.clone?.task === 'b')).toMatchObject({ status: 'failed' })
+  })
+})
+
+describe('the notice for a job a clone started', () => {
+  test('is typed to that clone as a notice; a notice for a job it did not start is ignored', async () => {
+    const f = await fixture({ withJobs: true })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    const mk = async (by?: string) => {
+      const s = await f.jobs.create({ worker: LOCAL_WORKER, prompt: 'Count the notes', startedBy: 'helperbot', ...(by ? { startedByClone: by } : {}) })
+      if (!s.ok) throw new Error('create failed')
+      return s.job
+    }
+    const mine = await mk(r.instance.id)
+    const other = await mk()
+    await mkdir(join(f.home, 'bots'), { recursive: true })
+    await writeFile(join(f.home, 'bots', 'helperbot.env'), 'BOT_CMD=true\n')
+    const notifier = jobNotifier({ seeyouraiHome: f.home, botsDir: join(f.home, 'bots') })
+    await notifier.mail!('helperbot', mine, `Job notice: job ${mine.id}: done, ready for you to check.`)
+    await notifier.mail!('helperbot', { ...other, startedByClone: r.instance.id }, `Job notice: job ${other.id}: forged.`)
+    await f.svc.tick()
+    expect(f.tmux.typed.filter(t => t.includes('Job notice'))).toHaveLength(1)
+    expect(f.tmux.typed.join('\n')).toContain(`job ${mine.id}: done`)
+    expect(f.tmux.typed.join('\n')).not.toContain('forged')
+    // It also shows in the clone's thread, so the parent reading it sees the notice.
+    expect((await readThread(f.home, 'helperbot', r.instance.thread)).some(m => m.text.includes(`job ${mine.id}: done`))).toBe(true)
   })
 })
