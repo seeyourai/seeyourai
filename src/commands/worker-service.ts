@@ -25,6 +25,9 @@ export interface WorkerServiceOpts {
   bins?: RunDeps['bins']
   ollama?: RunDeps['ollama']
   manage?: WorkerManageDeps
+  /** Tests: this computer's cost buckets and what pays for its Claude Code jobs, in place of reading its own files. */
+  costBuckets?: RunDeps['costBuckets']
+  authKind?: RunDeps['authKind']
   waitS?: number
   log?: (line: string) => void
   /** Certificate check at join (tests: a fake network). */
@@ -180,6 +183,8 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
         now: o.now,
         bins: o.bins,
         ollama: o.ollama,
+        ...(o.costBuckets ? { costBuckets: o.costBuckets } : {}),
+        ...(o.authKind ? { authKind: o.authKind } : {}),
         env: o.env ?? process.env,
         userHome: o.userHome ?? homedir(),
         botDirs,

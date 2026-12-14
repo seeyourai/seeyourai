@@ -75,7 +75,7 @@ import { sendPlanNotices } from './plan-notice-send.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
 import { jobUsageReport } from '../lib/jobs/job-usage.ts'
-import { parseWireBuckets, parseWireSamples, recordRemoteBuckets, recordRemoteSamples } from '../lib/claude/plan-meter.ts'
+import { forgetRemoteBuckets, parseWireBuckets, parseWireSamples, recordRemoteBuckets, recordRemoteSamples } from '../lib/claude/plan-meter.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
 import { callerInstance, callerIsJob, isOwnAddress, type CloneCaller, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
@@ -301,7 +301,14 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     // The worker's plan meter samples (meter numbers and a masked account label only) join this computer's history under its name.
     try { recordRemoteSamples(homeOf(o), worker, parseWireSamples((raw as { planMeter?: unknown } | null)?.planMeter)) } catch { /* a missed sample is not a failed report */ }
     // Its own 10-minute cost buckets (numbers only) let the meter see usage on that computer. An old worker sends none.
-    try { recordRemoteBuckets(homeOf(o), worker, parseWireBuckets((raw as { costBuckets?: unknown } | null)?.costBuckets)) } catch { /* a missed bucket is not a failed report */ }
+    // The answer says how many were taken, so a worker talking to an older primary (which answers ok and drops them) sends them again.
+    let costBuckets: number | undefined
+    try {
+      const at = (o.now ?? Date.now)()
+      const sent = parseWireBuckets((raw as { costBuckets?: unknown } | null)?.costBuckets, at)
+      recordRemoteBuckets(homeOf(o), worker, sent, at)
+      costBuckets = Object.keys(sent).length
+    } catch { /* a missed bucket is not a failed report */ }
     // A worker whose self-check failed is paused: the owner hears of it once per release (worker-self-check.ts).
     await alertSelfCheckOnce(homeOf(o), worker, info.selfCheck, o.ownerAlert ?? (async message => {
       const alertCtx = await resolveAlertContext(homeOf(o), assets().root())
@@ -309,7 +316,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
       await notify(alertCtx, message)
       return true
     })).catch(() => {})
-    return Response.json({ ok: true }, nostore)
+    return Response.json({ ok: true, ...(costBuckets !== undefined ? { costBuckets } : {}) }, nostore)
   }
   if (p === `${WORKER_API}commands/next`) {
     if (req.method !== 'GET') return no('GET only', 405)
@@ -517,6 +524,8 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     const gone = await revokeWorker(aDir, name)
     // Its trusted mark goes with it: a computer enrolled again under this name is a new one, strict until the owner marks it.
     const unmarked = await forgetTrustedComputer(homeOf(o), name)
+    // So are its cost buckets: they would keep counting in the plan meter, and a worker enrolled again under this name would inherit them.
+    if (gone) forgetRemoteBuckets(homeOf(o), name)
     if (unmarked) (o.log ?? ((l: string) => console.error(l)))(`daemon: TRUSTED COMPUTERS: '${name}' unmarked (revoked)`)
     await o.jobs.sweepAll()
     await o.workerCommands?.sweep()

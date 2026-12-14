@@ -178,7 +178,7 @@ describe('a paused worker and what it still hears', () => {
 
 describe('the worker loop', () => {
   const workerOpts = (home: string, calls: string[], run: SelfCheckRun, extra: object = {}) => ({
-    home, tailnet: net, waitS: 0, log: () => {}, botDirs: [], env: {}, userHome: home, now: () => 1,
+    home, tailnet: net, waitS: 0, log: () => {}, botDirs: [], env: {}, userHome: home, now: () => 1, costBuckets: async () => ({}),
     pause: async () => {}, selfCheck: { run },
     fetch: async (url: string, init?: RequestInit): Promise<Response> => {
       const path = new URL(url).pathname

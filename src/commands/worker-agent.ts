@@ -530,6 +530,8 @@ export interface RunDeps {
   /** The API key for an Agent SDK job, found on this computer (default: lib/jobs/job-key.ts); null = none. Tests give a fake. */
   /** Tests: this computer's 10-minute equivalent-cost buckets (default: read from its own Claude Code transcripts). */
   costBuckets?: () => Promise<Record<string, number>>
+  /** Tests: how this worker repeats its info report (cost buckets and meter samples) while it runs; default every 10 minutes. */
+  reportEvery?: (fn: () => void) => () => void
   /** Tests: what a Claude Code job on this computer is paid with (default: read from the worker's own settings). */
   authKind?: () => Promise<'plan' | 'api-key' | undefined>
   apiKey?: (agent: string | undefined) => Promise<{ key: string; from: string; workspaceId?: string } | null>
@@ -562,6 +564,8 @@ export type RunOutcome = { stopped: 'revoked' | 'signal' | 'done' } | { error: s
 
 const HEARTBEAT_MS = 10_000
 const WORKER_RETRY_MS = 1000
+/** How often a managed worker repeats its info report on its own. */
+const REPORT_EVERY_MS = 600_000
 
 /** How long past the long poll's own wait a poll may go unanswered before its connection is taken as dead. */
 export const POLL_GRACE_MS = 30_000
@@ -646,6 +650,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   d.signal?.addEventListener('abort', onParentAbort)
   if (d.signal?.aborted) loopAc.abort(d.signal.reason)
   if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d)
+  // Beside the start-up report and the one after each job: a modest timer, so the primary's numbers for this computer never go stale while it idles.
+  const stopReports = d.manage ? (d.reportEvery ?? ((fn: () => void) => { const t = setInterval(fn, REPORT_EVERY_MS); return () => clearInterval(t) }))(() => { if (!loopAc.signal.aborted) void reportWorkerInfo(primary, d) }) : () => {}
 
   let outcome: RunOutcome = { stopped: 'signal' }
   const setOutcome = (o: RunOutcome) => { if (!loopAc.signal.aborted) { outcome = o; loopAc.abort() } }
@@ -831,7 +837,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         const msg = err instanceof Error ? err.message : String(err)
         log(`job ${payload.id} failed unexpectedly: ${msg}`)
         await primaryLink(primary, payload, d).finish({ status: 'failed', result: `the worker hit an unexpected error: ${msg}`, reason: 'worker error', exitCode: null }).catch(() => {})
-      }).finally(() => { running.delete(run) })
+      }).finally(() => { running.delete(run); if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d) })
       running.add(run)
     }
     } finally {
@@ -886,6 +892,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     if (instances.size) { loopAc.abort(); await Promise.allSettled([...instances]) }
   } finally {
     d.signal?.removeEventListener('abort', onParentAbort)
+    stopReports()
   }
   return outcome
 }
@@ -1954,7 +1961,10 @@ async function reportWorkerInfo(primary: PrimaryFile, d: RunDeps): Promise<unkno
     if (res?.ok && planMeter.length) {
       try { mkdirSync(join(d.home, 'usage'), { recursive: true }); writeFileSync(meterSentFile(d.home), JSON.stringify({ at: Date.parse(planMeter[planMeter.length - 1]!.at) })) } catch { /* sent again, and the primary drops the repeat */ }
     }
-    if (res?.ok && sentKeys.length) {
+    // Moved on only when the primary says it took them: an older primary answers ok and drops what it does not know.
+    let tookBuckets = false
+    if (res?.ok && sentKeys.length) tookBuckets = typeof (await res.clone().json().catch(() => null) as { costBuckets?: unknown } | null)?.costBuckets === 'number'
+    if (tookBuckets) {
       try { mkdirSync(join(d.home, 'usage'), { recursive: true }); writeFileSync(bucketsSentFile(d.home), JSON.stringify({ at: Math.max(...sentKeys.map(Number)) })) } catch { /* sent again; the primary keeps the larger value */ }
     }
     return res

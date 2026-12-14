@@ -14,7 +14,7 @@
 // There is no one-to-one mapping between dollars and the meter; every derived number is an estimate
 // and carries the window and sample size it came from. All the maths here is pure and takes `now`.
 
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { archiveFilesSync } from '../core/segments.ts'
@@ -232,6 +232,9 @@ export function pruneFile(home: string, now: number): void {
 /** At most this many buckets travel in one report (about 3 days); a backlog catches up over later reports. */
 export const MAX_WIRE_BUCKETS = 450
 
+/** A worker not heard from in this long counts as not visible: its file is left out, so the estimate is withheld rather than built on old numbers. */
+export const STALE_BUCKETS_MS = 6 * 3_600_000
+
 export const costsDir = (home: string): string => join(home, 'usage', 'plan-meter.costs')
 const safeComputer = (c: string): boolean => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(c)
 
@@ -262,7 +265,8 @@ function parseBuckets(value: unknown, now: number, cap: number): CostBuckets {
 /** Merge a worker's buckets into its file (a bucket still filling can only grow, so the larger value wins), pruned to the window. Returns how many are kept. */
 export function recordRemoteBuckets(home: string, computer: string, buckets: CostBuckets, now = Date.now()): number {
   if (!safeComputer(computer) || !Object.keys(buckets).length) return 0
-  const kept = readRemoteBuckets(home, now)[computer] ?? {}
+  let kept: CostBuckets = {}
+  try { kept = parseBuckets(JSON.parse(readFileSync(join(costsDir(home), `${computer}.json`), 'utf8')), now, MAX_STORED_BUCKETS) } catch { /* none yet, or torn */ }
   for (const [k, v] of Object.entries(buckets)) kept[k] = Math.max(kept[k] ?? 0, v)
   const from = now - RETENTION_DAYS * DAY_MS
   for (const k of Object.keys(kept)) if (Number(k) < from) delete kept[k]
@@ -271,7 +275,13 @@ export function recordRemoteBuckets(home: string, computer: string, buckets: Cos
   return Object.keys(kept).length
 }
 
-/** Every worker's stored buckets, by computer name; a file that does not parse is left out. */
+/** Forget a worker's stored buckets (it was removed; one enrolled later under the same name starts clean). */
+export function forgetRemoteBuckets(home: string, computer: string): void {
+  if (!safeComputer(computer)) return
+  try { rmSync(join(costsDir(home), `${computer}.json`), { force: true }) } catch { /* nothing stored */ }
+}
+
+/** Every worker's stored buckets, by computer name; a file that does not parse, or was last written more than STALE_BUCKETS_MS before `now`, is left out. */
 export function readRemoteBuckets(home: string, now = Date.now()): Record<string, CostBuckets> {
   const out: Record<string, CostBuckets> = {}
   let names: string[] = []
@@ -279,7 +289,10 @@ export function readRemoteBuckets(home: string, now = Date.now()): Record<string
   for (const f of names) {
     const computer = f.replace(/\.json$/, '')
     if (!f.endsWith('.json') || !safeComputer(computer)) continue
-    try { out[computer] = parseBuckets(JSON.parse(readFileSync(join(costsDir(home), f), 'utf8')), now, MAX_STORED_BUCKETS) } catch { /* torn or foreign file */ }
+    try {
+      if (statSync(join(costsDir(home), f)).mtimeMs < now - STALE_BUCKETS_MS) continue
+      out[computer] = parseBuckets(JSON.parse(readFileSync(join(costsDir(home), f), 'utf8')), now, MAX_STORED_BUCKETS)
+    } catch { /* torn or foreign file */ }
   }
   return out
 }

@@ -134,7 +134,7 @@ describe('the worker service sees a stuck loop, says so, and restarts it', () =>
     const retries: number[] = []
     const svc = createWorkerService({
       home, tailnet: net, fetch: primary.fetch, waitS: 25, log: () => {}, botDirs: async () => [],
-      manage: { collectInfo: async () => info }, pause: async () => {},
+      manage: { collectInfo: async () => info }, costBuckets: async () => ({}), pause: async () => {},
       now: () => now, pollDeadline: deadlines.pollDeadline,
       watch: fn => { check = fn; return () => {} },
       sleep: async ms => { retries.push(ms) },

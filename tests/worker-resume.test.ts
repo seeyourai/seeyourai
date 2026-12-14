@@ -97,7 +97,7 @@ describe('the worker service comes back by itself', () => {
     const primary = fakePrimary()
     const opts = {
       home, tailnet: workerNet(() => up), fetch: primary.fetch, waitS: 0, log: () => {}, botDirs: async () => [],
-      manage: { collectInfo: async () => info }, pause: async () => {},
+      manage: { collectInfo: async () => info }, costBuckets: async () => ({}), pause: async () => {},
       // Two failed tries, then Tailscale answers.
       sleep: async (ms: number) => { waits.push(ms); if (waits.length === 2) up = true },
     }
@@ -125,7 +125,7 @@ describe('the worker service comes back by itself', () => {
     const parked = new Promise<void>(r => { resume = r })
     let tries = 0
     const svc = createWorkerService({
-      home, tailnet: workerNet(() => false), waitS: 0, log: () => {}, botDirs: async () => [], manage: { collectInfo: async () => info },
+      home, tailnet: workerNet(() => false), waitS: 0, log: () => {}, botDirs: async () => [], manage: { collectInfo: async () => info }, costBuckets: async () => ({}),
       now: () => 1_800_000_000_000,
       sleep: async (ms, signal) => {
         waits.push(ms)
@@ -147,7 +147,7 @@ describe('the worker service comes back by itself', () => {
     const home = await joinedHome()
     await setWorkerPaused(home, true)
     const primary = fakePrimary()
-    const svc = createWorkerService({ home, tailnet: workerNet(() => true), fetch: primary.fetch, waitS: 0, log: () => {}, botDirs: async () => [], manage: { collectInfo: async () => info } })
+    const svc = createWorkerService({ home, tailnet: workerNet(() => true), fetch: primary.fetch, waitS: 0, log: () => {}, botDirs: async () => [], manage: { collectInfo: async () => info }, costBuckets: async () => ({}) })
     await svc.startIfReady()
     expect(await svc.status()).toMatchObject({ running: false, paused: true })
     expect(primary.calls).toEqual([])
@@ -161,7 +161,7 @@ describe('the worker service comes back by itself', () => {
     const stopped = new Promise<void>(r => { ended = r })
     const svc = createWorkerService({
       home, tailnet: workerNet(() => true), fetch: primary.fetch, waitS: 0, log: () => {}, botDirs: async () => [],
-      manage: { collectInfo: async () => info }, pause: async ms => { waits.push(ms) },
+      manage: { collectInfo: async () => info }, costBuckets: async () => ({}), pause: async ms => { waits.push(ms) },
       sleep: async () => { throw new Error('a revoked worker is not retried') },
     })
     await svc.startIfReady()

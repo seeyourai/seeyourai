@@ -1,9 +1,9 @@
 // Cost buckets a worker sends so the plan meter can see its usage (lib/claude/plan-meter.ts). Invented data, an injected clock.
 
 import { describe, expect, test } from 'bun:test'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
-import { bucketsToSend, calibrate, MAX_WIRE_BUCKETS, parseWireBuckets, readRemoteBuckets, recordRemoteBuckets, type CostBuckets, type MeterSample } from '../src/lib/claude/plan-meter.ts'
+import { bucketsToSend, calibrate, MAX_WIRE_BUCKETS, parseWireBuckets, forgetRemoteBuckets, readRemoteBuckets, recordRemoteBuckets, STALE_BUCKETS_MS, type CostBuckets, type MeterSample } from '../src/lib/claude/plan-meter.ts'
 import { mkdtempSync } from './tmp'
 
 const H = 3_600_000
@@ -55,6 +55,23 @@ describe('a stored file longer than one request', () => {
     const got = readRemoteBuckets(home, NOW)['demo-linux']!
     expect(got[String(t)]).toBe(7)
     expect(got[String(t - 1200 * B)]).toBe(1)
+  })
+})
+
+describe('a worker not heard from, or removed', () => {
+  test('a worker silent for hours is not visible (and keeps its history for when it returns); a removed one is forgotten', () => {
+    const home = mkdtempSync('buckets-')
+    const t = Math.floor(NOW / B) * B
+    recordRemoteBuckets(home, 'demo-linux', { [String(t - B)]: 1 }, NOW)
+    const file = join(home, 'usage', 'plan-meter.costs', 'demo-linux.json')
+    const written = (NOW - STALE_BUCKETS_MS - 60_000) / 1000
+    utimesSync(file, written, written)
+    expect(readRemoteBuckets(home, NOW)).toEqual({})
+    recordRemoteBuckets(home, 'demo-linux', { [String(t)]: 2 }, NOW)
+    expect(readRemoteBuckets(home, NOW)['demo-linux']).toEqual({ [String(t - B)]: 1, [String(t)]: 2 })
+    forgetRemoteBuckets(home, 'demo-linux')
+    forgetRemoteBuckets(home, '../x')
+    expect(existsSync(file)).toBe(false)
   })
 })
 

@@ -95,6 +95,8 @@ import type { HostVerifier } from '../lib/access/host-credential.ts'
 import { scopeAllows, scopeDeniedResponse } from '../lib/access/scope-policy.ts'
 
 export interface DashboardOpts {
+  /** The clock the worker routes use (invites, bucket ages); default the real one. A test passes a fixed one. */
+  workerClock?: () => number
   /** Network perimeter rules; defaults to the environment (see lib/access/peer-access). */
   peerAccess?: PeerAccessOpts
   port: number
@@ -279,7 +281,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
     // goes no further than this.
     {
-      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, workerCommands, workerEndpoint: opts.workerEndpoint })
+      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, workerCommands, workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) })
       if (r) return r
     }
     {
