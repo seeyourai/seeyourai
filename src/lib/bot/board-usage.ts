@@ -7,10 +7,11 @@
 // A card's total is the sum of its lines. Cost is the runner's own number, else the tokens priced at list prices
 // (lib/claude/pricing.ts), else null ("n/a", never $0).
 
-import { appendFile, mkdir, readFile } from 'node:fs/promises'
+import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
+import { TranscriptCache, type TranscriptFold, type TranscriptFs } from '../claude/transcript-cache.ts'
 import { LOCAL_WORKER } from '../jobs/run-record.ts'
 import { breakTotal, costParts } from '../claude/pricing.ts'
 import type { Job } from '../jobs/job-store.ts'
@@ -61,25 +62,50 @@ export interface CardUsage {
 const ledgerPath = (botDir: string): string => join(boardDir(botDir), USAGE_LEDGER)
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
 
+/** What the cache keeps per ledger: its parsed lines and their keys (the dedupe set). */
+interface LedgerFold { lines: UsageLine[]; keys: Set<string> }
+
+function parseUsageLine(line: string): UsageLine | null {
+  if (!line.trim()) return null
+  try {
+    const o = JSON.parse(line) as Partial<UsageLine>
+    if (typeof o.key !== 'string' || typeof o.card !== 'string') return null
+    const t = (o.tokens ?? {}) as Partial<UsageTokens>
+    return {
+      key: o.key, card: o.card, agent: typeof o.agent === 'string' ? o.agent : '', kind: o.kind === 'turns' ? 'turns' : 'job', ...(USAGE_SOURCES.includes(o.source as UsageSource) ? { source: o.source as UsageSource } : {}),
+      at: typeof o.at === 'string' ? o.at : '', model: typeof o.model === 'string' ? o.model : null,
+      tokens: { input: num(t.input), output: num(t.output), cacheRead: num(t.cacheRead), cacheWrite: num(t.cacheWrite) },
+      costUsd: typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) ? o.costUsd : null,
+      ...(o.where && typeof o.where === 'object' && typeof o.where.kind === 'string' ? { where: o.where } : {}),
+    }
+  } catch { return null /* a torn last line */ }
+}
+
+// The ledger only grows, and every usage write checks it for its key. Each ledger is folded once by byte
+// offset (lib/claude/transcript-cache.ts): a later read parses only the bytes appended since, and the
+// dedupe check is a set lookup.
+const ledgerFold: TranscriptFold<LedgerFold> = {
+  init: () => ({ lines: [], keys: new Set() }),
+  line: (st, text) => {
+    const l = parseUsageLine(text)
+    if (!l) return
+    st.lines.push(l)
+    st.keys.add(l.key)
+  },
+  weight: st => st.lines.length * 600,
+}
+let ledgerCache = new TranscriptCache<LedgerFold>(ledgerFold, { maxFiles: 64 })
+
+/** For tests: read the ledgers through another fs (one that counts bytes), with a fresh cache. */
+export function setUsageLedgerFs(fs?: TranscriptFs): void {
+  ledgerCache = new TranscriptCache<LedgerFold>(ledgerFold, { maxFiles: 64, ...(fs ? { fs } : {}) })
+}
+
+const ledgerState = async (botDir: string): Promise<LedgerFold> => (await ledgerCache.read(ledgerPath(botDir), undefined)) ?? { lines: [], keys: new Set() }
+
+/** Every valid line of the board's ledger, oldest first. A copy: callers may keep or change it. */
 export async function readUsageLines(botDir: string): Promise<UsageLine[]> {
-  const text = await readFile(ledgerPath(botDir), 'utf8').catch(() => '')
-  const out: UsageLine[] = []
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue
-    try {
-      const o = JSON.parse(line) as Partial<UsageLine>
-      if (typeof o.key !== 'string' || typeof o.card !== 'string') continue
-      const t = (o.tokens ?? {}) as Partial<UsageTokens>
-      out.push({
-        key: o.key, card: o.card, agent: typeof o.agent === 'string' ? o.agent : '', kind: o.kind === 'turns' ? 'turns' : 'job', ...(USAGE_SOURCES.includes(o.source as UsageSource) ? { source: o.source as UsageSource } : {}),
-        at: typeof o.at === 'string' ? o.at : '', model: typeof o.model === 'string' ? o.model : null,
-        tokens: { input: num(t.input), output: num(t.output), cacheRead: num(t.cacheRead), cacheWrite: num(t.cacheWrite) },
-        costUsd: typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) ? o.costUsd : null,
-        ...(o.where && typeof o.where === 'object' && typeof o.where.kind === 'string' ? { where: o.where } : {}),
-      })
-    } catch { /* a torn last line */ }
-  }
-  return out
+  return (await ledgerState(botDir)).lines.slice()
 }
 
 /** The ledger line for a finished job that came from a card; null when it has no card or reported nothing. */
@@ -106,7 +132,7 @@ export function jobUsageLine(job: Job): UsageLine | null {
 
 /** Add a slice to the board's ledger unless its key is there already. True when a line was written. */
 export async function appendUsage(botDir: string, line: UsageLine): Promise<boolean> {
-  if ((await readUsageLines(botDir)).some(l => l.key === line.key)) return false
+  if ((await ledgerState(botDir)).keys.has(line.key)) return false
   await mkdir(boardDir(botDir), { recursive: true })
   await appendFile(ledgerPath(botDir), `${JSON.stringify(line)}\n`)
   return true
@@ -115,7 +141,7 @@ export async function appendUsage(botDir: string, line: UsageLine): Promise<bool
 /** Add many slices at once, skipping keys already there; the ledger is read once. Returns how many were written. */
 export async function appendUsageBatch(botDir: string, batch: UsageLine[]): Promise<number> {
   if (!batch.length) return 0
-  const have = new Set((await readUsageLines(botDir)).map(l => l.key))
+  const have = new Set((await ledgerState(botDir)).keys)
   const fresh = batch.filter(l => !have.has(l.key) && have.add(l.key))
   if (!fresh.length) return 0
   await mkdir(boardDir(botDir), { recursive: true })
