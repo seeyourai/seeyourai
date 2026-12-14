@@ -25,35 +25,36 @@ async function joinedHome(): Promise<string> {
 test('one of three jobs ending does not make the loop look stuck while the others run', async () => {
   const home = await joinedHome()
   let now = 1_800_000_000_000
-  let deps: RunDeps | null = null
+  const box: { deps: RunDeps | null } = { deps: null }
   let release!: () => void
   const gate = new Promise<void>(r => { release = r })
   let check!: () => void
   const svc = createWorkerService({
     home, waitS: 0, log: () => {}, now: () => now, sleep: async () => {},
-    watch: fn => { check = fn; return () => {} },
-    runLoop: (async (d: RunDeps) => { deps = d; await gate; return { stopped: 'done' } }) as never,
+    watch: (fn: () => void) => { check = fn; return () => {} },
+    runLoop: (async (d: RunDeps) => { box.deps = d; await gate; return { stopped: 'done' } }) as never,
   } as never)
   await svc.start()
-  while (!deps) await new Promise(r => setImmediate(r))
+  while (!box.deps) await new Promise(r => setImmediate(r))
+  const deps = box.deps
   for (const id of ['j-aaaaaa', 'j-bbbbbb', 'j-cccccc']) {
-    deps!.onJobLoop?.('job-start')
-    deps!.onState?.({ job: id, state: 'started' })
+    deps.onJobLoop?.('job-start')
+    deps.onState?.({ job: id, state: 'started' })
   }
   expect((await svc.status()).currentJobs).toEqual(['j-aaaaaa', 'j-bbbbbb', 'j-cccccc'])
   // A ends; the loop is waiting for room (it says so), long past the stall time.
-  deps!.onState?.({ job: 'j-aaaaaa', state: 'finished' })
-  deps!.onJobLoop?.('job-end')
+  deps.onState?.({ job: 'j-aaaaaa', state: 'finished' })
+  deps.onJobLoop?.('job-end')
   expect((await svc.status()).currentJobs).toEqual(['j-bbbbbb', 'j-cccccc'])
   now += WORKER_STALL_MS * 2
   check()
-  expect(deps!.signal?.aborted).toBe(false)
+  expect(deps.signal?.aborted).toBe(false)
   expect((await svc.status()).stuck).toBeUndefined()
   // Only when the last job is done and the loop goes quiet is it stuck.
-  for (const id of ['j-bbbbbb', 'j-cccccc']) { deps!.onState?.({ job: id, state: 'finished' }); deps!.onJobLoop?.('job-end') }
+  for (const id of ['j-bbbbbb', 'j-cccccc']) { deps.onState?.({ job: id, state: 'finished' }); deps.onJobLoop?.('job-end') }
   now += WORKER_STALL_MS
   check()
-  expect(deps!.signal?.aborted).toBe(true)
+  expect(deps.signal?.aborted).toBe(true)
   release()
   await svc.stop()
 }, 10_000)
