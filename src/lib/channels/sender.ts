@@ -33,6 +33,8 @@ export interface Sender {
   role?: PersonRole
   /** For a member: 'full' = the owner trusts them as their own (the agent acts on their asks as on the owner's); 'talk' = conversation only. From the person record on the server, never the page. */
   trust?: PersonTrust
+  /** For a member: the names of the agents on their person record, the only ones the agent may message or hand work to on their behalf. From the record on the server, never the page or a relay header. Absent = none given (or not a member). */
+  agents?: string[]
 }
 
 /** The role of a person: the one who runs this computer, or someone the owner lets talk with some agents. A closed set. */
@@ -52,6 +54,23 @@ export function parsePersonTrust(v: unknown): PersonTrust | undefined {
 
 export function parsePersonRole(v: unknown): PersonRole | undefined {
   return typeof v === 'string' && (PERSON_ROLES as readonly string[]).includes(v) ? (v as PersonRole) : undefined
+}
+
+/** Most agent names carried for one person (the same cap as the person record). */
+export const MAX_PERSON_AGENTS = 20
+const AGENT_NAME_SHAPE = /^[a-z0-9][a-z0-9_-]{0,63}$/i
+
+/** An agent list from a stored line (an array) or an envelope (comma-separated): names of the agent shape only, no repeats, at most MAX_PERSON_AGENTS. */
+export function parsePersonAgents(v: unknown): string[] | undefined {
+  const list = Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []
+  const out: string[] = []
+  for (const n of list) {
+    if (typeof n !== 'string') continue
+    const name = n.trim()
+    if (AGENT_NAME_SHAPE.test(name) && !out.includes(name)) out.push(name)
+    if (out.length >= MAX_PERSON_AGENTS) break
+  }
+  return out.length ? out : undefined
 }
 
 export const THIS_COMPUTER = 'this computer'
@@ -113,6 +132,8 @@ export function parseSender(v: unknown): Sender | undefined {
   if (personId) out.person_id = personId
   if (personId && role) out.role = role
   if (personId && role === 'member' && trust) out.trust = trust
+  const agents = parsePersonAgents(o.agents)
+  if (personId && role === 'member' && agents) out.agents = agents
   if (device) out.device = device
   if (via) out.via = via
   if (auth) out.auth = auth
@@ -123,7 +144,7 @@ export function parseSender(v: unknown): Sender | undefined {
 /**
  * The header a relaying computer adds. Only the clean fields; the receiver cleans them again. A person never rides in it:
  * a person is this computer's own record (carrying one across computers is a later slice), so `person_id`, `person`,
- * `role` and `trust` are left out here and ignored by readSenderHeader.
+ * `role`, `trust` and `agents` are left out here and ignored by readSenderHeader.
  */
 export function senderHeader(s: Sender | undefined): Record<string, string> {
   const clean = parseSender(s)

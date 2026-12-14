@@ -128,9 +128,9 @@ describe('it is stored on the message and given to the agent', () => {
   })
   test('the web channel passes them as attributes and tells the agent what they mean', async () => {
     const src = await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')
-    expect(src).toContain('person_id: rec.person_id, person: rec.person, role: rec.role, trust: rec.trust')
+    expect(src).toContain('person_id: rec.person_id, person: rec.person, role: rec.role, trust: rec.trust, agents: rec.agents')
     expect(src).toContain('...personMeta(sender)')
-    expect(src).toContain('`person_id`, `person`, `role` and `trust`')
+    expect(src).toContain('`person_id`, `person`, `role`, `trust` and `agents`')
     expect(src).toContain('do not assume it is the owner')
     const id = 'per_' + 'a'.repeat(26)
     const env = channelEnvelope('hi', { id: 'm1', ts: 't', thread: id, person_id: id, person: 'Alex', role: 'member' } as never)
@@ -252,5 +252,25 @@ describe('trust', () => {
     const s = readSenderHeader(new Request('http://h/', { headers: { [SENDER_HEADER]: raw } }))
     expect(s?.trust).toBeUndefined()
     expect(senderHeader({ device: 'Demo phone', person_id: id, role: 'member', trust: 'full' })[SENDER_HEADER]).not.toContain('full')
+  })
+})
+
+describe('agents', () => {
+  const id = 'per_' + 'a'.repeat(26)
+  test('parseSender keeps clean agent names for a member with an id only', () => {
+    expect(parseSender({ person_id: id, role: 'member', agents: ['helperbot', 'gardenbot', 'bad name!', 'helperbot'] })?.agents).toEqual(['helperbot', 'gardenbot'])
+    expect(parseSender({ person_id: id, role: 'owner', agents: ['helperbot'] })?.agents).toBeUndefined()
+    expect(parseSender({ role: 'member', agents: ['helperbot'] })).toBeUndefined()
+    expect(parseSender({ person_id: id, role: 'member', agents: Array.from({ length: 30 }, (_, i) => `bot${i}`) })?.agents).toHaveLength(20)
+  })
+  test('a relay header never carries agents', () => {
+    const raw = encodeURIComponent(JSON.stringify({ device: 'Demo phone', person_id: id, role: 'member', agents: ['helperbot'] }))
+    expect(readSenderHeader(new Request('http://h/', { headers: { [SENDER_HEADER]: raw } }))?.agents).toBeUndefined()
+    expect(senderHeader({ device: 'Demo phone', person_id: id, role: 'member', agents: ['helperbot'] })[SENDER_HEADER]).not.toContain('helperbot')
+  })
+  test('the instructions tell the agent to use the list', async () => {
+    const src = await readFile(join(import.meta.dir, '..', 'channels', 'web', 'server.ts'), 'utf8')
+    expect(src).toContain('`agents` list')
+    expect(src).toContain('offer to ask the owner')
   })
 })

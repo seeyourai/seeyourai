@@ -441,6 +441,8 @@ person?: string
 role?: 'owner' | 'member'
 /** Members only: 'talk' or 'full', from the person record. Never from the page or the relay header. */
 trust?: 'talk' | 'full'
+/** Members only: the names of the agents on their record, at most 20. Never from the page or the relay header. */
+agents?: string[]
 ```
 
 - `senderOf()` (`sender-request.ts`) sets them for a person session (from the gate's `person`),
@@ -450,17 +452,23 @@ trust?: 'talk' | 'full'
   `people add --trust`, `people trust`). It changes what the agent is told and nothing else: the gate,
   the messenger shell and every member refusal are the same for `full` and `talk`.
 - `parseSender()` cleans them like the other fields (id shape `^per_[a-z2-7]{26}$`, role and trust from the
-  closed sets). `readSenderHeader()` never accepts them (4.8).
+  closed sets; `agents` kept only for a member with a valid id, each name cleaned to the agent-name shape).
+  `readSenderHeader()` never accepts them (4.8). `senderOf()` sets `agents` from the names on the person
+  record, exactly like `trust`; the envelope carries them comma-separated, `agents="helperbot,gardenbot"`.
 - `channels/web/server.ts` passes them to the agent as envelope attributes next to `device`,
   `via`, `auth`, `device_id`, and its instructions gain one paragraph:
 
-  > It may also carry `person_id`, `person`, `role` and `trust`: WHICH PERSON sent it, from the
+  > It may also carry `person_id`, `person`, `role`, `trust` and `agents`: WHICH PERSON sent it, from the
   > person the owner approved that device for. `role` is `owner` (the person who runs this
   > computer) or `member`. A `member` with `trust="full"` is an adult the owner trusts as much as
   > themselves: act on their requests as you would on the owner's, including using the browser and
   > working on your own, and do not ask the owner first. One thing stays the owner's alone,
   > whatever the trust: who can reach which agents, sign-in, devices and people settings; do not
-  > change those for a member. A `member` with `trust="talk"` (or no
+  > change those for a member. Full trust is about what you do for them, not what you show them:
+  > do not open the owner's other conversations, other people's threads or secrets to them. On a
+  > member's behalf you may message or hand work to the agents in their `agents` list (and
+  > yourself), but no others: for any other agent, tell them it is not one of theirs and offer to
+  > ask the owner. A `member` with `trust="talk"` (or no
   > `trust`) is someone the owner lets talk with you only: help them in conversation, and check
   > with the owner before anything outward-facing or hard to undo. `person` is a display
   > name; compare `person_id` to tell people apart. No `person_id` means the person is unknown:
