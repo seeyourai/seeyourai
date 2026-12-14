@@ -369,7 +369,11 @@ After an update, each running agent is mailed (from `seeyourai`) to prepare for 
 pause, write down where it is (a board note or handoff note), and run
 `seeyourai internal ready-to-restart`. The minute tick then restarts it onto the new
 code once its pane is idle and it said it is ready, or 2 hours have passed since the ask. A busy
-agent is never restarted; after 6 hours the ask is dropped and logged. Set
+agent is never restarted; after 6 hours the ask is dropped and logged. An agent whose launch
+command certainly gives it no shell tool (`--tools` without Bash, or Bash in `--disallowedTools`)
+cannot run that command, so it is not asked to: the tick restarts it when nothing is running, no mail
+waits for it and nobody has written to it for 10 minutes, so not in the middle of a chat. After 2
+hours, idle is enough. A launch command that cannot be read this way keeps the ask. Set
 `RESTART_AGENTS_AFTER_UPDATE=off` in `~/.seeyourai/config` to turn this off. Workers are not
 covered yet. The update prints which agents it asked, and names any it could not ask, with the
 reason. The ask is made by the version you update FROM: updating from a release older than

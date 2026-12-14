@@ -27,7 +27,7 @@ import { mailOwnershipCheck } from './mail-ownership-check.ts'
 import { idleClear, noteActive } from './idle-clear.ts'
 import { authHealthCheck } from './auth-health-check.ts'
 import { typedMailNotice } from './typed-mail-notice.ts'
-import { idleSleep, unstickSleeping } from './idle-sleep.ts'
+import { idleSleep, newsSince, unstickSleeping } from './idle-sleep.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { existsSync } from 'node:fs'
 import { restartPendingStep } from '../lib/bot/restart-after-update.ts'
@@ -150,6 +150,7 @@ export async function tickOne(
         stateDir: ctx.stateDir,
         now: hooks.now ?? (() => now.getTime()),
         pane: () => (hooks.pane ? hooks.pane(ctx) : capturePane(ctx.tmuxSession)),
+        inUseSince: since => newsSince(ctx, since) !== null,
         restart: () => restart(ctx),
         log,
       })

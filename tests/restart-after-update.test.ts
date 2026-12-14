@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  askToRestart, decideRestart, markReady, readPending, restartAfterUpdateOn, restartPendingStep,
-  RESTART_GIVE_UP_MS, RESTART_GRACE_MS, RESTART_PENDING_FILE,
+  askToRestart, decideRestart, launchHasNoShell, markReady, readPending, restartAfterUpdateOn, restartPendingStep,
+  RESTART_GIVE_UP_MS, RESTART_GRACE_MS, RESTART_PENDING_FILE, RESTART_QUIET_MS,
 } from '../src/lib/bot/restart-after-update.ts'
 
 const IDLE = '╭──────╮\n│ > │\n╰──────╯\n  ? for shortcuts'
@@ -95,5 +95,68 @@ describe('tick wiring', () => {
       now: () => 5000, pane: async () => IDLE, restart: async c => { restarted.push((c as { botName: string }).botName) },
     })
     expect(restarted).toEqual(['helperbot'])
+  })
+
+  test('no shell, through the tick: not between two messages of a chat; restarted once it was quiet for a while', async () => {
+    const { tickOne } = await import('../src/commands/tick.ts')
+    const { threadsDir } = await import('../src/commands/chat.ts')
+    const home = mkdtempSync(join(tmpdir(), 'rau-chat-'))
+    const stateDir = join(home, 'state')
+    const said = Date.now()
+    await askToRestart(stateDir, 'v9', said - 60_000, async () => true, { noShell: true })
+    mkdirSync(threadsDir(home, 'helperbot'), { recursive: true })
+    writeFileSync(join(threadsDir(home, 'helperbot'), 'main.jsonl'), `${JSON.stringify({ id: 'a1', direction: 'in', text: 'tell me a riddle', ts: new Date(said).toISOString() })}\n`)
+    const restarted: number[] = []
+    const ctx = { botName: 'helperbot', botDir: home, botMailDir: join(home, 'mail'), stateDir, schedulesDir: join(home, 'none'), seeyouraiHome: home, tmuxSession: 'never-used', raw: {}, botCmd: '' } as never
+    const tickAt = (at: number) => tickOne(ctx, { autosync: async () => {}, log: async () => {} }, new Date(at), { now: () => at, pane: async () => IDLE, restart: async () => { restarted.push(at) } })
+    await tickAt(said + 60_000)
+    await tickAt(said + RESTART_QUIET_MS - 1000)
+    expect(restarted).toEqual([])
+    await tickAt(said + RESTART_QUIET_MS + 60_000)
+    expect(restarted).toEqual([said + RESTART_QUIET_MS + 60_000])
+  })
+
+  test('launch: no shell only when certain', () => {
+    expect(launchHasNoShell('claude --restricted --tools Read,Write,Edit,Glob,Grep --settings /x/s.json')).toBe(true)
+    expect(launchHasNoShell("claude --tools ''")).toBe(true)
+    expect(launchHasNoShell('claude --disallowedTools Bash,WebFetch')).toBe(true)
+    expect(launchHasNoShell('claude --tools Read,Bash')).toBe(false)
+    expect(launchHasNoShell('claude --tools default')).toBe(false)
+    expect(launchHasNoShell('claude --dangerously-skip-permissions')).toBe(false)
+    expect(launchHasNoShell('')).toBe(false)
+    expect(launchHasNoShell('other-tool --tools Read')).toBe(false)
+  })
+
+  test('no shell: ask has no command; idle restarts at once; busy or in use does not; 2 hour limit holds', async () => {
+    const d = dir()
+    const sent: string[] = []
+    await askToRestart(d, 'v1', 0, async m => { sent.push(m); return true }, { noShell: true })
+    expect(sent[0]).not.toContain('ready-to-restart')
+    expect((await readPending(d))?.noShell).toBe(true)
+    const p = (await readPending(d))!
+    expect(decideRestart(p, IDLE, 60_000)).toBe('restart')
+    expect(decideRestart(p, BUSY, 60_000)).toBe('busy')
+    expect(decideRestart(p, IDLE, 60_000, true)).toBe('in-use')
+    expect(decideRestart(p, IDLE, RESTART_GRACE_MS, true)).toBe('restart')
+    expect(decideRestart(p, BUSY, RESTART_GIVE_UP_MS)).toBe('give-up')
+    let used = true
+    const asked: number[] = []
+    const restarts: number[] = []
+    const deps = { stateDir: d, now: () => 60_000, pane: async () => IDLE, inUseSince: (since: number) => { asked.push(since); return used }, restart: async () => { restarts.push(1) }, log: () => {} }
+    expect(await restartPendingStep(deps)).toBe('in-use')
+    expect(asked).toEqual([60_000 - RESTART_QUIET_MS])
+    expect(await restartPendingStep({ ...deps, inUseSince: () => { throw new Error('unreadable') } })).toBe('in-use') // cannot tell: not now
+    expect(await restartPendingStep({ ...deps, inUseSince: undefined })).toBe('in-use')
+    used = false
+    expect(await restartPendingStep(deps)).toBe('restart')
+    expect(restarts).toEqual([1])
+  })
+
+  test('unknown launch keeps the ask and the wait for ready', async () => {
+    const d = dir()
+    const sent: string[] = []
+    await askToRestart(d, 'v1', 0, async m => { sent.push(m); return true }, { noShell: launchHasNoShell('claude --foo') })
+    expect(sent[0]).toContain('ready-to-restart')
+    expect(decideRestart((await readPending(d))!, IDLE, 60_000)).toBe('wait-not-ready')
   })
 })

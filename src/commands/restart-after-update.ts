@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { declaredBotDir } from '../lib/bot/config.ts'
 import { readDeclared } from '../lib/bot/bot-roster.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
-import { askToRestart, restartAfterUpdateOn, RESTART_SETTING_KEY } from '../lib/bot/restart-after-update.ts'
+import { askToRestart, launchHasNoShell, restartAfterUpdateOn, RESTART_SETTING_KEY } from '../lib/bot/restart-after-update.ts'
 import { messageBot, registerMailbox } from './mail.ts'
 import { botsOnThisHarness } from './update-apply.ts'
 
@@ -45,7 +45,7 @@ export async function askRunningAgents(home: string, botsDir: string, bots: stri
           throw e
         }
         return true
-      })
+      }, { noShell: launchHasNoShell(f.env.BOT_CMD ?? '') })
       if (ok) asked.push(name)
       else failed.push(`${name} (recorded, but the mail was not delivered: ${mailWhy ?? 'unknown'}; restarted when idle in 2 hours)`)
     } catch (e) {
