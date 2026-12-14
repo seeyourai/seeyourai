@@ -23,7 +23,7 @@
     "@modelcontextprotocol/sdk": "^1.0.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
-    "buddysdk": "github:screentimegames/buddysdk#c83a3d63308ba876347706662ed27195be96fc99",
+    "buddysdk": "github:screentimegames/buddysdk#470de5ea85dc48ebd12ba6a14d454ba27aa87f27",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
     "date-fns": "4.4.0",
