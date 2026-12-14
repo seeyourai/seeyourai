@@ -1413,3 +1413,25 @@ describe('standing worker instructions (jobs/WORKER.md)', () => {
     expect(b.warnings.some(w => w.includes('standing worker instructions') && w.includes('over the 16 KB'))).toBe(true)
   })
 })
+
+describe('the recent-chat context file of a clone package', () => {
+  const forge = (b: BuiltPackage, extra: { path: string; data: Buffer }[]) => {
+    const files = readTarGz(b.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 })
+    const mf = JSON.parse(files.find(f => f.path === 'manifest.json')!.data.toString('utf8')) as { files: { path: string; bytes: number; sha256: string; part?: string }[] }
+    for (const x of extra) mf.files.push({ path: x.path, bytes: x.data.length, sha256: sha256(x.data), part: 'context' })
+    return writeTarGz([...files.map(f => f.path === 'manifest.json' ? { path: f.path, data: Buffer.from(JSON.stringify({ ...JSON.parse(f.data.toString('utf8')), files: mf.files })) } : f), ...extra])
+  }
+  const tryUnpack = async (gz: Buffer) => unpackPackage(gz, { sha256: sha256(gz), jobId: 'j-abcdef1', destDir: await temp('dest'), now: NOW + 1000 })
+
+  test('is accepted, bounded and text only; other stray files are still refused', async () => {
+    const { agent } = await makeAgent()
+    const b = await buildAgentPackage(agent, undefined, [], { jobId: 'j-abcdef1', now: NOW, tools: JOB_TOOL_NAMES, context: '# Recent chat\n\nowner: hello helperbot\n' })
+    const done = await unpackPackage(b.gz, { sha256: b.record.sha256, jobId: 'j-abcdef1', destDir: await temp('dest'), now: NOW + 1000 })
+    expect(await readFile(join(done.dest, 'context', 'recent-chat.md'), 'utf8')).toContain('hello helperbot')
+    await unlockForRemoval(done.dest)
+    const plain = await build(agent, undefined)
+    await expect(tryUnpack(forge(plain, [{ path: 'context/other.md', data: Buffer.from('x') }]))).rejects.toThrow(/does not belong/)
+    await expect(tryUnpack(forge(plain, [{ path: 'context/recent-chat.md', data: Buffer.alloc(40 * 1024, 97) }]))).rejects.toThrow(/plain text/)
+    await expect(tryUnpack(forge(plain, [{ path: 'context/recent-chat.md', data: Buffer.from([104, 0, 105]) }]))).rejects.toThrow(/plain text/)
+  })
+})

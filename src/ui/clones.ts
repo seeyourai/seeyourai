@@ -36,3 +36,21 @@ export const cloneSpeaker = (c: Pick<CloneFacts, 'id' | 'agent'>): string => `cl
 /** The Start a clone form's words. */
 export const cloneFormTitle = (agent: string): string => `Start a clone of ${agent}`
 export const cloneFormText = (agent: string): string => `A clone of ${agent} works on one task, sharing its living brain. Talk to it here.`
+
+/** Misses in a row before a clone that was in the running list is taken as ended (one poll can miss a job file being rewritten). */
+export const CLONE_MISSES_TO_END = 2
+
+/**
+ * Whether a clone's page shows its message box. `loaded` = the clones list has been read at least once; `clone` = this clone as that
+ * list has it (running ones only); `misses` = polls in a row that loaded but did not have it. A running clone (on this computer or a
+ * worker) shows the box; while the list is not read yet, or after one stray miss, it stays (a send to an ended clone says so);
+ * only a clone that stays out of the running list, or is marked ended, is 'ended'.
+ */
+export function cloneComposer(o: { loaded: boolean; clone?: { state?: string } | undefined; misses: number }): 'show' | 'ended' {
+  if (o.clone) return o.clone.state === 'ended' ? 'ended' : 'show'
+  if (!o.loaded) return 'show'
+  return o.misses >= CLONE_MISSES_TO_END ? 'ended' : 'show'
+}
+
+/** The one line shown instead of the box once a clone has ended. */
+export const CLONE_ENDED_NOTE = 'This clone has ended, so it can no longer be messaged. Its messages are below.'

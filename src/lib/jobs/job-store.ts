@@ -48,7 +48,7 @@ export const seenLine = (worker: string, lastSeen: number | null | undefined, no
   typeof lastSeen === 'number' && lastSeen > 0 ? `${worker} last seen ${seenWords(now - lastSeen)}` : 'no worker connected'
 
 /** One event (bytes of JSON). */
-export const MAX_EVENT_BYTES = 8 * 1024
+export const MAX_EVENT_BYTES = 96 * 1024
 export const MAX_PROMPT_BYTES = 64 * 1024
 export const MAX_RESULT_BYTES = 64 * 1024
 
