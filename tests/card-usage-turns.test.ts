@@ -192,3 +192,36 @@ describe('sub-agents count as part of their session', () => {
     expect(out[0]).toMatchObject({ card: 'T-9', source: 'subagent', where: { kind: 'clone', clone: 'i-1' } })
   })
 })
+
+describe('sub-agent transcripts older than the feed', () => {
+  const DAY = 24 * 60 * 60_000
+  const NOW2 = T0 + 10 * DAY
+  const dayLine = (day: number, id: string) => JSON.stringify({ type: 'assistant', timestamp: new Date(T0 + day * DAY).toISOString(), message: { id, model: 'claude-opus-4-6', usage: { input_tokens: 1000, output_tokens: 100 } } })
+  test('a rebuild and a record write lines for sub-agent buckets before the feed began, on no card', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'syai-sub-'))
+    try {
+      const botDir = join(dir, 'helperbot')
+      const root = join(dir, 'projects')
+      const sdir = join(root, escapeCwd(botDir))
+      await mkdir(botDir, { recursive: true })
+      for (const [s, day] of [['old1', 1], ['old2', 3], ['new1', 9]] as const) {
+        await mkdir(join(sdir, s, 'subagents'), { recursive: true })
+        await Bun.write(join(sdir, `${s}.jsonl`), dayLine(day, `${s}-m`) + '\n')
+        await Bun.write(join(sdir, s, 'subagents', `agent-${s}a.jsonl`), [dayLine(day, `${s}-a1`), dayLine(day + 0.01, `${s}-a2`)].join('\n') + '\n')
+      }
+      // the feed (its newest lines only) begins on day 8; the lead buckets before it were written long ago
+      const events = [ev(8 * 24 * 60, 'T-1', 'status', 'To Do', 'In Progress')]
+      const oldLead = { tokens: tok(1000), model: 'claude-opus-4-6', costUsd: 1, at: at(0), agent: 'helperbot', kind: 'turns' as const }
+      await appendUsageBatch(botDir, [{ ...oldLead, key: `turns:helperbot:old1:${T0 + DAY}:unattributed`, card: '' }])
+      const o = { now: new Date(NOW2), root, events }
+      const keys = async () => (await readUsageLines(botDir)).filter(l => l.source === 'subagent').map(l => l.key.split(':')[2]!)
+      const r = await rebuildTurnUsage(botDir, 'helperbot', { ...o, cache: createScanCache() })
+      expect(new Set(await keys())).toEqual(new Set(['old1', 'old2', 'new1']))
+      expect((await readUsageLines(botDir)).filter(l => l.key.includes(':old1:') && l.source === 'subagent').every(l => l.card === '')).toBe(true)
+      expect((await readUsageLines(botDir)).filter(l => l.key === `turns:helperbot:old1:${T0 + DAY}:unattributed`)).toHaveLength(1) // the old lead line is kept once
+      const again = await rebuildTurnUsage(botDir, 'helperbot', { ...o, cache: createScanCache() })
+      expect(again.written).toBe(r.written)
+      expect(await recordTurnUsage(botDir, 'helperbot', { ...o, cache: createScanCache() })).toBe(0)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+})
