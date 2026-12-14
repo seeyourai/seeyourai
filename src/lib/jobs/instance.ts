@@ -151,7 +151,7 @@ export function keptLaunch(botCmd: string | undefined): { bin: string; flags: st
 export const INSTANCE_TOOLS = ['ask', 'propose', 'note', 'link', 'mail', 'done'].map(t => `mcp__${JOB_TOOLS_SERVER_NAME}__${t}`)
 
 /** The Claude Code command line of an instance: the agent's launch flags, the job tool server only, the header, and the fork when asked. */
-export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: string; toolServer: JobToolServer; stopHook?: string; forkSession?: string; model?: string | null }): string[] {
+export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: string; toolServer: JobToolServer; stopHook?: string; forkSession?: string; model?: string | null; /** The first user message, passed as the launch prompt so the first turn starts by itself (nothing is typed into the pane). */ prompt?: string }): string[] {
   const kept = keptLaunch(o.botCmd)
   // A model chosen for it (a tier's) replaces the agent's own.
   let flags = o.model ? kept.flags.filter((f, i, all) => f !== '--model' && all[i - 1] !== '--model') : kept.flags
@@ -167,8 +167,16 @@ export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: stri
     ...(settings ? ['--settings', settings] : []),
     '--append-system-prompt-file', o.headerFile,
     ...(o.forkSession ? ['--resume', o.forkSession, '--fork-session'] : []),
+    // `--` ends the flags (--allowedTools takes many values and would swallow the prompt). The prompt is what starts the first turn.
+    ...(o.prompt ? ['--', o.prompt] : []),
   ]
 }
+
+/** The first message of a clone: its task is in its instructions, but a turn only starts when a message arrives. */
+export const instanceKickoff = (i: Pick<Instance, 'task'>): string =>
+  i.task
+    ? 'Start now: your task is at the end of your instructions. Do it, and talk to the person in your thread as your instructions say.'
+    : 'Start now: follow the end of your instructions (say in one short line that you are ready, then wait for the person).'
 
 /** A --settings value as an object: inline JSON, or a JSON file's contents. Null when it can't be read (the merge then refuses to drop it). */
 function settingsObject(v: string): Record<string, unknown> | null {
