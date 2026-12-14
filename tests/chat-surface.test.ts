@@ -99,7 +99,7 @@ describe('what the bot gets', () => {
     expect(channelEnvelope('hi', { id: 'a1', ts: 't', thread: 'main' })).not.toContain('surface')
   })
   test('the web channel puts it in the notification meta from the stored line, and not for an unknown value', async () => {
-    const src = await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')
+    const src = (await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')) + (await readFile(join(import.meta.dir, '../channels/web/inbound.ts'), 'utf8'))
     expect(src).toContain('...(surface ? { surface } : {})')
     expect(src).toContain('parseSurface(rec.surface)')
   })

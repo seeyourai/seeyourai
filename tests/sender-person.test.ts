@@ -127,7 +127,7 @@ describe('it is stored on the message and given to the agent', () => {
     expect([m!.person_id, m!.person, m!.role]).toEqual([r.alex.id, 'Alex', 'member'])
   })
   test('the web channel passes them as attributes and tells the agent what they mean', async () => {
-    const src = await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')
+    const src = (await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')) + (await readFile(join(import.meta.dir, '../channels/web/inbound.ts'), 'utf8'))
     expect(src).toContain('person_id: rec.person_id, person: rec.person, role: rec.role, trust: rec.trust, agents: rec.agents')
     expect(src).toContain('...personMeta(sender)')
     expect(src).toContain('`person_id`, `person`, `role`, `trust` and `agents`')

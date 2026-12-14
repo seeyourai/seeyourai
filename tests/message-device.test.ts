@@ -492,7 +492,7 @@ describe('what the bot gets, and what the chat shows', () => {
     expect(channelEnvelope('hi', { id: 'a1', ts: 't', thread: 'main', device: 'Demo phone', device_id: 'dev_k3j7q2abcdefghijklmnopqrst' })).toContain(' device_id="dev_k3j7q2abcdefghijklmnopqrst">')
   })
   test('the bot is told the id is the identity and the device is a label', async () => {
-    const src = await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')
+    const src = (await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')) + (await readFile(join(import.meta.dir, '../channels/web/inbound.ts'), 'utf8'))
     expect(src).toContain('...(sender?.device_id ? { device_id: sender.device_id } : {})')
     expect(src).toContain('compare `device_id`, never `device`')
     expect(src).toContain('No `device_id` means it is not an approved device')
@@ -507,7 +507,7 @@ describe('what the bot gets, and what the chat shows', () => {
     expect(env).toContain(' surface="phone-browser" device="Demo phone · Chrome on Android" via="this computer" auth="passkey">')
   })
   test('the web channel builds those attributes from the stored line, and tells the bot what they mean', async () => {
-    const src = await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')
+    const src = (await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')) + (await readFile(join(import.meta.dir, '../channels/web/inbound.ts'), 'utf8'))
     expect(src).toContain('parseSender({ device: rec.device, via: rec.via, auth: rec.auth, device_id: rec.device_id, person_id: rec.person_id, person: rec.person, role: rec.role, trust: rec.trust, agents: rec.agents })')
     expect(src).toContain('...(sender?.device ? { device: sender.device } : {})')
     expect(src).toContain('`device`, `via`, `auth` and `device_id`')

@@ -61,7 +61,13 @@ export const read = (p: string) => (existsSync(p) ? readFileSync(p, 'utf8') : ''
 // Only whole lines: the fake is mid-append while a long prompt is being written.
 export const submitted = () => read(f('submitted.jsonl')).split('\n').slice(0, -1).filter(Boolean).map(l => JSON.parse(l) as string)
 export const thread = (t = 'main') => join(home, 'channels', 'pip', 'web', 'threads', `${t}.jsonl`)
-export const processed = () => (JSON.parse(read(join(home, 'channels', 'pip', 'web', '.server-state.json')) || '{}').processed ?? {}) as Record<string, number>
+/** Per thread, how many whole lines the server has read: its byte cursor turned into a line count (an old line-count state as is). */
+export const processed = (): Record<string, number> => {
+  const st = JSON.parse(read(join(home, 'channels', 'pip', 'web', '.server-state.json')) || '{}') as { processed?: Record<string, number>; cursors?: Record<string, { off: number }> }
+  const out: Record<string, number> = { ...(st.processed ?? {}) }
+  for (const [t, c] of Object.entries(st.cursors ?? {})) out[t] = existsSync(thread(t)) ? readFileSync(thread(t)).subarray(0, c.off).filter(b => b === 10).length : 0
+  return out
+}
 export const say = (text: string, id: string, t = 'main') =>
   appendFileSync(thread(t), JSON.stringify({ direction: 'in', text, ts: '2030-01-01T00:00:00Z', id }) + '\n')
 export async function until(pred: () => boolean | Promise<boolean>, what: string, ms = 15000) {

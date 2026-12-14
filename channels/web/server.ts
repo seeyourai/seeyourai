@@ -54,7 +54,7 @@
  * exception handlers keep a bad delivery from silently killing the server.
  */
 import { StdioMcpServer } from '../stdio-mcp.ts'
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync } from 'fs'
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -64,13 +64,10 @@ import { unknownThreadError } from './threads.ts'
 import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { CANVAS_TOOL, runCanvas } from './canvas.ts'
 import { ASK_TOOL, runAsk } from './ask.ts'
-import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
-import { applyEditsToRecords, deleteNote, editNote, isDelete, isEdit } from './edits.ts'
-import { readSource, sourceMeta } from '../../src/lib/channels/message-source.ts'
-import { parseSurface } from '../../src/lib/channels/surface.ts'
-import { parseSender, type Sender } from '../../src/lib/channels/sender.ts'
+import { botReactionLine, isMessageId, isReactionEmoji } from './reactions.ts'
+import { commitCursor, cursorFor, emptyState, newInbound, parseState, realIo, remember, resetCursor, threadHasMessage, threadHasText, type Inbound, type InboundState, type NewInbound } from './inbound.ts'
 
-import { isReplyTo, replyNoteFor, validReplyTo } from '../../src/lib/channels/chat-reply.ts'
+import { isReplyTo } from '../../src/lib/channels/chat-reply.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { agentInboxOf, dropForAgent, pushToAgent } from '../agent-inbox.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
@@ -79,11 +76,6 @@ import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from
 import { PERMISSIONS_FILE } from '../../src/lib/channels/permission-log.ts'
 import { RECEIPTS_FILE, receiptLine, sinceLine, type ReceiptStage } from '../../src/lib/channels/chat-receipts.ts'
 import { readPickedUp } from '../../src/lib/claude/web-picked-up.ts'
-
-/** The person fields of a sender, as envelope attributes (person_id, person, role). Only what parseSender kept: a person needs a valid id. */
-function personMeta(s: Sender | undefined): Record<string, string> {
-  return { ...(s?.person_id ? { person_id: s.person_id } : {}), ...(s?.person ? { person: s.person } : {}), ...(s?.role ? { role: s.role } : {}), ...(s?.trust ? { trust: s.trust } : {}), ...(s?.agents?.length ? { agents: s.agents.join(',') } : {}) }
-}
 
 const SELF = process.env.BOT_NAME || 'bot'
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
@@ -322,21 +314,28 @@ if (permissions) {
   followDir(CHAT_DIR, () => permissions.drain(), s => process.stderr.write(`web channel: permissions: ${s}\n`))
 }
 
-// processed[threadId] = number of lines already scanned in that thread's file.
-interface ServerState {
-  processed: Record<string, number>
-}
-function readState(): ServerState {
+// The read position of each thread (a byte offset and the file's inode, ./inbound.ts), and the
+// newest items delivered, so a replaced file does not deliver a message twice. `processed` is the
+// old line count per thread: read once, then migrated into a cursor.
+function readState(): InboundState {
   try {
-    const s = JSON.parse(readFileSync(STATE_FILE, 'utf8'))
-    return { processed: s && typeof s.processed === 'object' ? s.processed : {} }
+    return parseState(JSON.parse(readFileSync(STATE_FILE, 'utf8')))
   } catch {
-    return { processed: {} }
+    return emptyState()
   }
 }
-function writeState(s: ServerState): void {
+function writeState(s: InboundState): void {
   try {
-    writeFileSync(STATE_FILE, JSON.stringify(s))
+    // Whole or not at all: a crash mid-write must not leave half a state file. (A tiny copy of
+    // src/lib/core/atomic-write.ts: this channel imports nothing from src for it.)
+    const tmp = `${STATE_FILE}.${process.pid}.tmp`
+    try {
+      writeFileSync(tmp, JSON.stringify(s))
+      renameSync(tmp, STATE_FILE)
+    } catch (e) {
+      try { rmSync(tmp, { force: true }) } catch {}
+      throw e
+    }
   } catch (e) {
     process.stderr.write(`web channel: failed to persist state: ${e}\n`)
   }
@@ -346,32 +345,15 @@ function err(msg: string) {
   return { content: [{ type: 'text', text: msg }], isError: true }
 }
 
-function parseLines(text: string): unknown[] {
-  return text
-    .split('\n')
-    .filter(l => l.trim().length > 0)
-    .map(l => {
-      try {
-        return JSON.parse(l)
-      } catch {
-        return null
-      }
-    })
-}
-
 async function react(args: { thread?: unknown; message_id?: unknown; emoji?: unknown; remove?: unknown }) {
   const thread = sanitizeId(String(args.thread ?? 'main'))
   const target = String(args.message_id ?? '')
   if (!isMessageId(target)) return err('react: `message_id` must be a message id from the thread')
   if (!isReactionEmoji(args.emoji)) return err('react: `emoji` must be a single emoji, like 👍')
   if (args.remove !== undefined && typeof args.remove !== 'boolean') return err('react: `remove` must be true or false')
-  let text: string
-  try {
-    text = readFileSync(threadFile(thread), 'utf8')
-  } catch {
-    return err(`react: no thread '${thread}'`)
-  }
-  if (!hasMessage(parseLines(text), target)) return err(`react: no message '${target}' in thread '${thread}'`)
+  const has = threadHasMessage(realIo, threadFile(thread), target)
+  if (has === null) return err(`react: no thread '${thread}'`)
+  if (!has) return err(`react: no message '${target}' in thread '${thread}'`)
   await keepLine(threadFile(thread), botReactionLine(target, args.emoji, args.remove === true))
   process.stderr.write(`web channel: ${SELF} ${args.remove ? 'removed' : 'added'} ${args.emoji} on ${target} in thread ${thread}\n`)
   return { content: [{ type: 'text', text: `${args.remove ? 'removed' : 'reacted'} ${args.emoji} (thread ${thread}, message ${target})` }] }
@@ -401,7 +383,8 @@ mcp.onRequest('tools/call', async req => {
   // `reply_to` must be a message in this thread; anything else is dropped, and the reply still goes.
   let replyTo: string | undefined
   if (isReplyTo(args.reply_to)) {
-    try { replyTo = validReplyTo(args.reply_to, parseLines(readFileSync(threadFile(thread), 'utf8')) as never) } catch { /* no thread file yet */ }
+    // Read backwards until the message is found, not the whole thread. No thread file yet: dropped.
+    if (threadHasMessage(realIo, threadFile(thread), args.reply_to)) replyTo = args.reply_to
   }
   const id = randomBytes(4).toString('hex')
   const priority = args.priority === 'low' || args.priority === 'urgent' ? args.priority : undefined
@@ -419,69 +402,6 @@ mcp.onRequest('tools/call', async req => {
 // the human's own words; mail is a peer's and is never typed as input.
 const INJECT = process.env.BOT_CHANNEL_DELIVERY === 'inject'
 
-interface Inbound {
-  /** Line index in the thread file. */
-  index: number
-  content: string
-  meta: Record<string, string>
-}
-
-/** The deliverable lines of a thread file from `seen` on, plus its line count. */
-function newInbound(f: string, seen: number): { total: number; items: Inbound[]; lines: string[] } | null {
-  const tid = f.replace(/\.jsonl$/, '')
-  let text: string
-  try {
-    text = readFileSync(join(THREADS_DIR, f), 'utf8')
-  } catch {
-    return null
-  }
-  const lines = text.split('\n').filter(l => l.trim().length > 0)
-  const items: Inbound[] = []
-  // A human's reaction is delivered as a note at the position of its line.
-  // Only when the new lines hold one is the whole file parsed (a note needs
-  // the target's text, which can be anywhere above).
-  const notes = new Map<number, { text: string; ts: string; target: string; sender: Record<string, unknown> }>()
-  if (lines.slice(seen).some(l => l.includes('"reaction"'))) {
-    for (const d of reactionDeliveries(parseLines(lines.join('\n')), seen)) notes.set(d.index, d)
-  }
-  for (let i = seen; i < lines.length; i++) {
-    let rec: any
-    try {
-      rec = JSON.parse(lines[i]!)
-    } catch (e) {
-      process.stderr.write(`web channel: skipping unparseable line ${i} in ${f}: ${e}\n`)
-      continue
-    }
-    const note = notes.get(i)
-    if (note) {
-      const rs = parseSender(note.sender)
-      items.push({ index: i, content: note.text, meta: { id: `reaction-${note.target}-${i}`, ts: note.ts, thread: tid, kind: 'reaction', reaction_to: note.target, ...(rs?.device ? { device: rs.device } : {}), ...(rs?.via ? { via: rs.via } : {}), ...(rs?.auth ? { auth: rs.auth } : {}), ...(rs?.device_id ? { device_id: rs.device_id } : {}), ...personMeta(rs) } })
-      continue
-    }
-    if (isEdit(rec)) {
-      const host = fromHost(rec)
-      items.push({ index: i, content: hostNote(host) + editNote(rec.target, rec.text), meta: { id: `edit-${rec.target}-${i}`, ts: String(rec.ts ?? ''), thread: tid, kind: 'edit', reply_to: rec.target, ...(host ? { from_host: host } : {}) } })
-      continue
-    }
-    if (isDelete(rec)) {
-      const host = fromHost(rec)
-      items.push({ index: i, content: hostNote(host) + deleteNote(rec.target), meta: { id: `delete-${rec.target}-${i}`, ts: String(rec.ts ?? ''), thread: tid, kind: 'delete', reply_to: rec.target, ...(host ? { from_host: host } : {}) } })
-      continue
-    }
-    if (rec?.direction !== 'in') continue // "out" lines are our own replies; reaction/edit/delete lines have no direction
-    const host = fromHost(rec)
-    const surface = parseSurface(rec.surface)
-    // Who sent it, as the server worked it out when the line was stored (lib/channels/sender.ts); cleaned again here.
-    // Where an outside app said it was written: claimed by that app, cleaned again here, kept apart from the sender's attributes.
-    const source = readSource(rec.source)
-    const sender = parseSender({ device: rec.device, via: rec.via, auth: rec.auth, device_id: rec.device_id, person_id: rec.person_id, person: rec.person, role: rec.role, trust: rec.trust, agents: rec.agents })
-    // A reply: the bot is told which message it answers, so it needs no lookup. Parsed only for a reply.
-    const quote = rec.replyTo !== undefined ? replyNoteFor(applyEditsToRecords(parseLines(lines.join('\n'))), rec) : ''
-    items.push({ index: i, content: hostNote(host) + quote + String(rec.text ?? ''), meta: { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}), ...(surface ? { surface } : {}), ...(sender?.device ? { device: sender.device } : {}), ...(sender?.via ? { via: sender.via } : {}), ...(sender?.auth ? { auth: sender.auth } : {}), ...(sender?.device_id ? { device_id: sender.device_id } : {}), ...personMeta(sender), ...sourceMeta(source), ...(quote ? { reply_to: String(rec.replyTo) } : {}) } })
-  }
-  return { total: lines.length, items, lines }
-}
-
 function threadFiles(): string[] {
   try {
     // An instance's thread (i-<8 hex>) is typed into that instance's pane by the dashboard, never read by the agent itself.
@@ -491,46 +411,34 @@ function threadFiles(): string[] {
   }
 }
 
-// Each thread file as it was when last read whole: its size and mtime, and its line count.
-// A drain (a watch event, or the fallback sweep in ../follow.ts) reads only a file that
-// changed since, or whose read position was moved by someone else; and writes the read
-// positions only when one moved.
-const lastRead = new Map<string, { sig: string; total: number }>()
-function fileSig(f: string): string | null {
-  try {
-    const st = statSync(join(THREADS_DIR, f))
-    return `${st.size}:${st.mtimeMs}`
-  } catch {
-    return null
-  }
-}
-
 function notifyAll(): void {
   const state = readState()
   let moved = false
   for (const f of threadFiles()) {
     const tid = f.replace(/\.jsonl$/, '')
-    const sig = fileSig(f)
-    const was = lastRead.get(f)
-    if (sig !== null && was?.sig === sig && state.processed[tid] === was.total) continue
-    const got = newInbound(f, state.processed[tid] ?? 0)
+    const c = cursorFor(realIo, THREADS_DIR, f, state)
+    if (c.changed) moved = true
+    if (!c.cursor) continue
+    const got = newInbound(realIo, THREADS_DIR, f, c.cursor, state.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`), state.processed[tid])
     if (!got) continue
-    let processed = got.total
-    for (const { content, meta, index } of got.items) {
+    let off = got.end
+    for (const { content, meta, start, key } of got.items) {
       const what = `${meta.kind ?? 'inbound'} id=${meta.id || '?'} thread=${tid}`
       process.stderr.write(`web channel: delivering ${what} to ${SELF}\n`)
       if (AGENT_INBOX) {
         try {
-          dropForAgent(AGENT_INBOX, 'web', { content, meta }, Date.parse(meta.ts ?? '') || 0, JSON.stringify([tid, index, meta.id]))
+          dropForAgent(AGENT_INBOX, 'web', { content, meta }, Date.parse(meta.ts ?? '') || 0, JSON.stringify([tid, start, meta.id]))
         } catch (e) {
-          processed = index
+          off = start
           process.stderr.write(`web channel: DELIVERY FAILED ${what} (will retry): ${e}\n`)
           break
         }
         process.stderr.write(`web channel: delivered ${what}\n`)
+        remember(state, tid, key)
         if (meta.kind !== 'reaction') noteReached(tid, meta.id!)
         continue
       }
+      remember(state, tid, key)
       pushToAgent(mcp, 'web', { content, meta })
         .then(() => {
           process.stderr.write(`web channel: delivered ${what}\n`)
@@ -538,9 +446,7 @@ function notifyAll(): void {
         })
         .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
     }
-    if (state.processed[tid] !== processed) moved = true
-    state.processed[tid] = processed // also resyncs a file that shrank
-    if (sig !== null) lastRead.set(f, { sig, total: got.total })
+    if (commitCursor(realIo, THREADS_DIR, f, state, c.cursor, got, off) || got.items.length) moved = true
   }
   if (moved) writeState(state)
 }
@@ -550,7 +456,7 @@ function notifyAll(): void {
 // that stays stuck is reported in its own thread, where the human is waiting.
 const STUCK_MS = Number(process.env.BOT_INJECT_STUCK_MS) || 60_000
 const RETRY_MS = Number(process.env.BOT_INJECT_RETRY_MS) || 2_000
-const injectState = INJECT ? readState() : { processed: {} }
+let injectState = INJECT ? readState() : emptyState()
 let injecting = false
 let again = false
 let stuck: { key: string; since: number; tries: number; reason: string; wait: boolean } | null = null
@@ -574,43 +480,49 @@ async function injectAll(): Promise<void> {
 
 /** False = something is stuck; a retry is scheduled. */
 async function injectPass(): Promise<boolean> {
-  const done = (tid: string, n: number) => {
-    if (injectState.processed[tid] === n) return
-    injectState.processed[tid] = n
+  const done = (file: string, got: NewInbound, off: number, key?: string) => {
+    const tid = file.replace(/\.jsonl$/, '')
+    const was = injectState.cursors[tid]
+    if (key) remember(injectState, tid, key)
+    if (was && was.ino === got.ino && was.off === off && !key) return
+    commitCursor(realIo, THREADS_DIR, file, injectState, was ?? { ino: got.ino, off: 0 }, got, off)
     writeState(injectState)
   }
   for (;;) {
     // The oldest one of all threads: a busy thread must not hold up the others.
-    let next: (Inbound & { file: string; tid: string; lines: string[] }) | null = null
+    let next: (Inbound & { file: string; tid: string; ino: number; got: NewInbound }) | null = null
     for (const file of threadFiles()) {
       const tid = file.replace(/\.jsonl$/, '')
-      const got = newInbound(file, injectState.processed[tid] ?? 0)
+      const c = cursorFor(realIo, THREADS_DIR, file, injectState)
+      if (!c.cursor) continue
+      const got = newInbound(realIo, THREADS_DIR, file, c.cursor, injectState.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`), injectState.processed[tid])
       const head = got?.items[0]
-      if (got && !head) done(tid, got.total)
-      if (got && head && (!next || head.meta.ts! < next.meta.ts!)) next = { ...head, file, tid, lines: got.lines }
+      if (got && !head) done(file, got, got.end)
+      else if (c.changed) writeState(injectState)
+      if (got && head && (!next || head.meta.ts! < next.meta.ts!)) next = { ...head, file, tid, ino: got.ino, got }
     }
     if (!next) return true
     const what = `id=${next.meta.id || '?'} thread=${next.tid}`
     const r = await inject(channelEnvelope(next.content, next.meta))
     if (!r.ok) {
-      noteStuck(next.file, what, next.meta.id!, r.reason, next.lines, r.wait === true)
+      noteStuck(next.file, what, next.meta.id!, r.reason, r.wait === true)
       return false
     }
     stuck = null
-    done(next.tid, next.index + 1)
+    done(next.file, next.got, next.end, next.key || undefined)
     process.stderr.write(`web channel: typed ${what} into ${SELF}'s session\n`)
     if (next.meta.kind !== 'reaction') noteReached(next.tid, next.meta.id!)
   }
 }
 
-function noteStuck(file: string, what: string, id: string, reason: string, lines: string[], wait: boolean): void {
+function noteStuck(file: string, what: string, id: string, reason: string, wait: boolean): void {
   const now = performance.now() // how long: a clock that is set does not move it
   if (stuck?.key !== what || stuck.wait !== wait) stuck = { key: what, since: now, tries: 0, reason: '', wait }
   stuck.tries++
   if (stuck.reason !== reason) process.stderr.write(`web channel: NOT DELIVERED ${what} (will retry): ${reason}\n`)
   stuck.reason = reason
   // Waiting its turn is ordinary; a local model can take minutes.
-  if (now - stuck.since >= (wait ? 10 * STUCK_MS : STUCK_MS) && !lines.some(l => l.includes(`"undelivered":${JSON.stringify(id)}`))) {
+  if (now - stuck.since >= (wait ? 10 * STUCK_MS : STUCK_MS) && !threadHasText(realIo, join(THREADS_DIR, file), `"undelivered":${JSON.stringify(id)}`)) {
     // The part after the colon quotes the bot's screen; that stays in the log.
     const text = `[See Your AI] ${SELF} has not received this message yet: ${reason.split(':')[0]}. Still trying.${wait ? ' If that one is stuck, a restart ends it.' : ''}`
     const rec = { direction: 'out', text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), undelivered: id }
@@ -652,8 +564,10 @@ if (HISTORY) {
   // Lines added on top of a thread that was already there are old: not delivered again.
   if (merged.size) {
     const state = readState()
-    for (const tid of merged) state.processed[tid] = newInbound(`${tid}.jsonl`, 0)?.total ?? 0
+    for (const tid of merged) resetCursor(realIo, THREADS_DIR, `${tid}.jsonl`, state)
     writeState(state)
+    // Inject mode read its state above, before this reset: take the reset in, or it would be overwritten.
+    if (INJECT) injectState = readState()
   }
 } else {
   writeWebStore(CHAT_DIR, null)
