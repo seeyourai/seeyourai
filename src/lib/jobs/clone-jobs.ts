@@ -6,7 +6,7 @@
 // The job service (job-files.ts) never claims, times out or heartbeats a clone job: the instance tick
 // (commands/instances.ts) is what ends it. Old `<home>/instances/<id>.json` records are still read beside these.
 
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isFinal, newJob, type Job, type JobClone, type JobStatus } from './job-store.ts'
 import type { Instance } from './instance.ts'
@@ -112,8 +112,9 @@ export function cloneJobReader(home: string): () => Promise<Job[]> {
   }
 }
 
-/** Every job record, finished ones remembered (their files no longer change). For reports that need a job's worker, whether or not it is a clone. */
-export function allJobsReader(home: string): () => Promise<Job[]> {
+/** Every job record, finished ones remembered (their files no longer change). For reports that need a job's worker, whether or not it is a clone.
+ * `since`: a record not written since then (a finished job's file is last written when it ends) is not read. */
+export function allJobsReader(home: string, o: { since?: number } = {}): () => Promise<Job[]> {
   const finished = new Map<string, Job>()
   return async () => {
     const out: Job[] = []
@@ -125,6 +126,7 @@ export function allJobsReader(home: string): () => Promise<Job[]> {
       present.add(m[1]!)
       const fin = finished.get(m[1]!)
       if (fin) { out.push(fin); continue }
+      if (o.since !== undefined && ((await stat(join(jobsFolder(home), n)).catch(() => null))?.mtimeMs ?? 0) < o.since) continue
       const j = await readFile(join(jobsFolder(home), n), 'utf8').then(t => JSON.parse(t) as Job).catch(() => null)
       if (!j || typeof j.id !== 'string') continue
       out.push(j)
