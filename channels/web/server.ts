@@ -415,12 +415,15 @@ function notifyAll(): void {
   const state = readState()
   let moved = false
   for (const f of threadFiles()) {
+   // `more`: the live file rolled into an archive and this pass read the rest of it; the new live file is next.
+   for (let again = true, passes = 0; again && passes < 4; passes++) {
+    again = false
     const tid = f.replace(/\.jsonl$/, '')
     const c = cursorFor(realIo, THREADS_DIR, f, state)
     if (c.changed) moved = true
-    if (!c.cursor) continue
+    if (!c.cursor) break
     const got = newInbound(realIo, THREADS_DIR, f, c.cursor, state.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`), state.processed[tid])
-    if (!got) continue
+    if (!got) break
     let off = got.end
     for (const { content, meta, start, key } of got.items) {
       const what = `${meta.kind ?? 'inbound'} id=${meta.id || '?'} thread=${tid}`
@@ -447,6 +450,8 @@ function notifyAll(): void {
         .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
     }
     if (commitCursor(realIo, THREADS_DIR, f, state, c.cursor, got, off) || got.items.length) moved = true
+    again = got.more === true && off === got.end
+   }
   }
   if (moved) writeState(state)
 }
@@ -493,13 +498,18 @@ async function injectPass(): Promise<boolean> {
     let next: (Inbound & { file: string; tid: string; ino: number; got: NewInbound }) | null = null
     for (const file of threadFiles()) {
       const tid = file.replace(/\.jsonl$/, '')
-      const c = cursorFor(realIo, THREADS_DIR, file, injectState)
-      if (!c.cursor) continue
-      const got = newInbound(realIo, THREADS_DIR, file, c.cursor, injectState.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`), injectState.processed[tid])
-      const head = got?.items[0]
-      if (got && !head) done(file, got, got.end)
-      else if (c.changed) writeState(injectState)
-      if (got && head && (!next || head.meta.ts! < next.meta.ts!)) next = { ...head, file, tid, ino: got.ino, got }
+      // `more`: the rest of an archive the live file rolled into was read; the new live file is next.
+      for (let again = true, passes = 0; again && passes < 4; passes++) {
+        again = false
+        const c = cursorFor(realIo, THREADS_DIR, file, injectState)
+        if (!c.cursor) break
+        const got = newInbound(realIo, THREADS_DIR, file, c.cursor, injectState.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`), injectState.processed[tid])
+        const head = got?.items[0]
+        if (got && !head) done(file, got, got.end)
+        else if (c.changed) writeState(injectState)
+        if (got && head && (!next || head.meta.ts! < next.meta.ts!)) next = { ...head, file, tid, ino: got.ino, got }
+        again = !!got && !head && got.more === true
+      }
     }
     if (!next) return true
     const what = `id=${next.meta.id || '?'} thread=${next.tid}`

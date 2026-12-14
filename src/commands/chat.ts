@@ -4,7 +4,9 @@
 // (HISTORY_TO_REPO=on, docs/SYNC.md). threadsDir() is the one place that decides which.
 // Lines are { direction: "in" | "out", text, ts, id } or reaction lines
 // ({ kind: "reaction", target, emoji, by, ts }) folded in on read (lib/channels/chat-reactions.ts).
-// channels/web/server.ts is a separate process that re-implements this layout; keep the two in sync.
+// A thread may also have finished months behind it, <threadId>.archive/*.jsonl in name order (lib/core/segments.ts):
+// its history is the archives then the live file. Readers learn that first; nothing writes archives yet.
+// channels/web/server.ts is a separate process that re-implements this layout (channels/web/inbound.ts reads archives too); keep the two in sync.
 
 import { appendFile, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { constants, readFileSync, statSync } from 'node:fs'
@@ -31,6 +33,7 @@ import { HTML_ATTACHMENT_HEADERS, isHtmlAttachment } from '../lib/channels/html-
 import { matchIndex, normalizeQuery, SEARCH_LIMIT, snippetOf, type SearchResult } from '../lib/channels/chat-search.ts'
 import { applyReceipts, foldReceiptLines, RECEIPTS_FILE, type ChatReceipt, type ReceiptStore } from '../lib/channels/chat-receipts.ts'
 import { threadReader, type ThreadReader } from '../lib/channels/thread-read.ts'
+import { listSegmentsSync, archiveDirOf } from '../lib/core/segments.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
 
 export interface ChatMessage {
@@ -215,20 +218,23 @@ export async function readThread(home: string, bot: string, threadId: string, li
     const newest = await reader.newest<ChatMessage>(threadPath(home, bot, threadId), limit)
     return applyReceipts(newest, readReceiptStore(home, bot))
   }
-  let text: string
-  try {
-    text = await readFile(threadPath(home, bot, threadId), 'utf8')
-  } catch {
-    return []
-  }
   // Fold reactions before taking the tail, so `limit` counts messages and a late reaction still finds its target.
+  // The archives (oldest first) and the live file are one history.
   const records: unknown[] = []
-  for (const l of text.split('\n')) {
-    if (!l.trim()) continue
+  for (const file of listSegmentsSync(threadPath(home, bot, threadId))) {
+    let text: string
     try {
-      records.push(JSON.parse(l))
+      text = await readFile(file, 'utf8')
     } catch {
-      // skip a partial/corrupt line rather than failing the whole read
+      continue
+    }
+    for (const l of text.split('\n')) {
+      if (!l.trim()) continue
+      try {
+        records.push(JSON.parse(l))
+      } catch {
+        // skip a partial/corrupt line rather than failing the whole read
+      }
     }
   }
   return applyReceipts(foldThread<ChatMessage>(records), readReceiptStore(home, bot))
@@ -276,6 +282,8 @@ export async function readThreadPage(
   return { ...page, messages: applyReceipts([...msgs, extra], store).slice(0, msgs.length) }
 }
 
+const isDir = (p: string): boolean => { try { return statSync(p).isDirectory() } catch { return false } }
+
 /** Where readThreadTail starts looking: the end of the file, doubling until what it wants is in it. */
 const PAGE_START_BYTES = 64 * 1024
 
@@ -289,6 +297,8 @@ export async function readThreadTail(
   home: string, bot: string, threadId: string, opts: { newest: number; anchors?: readonly string[] },
 ): Promise<ChatMessage[]> {
   const file = threadPath(home, bot, threadId)
+  // One stat, not a listing: a thread with an archive folder is read as segments (an empty folder reads the same as none).
+  if (isDir(archiveDirOf(file))) return readThreadTailSegmented(home, bot, threadId, opts)
   for (let bytes = PAGE_START_BYTES; ; bytes *= 2) {
     const t = readTail(file, bytes)
     if (!t) return []
@@ -312,6 +322,20 @@ export async function readThreadTail(
     }
     return applyReceipts(all, readReceiptStore(home, bot))
   }
+}
+
+/** readThreadTail for a thread that has archives: the overlay's newest page, or from the oldest anchor, whichever reaches further back. */
+async function readThreadTailSegmented(
+  home: string, bot: string, threadId: string, opts: { newest: number; anchors?: readonly string[] },
+): Promise<ChatMessage[]> {
+  const file = threadPath(home, bot, threadId)
+  let best = await threadReader.newest<ChatMessage>(file, Math.max(1, opts.newest))
+  for (const a of opts.anchors ?? []) {
+    const from = await threadReader.since<ChatMessage>(file, a)
+    if (!from) return readThread(home, bot, threadId, 0) // an anchor that is not in the thread: all of it
+    if (from.length > best.length) best = from
+  }
+  return applyReceipts(best, readReceiptStore(home, bot))
 }
 
 /** Bytes of a thread file one search step holds in memory. */
@@ -346,12 +370,6 @@ export async function searchThread(
   const limit = Math.min(SEARCH_LIMIT, Math.max(1, Math.floor(opts.limit ?? SEARCH_LIMIT) || SEARCH_LIMIT))
   const hits: SearchResult['hits'] = []
   if (!q) return { hits, more: false }
-  let fh
-  try {
-    fh = await open(threadPath(home, bot, threadId), 'r')
-  } catch {
-    return { hits, more: false }
-  }
   // Whole lines, newest first. True once one more hit than the page holds is found.
   const deleted = new Set<string>()
   const edited = new Map<string, string>()
@@ -373,6 +391,23 @@ export async function searchThread(
     }
     return false
   }
+  // The live file first, then each archive back to the oldest: the edits and deletes met on the way
+  // (the live file's change archived messages) are known by the time their targets are scanned.
+  const files = listSegmentsSync(threadPath(home, bot, threadId))
+  for (let s = files.length - 1; s >= 0; s--) {
+    if (await searchFile(files[s]!, scan)) return { hits, more: true }
+  }
+  return { hits, more: false }
+}
+
+/** Reads one segment file from its end in pieces, handing `scan` whole lines (newest piece first); true when `scan` says it is done. A missing file has nothing. */
+async function searchFile(file: string, scan: (lines: Buffer[]) => boolean): Promise<boolean> {
+  let fh
+  try {
+    fh = await open(file, 'r')
+  } catch {
+    return false
+  }
   try {
     let end = (await fh.stat()).size
     // The start of a line whose end is already scanned (its beginning is in an earlier piece), or
@@ -390,11 +425,11 @@ export async function searchThread(
       else if (skipping) continue
       const head = segs.shift()! // a line that may start in an earlier piece
       if (start === 0) segs.unshift(head)
-      if (scan(segs)) return { hits, more: true }
+      if (scan(segs)) return true
       if (start === 0) break
       if (head.length > SEARCH_LINE_MAX_BYTES) { carry = Buffer.alloc(0); skipping = true } else carry = head
     }
-    return { hits, more: false }
+    return false
   } finally {
     await fh.close()
   }
@@ -425,21 +460,40 @@ export interface LastChat {
  * its newest message is longer than LAST_CHAT_MAX_BYTES.
  */
 export function lastChat(home: string, bot: string, threadId: string): LastChat | null {
-  const file = threadPath(home, bot, threadId)
-  for (let bytes = LAST_CHAT_BYTES; ; bytes *= 4) {
-    const t = readTail(file, bytes)
-    if (!t) return null
-    const last = lastIn(t.text, t.truncated)
-    if (last || !t.truncated || bytes >= LAST_CHAT_MAX_BYTES) return last
+  // The live file, then (when it holds no message of the person's, or none at all) each archive
+  // back from the newest: the replies after the person's last message are counted across them.
+  const files = listSegmentsSync(threadPath(home, bot, threadId))
+  let state: LastState = { last: null, deleted: new Set(), edited: new Map(), done: false }
+  for (let s = files.length - 1; s >= 0; s--) {
+    for (let bytes = LAST_CHAT_BYTES; ; bytes *= 4) {
+      const t = readTail(files[s]!, bytes)
+      if (!t) break // not there (the live file may not exist yet)
+      const trial: LastState = { last: state.last && { ...state.last }, deleted: new Set(state.deleted), edited: new Map(state.edited), done: false }
+      lastIn(trial, t.text, t.truncated)
+      if (trial.last || !t.truncated || bytes >= LAST_CHAT_MAX_BYTES) {
+        state = trial
+        // Stop when the person's message was found, or this segment was only read in part (as before).
+        if (trial.done || t.truncated) return state.last
+        break
+      }
+    }
   }
+  return state.last
 }
 
-function lastIn(text: string, truncated: boolean): LastChat | null {
+/** What lastIn carries from the newer segments to the older ones. */
+interface LastState {
+  last: LastChat | null
+  deleted: Set<string>
+  edited: Map<string, string>
+  /** The person's newest message was reached: nothing older matters. */
+  done: boolean
+}
+
+function lastIn(st: LastState, text: string, truncated: boolean): void {
   const lines = text.split('\n')
   if (truncated) lines.shift() // starts mid-line
-  let last: LastChat | null = null
-  const deleted = new Set<string>()
-  const edited = new Map<string, string>()
+  const { deleted, edited } = st
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i]!.trim()
     if (!l) continue
@@ -454,19 +508,18 @@ function lastIn(text: string, truncated: boolean): LastChat | null {
     if (m.kind || (m.direction !== 'in' && m.direction !== 'out') || typeof m.text !== 'string') continue
     if (typeof m.id === 'string' && deleted.has(m.id)) continue
     const msgText = m.direction === 'in' && typeof m.id === 'string' && edited.has(m.id) ? edited.get(m.id)! : m.text
-    if (!last) {
+    if (!st.last) {
       const words = spokenText(m.direction, msgText).replace(/\s+/g, ' ').trim()
-      last = {
+      st.last = {
         direction: m.direction,
         text: words.length > LAST_CHAT_CHARS ? `${words.slice(0, LAST_CHAT_CHARS - 1)}…` : words,
         ts: typeof m.ts === 'string' ? m.ts : '',
         replies: 0,
       }
     }
-    if (m.direction === 'in') break
-    last.replies++
+    if (m.direction === 'in') { st.done = true; return }
+    st.last.replies++
   }
-  return last
 }
 
 /** listThreads' answer per thread file, with the size and mtime it was read at. */
@@ -481,7 +534,9 @@ export async function listThreads(home: string, bot: string, reader: ThreadReade
   await migrateLegacy(home, bot)
   let files: string[] = []
   try {
-    files = (await readdir(threadsDir(home, bot))).filter(f => f.endsWith('.jsonl'))
+    // A thread is its live file, or (just rolled, no live file yet) its archive folder.
+    const names = await readdir(threadsDir(home, bot))
+    files = [...new Set(names.filter(f => f.endsWith('.jsonl') || f.endsWith('.archive')).map(f => `${f.replace(/\.(jsonl|archive)$/, '')}.jsonl`))]
   } catch {
     return []
   }
@@ -493,7 +548,14 @@ export async function listThreads(home: string, bot: string, reader: ThreadReade
     // when its size or mtime changed (every message, edit and reaction is an append).
     const file = threadPath(home, bot, id)
     let sig: string | null = null
-    try { const st = statSync(file); sig = `${st.size}:${st.mtimeMs}` } catch { /* gone meanwhile */ }
+    try {
+      // The live file's size and mtime, and each archive's (a thread's archive is never rewritten, so its size says it).
+      const parts: string[] = []
+      for (const seg of listSegmentsSync(file)) {
+        try { const st = statSync(seg); parts.push(`${st.size}:${st.mtimeMs}`) } catch { if (seg !== file) throw new Error('gone') }
+      }
+      sig = parts.join('|') || null
+    } catch { /* gone meanwhile */ }
     const hit = sig ? threadInfos.get(file) : undefined
     if (hit && hit.sig === sig) { infos.push({ ...hit.info }); continue }
     // Title, newest time and count come from the overlay and two lines; the whole thread only when that cannot say.

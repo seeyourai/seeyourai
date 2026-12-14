@@ -141,6 +141,32 @@ describe('the history file', () => {
     expect(readFileSync(meterFile(h), 'utf8').trim().split('\n').length).toBe(2)
   })
 
+  test('archives (plan-meter.archive/) read before the live file; a month past the window is skipped; the prune rewrites only the live file', () => {
+    const h = home()
+    const arch = join(h, 'usage', 'plan-meter.archive')
+    mkdirSync(arch, { recursive: true })
+    const now = Date.parse('2026-12-15T00:00:00Z')
+    const day = 86_400_000
+    const lines = (...ss: MeterSample[]) => ss.map(x => JSON.stringify(x)).join('\n') + '\n'
+    writeFileSync(join(arch, '2026-08.jsonl'), lines(sample(Date.parse('2026-08-10T00:00:00Z'), 1)))
+    writeFileSync(join(arch, '2026-10.jsonl'), lines(sample(Date.parse('2026-10-20T00:00:00Z'), 2)))
+    writeFileSync(join(arch, '2026-11.jsonl'), lines(sample(Date.parse('2026-11-20T00:00:00Z'), 3), sample(Date.parse('2026-11-25T00:00:00Z'), 4)))
+    writeFileSync(meterFile(h), lines(sample(now - 2 * day, 5)))
+    expect(readSamples(h, now).map(x => x.sevenDayPct)).toEqual([2, 3, 4, 5]) // August ended more than 60 days ago
+    const one = mkdtempSync(join(tmpdir(), 'plan-meter-one-'))
+    mkdirSync(join(one, 'usage'), { recursive: true })
+    writeFileSync(meterFile(one), lines(sample(Date.parse('2026-10-20T00:00:00Z'), 2), sample(Date.parse('2026-11-20T00:00:00Z'), 3), sample(Date.parse('2026-11-25T00:00:00Z'), 4), sample(now - 2 * day, 5)))
+    expect(readSamples(h, now)).toEqual(readSamples(one, now))
+    // The newest archive's last sample counts as "the last one" for a new file: nothing changed, nothing written.
+    writeFileSync(meterFile(h), '')
+    expect(recordSample(h, sample(Date.parse('2026-11-25T00:30:00Z'), 4), now)).toBe(false)
+    expect(recordSample(h, sample(Date.parse('2026-11-25T00:30:00Z'), 9), now)).toBe(true)
+    // The prune never copies an archive's lines into the live file.
+    writeFileSync(meterFile(h), lines(sample(now - 90 * day, 7), sample(now - day, 8)))
+    pruneFile(h, now)
+    expect(readFileSync(meterFile(h), 'utf8').trim().split('\n').map(l => JSON.parse(l).sevenDayPct)).toEqual([8])
+  })
+
   test('the tick hook records the cached reading under the masked account, never an address', async () => {
     const h = home()
     const limits = async () => ({ ok: true as const, fetchedAt: at(T0), fiveHour: { pct: 12, resetsAt: null }, sevenDay: { pct: 33, resetsAt: RESET }, stale: false }) as never

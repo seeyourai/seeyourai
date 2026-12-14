@@ -18,7 +18,7 @@ import { loadBoard, loadFeed } from './board.ts'
 import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
 import type { FeedEvent } from './board-feed-event.ts'
-import { appendUsageBatch, jobUsageLine, readUsageLines, USAGE_LEDGER, type UsageLine } from './board-usage.ts'
+import { appendUsageBatch, jobUsageLine, readUsageLines, readUsageParts, USAGE_LEDGER, type UsageLine } from './board-usage.ts'
 import { localHost } from './usage-where.ts'
 import { cloneJobReader } from '../jobs/clone-jobs.ts'
 import { isFinal } from '../jobs/job-store.ts'
@@ -253,7 +253,10 @@ export function turnTotals(lines: readonly UsageLine[]): TurnTotals {
  */
 export async function rebuildTurnUsage(botDir: string, agent: string, o: RecordTurnsOpts = {}): Promise<RebuildResult> {
   const now = o.now ?? new Date()
-  const all = await readUsageLines(botDir)
+  // Finished months (usage.archive/) are never rewritten: only the live file's own lines are, and a line an archive has is not made again.
+  const { archived, live } = await readUsageParts(botDir)
+  const archivedKeys = new Set(archived.map(l => l.key))
+  const all = [...archived, ...live]
   const mine = (l: UsageLine) => l.kind === 'turns' && l.agent === agent
   const before = turnTotals(all.filter(mine))
   const events = o.events ?? await feedHistory(botDir, agent, now)
@@ -265,20 +268,20 @@ export async function rebuildTurnUsage(botDir: string, agent: string, o: RecordT
     const board = await loadBoard(botDir, agent)
   const view = boardView(board)
     const from = Math.floor(since / BUCKET_MS) * BUCKET_MS
-    fresh = turnSlices(agent, workIntervals(events, now.getTime(), view), sessions, now.getTime(), from)
+    fresh = turnSlices(agent, workIntervals(events, now.getTime(), view), sessions, now.getTime(), from).filter(l => !archivedKeys.has(l.key))
     // What cannot be made again is kept as it was, never dropped: lines of transcripts that are gone, and buckets before the feed begins.
     const have = new Set(sessions.map(s => s.sessionId))
     const remade = new Set(fresh.map(l => l.key))
-    fresh.push(...all.filter(l => mine(l) && !remade.has(l.key) && (!have.has(turnSession(l.key)) || turnBucket(l.key) < from)))
-  } else fresh = all.filter(mine)
-  const kept = all.filter(l => !mine(l))
+    fresh.push(...live.filter(l => mine(l) && !remade.has(l.key) && (!have.has(turnSession(l.key)) || turnBucket(l.key) < from)))
+  } else fresh = live.filter(mine)
+  const kept = live.filter(l => !mine(l))
   const dir = boardDir(botDir)
   await mkdir(dir, { recursive: true })
   const file = join(dir, USAGE_LEDGER)
   const tmp = `${file}.${process.pid}.tmp`
   await writeFile(tmp, [...kept, ...fresh].map(l => `${JSON.stringify(l)}\n`).join(''))
   await rename(tmp, file)
-  return { agent, before, after: turnTotals(fresh), removed: all.length - kept.length, written: fresh.length }
+  return { agent, before, after: turnTotals([...archived.filter(mine), ...fresh]), removed: live.length - kept.length, written: fresh.length }
 }
 
 /** The agent's whole kept feed (the file keeps the newest ~2000 lines), paged back from the newest. */

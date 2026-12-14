@@ -36,6 +36,7 @@ import { agentInboxOf, clientDropsChannels, dropForAgent, pushToAgent } from '..
 import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
 import { pastUsernameHint, resolveBot } from '../../src/lib/bot/bot-username.ts'
 import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
+import { findSeen } from '../../src/lib/channels/mail-seen.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 // Only stamps presence.host; the receiving daemon qualifies `from` from the tailnet peer.
@@ -420,7 +421,7 @@ function drainQueuedMail(deliver: boolean, hookInbox: string | null): MailRecord
     const conversationId = String(rec.conversation_id || `legacy-${id || f}`)
 
     // seen/ is keyed by id, so a duplicate delivery is dead-lettered quietly, not delivered twice.
-    if (id && existsSync(join(SELF_SEEN, `${id}.json`))) {
+    if (id && findSeen(SELF_SEEN, `${id}.json`)) {
       try { renameSync(full, join(SELF_FAILED, `${Date.now()}-${id}.dup.json`)) } catch {}
       process.stderr.write(`mail[${SELF}] duplicate id ${id} from ${from} — dead-lettered (already delivered)\n`)
       continue

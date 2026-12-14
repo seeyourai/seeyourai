@@ -307,6 +307,60 @@ describe('an agent\'s sources', () => {
   })
 })
 
+describe('web threads with archives', () => {
+  const lines = [
+    JSON.stringify({ id: 'm1', direction: 'in', text: 'web hello', ts: at(3) }),
+    JSON.stringify({ id: 'm2', direction: 'in', text: 'oops', ts: at(4) }),
+    JSON.stringify({ id: 'm3', direction: 'out', text: 'web reply', ts: at(13) }),
+    JSON.stringify({ kind: 'edit', target: 'm1', text: 'web hello (edited)', previousText: 'web hello', ts: at(14) }),
+    JSON.stringify({ kind: 'delete', target: 'm2', ts: at(14), text: '' }),
+    JSON.stringify({ id: 'm4', direction: 'in', text: 'in the live file', ts: at(20) }),
+  ]
+  const all = async (dir: string) => {
+    const out: string[] = []
+    let before: HistoryCursor | null = null
+    for (let i = 0; i < 20; i++) {
+      const page = await gatherHistoryPage(await webThreadSources(dir, new Set()), { before, limit: 2 })
+      out.unshift(...page.items.map(x => x.text))
+      if (!page.more) break
+      before = page.cursor
+    }
+    return out
+  }
+
+  test('each archive is a source; the timeline equals the one-file timeline, with later edits and deletes applied', async () => {
+    const one = await mkdtemp(join(tmpdir(), 'fh-one-'))
+    const seg = await mkdtemp(join(tmpdir(), 'fh-seg-'))
+    await writeFile(join(one, 'main.jsonl'), lines.join('\n') + '\n')
+    await mkdir(join(seg, 'main.archive'), { recursive: true })
+    await writeFile(join(seg, 'main.archive', '2026-01.jsonl'), lines.slice(0, 2).join('\n') + '\n')
+    await writeFile(join(seg, 'main.archive', '2026-02.jsonl'), lines.slice(2, 3).join('\n') + '\n')
+    await writeFile(join(seg, 'main.jsonl'), lines.slice(3).join('\n') + '\n')
+    expect(await all(seg)).toEqual(await all(one))
+    expect(await all(seg)).toEqual(['web hello (edited)', 'web reply', 'in the live file'])
+    expect((await webThreadSources(seg, new Set())).map(x => x.id)).toEqual(['web:main:2026-01', 'web:main:2026-02', 'web:main'])
+    // A thread that has only archives (the live file not made yet) is still read.
+    const only = await mkdtemp(join(tmpdir(), 'fh-only-'))
+    await mkdir(join(only, 'main.archive'), { recursive: true })
+    await writeFile(join(only, 'main.archive', '2026-01.jsonl'), lines.slice(0, 1).join('\n') + '\n')
+    expect(await all(only)).toEqual(['web hello'])
+  })
+
+  test('an archive\'s time bounds come from its meta file, without reading the archive', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fh-meta-'))
+    await mkdir(join(dir, 'main.archive'), { recursive: true })
+    const text = lines.slice(0, 2).join('\n') + '\n'
+    await writeFile(join(dir, 'main.archive', '2026-01.jsonl'), text)
+    await writeFile(join(dir, 'main.archive', '2026-01.meta.json'), JSON.stringify({ messages: 2, firstTs: '2026-01-01T00:00:00.000Z', lastTs: '2026-01-31T00:00:00.000Z', title: 'x', bytes: Buffer.byteLength(text) }))
+    const [src] = await webThreadSources(dir, new Set())
+    expect(await src!.bounds()).toEqual({ lowerMs: Date.parse('2026-01-01T00:00:00.000Z'), upperMs: Date.parse('2026-01-31T00:00:00.000Z') })
+    // A meta that does not fit (wrong size) is ignored: the lines say.
+    await writeFile(join(dir, 'main.archive', '2026-01.meta.json'), JSON.stringify({ messages: 2, firstTs: '2020-01-01T00:00:00.000Z', lastTs: '2020-01-31T00:00:00.000Z', title: 'x', bytes: 1 }))
+    const [again] = await webThreadSources(dir, new Set())
+    expect((await again!.bounds()).lowerMs).toBe(Date.parse(at(3)))
+  })
+})
+
 // ------------------------------------------------------------------ the route
 
 describe('GET /api/bot/<bot>/history', () => {

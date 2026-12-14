@@ -43,6 +43,7 @@ import { sleep as realSleep } from '../lib/system/proc.ts'
 import { findNewestAssistantTurn, findNewestInboundMs } from './auth-health-check.ts'
 import { threadsDir } from './chat.ts'
 import { waitingCount } from './run-schedule.ts'
+import { seenMonths } from '../lib/channels/mail-seen.ts'
 
 /** A `sleeping` record older than this means the watchdog never acted on it: back to awake. */
 export const SLEEPING_STALE_MS = 3 * 60_000
@@ -295,18 +296,24 @@ export async function unstickSleeping(ctx: Pick<BotContext, 'botDir'>, log: Logg
 
 /** Mail the mail server took (moved to seen/) after `sinceMs`: it was delivered, so a turn follows. */
 export function seenMailSince(ctx: Pick<BotContext, 'botMailDir' | 'botName'>, sinceMs: number): boolean {
-  const dir = join(ctx.botMailDir, ctx.botName, 'seen')
-  try {
-    return readdirSync(dir).some(f => {
-      try {
-        return statSync(join(dir, f)).mtimeMs > sinceMs
-      } catch {
-        return false
-      }
-    })
-  } catch {
-    return false
+  const seen = join(ctx.botMailDir, ctx.botName, 'seen')
+  // seen/ itself, and each month folder that changed since (a file moved in updates its folder's mtime; a mail is filed by the
+  // month in its NAME, which can be older than the moment it was taken).
+  const changed = (dir: string): boolean => { try { return statSync(dir).mtimeMs > sinceMs } catch { return false } }
+  const dirs = [seen, ...seenMonths(seen).map(m => join(seen, m)).filter(changed)]
+  for (const dir of dirs) {
+    try {
+      if (readdirSync(dir, { withFileTypes: true }).some(e => {
+        if (!e.isFile()) return false
+        try {
+          return statSync(join(dir, e.name)).mtimeMs > sinceMs
+        } catch {
+          return false
+        }
+      })) return true
+    } catch { /* no such folder */ }
   }
+  return false
 }
 
 /**

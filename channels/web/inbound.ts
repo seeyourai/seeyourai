@@ -13,8 +13,8 @@
 // purpose, like the thread layout in src/commands/chat.ts: it re-implements it, it imports none of it.
 
 import { createHash } from 'node:crypto'
-import { closeSync, openSync, readSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { applyEditsToRecords, deleteNote, editNote, isDelete, isEdit } from './edits.ts'
 import { fromHost, hostNote, reactionDeliveries } from './reactions.ts'
 import { readSource, sourceMeta } from '../../src/lib/channels/message-source.ts'
@@ -26,9 +26,12 @@ export interface Io {
   stat(path: string): { ino: number; size: number } | null
   /** Bytes [start, end) of the file (fewer when it is shorter). */
   read(path: string, start: number, end: number): Buffer
+  /** File names in a folder; absent = no archives are looked for (docs/design/history-at-scale.md 2.2). */
+  list?(dir: string): string[]
 }
 
 export const realIo: Io = {
+  list: dir => readdirSync(dir),
   stat(path) {
     try {
       const st = statSync(path)
@@ -47,6 +50,17 @@ export const realIo: Io = {
       closeSync(fd)
     }
   },
+}
+
+/**
+ * The archive files of a thread file, oldest first (`main.jsonl` -> `main.archive/*.jsonl` in name
+ * order). Finished months move there when the live file rolls; they never change. Re-implements
+ * src/lib/core/segments.ts, like the rest of this file re-implements the thread layout.
+ */
+export function archivesOf(io: Io, live: string): string[] {
+  if (!io.list) return []
+  const dir = join(dirname(live), `${basename(live).replace(/\.jsonl$/, '')}.archive`)
+  try { return io.list(dir).filter(n => n.endsWith('.jsonl') && !n.startsWith('.')).sort().map(n => join(dir, n)) } catch { return [] }
 }
 
 export interface Cursor {
@@ -291,11 +305,26 @@ function parseChunkLines(buf: Buffer): unknown[] {
 
 /**
  * The lines above `before` that mention message `id` (the message itself, its reactions, its
- * edits), oldest first, found by reading the file backwards in chunks until the message is found.
- * Empty when the file has no such message.
+ * edits), oldest first, found by reading the file backwards in chunks until the message is found,
+ * and on into the thread's archives when the live file does not have it. Empty when there is no
+ * such message. `path` is the segment `before` is in (the live file unless a roll left it in an
+ * archive); `live` is the thread's live file, which names its archive folder.
  */
-export function contextFor(io: Io, path: string, before: number, id: string): unknown[] {
+export function contextFor(io: Io, path: string, before: number, id: string, live: string = path): unknown[] {
   const found: unknown[] = []
+  const segs = [...archivesOf(io, live), live]
+  let at = segs.indexOf(path)
+  if (at < 0) at = segs.length - 1
+  for (let i = at; i >= 0; i--) {
+    const file = segs[i]!
+    const end = i === at ? before : (io.stat(file)?.size ?? 0)
+    if (contextIn(io, file, end, id, found)) break
+  }
+  return found.reverse()
+}
+
+/** One segment of contextFor: pushes the mentions newest first into `found`; true once the message itself is found. */
+function contextIn(io: Io, path: string, before: number, id: string, found: unknown[]): boolean {
   let end = before
   let carry: Buffer = Buffer.alloc(0) // the start of a line whose end is already scanned
   const mentions = (r: unknown): boolean => {
@@ -321,36 +350,40 @@ export function contextFor(io: Io, path: string, before: number, id: string): un
       if (!mentions(recs[i])) continue
       found.push(recs[i])
       const o = recs[i] as { id?: unknown; direction?: unknown }
-      if (o.id === id && (o.direction === 'in' || o.direction === 'out')) return found.reverse()
+      if (o.id === id && (o.direction === 'in' || o.direction === 'out')) return true
     }
   }
-  return found.reverse()
+  return false
 }
 
-/** Is `id` a message in the file? Reads backwards in chunks until it is found. */
+/** Is `id` a message in the thread (the live file, then its archives)? Reads backwards in chunks until it is found. Null when there is no such thread. */
 export function threadHasMessage(io: Io, path: string, id: string): boolean | null {
   const st = io.stat(path)
-  if (!st) return null
-  const ctx = contextFor(io, path, st.size, id)
+  if (!st && !archivesOf(io, path).length) return null
+  const ctx = contextFor(io, path, st?.size ?? 0, id)
   return ctx.some(r => {
     const o = r as { id?: unknown; direction?: unknown }
     return o.id === id && (o.direction === 'in' || o.direction === 'out')
   })
 }
 
-/** Does any line above `before` contain `needle` (a raw search, read backwards)? */
+/** Does any line of the thread (the live file, then its archives) contain `needle` (a raw search, read backwards)? */
 export function threadHasText(io: Io, path: string, needle: string): boolean {
-  const st = io.stat(path)
-  if (!st) return false
-  let end = st.size
-  let carry: Buffer = Buffer.alloc(0)
   const marker = Buffer.from(needle)
-  while (end > 0) {
-    const start = Math.max(0, end - BACK_CHUNK_BYTES)
-    const piece = Buffer.concat([io.read(path, start, end), carry])
-    if (piece.includes(marker)) return true
-    carry = piece.subarray(0, Math.min(piece.length, marker.length - 1))
-    end = start
+  // The live file first; the archives are only listed when it does not have the text.
+  const files = function* (): Generator<string> { yield path; yield* archivesOf(io, path).reverse() }
+  for (const file of files()) {
+    const st = io.stat(file)
+    if (!st) continue
+    let end = st.size
+    let carry: Buffer = Buffer.alloc(0)
+    while (end > 0) {
+      const start = Math.max(0, end - BACK_CHUNK_BYTES)
+      const piece = Buffer.concat([io.read(file, start, end), carry])
+      if (piece.includes(marker)) return true
+      carry = piece.subarray(0, Math.min(piece.length, marker.length - 1))
+      end = start
+    }
   }
   return false
 }
@@ -381,6 +414,8 @@ export interface NewInbound {
   resumed: boolean
   /** The non-blank line count before the place reading started from; null = the state's own count still holds. */
   baseLines: number | null
+  /** Set when this read was the end of an archive the live file rolled into: call again for the new live file. */
+  more?: boolean
   /** The cursor fields at a place in [from, end]: the line fingerprint, and how many non-blank lines were read since reading started. */
   advance(off: number): { last: string | undefined; lines: number }
 }
@@ -419,6 +454,32 @@ export function newInbound(
 ): NewInbound | null {
   const tid = f.replace(/\.jsonl$/, '')
   const path = join(dir, f)
+  const st = io.stat(path)
+  // The live file rolled into an archive (a new inode; the archive keeps the old one): finish the
+  // rest of that archive from our offset, then read the new live file from its start.
+  if (!st || st.ino !== cur.ino) {
+    const archive = archivesOf(io, path).at(-1)
+    const ast = archive ? io.stat(archive) : null
+    if (archive && ast && ast.ino === cur.ino) {
+      // A complete line is left only up to the last newline: a half-written tail is never delivered, so it must not hold the thread here.
+      if (cur.off < wholeEnd(io, archive, ast.size)) {
+        const part = newInboundIn(io, archive, tid, path, cur, recent, log)
+        return part && { ...part, baseLines: 0, more: true }
+      }
+      if (!st) return null // no live file yet: the next append makes it
+      const fresh = newInboundIn(io, path, tid, path, { ino: st.ino, off: 0 }, recent, log)
+      return fresh && { ...fresh, baseLines: 0, rescanned: false }
+    }
+  }
+  if (!st) return null
+  return newInboundIn(io, path, tid, path, cur, recent, log, processed)
+}
+
+/** newInbound for one segment file `path` of the thread `tid` whose live file is `live`. */
+function newInboundIn(
+  io: Io, path: string, tid: string, live: string, cur: Cursor, recent: readonly string[], log: (s: string) => void, processed?: number,
+): NewInbound | null {
+  const f = basename(path)
   const st = io.stat(path)
   if (!st) return null
   // A same inode is not proof (a freed inode can be reused by a replacement file): the saved last line must still end at the offset.
@@ -482,7 +543,7 @@ export function newInbound(
       if (o && o.kind === 'reaction' && typeof o.target === 'string') targets.add(o.target)
     }
     const above: unknown[] = []
-    for (const t of targets) above.push(...contextFor(io, path, from, t))
+    for (const t of targets) above.push(...contextFor(io, path, from, t, live))
     const records = [...above, ...parsed.map(r => r ?? {})]
     for (const d of reactionDeliveries(records, above.length)) notes.set(d.index - above.length, d)
   }
@@ -533,7 +594,7 @@ export function newInbound(
         const o = r as { id?: unknown; direction?: unknown }
         return o.id === rec.replyTo && (o.direction === 'in' || o.direction === 'out')
       })
-      const above = inBatchHasIt ? [] : contextFor(io, path, from, rec.replyTo)
+      const above = inBatchHasIt ? [] : contextFor(io, path, from, rec.replyTo, live)
       quote = replyNoteFor(applyEditsToRecords([...above, ...inBatch]), rec)
     }
     push(hostNote(host) + quote + String(rec.text ?? ''), { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}), ...(surface ? { surface } : {}), ...(sender?.device ? { device: sender.device } : {}), ...(sender?.via ? { via: sender.via } : {}), ...(sender?.auth ? { auth: sender.auth } : {}), ...(sender?.device_id ? { device_id: sender.device_id } : {}), ...personMeta(sender), ...sourceMeta(source), ...(quote ? { reply_to: String(rec.replyTo) } : {}) })

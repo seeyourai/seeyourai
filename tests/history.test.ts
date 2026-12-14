@@ -442,4 +442,63 @@ describe('the channels write the shared layout (servers run for real)', () => {
       await s.stop()
     }
   })
+  test('the import copies archives as they are, never overwrites one, and merges only the live file', async () => {
+    const { home, botDir } = setup()
+    const old = join(chatDir(home, BOT), 'threads')
+    mkdirSync(join(old, 'main.archive'), { recursive: true })
+    const month = [{ direction: 'in', text: 'old month', ts: TS, id: 'o1' }, { direction: 'out', text: 'ok', ts: TS, id: 'o2' }].map(l => JSON.stringify(l) + '\n').join('')
+    writeFileSync(join(old, 'main.archive', '2026-11.jsonl'), month)
+    writeFileSync(join(old, 'main.archive', '2026-11.meta.json'), JSON.stringify({ messages: 2, firstTs: TS, lastTs: TS, title: 'old month', bytes: Buffer.byteLength(month) }))
+    const secret = [{ direction: 'in', text: `key ${fakeGh()}`, ts: TS, id: 'o3' }].map(l => JSON.stringify(l) + '\n').join('')
+    writeFileSync(join(old, 'main.archive', '2026-12.jsonl'), secret)
+    writeFileSync(join(old, 'main.archive', '2026-12.meta.json'), JSON.stringify({ messages: 1, firstTs: TS, lastTs: TS, title: 't', bytes: Buffer.byteLength(secret) }))
+    writeFileSync(join(old, 'main.jsonl'), JSON.stringify({ direction: 'in', text: 'live', ts: TS, id: 'l1' }) + '\n')
+    // A thread with only an archive.
+    mkdirSync(join(old, 'solo.archive'), { recursive: true })
+    writeFileSync(join(old, 'solo.archive', '2026-11.jsonl'), month)
+    writeFileSync(join(botDir, 'placeholder'), '')
+    const h = new History({ botDir, lock: spyLock().lock })
+    expect((await importWebThreads(old, h)).copied.sort()).toEqual(['main', 'solo'])
+    const dest = join(botDir, 'history', 'web')
+    expect(readFileSync(join(dest, 'main.archive', '2026-11.jsonl'), 'utf8')).toBe(month) // byte for byte
+    expect(readFileSync(join(dest, 'main.archive', '2026-11.meta.json'), 'utf8')).toBe(readFileSync(join(old, 'main.archive', '2026-11.meta.json'), 'utf8'))
+    const scanned = readFileSync(join(dest, 'main.archive', '2026-12.jsonl'), 'utf8')
+    expect(scanned).not.toContain(fakeGh()) // the secret scan still applies
+    expect(existsSync(join(dest, 'main.archive', '2026-12.meta.json'))).toBe(false)
+    expect(existsSync(join(dest, 'solo.archive', '2026-11.jsonl'))).toBe(true)
+    expect(existsSync(join(dest, 'solo.jsonl'))).toBe(false)
+    // An archive that is there is left alone; only the live file takes new lines.
+    writeFileSync(join(dest, 'main.archive', '2026-11.jsonl'), 'kept\n')
+    writeFileSync(join(old, 'main.jsonl'), readFileSync(join(old, 'main.jsonl'), 'utf8') + JSON.stringify({ direction: 'in', text: 'later', ts: TS, id: 'l2' }) + '\n')
+    expect(await importWebThreads(old, h)).toEqual({ copied: [], merged: ['main'] })
+    expect(readFileSync(join(dest, 'main.archive', '2026-11.jsonl'), 'utf8')).toBe('kept\n')
+    expect(lines(join(dest, 'main.jsonl')).map(l => l.id)).toEqual(['l1', 'l2'])
+  })
+  test('the import after the source rolled: lines the destination already has in its live file are not copied again, and a second run changes nothing', async () => {
+    const { home, botDir } = setup()
+    const old = join(chatDir(home, BOT), 'threads')
+    mkdirSync(old, { recursive: true })
+    const rec = (id: string) => JSON.stringify({ direction: 'in', text: `text ${id}`, ts: TS, id }) + '\n'
+    writeFileSync(join(old, 'main.jsonl'), rec('p1') + rec('p2'))
+    writeFileSync(join(botDir, 'placeholder'), '')
+    const h = new History({ botDir, lock: spyLock().lock })
+    expect((await importWebThreads(old, h)).copied).toEqual(['main'])
+    // The source then rolls: p1 p2 p3 go to an archive, a new live file starts with p4.
+    mkdirSync(join(old, 'main.archive'), { recursive: true })
+    writeFileSync(join(old, 'main.archive', '2026-12.jsonl'), rec('p1') + rec('p2') + rec('p3'))
+    writeFileSync(join(old, 'main.jsonl'), rec('p4'))
+    await importWebThreads(old, h)
+    const dest = join(botDir, 'history', 'web')
+    const ids = () => [...lines(join(dest, 'main.jsonl')), ...lines(join(dest, 'main.archive', '2026-12.jsonl'))].map(l => l.id).sort()
+    expect(ids()).toEqual(['p1', 'p2', 'p3', 'p4'])
+    expect(lines(join(dest, 'main.archive', '2026-12.jsonl')).map(l => l.id)).toEqual(['p3'])
+    const before = [readFileSync(join(dest, 'main.jsonl'), 'utf8'), readFileSync(join(dest, 'main.archive', '2026-12.jsonl'), 'utf8')]
+    expect(await importWebThreads(old, h)).toEqual({ copied: [], merged: [] })
+    expect([readFileSync(join(dest, 'main.jsonl'), 'utf8'), readFileSync(join(dest, 'main.archive', '2026-12.jsonl'), 'utf8')]).toEqual(before)
+    // An archive whose every line is already there is not written at all.
+    writeFileSync(join(old, 'main.archive', '2026-11.jsonl'), rec('p1') + rec('p2'))
+    await importWebThreads(old, h)
+    expect(existsSync(join(dest, 'main.archive', '2026-11.jsonl'))).toBe(false)
+    expect(ids()).toEqual(['p1', 'p2', 'p3', 'p4'])
+  })
 })

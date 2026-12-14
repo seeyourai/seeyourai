@@ -17,6 +17,7 @@ import { open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { cwdKeys, escapeCwd } from '../claude/transcript.ts'
 import { isEditLine, isDeleteLine } from '../channels/chat-edits.ts'
+import { listSegmentsSync, readSegmentMeta } from '../core/segments.ts'
 import {
   capText, matchesQuery, olderThan, mergeHistoryPage, transcriptLineItems, transcriptLineWanted, webLineItem,
   type HistoryCursor, type HistoryItem, type HistoryPage, type SourcePage,
@@ -202,12 +203,14 @@ interface FileSourceOpts {
   items(line: string, state: Map<string, unknown>): HistoryItem[]
   /** Before reading back from `end`: look at the lines after it (web edits and deletes, which come after their message). */
   after?(fh: FileHandle, end: number, size: number, state: Map<string, unknown>, budget: Budget): Promise<void>
+  /** Times the file's lines lie between, when they are known without reading it (an archive's meta file). */
+  bounds?(): Promise<{ lowerMs: number; upperMs: number }>
 }
 
 function fileSource(o: FileSourceOpts): HistorySourceSpec {
   return {
     id: o.id,
-    bounds: () => fileBounds(o.path),
+    bounds: o.bounds ?? (() => fileBounds(o.path)),
     async read(before, want, q, budget) {
       let fh: FileHandle
       try {
@@ -275,62 +278,102 @@ function webFold(rec: unknown, state: Map<string, unknown>): boolean {
   return false
 }
 
+/** Looks through bytes [from, stop) of `path` for edit and delete lines and folds them into `state`. */
+async function foldChanges(fh: FileHandle, from: number, stop: number, state: Map<string, unknown>, budget: Budget): Promise<void> {
+  let pos = from
+  let carry = Buffer.alloc(0)
+  while (pos < stop && budget.left > 0) {
+    const n = Math.min(CHUNK_BYTES, stop - pos)
+    const buf = Buffer.allocUnsafe(n)
+    const { bytesRead } = await fh.read(buf, 0, n, pos)
+    if (bytesRead <= 0) break
+    budget.left -= bytesRead
+    pos += bytesRead
+    const data = carry.length ? Buffer.concat([carry, buf.subarray(0, bytesRead)]) : buf.subarray(0, bytesRead)
+    let at = 0
+    for (let nl = data.indexOf(0x0a); nl >= 0; nl = data.indexOf(0x0a, at)) {
+      const line = data.subarray(at, nl)
+      at = nl + 1
+      if (!line.includes('"kind":"edit"') && !line.includes('"kind":"delete"')) continue
+      try { webFold(JSON.parse(line.toString('utf8')), state) } catch { /* a partial line */ }
+    }
+    carry = Buffer.from(data.subarray(at))
+    if (carry.length > MAX_LINE_BYTES) carry = Buffer.alloc(0)
+  }
+}
+
+/**
+ * Every thread of a threads folder as sources: its live file, and each archive (<id>.archive/*.jsonl,
+ * lib/core/segments.ts) as a source of its own, so a page reads only the months it reaches. An
+ * archive's time bounds come from its meta file when that fits the archive (no read), else from its
+ * first and last lines. The edits and deletes for an archived message lie in later segments:
+ * every source looks through the segments after its own, within WEB_AFTER_MAX in all.
+ */
 export async function webThreadSources(threadsDir: string, hidden: ReadonlySet<string>): Promise<HistorySourceSpec[]> {
   let names: string[]
   try {
-    names = (await readdir(threadsDir)).filter(f => f.endsWith('.jsonl'))
+    names = await readdir(threadsDir)
   } catch {
     return []
   }
+  const threads = [...new Set(names.filter(f => f.endsWith('.jsonl') || f.endsWith('.archive')).map(f => f.replace(/\.(jsonl|archive)$/, '')))]
   const out: HistorySourceSpec[] = []
-  for (const f of names) {
-    const thread = f.slice(0, -'.jsonl'.length)
+  for (const thread of threads) {
     if (hidden.has(thread)) continue
-    const path = join(threadsDir, f)
-    let st
-    try { st = await stat(path) } catch { continue }
-    if (!st.isFile() || st.size === 0) continue
-    out.push(fileSource({
-      path,
-      id: `web:${thread}`,
-      items(line, state) {
-        let rec: unknown
-        try { rec = JSON.parse(line) } catch { return [] }
-        if (webFold(rec, state)) return []
-        const it = webLineItem(rec, thread)
-        if (!it || it.direction !== 'in') return it ? [it] : []
-        const id = (rec as { id: string }).id
-        if (state.has(`del ${id}`)) return []
-        const edited = state.get(`edit ${id}`)
-        return [typeof edited === 'string' ? { ...it, text: capText(edited) } : it]
-      },
-      async after(fh, end, size, state, budget) {
-        // Edits and deletes are appended later than their message: look through what comes after the page's start.
-        const stop = Math.min(size, end + WEB_AFTER_MAX)
-        let pos = end
-        let carry = Buffer.alloc(0)
-        while (pos < stop && budget.left > 0) {
-          const n = Math.min(CHUNK_BYTES, stop - pos)
-          const buf = Buffer.allocUnsafe(n)
-          const { bytesRead } = await fh.read(buf, 0, n, pos)
-          if (bytesRead <= 0) break
-          budget.left -= bytesRead
-          pos += bytesRead
-          const data = carry.length ? Buffer.concat([carry, buf.subarray(0, bytesRead)]) : buf.subarray(0, bytesRead)
-          let from = 0
-          for (let nl = data.indexOf(0x0a); nl >= 0; nl = data.indexOf(0x0a, from)) {
-            const line = data.subarray(from, nl)
-            from = nl + 1
-            if (!line.includes('"kind":"edit"') && !line.includes('"kind":"delete"')) continue
-            try { webFold(JSON.parse(line.toString('utf8')), state) } catch { /* a partial line */ }
+    const live = join(threadsDir, `${thread}.jsonl`)
+    // The segments with something in them, oldest first (the live file last).
+    const segs: { path: string; archive: boolean }[] = []
+    for (const path of listSegmentsSync(live)) {
+      try { const st = await stat(path); if (st.isFile() && st.size > 0) segs.push({ path, archive: path !== live }) } catch { /* no live file yet */ }
+    }
+    segs.forEach((seg, i) => {
+      const later = segs.slice(i + 1).map(x => x.path)
+      out.push(fileSource({
+        path: seg.path,
+        id: seg.archive ? `web:${thread}:${basename(seg.path, '.jsonl')}` : `web:${thread}`,
+        ...(seg.archive ? { bounds: () => archiveBounds(seg.path) } : {}),
+        items(line, state) {
+          let rec: unknown
+          try { rec = JSON.parse(line) } catch { return [] }
+          if (webFold(rec, state)) return []
+          const it = webLineItem(rec, thread)
+          if (!it || it.direction !== 'in') return it ? [it] : []
+          const id = (rec as { id: string }).id
+          if (state.has(`del ${id}`)) return []
+          const edited = state.get(`edit ${id}`)
+          return [typeof edited === 'string' ? { ...it, text: capText(edited) } : it]
+        },
+        async after(fh, end, size, state, budget) {
+          // Edits and deletes are appended later than their message: look through what comes after the page's start,
+          // and on through the segments after this one.
+          let room = WEB_AFTER_MAX
+          const stop = Math.min(size, end + room)
+          await foldChanges(fh, end, stop, state, budget)
+          room -= stop - end
+          for (const path of later) {
+            if (room <= 0 || budget.left <= 0) break
+            let h: FileHandle
+            try { h = await open(path, 'r') } catch { continue }
+            try {
+              const n = Math.min((await h.stat()).size, room)
+              await foldChanges(h, 0, n, state, budget)
+              room -= n
+            } finally { await h.close().catch(() => {}) }
           }
-          carry = Buffer.from(data.subarray(from))
-          if (carry.length > MAX_LINE_BYTES) carry = Buffer.alloc(0)
-        }
-      },
-    }))
+        },
+      }))
+    })
   }
   return out
+}
+
+/** An archive's times from its meta file (nothing read from the archive), else from its own lines. */
+async function archiveBounds(path: string): Promise<{ lowerMs: number; upperMs: number }> {
+  const meta = readSegmentMeta(path)
+  const lowerMs = meta?.firstTs ? Date.parse(meta.firstTs) : NaN
+  const upperMs = meta?.lastTs ? Date.parse(meta.lastTs) : NaN
+  if (Number.isFinite(lowerMs) && Number.isFinite(upperMs)) return { lowerMs, upperMs: Math.max(lowerMs, upperMs) }
+  return fileBounds(path)
 }
 
 // ------------------------------------------------------------------ transcripts
