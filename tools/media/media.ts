@@ -3,8 +3,7 @@
 // bun run media --list                what there is, and what is not made here
 // bun run media --check-churn [base]  pictures changed against base (origin/main) only in their bytes
 //
-// Each scene runs on made-up data (an example machine with made-up bots, or the docs' own buddy
-// demo), in headless Chrome, with the clock fixed. A new picture replaces the old only when it
+// Each scene runs on made-up data (an example machine with made-up bots), in headless Chrome, with the clock fixed. A new picture replaces the old only when it
 // looks different (lib/compare.ts); otherwise the old file is left as it is.
 
 import { copyFileSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,7 +23,7 @@ if (args[0] === '--check-churn') process.exit(checkChurn(REPO, args[1]) ? 1 : 0)
 if (args.includes('--list') || args.includes('-h') || args.includes('--help')) {
   let stage = ''
   for (const s of scenes) {
-    if (s.stage !== stage) console.log(`\n${(stage = s.stage)}: ${s.stage === 'docs' ? "the docs' buddy demo" : STAGES[s.stage].about}`)
+    if (s.stage !== stage) console.log(`\n${(stage = s.stage)}: ${STAGES[s.stage].about}`)
     console.log(`  ${s.file.padEnd(38)} ${s.about}`)
   }
   console.log('\nNot made here:')
@@ -44,7 +43,6 @@ const chosen = args.length ? scenes.filter(s => args.some(a => pick(a).includes(
 const { leaks, pathLeaks } = await import('../../examples/demo/kit/check.ts')
 const { launch, openPage, settle } = await import('./lib/browser.ts')
 const { NOW } = await import('./lib/clock.ts')
-const { serveDocs } = await import('./lib/docs-server.ts')
 const { cwebp, encodeWebp } = await import('./lib/encode.ts')
 const { MEDIA_DIR, startStage } = await import('./lib/stage.ts')
 cwebp() // fail before anything starts
@@ -104,17 +102,11 @@ try {
     let isStagePath: ((path: string) => boolean) | undefined
     let stop: () => void | Promise<void> = () => {}
     try {
-      if (name === 'docs') {
-        const d = serveDocs()
-        url = hostUrl = d.url
-        stop = d.stop
-      } else {
-        const st = await startStage(name as StageName)
-        url = st.url
-        hostUrl = `http://${STAGES[name as StageName].host}:${st.port}`
-        isStagePath = st.isHomePath
-        stop = st.stop
-      }
+      const st = await startStage(name as StageName)
+      url = st.url
+      hostUrl = `http://${STAGES[name as StageName].host}:${st.port}`
+      isStagePath = st.isHomePath
+      stop = st.stop
     } catch (e) {
       for (const s of here) failed.push(s.name)
       console.error(`${name}: ${(e as Error).message}`)

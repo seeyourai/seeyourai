@@ -59,7 +59,7 @@ async function eyebotVrm(): Promise<Uint8Array> {
 export const BUILT: Readonly<Record<string, () => Promise<Uint8Array | null>>> = {
   [UI_BUNDLE]: () => js('src/ui/main.tsx'),
   [UI_CSS]: tailwindCss,
-  [BUDDY_BUNDLE]: () => js('packages/buddy-sdk/src/three.ts'),
+  [BUDDY_BUNDLE]: () => js('src/ui/avatar/buddy-entry.ts'),
   [CANVAS_BUNDLE]: () => js('src/ui/canvas/a2ui-entry.tsx'),
   [HIGHLIGHT_BUNDLE]: () => js('src/ui/highlight-entry.ts'),
   [XTERM_BUNDLE]: () => js('src/ui/xterm-entry.ts'),

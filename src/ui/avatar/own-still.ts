@@ -1,5 +1,5 @@
 // The still of a bot's own avatar: one picture of its model, head and shoulders, made in this
-// browser with the same renderer the Talk page uses (packages/buddy-sdk), and kept by the daemon
+// browser with the same renderer the Talk page uses (Buddy SDK), and kept by the daemon
 // beside the model (PUT /api/bot/<bot>/avatar-still, lib/bot/avatar.ts). Every page then draws
 // it for the bot (BotPicture) instead of Eye-bot. Made once: right after a model is uploaded
 // (PicturePicker), and the first time a page shows a model that has none (BotAvatar).
@@ -20,7 +20,7 @@ const frame = () => new Promise<number>(r => requestAnimationFrame(r))
 
 /**
  * The head-and-shoulders square of a model drawn in a `size` px square canvas framed 'upper'
- * (packages/buddy-sdk three.ts): that framing shows the head (head bone to the top of the model,
+ * (buddysdk/three): that framing shows the head (head bone to the top of the model,
  * `above`) as about a third of the height, as 1.95 `above` with a margin of 1.6, so `above` is the
  * canvas height / 3.12. The square is the head with a little room over it and the shoulders under
  * it, centred on the head; in CSS px. Without a head bone, the middle of the canvas.

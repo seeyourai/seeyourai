@@ -1,6 +1,6 @@
 // bun tools/perf/buddy-idle.ts [--call] [--three=<path to a three.ts>] [--screenshot=<png>]
 //
-// What the live 3D buddy costs a page that is just open: the renderer (packages/buddy-sdk/src/three.ts, or the file
+// What the live 3D buddy costs a page that is just open: the renderer (buddysdk/three, or the file
 // given) draws a built-in sample buddy in chrome-headless-shell (software WebGL, nothing off loopback). It reads the
 // page's CPU (CDP TaskDuration) and WebGL draw calls over three windows: right after it appears, after it has been
 // quiet for 25 s, and while it talks. Then it hides the page and counts again. Software WebGL draws only ~6-10 frames a second whatever the loop asks, so read frames rendered against the full-speed (talking) row, and the animation-frame callbacks for what the loop does itself. Everything drawn is made up.
@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const arg = (n: string) => process.argv.find(a => a.startsWith(`--${n}=`))?.slice(n.length + 3)
-const three = resolve(arg('three') ?? new URL('../../packages/buddy-sdk/src/three.ts', import.meta.url).pathname)
+const three = resolve(arg('three') ?? Bun.resolveSync('buddysdk/three', import.meta.dir))
 const shot = arg('screenshot')
 const dir = mkdtempSync(join(tmpdir(), 'syai-buddy-idle-'))
 try {

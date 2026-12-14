@@ -1,10 +1,10 @@
 // A bot's colour from its name (src/ui/avatar/avatar-color.ts), and the colour math under it
-// (packages/buddy-sdk/src/color.ts): the same name always gives the same colour, names spread
+// (Buddy SDK's colour maths): the same name always gives the same colour, names spread
 // round the whole wheel, and the default avatar stays readable in every colour.
 
 import { describe, expect, test } from 'bun:test'
 import { avatarColors, avatarHue, EYEBOT_ACCENTS } from '../src/ui/avatar/avatar-color.ts'
-import { GREY_CHROMA, hexToRgb, rgbToHex, toOklch, turnHue, turnHueHex, type Rgb } from '../packages/buddy-sdk/src/color.ts'
+import { GREY_CHROMA, hexToRgb, rgbToHex, toOklch, turnHue, turnHueHex, type Rgb } from 'buddysdk'
 import { EYEBOT_ACCENTS as MODEL_ACCENTS } from '../examples/buddies/eyebot/make.ts'
 
 /** WCAG contrast of two colours. */

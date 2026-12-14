@@ -53,7 +53,7 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 
 - [App talk API](app-talk-api.md): let your own app talk to an agent
 - [Talk SDK](talk-sdk.md): hold to talk, live talk and typing, from an app
-- [Buddy SDK](buddy-sdk.md): a 3D buddy that listens, thinks and talks along, live in the page
+- [Buddy SDK](buddy-sdk.md): what draws the 3D avatar on the Talk page, and where it lives
 - [Live talk primitives](live-talk.md): the hands-free loop under the talk SDK
 - [Talk journal](talk-journal.md): short notes of finished web chats, for agents that clear their context
 - [Canvas](CANVAS.md): a pane beside the chat that the agent fills, and whose taps come back to it

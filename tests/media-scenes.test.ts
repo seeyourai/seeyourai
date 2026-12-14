@@ -36,7 +36,7 @@ describe('bun run media: the scenes', () => {
   })
 
   test('every scene runs on a stage that exists, and no scene has another stage\'s name', () => {
-    expect(scenes.filter(s => s.stage !== 'docs' && !(s.stage in STAGES)).map(s => s.name)).toEqual([])
+    expect(scenes.filter(s => !(s.stage in STAGES)).map(s => s.name)).toEqual([])
     // A name a scene could be picked by: a stage and a scene of another stage must not collide.
     const stageNames = new Set(Object.keys(STAGES))
     expect(scenes.filter(s => stageNames.has(s.name) && s.stage !== s.name).map(s => s.name)).toEqual([])

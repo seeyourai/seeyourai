@@ -71,7 +71,7 @@ const RULES_MD = [
 /** arg 'own-avatar': each bot's picture (BOT_PICTURE); helperbot's avatar is its own model. */
 const OWN_PICTURES: Record<string, string> = { alphabot: 'avatar', betabot: 'emoji:🦊:amber', gammabot: 'text:GB:teal', helperbot: 'avatar' }
 
-/** The skeleton buddy (examples/buddies/skeleton) as .vrm bytes. Its exporter wants FileReader, which Bun has not: a stand-in, as ui-built.ts does for Eye-bot. */
+/** The skeleton buddy (Buddy SDK's examples/skeleton) as .vrm bytes. Its exporter wants FileReader, which Bun has not: a stand-in, as ui-built.ts does for Eye-bot. */
 async function skeletonVrm(): Promise<Uint8Array> {
   const g = globalThis as { FileReader?: unknown }
   if (!('FileReader' in g)) {
@@ -81,7 +81,7 @@ async function skeletonVrm(): Promise<Uint8Array> {
       readAsArrayBuffer(b: Blob) { void b.arrayBuffer().then(r => { this.result = r; this.onloadend?.() }) }
     }
   }
-  const make = await import('../../../examples/buddies/skeleton/make.ts')
+  const make = await import('../../../node_modules/buddysdk/examples/skeleton/make.ts')
   return new Uint8Array(await make.makeSkeletonBuddy())
 }
 

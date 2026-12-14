@@ -9,7 +9,7 @@ import { avatarColors } from './avatar-color.ts'
 import { BotAvatar, type AvatarShown } from './BotAvatar.tsx'
 import { botPictureOf, picturesVersion, subscribePictures } from '../bot-identity.ts'
 import { ownStillUrl, STILL_FRAMES, STILLS_URL, stillFor } from '../bot-picture.ts'
-import type { TalkEvents } from '../../../packages/buddy-sdk/src/talk.ts'
+import type { TalkEvents } from 'buddysdk'
 
 /** Which kind of avatar a page draws: the 3D one only while a live call is on. */
 export const avatarMode = (live: boolean): 'live' | 'still' => (live ? 'live' : 'still')
