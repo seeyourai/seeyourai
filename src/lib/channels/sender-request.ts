@@ -16,7 +16,7 @@ export interface SenderCtx {
   /** The session's level as the gate derived it (lib/access/gate); read for the owner's person record. */
   scope?: string
   /** The person the gate derived for a member's session (lib/access/gate); never from the request. */
-  person?: { id: string; name: string }
+  person?: { id: string; name: string; /** The person's agents that are still the same agents (BOT_ID matches), as the gate worked them out. */ agents?: readonly string[] }
 }
 
 /** What the session record says: the name, and how it got in. An approved device's record names it first. */
@@ -71,7 +71,8 @@ export async function senderOf(req: Request, ctx: SenderCtx, state: AuthState, d
           // Set here from the person record only: the page and the relay header never carry it.
           if (p.role === 'member') {
             out.trust = p.trust === 'full' ? 'full' : 'talk'
-            const agents = parsePersonAgents(p.agents.map(a => a.name))
+            // The gate's list: only agents whose BOT_ID still matches (an agent made again under the same name is not one of theirs).
+            const agents = parsePersonAgents(ctx.person?.agents ? [...ctx.person.agents] : [])
             if (agents) out.agents = agents
           }
         }
