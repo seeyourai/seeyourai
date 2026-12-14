@@ -79,7 +79,7 @@ export interface ChatMessage {
   /** Timestamp of the latest edit, when the person edited their message. Absent = never edited. */
   edited?: string
   /** A clone's thread only (lib/jobs/clone-chat.ts): a side message between the clone and its original, not a bubble. Absent = a normal message. */
-  side?: 'to-original' | 'from-original'
+  side?: 'to-original' | 'from-original' | 'note'
   /** On a 'to-original' side message: the clone asked a question and is blocked until it is answered. */
   ask?: true
 }

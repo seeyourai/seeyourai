@@ -105,9 +105,9 @@ export const scenes: Scene[] = [
       ] },
     },
   }),
-  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-thread-sides-${kind}`, `A clone's thread with three parties (${kind}): the owner and the clone as normal bubbles, and the clone and its original (helperbot) as compact side rows, "Asked helperbot" and "helperbot answered", with the clone's reply after`, 'chat-ticks', {
+  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-thread-sides-${kind}`, `A clone's thread with three parties (${kind}): the owner and the clone as normal bubbles, and the clone and its original (helperbot) as compact tinted rows, "Asked helperbot" and "helperbot answered", the clone's bubble tinted with a clone pill, a quiet progress note, and the clone's reply after`, 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [...size],
-    ready: `!!document.querySelector('[data-testid="clone-task"]') && document.querySelectorAll('[data-testid="clone-side-row"]').length === 1 && !!document.querySelector('[data-testid="clone-avatar"]')`,
+    ready: `!!document.querySelector('[data-testid="clone-task"]') && document.querySelectorAll('[data-testid="clone-side-row"]').length === 3 && !!document.querySelector('[data-testid="clone-avatar"]')`,
     answer: {
       '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES,
       '**/api/chat/helperbot/threads/i-3f9a1c20*': { messages: [
@@ -115,6 +115,7 @@ export const scenes: Scene[] = [
         { id: 'c2', direction: 'out', ts: '2026-12-02T14:43:00Z', text: 'On it. I need helperbot to confirm the seed order first.' },
         { id: 'c3', direction: 'out', ts: '2026-12-02T14:43:30Z', side: 'to-original', ask: true, text: 'Did the seed order include the Roma tomatoes, or only the cherry ones?' },
         { id: 'c4', direction: 'out', ts: '2026-12-02T14:46:00Z', side: 'from-original', text: 'The order had both: two packets of Roma and one of cherry.' },
+        { id: 'c4b', direction: 'out', ts: '2026-12-02T14:46:30Z', side: 'note', text: 'r2 seed order checked: Roma x2, cherry x1, gate ok' },
         { id: 'c5', direction: 'out', ts: '2026-12-02T14:47:00Z', text: 'Thanks to helperbot, I can say you have both. I will put Roma in the two sunny beds.' },
       ] },
     },

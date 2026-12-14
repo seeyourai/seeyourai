@@ -365,7 +365,7 @@ describe('its tools, through the bridge folder', () => {
     const id = r.instance.id
     expect((await via(f, id, { tool: 'note', text: 'halfway there' })).ok).toBe(true)
     expect(JSON.stringify((await loadBoard(f.agentDir, 'helperbot')).tasks.find(t => t.id === r.instance.card?.id))).toContain('halfway there')
-    expect((await readThread(f.home, 'helperbot', id)).map(m => m.text)).toContain('halfway there')
+    expect((await readThread(f.home, 'helperbot', id)).find(m => m.text === 'halfway there')).toMatchObject({ side: 'note', direction: 'out' })
 
     const asked = await via(f, id, { tool: 'ask', question: 'which port?' })
     expect(asked).toMatchObject({ ok: true, question: 'q1' })
@@ -375,7 +375,7 @@ describe('its tools, through the bridge folder', () => {
     await f.svc.tick()
     expect(await via(f, id, { tool: 'wait', question: 'q1', waitS: 0 })).toMatchObject({ ok: true, answered: true, answer: '8080' })
     // The thread tells the three parties apart: the question and the original's answer are side rows, not bubbles to the owner.
-    const sides = (await readThread(f.home, 'helperbot', id)).filter(m => m.side)
+    const sides = (await readThread(f.home, 'helperbot', id)).filter(m => m.side && m.side !== 'note')
     expect(sides.map(m => [m.side, m.text, m.ask])).toEqual([['to-original', 'which port?', true], ['from-original', '8080', undefined]])
     expect(sides.every(m => m.direction === 'out' && !/the job/.test(m.text))).toBe(true)
 

@@ -259,7 +259,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   const cardNote = (i: Instance, text: string) => i.card ? cardAct(i, { action: 'note', id: i.card.id, text }) : Promise.resolve()
   /** One line in the instance's thread, as the instance speaking. */
   /** A side message in the clone's thread: the clone and its original, shown as a compact row, never as a bubble to the owner. */
-  const side1 = (i: Instance, side: 'to-original' | 'from-original', text: string, ask = false) => appendSide(o.home, i.agent, i.thread, side, text, ask).catch(e => log(`${i.id}: thread: ${e instanceof Error ? e.message : String(e)}`))
+  const side1 = (i: Instance, side: 'to-original' | 'from-original' | 'note', text: string, ask = false) => appendSide(o.home, i.agent, i.thread, side, text, ask).catch(e => log(`${i.id}: thread: ${e instanceof Error ? e.message : String(e)}`))
   const say1 = (i: Instance, text: string) => appendMessage(o.home, i.agent, i.thread, 'out', text).catch(e => log(`${i.id}: thread: ${e instanceof Error ? e.message : String(e)}`))
 
   /** The card: on the agent's own board, in In Progress when the board has it. */
@@ -578,7 +578,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         else await cardNote(cur, `Mailed ${r.to}: ${oneLine(c.subject || c.body).slice(0, 200)}`)
         return { ok: true, sent: r.to, id: r.id }
       }
-      case 'note': await cardNote(cur, c.text); await say1(cur, c.text); lastNote.set(cur.id, c.text.trim()); return { ok: true }
+      case 'note': await cardNote(cur, c.text); await side1(cur, 'note', c.text); lastNote.set(cur.id, c.text.trim()); return { ok: true }
       case 'reply': {
         // The Stop hook says which Claude Code session this clone is, so its spend is told from the agent's (board-usage-turns.ts).
         if (c.session && cur.sessionId !== c.session) await serial(async () => { const fresh = (await read(cur.id)) ?? cur; fresh.sessionId = c.session; await save(fresh) }).catch(() => {})
@@ -663,7 +663,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           const sideNote = secret ? null : sideFromJobNote(full, inst.agent)
           if (sideNote) await side1(inst, sideNote.side, capThreadText(sideNote.text), sideNote.ask)
           else if (!secret && /^Clone \S+ mailed \S+/.test(t)) { /* mail to someone else: on the card only */ }
-          else await say1(inst, secret ? 'A note that looked like it held a secret was not shown.' : capThreadText(full))
+          else await side1(inst, 'note', secret ? 'A note that looked like it held a secret was not shown.' : capThreadText(full))
           notes.push(secret ? 'A note that looked like it held a secret was not written.' : t.slice(0, 600))
         }
         else if (ev.type === 'link') await cardAct(inst, { action: 'link', id: inst.card?.id ?? '', url: ev.url, label: ev.label ?? `instance ${inst.id}` })

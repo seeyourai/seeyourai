@@ -2,7 +2,7 @@
 // Pure: a message list in, plain lines out. A clone's words are data, so each is cut to one short line of plain text.
 
 /** The part of a thread line this needs (commands/chat.ts ChatMessage). */
-export interface CloneLogMessage { direction: 'in' | 'out'; text: string; ts: string; side?: 'to-original' | 'from-original'; ask?: true; person?: string }
+export interface CloneLogMessage { direction: 'in' | 'out'; text: string; ts: string; side?: 'to-original' | 'from-original' | 'note'; ask?: true; person?: string }
 
 export const LOG_DEFAULT = 20
 export const LOG_MAX = 200
@@ -17,6 +17,7 @@ const oneLine = (s: string, max: number): string => {
 /** Who said it: the person (`you`, or their name), the clone, or the original on a side message. */
 export function cloneSpeaker(m: CloneLogMessage, clone: string, original: string): string {
   if (m.side === 'to-original') return `${clone} to ${original}${m.ask ? ' (question)' : ''}`
+  if (m.side === 'note') return `${clone} (note)`
   if (m.side === 'from-original') return `${original} to ${clone}`
   return m.direction === 'in' ? (m.person || 'owner') : clone
 }

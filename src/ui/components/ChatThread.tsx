@@ -176,7 +176,7 @@ export interface ChatThreadProps {
   /** Labels for the two sides. */
   youLabel?: string
   botLabel?: string
-  /** A clone's thread: its messages carry a clone badge on the agent's picture, and the original's (answers, steers) show as messages from the original. */
+  /** A clone's thread: its messages carry a clone badge on the agent's picture, in a tinted bubble with a clone pill; the original's (answers, steers) and its own notes are quiet rows, never bubbles. */
   clone?: { original: string; originalLabel: string }
   /** Called with the new line's id (and the text sent) after a successful send/attach. */
   onSent?: (id: string, text: string) => void
@@ -894,7 +894,7 @@ function MessageRow({
   // A message the person sent from a card's page starts with a line naming the card: a chip, not text.
   const about = line.direction === 'in' ? parseAbout(text) : null
   return (
-    <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}${found ? ' chat-hit' : ''}`} data-state={pending?.state} data-line-id={line.id}>
+    <div className={`chat-row ${line.direction}${cloneBadge && line.direction === 'out' ? ' clone-voice' : ''}${canReact ? ' reactable' : ''}${found ? ' chat-hit' : ''}`} data-state={pending?.state} data-line-id={line.id}>
       {line.direction === 'out' && (cloneBadge
         ? <span className="relative mr-2 mt-0.5 shrink-0 self-start" data-testid="clone-avatar"><BotPicture bot={bot} size="sm" /><span className="absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full bg-background ring-1 ring-border" title="Clone"><CopyIcon className="size-2.5 text-muted-foreground" aria-hidden="true" /></span><span className="sr-only">clone</span></span>
         : <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />)}
@@ -919,7 +919,7 @@ function MessageRow({
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links}
               markdown={line.direction === 'out'} fromAgent={line.direction === 'out' ? botLabel : undefined} />}
             <div className="chat-meta tiny faint">
-              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} person={(line as { person?: unknown }).person} personId={(line as { person_id?: unknown }).person_id} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{isWaiting ? (
+              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} person={(line as { person?: unknown }).person} personId={(line as { person_id?: unknown }).person_id} />}{line.direction === 'in' ? youLabel : <>{cloneBadge && <span className="clone-pill" data-testid="clone-pill">clone</span>}{botLabel}</>}{line.from_host ? ` via ${line.from_host}` : ''}{isWaiting ? (
                 <> · <span className="chat-waiting-meta inline-flex items-center gap-1" data-testid="chat-waiting-meta"><ClockIcon aria-hidden="true" className="chat-clock size-3" /><span>{stateWord(pending!)}</span></span></>
               ) : pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.edited ? <span className="chat-edited"> · edited</span> : null}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
             </div>
@@ -1596,12 +1596,7 @@ function ChatThreadBody({
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
           if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} />
           const l = r.line!
-          if (l.side === 'from-original' && clone) {
-            return <MessageRow key={r.key} bot={clone.original} line={l} text={lineText(l)} reactions={undefined} canReact={false} picking={false} links={links}
-              canReply={false} canEdit={false} canDelete={false} youLabel={youLabel} botLabel={clone.originalLabel}
-              onRetry={() => {}} onDiscard={() => {}} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} onReact={() => {}} onPicker={() => {}} />
-          }
-          if (l.side) return <CloneSideRow key={r.key} original={bot} side={l.side} ask={l.ask === true} text={lineText(l)} time={timeOf(l.ts)} />
+          if (l.side) return <CloneSideRow key={r.key} original={clone?.original ?? bot} clone={clone ? botLabel : undefined} side={l.side} ask={l.ask === true} text={lineText(l)} time={timeOf(l.ts)} />
           const decision = l.direction === 'out' ? parseDecision(l.decision) : null
           if (decision) {
             return (
