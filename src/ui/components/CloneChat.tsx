@@ -2,13 +2,13 @@
 // the clone (the instance say route); what it writes back shows in order. It always says it is a CLONE of its agent: the header, the badge and
 // the name its messages carry. End clone is in the ⋯ menu (the owner's).
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { EllipsisIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { useChatThread } from '../useChatThread.ts'
 import { botTabHref, taskHref } from '../bot-tabs.ts'
-import { cloneName, cloneSpeaker } from '../clones.ts'
+import { CLONE_ENDED_NOTE, cloneComposer, cloneName, cloneSpeaker } from '../clones.ts'
 import { cloneComputer, computerHref } from '../computer-page.ts'
 import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { cloneTitle } from '../../lib/jobs/instance-title.ts'
@@ -30,6 +30,10 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const q = usePoll(() => api.instances(bot), 5000, [bot, id])
   const clone = q.data?.instances.find(i => i.id === id)
   const owner = q.data?.isOwner === true
+  // Polls in a row that read the list but did not have this clone: the box goes only after it stays out (see cloneComposer).
+  const seen = useRef<{ data: unknown; misses: number }>({ data: null, misses: 0 })
+  if (q.data !== seen.current.data) seen.current = { data: q.data, misses: q.data && !clone ? seen.current.misses + 1 : 0 }
+  const composerState = cloneComposer({ loaded: !!q.data, clone, misses: seen.current.misses })
   const t = useChatThread(bot, id, false)
   const lines = useMemo(() => t.lines.filter(line => line.direction !== 'out' || !isCloneDiagnostic(line.text)), [t.lines])
   const waiting = clone ? waitingOnOriginal(lines, bot) : null
@@ -94,7 +98,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
           ))}
         </div>
       )}
-      {q.data && !clone && <p className="m-0 text-sm text-muted-foreground" role="status" data-testid="clone-gone">This clone has ended. Its messages are below.</p>}
+      {composerState === 'ended' && <p className="m-0 text-sm text-muted-foreground" role="status" data-testid="clone-gone">{CLONE_ENDED_NOTE}</p>}
       {t.error && <ErrorBox error={t.error} />}
       {owner && clone && view === 'terminal' && <CloneTerminal id={id} {...(clone.on ? { computer: computerLabel(clone.on) } : {})} />}
       <div className={view === 'terminal' && owner && clone ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
@@ -106,13 +110,13 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         composer
         sender={sender}
         history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: t.seenAt }}
-        readOnly={!clone}
+        readOnly={composerState === 'ended'}
         composerNote={waiting ? <WaitingOnOriginal text={waiting} /> : undefined}
         youLabel="you"
         botLabel={cloneSpeaker({ agent: bot, id })}
-        {...(clone ? { clone: { original: bot, originalLabel: bot } } : {})}
+        {...(composerState === 'show' ? { clone: { original: bot, originalLabel: bot } } : {})}
         fit
-        emptyText={clone ? 'Nothing from this clone yet. Say hello.' : 'No saved messages from this clone.'}
+        emptyText={composerState === 'show' ? 'Nothing from this clone yet. Say hello.' : 'No saved messages from this clone.'}
       />
       </div>
       <Dialog open={ending} onOpenChange={o => { if (!busy) setEnding(o) }}>

@@ -494,6 +494,23 @@ describe('events reach the instance in full, with the job card rules', () => {
     expect(thread).toContain('looked like it held a secret')
   })
 
+  test('a remote clone\'s message keeps its line breaks, lists and table, and a long one is not cut at the old cap', async () => {
+    const p = await primary()
+    const r = await p.svc.start({ agent: 'helperbot', task: 'sort notes', on: 'worker-box' } as never)
+    if (!r.ok) throw new Error(r.error)
+    const c = (await p.jobs.claimNext('worker-box', 0, 1, NEW))!
+    const md = '## Merged since noon\n\n- first item\n- second item\n\n| PR | State |\n|---|---|\n| #1 | merged |\n'
+    const long = `${'word '.repeat(1000)}the end`
+    await p.jobs.report(c.job.id, 'worker-box', c.jobKey, 1, [{ type: 'progress', text: md }, { type: 'note', text: `Update\n- a\n- b` }, { type: 'progress', text: long }])
+    await p.svc.end(r.instance.id, { by: 'the owner' })
+    const texts = (await readThread(p.home, 'helperbot', r.instance.thread)).map(m => m.text)
+    expect(texts).toContain(md.trim())
+    expect(texts).toContain('Update\n- a\n- b')
+    expect(texts).toContain(long.trim())
+    const board = JSON.stringify(await (await import('../src/lib/bot/board.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot'))
+    expect(board).toContain('## Merged since noon - first item')
+  })
+
   test('a failed start moves its card back and leaves no record', async () => {
     const p = await primary()
     const r = await p.svc.start({ agent: 'helperbot', task: 't', on: 'nobody-box' } as never)

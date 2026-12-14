@@ -13,6 +13,10 @@ export type StreamLine =
 
 const MAX_TEXT = 6000
 const cut = (s: string) => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s)
+/** What the model says to the person goes whole (Markdown, line breaks) up to this many characters: a clone's thread shows it. */
+const SAY_MAX = 20_000
+const SAY_CUT = '… (cut, full text in the clone log)'
+const say = (s: string) => (s.length > SAY_MAX ? `${s.slice(0, SAY_MAX - SAY_CUT.length)}${SAY_CUT}` : s)
 
 /** Web addresses in an answer, as card links (at most three; http and https only). */
 export function linksIn(text: string): JobEvent[] {
@@ -34,7 +38,7 @@ export function parseStreamLine(line: string): StreamLine {
     const events: JobEvent[] = []
     for (const c of Array.isArray(content) ? content : []) {
       const b = c as Record<string, unknown>
-      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) events.push({ type: 'progress', text: cut(b.text) })
+      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) events.push({ type: 'progress', text: say(b.text) })
       if (b.type === 'tool_use' && typeof b.name === 'string') events.push({ type: 'tool', text: b.name.slice(0, 80) })
     }
     return events.length ? { kind: 'events', events } : { kind: 'none' }
@@ -49,7 +53,7 @@ export function parseStreamLine(line: string): StreamLine {
   if (o.event === 'step_update') {
     const s = o.step_update as Record<string, unknown> | undefined
     if (s && typeof s === 'object' && s.step_type === 'agent_response' && typeof s.text_delta === 'string' && s.text_delta.trim()) {
-      return { kind: 'events', events: [{ type: 'progress', text: cut(s.text_delta) }] }
+      return { kind: 'events', events: [{ type: 'progress', text: say(s.text_delta) }] }
     }
     return { kind: 'none' }
   }

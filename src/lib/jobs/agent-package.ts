@@ -53,7 +53,8 @@ import { findCard, type BoardTask } from '../bot/board-model.ts'
 import type { JobPackage } from './run-record.ts'
 import { SKILLS_PLUGIN_NAME } from './job-command.ts'
 import type { PackagePart, PackageSkillView, PackageView } from './package-view-types.ts'
-import { RECENT_CHAT_PATH } from './recent-chat.ts'
+import { isUtf8 } from 'node:buffer'
+import { RECENT_CHAT, RECENT_CHAT_PATH } from './recent-chat.ts'
 import { badPackagePath, readTarGz, writeTarGz, type TarFile } from './package-tar.ts'
 
 export const PACKAGE_LIMITS = {
@@ -929,7 +930,7 @@ const CARD_FILE_RE = /^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*\.md$/
 const TOP = new Set(['manifest.json', 'AGENTS.md', 'WORKER.md', 'CLAUDE.md', 'card.md', 'mcp.json'])
 
 function allowedPath(p: string): boolean {
-  if (TOP.has(p)) return true
+  if (TOP.has(p) || p === RECENT_CHAT_PATH) return true
   const [top, name, ...rest] = p.split('/')
   if (top === 'cards') return rest.length === 0 && CARD_FILE_RE.test(name ?? '')
   if (top === 'memory') return rest.length === 0 && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.md$/.test(name ?? '')
@@ -1040,6 +1041,8 @@ export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: stri
     const l = listed.get(e.path)
     if (!allowedPath(e.path) || badPackagePath(e.path)) throw new PackageError(`the package has a file that does not belong in one: ${JSON.stringify(e.path.slice(0, 80))}`)
     if (!l || l.bytes !== e.data.length || l.sha256 !== sha256(e.data)) throw new PackageError(`${e.path} does not match its manifest entry`)
+    // The one context file a clone carries: small, and text only.
+    if (e.path === RECENT_CHAT_PATH && (e.data.length > RECENT_CHAT.maxBytes + 64 || e.data.includes(0) || !isUtf8(e.data))) throw new PackageError(`${e.path} must be plain text of at most ${RECENT_CHAT.maxBytes} bytes`)
     bytes += e.data.length
   }
   const dest = await realpath(o.destDir)

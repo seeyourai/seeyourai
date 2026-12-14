@@ -1,6 +1,16 @@
 /** Dashboard route for a clone's chat, shared by the board and the UI. */
 export const cloneHref = (agent: string, id: string): string => `/bot/${encodeURIComponent(agent)}/clone/${encodeURIComponent(id)}`
 
+/** The longest clone message kept whole in its thread (newlines and Markdown included). */
+export const THREAD_TEXT_MAX = 20_000
+const THREAD_CUT = '… (cut, full text in the clone log)'
+
+/** A clone's message for its thread: trimmed, newlines kept, cut only past THREAD_TEXT_MAX and then with a note saying so. */
+export function capThreadText(text: string, max = THREAD_TEXT_MAX): string {
+  const t = text.trim()
+  return t.length > max ? `${t.slice(0, max - THREAD_CUT.length).trimEnd()}${THREAD_CUT}` : t
+}
+
 /** Worker diagnostics that older versions saved as outgoing messages. */
 export function isCloneDiagnostic(text: string): boolean {
   return /^Claude Code \d+\.\d+\.\d+(?:[-+][\w.-]+)?$|^· [\w.-]+$/.test(text.trim())
