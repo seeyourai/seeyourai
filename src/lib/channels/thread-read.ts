@@ -25,6 +25,9 @@ import { foldThread, isMessageLine, isReactionLine, type FoldableMessage } from 
 import { isDeleteLine, isEditLine } from './chat-edits.ts'
 import { listSegments, parseSegmentMeta, segmentMetaPath, type SegmentMeta } from '../core/segments.ts'
 
+/** A folder whose mtime is younger than this is listed again rather than cached (racy mtime ticks). */
+const RACY_MS = 2000
+
 const NL = 10
 
 /** A change to a message, kept in the overlay: a reaction or delete line itself (small), or where an edit line lies. */
@@ -212,7 +215,9 @@ export class ThreadReader {
     const hit = mtimeMs === null ? undefined : this.listings.get(dir)
     if (hit && hit.mtimeMs === mtimeMs) return hit.names
     const names = await list(dir)
-    if (mtimeMs !== null) {
+    // A folder changed within the last couple of seconds may change again inside the same mtime tick
+    // (1-2 s on some filesystems), so a listing taken now is not kept: it could hide a new archive.
+    if (mtimeMs !== null && Date.now() - mtimeMs >= RACY_MS) {
       if (this.listings.size >= 256) this.listings.clear()
       this.listings.set(dir, { mtimeMs, names })
     }

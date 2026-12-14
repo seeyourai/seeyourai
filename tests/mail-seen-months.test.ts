@@ -26,8 +26,15 @@ describe('findSeen on a big seen/', () => {
     const s = seen('demo-bot')
     await put(s, 'a', T('2026-09-01T00:00:00Z'))
     await put(join(s, '2026-11'), 'b', T('2026-11-05T00:00:00Z'))
+    const settle = (d: string, ago = 10_000) => utimes(d, new Date(Date.now() - ago), new Date(Date.now() - ago))
     let lists = 0
     const list = (d: string) => { lists++; return seenMonths(d) }
+    // Just changed: a listing is not kept, so a second change in the same mtime tick cannot hide a folder.
+    findSeen(s, `${T('2026-12-01T00:00:00Z')}-n0.json`, list)
+    findSeen(s, `${T('2026-12-01T00:00:00Z')}-n0.json`, list)
+    expect(lists).toBe(2)
+    lists = 0
+    await settle(s)
     for (const id of ['n1', 'n2', 'n3']) expect(findSeen(s, `${T('2026-12-01T00:00:00Z')}-${id}.json`, list)).toBeNull()
     expect(lists).toBe(1)
     // A duplicate in its own month, or flat in seen/, is found without any listing.
@@ -36,6 +43,7 @@ describe('findSeen on a big seen/', () => {
     expect(lists).toBe(1)
     // A new month folder (seen/ changed) is seen on the next miss.
     await put(join(s, '2026-12'), 'c', T('2026-12-02T00:00:00Z') )
+    await settle(s, 5_000)
     expect(findSeen(s, `${T('2026-10-01T00:00:00Z')}-zz.json`, list)).toBeNull()
     expect(lists).toBe(2)
   })

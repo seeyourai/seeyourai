@@ -33,7 +33,8 @@ function cachedMonths(seen: string, list: (dir: string) => string[]): string[] {
   const hit = monthCache.get(seen)
   if (hit && hit.mtimeMs === mtimeMs) return hit.months
   const months = list(seen)
-  monthCache.set(seen, { mtimeMs, months })
+  // Not kept while seen/ changed in the last couple of seconds: a second change in the same mtime tick would go unseen.
+  if (Date.now() - mtimeMs >= 2000) monthCache.set(seen, { mtimeMs, months })
   return months
 }
 
