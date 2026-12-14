@@ -16,8 +16,8 @@ export function isCloneDiagnostic(text: string): boolean {
   return /^Claude Code \d+\.\d+\.\d+(?:[-+][\w.-]+)?$|^· [\w.-]+$/.test(text.trim())
 }
 
-/** Which way a side message goes in a clone's thread: the clone to its original, or the original to the clone. */
-export type CloneSide = 'to-original' | 'from-original'
+/** Which way a side message goes in a clone's thread: the clone to its original, the original to the clone, or the clone's own progress/card note (terse, not for the owner to read as chat). */
+export type CloneSide = 'to-original' | 'from-original' | 'note'
 
 /** A thread line, as far as the side rows need it. */
 export interface SideLine { side?: CloneSide; ask?: true }
@@ -25,6 +25,7 @@ export interface SideLine { side?: CloneSide; ask?: true }
 /** The side row's label, naming both: "Asked helperbot ↗" (a question), "Wrote to helperbot ↗" (a mail or proposal), "helperbot answered ↘". Never says "the job". */
 export function sideLabel(side: CloneSide, original: string, ask = false): string {
   if (side === 'from-original') return `${original} answered ↘`
+  if (side === 'note') return 'Note'
   return `${ask ? 'Asked' : 'Wrote to'} ${original} ↗`
 }
 
@@ -38,7 +39,7 @@ export function sidePreview(text: string, max = 90): string {
 export function waitingOnOriginal(lines: readonly SideLine[], original: string): string | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const s = lines[i]!.side
-    if (!s) continue
+    if (!s || s === 'note') continue // the clone's own progress notes say nothing about the question
     return s === 'to-original' && lines[i]!.ask ? `Waiting on ${original}'s answer` : null
   }
   return null

@@ -1159,7 +1159,7 @@ export interface ChatLine {
   /** Timestamp of the latest edit, when the person edited their message. Absent = never edited. */
   edited?: string
   /** A clone thread's side message between the clone and its original (see lib/jobs/clone-chat.ts). */
-  side?: 'to-original' | 'from-original'
+  side?: 'to-original' | 'from-original' | 'note'
   /** On a 'to-original' line: a question the clone is blocked on. */
   ask?: true
 }
