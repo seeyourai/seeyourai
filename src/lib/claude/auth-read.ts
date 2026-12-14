@@ -14,7 +14,7 @@ export async function readAuth(o: {
   botDir: string
   botCmd?: string | null
   env?: Record<string, string | undefined>
-  /** Claude Code's own folder; default CLAUDE_CONFIG_DIR or ~/.claude. Tests set it. */
+  /** Claude Code's own folder; default CLAUDE_CONFIG_DIR or ~/.claude. A caller reading for another user (a worker) passes that user's. */
   claudeHome?: string
   /** The seeyourai home, for the saved plan name. */
   home?: string

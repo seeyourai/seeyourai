@@ -1532,7 +1532,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // What paid for it, when this computer knows: the key it injected, or a plan sign-in. Nothing when unknown.
     const jobBilling: 'plan' | 'api-key' | undefined = sdk ? 'api-key'
       : harness !== 'claude' || resolved.ollama ? undefined
-        : await (d.authKind ?? (async () => (await readAuth({ botDir: join(d.home, 'worker'), env: d.env, home: d.home }).catch(() => null))?.kind))().catch(() => undefined)
+        : await (d.authKind ?? (async () => (await readAuth({ botDir: join(d.home, 'worker'), env: cmd.env, home: d.home, claudeHome: cmd.env.CLAUDE_CONFIG_DIR || join(d.userHome, '.claude') }).catch(() => null))?.kind))().catch(() => undefined)
     const plainOut: string[] = []
     let initSeen = false
     let guardWhy = ''
