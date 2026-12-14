@@ -3,16 +3,19 @@
 // Temp homes and invented agent names; clocks passed in.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dreamingPlan } from '../src/commands/built-in-dreaming.ts'
+import { dreamingPlan, noteDreamingPass } from '../src/commands/built-in-dreaming.ts'
 import { buildSchedulePrompt } from '../src/commands/run-schedule.ts'
 import { gatherScheduleRuns, gatherSchedules } from '../src/commands/schedules.ts'
 import { tickOne } from '../src/commands/tick.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { cronMatches } from '../src/lib/bot/cron.ts'
-import { DREAMING_NAME, DREAMING_PROMPT, dreamingSlots, dreamingState, ownDreamingSchedule } from '../src/lib/bot/built-in-dreaming.ts'
+import { DREAMING_NAME, DREAMING_PROMPT, dreamingNeeded, DREAMING_SKIP_WORDS, isDreamingCommit, dreamingSlots, dreamingState, ownDreamingSchedule } from '../src/lib/bot/built-in-dreaming.ts'
+import { readChecks } from '../src/lib/bot/schedule-check.ts'
+import { memoryInboxDir } from '../src/lib/bot/memory-inbox.ts'
 import { tickStamp } from '../src/lib/bot/schedule-file.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import { mkdtempSync } from './tmp'
@@ -211,5 +214,104 @@ describe('the Schedules list', () => {
     expect(entry.builtIn).toMatchObject({ enabled: true })
     expect(entry.last).toMatchObject({ outcome: 'error', error: 'Login expired · Please run /login' })
     expect(entry.counts.missed).toBe(0)
+  })
+})
+
+describe('the built-in check: skip a night when nothing changed', () => {
+  const SAT = new Date(2026, 11, 12, 3, 30) // a Saturday
+  const SUN = new Date(2026, 11, 13, 3, 30) // the weekly pass that always runs
+  const last = SAT.getTime() - 86_400_000
+  const commit = (at: number, subject = 'edit notes') => ({ at, subject })
+  const need = (o: Partial<Parameters<typeof dreamingNeeded>[0]>) => dreamingNeeded({ now: SAT, lastPass: last, commits: [], inboxNewest: null, ...o })
+
+  test('skips with the plain words when there is no new commit and the inbox is empty', () => {
+    expect(need({})).toEqual({ run: false, why: DREAMING_SKIP_WORDS })
+    expect(DREAMING_SKIP_WORDS).toContain('nothing had changed')
+    expect(need({ commits: [commit(last - 1000)] }).run).toBe(false)
+  })
+
+  test('runs when memory/ has a commit since the last pass', () => {
+    expect(need({ commits: [commit(last + 1000)] }).run).toBe(true)
+  })
+
+  test("the pass's own commits do not count", () => {
+    expect(isDreamingCommit('dreaming(nightly): merged 2, reindexed 5')).toBe(true)
+    expect(isDreamingCommit('edit notes')).toBe(false)
+    expect(need({ commits: [commit(last + 1000, 'dreaming(nightly): merged 2')] }).run).toBe(false)
+    expect(need({ commits: [commit(last + 1000, 'dreaming(nightly): merged 2'), commit(last + 2000)] }).run).toBe(true)
+  })
+
+  test('runs when the inbox has a note newer than the last pass, not for an old one', () => {
+    expect(need({ inboxNewest: last + 1000 }).run).toBe(true)
+    expect(need({ inboxNewest: last - 1000 }).run).toBe(false)
+  })
+
+  test('runs on Sunday even when nothing changed', () => {
+    expect(need({ now: SUN })).toMatchObject({ run: true, why: 'the weekly pass, which always runs' })
+  })
+
+  test('runs when it cannot tell: no record of a last pass, or no git history', () => {
+    expect(need({ lastPass: null }).run).toBe(true)
+    expect(need({ commits: null }).run).toBe(true)
+  })
+})
+
+describe('the tick with the built-in check', () => {
+  const git = (cwd: string, ...a: string[]) => spawnSync('git', ['-c', 'user.name=demo', '-c', 'user.email=demo@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8' })
+  const commitAt = (dir: string, file: string, subject: string, whenSec: number) => {
+    writeFileSync(join(dir, 'memory', file), `${subject}\n`)
+    git(dir, 'add', '-A')
+    const env = { ...process.env, GIT_AUTHOR_DATE: `${whenSec} +0000`, GIT_COMMITTER_DATE: `${whenSec} +0000` }
+    spawnSync('git', ['-c', 'user.name=demo', '-c', 'user.email=demo@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', subject], { cwd: dir, env, encoding: 'utf8' })
+  }
+  const cronOf = () => dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
+  const night = (day: number) => { const [m, h] = cronOf().split(' ').map(Number); return new Date(2026, 11, day, h!, m!, 0) }
+  const prepared = () => {
+    const s = setup()
+    git(s.dir, 'init', '-q')
+    return s
+  }
+
+  test('an unchanged agent is not woken and the Schedules tab says why', async () => {
+    const { home, dir } = prepared()
+    const t0 = night(11)
+    commitAt(dir, 'a.md', 'add a note', Math.floor(t0.getTime() / 1000) - 3600)
+    noteDreamingPass(home, 'helperbot', t0.getTime())
+    commitAt(dir, 'b.md', 'dreaming(nightly): merged 1', Math.floor(t0.getTime() / 1000) + 60)
+    const r = await tickAt(home, night(12))
+    expect(r.fired).toEqual([])
+    expect(r.logs.some(l => l.includes('skipped') && l.includes('nothing had changed'))).toBe(true)
+    expect(readChecks(home, 'helperbot').filter(c => c.schedule === DREAMING_NAME).map(c => c.state)).toEqual(['nothing'])
+    const e = (await gatherSchedules({ seeyouraiHome: home, includeDeclared: true, hasSession: async () => true, now: new Date(2026, 11, 12, 12, 0) }))[0]!.schedules.find(s => s.name === DREAMING_NAME)!
+    expect(e.check!.words).toContain('nothing had changed')
+  })
+
+  test('a memory commit, or a new inbox note, wakes it', async () => {
+    const a = prepared()
+    const t0 = night(11)
+    noteDreamingPass(a.home, 'helperbot', t0.getTime())
+    commitAt(a.dir, 'a.md', 'add a note', Math.floor(t0.getTime() / 1000) + 3600)
+    expect((await tickAt(a.home, night(12))).fired.map(f => f.name)).toEqual([DREAMING_NAME])
+
+    const b = prepared()
+    noteDreamingPass(b.home, 'helperbot', t0.getTime())
+    mkdirSync(memoryInboxDir(b.home, 'helperbot'), { recursive: true })
+    const note = join(memoryInboxDir(b.home, 'helperbot'), 'note.md')
+    writeFileSync(note, 'a note')
+    utimesSync(note, (t0.getTime() + 3_600_000) / 1000, (t0.getTime() + 3_600_000) / 1000)
+    expect((await tickAt(b.home, night(12))).fired.map(f => f.name)).toEqual([DREAMING_NAME])
+  })
+
+  test('the first night, a folder with no git, and Sunday all run; a run is recorded as the last pass', async () => {
+    const first = prepared()
+    expect((await tickAt(first.home, night(12))).fired.length).toBe(1)
+    // The pass was just handed over, and nothing changed since: the next night skips.
+    expect((await tickAt(first.home, night(14))).fired.length).toBe(0)
+    const noGit = setup()
+    noteDreamingPass(noGit.home, 'helperbot', night(11).getTime())
+    expect((await tickAt(noGit.home, night(12))).fired.length).toBe(1)
+    const sunday = prepared()
+    noteDreamingPass(sunday.home, 'helperbot', night(12).getTime())
+    expect((await tickAt(sunday.home, night(13))).fired.length).toBe(1)
   })
 })

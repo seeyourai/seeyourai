@@ -98,3 +98,40 @@ export function dreamingState(i: {
     : { agent: 'Off: turned off for this agent.', computer: "Off: the computer's default.", 'locked-down': 'Off: this agent is locked down. The owner can turn it on.' }[why as 'agent' | 'computer' | 'locked-down']
   return { enabled, why, note: note! }
 }
+
+/** What the night's check found: the pass runs, or it is skipped with the plain words for the Schedules tab. */
+export interface DreamingNeed {
+  run: boolean
+  /** Why, in plain words. */
+  why: string
+}
+
+/** The words a skipped night shows on the Schedules tab. */
+export const DREAMING_SKIP_WORDS = 'nothing had changed since the last pass, so no model was started'
+
+/** A commit made by the pass itself. It never counts as a change, or the pass would never skip. */
+export const isDreamingCommit = (subject: string): boolean => /^dreaming\b/i.test(subject.trim())
+
+/**
+ * The built-in `when:` check for the nightly pass. It ships with the framework, so it needs no owner approval,
+ * and it runs in the tick with no model. The pass runs when (a) memory/ has a commit that is not the pass's own
+ * since the last pass, (b) the auto-memory inbox has a note newer than the last pass, or (c) it is Sunday:
+ * once a week it runs whatever changed. When it cannot tell (no record of a last pass, or no git history), it runs.
+ */
+export function dreamingNeeded(i: {
+  now: Date
+  /** When the last pass was handed over (ms), or null when there is no record. */
+  lastPass: number | null
+  /** Commits of memory/ (commit time in ms, subject), or null when git could not say. */
+  commits: readonly { at: number; subject: string }[] | null
+  /** The newest note in the auto-memory inbox (ms), or null when it is empty. */
+  inboxNewest: number | null
+}): DreamingNeed {
+  if (i.now.getDay() === 0) return { run: true, why: 'the weekly pass, which always runs' }
+  if (i.lastPass === null) return { run: true, why: 'no record of a last pass' }
+  if (i.commits === null) return { run: true, why: 'the memory history could not be read' }
+  const last = i.lastPass
+  if (i.commits.some(c => c.at > last && !isDreamingCommit(c.subject))) return { run: true, why: 'memory/ changed since the last pass' }
+  if (i.inboxNewest !== null && i.inboxNewest > last) return { run: true, why: 'the auto-memory inbox has new notes' }
+  return { run: false, why: DREAMING_SKIP_WORDS }
+}

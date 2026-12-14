@@ -130,6 +130,7 @@ async function builtInDreaming(ref: { name: string; dir: string }, roster: strin
   const plan = dreamingPlan({ seeyouraiHome: opts.seeyouraiHome, bot: ref.name, botDir: ref.dir, raw, botCmd: raw.BOT_CMD || 'claude', roster })
   if (plan.why === 'no-memory') return null
   const t = describeTrigger({ cron: plan.cron, at: null, ran: null, missed: null, paused: !plan.enabled, now, nextCount })
+  const latest = latestCheck(readChecks(opts.seeyouraiHome, ref.name), DREAMING_NAME, now.getTime(), false)
   return {
     name: DREAMING_NAME,
     cron: plan.cron,
@@ -138,6 +139,7 @@ async function builtInDreaming(ref: { name: string; dir: string }, roster: strin
     ...(plan.enabled ? {} : { paused: true }),
     body: DREAMING_PROMPT,
     builtIn: { note: plan.note, enabled: plan.enabled },
+    ...(latest ? { check: { words: checkWords(latest) } } : {}),
   }
 }
 
