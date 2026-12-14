@@ -12,7 +12,7 @@ import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
 import { workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerCapacitySetting, type WorkerInspectResult, type WorkerInstance } from '../api.ts'
 import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
-import { useSelfUpdate } from '../components/HomeUpdate.tsx'
+import { SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
 import { WhatsNew } from '../components/WhatsNew.tsx'
 import { InsightsSection } from '../components/InsightsSection.tsx'
@@ -41,7 +41,7 @@ import { OwnResponsibilityRow } from '../components/OwnResponsibilityRow.tsx'
 import { runsOf, durationWords } from '../run-rows.ts'
 import { bytes } from '../format.ts'
 import { peerUpdateLine } from '../update-home.ts'
-import { summarize, totals, runningWords, trendWords, type ComputerSummary } from '../computer-overview.ts'
+import { summarize, totals, withThisComputer, THIS_COMPUTER, runningWords, trendWords, type ComputerSummary } from '../computer-overview.ts'
 
 // Forget and Hide, and Unhide on the Hidden list: one way to call them, and say a failure.
 function useComputerAction(done: () => void) {
@@ -83,17 +83,17 @@ export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = fa
           <div className="row gap-2">
             <span className={`dot ${peer.reachable ? 'ok' : 'err'}`} />
             <NameLink to={computerHref(peer.self ? LOCAL_WORKER : peer.name)} here={here}>{peer.name}</NameLink>
-            {peer.self && <span className="tiny faint">this computer</span>}
+            {peer.self && peer.name !== THIS_COMPUTER && <span className="tiny faint">this computer</span>}
           </div>
-          <Badge variant="dashed">{peer.os}</Badge>
+          {peer.os && <Badge variant="dashed">{peer.os}</Badge>}
         </div>
         <div className={`small mt-1.5 ${peer.reachable ? 'muted' : 'text-err'}`}>
           {computerState(peer)}
         </div>
         <div className="tiny faint mono-sm mt-1">
-          {peer.ip}:{peer.port}
+          {peer.port > 0 && <>{peer.ip}:{peer.port}</>}
           {peer.reachable && typeof peer.rttMs === 'number' && <> · {peer.rttMs}ms</>}
-          {peer.version && <> · v{peer.version}</>}
+          {peer.version && <>{peer.port > 0 && ' · '}v{peer.version}</>}
         </div>
         {peer.bots.length > 0 && (
           <div className={cn('chips mt-[9px]', !peer.reachable && 'opacity-50')}>
@@ -711,7 +711,7 @@ export function ThisComputerPanels({ isOwner }: { isOwner: boolean }) {
 }
 
 /** One computer, compact: the whole card opens its page; Forget and Hide sit under it, apart from the link. */
-export function SummaryCard({ row, newest, trusted, onChanged }: { row: ComputerSummary; newest: string | null; trusted: boolean; onChanged: () => void }) {
+export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate }: { selfUpdate?: ReturnType<typeof useSelfUpdate>; row: ComputerSummary; newest: string | null; trusted: boolean; onChanged: () => void }) {
   const { busy, error, run } = useComputerAction(onChanged)
   const running = runningWords(row)
   const mem = row.memory, disk = row.disk
@@ -730,22 +730,23 @@ export function SummaryCard({ row, newest, trusted, onChanged }: { row: Computer
             <div className="row gap-x-2 gap-y-1 min-w-0 flex-wrap">
               <span className={`dot ${row.online ? 'ok' : 'err'}`} />
               <b className="whitespace-nowrap">{row.name}</b>
-              {row.self && <span className="tiny faint">this computer</span>}
+              {row.self && row.name !== THIS_COMPUTER && <span className="tiny faint">this computer</span>}
               {trusted && <Badge variant="ok" data-testid="computer-trusted">trusted</Badge>}
             </div>
-            {peer && <Badge variant="dashed">{peer.os}</Badge>}
+            {peer?.os && <Badge variant="dashed">{peer.os}</Badge>}
           </div>
           <div className={`small mt-1.5 ${row.online ? 'muted' : 'text-err'}`}>
             {peer ? computerState(peer) : row.online ? 'Connected worker' : 'Worker not connected'}
           </div>
           <div className="tiny faint mono-sm mt-1" data-testid="computer-version">
             {row.version ? `v${row.version.split('+')[0]}` : 'version unknown'}
-            {update ? ` · ${update.text}` : row.version && newest ? ' · up to date' : ''}
+            {update ? ` · ${update.text}` : row.version && newest && !(row.self && selfUpdate?.info?.available) ? ' · up to date' : ''}
           </div>
           <div className="small mt-1.5" data-testid="computer-running">{running ?? <span className="faint">Nothing running</span>}</div>
           {load && <div className="tiny faint mt-1" data-testid="computer-load">{load}</div>}
           {row.trend && <div className="tiny faint mt-1" data-testid="computer-trend">{trendWords(row.trend, durationWords)}</div>}
         </Link>
+        {row.self && selfUpdate && <div className="-mx-3.5 mt-1"><SelfUpdate u={selfUpdate} /></div>}
         {peer && !row.self && (
           <div className="row mt-3 gap-2 flex-wrap">
             {!peer.reachable && (
@@ -770,7 +771,7 @@ export function MachinesView() {
   const trusted = usePoll(api.trustedComputers, 60_000)
   const selfUpdate = useSelfUpdate()
   const workerList = workers.data?.workers ?? []
-  const peerList = peers.data?.peers ?? []
+  const peerList = peers.data || workers.data ? withThisComputer(peers.data?.peers ?? [], selfUpdate.info?.version?.split('+')[0]) : []
   const newest = newestKnown([...peerList, ...workerList.map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const invites = workers.data?.invites ?? []
   const isOwner = workers.data?.isOwner === true
@@ -803,7 +804,7 @@ export function MachinesView() {
               ) : (
                 <div className="grid cols3">
                   {rows.map(r => (
-                    <SummaryCard key={`${r.name}-${r.peer?.ip ?? 'worker'}`} row={r} newest={newest} onChanged={peers.reload}
+                    <SummaryCard key={`${r.name}-${r.peer?.ip ?? 'worker'}`} row={r} newest={newest} onChanged={peers.reload} selfUpdate={selfUpdate}
                       trusted={trustedNames.includes(r.self ? LOCAL_WORKER : r.worker?.name ?? r.name)} />
                   ))}
                 </div>

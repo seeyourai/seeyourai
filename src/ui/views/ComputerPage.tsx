@@ -10,6 +10,7 @@ import { cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { newestKnown } from '../update-home.ts'
 import { runsOf, runState, runWhat } from '../run-rows.ts'
 import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
+import { withThisComputer } from '../computer-overview.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { JobDetail } from '../components/JobDetail.tsx'
 import { Link } from '../components/bot-parts.tsx'
@@ -81,7 +82,7 @@ export function ComputerPage({ name }: { name: string }) {
   const localSetup = usePoll(signal => api.aiSetup(undefined, signal), 60_000)
   const selfUpdate = useSelfUpdate()
   const workerList = workers.data?.workers ?? []
-  const peerList = peers.data?.peers ?? []
+  const peerList = peers.data || workers.data ? withThisComputer(peers.data?.peers ?? [], selfUpdate.info?.version?.split('+')[0]) : []
   const isOwner = workers.data?.isOwner === true
   const newest = newestKnown([...peerList, ...workerList.map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const ref = resolveComputer(name, peerList, workerList)

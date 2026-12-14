@@ -14,6 +14,8 @@ const { summarize, totals, runningWords, trendWords, weekTrend, WEEK_MS } = (awa
 const { SummaryCard } = (await ui('views/MachinesView.tsx')) as { SummaryCard: (p: R) => ReactElement }
 const { PAGES, OTHER_ITEMS, menuItems } = (await ui('nav.ts')) as { PAGES: R[]; OTHER_ITEMS: R[]; menuItems(r: R): { id: string; href: string; group: string }[] }
 
+const { withThisComputer } = (await ui('computer-overview.ts')) as { withThisComputer(p: R[], v?: string | null): R[] }
+
 const NOW = 1_800_000_000_000
 const peer = (name: string, o: R = {}): R => ({ name, ip: '100.64.0.1', os: 'linux', online: true, reachable: true, self: false, version: '1.0.0', hostname: name, port: 3000, bots: [], ...o })
 const worker = (name: string, o: R = {}): R => ({ name, createdAt: 0, job: null, connected: true, lastSeen: null, info: null, ...o })
@@ -78,5 +80,29 @@ describe('a computer card', () => {
     expect(html).toContain('RAM')
     expect(html).not.toContain('computer-trend')
     expect(html).not.toContain('computer-trusted')
+  })
+})
+
+describe('a lone install', () => {
+  test('lists this computer, online, with its version: 1/1', () => {
+    const rows = summarize(withThisComputer([], '1.2.3'), [], [], [], NOW)
+    expect(rows.map(r => [r.to, r.self, r.online, r.version])).toEqual([['this-computer', true, true, '1.2.3']])
+    expect(totals(rows)).toMatchObject({ online: 1, of: 1 })
+  })
+  test('never twice: a listed self stays as it is, other computers keep their place', () => {
+    const self = peer('demo-host', { self: true })
+    expect(withThisComputer([self, peer('demo-mac')])).toHaveLength(2)
+    const rows = summarize(withThisComputer([peer('demo-mac')], '1.0.0'), [], [], [], NOW)
+    expect(rows.map(r => r.name)).toEqual(['This computer', 'demo-mac'])
+  })
+  test('its card shows the version and the Update action', () => {
+    const rows = summarize(withThisComputer([], '1.0.0'), [], [], [], NOW)
+    const u = { info: { version: '1.0.0', latest: '1.1.0', binary: true, available: true, target: '1.1.0', run: null }, phase: { kind: 'idle' }, press: () => {} }
+    const html = renderToStaticMarkup(h(SummaryCard, { row: rows[0], newest: '1.1.0', trusted: false, onChanged: () => {}, selfUpdate: u }) as ReactElement)
+    expect(html).toContain('v1.0.0')
+    expect(html).toContain('This computer')
+    expect(html).toContain('Update available')
+    expect(html).toContain('>Update<')
+    expect(html).not.toContain('up to date')
   })
 })
