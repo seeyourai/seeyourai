@@ -464,24 +464,68 @@ export interface MailSnapshot {
   pending: number // count still awaiting delivery
 }
 
-// Raw records plus delivery state (inbox = pending, seen = processed), for UIs.
-export async function gatherMail(seeyouraiHome: string, opts: { limit?: number } = {}): Promise<MailSnapshot> {
+/** How far back the UI and activity views look when they ask for "everything": mail older than this is not read. */
+export const MAIL_WINDOW_MS = 14 * 24 * 60 * 60_000
+
+export interface GatherMailOpts {
+  /** The newest this many messages (default 200); 0 = no cap. */
+  limit?: number
+  /** Only mail whose file is newer than this many ms ago. Unset = no window (a migration reads all). */
+  windowMs?: number
+}
+
+/** The epoch ms a mail file's name starts with (`${epochMs}-${id}.json`), or null when it has none. */
+const fileEpoch = (name: string): number | null => {
+  const m = /^(\d{10,})-/.exec(name.slice(name.lastIndexOf('/') + 1))
+  return m ? Number(m[1]) : null
+}
+
+// Raw records plus delivery state (inbox = pending, seen = processed), for UIs. File names start with
+// their epoch ms, so the newest are found by listing and sorting names; only those files are read.
+export async function gatherMail(seeyouraiHome: string, opts: GatherMailOpts = {}): Promise<MailSnapshot> {
   const mailRoot = resolveMailDir(seeyouraiHome)
   if (!existsSync(mailRoot)) return { messages: [], bots: [], pending: 0 }
 
-  const records: MailMessage[] = []
+  const limit = opts.limit ?? 200
+  const cutoff = opts.windowMs !== undefined ? Date.now() - opts.windowMs : null
+  const entries: { rel: string; state: 'processed' | 'pending'; epoch: number | null; order: number }[] = []
   // 'seen' first so de-dupe keeps the processed copy.
   for (const [sub, state] of [['seen', 'processed'], ['inbox', 'pending']] as const) {
     const glob = new Bun.Glob(`*/${sub}/*.json`)
-    for await (const relPath of glob.scan({ cwd: mailRoot })) {
-      try {
-        const rec = JSON.parse(await readFile(join(mailRoot, relPath), 'utf8')) as MailRecord
-        records.push({ ...rec, state })
-      } catch {
-        continue
-      }
+    for await (const rel of glob.scan({ cwd: mailRoot })) {
+      const epoch = fileEpoch(rel)
+      if (cutoff !== null && epoch !== null && epoch < cutoff) continue
+      entries.push({ rel, state, epoch, order: entries.length })
     }
   }
+  // Files with no epoch in their name cannot be placed in time: they come first, so they are always read.
+  const newestFirst = [...entries].sort((x, y) => (y.epoch ?? Infinity) - (x.epoch ?? Infinity) || x.order - y.order)
+  const wantRead = limit > 0 ? limit : newestFirst.length
+
+  const records: MailMessage[] = []
+  const read = async (e: (typeof entries)[number]) => {
+    try {
+      const rec = JSON.parse(await readFile(join(mailRoot, e.rel), 'utf8')) as MailRecord
+      return { ...rec, state: e.state } as MailMessage
+    } catch {
+      return null
+    }
+  }
+  // Read the newest `limit` files; unreadable files and duplicate ids can leave fewer, so read on until enough.
+  const ids = new Set<string>()
+  let kept = 0
+  for (let i = 0; i < newestFirst.length && (limit <= 0 || kept < limit); ) {
+    const batch = newestFirst.slice(i, i + Math.max(1, wantRead - kept))
+    i += batch.length
+    for (const r of await Promise.all(batch.map(read))) {
+      if (!r) continue
+      records.push(r)
+      if (r.id === undefined || !ids.has(r.id)) kept++
+      if (r.id !== undefined) ids.add(r.id)
+    }
+  }
+  // Back in 'seen'-before-'inbox' order, so de-dupe keeps the processed copy.
+  records.sort((x, y) => (x.state === y.state ? 0 : x.state === 'processed' ? -1 : 1))
 
   const seenIds = new Set<string>()
   const deduped: MailMessage[] = []
@@ -492,7 +536,6 @@ export async function gatherMail(seeyouraiHome: string, opts: { limit?: number }
   }
 
   deduped.sort((a, b) => (a.ts ?? '').localeCompare(b.ts ?? ''))
-  const limit = opts.limit ?? 200
   const messages = limit > 0 ? deduped.slice(-limit) : deduped
 
   const bots = Array.from(new Set(messages.flatMap(m => [m.from, m.to]).filter(Boolean))).sort()
@@ -666,7 +709,7 @@ export interface MailLogOpts {
 // Chronological, de-duped, filtered lines; empty when nothing matches.
 export async function mailLog(seeyouraiHome: string, opts: MailLogOpts = {}): Promise<string[]> {
   const limit = opts.limit ?? 50
-  let filtered: MailRecord[] = (await gatherMail(seeyouraiHome, { limit: 0 })).messages
+  let filtered: MailRecord[] = (await gatherMail(seeyouraiHome, limit > 0 ? { limit: 0, windowMs: MAIL_WINDOW_MS } : { limit: 0 })).messages
   if (opts.bot) {
     filtered = filtered.filter(r => r.from === opts.bot || r.to === opts.bot)
   }

@@ -19,7 +19,7 @@ import { botRefs, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { oneLine } from '../lib/core/one-line.ts'
 import { readTail } from '../lib/claude/transcript.ts'
 import { listThreads, readThread } from './chat.ts'
-import { bodyOf, gatherMail, subjectOf } from './mail.ts'
+import { bodyOf, gatherMail, MAIL_WINDOW_MS, subjectOf } from './mail.ts'
 import { fleetChangeEvents } from './fleet-change.ts'
 import { gatherTelemetry } from '../lib/claude/telemetry.ts'
 
@@ -74,7 +74,7 @@ export const MAIL_STALE_MS = 30 * 60_000
 // deduped by id). Only mail to a bot on this host can be "not picked up": an operator's inbox
 // waits for a person.
 async function mailEvents(home: string, now: number, local: Set<string>, only?: string): Promise<ActivityEvent[]> {
-  const { messages } = await gatherMail(home, { limit: 0 })
+  const { messages } = await gatherMail(home, { limit: 0, windowMs: MAIL_WINDOW_MS })
   return messages
     .filter(m => m.ts && (!only || m.from === only || m.to === only))
     .map(m => {

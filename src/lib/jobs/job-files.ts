@@ -17,6 +17,8 @@ import { changeBoard, loadBoard } from '../bot/board.ts'
 import { BUNDLE_MAX_BYTES, inspectBundle, jobBundlePath } from './job-bundle.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
+import { JobEventReader } from './job-events-read.ts'
+import type { TranscriptFs } from '../claude/transcript-cache.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import { recordJobUsage } from '../bot/board-usage.ts'
 import { onOutsideInput } from './trusted-computers.ts'
@@ -64,6 +66,8 @@ export interface JobServiceOpts {
   quiet?: (ms: number) => boolean
   /** Also tell the owner (web chat line + Telegram) when a card's job ends. Off by default: the job's mail goes to its agent, which reads it and decides what the owner needs to hear; the owner sees that mail as a small row in the chat. */
   ownerNotices?: boolean
+  /** How event files are read (tests pass one that counts bytes). */
+  eventFs?: TranscriptFs
 }
 
 export interface JobService {
@@ -271,6 +275,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     // The package lives as long as the job is open; the record keeps only its hash.
     if (isFinal(job.status)) { await rm(pkgFile(job.id), { force: true }).catch(() => {}); await rm(inboxFile(job.id), { force: true }).catch(() => {}) }
   }
+  const eventReader = new JobEventReader(o.eventFs)
   const allEvents = async (id: string): Promise<JobEvent[]> => {
     const text = await readFile(evFile(id), 'utf8').catch(() => '')
     const out: JobEvent[] = []
@@ -630,8 +635,9 @@ export function createJobService(o: JobServiceOpts): JobService {
       })
       const job = hit?.job ?? (await read(id))
       if (!job) return null
-      const events = (await allEvents(id)).slice(Math.max(0, from - (job.eventBase ?? 0)))
-      return { job, events, next: Math.max(from, job.eventBase ?? 0) + events.length }
+      const base = job.eventBase ?? 0
+      const events = await eventReader.from(evFile(id), base, Math.max(from, base))
+      return { job, events, next: Math.max(from, base) + events.length }
     },
     cancel: (id, reason) => serial(async () => {
       const job = await read(id)
@@ -750,9 +756,10 @@ export function createJobService(o: JobServiceOpts): JobService {
       const base = job.eventBase ?? 0
       const drop = Math.min(Math.max(0, Math.floor(upTo) - base), job.events - base)
       if (drop <= 0) return
-      const keep = (await allEvents(id)).slice(drop)
+      const keep = await eventReader.from(evFile(id), base, base + drop)
       const lines = keep.map(e => JSON.stringify(e) + '\n')
       await writeFileAtomic(evFile(id), lines.join(''), { mode: 0o600 })
+      eventReader.forget(evFile(id))
       await save({ ...job, eventBase: base + drop, eventBytes: lines.reduce((n, l) => n + Buffer.byteLength(l), 0) })
     }),
     getPackage: (id, worker, jobKey) => serial(async () => {

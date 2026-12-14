@@ -3,7 +3,7 @@
 // input), and each turn's end. JSON lines in `.watchdog/sdk-transcript.jsonl` (outside git: the
 // state folder ignores itself), every string redacted before it is written.
 
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
+import { appendFileSync, closeSync, mkdirSync, openSync, readSync, renameSync, statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { redactSecrets } from './sdk.ts'
 
@@ -37,25 +37,67 @@ export function appendTranscript(file: string, e: TranscriptEntry, secrets: read
   appendFileSync(file, `${JSON.stringify(clean)}\n`, { mode: 0o600 })
 }
 
-/** The last `limit` entries, oldest first. Lines that do not parse are skipped. */
-export function readTranscript(file: string, limit = 200): TranscriptEntry[] {
-  let text: string
+/** The sync file reads readTranscript needs, injectable so a test can count bytes. */
+export interface TailFs {
+  size(file: string): number
+  /** Read `length` bytes from `at`; fewer at the end of the file. */
+  read(file: string, at: number, length: number): Buffer
+}
+
+export const nodeTailFs: TailFs = {
+  size: file => statSync(file).size,
+  read: (file, at, length) => {
+    const fd = openSync(file, 'r')
+    try {
+      const buf = Buffer.alloc(length)
+      const n = readSync(fd, buf, 0, length, at)
+      return buf.subarray(0, n)
+    } finally {
+      closeSync(fd)
+    }
+  },
+}
+
+const TAIL_START_BYTES = 64 * 1024
+
+/** The last `limit` entries, oldest first. Lines that do not parse are skipped. The file is read
+ *  from its end, a doubling window at a time, until `limit` entries are found or the start is reached. */
+export function readTranscript(file: string, limit = 200, fs: TailFs = nodeTailFs): TranscriptEntry[] {
+  if (limit <= 0) return []
+  let size: number
   try {
-    text = readFileSync(file, 'utf8')
+    size = fs.size(file)
   } catch {
     return []
   }
-  const out: TranscriptEntry[] = []
-  for (const line of text.split('\n').slice(-limit - 1)) {
-    if (!line) continue
+  let window = TAIL_START_BYTES
+  for (;;) {
+    const start = Math.max(0, size - window)
+    let buf: Buffer
     try {
-      const v = JSON.parse(line) as TranscriptEntry
-      if (typeof v.at === 'number' && typeof v.kind === 'string' && typeof v.text === 'string') out.push({ ...v, text: redactSecrets(v.text) })
+      buf = fs.read(file, start, size - start)
     } catch {
-      // a torn last line
+      return []
     }
+    let text = buf.toString('utf8')
+    // A window that starts mid-file begins inside a line: drop that partial first line.
+    if (start > 0) {
+      const nl = text.indexOf('\n')
+      text = nl < 0 ? '' : text.slice(nl + 1)
+    }
+    const out: TranscriptEntry[] = []
+    for (const line of text.split('\n')) {
+      if (!line) continue
+      try {
+        const v = JSON.parse(line) as TranscriptEntry
+        if (typeof v.at === 'number' && typeof v.kind === 'string' && typeof v.text === 'string') out.push({ ...v, text: redactSecrets(v.text) })
+      } catch {
+        // a torn last line
+      }
+    }
+    if (out.length >= limit || start === 0) return out.slice(-limit)
+    window *= 2
   }
-  return out.slice(-limit)
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
