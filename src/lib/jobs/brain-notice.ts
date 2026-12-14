@@ -111,7 +111,7 @@ export async function takeDueNotices(home: string, agent: string, now: number, w
 }
 
 /** One line for one instance: the events not made by it and not older than it, one per path (a record-sourced one wins over the primary's), capped. Null when nothing is left. */
-export function noticeFor(inst: { id: string; created: number }, events: NoticeEvent[], cap = NOTICE_CAP): string | null {
+export function noticeFor(inst: { id: string; created: number; remote?: unknown }, events: NoticeEvent[], cap = NOTICE_CAP): string | null {
   const byPath = new Map<string, NoticeEvent>()
   for (const e of events) {
     if (e.author === inst.id || e.at < inst.created) continue
@@ -123,5 +123,8 @@ export function noticeFor(inst: { id: string; created: number }, events: NoticeE
   if (!list.length) return null
   const shown = list.slice(0, cap).map(e => `${e.path} (${e.source}, ${e.commit})`)
   const more = list.length - shown.length
-  return `Brain changed: ${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}. Read the changed file again before you rely on your copy.`
+  const head = `Brain changed: ${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}.`
+  return inst.remote
+    ? `${head} Your copy is from when you started and does not have the new version. Ask the original if you rely on it.`
+    : `${head} Read the changed file again before you rely on your copy.`
 }
