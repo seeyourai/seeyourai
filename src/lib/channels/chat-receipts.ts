@@ -64,6 +64,18 @@ export function foldReceiptLines(text: string): ReceiptStore {
 export const receiptLine = (thread: string, id: string, stage: ReceiptStage, at: string): string => JSON.stringify({ thread, id, stage, ts: at })
 export const sinceLine = (at: string): string => JSON.stringify({ kind: 'since', ts: at })
 
+/** The ids of `thread`'s messages that have a receipt in the side file's text (they went into the bot's session). A bad line is skipped. */
+export function receiptIdsOf(text: string, thread: string): Set<string> {
+  const ids = new Set<string>()
+  for (const l of text.split('\n')) {
+    if (!l.includes(thread)) continue
+    let r: Record<string, unknown>
+    try { r = JSON.parse(l) } catch { continue }
+    if (r && r.thread === thread && typeof r.id === 'string' && r.id && (r.stage === 'reached' || r.stage === 'started')) ids.add(r.id)
+  }
+  return ids
+}
+
 interface Msg { id: string; direction: 'in' | 'out'; ts: string; reactions?: { by: readonly string[] }[]; undelivered?: unknown; receipt?: ChatReceipt }
 
 /**

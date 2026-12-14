@@ -8,7 +8,7 @@ import { mkdirSync, rmSync, writeFileSync, appendFileSync, existsSync, readFileS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  applyReceipts, cleanReceipt, foldReceiptLines, receiptLine, receiptSig, sinceLine, tickKind, tickWords, withReceipts, RECEIPTS_FILE, type ChatReceipt,
+  applyReceipts, cleanReceipt, foldReceiptLines, receiptIdsOf, receiptLine, receiptSig, sinceLine, tickKind, tickWords, withReceipts, RECEIPTS_FILE, type ChatReceipt,
 } from '../src/lib/channels/chat-receipts.ts'
 import { parsePickedUp } from '../src/lib/claude/web-picked-up.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
@@ -239,4 +239,18 @@ describe('the web channel server writes them (real process over stdio)', () => {
       await s.stop()
     }
   })
+})
+
+test('receiptIdsOf: the ids of one thread with a receipt; other threads, since lines and bad lines are not counted', () => {
+  const text = [
+    sinceLine('2031-01-01T00:00:00.000Z'),
+    receiptLine('main', 'aa01', 'reached', '2031-01-01T00:00:01.000Z'),
+    receiptLine('main', 'aa02', 'started', '2031-01-01T00:00:02.000Z'),
+    receiptLine('other', 'bb01', 'reached', '2031-01-01T00:00:03.000Z'),
+    '{"thread":"main","id":"aa03","stage":"read"}',
+    '{"thread":"main", broken',
+  ].join('\n')
+  expect([...receiptIdsOf(text, 'main')].sort()).toEqual(['aa01', 'aa02'])
+  expect([...receiptIdsOf(text, 'other')]).toEqual(['bb01'])
+  expect(receiptIdsOf('', 'main').size).toBe(0)
 })

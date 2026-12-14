@@ -593,13 +593,13 @@ describe('the inbound watcher finds its place in any archive', () => {
     expect(w.delivered).toEqual([...ins(10), 'jan-x', 'feb-1', 'mar-1'])
   })
 
-  test('a thread the watcher has no cursor for yet, rolled once: read from the oldest archive', async () => {
+  test('a thread the watcher has no cursor for (its state was lost), rolled once: after the agent\'s own last message, not from the oldest archive', async () => {
     const home = newHome()
-    seed(home, 'main', 10)
+    seed(home, 'main', 10) // the agent's last message is the last line of January
     await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
     const w = watcher(dirOf(home), 'main.jsonl')
     w.drain()
-    expect(w.delivered).toEqual([...ins(10), 'feb-1'])
+    expect(w.delivered).toEqual(['feb-1'])
   })
 
   test('a thread with no archive and no cursor starts at the start of its file, as before', () => {
