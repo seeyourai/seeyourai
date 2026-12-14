@@ -5,7 +5,8 @@
 // Lines are { direction: "in" | "out", text, ts, id } or reaction lines
 // ({ kind: "reaction", target, emoji, by, ts }) folded in on read (lib/channels/chat-reactions.ts).
 // A thread may also have finished months behind it, <threadId>.archive/*.jsonl in name order (lib/core/segments.ts):
-// its history is the archives then the live file. Readers learn that first; nothing writes archives yet.
+// its history is the archives then the live file. appendThreadLine rolls the live file into one on the first append
+// of a new month, when rolling is on (lib/channels/thread-roll.ts, ROLL_THREADS); every writer holds the threads lock.
 // channels/web/server.ts is a separate process that re-implements this layout (channels/web/inbound.ts reads archives too); keep the two in sync.
 
 import { appendFile, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
@@ -35,6 +36,7 @@ import { applyReceipts, foldReceiptLines, RECEIPTS_FILE, type ChatReceipt, type 
 import { threadReader, type ThreadReader } from '../lib/channels/thread-read.ts'
 import { listSegmentsSync, archiveDirOf } from '../lib/core/segments.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
+import { appendThreadChunk, threadsLockPath, titleOfText, type RollOpts } from '../lib/channels/thread-roll.ts'
 
 export interface ChatMessage {
   direction: 'in' | 'out'
@@ -112,17 +114,19 @@ export function threadHistory(home: string, bot: string): History | null {
  * names are kept in history/attachments, and it is written under the repo's autosync lock.
  * Returns the line as written.
  */
-export async function appendThreadLine<T extends object>(home: string, bot: string, threadId: string, rec: T): Promise<T> {
+export async function appendThreadLine<T extends object>(home: string, bot: string, threadId: string, rec: T, roll: RollOpts = {}): Promise<T> {
   const h = threadHistory(home, bot)
   const file = threadPath(home, bot, threadId)
+  // Every writer holds the threads lock (lib/channels/thread-roll.ts); the first append of a month may roll the live file into its archive first.
+  const opts = { ...roll, lockPath: threadsLockPath(chatDir(home, bot)), log: roll.log ?? ((s: string) => process.stderr.write(`${s}\n`)) }
   if (!h) {
     await mkdir(threadsDir(home, bot), { recursive: true })
-    await appendFile(file, `${JSON.stringify(rec)}\n`)
+    await appendThreadChunk(file, () => appendWhole(file, `${JSON.stringify(rec)}\n`), opts)
     return rec
   }
-  return h.locked(() => {
+  return h.locked(async () => {
     const line = h.webLine(rec)
-    appendWhole(file, `${JSON.stringify(line)}\n`)
+    await appendThreadChunk(file, () => appendWhole(file, `${JSON.stringify(line)}\n`), opts)
     return line
   })
 }
@@ -144,7 +148,8 @@ function newThreadId(): string {
 // Migrate the old single conversation.jsonl into a "main" thread. No-op once one exists.
 export async function migrateLegacy(home: string, bot: string): Promise<void> {
   const main = threadPath(home, bot, 'main')
-  if (await exists(main)) return
+  // A main thread that has rolled (its archive folder, even with no live file just now) is not empty: the old file never goes after it.
+  if (await exists(main) || await exists(archiveDirOf(main))) return
   const legacy = join(chatDir(home, bot), 'conversation.jsonl')
   if (!(await exists(legacy))) return
   await mkdir(threadsDir(home, bot), { recursive: true })
@@ -164,9 +169,7 @@ async function exists(p: string): Promise<boolean> {
 
 /** A message's words as a thread title, or null when it has none. */
 function titleOf(m: ChatMessage): string | null {
-  if (typeof m.text !== 'string' || !m.text.trim()) return null
-  const t = m.text.trim().replace(/\s+/g, ' ')
-  return t.length > 48 ? `${t.slice(0, 47)}…` : t
+  return titleOfText(m.text) // the same rule an archive's meta file uses (lib/channels/thread-roll.ts)
 }
 
 function titleFrom(messages: ChatMessage[]): string {
@@ -226,24 +229,8 @@ export async function readThread(home: string, bot: string, threadId: string, li
     return applyReceipts(newest, readReceiptStore(home, bot))
   }
   // Fold reactions before taking the tail, so `limit` counts messages and a late reaction still finds its target.
-  // The archives (oldest first) and the live file are one history.
-  const records: unknown[] = []
-  for (const file of listSegmentsSync(threadPath(home, bot, threadId))) {
-    let text: string
-    try {
-      text = await readFile(file, 'utf8')
-    } catch {
-      continue
-    }
-    for (const l of text.split('\n')) {
-      if (!l.trim()) continue
-      try {
-        records.push(JSON.parse(l))
-      } catch {
-        // skip a partial/corrupt line rather than failing the whole read
-      }
-    }
-  }
+  // The archives (oldest first) and the live file are one history, read again whole if the thread rolls meanwhile.
+  const records = await reader.records(threadPath(home, bot, threadId))
   return applyReceipts(foldThread<ChatMessage>(records), readReceiptStore(home, bot))
 }
 
@@ -321,6 +308,8 @@ export async function readThreadTail(
       }
     }
     const all = foldThread<ChatMessage>(records)
+    // It rolled since the look above (the live file became its first archive): what was read may be the new file alone.
+    if (isDir(archiveDirOf(file))) return readThreadTailSegmented(home, bot, threadId, opts)
     if (t.truncated) {
       // One more than asked for: the oldest whole message may have lost lines that came before the cut.
       if (all.length <= opts.newest) continue

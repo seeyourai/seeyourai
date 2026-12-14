@@ -246,15 +246,49 @@ export function recordKey(rec: unknown, start: number, text: string): string {
  */
 export function cursorFor(io: Io, dir: string, f: string, state: InboundState): { cursor: Cursor | null; changed: boolean } {
   const tid = f.replace(/\.jsonl$/, '')
+  if (state.cursors[tid] || typeof state.processed[tid] !== 'number') return cursorForOnce(io, dir, f, state) // no read of the file
+  // The one-time migration reads the file by its path: it must be the file it stat'ed (see sameFile).
+  const saved = { processed: state.processed[tid], recent: state.recent[tid] ? [...state.recent[tid]!] : undefined }
+  const r = sameFile(io, join(dir, f), () => cursorForOnce(io, dir, f, state))
+  if (r) return r
+  delete state.cursors[tid]
+  state.processed[tid] = saved.processed!
+  if (saved.recent) state.recent[tid] = saved.recent
+  else delete state.recent[tid]
+  return { cursor: null, changed: false }
+}
+
+/**
+ * Runs `fn`, which reads the thread file `path` by its path, and gives its answer only when the path
+ * named the same file (inode) before and after, and nothing was gone meanwhile. A roll renames the live
+ * file and starts a new one (src/lib/channels/thread-roll.ts): a stat of the old file followed by a read
+ * of the new one would take the new file's bytes for the old one's. Null = try again on the next pass.
+ */
+function sameFile<T>(io: Io, path: string, fn: () => T): T | null {
+  const before = io.stat(path)?.ino ?? null
+  let out: T
+  try { out = fn() } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return null
+    throw e
+  }
+  const after = io.stat(path)?.ino ?? null
+  return before === after ? out : null
+}
+
+function cursorForOnce(io: Io, dir: string, f: string, state: InboundState): { cursor: Cursor | null; changed: boolean } {
+  const tid = f.replace(/\.jsonl$/, '')
   const path = join(dir, f)
   const st = io.stat(path)
-  if (!st) return { cursor: null, changed: false }
+  const archives = archivesOf(io, path)
+  // No archives: exactly as before rolling existed (no file = no cursor yet; no cursor = its start).
+  if (!archives.length && !st) return { cursor: null, changed: false }
   const have = state.cursors[tid]
   if (have) return { cursor: have, changed: false }
+  if (archives.length) return cursorAcross(io, tid, [...archives, ...(st ? [path] : [])], state)
   const n = state.processed[tid]
-  const cur: Cursor = { ino: st.ino, off: 0 }
+  const cur: Cursor = { ino: st!.ino, off: 0 }
   if (typeof n === 'number') {
-    const buf = io.read(path, 0, st.size)
+    const buf = io.read(path, 0, st!.size)
     let pos = 0
     let count = 0
     let lastWhole = 0
@@ -284,6 +318,62 @@ export function cursorFor(io: Io, dir: string, f: string, state: InboundState): 
     if (lastLine) cur.last = fingerprint(lastLine)
     for (const k of keys.slice(-RECENT_MAX)) remember(state, tid, k)
   }
+  state.cursors[tid] = cur
+  return { cursor: cur, changed: true }
+}
+
+/**
+ * The first cursor of a thread that has archives (`segs`: archives oldest first, then the live file
+ * when it is there). No line count: the start of the oldest archive (the whole thread is new, as a
+ * thread with no archives is read from its start). An old line count (from before cursors) counted
+ * the lines of the file the thread was then: it runs across the segments in order. The cursor is in
+ * the segment where it lands; `processed` becomes the count of lines before it in THAT segment (what
+ * commitCursor keeps from then on).
+ */
+function cursorAcross(io: Io, tid: string, segs: string[], state: InboundState): { cursor: Cursor | null; changed: boolean } {
+  const n = state.processed[tid]
+  const first = io.stat(segs[0]!)
+  if (!first) return { cursor: null, changed: false }
+  if (typeof n !== 'number') {
+    state.cursors[tid] = { ino: first.ino, off: 0 }
+    return { cursor: state.cursors[tid]!, changed: true }
+  }
+  let count = 0
+  const keys: string[] = []
+  let cur: Cursor = { ino: first.ino, off: 0 }
+  let inSeg = 0
+  for (const seg of segs) {
+    const st = io.stat(seg)
+    if (!st) continue
+    const buf = io.read(seg, 0, st.size)
+    let pos = 0
+    let lastLine: Buffer | null = null
+    let lastWhole = 0
+    let off: number | null = null
+    inSeg = 0
+    while (pos < buf.length) {
+      const nl = buf.indexOf(10, pos)
+      if (nl < 0) break
+      const text = buf.subarray(pos, nl).toString('utf8')
+      if (text.trim().length > 0) {
+        if (count === n) { off = pos; break }
+        count++
+        inSeg++
+        lastLine = buf.subarray(pos, nl)
+        try {
+          const k = recordKey(JSON.parse(text), pos, text)
+          if (k) keys.push(k)
+        } catch {}
+      }
+      lastWhole = nl + 1
+      pos = nl + 1
+    }
+    cur = { ino: st.ino, off: off ?? lastWhole, ...(lastLine ? { last: fingerprint(lastLine) } : {}) }
+    if (off !== null) break
+  }
+  // Fewer lines than counted (a half-written last line was counted): keep the whole ones found.
+  state.processed[tid] = inSeg
+  for (const k of keys.slice(-RECENT_MAX)) remember(state, tid, k)
   state.cursors[tid] = cur
   return { cursor: cur, changed: true }
 }
@@ -358,6 +448,10 @@ function contextIn(io: Io, path: string, before: number, id: string, found: unkn
 
 /** Is `id` a message in the thread (the live file, then its archives)? Reads backwards in chunks until it is found. Null when there is no such thread. */
 export function threadHasMessage(io: Io, path: string, id: string): boolean | null {
+  for (let i = 0; i < 3; i++) { const r = sameFile(io, path, () => ({ v: threadHasMessageOnce(io, path, id) })); if (r) return r.v }
+  return threadHasMessageOnce(io, path, id)
+}
+function threadHasMessageOnce(io: Io, path: string, id: string): boolean | null {
   const st = io.stat(path)
   if (!st && !archivesOf(io, path).length) return null
   const ctx = contextFor(io, path, st?.size ?? 0, id)
@@ -369,6 +463,10 @@ export function threadHasMessage(io: Io, path: string, id: string): boolean | nu
 
 /** Does any line of the thread (the live file, then its archives) contain `needle` (a raw search, read backwards)? */
 export function threadHasText(io: Io, path: string, needle: string): boolean {
+  for (let i = 0; i < 3; i++) { const r = sameFile(io, path, () => ({ v: threadHasTextOnce(io, path, needle) })); if (r) return r.v }
+  return threadHasTextOnce(io, path, needle)
+}
+function threadHasTextOnce(io: Io, path: string, needle: string): boolean {
   const marker = Buffer.from(needle)
   // The live file first; the archives are only listed when it does not have the text.
   const files = function* (): Generator<string> { yield path; yield* archivesOf(io, path).reverse() }
@@ -437,8 +535,18 @@ export function commitCursor(io: Io, dir: string, f: string, state: InboundState
 export function resetCursor(io: Io, dir: string, f: string, state: InboundState): void {
   const tid = f.replace(/\.jsonl$/, '')
   const path = join(dir, f)
-  const st = io.stat(path)
-  if (!st) return
+  // No live file (a roll that has not appended yet): the end of the newest archive. Without a cursor the
+  // thread would be read from its oldest archive, which is what a reset must not do.
+  const at = io.stat(path) ? path : archivesOf(io, path).at(-1)
+  const st = at ? io.stat(at) : null
+  if (!at || !st) return
+  if (at !== path) {
+    const off = wholeEnd(io, at, st.size)
+    const last = lastLineFingerprint(io, at, off)
+    state.cursors[tid] = { ino: st.ino, off, ...(last ? { last } : {}) }
+    state.processed[tid] = countLines(io, at, off)
+    return
+  }
   const off = wholeEnd(io, path, st.size)
   const last = lastLineFingerprint(io, path, off)
   state.cursors[tid] = { ino: st.ino, off, ...(last ? { last } : {}) }
@@ -452,27 +560,65 @@ export function resetCursor(io: Io, dir: string, f: string, state: InboundState)
 export function newInbound(
   io: Io, dir: string, f: string, cur: Cursor, recent: readonly string[], log: (s: string) => void = () => {}, processed?: number,
 ): NewInbound | null {
+  // Null when the live file rolled (or was replaced) while it was read: nothing is committed, and the next pass reads it again.
+  return sameFile(io, join(dir, f), () => newInboundOnce(io, dir, f, cur, recent, log, processed))
+}
+
+function newInboundOnce(
+  io: Io, dir: string, f: string, cur: Cursor, recent: readonly string[], log: (s: string) => void, processed?: number,
+): NewInbound | null {
   const tid = f.replace(/\.jsonl$/, '')
   const path = join(dir, f)
   const st = io.stat(path)
-  // The live file rolled into an archive (a new inode; the archive keeps the old one): finish the
-  // rest of that archive from our offset, then read the new live file from its start.
-  if (!st || st.ino !== cur.ino) {
-    const archive = archivesOf(io, path).at(-1)
-    const ast = archive ? io.stat(archive) : null
-    if (archive && ast && ast.ino === cur.ino) {
-      // A complete line is left only up to the last newline: a half-written tail is never delivered, so it must not hold the thread here.
-      if (cur.off < wholeEnd(io, archive, ast.size)) {
-        const part = newInboundIn(io, archive, tid, path, cur, recent, log)
-        return part && { ...part, baseLines: 0, more: true }
-      }
-      if (!st) return null // no live file yet: the next append makes it
-      const fresh = newInboundIn(io, path, tid, path, { ino: st.ino, off: 0 }, recent, log)
-      return fresh && { ...fresh, baseLines: 0, rescanned: false }
-    }
+  const archives = archivesOf(io, path)
+  // No archives: exactly as before rolling existed.
+  if (!archives.length) return st ? newInboundIn(io, path, tid, path, cur, recent, log, processed) : null
+  // The cursor is in the live file. `processed` is never applied to a live file that has archives:
+  // after a roll it may count the lines of another segment.
+  if (st && st.ino === cur.ino) return newInboundIn(io, path, tid, path, cur, recent, log)
+  const segs = [...archives, ...(st ? [path] : [])]
+  const at = locate(io, archives, cur)
+  if (!at) return st ? newInboundIn(io, path, tid, path, cur, recent, log) : null
+  // From the cursor's place in archive `at.k` on: the rest of it, then each later segment in order.
+  // One segment per call; `more` says a later one is left (the caller calls again).
+  for (let k = at.k; k < segs.length; k++) {
+    const seg = segs[k]!
+    const sst = io.stat(seg)
+    if (!sst) return null
+    const isLive = seg === path
+    const from = k === at.k ? at.off : 0
+    // A complete line is left only up to the last newline: a half-written tail is never delivered, so it must not hold the thread here.
+    if (!isLive && from >= wholeEnd(io, seg, sst.size)) continue
+    const c: Cursor = k === at.k ? { ino: sst.ino, off: from, ...(cur.last ? { last: cur.last } : {}) } : { ino: sst.ino, off: 0 }
+    const part = newInboundIn(io, seg, tid, path, c, recent, log)
+    if (!part) return null
+    // The line count: the state's own while still in the cursor's segment at its place, else counted from that segment's start.
+    const baseLines = k === at.k ? (at.exact ? part.baseLines : countLines(io, seg, from)) : 0
+    return { ...part, baseLines, rescanned: k === at.k && part.rescanned, ...(isLive ? {} : { more: true }) }
   }
-  if (!st) return null
-  return newInboundIn(io, path, tid, path, cur, recent, log, processed)
+  return null // every archive read; no live file yet (the next append makes it)
+}
+
+/**
+ * Which archive the cursor is in, and where: the archive with its inode (a roll renames, so the inode
+ * goes with the file), else the one whose bytes end with its last line at its offset (archives copied
+ * or restored: new inodes, same bytes), else the first in which that line is found at all. Oldest first:
+ * a wrong early pick can deliver a line twice (the delivered keys catch that); a wrong late one would
+ * skip lines for good. Null when it is in none of them.
+ */
+function locate(io: Io, archives: string[], cur: Cursor): { k: number; off: number; exact: boolean } | null {
+  const sts = archives.map(a => io.stat(a))
+  for (let k = 0; k < archives.length; k++) if (sts[k]?.ino === cur.ino) return { k, off: cur.off, exact: true }
+  if (!cur.last || cur.off <= 0) return null
+  for (let k = 0; k < archives.length; k++) {
+    if (sts[k] && sts[k]!.size >= cur.off && endsWithLast(io, archives[k]!, cur)) return { k, off: cur.off, exact: true }
+  }
+  for (let k = 0; k < archives.length; k++) {
+    if (!sts[k]) continue
+    const off = resumeAfter(io, archives[k]!, sts[k]!.size, cur.off, cur.last)
+    if (off !== null) return { k, off, exact: false }
+  }
+  return null
 }
 
 /** newInbound for one segment file `path` of the thread `tid` whose live file is `live`. */

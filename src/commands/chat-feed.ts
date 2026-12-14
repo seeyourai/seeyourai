@@ -34,7 +34,7 @@
 // Everything outside the process is a parameter (the bot list, fs.watch, the timers, the clock),
 // so a test drives it without sleeping.
 
-import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { displayNameOf, labelOf } from '../lib/bot/display-name.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
@@ -251,7 +251,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
     if (was !== undefined && was !== st.ino) {
       const newest = rolledTo()
       if (newest) {
-        added = readRange(b, file, newest, b.offsets.get(file)!, sizeOf(newest) ?? 0, false).added
+        added = readRange(b, file, newest, b.offsets.get(file)!, sizeOf(newest) ?? 0, false, was).added
         b.offsets.set(file, 0)
       }
     }
@@ -259,7 +259,8 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
     const from = b.offsets.get(file) ?? 0 // a file new since the baseline is read from its start
     if (st.size < from) { b.offsets.set(file, st.size); return added } // shrank or replaced: start again at its end
     if (st.size === from) return added
-    const r = readRange(b, file, path, from, st.size, true)
+    // Read from the file that was stat'ed: a roll between the stat and the open would hand over the new file's bytes.
+    const r = readRange(b, file, path, from, st.size, true, st.ino)
     if (r.next !== null) b.offsets.set(file, r.next)
     return r.added || added
   }
@@ -269,16 +270,20 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
    * `next` is the offset after the last whole line (null when nothing could be read); `added`
    * says whether any item was pushed. `keepPartial`: set the offset when only a partial line was in reach.
    */
-  function readRange(b: Bot, file: string, path: string, from: number, size: number, keepPartial: boolean): { next: number | null; added: boolean } {
+  function readRange(b: Bot, file: string, path: string, from: number, size: number, keepPartial: boolean, ino?: number): { next: number | null; added: boolean } {
     const none = { next: null, added: false }
     if (size <= from) return none
     let start = from
     let skipFirst = false
     if (size - from > FEED_READ_MAX) { start = size - FEED_READ_MAX; skipFirst = true }
-    const buf = Buffer.allocUnsafe(size - start)
+    let buf = Buffer.alloc(size - start)
     let fd: number
     try { fd = openSync(path, 'r') } catch { return none }
-    try { readSync(fd, buf, 0, buf.length, start) } catch { return none } finally { closeSync(fd) }
+    try {
+      // Not the file that was stat'ed (it rolled meanwhile): nothing now; the next look sees the roll.
+      if (ino !== undefined && fstatSync(fd).ino !== ino) return none
+      buf = buf.subarray(0, readSync(fd, buf, 0, buf.length, start))
+    } catch { return none } finally { closeSync(fd) }
     // Only whole lines: a line still being written is read next time, from its start.
     const lastNl = buf.lastIndexOf(0x0a)
     if (lastNl < 0) { if (skipFirst && keepPartial) b.offsets.set(file, size); return none }

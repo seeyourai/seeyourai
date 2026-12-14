@@ -7,8 +7,8 @@
 //   threads/main.archive/2026-11.meta.json   { messages, firstTs, lastTs, title, bytes, sha256 }
 //
 // A reader's history is `archives in name order, then the live file`. Readers depend only on that
-// ORDER, never on the dates in the lines. Nothing here writes an archive (rolling is a later
-// slice); with no archive folder every function answers exactly as for the live file alone.
+// ORDER, never on the dates in the lines. Nothing here writes an archive (web threads roll in
+// lib/channels/thread-roll.ts); with no archive folder every function answers exactly as for the live file alone.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
