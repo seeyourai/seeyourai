@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
 import type { Tailnet, TailnetNode } from '../src/lib/access/host-credential.ts'
 import { newWorkerKeys, spkiPin } from '../src/lib/jobs/worker-trust.ts'
-import { alertSelfCheckOnce, clearSelfCheck, ensureSelfCheck, explainReason, readSelfCheck, selfCheckWords, type SelfCheckRun } from '../src/lib/jobs/worker-self-check.ts'
+import { alertSelfCheckOnce, clearSelfCheck, ensureSelfCheck, expectedSelfCheckHash, explainReason, readSelfCheck, selfCheckWords, type SelfCheckRun } from '../src/lib/jobs/worker-self-check.ts'
 import { parseWorkerInfo, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
 import { authorizeWorkerCommand, isWorkerPaused, loadPrimary, primaryPath, runWorker, setWorkerPaused, WorkerPausedError, type PrimaryFile } from '../src/commands/worker-agent.ts'
 
@@ -15,14 +15,43 @@ const temps: string[] = []
 const temp = async () => { const d = await mkdtemp(join(tmpdir(), 'syai-selfcheck-')); temps.push(d); return d }
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
 
-const pass: SelfCheckRun = async () => ({ ok: true, result: 'PONG' })
+const nonceOf = (prompt: string): string => /printf %s (\S+)/.exec(prompt)![1]!
+/** A runner whose sandbox really ran the command: it answers with the right hash of the nonce in the prompt. */
+const pass: SelfCheckRun = async j => ({ ok: true, result: `PONG ${expectedSelfCheckHash(nonceOf(j.prompt))}` })
 const fail = (reason: string): SelfCheckRun => async () => ({ ok: false, result: '', reason })
+
+describe('self-check proves a real command ran (SYA-766)', () => {
+  const base = async () => ({ home: await temp(), version: '1.0.0', pause: async () => {}, now: () => 1 })
+  test('the right hash passes', async () => { expect(await ensureSelfCheck({ ...await base(), run: pass })).toEqual({ ok: true }) })
+  test('a guessed hash fails', async () => {
+    expect(await ensureSelfCheck({ ...await base(), run: async () => ({ ok: true, result: 'PONG 0123456789abcdef' }) })).toMatchObject({ ok: false })
+  })
+  test('a bare PONG fails', async () => {
+    expect(await ensureSelfCheck({ ...await base(), run: async () => ({ ok: true, result: 'PONG' }) })).toMatchObject({ ok: false })
+  })
+  test('SANDBOX-FAILED with a setgroups error gives the AppArmor reason', async () => {
+    const r = await ensureSelfCheck({ ...await base(), run: async () => ({ ok: true, result: 'SANDBOX-FAILED bwrap: setgroups failed: Operation not permitted' }) })
+    expect(r).toEqual({ ok: false, reason: 'the job sandbox cannot run commands: Linux user namespaces are restricted (AppArmor: apparmor_restrict_unprivileged_userns=1): bwrap: setgroups failed: Operation not permitted' })
+  })
+  test('SANDBOX-FAILED with another error gives the plain reason', async () => {
+    const r = await ensureSelfCheck({ ...await base(), run: async () => ({ ok: true, result: 'SANDBOX-FAILED command not found' }) })
+    expect(r).toEqual({ ok: false, reason: 'the job sandbox cannot run commands: command not found' })
+  })
+  test('the nonce differs between two checks', async () => {
+    const seen: string[] = []
+    const run: SelfCheckRun = async j => { seen.push(nonceOf(j.prompt)); return pass(j) }
+    await ensureSelfCheck({ ...await base(), run })
+    await ensureSelfCheck({ ...await base(), run })
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).not.toBe(seen[1])
+  })
+})
 
 describe('ensureSelfCheck', () => {
   test('pass: records it, is not paused, and a release already checked is not checked again', async () => {
     const home = await temp()
     let runs = 0
-    const run: SelfCheckRun = async j => { runs++; expect(j).toEqual({ prompt: 'Reply with the single word PONG.', timeoutSec: 120 }); return { ok: true, result: 'PONG' } }
+    const run: SelfCheckRun = async j => { runs++; expect(j.timeoutSec).toBe(120); expect(j.prompt).toContain(`printf %s ${nonceOf(j.prompt)} |`); return pass(j) }
     const base = { home, version: '12.90.0', run, pause: () => setWorkerPaused(home, true), now: () => 1000 }
     expect(await ensureSelfCheck(base)).toEqual({ ok: true })
     expect(await readSelfCheck(home)).toEqual({ version: '12.90.0', status: 'passed', at: 1000 })
@@ -62,7 +91,7 @@ describe('ensureSelfCheck', () => {
     const base = { home, version: '1.0.0', pause: async () => {}, now: () => 1 }
     expect(await ensureSelfCheck({ ...base, run: async () => { throw new Error('spawn ENOENT') } })).toEqual({ ok: false, reason: 'spawn ENOENT' })
     await clearSelfCheck(home)
-    expect(await ensureSelfCheck({ ...base, run: async () => ({ ok: true, result: 'hello' }) })).toMatchObject({ ok: false, reason: expect.stringContaining('other than PONG') })
+    expect(await ensureSelfCheck({ ...base, run: async () => ({ ok: true, result: 'hello' }) })).toMatchObject({ ok: false, reason: expect.stringContaining('did not prove') })
     await clearSelfCheck(home)
     await ensureSelfCheck({ ...base, run: pass })
     await clearSelfCheck(home)
@@ -166,7 +195,7 @@ describe('the worker loop', () => {
     let release!: () => void
     const gate = new Promise<void>(r => { release = r })
     let during: string[] = []
-    const run: SelfCheckRun = async () => { await Promise.resolve(); during = [...calls]; await gate; return { ok: true, result: 'PONG' } }
+    const run: SelfCheckRun = async j => { await Promise.resolve(); during = [...calls]; await gate; return pass(j) }
     const done = runWorker(workerOpts(home, calls, run))
     for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
     expect(during.filter(c => c === '/api/worker/next')).toEqual([])
@@ -181,7 +210,7 @@ describe('the worker loop', () => {
     const home = await joinedHome()
     const calls: string[] = []
     let runs = 0
-    const run: SelfCheckRun = async () => { runs++; return runs === 1 ? { ok: false, result: '', reason: 'the job did not start' } : { ok: true, result: 'PONG' } }
+    const run: SelfCheckRun = async j => { runs++; return runs === 1 ? { ok: false, result: '', reason: 'the job did not start' } : pass(j) }
     let held = 0
     // The hold's wait is injected: the next wait after `resume` is the owner clearing the pause (what `worker start` and the dashboard Resume do).
     let resume = false
@@ -203,7 +232,7 @@ describe('the worker loop', () => {
     const calls: string[] = []
     await ensureSelfCheck({ home, version: '0.0.0-older', run: fail('loaded more than it was asked to'), pause: () => setWorkerPaused(home, true) })
     expect(await isWorkerPaused(home)).toBe(true)
-    const done = runWorker(workerOpts(home, calls, async () => ({ ok: true, result: 'PONG' })))
+    const done = runWorker(workerOpts(home, calls, pass))
     expect(await done).toEqual({ stopped: 'revoked' })
     expect(await isWorkerPaused(home)).toBe(false)
     expect(calls).toContain('/api/worker/next')

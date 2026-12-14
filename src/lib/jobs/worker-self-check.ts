@@ -11,12 +11,28 @@
 // does not roll back: it stays paused and says so. One function, ensureSelfCheck, so a later check
 // (for example of the agent package) is one more step in `steps`, not another mechanism.
 
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { commandsDir } from './worker-commands.ts'
 
-export const SELF_CHECK_PROMPT = 'Reply with the single word PONG.'
+
+/** A fresh random value per check, so a reply cannot be guessed or replayed. */
+export const newSelfCheckNonce = (): string => randomBytes(16).toString('hex')
+
+/** The first 16 hex chars of the nonce's sha256: what the sandbox command prints, computed here independently. */
+export const expectedSelfCheckHash = (nonce: string): string => createHash('sha256').update(nonce).digest('hex').slice(0, 16)
+
+/**
+ * The check's prompt. A pass needs the model's Bash tool to really run a command in the job sandbox:
+ * the reply carries a hash of a nonce the model could only get right by running it (or computing sha256 itself, which
+ * the exact-command instruction rules out in practice).
+ */
+export const selfCheckPrompt = (nonce: string): string =>
+  `Run this exact command with your Bash tool: printf %s ${nonce} | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16\n` +
+  'Then reply with exactly: PONG <the 16 hex characters it printed>\n' +
+  'If the command fails or cannot run, reply with exactly: SANDBOX-FAILED <the error message>'
 export const SELF_CHECK_TIMEOUT_SEC = 120
 const REASON_MAX = 200
 
@@ -40,6 +56,14 @@ export type SelfCheckRun = (job: { prompt: string; timeoutSec: number }) => Prom
 const SIGNED_OUT_RE = /not (logged|signed) in|log(ged)? ?in|sign(ed)? ?in|\/login|unauthori[sz]ed|authenticat|invalid api key|\b401\b|usage limit|limit reached|rate.?limit|out of (usage|credits)|credit balance|quota|exceeded your|plan\b/i
 export function explainReason(reason: string): string {
   return SIGNED_OUT_RE.test(reason) ? `Claude Code on this computer looks signed out or out of plan (sign in or check the plan; this is not a bad release): ${reason}` : reason
+}
+
+const SANDBOX_RE = /setgroups|userns|user namespace|apply-seccomp|unshare|bwrap/i
+function sandboxReason(error: string): string {
+  const e = oneLine(error)
+  return SANDBOX_RE.test(e)
+    ? oneLine(`the job sandbox cannot run commands: Linux user namespaces are restricted (AppArmor: apparmor_restrict_unprivileged_userns=1): ${e}`)
+    : oneLine(`the job sandbox cannot run commands: ${e}`)
 }
 
 const oneLine = (s: string): string => {
@@ -89,9 +113,13 @@ export async function ensureSelfCheck(o: EnsureSelfCheckOpts): Promise<{ ok: tru
   log(`self-check on v${o.version}: running a tiny job before taking work`)
   let verdict: { ok: true } | { ok: false; reason: string }
   try {
-    const r = await o.run({ prompt: SELF_CHECK_PROMPT, timeoutSec: SELF_CHECK_TIMEOUT_SEC })
-    verdict = r.ok && /\bPONG\b/i.test(r.result) ? { ok: true }
-      : { ok: false, reason: explainReason(oneLine(r.reason ?? '') || (r.ok ? `the job answered something other than PONG: ${oneLine(r.result)}` : oneLine(r.result)) || 'the job did not finish') }
+    const nonce = newSelfCheckNonce()
+    const want = `PONG ${expectedSelfCheckHash(nonce)}`
+    const r = await o.run({ prompt: selfCheckPrompt(nonce), timeoutSec: SELF_CHECK_TIMEOUT_SEC })
+    const failed = r.ok ? /SANDBOX-FAILED\b[:\s]*([\s\S]*)/.exec(r.result) : null
+    verdict = r.ok && r.result.split('\n').some(l => l.trim() === want) ? { ok: true }
+      : failed ? { ok: false, reason: sandboxReason(failed[1] ?? '') }
+      : { ok: false, reason: explainReason(oneLine(r.reason ?? '') || (r.ok ? `the job did not prove it ran a command (expected "PONG <hash>"): ${oneLine(r.result)}` : oneLine(r.result)) || 'the job did not finish') }
   } catch (e) {
     verdict = { ok: false, reason: oneLine(e instanceof Error ? e.message : String(e)) || 'the job could not start' }
   }
