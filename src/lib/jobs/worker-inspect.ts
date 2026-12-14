@@ -20,6 +20,8 @@ export interface WorkerInspect {
   disk: { totalBytes: number; freeBytes: number } | null
   /** A job holds the worker's job lock right now. */
   jobRunning: boolean
+  /** How many job slots are in use (absent from a worker that runs one job at a time). */
+  jobsRunning?: number
   /** Paused (a failed self-check, or `worker stop`): it takes no jobs. */
   paused: boolean
   uptimeSec: number
@@ -71,7 +73,7 @@ export function boundInspect(i: WorkerInspect): WorkerInspect {
   const out: WorkerInspect = {
     version: text(i.version),
     ...(i.selfCheck ? { selfCheck: { status: i.selfCheck.status, version: text(i.selfCheck.version), ...(i.selfCheck.reason ? { reason: redactLogLine(i.selfCheck.reason).slice(0, 200) } : {}) } } : {}),
-    disk: i.disk, jobRunning: i.jobRunning, paused: i.paused, uptimeSec: i.uptimeSec, agents, log, collectedAt: i.collectedAt,
+    disk: i.disk, jobRunning: i.jobRunning, ...(typeof i.jobsRunning === 'number' ? { jobsRunning: i.jobsRunning } : {}), paused: i.paused, uptimeSec: i.uptimeSec, agents, log, collectedAt: i.collectedAt,
   }
   // Room for the flag itself, so adding it never pushes the answer over.
   const room = INSPECT_MAX_BYTES - 20
@@ -109,7 +111,7 @@ export function parseWorkerInspect(value: unknown): WorkerInspect | null {
     ? { status: sc.status as 'running' | 'passed' | 'failed', version: sc.version, ...(typeof sc.reason === 'string' ? { reason: sc.reason.slice(0, 2000) } : {}) }
     : undefined
   return boundInspect({
-    version, ...(check ? { selfCheck: check } : {}), disk: storage, jobRunning, paused, uptimeSec,
+    version, ...(check ? { selfCheck: check } : {}), disk: storage, jobRunning, ...(number(r.jobsRunning) ? { jobsRunning: Math.min(10, Math.floor(r.jobsRunning)) } : {}), paused, uptimeSec,
     agents: agentList, log, ...(truncated === true ? { truncated: true as const } : {}), collectedAt,
   })
 }
@@ -137,7 +139,7 @@ export function inspectLines(worker: string, i: WorkerInspect): string[] {
     `Version: v${i.version}`,
     `Self-check: ${check}`,
     `Disk: ${i.disk ? `${fmtBytes(i.disk.freeBytes)} free / ${fmtBytes(i.disk.totalBytes)} total` : 'unknown'}`,
-    `Job: ${i.jobRunning ? 'one is running' : 'none running'}${i.paused ? ' (paused: takes no jobs)' : ''}`,
+    `Job: ${i.jobRunning ? (i.jobsRunning && i.jobsRunning > 1 ? `${i.jobsRunning} are running` : 'one is running') : 'none running'}${i.paused ? ' (paused: takes no jobs)' : ''}`,
     `Uptime: ${fmtUptime(i.uptimeSec)}`,
     `Agents: ${i.agents.length ? i.agents.map(a => `${a.name} (${a.status.toLowerCase()})`).join(', ') : 'none'}`,
     `Log (last ${i.log.length} line${i.log.length === 1 ? '' : 's'} of its manage log, secrets redacted${i.truncated ? ', shortened to fit' : ''}):`,

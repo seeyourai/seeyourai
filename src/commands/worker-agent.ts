@@ -58,7 +58,7 @@ import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyE
 import { makeJobDir, makeJobTmpDir, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
 import { trackJob, JOB_TAG_ENV } from '../lib/jobs/job-sweep.ts'
 import { execCapture } from '../lib/system/proc.ts'
-import { machineLockHeld, tryMachineLock, withMachineLock } from '../lib/system/machine-lock.ts'
+import { withMachineLock } from '../lib/system/machine-lock.ts'
 import { hasSession } from '../lib/system/tmux.ts'
 import type { AiSetup, AiToolId } from '../lib/ai-setup/types.ts'
 import { withoutAccounts } from '../lib/ai-setup/validate.ts'
@@ -66,7 +66,7 @@ import { AI_TOOL_BINS, localAiSetupReader } from './ai-setup.ts'
 import { startBot, stopBot } from './bot-lifecycle.ts'
 import { listBots } from './bots.ts'
 import { jobEnv, startUpdateJob } from './update-job.ts'
-import { workerJobLockPath, type Maintenance, type ManagementResult } from './worker-maintenance.ts'
+import { jobSlotsHeld, MAX_JOB_SLOTS, tryJobSlot, type Maintenance, type ManagementResult } from './worker-maintenance.ts'
 
 /** What a worker keeps about the primary it joined: <home>/worker/primary.json, 0600. */
 export interface PrimaryFile {
@@ -592,8 +592,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   if (first === 'mismatch') return { error: 'the primary no longer matches the enrolled Tailscale node' }
   if (first === 'unknown') return { error: 'Tailscale cannot confirm the primary yet (is Tailscale running and signed in?)' }
   const f = primaryFetch(primary, d.fetch)
-  const jobLock = workerJobLockPath(d.home)
-  if (!machineLockHeld(jobLock)) await sweepLeftovers(d, log)
+  if (jobSlotsHeld(d.home) === 0) await sweepLeftovers(d, log)
 
   const loopAc = new AbortController()
   const onParentAbort = () => loopAc.abort(d.signal?.reason)
@@ -628,8 +627,13 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
 
   /** Live instances running beside the loop; each ends when told to, when the worker stops, or when it loses the primary. */
   const instances = new Set<Promise<void>>()
+  /** Jobs running here now (each holds one slot lock); `slots` is how many the owner allows, as the primary last said. */
+  const running = new Set<Promise<void>>()
+  let slots = 1
+  let started = 0
+  let fatal: { err: unknown } | undefined
+  const slotFree = () => { const r = tryJobSlot(d.home); r?.(); return r !== null }
   const jobLoop = async () => {
-    let done = 0
     // A release not yet checked on this machine proves itself with a tiny job before any claim.
     if (d.selfCheck && !loopAc.signal.aborted) {
       const run = d.selfCheck.run ?? realSelfCheckRun(primary, d, loopAc.signal, log)
@@ -651,11 +655,18 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         if (loopAc.signal.aborted) return
       }
     }
+    try {
     for (;;) {
       if (loopAc.signal.aborted) return
-      if (d.maxJobs !== undefined && done >= d.maxJobs) { setOutcome({ stopped: 'done' }); return }
-      if (machineLockHeld(jobLock)) {
-        await retry(WORKER_RETRY_MS, loopAc.signal, d.pause)
+      if (d.maxJobs !== undefined && started >= d.maxJobs) {
+        await Promise.allSettled([...running])
+        if (!fatal) setOutcome({ stopped: 'done' })
+        return
+      }
+      // Every slot taken (by jobs here, or by maintenance holding them all): wait for one to free. A worker with one slot
+      // never asks for a second job while it runs the first.
+      if (running.size >= slots || !slotFree()) {
+        await Promise.race([retry(WORKER_RETRY_MS, loopAc.signal, d.pause), ...running])
         continue
       }
       d.onJobLoop?.('identity')
@@ -678,6 +689,9 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         continue
       }
       d.onJobLoop?.('answered')
+      // The primary says how many jobs the owner lets this worker run at once; with no word, one.
+      const said = Number(res.headers.get('x-worker-slots'))
+      slots = Number.isInteger(said) && said >= 1 ? Math.min(MAX_JOB_SLOTS, said) : 1
       if (!await stillPrimary()) return
       if (res.status === 401) {
         if (await jobRefusals.revoked(res)) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
@@ -714,39 +728,49 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         instances.add(run)
         continue
       }
-      // Maintenance can acquire the lock while the job poll is in flight.
-      let release = tryMachineLock(jobLock)
+      // Maintenance can acquire the slots while the job poll is in flight.
+      let release = tryJobSlot(d.home)
       while (!release) {
         await retry(WORKER_RETRY_MS, loopAc.signal, d.pause)
         if (!await stillPrimary()) return
-        release = tryMachineLock(jobLock)
+        release = tryJobSlot(d.home)
       }
-      let out: Awaited<ReturnType<typeof runJob>>
-      try {
-        const payload: WorkerJobPayload = {
-          id: j.id,
-          prompt: j.prompt,
-          timeoutSec: typeof j.timeoutSec === 'number' ? j.timeoutSec : 1800,
-          jobKey: j.jobKey,
-          ...(typeof j.repo === 'string' ? { repo: j.repo } : {}),
-          ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
-          ...(allowHostsOf(j.allowHosts).length ? { allowHosts: allowHostsOf(j.allowHosts) } : {}),
-          ...(j.web === true ? { web: true } : {}),
-          ...(typeof j.repo === 'string' && setupGrantOf(j.setup) ? { setup: setupGrantOf(j.setup)! } : {}),
-          ...(trustedComputerOf(j.trustedComputer) ? { trustedComputer: true as const } : {}),
-          ...(Array.isArray(j.needs) && j.needs.includes('browser') ? { needs: ['browser' as const] } : {}),
-          ...(harness ? { harness } : {}),
-          ...(typeof j.model === 'string' ? { model: j.model } : {}),
-          ...(j.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(typeof j.maxBudgetUsd === 'number' ? { maxBudgetUsd: j.maxBudgetUsd } : {}), ...(typeof j.maxTurns === 'number' ? { maxTurns: j.maxTurns } : {}) } : {}),
-          ...(typeof j.agent === 'string' ? { agent: j.agent } : {}),
-          ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
-          ...(j.steerable === true ? { steerable: true } : {}),
-        }
-        d.onJobLoop?.('job-start')
-        out = await runJob(payload, primaryLink(primary, payload, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal }, log)
-      } finally { release(); d.onJobLoop?.('job-end') }
-      done++
-      if (out === 'revoked') { setOutcome({ stopped: 'revoked' }); return }
+      started++
+      const slotRelease = release
+      // Each job runs on its own (its folder, key, settings and bridge are named by its id); this loop goes on to ask for another while a slot is free.
+      const payload: WorkerJobPayload = {
+        id: j.id,
+        prompt: j.prompt,
+        timeoutSec: typeof j.timeoutSec === 'number' ? j.timeoutSec : 1800,
+        jobKey: j.jobKey,
+        ...(typeof j.repo === 'string' ? { repo: j.repo } : {}),
+        ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
+        ...(allowHostsOf(j.allowHosts).length ? { allowHosts: allowHostsOf(j.allowHosts) } : {}),
+        ...(j.web === true ? { web: true } : {}),
+        ...(typeof j.repo === 'string' && setupGrantOf(j.setup) ? { setup: setupGrantOf(j.setup)! } : {}),
+        ...(trustedComputerOf(j.trustedComputer) ? { trustedComputer: true as const } : {}),
+        ...(Array.isArray(j.needs) && j.needs.includes('browser') ? { needs: ['browser' as const] } : {}),
+        ...(harness ? { harness } : {}),
+        ...(typeof j.model === 'string' ? { model: j.model } : {}),
+        ...(j.runner === 'agent-sdk' ? { runner: 'agent-sdk' as const, ...(typeof j.maxBudgetUsd === 'number' ? { maxBudgetUsd: j.maxBudgetUsd } : {}), ...(typeof j.maxTurns === 'number' ? { maxTurns: j.maxTurns } : {}) } : {}),
+        ...(typeof j.agent === 'string' ? { agent: j.agent } : {}),
+        ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
+        ...(j.steerable === true ? { steerable: true } : {}),
+      }
+      const run: Promise<void> = (async () => {
+        let out: Awaited<ReturnType<typeof runJob>>
+        try {
+          d.onJobLoop?.('job-start')
+          out = await runJob(payload, primaryLink(primary, payload, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal }, log)
+        } finally { slotRelease(); d.onJobLoop?.('job-end') }
+        if (out === 'revoked') setOutcome({ stopped: 'revoked' })
+      })().catch(err => { fatal ??= { err }; loopAc.abort() }).finally(() => { running.delete(run) })
+      running.add(run)
+    }
+    } finally {
+      // Stopping: each job was told by loopAc and ends itself; none is left behind.
+      await Promise.allSettled([...running])
+      if (fatal) throw fatal.err
     }
   }
 
@@ -1787,7 +1811,8 @@ export async function collectWorkerInspect(d: RunDeps): Promise<WorkerInspect> {
     version: currentHarnessVersion(d),
     ...(check ? { selfCheck: { status: check.status, version: check.version, ...(check.reason ? { reason: check.reason } : {}) } } : {}),
     disk,
-    jobRunning: machineLockHeld(workerJobLockPath(d.home)),
+    jobRunning: jobSlotsHeld(d.home) > 0,
+    jobsRunning: jobSlotsHeld(d.home),
     paused,
     uptimeSec: Math.floor(uptime()),
     agents: bots,
@@ -1911,7 +1936,7 @@ async function runManagementCommand(
           if (target.current) return finish({ ok: true, result: { oldVersion: target.current, newVersion: target.current, updated: false } })
         }
         // Never under a running job: the primary asks again once it is done (worker-auto-update.ts).
-        if (machineLockHeld(workerJobLockPath(d.home))) return finish({ ok: false, error: WORKER_BUSY })
+        if (jobSlotsHeld(d.home) > 0) return finish({ ok: false, error: WORKER_BUSY })
         if (cmd.kind === 'update' && d.manage?.runUpdate) {
           const r = await d.manage.runUpdate(cmd.version)
           return r.ok
