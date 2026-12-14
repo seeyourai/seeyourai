@@ -27,6 +27,8 @@ import { TASK_MAX, AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, i
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../lib/jobs/agent-package.ts'
+import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
+import { commitsReadyLine } from '../lib/jobs/job-bundle.ts'
 import { loadRecentChat, type ContextSpec } from './recent-chat-read.ts'
 import { RECENT_CHAT_PATH } from '../lib/jobs/recent-chat.ts'
 import { relatedCardsOf } from '../lib/jobs/package-cards.ts'
@@ -143,7 +145,7 @@ export interface InstanceDeps {
 }
 
 export interface InstanceService {
-  start(o: { agent: string; task: string; title?: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string; context?: ContextSpec }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
+  start(o: { agent: string; task: string; title?: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; repo?: string; ref?: string; outside?: string; context?: ContextSpec }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
   list(o?: { agent?: string; all?: boolean; recent?: boolean }): Promise<Instance[]>
   get(id: string): Promise<Instance | null>
   end(id: string, o?: { reason?: string; by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
@@ -165,7 +167,7 @@ export interface InstanceService {
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; tool?: string; tier?: string; runner?: string; on?: string; outside?: string; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec }
+interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec }
 /** Ended instances keep their run files and appear in the CLI's list for one day. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
 const dirOf = (home: string) => join(home, 'instances')
@@ -321,7 +323,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     : 'say what it is for: --task "…", or start from a chat with --context-from web:<thread>'
 
   /** An instance on a worker: its job is the carrier. Nothing of the brain folder or the owner's credentials goes: the worker gets the agent package and uses its own sign-in. */
-  async function startRemote(a: StartArgs, agent: string, task: string, info: { dir: string; declared?: Record<string, string> }) {
+  async function startRemote(a: StartArgs, agent: string, task: string, info: { dir: string; declared?: Record<string, string> }, repoArgs?: { repo: string; ref?: string }) {
     const jobs = o.jobs
     if (!jobs) return { ok: false as const, error: 'an instance on a worker needs the dashboard service: start it from the dashboard, or with this computer\'s daemon running' }
     const on = (a.on ?? '').trim().toLowerCase()
@@ -336,7 +338,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!task && !ctx.text) return { ok: false as const, error: noTaskError(a) }
     const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
-    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', remote: { worker: on, job: '', after: 0 }, questions: [] }
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', remote: { worker: on, job: '', after: 0 }, questions: [], ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}) }
     await openCard(inst, info.dir)
     // The record is saved BEFORE the job exists: a job is never open without an instance that owns it (the tick cancels any that is).
     let jobId = ''
@@ -348,7 +350,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         worker: on, prompt: instanceHeader(inst, undefined, on, ctx.text ? `${RECENT_CHAT_PATH} in the package folder (named at the end of your instructions)` : undefined), askedBy: agent, startedBy: agent, instance: id,
         ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
         ...(a.outside ? { outside: a.outside } : {}),
-        buildPackage: async jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, brief: task, ...(await relatedCardsOf(info.dir, agent, task, inst.card ? [inst.card.id] : [])), now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES, ...(ctx.text ? { context: ctx.text } : {}) }),
+        ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}),
+        buildPackage: async jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, brief: task, ...(await relatedCardsOf(info.dir, agent, task, inst.card ? [inst.card.id] : [])), now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES, ...(repoArgs ? { repo: true } : {}), ...(ctx.text ? { context: ctx.text } : {}) }),
       })
       if (!made.ok) throw new Error(made.error)
       jobId = made.job.id
@@ -413,7 +416,21 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if ((await all()).filter(i => i.agent === agent && i.state === 'running').length >= MAX_RUNNING_PER_AGENT) return { ok: false as const, error: `${agent} already has ${MAX_RUNNING_PER_AGENT} instances running: end one first` }
     if (a.runner !== undefined && !isRunnerChoice(a.runner)) return { ok: false as const, error: `runner must be one of ${RUNNER_CHOICES.join(', ')}` }
     if (!task && !a.context && !a.restartOf) return { ok: false as const, error: noTaskError(a) }
-    if (a.on !== undefined) return startRemote(a, agent, task, info)
+    let repoArgs: { repo: string; ref?: string } | undefined
+    if (a.repo !== undefined) {
+      // The same checks as `job run --repo`: http(s) or ssh only, a plain ref.
+      const vr = validateRepoUrl(a.repo)
+      if (!vr.ok) return { ok: false as const, error: vr.error }
+      repoArgs = { repo: vr.url }
+      if (a.ref !== undefined) {
+        const vf = validateRepoRef(a.ref)
+        if (!vf.ok) return { ok: false as const, error: vf.error }
+        repoArgs.ref = vf.ref
+      }
+    } else if (a.ref !== undefined) return { ok: false as const, error: '--ref requires --repo <url>' }
+    if (repoArgs && a.on === undefined && a.runner !== 'agent-sdk') return { ok: false as const, error: 'an instance with --repo runs on a worker computer, where its commits are packed and sent back: name one with --on' }
+    if (repoArgs && a.runner === 'agent-sdk') return { ok: false as const, error: 'a repo checkout is not available for the API-key runner' }
+    if (a.on !== undefined) return startRemote(a, agent, task, info, repoArgs)
     if (a.runner === 'agent-sdk') return startRemote({ ...a, on: LOCAL_WORKER }, agent, task, info)
     // The tool: named (--tool), or by tier (--tier: the tier's route, skipping a tool with no plan left), or the agent's own.
     if (a.tool !== undefined && a.tier !== undefined) return { ok: false as const, error: 'name a tool (--tool) or a tier (--tier), not both' }
@@ -642,6 +659,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!jobs || !job) { await end(inst.id, { reason: 'its job is gone' }); return }
     await pullEvents(inst, job, jobs, isFinal(job.status))
     if (isFinal(job.status)) {
+      await reportWork(inst)
       const why = job.status === 'done' ? (job.outcome === 'blocked' ? 'done (blocked)' : 'done') : (job.status === 'failed' ? oneLine(job.reason ?? job.result ?? 'failed').slice(0, 200) : (job.reason ?? job.status))
       const summary = (job.result ?? '').trim()
       if (job.status === 'done') {
@@ -654,6 +672,33 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       return
     }
     await drainMail(inst)
+  }
+
+  /** Instances whose job's git work has been looked at once in this run. */
+  const workSeen = new Set<string>()
+  /**
+   * When an instance's job has ended, say what became of its git work, in its thread, on its card and on its record: its commits came
+   * back (`job fetch`), or its folder was kept on that computer, and where. Works after the owner ended it too. Said once.
+   */
+  async function reportWork(inst: Instance): Promise<void> {
+    const jobs = o.jobs
+    if (!jobs || !inst.remote?.job || inst.work !== undefined || workSeen.has(inst.id)) return
+    const job = await jobs.get(inst.remote.job).catch(() => null)
+    if (!job || !isFinal(job.status)) return
+    workSeen.add(inst.id)
+    const text = job.bundle
+      ? `Its work came back: ${commitsReadyLine(job.id, job.bundle)}.`
+      : job.commitsLost ? `Its git work did not come back: ${oneLine(job.commitsLost)}` : ''
+    if (!text) return
+    await serial(async () => {
+      const fresh = await read(inst.id)
+      if (!fresh) return
+      fresh.work = text
+      await save(fresh)
+    })
+    inst.work = text
+    await cardNote(inst, text)
+    await say1(inst, text)
   }
 
   /** Every open instance job needs a live record that owns it: one whose record is missing or ended is cancelled, so no copy runs without an owner. */
@@ -834,6 +879,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           // Belt and braces: an ended record never leaves its job running on the worker.
           if (inst.remote && o.jobs) await o.jobs.cancel(inst.remote.job, inst.endReason ?? 'ended').catch(() => {})
         }
+        // Ended by the owner (or a restart): its job may still be packing its commits; say what became of them once it has ended.
+        if (inst.remote && inst.work === undefined) await reportWork(inst).catch(e => log(`${inst.id}: ${e instanceof Error ? e.message : String(e)}`))
         if (now() - (inst.ended ?? inst.created) > KEEP_ENDED_MS) {
           await removeInstanceFiles(o.home, inst.id, { keepRecord: true })
           reaped.delete(inst.id)

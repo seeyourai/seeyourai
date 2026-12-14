@@ -1,6 +1,6 @@
 // `seeyourai instance <verb>`: copies of an agent you can talk to (lib/jobs/instance.ts).
 //
-//   start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD [--context-messages N] [--context-minutes M]] [--title "short name"] [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only)
+//   start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD [--context-messages N] [--context-minutes M]] [--title "short name"] [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER] [--repo URL [--ref REF]]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only)
 //   list [--agent A] [--all] [--last]                        the running ones (--all: ended too)
 //   show ID [--messages N]                          the last N messages of a clone's thread with the owner (its own agent, or the owner, only)
 //   end ID                                          stop its pane and mark it ended
@@ -35,11 +35,11 @@ export interface InstanceCliDeps {
   service: InstanceService
   instanceCaller?: InstanceCallerDeps
   /** Start one on a worker computer, as the owner signed in at the terminal: it goes through the dashboard service, which holds the jobs. */
-  startRemoteAsOwner?: (body: { agent: string; task: string; title?: string; on: string; tool?: string; context?: ContextSpec }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
+  startRemoteAsOwner?: (body: { agent: string; task: string; title?: string; on: string; repo?: string; ref?: string; tool?: string; context?: ContextSpec }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
   /** End its own copy on a worker, as the agent itself. */
   endRemoteAsAgent?: (id: string, bot: string) => Promise<{ ok: true } | { ok: false; error: string }>
   /** The same, as the agent itself starting a copy of ITSELF (no sign-in: the dashboard checks it is that agent calling from this computer). */
-  startRemoteAsAgent?: (body: { agent: string; task: string; title?: string; on: string; tool?: string; bot: string; context?: ContextSpec }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
+  startRemoteAsAgent?: (body: { agent: string; task: string; title?: string; on: string; repo?: string; ref?: string; tool?: string; bot: string; context?: ContextSpec }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
   /** Where a copy would go when --on is left out: the router's pick, or null when it could not say (then it starts here, as before). */
   place?: () => Promise<{ computer: string; local: boolean; line: string } | null>
   /** End one that runs on a worker, as the owner signed in at the terminal (through the dashboard service, which holds its job). */
@@ -82,7 +82,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     const caller = d.env.SEEYOURAI_INSTANCE ? 'clone' : await callerInstance(process.pid, d.home, d.instanceCaller)
     if (caller === 'unknown') { out('refused: a clone is running and this caller could not be traced (end it, or wait for the tick to notice it is gone)'); return 1 }
     if (caller !== 'no') { out('a clone cannot start a clone'); return 1 }
-    const p = parse(rest, ['task', 'task-file', 'title', 'fork-session', 'tool', 'tier', 'on', 'context-from', 'context-messages', 'context-minutes'], [])
+    const p = parse(rest, ['task', 'task-file', 'title', 'fork-session', 'tool', 'tier', 'on', 'repo', 'ref', 'context-from', 'context-messages', 'context-minutes'], [])
     if (typeof p === 'string') { out(p); return 2 }
     if (p.v.task !== undefined && p.v['task-file'] !== undefined) { out('give --task or --task-file, not both'); return 2 }
     let task = p.v.task ?? ''
@@ -109,6 +109,9 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     // --on left out: the router picks (a worker with a free slot first, this computer when none can). --tool, --tier and
     // --fork-session are things only a copy here can do, so they keep it here.
     let on = p.v.on
+    if (p.v.ref !== undefined && p.v.repo === undefined) { out('--ref requires --repo <url>'); return 2 }
+    // A checkout lives on a worker (its commits are packed there and sent back), so the router is always asked, and a copy here is refused.
+    const wantsRepo = p.v.repo !== undefined
     let sent = ''
     let contextCount = 0
     let contextText = ''
@@ -120,19 +123,21 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       else if (!task.trim()) { out(`nothing in ${context.from} is recent enough to start from (the last ${context.messages ?? RECENT_CHAT.messages} messages within ${context.minutes ?? RECENT_CHAT.minutes} minutes): give --task, or widen --context-minutes`); return 1 }
     }
     // A clone that is to read a file that exists only here stays here (the router would otherwise put it on a worker).
-    const here = on === undefined ? localOnlyPaths(`${task}\n${contextText}`, d.homeDir ?? homedir(), d.exists) : []
+    const here = on === undefined && !wantsRepo ? localOnlyPaths(`${task}\n${contextText}`, d.homeDir ?? homedir(), d.exists) : []
+    if (wantsRepo && (p.v['fork-session'] || p.v.tier || (p.v.tool && p.v.tool !== 'claude'))) { out('--repo is for an instance on a worker (Claude Code): it takes neither --tier, --fork-session nor another --tool'); return 2 }
     if (on === undefined && here.length && !p.v['fork-session'] && !p.v.tier && !p.v.tool) out(`${localPathLine(here)}.`)
-    if (on === undefined && !here.length && !p.v['fork-session'] && !p.v.tier && !p.v.tool && d.place) {
+    if (on === undefined && !here.length && !p.v['fork-session'] && !p.v.tier && (!p.v.tool || wantsRepo) && d.place) {
       const pl = await d.place().catch(() => null)
       if (pl && !pl.local) { on = pl.computer; sent = `${pl.line}.` }
       else if (pl?.local && pl.line) out(`${pl.line}.`)
     }
+    if (wantsRepo && on === undefined) { out('--repo needs a worker computer: no worker could take it. Name one with --on (seeyourai worker list).'); return 1 }
     if (on !== undefined) {
       if (p.v['fork-session'] || p.v.tier) { out('an instance on another computer takes neither --tier nor --fork-session yet'); return 2 }
       // An agent starts a copy of itself with its own hand; anyone else is the owner, signed in at this terminal.
       const own = !!d.env.BOT_NAME && d.env.BOT_NAME === agent && !!d.startRemoteAsAgent
       if (!own && !d.startRemoteAsOwner) { out('this build cannot start an instance on another computer from here'); return 1 }
-      const body = { agent, task, ...(context ? { context } : {}), ...(p.v.title ? { title: p.v.title } : {}), on, ...(p.v.tool ? { tool: p.v.tool } : {}) }
+      const body = { agent, task, ...(context ? { context } : {}), ...(p.v.title ? { title: p.v.title } : {}), on, ...(p.v.repo ? { repo: p.v.repo } : {}), ...(p.v.ref ? { ref: p.v.ref } : {}), ...(p.v.tool ? { tool: p.v.tool } : {}) }
       const rr = own ? await d.startRemoteAsAgent!({ ...body, bot: agent }) : await d.startRemoteAsOwner!(body)
       if (!rr.ok) { out(rr.error); return 1 }
       if (sent) out(sent)
@@ -143,6 +148,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       out(`  mail:    ${rr.instance.address}`)
       out(`  thread:  ${rr.instance.thread} (the agent's chat in the dashboard)`)
       if (rr.instance.card) out(`  card:    ${rr.instance.card.id}`)
+      if (rr.instance.repo) out(`  repo:    ${rr.instance.repo}${rr.instance.ref ? ` @ ${rr.instance.ref}` : ''} (its commits come back when it ends: seeyourai job fetch ${rr.instance.job || rr.instance.remote?.job || '<job>'})`)
       out(`End it with: seeyourai instance end ${rr.instance.id} (it stops on ${on} within a poll). Steer it: seeyourai job say ${rr.instance.id} "..."`)
       return 0
     }

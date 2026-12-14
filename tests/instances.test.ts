@@ -145,6 +145,21 @@ describe('start', () => {
     expect(lines.join('')).toContain('title:   CLI name')
   })
 
+  test('--repo and --ref: sent to a worker with the start, never to a copy here, and --ref needs --repo', async () => {
+    const f = await fixture()
+    const lines: string[] = []
+    const bodies: Record<string, unknown>[] = []
+    const startRemoteAsOwner = async (b: Record<string, unknown>) => { bodies.push(b); return { ok: true as const, instance: { id: 'i-00000009', agent: 'helperbot', task: 't', address: 'helperbot+i-00000009', thread: 'i-00000009', repo: b.repo, ref: b.ref, remote: { worker: 'demo-host', job: 'j-demo00001', after: 0 } } as never } }
+    const d = { home: f.home, env: {}, cwd: f.agentDir, write: (s: string) => lines.push(s), service: f.svc, now: () => Date.now(), startRemoteAsOwner }
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'fix', '--ref', 'main'], d)).toBe(2)
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'fix', '--repo', 'https://example.com/demo/repo.git'], d)).toBe(1)
+    expect(lines.join('')).toContain('--repo needs a worker computer')
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'fix', '--repo', 'https://example.com/demo/repo.git', '--tier', 'fast'], d)).toBe(2)
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'fix', '--on', 'demo-host', '--repo', 'https://example.com/demo/repo.git', '--ref', 'main'], d)).toBe(0)
+    expect(bodies[0]).toMatchObject({ on: 'demo-host', repo: 'https://example.com/demo/repo.git', ref: 'main' })
+    expect(lines.join('')).toContain('seeyourai job fetch j-demo00001')
+  })
+
   test('a clone started from the command line files its card on the agent\'s board in its space, with no backlog/ in its folder', async () => {
     const f = await fixture()
     await rm(join(f.agentDir, 'backlog'), { recursive: true, force: true })
