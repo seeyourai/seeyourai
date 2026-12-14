@@ -211,7 +211,8 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         lines.push('Workers of this computer:', ...f.workers.map(w => {
           const l = live.get(w.name)
           const state = !l || l.lastSeen === null ? 'not heard from yet' : l.connected ? 'connected' : `last seen ${ago(now() - l.lastSeen)}`
-          const bits = [state, slotsWords(l?.busy ?? 0, workerCapacity(w)) ?? (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.usage ?? null, l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null].filter(Boolean)
+          const slots = slotsWords(l?.busy ?? 0, workerCapacity(w))
+          const bits = [state, slots ? (l?.jobId ? `${slots} (job ${l.jobId})` : slots) : (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.usage ?? null, l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null].filter(Boolean)
           const a = auto[w.name]?.enrollment === w.tokenHash ? autoUpdateWords(auto[w.name], e => commandErrorWords(e, w.name)) : null
           return `  ${w.name}  ${bits.join(' · ')}  · since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}${l?.selfCheck ? `  · ${l.selfCheck}` : ''}`
         }))
