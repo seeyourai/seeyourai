@@ -1629,11 +1629,13 @@ export const api = {
   chatEnsureThread: (bot: string, id: string) =>
     postJSON<{ id: string }>(`/api/chat/${encodeURIComponent(bot)}/threads`, { id }),
   // `limit` / `before` (a line's id) read one page; the answer then says `hasMore` (an older host may not).
-  chatThread: (bot: string, thread: string, page?: { limit?: number; before?: string }) => {
+  // `cursor` (from the page before) lets the host read from where that page ended; `before` stays for a host that has none.
+  chatThread: (bot: string, thread: string, page?: { limit?: number; before?: string; cursor?: string }) => {
     const q = new URLSearchParams()
     if (page?.limit) q.set('limit', String(page.limit))
     if (page?.before) q.set('before', page.before)
-    return getJSON<{ messages: ChatLine[]; hasMore?: boolean }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}${q.size ? `?${q}` : ''}`)
+    if (page?.cursor) q.set('cursor', page.cursor)
+    return getJSON<{ messages: ChatLine[]; hasMore?: boolean; cursor?: string }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}${q.size ? `?${q}` : ''}`)
   },
   // Messages that contain `q`, newest first. A computer that predates search answers 404 (ApiError.status).
   chatSearch: (bot: string, thread: string, q: string) =>

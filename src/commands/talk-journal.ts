@@ -35,7 +35,7 @@ import {
 } from './journal-run.ts'
 import { anyThreadActive, knownTopics, loadTopics, noteLogged, topicsMayBeDue, topicsPass, topicsReport } from './talk-topics.ts'
 import { throttled } from './notify.ts'
-import { readThread } from './chat.ts'
+import { readThread, readThreadSince } from './chat.ts'
 
 export {
   guidancePath, type JournalRunDeps, journalLockPath, journalStatePath, journalTokenPath, MAX_AUTH_BACKOFF_MIN, MAX_OUTPUT_FAILURES,
@@ -192,6 +192,9 @@ async function noteConversation(r: Run, thread: JournalThread, c: Conversation):
   return { ok: true, note: `${c.rows.length} rows, ${user.length} chars -> ${s.bullets.length} note(s), ${s.facts.length} fact(s), ${s.open.length} open, ${s.done.length} done, ${s.told.length} said (${cost})` }
 }
 
+/** Messages before the saved position that a journal run still reads: the context a conversation is shown with (CONTEXT_TURNS), with room for rows that carry no text. */
+const SINCE_CONTEXT_MESSAGES = 40
+
 const threadRows = async (ctx: BotContext, thread: string): Promise<Row[]> => toRows(await readThread(ctx.seeyouraiHome, ctx.botName, thread, 0))
 
 /** Where to start a thread with no state: after its newest journaled row, else at its end (no automatic backfill). */
@@ -220,7 +223,13 @@ async function ensureThread(r: Run, thread: string, rows: readonly Row[]): Promi
 /** Work through one thread. Returns the number of conversations handled. */
 async function runThread(r: Run, thread: JournalThread, budget: number, opts: { ignoreBackoff?: boolean }): Promise<number> {
   const st = await threadStat(r.ctx, thread.id) // BEFORE the read, so a later append is never taken as seen
-  const rows = await threadRows(r.ctx, thread.id)
+  // With a saved position, only the rows from just before it on (the context a conversation is shown
+  // with); a thread that grew for a year is not read again every tick. No position, or one that is
+  // gone from the thread: the whole thread, as before.
+  const saved = r.state.threads[thread.id]
+  const savedId = saved && !saved.unstarted ? saved.cursor.id : null
+  const tail = savedId ? await readThreadSince(r.ctx.seeyouraiHome, r.ctx.botName, thread.id, savedId, SINCE_CONTEXT_MESSAGES) : null
+  const rows = tail ? toRows(tail) : await threadRows(r.ctx, thread.id)
   const now = r.now()
   if ((r.state.threads[thread.id]?.nextAttemptAt ?? 0) > now && !opts.ignoreBackoff) return 0
   const ts = await ensureThread(r, thread.id, rows)

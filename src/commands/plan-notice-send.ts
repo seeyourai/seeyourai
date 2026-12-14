@@ -7,7 +7,7 @@ import { alertClock } from '../lib/claude/auth-health.ts'
 import { planNotices } from '../lib/jobs/plan-notice.ts'
 import type { Placement } from '../lib/jobs/placement.ts'
 import { withMachineLock } from '../lib/system/machine-lock.ts'
-import { appendThreadLine, readThread, type ChatMessage } from './chat.ts'
+import { appendThreadLine, threadHasMessage, type ChatMessage } from './chat.ts'
 
 type NoticeCard = { bot: string; id: string; dir: string }
 type PendingNotice = { agent: string; text: string; at: string; card?: NoticeCard }
@@ -16,7 +16,7 @@ const AUTHOR = 'Auto mode'
 
 async function deliver(home: string, key: string, { agent, text, at, card }: PendingNotice): Promise<void> {
   const id = createHash('sha256').update(`auto-plan-limit:${key}`).digest('hex').slice(0, 16)
-  if (!(await readThread(home, agent, 'main', 0)).some(m => m.id === id)) {
+  if (!(await threadHasMessage(home, agent, 'main', id))) {
     await appendThreadLine<ChatMessage>(home, agent, 'main', { id, ts: at, direction: 'out', text })
   }
   if (card) {

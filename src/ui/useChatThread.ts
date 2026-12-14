@@ -89,6 +89,7 @@ export function useChatThread(
     let held: ChatLine[] = []
     let looked = false // the first look at the thread has come back
     let paging = false
+    let pageCursor: { id: string; cursor: string } | null = null // the cursor a page answered with, and the line it is for (that page's oldest)
     let start = false // the first line of the thread is held
     // The newest line held, marked seen whenever the page is in view.
     let newest = ''
@@ -126,9 +127,11 @@ export function useChatThread(
       paging = true
       setLoadingEarlier(true); setEarlierFailed(false)
       try {
-        const d = await api.chatThread(bot, thread, { before: held[0]!.id, limit })
+        // The cursor of the last page answers for the oldest line held while it still is that line.
+        const d = await api.chatThread(bot, thread, { before: held[0]!.id, limit, ...(pageCursor && pageCursor.id === held[0]!.id ? { cursor: pageCursor.cursor } : {}) })
         if (closed) return
         const page = (d.messages ?? []).filter(isLine)
+        pageCursor = d.cursor && page[0] ? { id: page[0].id, cursor: d.cursor } : null
         const r = prependPage(held, page)
         for (const m of page) seen.add(m.id)
         held = r.lines

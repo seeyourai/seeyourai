@@ -32,7 +32,7 @@ import { withMachineLock } from '../lib/system/machine-lock.ts'
 import { exhaustedPlanReset, planLimits } from '../lib/claude/plan-limits.ts'
 import { usageLimitReadiness } from '../lib/bot/bot-readiness.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
-import { appendThreadLine, readThread, type ChatMessage } from './chat.ts'
+import { appendThreadLine, threadHasMessage, type ChatMessage } from './chat.ts'
 
 // idle-clear leaves a trail of fresh, empty sessions with no assistant turn, so
 // the newest file is often not the one holding the newest assistant record.
@@ -196,7 +196,7 @@ async function checkUsageLimit(
       // interrupted after appending the notice but before saving the delivery flag.
       const { seeyouraiHome: home, botName: bot } = ctx
       const id = createHash('sha256').update(`usage-limit:${limit.key}`).digest('hex').slice(0, 16)
-      if (!(await readThread(home, bot, 'main', 0)).some(m => m.id === id)) {
+      if (!(await threadHasMessage(home, bot, 'main', id))) {
         await appendThreadLine<ChatMessage>(home, bot, 'main', { id, ts: now.toISOString(), direction: 'out', text: message })
       }
       limit.chatAlerted = true
