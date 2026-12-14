@@ -66,8 +66,10 @@ the agent reads it.
 
 - The worker **dials out** to the primary and asks for work. Nothing on the worker has to be
   reachable from anywhere.
-- It runs **one job at a time**. Each job is a fresh one-off `claude -p` in its own empty folder,
-  `<home>/jobs/<id>`, which is deleted when the job ends.
+- It runs **several jobs at once** (see [Jobs at once](#jobs-at-once-on-a-worker)). Each job is a
+  fresh one-off `claude -p` in its own empty folder, `<home>/jobs/<id>`, which is deleted when the
+  job ends. Nothing is shared between two jobs: each has its own folder, settings file, key,
+  tool bridge, event stream and cancel.
 - The worker can also run its own declared agents, whose sessions and memory are
   separate from jobs.
 
@@ -699,6 +701,33 @@ writing before it ended, and setup on Mac workers only.
 
 When a job ends, its folder is deleted, and only that exact folder. The worker refuses to delete
 a symlink, anything outside `<home>/jobs`, or anything that is or holds an agent's folder.
+
+## Jobs at once on a worker
+
+How many jobs a worker takes at once is the owner's setting, kept on the primary per worker. A worker
+with no setting is in **Auto**:
+
+- **Auto** starts another job only while the worker's memory in use and CPU load, with one more job's
+  estimated cost added, stay under the shares (80% each by default), and its free disk stays above a
+  floor (10 GB by default). It is the same check this computer uses for its own jobs
+  ([Jobs on this computer](#jobs-on-this-computer-no-worker-needed)). A worker that cannot read its own
+  memory and load runs one job at a time.
+- A **cap** (1 to 10, default 10 in Auto) is the most it ever takes at once. Choosing a plain number
+  instead of Auto runs exactly that many, whatever the machine is doing; 1 is one job at a time.
+- A job waits ("queued") only when every slot is taken or Auto finds no room. The router counts a worker
+  with a free slot as free, and picks the one with the most room first.
+- Live instances keep their own separate limit (three per worker) beside these jobs.
+
+```sh
+seeyourai worker slots demo-linux                  # show how it takes jobs
+seeyourai worker slots demo-linux 4                # exactly 4 at once
+seeyourai worker slots demo-linux auto --cap 6 --memory 70 --cpu 70 --disk 20
+```
+
+Only the owner changes it (at a terminal, or on the worker's card on the Computers page, which also
+shows "2 of up to 10 running · memory 41% · CPU 12%"). A change reaches the worker on its next poll.
+An update or restart of the worker waits until **all** its jobs are done; the start-up self-check is
+unchanged. An older worker release keeps running one job at a time.
 
 ## Managing workers
 

@@ -6,7 +6,7 @@ import { localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
 import { digest } from '../lib/access/auth-store.ts'
 import { REPO, releaseTag } from '../lib/core/binary-install.ts'
 import { execCapture } from '../lib/system/proc.ts'
-import { tryMachineLock } from '../lib/system/machine-lock.ts'
+import { machineLockHeld, tryMachineLock } from '../lib/system/machine-lock.ts'
 import { latestRelease } from './update-binary.ts'
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { gitIn, trackedFilesMatch } from './update-plan.ts'
@@ -14,6 +14,42 @@ import { daemonControl } from './update-daemon.ts'
 import { COMMAND_NONCE_RE, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerCommandError } from '../lib/jobs/worker-commands.ts'
 
 export const workerJobLockPath = (home: string): string => join(home, 'worker', 'job-or-maintenance.lock')
+
+/** The most jobs one worker may run at once (the owner's per-worker slot setting is clamped to 1..this). */
+export const MAX_JOB_SLOTS = 10
+/** One lock per job slot. Slot 0 is the lock a one-job worker always had; maintenance takes every slot, a job takes one. */
+export const workerSlotLockPath = (home: string, slot: number): string =>
+  slot === 0 ? workerJobLockPath(home) : join(home, 'worker', `job-or-maintenance.${slot}.lock`)
+const slotRange = (n = MAX_JOB_SLOTS): number[] => Array.from({ length: n }, (_, i) => i)
+
+/**
+ * Take the first free job slot, or null when all of the first `slots` are held (by jobs, or by maintenance).
+ * `firstOnly`: take slot 0 or nothing. A worker holding no slot itself uses it, because an older release's update holds only
+ * slot 0: while it does, a new daemon must not slip into slot 1 and claim a job in the middle of that update.
+ */
+export function tryJobSlot(home: string, slots = MAX_JOB_SLOTS, firstOnly = false): (() => void) | null {
+  for (const i of slotRange(firstOnly ? 1 : Math.min(MAX_JOB_SLOTS, Math.max(1, slots)))) {
+    const release = tryMachineLock(workerSlotLockPath(home, i))
+    if (release) return release
+  }
+  return null
+}
+
+/** How many job slots are held right now (jobs running, or maintenance holding them all). */
+export function jobSlotsHeld(home: string): number {
+  return slotRange().filter(i => machineLockHeld(workerSlotLockPath(home, i))).length
+}
+
+/** Take every slot for an update or restart, or null (nothing kept) when any job still holds one. */
+export function tryAllJobSlots(home: string): (() => void) | null {
+  const got: Array<() => void> = []
+  for (const i of slotRange()) {
+    const release = tryMachineLock(workerSlotLockPath(home, i))
+    if (!release) { for (const r of got) r(); return null }
+    got.push(release)
+  }
+  return () => { for (const r of got) r() }
+}
 
 export interface ManagementResult {
   ok: boolean
@@ -144,7 +180,7 @@ export async function runWorkerMaintenance(o: {
     await authorize()
     failure = 'command_failed'
     // Hold the lock through the update or restart, including the new daemon's startup.
-    release = tryMachineLock(workerJobLockPath(o.home))
+    release = tryAllJobSlots(o.home)
     if (!release) {
       await finish({ ok: false, error: WORKER_BUSY })
       return

@@ -2953,7 +2953,7 @@ describe('worker list shows who is connected and doing what', () => {
     expect(line('demo-linux')).toContain('v2026.12.1')
     expect(line('demo-linux')).toContain('harnesses: claude, grok, codex')
     expect(line('demo-host')).toContain('last seen 2h ago')
-    expect(line('demo-host')).toContain('no job')
+    expect(line('demo-host')).toContain('0 of up to 10 running')
     expect(line('quiet-box')).toContain('not heard from yet')
     expect(text).not.toContain('SECRETHASH')
     expect(text).not.toContain(hash('a'))

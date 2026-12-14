@@ -13,7 +13,9 @@
 //   <home>/local-jobs.json   { "enabled": true, "memoryPct": 80, "cpuPct": 80 }   (0600)
 //   A file from an older release may hold "max": it is ignored (Auto at the shares above).
 
+import { execFile } from 'node:child_process'
 import { mkdir, readFile } from 'node:fs/promises'
+import { cpus, loadavg, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { computerTrustedFor } from './trusted-computers.ts'
@@ -142,3 +144,17 @@ export const localRunRoot = (home: string, slot: number): string => join(home, '
 
 /** Names no enrolled worker may take: the runner's own, and the words the CLI takes for it. */
 export const RESERVED_WORKER_NAMES: readonly string[] = [LOCAL_WORKER, 'local', 'this']
+
+/** This computer's memory and load now: vm_stat on macOS, /proc/meminfo on Linux; null when neither answers. */
+export async function readMachine(): Promise<MachineSample | null> {
+  const available = process.platform === 'darwin'
+    ? availableFromVmStat(await run('/usr/bin/vm_stat', []))
+    : process.platform === 'linux' ? availableFromMeminfo(await readFile('/proc/meminfo', 'utf8').catch(() => '')) : null
+  if (available === null) return null
+  return { totalMemBytes: totalmem(), availableMemBytes: available, cores: Math.max(1, cpus().length), load1: loadavg()[0] ?? 0 }
+}
+
+const run = (cmd: string, args: string[]): Promise<string> => new Promise(res => {
+  execFile(cmd, args, { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }, (_err, out) => res(out ?? ''))
+})
+

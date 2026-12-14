@@ -1771,6 +1771,8 @@ export const api = {
   workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
   /** Install-wide: workers follow this computer's release on their own. Changing it is the owner's. */
   setWorkerAutoUpdate: (enabled: boolean) => postJSON<{ enabled: boolean }>('/api/workers/auto-update', { enabled }),
+  /** How many jobs a worker runs at once (1 to 10). Changing it is the owner's. */
+  setWorkerCapacity: (name: string, patch: Partial<WorkerCapacitySetting>) => postJSON<{ slots: number; capacity: WorkerCapacitySetting; text: string }>(`/api/workers/${encodeURIComponent(name)}/slots`, patch),
   workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),
   /** Take a worker paused by a failed self-check out of its pause; it checks again. */
   workerResume: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/resume`, {}),
@@ -1855,7 +1857,11 @@ export interface WorkerInstanceInfo {
   agents: { name: string; status: string }[]
   uptimeSec: number
   collectedAt: number
+  memoryAvailableBytes?: number
+  load1?: number
 }
+
+export interface WorkerCapacitySetting { auto: boolean; cap: number; memoryPct: number; cpuPct: number; minFreeDiskGb: number }
 
 export interface WorkerInstance {
   name: string
@@ -1863,6 +1869,12 @@ export interface WorkerInstance {
   nodeId?: string
   createdAt: number
   job: string | null
+  /** How many jobs it runs at once, and how many it has open now (absent from an older computer: one at a time). */
+  slots?: number
+  busy?: number
+  /** How it takes jobs: Auto by memory, CPU and free disk up to a cap, or a fixed number (absent from an older computer). */
+  capacity?: WorkerCapacitySetting
+  capacityText?: string
   connected: boolean
   lastSeen: number | null
   info: WorkerInstanceInfo | null

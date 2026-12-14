@@ -9,14 +9,16 @@ import { unlockForRemoval } from '../lib/jobs/agent-package.ts'
 import { execFile } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises'
-import { cpus, homedir, loadavg, totalmem } from 'node:os'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { localTailnet } from '../lib/access/host-credential.ts'
 import { normalizeJobHarness } from '../lib/jobs/job-command.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { removeJobDir } from '../lib/jobs/workspace.ts'
 import { JOB_ID_RE } from '../lib/jobs/job-store.ts'
-import { autoRoom, availableFromMeminfo, availableFromVmStat, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample } from '../lib/jobs/local-jobs.ts'
+import { autoRoom, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample } from '../lib/jobs/local-jobs.ts'
+export { readMachine } from '../lib/jobs/local-jobs.ts'
+import { readMachine } from '../lib/jobs/local-jobs.ts'
 import { runJob, type JobLink, type RunDeps } from './worker-agent.ts'
 import { defaultBotDirs } from './worker-service.ts'
 import { setupGrantFor } from '../lib/jobs/setup-phase.ts'
@@ -70,15 +72,6 @@ export interface LocalJobRunnerOpts {
 
 /** A started job counts at its estimated cost for this long, before the machine's numbers show it. */
 const STARTING_MS = 60_000
-
-/** This computer's memory and load now: vm_stat on macOS, /proc/meminfo on Linux; null when neither answers. */
-export async function readMachine(): Promise<MachineSample | null> {
-  const available = process.platform === 'darwin'
-    ? availableFromVmStat(await run('/usr/bin/vm_stat', []))
-    : process.platform === 'linux' ? availableFromMeminfo(await readFile('/proc/meminfo', 'utf8').catch(() => '')) : null
-  if (available === null) return null
-  return { totalMemBytes: totalmem(), availableMemBytes: available, cores: Math.max(1, cpus().length), load1: loadavg()[0] ?? 0 }
-}
 
 const run = (cmd: string, args: string[]): Promise<string> => new Promise(res => {
   execFile(cmd, args, { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }, (_err, out) => res(out ?? ''))

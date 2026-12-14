@@ -20,6 +20,7 @@
 //   GET  /api/workers   and, for the owner's full signed-in session only (a bot, this machine's
 //   programs and a limited device must not grant trust):
 //   POST /api/workers/invite {name} → {link, command, expiresAt}
+//   POST /api/workers/<name>/slots {slots}                  how many jobs a worker runs at once (owner only, 1-10)
 //   POST /api/workers/<name>/cancel-invite                 POST /api/workers/<name>/revoke
 //   GET|POST /api/workers/auto-update {enabled}           do enrolled workers follow this computer's release (lib/jobs/worker-auto-update.ts)
 // On a computer that is (or becomes) a worker, the owner's session only:
@@ -79,7 +80,7 @@ import { hasLegacyPrimary } from './worker-agent.ts'
 import { callerInstance, callerIsJob, isOwnAddress, type CloneCaller, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
 import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
-import { cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
+import { capacityHeader, capacityWords, cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, workerSlots } from '../lib/jobs/worker-tokens.ts'
 import { BUNDLE_MAX_BYTES, fetchJobBundle, jobBundlePath } from '../lib/jobs/job-bundle.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { TERMINAL_REFUSAL_TEXT, terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
@@ -91,7 +92,9 @@ export interface WorkerServiceStatus {
   paused: boolean
   running: boolean
   currentJob: string | null
-  /** Live instances running on this worker (apart from its one job). */
+  /** Every job running now, when the worker runs several. Absent from an older worker. */
+  currentJobs?: string[]
+  /** Live instances running on this worker (apart from its jobs). */
   instances?: number
   lastError: string | null
   /** The last run ended in an error (lastError) and the loop tries again at this time (ms). */
@@ -258,8 +261,12 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
     const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight') }
-    const got = await o.jobs.claimNext(worker, waitOf(url), 1, features)
-    if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+    // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
+    const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
+    const slots = capacity.cap
+    const told = { 'x-worker-slots': String(slots), 'x-worker-capacity': capacityHeader(capacity) }
+    const got = await o.jobs.claimNext(worker, waitOf(url), slots, features)
+    if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store', ...told } })
     return Response.json({
       job: {
         id: got.job.id, prompt: got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
@@ -281,7 +288,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.instance ? { instance: got.job.instance, lifetime: 'open' } : {}),
         ...(got.job.steerable ? { steerable: true } : {}),
       },
-    }, nostore)
+    }, { headers: { ...nostore.headers, ...told } })
   }
   if (p === `${WORKER_API}info`) {
     if (req.method !== 'POST') return no('POST only', 405)
@@ -411,6 +418,10 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
         ...(isOwnerSession(ctx) ? { nodeId: w.nodeId } : {}),
         createdAt: w.createdAt,
         job: open.find(j => j.worker === w.name && (j.status === 'claimed' || j.status === 'running'))?.id ?? null,
+        slots: workerSlots(w),
+        capacity: workerCapacity(w),
+        capacityText: capacityWords(workerCapacity(w)),
+        busy: open.filter(j => j.worker === w.name && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length,
         connected: cached.connected,
         lastSeen: cached.lastSeen,
         info: isOwnerSession(ctx) ? cached.info : null,
@@ -456,6 +467,31 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       await setWorkerAutoUpdate(homeOf(o), b.enabled)
     } else if (req.method !== 'GET') return no('GET or POST only', 405)
     return Response.json({ enabled: workerAutoUpdateOn(loadGlobalConfig(homeOf(o))) }, nostore)
+  }
+  const sl = /^\/api\/workers\/([^/]+)\/slots$/.exec(p)
+  if (sl) {
+    // How many jobs this worker runs at once: the owner's session only, 1 to MAX_WORKER_SLOTS.
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const name = decodeURIComponent(sl[1]!)
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    const b = await body(req)
+    // {slots: N} is a fixed number; {auto: true|false, cap, memoryPct, cpuPct, minFreeDiskGb} change how it takes jobs. Each is made safe.
+    const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : undefined
+    const patch = {
+      ...(typeof b?.auto === 'boolean' ? { auto: b.auto } : {}),
+      ...(num(b?.cap) !== undefined ? { cap: num(b?.cap)! } : {}),
+      ...(num(b?.memoryPct) !== undefined ? { memoryPct: num(b?.memoryPct)! } : {}),
+      ...(num(b?.cpuPct) !== undefined ? { cpuPct: num(b?.cpuPct)! } : {}),
+      ...(num(b?.minFreeDiskGb) !== undefined ? { minFreeDiskGb: num(b?.minFreeDiskGb)! } : {}),
+      ...(num(b?.slots) !== undefined ? { auto: false, cap: num(b?.slots)! } : {}),
+    }
+    if (!Object.keys(patch).length) return no(`send {slots: 1-${MAX_WORKER_SLOTS}} or {auto, cap, memoryPct, cpuPct, minFreeDiskGb}`, 400)
+    const kept = await setWorkerCapacity(aDir, name, patch)
+    if (!kept) return no(`no worker called '${name}'`, 404)
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER CAPACITY for '${name}' set by the owner: ${capacityWords(kept)}`)
+    return Response.json({ slots: kept.cap, capacity: kept, text: capacityWords(kept) }, nostore)
   }
   const ci = /^\/api\/workers\/([^/]+)\/cancel-invite$/.exec(p)
   if (ci) {
@@ -1357,7 +1393,8 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   }
   const localBrowser = await (o.localBrowser ?? (() => hasUsableBrowser({ env: process.env, userHome: homedir(), platform: platform() })))().catch(() => false)
   const open = await o.jobs.list()
-  const busyOn = (w: string) => open.filter(j => j.worker === w && (j.status === 'claimed' || j.status === 'running')).length
+  // Job slots only: live instances and clones have their own limits (the same count claimNext uses).
+  const busyOn = (w: string) => open.filter(j => j.worker === w && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length
   if (!o.localJobs) {
     // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
     out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, browser: localBrowser }, localCredit, localSetup))
@@ -1385,6 +1422,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     // Not connected this moment: say for how long, and when it was heard from lately (or has a job of its own open) a job
     // placed now waits in its queue for it rather than being refused.
     const busy = busyOn(w.name)
+    const slots = workerSlots(w)
     const away = cached.connected ? null : cached.lastSeen === null ? 'has not connected yet' : `is not connected (last seen ${ago(nowMs - cached.lastSeen)})`
     const queueable = !cached.connected && (busy > 0 || (cached.lastSeen !== null && nowMs - cached.lastSeen < BRIEFLY_AWAY_MS))
     // A worker that cannot run jobs (paused by a failed self-check, behind this version) is never picked, not even to queue.
@@ -1392,7 +1430,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     const known = cached.connected || queueable
     // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
     out.push(withCredit({
-      computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy,
+      computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy, slots,
       ...(cached.info?.browser === true ? { browser: true } : {}),
       available: cached.connected && !unfit,
       ...(unfit ? { unavailable: unfit, unfit: true as const } : away ? { unavailable: away } : {}), ...(queueable && !unfit ? { queueable: true } : {}),
