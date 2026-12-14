@@ -60,6 +60,18 @@ describe('the record: runner, billing, cost, tokens', () => {
     expect(bad.ok && bad.job.tokens).toBeUndefined()
     expect(bad.ok && bad.job.modelUsed).toBeUndefined()
   })
+  test('finish fills billing from the worker only when the job has none; junk and old workers change nothing', () => {
+    const cc = { ...newJob({ id: 'j-dddddd', worker: 'demo-linux', prompt: 'x' }, 1), status: 'running' as const }
+    const plan = finish(cc, 'demo-linux', { status: 'done', result: 'ok', exitCode: 0, billing: 'plan' }, 2)
+    expect(plan.ok && plan.job.billing).toBe('plan')
+    const junk = finish(cc, 'demo-linux', { status: 'done', result: 'ok', exitCode: 0, billing: 'free' }, 2)
+    expect(junk.ok && junk.job.billing).toBeUndefined()
+    const old = finish(cc, 'demo-linux', { status: 'done', result: 'ok', exitCode: 0 }, 2)
+    expect(old.ok && old.job.billing).toBeUndefined()
+    const sdk = { ...newJob({ id: 'j-eeeeee', worker: 'demo-linux', prompt: 'x', runner: 'agent-sdk' }, 1), status: 'running' as const }
+    const kept = finish(sdk, 'demo-linux', { status: 'done', result: 'ok', exitCode: 0, billing: 'plan' }, 2)
+    expect(kept.ok && kept.job.billing).toBe('api-key')
+  })
   test('usage comes from the result line: modelUsage totals, else usage; nothing is invented', () => {
     expect(usageOf({ total_cost_usd: 0.5, modelUsage: { a: { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 5 }, b: { inputTokens: 1, outputTokens: 2 } } }))
       .toEqual({ costUsd: 0.5, tokens: { input: 101, output: 22, cacheRead: 5 } })
@@ -306,7 +318,7 @@ describe('the worker runs an Agent SDK job', () => {
   test('key in a private file the job cannot reach, none in env or args; cost, tokens, model recorded; key file gone after', async () => {
     const r = await runSdkJob({ apiKey: async () => ({ key: FAKE_KEY, from: 'this computer' }) })
     expect(r.finished).toHaveLength(1)
-    expect(r.finished[0]).toMatchObject({ status: 'done', costUsd: 0.0421, tokens: { input: 1200, output: 300 }, modelUsed: 'claude-example-1' })
+    expect(r.finished[0]).toMatchObject({ status: 'done', costUsd: 0.0421, tokens: { input: 1200, output: 300 }, modelUsed: 'claude-example-1', billing: 'api-key' })
     const seen = await readFile(join(r.scratch, 'sdk-seen.txt'), 'utf8')
     expect(seen).not.toContain(FAKE_KEY)
     expect(seen).not.toMatch(/ENV:(ANTHROPIC|CLAUDE_CODE_OAUTH|GH_TOKEN)/)

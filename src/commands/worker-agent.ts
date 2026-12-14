@@ -7,6 +7,7 @@
 // replies to its own calls. Everything it touches is injected, so a test runs it in-process with a
 // fake `claude` that prints stream-json.
 
+import { readAuth } from '../lib/claude/auth-read.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { randomBytes } from 'node:crypto'
 import { processLauncher } from '../lib/jobs/launcher.ts'
@@ -527,6 +528,8 @@ export interface RunDeps {
   /** The argv that starts an Agent SDK job (default: this seeyourai; its `internal job-sdk` follows). Tests give a stand-in. */
   jobSdk?: readonly string[]
   /** The API key for an Agent SDK job, found on this computer (default: lib/jobs/job-key.ts); null = none. Tests give a fake. */
+  /** Tests: what a Claude Code job on this computer is paid with (default: read from the worker's own settings). */
+  authKind?: () => Promise<'plan' | 'api-key' | undefined>
   apiKey?: (agent: string | undefined) => Promise<{ key: string; from: string; workspaceId?: string } | null>
   /**
    * Check a real job works on this release before claiming any (lib/jobs/worker-self-check.ts). Off unless
@@ -578,7 +581,7 @@ function oneLine(s: string, max = 140): string {
 export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
   report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
-  finish(body: { status: string; result: string; reason?: string; commitsLost?: string; diffStat?: DiffStat; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
+  finish(body: { status: string; result: string; billing?: 'plan' | 'api-key'; reason?: string; commitsLost?: string; diffStat?: DiffStat; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** A repo job's commits (a git bundle file, lib/jobs/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
@@ -1524,6 +1527,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let tokens: JobTokens | undefined
     let limitHit: 'budget' | 'turns' | undefined
     let modelUsed = resolved.ollama?.model
+    // What paid for it, when this computer knows: the key it injected, or a plan sign-in. Nothing when unknown.
+    const jobBilling: 'plan' | 'api-key' | undefined = sdk ? 'api-key'
+      : harness !== 'claude' || resolved.ollama ? undefined
+        : await (d.authKind ?? (async () => (await readAuth({ botDir: join(d.home, 'worker'), env: d.env, home: d.home }).catch(() => null))?.kind))().catch(() => undefined)
     const plainOut: string[] = []
     let initSeen = false
     let guardWhy = ''
@@ -1722,7 +1729,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : hasOutput ? `${harness} reported that the job failed`
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      await link.finish({ status, result, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
+      await link.finish({ status, result, ...(jobBilling ? { billing: jobBilling } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
         .catch(e => log(`job ${job.id}: could not report the end (${e instanceof Error ? e.message : String(e)})`))
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }
