@@ -150,9 +150,10 @@ describe('readThreadPage through the overlay', () => {
     expect(await r.page(FILE, { cursor: encodeCursor({ seg: 0, off: 10, id: 'gone' }), limit: 5 })).toEqual({ messages: [], hasMore: false })
     expect(decodeCursor('not a cursor')).toBeNull()
     // With no offset to trust at all, the page is found from the end of the file, by id.
-    const h = await m.fs.open(FILE)
-    const bySearch = await (r as unknown as { searchPage(h: unknown, size: number, anchor: string, limit: number): Promise<{ messages: ChatMessage[]; hasMore: boolean }> })
-      .searchPage(h, (await m.fs.stat(FILE)).size, mid(350), 50)
+    const priv = r as unknown as { view(f: string): Promise<{ close(): Promise<void> }>; searchPage(v: unknown, anchor: string, limit: number): Promise<{ messages: ChatMessage[]; hasMore: boolean }> }
+    const v = await priv.view(FILE)
+    const bySearch = await priv.searchPage(v, mid(350), 50)
+    await v.close()
     expect(bySearch.messages.map(x => x.id)).toEqual(first.slice(300, 350).map(l => JSON.parse(l).id))
     expect(bySearch.hasMore).toBe(true)
   })

@@ -11,7 +11,7 @@
 // progress, and its newline lands with the rest of it. The cache is LRU-bounded by file count
 // and by the folds' own weight estimate, so it cannot grow with history.
 
-import { open, stat } from 'node:fs/promises'
+import { open, readdir, stat } from 'node:fs/promises'
 
 /** What identifies a file's contents cheaply: a stat, no read. */
 export interface FileId {
@@ -24,6 +24,8 @@ export interface FileId {
 export interface TranscriptFs {
   stat(path: string): Promise<FileId>
   open(path: string): Promise<TranscriptHandle>
+  /** File names in a folder (for a reader that also looks at a history file's archive folder); absent = no folder listing. */
+  list?(dir: string): Promise<string[]>
 }
 export interface TranscriptHandle {
   /** Read up to buf.length bytes from file position `at`; the count read. */
@@ -32,6 +34,7 @@ export interface TranscriptHandle {
 }
 
 export const nodeTranscriptFs: TranscriptFs = {
+  list: dir => readdir(dir),
   stat: async path => {
     const s = await stat(path)
     return { size: s.size, mtimeMs: s.mtimeMs, ino: s.ino }

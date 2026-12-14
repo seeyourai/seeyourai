@@ -12,7 +12,10 @@
 // Its cost is the bytes of the page, plus whatever was appended since the overlay last looked.
 //
 // The cursor is opaque to clients: { seg, off, id }, the place of the OLDEST message of the page
-// just given. `seg` is 0 (the live file) until the thread is split into segments. A cursor whose
+// just given. `seg` counts back from the live file: 0 is the live file, 1 the newest archive
+// (<id>.archive/*.jsonl in name order, lib/core/segments.ts), 2 the one before it. A thread is its
+// archives then its live file; a page that reaches the start of a segment goes on into the one
+// before, and the live file's reactions / edits / deletes apply to messages in archives. A cursor whose
 // line no longer starts with that id (the file was replaced or rewritten) is not trusted: the id
 // is looked up again, and when that fails the page is found by reading from the end (searchPage).
 // `before=<id>` keeps working and uses the overlay's offset when it has one.
@@ -20,6 +23,7 @@
 import { TranscriptCache, nodeTranscriptFs, type TranscriptFold, type TranscriptFs, type TranscriptHandle } from '../claude/transcript-cache.ts'
 import { foldThread, isMessageLine, isReactionLine, type FoldableMessage } from './chat-reactions.ts'
 import { isDeleteLine, isEditLine } from './chat-edits.ts'
+import { listSegments, parseSegmentMeta, segmentMetaPath, type SegmentMeta } from '../core/segments.ts'
 
 const NL = 10
 
@@ -116,9 +120,64 @@ async function readFully(h: TranscriptHandle, buf: Buffer, at: number): Promise<
   return got
 }
 
+/** One call's view of a thread: its segment files (archives in name order, then the live file when it exists), with overlays loaded as they are needed. */
+class View {
+  readonly ovs: (Overlay | undefined)[]
+  private readonly hs = new Map<number, TranscriptHandle | null>()
+  private readonly sizes = new Map<number, number>()
+
+  constructor(private readonly rd: ThreadReader, readonly files: string[]) {
+    this.ovs = files.map(() => undefined)
+  }
+
+  get last(): number { return this.files.length - 1 }
+
+  /** Segment `i`'s overlay (an archive's is built once and kept: it never changes). */
+  async ov(i: number): Promise<Overlay> {
+    let o = this.ovs[i]
+    if (!o) o = this.ovs[i] = (await this.rd.cache.read(this.files[i]!, undefined)) ?? overlayFold.init()
+    return o
+  }
+
+  /** Segments `i` to the newest: a change to a message lies in its own segment or a later one. */
+  async from(i: number): Promise<void> {
+    for (let j = this.last; j >= i; j--) await this.ov(j)
+  }
+
+  /** Has a delete line (in segment `i` or later, all loaded) for this id? */
+  deleted(id: string, i: number): boolean {
+    for (let k = i; k <= this.last; k++) if (this.ovs[k]?.deleted.has(id)) return true
+    return false
+  }
+
+  async handle(i: number): Promise<TranscriptHandle | null> {
+    if (this.hs.has(i)) return this.hs.get(i)!
+    let h: TranscriptHandle | null = null
+    try { h = await this.rd.fs.open(this.files[i]!) } catch { /* gone */ }
+    this.hs.set(i, h)
+    return h
+  }
+
+  async size(i: number): Promise<number> {
+    let n = this.sizes.get(i)
+    if (n === undefined) {
+      try { n = (await this.rd.fs.stat(this.files[i]!)).size } catch { n = 0 }
+      this.sizes.set(i, n)
+    }
+    return n
+  }
+
+  async close(): Promise<void> {
+    for (const h of this.hs.values()) await h?.close()
+    this.hs.clear()
+  }
+}
+
 export class ThreadReader {
-  private readonly cache: TranscriptCache<Overlay>
-  private readonly fs: TranscriptFs
+  /** @internal shared with a View */
+  readonly cache: TranscriptCache<Overlay>
+  /** @internal */
+  readonly fs: TranscriptFs
   readonly chunkBytes: number
 
   constructor(opts: ThreadReaderOpts = {}) {
@@ -132,28 +191,62 @@ export class ThreadReader {
     })
   }
 
-  /** The thread's overlay, brought up to date (only the appended bytes are read), or null when there is no such file. */
+  /** The thread's LIVE file's overlay, brought up to date (only the appended bytes are read), or null when there is no such file. */
   overlay(file: string): Promise<Overlay | null> {
     return this.cache.read(file, undefined)
   }
 
-  /** Complete lines are folded up to here; the rest of the file is a write in progress. */
+  /** Complete lines of the live file are folded up to here; the rest is a write in progress. */
   foldedTo(file: string): number {
     return this.cache.offsetOf(file) ?? 0
   }
 
+  /** The segment files of a thread that exist now: archives in name order, then the live file when it is there. Empty when there is nothing. */
+  private async existing(file: string): Promise<string[]> {
+    const out: string[] = []
+    for (const f of await listSegments(file, this.fs.list)) {
+      try { await this.fs.stat(f); out.push(f) } catch { /* the live file may not exist yet */ }
+    }
+    return out
+  }
+
+  private async view(file: string): Promise<View | null> {
+    const files = await this.existing(file)
+    return files.length ? new View(this, files) : null
+  }
+
+  /**
+   * The newest segment that has message `id`, with its packed place (newest first, so a recent id
+   * costs the live overlay only). A repeated id across segments resolves to the newest copy. The
+   * live file's last line, when it has no newline yet, counts too. Every segment from the hit to
+   * the newest is loaded afterwards.
+   */
+  private async findId(v: View, file: string, id: string): Promise<{ i: number; p: number } | null> {
+    for (let i = v.last; i >= 0; i--) {
+      const p = (await v.ov(i)).offs.get(id)
+      if (p !== undefined) return { i, p }
+    }
+    if (v.files[v.last] === file) {
+      const t = (await this.tail(file))?.get(id)
+      if (t !== undefined) return { i: v.last, p: t }
+    }
+    return null
+  }
+
   /** Is there a message with this id (a deleted one is not)? */
   async has(file: string, id: string): Promise<boolean> {
-    const o = await this.overlay(file)
-    if (!o) return false
-    const p = o.offs.get(id) ?? (await this.tail(file))?.get(id)
-    return p !== undefined && !(isIn(p) && o.deleted.has(id))
+    const v = await this.view(file)
+    if (!v) return false
+    try {
+      const hit = await this.findId(v, file, id)
+      return hit !== null && !(isIn(hit.p) && v.deleted(id, hit.i))
+    } finally { await v.close() }
   }
 
   /**
    * The last line when it is complete JSON but has no newline yet (the overlay folds whole lines
    * only): id -> packed place, like the overlay's. Null when there is none, or it does not parse
-   * (a write in progress stays hidden).
+   * (a write in progress stays hidden). The live file only: archives are whole.
    */
   private async tail(file: string): Promise<Map<string, number> | null> {
     const t = await this.tailLine(file)
@@ -177,103 +270,117 @@ export class ThreadReader {
     } catch { return null } finally { await h?.close() }
   }
 
-  /** The identity (inode) of the file now, or null when it is not there. */
+  /** The identity (inode) of the live file now, or null when it is not there. */
   async identity(file: string): Promise<number | null> {
     try { return (await this.fs.stat(file)).ino } catch { return null }
   }
 
   /**
    * The first message of the agent's ("out", not a harness notice) after the line of message `id`,
-   * read forward from there, at most `maxBytes`. For the receipt of a page's last message, whose
-   * answer lies past the page. Null when there is none in reach.
+   * read forward from there (into the next segments too), at most `maxBytes`. For the receipt of a
+   * page's last message, whose answer lies past the page. Null when there is none in reach.
    */
   async outAfter(file: string, id: string, maxBytes = 1024 * 1024): Promise<{ id?: string; direction: 'out'; ts: string; undelivered?: unknown } | null> {
-    const o = await this.overlay(file)
-    const p = o?.offs.get(id)
-    if (p === undefined) return null
-    const h = await this.openOrNull(file)
-    if (!h) return null
+    const v = await this.view(file)
+    if (!v) return null
     try {
-      const size = (await this.fs.stat(file)).size
+      const at = await this.findIdIn(v, id)
+      if (!at) return null
       let hit: { id?: string; direction: 'out'; ts: string; undelivered?: unknown } | null = null
-      await this.forward(h, offOf(p), Math.min(size, offOf(p) + maxBytes), (off, bytes) => {
-        if (hit || off === offOf(p)) return
-        const r = parse(bytes)
-        if (isMessageLine(r) && r.direction === 'out' && !(r as { undelivered?: unknown }).undelivered) hit = r as never
-      })
+      let budget = maxBytes
+      for (let i = at.i; i <= v.last && !hit && budget > 0; i++) {
+        const h = await v.handle(i)
+        if (!h) continue
+        const from = i === at.i ? offOf(at.p) : 0
+        const to = Math.min(await v.size(i), from + budget)
+        await this.forward(h, from, to, (off, bytes) => {
+          if (hit || (i === at.i && off === from)) return
+          const r = parse(bytes)
+          if (isMessageLine(r) && r.direction === 'out' && !(r as { undelivered?: unknown }).undelivered) hit = r as never
+        })
+        budget -= to - from
+      }
       return hit
-    } finally {
-      await h.close()
+    } finally { await v.close() }
+  }
+
+  /** findId without the unterminated-last-line fallback (the overlay's own knowledge). */
+  private async findIdIn(v: View, id: string): Promise<{ i: number; p: number } | null> {
+    for (let i = v.last; i >= 0; i--) {
+      const p = (await v.ov(i)).offs.get(id)
+      if (p !== undefined) return { i, p }
+    }
+    return null
+  }
+
+  /** The changes (reaction / edit / delete) to message `id` that lie in segments `i` and later, as records, in order. */
+  private async changes(v: View, id: string, i: number, into: unknown[]): Promise<void> {
+    for (let k = i; k <= v.last; k++) {
+      for (const c of (await v.ov(k)).changes.get(id) ?? []) {
+        if ('rec' in c) into.push(c.rec)
+        else {
+          const h = await v.handle(k)
+          const e = h ? await this.lineAt(h, c.off) : undefined
+          if (e !== undefined) into.push(e)
+        }
+      }
     }
   }
 
   /**
    * One message by id, folded with its own reactions / edits / delete (what `readThread(…, 0)`
-   * would show for it), reading only that line: overlay id -> offset -> one line. Null when there
-   * is no such live message as far as the overlay can tell, or the line at its offset is not that
-   * message any more (the file changed under it); a write path then falls back to the whole read
-   * before it answers "not found". The overlay is brought up to date first, so an id appended
+   * would show for it), reading only that line: overlay id -> offset -> one line. The changes may
+   * lie in a later segment than the message (the live file changes an archived message). Null when
+   * there is no such live message as far as the overlay can tell, or the line at its offset is not
+   * that message any more (the file changed under it); a write path then falls back to the whole
+   * read before it answers "not found". The overlay is brought up to date first, so an id appended
    * since its last look is found here.
    */
   async lookup<M extends FoldableMessage>(file: string, id: string): Promise<{ msg: M; off: number } | null> {
-    const o = await this.overlay(file)
-    if (!o) return null
-    let p = o.offs.get(id)
-    let rec: unknown
-    let h: TranscriptHandle | null = null
+    const v = await this.view(file)
+    if (!v) return null
     try {
-      if (p === undefined) {
-        const t = await this.tailLine(file)
-        if (!t || t.key !== id) return null
-        p = t.packed
-        rec = t.rec
-      }
-      if (isIn(p) && o.deleted.has(id)) return null
-      if (rec === undefined) {
-        h = await this.openOrNull(file)
+      const hit = await this.findId(v, file, id)
+      if (!hit) return null
+      const { i, p } = hit
+      if (isIn(p) && v.deleted(id, i)) return null
+      let rec: unknown
+      const fromTail = i === v.last && v.files[i] === file && !(await v.ov(i)).offs.has(id)
+      if (fromTail) rec = (await this.tailLine(file))?.rec
+      else {
+        const h = await v.handle(i)
         if (!h) return null
         rec = await this.lineAt(h, offOf(p))
-        if (!isMessageLine(rec) || (rec as { id?: unknown }).id !== id) return null
       }
-      h ??= await this.openOrNull(file)
-      if (!h) return null
+      if (!isMessageLine(rec) || (rec as { id?: unknown }).id !== id) return null
       const records: unknown[] = [rec]
-      for (const c of o.changes.get(id) ?? []) {
-        if ('rec' in c) records.push(c.rec)
-        else { const e = await this.lineAt(h, c.off); if (e !== undefined) records.push(e) }
-      }
+      await this.changes(v, id, i, records)
       const msg = foldThread<M>(records)[0]
       return msg ? { msg, off: offOf(p) } : null
-    } finally {
-      await h?.close()
-    }
+    } finally { await v.close() }
   }
 
   /**
    * Has the person said anything (a live "in" message) after the line of message `id`? Read
-   * forward from that line. Null when `id` is not known to the overlay.
+   * forward from that line, through the later segments. Null when `id` is not known to the overlay.
    */
   async inAfter(file: string, id: string): Promise<boolean | null> {
-    const o = await this.overlay(file)
-    const p = o?.offs.get(id)
-    if (!o || p === undefined) return null
-    const h = await this.openOrNull(file)
-    if (!h) return null
+    const v = await this.view(file)
+    if (!v) return null
     try {
-      const size = (await this.fs.stat(file)).size
+      const at = await this.findIdIn(v, id)
+      if (!at) return null
       let hit = false
-      await this.forward(h, offOf(p), size, (off, bytes) => {
-        if (hit || off === offOf(p)) return
+      await this.forwardAcross(v, at.i, offOf(at.p), (i, off, bytes) => {
+        if (hit || (i === at.i && off === offOf(at.p))) return
         const r = parse(bytes)
         if (!isMessageLine(r) || r.direction !== 'in') return
         const rid = (r as { id?: unknown }).id
-        if (typeof rid === 'string' && o.deleted.has(rid)) return
+        if (typeof rid === 'string' && v.deleted(rid, i)) return
         hit = true
       }, true)
       return hit
-    } finally {
-      await h.close()
-    }
+    } finally { await v.close() }
   }
 
   /**
@@ -281,94 +388,143 @@ export class ThreadReader {
    * edited), the newest message's time, and how many messages are shown. Only the lines of those
    * two messages are read. Null when the first words are not within the first few messages (the
    * caller reads the whole thread then).
+   *
+   * With archives, the OLDEST one (the big legacy file) is not read at all when its meta file is
+   * valid and no later segment has a change line for a message outside the later segments: its
+   * count and title come from the meta.
    */
   async summary<M extends FoldableMessage & { text: string }>(file: string, titleOf: (m: M) => string | null): Promise<{ title: string | null; lastTs: string | null; count: number } | null> {
-    const o = await this.overlay(file)
-    if (!o) return { title: null, lastTs: null, count: 0 }
-    const h = await this.openOrNull(file)
-    if (!h) return null
+    const v = await this.view(file)
+    if (!v) return { title: null, lastTs: null, count: 0 }
     try {
-      let count = 0
-      let lastP: number | undefined
-      const live: number[] = []
-      for (const [id, p] of o.offs) {
-        if (isIn(p) && o.deleted.has(id)) continue
-        count++
-        lastP = p
-        if (live.length < 32) live.push(p)
+      let meta0: SegmentMeta | null = null
+      if (v.last > 0 && v.files[0] !== file) {
+        const m = await this.readMeta(v.files[0]!)
+        if (m && (m.title !== null || m.messages === 0)) {
+          await v.from(1)
+          if (!(await this.foreignTo0(v))) meta0 = m
+        }
       }
-      const t = await this.tailLine(file)
-      if (t && !o.offs.has(t.key) && !(isIn(t.packed) && o.deleted.has(t.key))) { count++; lastP = undefined }
+      const first = meta0 ? 1 : 0
+      await v.from(first)
+      let count = meta0?.messages ?? 0
+      let lastAt: { i: number; p: number } | undefined
+      const live: { i: number; p: number }[] = []
+      for (let i = first; i <= v.last; i++) {
+        for (const [id, p] of v.ovs[i]!.offs) {
+          if (isIn(p) && v.deleted(id, i)) continue
+          count++
+          lastAt = { i, p }
+          if (live.length < 32) live.push({ i, p })
+        }
+      }
+      const liveFile = v.files[v.last] === file
+      const t = liveFile ? await this.tailLine(file) : null
+      let tailCounted = false
+      if (t && !v.ovs[v.last]!.offs.has(t.key) && !(isIn(t.packed) && v.deleted(t.key, v.last))) { count++; tailCounted = true; lastAt = undefined }
       let title: string | null = null
       if (count) {
-        for (const p of live) {
-          const m = await this.messageAt<M>(h, o, offOf(p))
-          if (!m) return null
-          title = titleOf(m)
-          if (title !== null) break
+        if (meta0 && meta0.messages > 0) title = meta0.title
+        else {
+          for (const at of live) {
+            const m = await this.messageAt<M>(v, at.i, offOf(at.p))
+            if (!m) return null
+            title = titleOf(m)
+            if (title !== null) break
+          }
+          if (title === null && count > live.length) return null
         }
-        if (title === null && count > live.length) return null
       }
       let lastTs: string | null = null
       if (count) {
-        const rec = lastP === undefined ? t!.rec : await this.lineAt(h, offOf(lastP))
-        if (!isMessageLine(rec)) return null
-        lastTs = ((rec as { ts?: string }).ts ?? null)
+        if (tailCounted) lastTs = ((t!.rec as { ts?: string }).ts ?? null)
+        else if (lastAt) {
+          const h = await v.handle(lastAt.i)
+          const rec = h ? await this.lineAt(h, offOf(lastAt.p)) : undefined
+          if (!isMessageLine(rec)) return null
+          lastTs = ((rec as { ts?: string }).ts ?? null)
+        } else if (meta0) lastTs = meta0.lastTs
       }
       return { title, lastTs, count }
-    } finally {
-      await h.close()
-    }
+    } finally { await v.close() }
   }
 
-  /** The message whose line starts at `off`, folded with its changes; null when that is not a message line. */
-  private async messageAt<M extends FoldableMessage>(h: TranscriptHandle, o: Overlay, off: number): Promise<M | null> {
-    const rec = await this.lineAt(h, off)
+  /** An archive's meta file through the reader's own file system; null when there is none or it does not fit the archive. */
+  private async readMeta(archive: string): Promise<SegmentMeta | null> {
+    let h: TranscriptHandle | null = null
+    try {
+      const size = (await this.fs.stat(segmentMetaPath(archive))).size
+      if (size > 64 * 1024) return null
+      h = await this.fs.open(segmentMetaPath(archive))
+      const buf = Buffer.allocUnsafe(size)
+      if ((await readFully(h, buf, 0)) !== size) return null
+      return parseSegmentMeta(buf.toString('utf8'), (await this.fs.stat(archive)).size)
+    } catch { return null } finally { await h?.close() }
+  }
+
+  /** Does a change line in segments 1.. aim at a message that is not in segments 1.. (it may be in segment 0)? Needs them loaded. */
+  private async foreignTo0(v: View): Promise<boolean> {
+    for (let k = 1; k <= v.last; k++) {
+      for (const target of v.ovs[k]!.changes.keys()) {
+        let own = false
+        for (let j = 1; j <= k && !own; j++) own = v.ovs[j]!.offs.has(target)
+        if (!own) return true
+      }
+    }
+    return false
+  }
+
+  /** The message whose line starts at `off` in segment `i`, folded with its changes; null when that is not a message line. */
+  private async messageAt<M extends FoldableMessage>(v: View, i: number, off: number): Promise<M | null> {
+    const h = await v.handle(i)
+    const rec = h ? await this.lineAt(h, off) : undefined
     if (!isMessageLine(rec)) return null
     const id = (rec as { id?: unknown }).id
     const records: unknown[] = [rec]
-    for (const c of (typeof id === 'string' ? o.changes.get(id) : undefined) ?? []) {
-      if ('rec' in c) records.push(c.rec)
-      else { const e = await this.lineAt(h, c.off); if (e !== undefined) records.push(e) }
-    }
+    if (typeof id === 'string') await this.changes(v, id, i, records)
     return foldThread<M>(records)[0] ?? null
   }
 
   /**
    * One page, oldest first: up to `limit` messages ending just before the cursor (or the message
    * `before`), or the newest ones with neither. Each has its reactions, edits and deletes folded in.
-   * An unknown `before` / cursor id gives an empty page, as it always did.
+   * A page that reaches the start of a segment goes on into the one before it. An unknown `before`
+   * / cursor id gives an empty page, as it always did.
    */
   async page<M extends FoldableMessage>(file: string, q: PageQuery): Promise<Page<M>> {
-    const o = await this.overlay(file)
-    if (!o) return { messages: [], hasMore: false }
-    const h = await this.openOrNull(file)
-    if (!h) return { messages: [], hasMore: false }
+    const v = await this.view(file)
+    if (!v) return { messages: [], hasMore: false }
     try {
-      const size = (await this.fs.stat(file)).size
-      let end = size
-      let trailingPartial = true
+      let seg = v.last
+      let end = await v.size(seg)
+      let trailingPartial = v.files[seg] === file
       const cursor = decodeCursor(q.cursor)
       const anchor = cursor ? cursor.id : q.before
       if (anchor !== undefined) {
-        let at: number | null = null
-        // The cursor's own offset, when the line there still is that message.
-        if (cursor && cursor.seg === 0 && (await this.idAt(h, cursor.off, size)) === cursor.id) at = cursor.off
+        let at: { i: number; off: number } | null = null
+        // The cursor's own place, when the line there still is that message.
+        if (cursor) {
+          const i = v.last - cursor.seg
+          if (cursor.seg >= 0 && Number.isInteger(cursor.seg) && i >= 0) {
+            const h = await v.handle(i)
+            if (h && (await this.idAt(h, cursor.off, await v.size(i))) === cursor.id) at = { i, off: cursor.off }
+          }
+        }
         // Else the overlay's offset for the id (a stale cursor, or a plain before=<id>).
         if (at === null) {
-          const p = o.offs.get(anchor) ?? (await this.tail(file))?.get(anchor)
-          if (p === undefined) return { messages: [], hasMore: false }
-          if ((await this.idAt(h, offOf(p), size)) === anchor) at = offOf(p)
+          const hit = await this.findId(v, file, anchor)
+          if (!hit) return { messages: [], hasMore: false }
+          const h = await v.handle(hit.i)
+          if (h && (await this.idAt(h, offOf(hit.p), await v.size(hit.i))) === anchor) at = { i: hit.i, off: offOf(hit.p) }
         }
         // The overlay is wrong about the file (it was replaced under us): find the page from the end.
-        if (at === null) return this.searchPage<M>(h, size, anchor, q.limit)
-        end = at
+        if (at === null) return this.searchPage<M>(v, anchor, q.limit)
+        seg = at.i
+        end = at.off
         trailingPartial = false
       }
-      return await this.pageFrom<M>(h, o, end, trailingPartial, q.limit)
-    } finally {
-      await h.close()
-    }
+      return await this.pageFrom<M>(v, seg, end, trailingPartial, q.limit)
+    } finally { await v.close() }
   }
 
   /** The newest `limit` messages, folded: what `readThread` has always answered, without reading the whole file. */
@@ -382,34 +538,32 @@ export class ThreadReader {
    * position (the talk journal, the switch check) reads only what came after it.
    */
   async since<M extends FoldableMessage>(file: string, id: string, before = 0): Promise<M[] | null> {
-    const o = await this.overlay(file)
-    const p = o?.offs.get(id) ?? (o ? (await this.tail(file))?.get(id) : undefined)
-    if (!o || p === undefined) return null
-    const h = await this.openOrNull(file)
-    if (!h) return null
+    const v = await this.view(file)
+    if (!v) return null
     try {
-      const size = (await this.fs.stat(file)).size
-      let start = offOf(p)
+      const at = await this.findId(v, file, id)
+      if (!at) return null
+      let seg = at.i
+      let start = offOf(at.p)
       if (before > 0) {
         let seen = 0
-        for await (const l of this.linesBack(h, start, false)) {
+        for await (const l of this.linesBackAcross(v, seg, start, false)) {
           const rec = parse(l.bytes)
           if (!isMessageLine(rec)) continue
+          seg = l.seg
           start = l.off
           if (++seen >= before) break
         }
       }
       const records: unknown[] = []
-      await this.forward(h, start, size, (_off, bytes) => { const r = parse(bytes); if (r !== undefined) records.push(r) }, true)
+      await this.forwardAcross(v, seg, start, (_i, _off, bytes) => { const r = parse(bytes); if (r !== undefined) records.push(r) }, true)
       return foldThread<M>(records)
-    } finally {
-      await h.close()
-    }
+    } finally { await v.close() }
   }
 
   /**
-   * The raw message lines appended after byte `from` (a complete-line position), for a long poll
-   * that watches for an answer. Reads only [from, end of file); returns where it got to.
+   * The raw message lines appended to the LIVE file after byte `from` (a complete-line position),
+   * for a long poll that watches for an answer. Reads only [from, end of file); returns where it got to.
    */
   async appended(file: string, from: number, ino?: number): Promise<{ records: unknown[]; next: number } | null> {
     let size: number
@@ -480,6 +634,15 @@ export class ThreadReader {
     return carryAt
   }
 
+  /** Lines from (segment `from`, byte `off`) to the end of the thread, in order, through every later segment. An unterminated last line only in the newest segment. */
+  private async forwardAcross(v: View, from: number, off: number, each: (seg: number, off: number, bytes: Buffer) => void, withPartial = false): Promise<void> {
+    for (let i = from; i <= v.last; i++) {
+      const h = await v.handle(i)
+      if (!h) continue
+      await this.forward(h, i === from ? off : 0, await v.size(i), (o, b) => each(i, o, b), withPartial && i === v.last)
+    }
+  }
+
   /** Lines before `end`, newest first, read in chunks. `end` must be a line start (or the file's size, with `trailingPartial`: a last line that has no newline yet is skipped). */
   private async *linesBack(h: TranscriptHandle, end: number, trailingPartial: boolean): AsyncGenerator<BackLine> {
     let pos = end
@@ -510,14 +673,27 @@ export class ThreadReader {
     }
   }
 
-  private async pageFrom<M extends FoldableMessage>(h: TranscriptHandle, o: Overlay, end: number, trailingPartial: boolean, limit: number): Promise<Page<M>> {
-    const found: { rec: FoldableMessage; off: number }[] = [] // newest first
-    for await (const l of this.linesBack(h, end, trailingPartial)) {
+  /** linesBack from (segment `seg`, byte `end`), going on into the segment before when one is used up. Each line says which segment it is in. */
+  private async *linesBackAcross(v: View, seg: number, end: number, trailingPartial: boolean): AsyncGenerator<BackLine & { seg: number }> {
+    for (let i = seg; i >= 0; i--) {
+      const h = await v.handle(i)
+      if (!h) continue
+      const to = i === seg ? end : await v.size(i)
+      for await (const l of this.linesBack(h, to, i === seg ? trailingPartial : false)) yield { ...l, seg: i }
+    }
+  }
+
+  private async pageFrom<M extends FoldableMessage>(v: View, seg: number, end: number, trailingPartial: boolean, limit: number): Promise<Page<M>> {
+    const found: { rec: FoldableMessage; off: number; seg: number }[] = [] // newest first
+    await v.from(seg)
+    let loadedFrom = seg
+    for await (const l of this.linesBackAcross(v, seg, end, trailingPartial)) {
+      if (l.seg < loadedFrom) { await v.from(l.seg); loadedFrom = l.seg }
       const rec = parse(l.bytes)
       if (!isMessageLine(rec)) continue
       const id = (rec as { id?: unknown }).id
-      if (rec.direction === 'in' && typeof id === 'string' && o.deleted.has(id)) continue
-      found.push({ rec, off: l.off })
+      if (rec.direction === 'in' && typeof id === 'string' && v.deleted(id, l.seg)) continue
+      found.push({ rec, off: l.off, seg: l.seg })
       if (found.length >= limit) break
     }
     if (!found.length) return { messages: [], hasMore: false }
@@ -525,27 +701,27 @@ export class ThreadReader {
     const records: unknown[] = found.map(f => f.rec)
     for (const f of found) {
       const id = (f.rec as { id?: unknown }).id
-      for (const c of (typeof id === 'string' ? o.changes.get(id) : undefined) ?? []) {
-        if ('rec' in c) records.push(c.rec)
-        else {
-          const e = await this.lineAt(h, c.off)
-          if (e !== undefined) records.push(e)
-        }
-      }
+      if (typeof id === 'string') await this.changes(v, id, f.seg, records)
     }
     const messages = foldThread<M>(records)
     const oldest = found[0]!
     const oldestId = (oldest.rec as { id?: unknown }).id
+    // Older messages exist when the oldest shown is not the first live one of its segment, or an earlier segment has one.
+    let hasMore = this.firstLive(v, oldest.seg) < oldest.off
+    for (let j = oldest.seg - 1; j >= 0 && !hasMore; j--) {
+      await v.from(j)
+      hasMore = this.firstLive(v, j) !== Infinity
+    }
     return {
       messages,
-      hasMore: this.firstLive(o) < oldest.off,
-      cursor: encodeCursor({ seg: 0, off: oldest.off, id: typeof oldestId === 'string' && oldestId ? oldestId : `#${oldest.off}` }),
+      hasMore,
+      cursor: encodeCursor({ seg: v.last - oldest.seg, off: oldest.off, id: typeof oldestId === 'string' && oldestId ? oldestId : `#${oldest.off}` }),
     }
   }
 
-  /** Where the oldest message that is still shown starts. Walks only past deleted ones at the front. */
-  private firstLive(o: Overlay): number {
-    for (const [id, p] of o.offs) if (!(isIn(p) && o.deleted.has(id))) return offOf(p)
+  /** Where the oldest message of segment `i` that is still shown starts. Walks only past deleted ones at the front. */
+  private firstLive(v: View, i: number): number {
+    for (const [id, p] of v.ovs[i]!.offs) if (!(isIn(p) && v.deleted(id, i))) return offOf(p)
     return Infinity
   }
 
@@ -561,28 +737,46 @@ export class ThreadReader {
   }
 
   /**
-   * The fallback when no offset can be trusted: read from the end, doubling, until the anchor is in
-   * view (the way a page has always been found). Reactions after the anchor are in view too.
+   * The fallback when no offset can be trusted: read from the end (through the segments), doubling,
+   * until the anchor is in view (the way a page has always been found). Reactions after the anchor
+   * are in view too.
    */
-  private async searchPage<M extends FoldableMessage>(h: TranscriptHandle, size: number, anchor: string, limit: number): Promise<Page<M>> {
+  private async searchPage<M extends FoldableMessage>(v: View, anchor: string, limit: number): Promise<Page<M>> {
     for (let bytes = 64 * 1024; ; bytes *= 2) {
-      const start = Math.max(0, size - bytes)
-      const buf = Buffer.allocUnsafe(size - start)
-      if ((await readFully(h, buf, start)) !== buf.length) return { messages: [], hasMore: false }
-      const lines = splitLines(buf)
-      if (start > 0) lines.shift() // starts mid-line
+      const { lines, complete } = await this.tailLines(v, bytes)
+      if (!lines) return { messages: [], hasMore: false }
       const records: unknown[] = []
       for (const l of lines) { const r = parse(l); if (r !== undefined) records.push(r) }
       const all = foldThread<M>(records)
       const end = all.findIndex(m => m.id === anchor)
       if (end < 0) {
-        if (start > 0) continue
+        if (!complete) continue
         return { messages: [], hasMore: false }
       }
-      if (end < limit && start > 0) continue
+      if (end < limit && !complete) continue
       const messages = all.slice(Math.max(0, end - limit), end)
-      return { messages, hasMore: end > limit || start > 0 }
+      return { messages, hasMore: end > limit || !complete }
     }
+  }
+
+  /** The last `bytes` of the thread as whole lines (file order), across segments; `complete` when that is all of it. Null lines when a read fails. */
+  private async tailLines(v: View, bytes: number): Promise<{ lines: Buffer[] | null; complete: boolean }> {
+    const lines: Buffer[] = []
+    let budget = bytes
+    let complete = true
+    for (let i = v.last; i >= 0; i--) {
+      const size = await v.size(i)
+      const start = Math.max(0, size - budget)
+      const buf = Buffer.allocUnsafe(size - start)
+      const h = await v.handle(i)
+      if (!h || (await readFully(h, buf, start)) !== buf.length) return { lines: null, complete: false }
+      const part = splitLines(buf)
+      if (start > 0) part.shift() // starts mid-line
+      lines.unshift(...part)
+      budget -= size - start
+      if (start > 0 || (budget <= 0 && i > 0)) { complete = false; break }
+    }
+    return { lines, complete }
   }
 }
 
