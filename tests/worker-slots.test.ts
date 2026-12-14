@@ -1,0 +1,296 @@
+// SYA-769: a worker runs several jobs at once, as many as its owner allows (docs/WORKERS.md "Job slots").
+// The owner's setting lives on the primary (workers.json), reaches the worker as the claim cap and a response header, and
+// the worker holds one lock per running job so that an update (which takes every lock) waits for all of them.
+// Invented names, injected clock, no sleeps.
+import { afterAll, describe, expect, test } from 'bun:test'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { authDir } from '../src/lib/access/auth-store.ts'
+import { createJobService } from '../src/lib/jobs/job-files.ts'
+import { createWorkerCommandService } from '../src/lib/jobs/worker-commands.ts'
+import { capacityHeader, clampSlots, consumeInvite, createInvite, DEFAULT_CAPACITY, loadWorkers, parseCapacityHeader, sanitizeCapacity, setWorkerCapacity, setWorkerSlots, workerCapacity, workerSlots } from '../src/lib/jobs/worker-tokens.ts'
+import { newWorkerKeys, spkiPin } from '../src/lib/jobs/worker-trust.ts'
+import { pickPlacement, type PlacementCandidate } from '../src/lib/jobs/placement.ts'
+import { jobRoutes, placementCandidates } from '../src/commands/job-routes.ts'
+import { jobSlotsHeld, MAX_JOB_SLOTS, tryAllJobSlots, tryJobSlot } from '../src/commands/worker-maintenance.ts'
+import { primaryPath, runWorker, type PrimaryFile } from '../src/commands/worker-agent.ts'
+import { runWorkerCli, slotsWords } from '../src/commands/worker-cli.ts'
+import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
+import type { Tailnet, TailnetNode } from '../src/lib/access/host-credential.ts'
+
+const temps: string[] = []
+afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
+const temp = async (p: string) => { const d = await mkdtemp(join(tmpdir(), p)); temps.push(d); return d }
+
+async function rig() {
+  const home = await temp('syai-slots-')
+  const dir = authDir(home)
+  const inv = await createInvite(dir, 'demo-mac')
+  if (!inv.ok) throw new Error(inv.error)
+  const got = await consumeInvite(dir, inv.token, { nodeId: 'nw', publicKey: newWorkerKeys().publicKey }, Date.now())
+  if (!got.ok) throw new Error(got.error)
+  const clock = { t: 1_800_000_000_000 }
+  const jobs = createJobService({ home, authDirPath: dir, botDir: async () => null, now: () => clock.t })
+  const workerCommands = createWorkerCommandService({ home, authDirPath: dir, now: () => clock.t, log: () => {} })
+  const worker = { name: 'demo-mac', tokenHash: got.worker.tokenHash }
+  const localJobs = { status: async () => ({ enabled: false, running: [], max: 1 }) } as never
+  const opts = { seeyouraiHome: home, jobs, identify: async () => null, workerCommands, localJobs, now: () => clock.t, log: () => {} }
+  const as = async (ctx: object, path: string, init: RequestInit = {}) => {
+    const req = new Request(`http://127.0.0.1:4300${path}`, init)
+    return jobRoutes(req, new URL(req.url), ctx as never, opts)
+  }
+  const call = (path: string, init: RequestInit = {}) => as({ via: 'worker', signIn: false, worker }, path, init)
+  const asOwner = (path: string, init: RequestInit = {}) => as({ access: 'full', via: 'session', signIn: true }, path, init)
+  const asBot = (path: string, init: RequestInit = {}) => as({ access: 'bot', via: 'session', signIn: true }, path, init)
+  const post = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const make = async (prompt: string) => { const m = await jobs.create({ worker: 'demo-mac', prompt }); if (!m.ok) throw new Error(m.error); return m.job }
+  return { home, dir, clock, jobs, workerCommands, call, asOwner, asBot, post, make, candidates: () => placementCandidates(opts) }
+}
+
+describe('the slot setting', () => {
+  test('a worker with no setting is in Auto up to 10; a number is clamped to 1..10', async () => {
+    expect([0, -3, 1, 4, 10, 11, 99, NaN, 2.9, 'x'].map(clampSlots)).toEqual([1, 1, 1, 4, 10, 10, 10, 1, 2, 1])
+    expect(sanitizeCapacity({ memoryPct: 5, cpuPct: 500, minFreeDiskGb: -4, cap: 50 })).toEqual({ auto: true, cap: 10, memoryPct: 10, cpuPct: 95, minFreeDiskGb: 0 })
+    expect(parseCapacityHeader(capacityHeader({ auto: true, cap: 4, memoryPct: 70, cpuPct: 60, minFreeDiskGb: 20 }))).toEqual({ auto: true, cap: 4, memoryPct: 70, cpuPct: 60, minFreeDiskGb: 20 })
+    expect(parseCapacityHeader(null)).toBeNull()
+    const r = await rig()
+    try {
+      expect(workerCapacity((await loadWorkers(r.dir)).workers[0])).toEqual(DEFAULT_CAPACITY)
+      expect((await setWorkerSlots(r.dir, 'demo-mac', 99))).toMatchObject({ auto: false, cap: 10 })
+      expect(workerSlots((await loadWorkers(r.dir)).workers[0])).toBe(10)
+      expect(await setWorkerSlots(r.dir, 'demo-mac', 1)).toMatchObject({ auto: false, cap: 1 })
+      expect(await setWorkerCapacity(r.dir, 'demo-mac', { auto: true, cap: 3, memoryPct: 70 })).toMatchObject({ auto: true, cap: 3, memoryPct: 70, cpuPct: 80 })
+      expect(await setWorkerSlots(r.dir, 'nobody', 3)).toBeNull()
+    } finally { r.workerCommands.close() }
+  })
+
+  test('only the owner session changes it over the dashboard; anyone may read it', async () => {
+    const r = await rig()
+    try {
+      expect((await r.asBot('/api/workers/demo-mac/slots', r.post({ slots: 4 })))!.status).toBeGreaterThanOrEqual(400)
+      expect((await r.call('/api/workers/demo-mac/slots', r.post({ slots: 4 })))!.status).toBeGreaterThanOrEqual(400)
+      expect(workerCapacity((await loadWorkers(r.dir)).workers[0])).toEqual(DEFAULT_CAPACITY)
+      const ok = await r.asOwner('/api/workers/demo-mac/slots', r.post({ slots: 40 }))
+      expect(ok!.status).toBe(200)
+      expect(await ok!.json()).toMatchObject({ slots: 10, capacity: { auto: false, cap: 10 } })
+      expect((await r.asOwner('/api/workers/demo-mac/slots', r.post({ slots: 'many' })))!.status).toBe(400)
+      expect((await r.asOwner('/api/workers/nobody/slots', r.post({ slots: 2 })))!.status).toBe(404)
+      const list = (await (await r.asOwner('/api/workers'))!.json()) as { workers: { slots: number; busy: number }[] }
+      expect(list.workers[0]).toMatchObject({ slots: 10, busy: 0 })
+    } finally { r.workerCommands.close() }
+  })
+
+  test('the CLI shows it, and setting it is the owner\'s', async () => {
+    const r = await rig()
+    try {
+      const out: string[] = []
+      const cli = (args: string[], ownerCheck: () => Promise<string | null>) => runWorkerCli(args, { port: 1, home: r.home, ownerCheck, write: (x: string) => { out.push(x) } } as never)
+      expect(await cli(['slots', 'demo-mac'], async () => null)).toBe(0)
+      expect(out.join('')).toContain('Auto, up to 10 at once')
+      expect(await cli(['slots', 'demo-mac', '4'], async () => 'sign in first')).toBe(1)
+      expect(workerCapacity((await loadWorkers(r.dir)).workers[0])).toEqual(DEFAULT_CAPACITY)
+      expect(await cli(['slots', 'demo-mac', '4'], async () => null)).toBe(0)
+      expect(workerCapacity((await loadWorkers(r.dir)).workers[0])).toMatchObject({ auto: false, cap: 4 })
+      expect(await cli(['slots', 'demo-mac', 'auto', '--cap', '6', '--memory', '70', '--cpu', '60', '--disk', '20'], async () => null)).toBe(0)
+      expect(workerCapacity((await loadWorkers(r.dir)).workers[0])).toEqual({ auto: true, cap: 6, memoryPct: 70, cpuPct: 60, minFreeDiskGb: 20 })
+      expect(await cli(['slots', 'demo-mac', 'lots'], async () => null)).toBe(1)
+      expect(slotsWords(2, { ...DEFAULT_CAPACITY, auto: true })).toBe('2 of up to 10 running')
+      expect(slotsWords(1, { ...DEFAULT_CAPACITY, auto: false, cap: 1 })).toBeNull()
+    } finally { r.workerCommands.close() }
+  })
+})
+
+describe('the primary hands a worker up to its slots', () => {
+  test('one slot (the default): the second job waits until the first is done', async () => {
+    const r = await rig()
+    try {
+      await setWorkerSlots(r.dir, 'demo-mac', 1)
+      const a = await r.make('first'), b = await r.make('second')
+      const one = await r.call('/api/worker/next?wait=0')
+      expect(one!.headers.get('x-worker-slots')).toBe('1')
+      const first = ((await one!.json()) as { job: { id: string } }).job.id
+      expect([a.id, b.id]).toContain(first)
+      const none = await r.call('/api/worker/next?wait=0')
+      expect(none!.status).toBe(204)
+      expect(none!.headers.get('x-worker-slots')).toBe('1')
+      expect(parseCapacityHeader(none!.headers.get('x-worker-capacity'))).toMatchObject({ auto: false, cap: 1 })
+      expect((await r.jobs.get(first === a.id ? b.id : a.id))!.status).toBe('queued')
+    } finally { r.workerCommands.close() }
+  })
+
+  test('two slots: both are handed out, the third waits; a finished job frees a slot', async () => {
+    const r = await rig()
+    try {
+      await setWorkerSlots(r.dir, 'demo-mac', 2)
+      const a = await r.make('first'), b = await r.make('second'), c = await r.make('third')
+      const got: { id: string; jobKey: string }[] = []
+      for (let i = 0; i < 2; i++) {
+        const res = await r.call('/api/worker/next?wait=0')
+        expect(res!.headers.get('x-worker-slots')).toBe('2')
+        got.push(((await res!.json()) as { job: { id: string; jobKey: string } }).job)
+      }
+      const left = [a, b, c].find(j => !got.some(g => g.id === j.id))!
+      expect((await r.call('/api/worker/next?wait=0'))!.status).toBe(204)
+      expect((await r.jobs.get(left.id))!.status).toBe('queued')
+      // The first finishes on its own: the other keeps running, and the third is handed out.
+      const fin = await r.call(`/api/worker/jobs/${got[0]!.id}/finish`, { method: 'POST', headers: { 'x-job-key': got[0]!.jobKey, 'content-type': 'application/json' }, body: JSON.stringify({ status: 'done', result: 'ok', exitCode: 0 }) })
+      expect(fin!.status).toBe(200)
+      expect((await r.jobs.get(got[1]!.id))!.status).not.toBe('done')
+      const third = await r.call('/api/worker/next?wait=0')
+      expect(((await third!.json()) as { job: { id: string } }).job.id).toBe(left.id)
+    } finally { r.workerCommands.close() }
+  })
+
+  test('cancelling one job does not touch the other', async () => {
+    const r = await rig()
+    try {
+      await setWorkerSlots(r.dir, 'demo-mac', 2)
+      const a = await r.make('first'), b = await r.make('second')
+      const keys: Record<string, string> = {}
+      for (let i = 0; i < 2; i++) { const j = ((await (await r.call('/api/worker/next?wait=0'))!.json()) as { job: { id: string; jobKey: string } }).job; keys[j.id] = j.jobKey }
+      await r.jobs.cancel(a.id, 'example')
+      const beat = (id: string) => r.call(`/api/worker/jobs/${id}/events`, { method: 'POST', headers: { 'x-job-key': keys[id]!, 'content-type': 'application/json' }, body: JSON.stringify({ seq: 1, events: [] }) }).then(x => x!.json()) as Promise<{ cancel: boolean }>
+      expect((await beat(a.id)).cancel).toBe(true)
+      expect((await beat(b.id)).cancel).toBe(false)
+    } finally { r.workerCommands.close() }
+  })
+})
+
+describe('placement and the worker list', () => {
+  const cand = (computer: string, busy: number, slots?: number): PlacementCandidate => ({ computer, available: true, harnesses: ['claude'], busy, ...(slots ? { slots } : {}) })
+  test('a worker with a free slot is picked before one whose slots are all busy', () => {
+    const p = pickPlacement({ model: 'opus' }, [cand('demo-linux', 1), cand('demo-mac', 3, 4)])
+    expect(p).toMatchObject({ ok: true, computer: 'demo-mac' })
+    const q = pickPlacement({ model: 'opus' }, [cand('demo-linux', 0), cand('demo-mac', 4, 4)])
+    expect(q).toMatchObject({ ok: true, computer: 'demo-linux' })
+    // Both free: the emptier one, by share of slots.
+    const s = pickPlacement({ model: 'opus' }, [cand('demo-linux', 1, 2), cand('demo-mac', 1, 4)])
+    expect(s).toMatchObject({ ok: true, computer: 'demo-mac' })
+  })
+
+  test('the candidates carry the slot count, and the job count is per job', async () => {
+    const r = await rig()
+    try {
+      await setWorkerSlots(r.dir, 'demo-mac', 3)
+      await r.make('first'); await r.make('second')
+      await r.call('/api/worker/next?wait=0'); await r.call('/api/worker/next?wait=0')
+      const w = (await r.candidates()).find(c => c.computer === 'demo-mac')!
+      expect(w).toMatchObject({ busy: 2, slots: 3, available: true })
+      const list = (await (await r.asOwner('/api/workers'))!.json()) as { workers: { slots: number; busy: number }[] }
+      expect(list.workers[0]).toMatchObject({ slots: 3, busy: 2 })
+    } finally { r.workerCommands.close() }
+  })
+})
+
+describe('the worker\'s job locks', () => {
+  test('each running job holds one; an update takes all of them or none', async () => {
+    const home = await temp('syai-slotlocks-')
+    expect(jobSlotsHeld(home)).toBe(0)
+    const a = tryJobSlot(home)!, b = tryJobSlot(home)!
+    expect(jobSlotsHeld(home)).toBe(2)
+    expect(tryAllJobSlots(home)).toBeNull()
+    expect(jobSlotsHeld(home)).toBe(2) // the failed try left nothing held
+    a()
+    expect(tryAllJobSlots(home)).toBeNull()
+    b()
+    const all = tryAllJobSlots(home)!
+    expect(jobSlotsHeld(home)).toBe(MAX_JOB_SLOTS)
+    expect(tryJobSlot(home)).toBeNull() // no job starts during an update
+    all()
+    expect(jobSlotsHeld(home)).toBe(0)
+  })
+
+  test('a job takes the first free slot, never more than the ones asked for', async () => {
+    const home = await temp('syai-slotlocks-')
+    const a = tryJobSlot(home, 2)!, b = tryJobSlot(home, 2)!
+    expect(tryJobSlot(home, 2)).toBeNull()
+    a(); b()
+  })
+})
+
+// ------------------------------------------------------------ the worker runs two jobs at once
+
+const node = (o: Partial<TailnetNode>): TailnetNode => ({ nodeId: 'n?', userId: 'u1', tagged: false, name: 'x', hostname: 'x', ips: [], ...o })
+const PRIMARY = node({ nodeId: 'np', name: 'demo-host', hostname: 'demo-host', ips: ['127.0.0.1'] })
+const WORKER = node({ nodeId: 'nw', name: 'demo-mac', hostname: 'demo-mac', ips: ['100.64.0.2'] })
+const net: Tailnet = { whois: async ip => [WORKER, PRIMARY].find(n => n.ips.includes(ip)) ?? null, status: async () => ({ self: WORKER, peers: [PRIMARY] }) }
+
+/** A `claude` that says it started, then waits until the test lets its job go (a file named for the job's prompt). */
+async function waitingClaude(dir: string): Promise<string> {
+  const p = join(dir, 'waiting-claude')
+  await writeFile(p, `#!/bin/bash
+SEEN=${JSON.stringify(dir)}
+IFS= read -r PROMPT || true
+NAME=$(printf '%s' "$PROMPT" | tr -cd 'a-z')
+touch "$SEEN/started-$NAME"
+while [ ! -e "$SEEN/go-$NAME" ]; do sleep 0.05; done
+echo '{"type":"result","subtype":"success","is_error":false,"result":"finished '"$NAME"'"}'
+`)
+  await chmod(p, 0o755)
+  return p
+}
+
+describe('a two-slot worker', () => {
+  test('runs two jobs at the same time, and they finish independently; a one-slot worker runs them one after the other', async () => {
+    for (const slots of [2, 1]) {
+      const home = await temp('syai-slotrun-')
+      const scratch = await temp('syai-slotscratch-')
+      const { cert } = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
+      const file: PrimaryFile = { url: 'https://127.0.0.1:4303', pin: spkiPin(cert), cert, token: 'syaw_example', privateKey: newWorkerKeys().privateKey, primaryNodeId: PRIMARY.nodeId, name: 'demo-mac', joinedAt: 0 }
+      await mkdir(join(home, 'worker'), { recursive: true })
+      await writeFile(primaryPath(home), JSON.stringify(file))
+      const queue = ['alpha', 'beta'].map(n => ({ id: `j-${n}`, prompt: n, jobKey: `key-${n}`, timeoutSec: 60 }))
+      const finished: Record<string, string> = {}
+      const cancelled = new Set<string>()
+      const f = async (url: string): Promise<Response> => {
+        const path = new URL(url).pathname
+        if (path === '/api/worker/next') {
+          const job = queue.shift()
+          const headers = { 'x-worker-slots': String(slots) }
+          if (job) return Response.json({ job }, { headers })
+          return new Response(null, { status: 204, headers })
+        }
+        const m = /^\/api\/worker\/jobs\/(j-[a-z]+)\/(events|finish)$/.exec(path)
+        if (m?.[2] === 'events') return Response.json({ cancel: cancelled.has(m[1]!) })
+        return Response.json({ ok: true })
+      }
+      const finishes: Record<string, string> = {}
+      const fetchWithFinish = async (url: string, init?: RequestInit) => {
+        const m = /\/jobs\/(j-[a-z]+)\/finish$/.exec(new URL(url).pathname)
+        if (m) finishes[m[1]!] = String(JSON.parse(String(init?.body)).result ?? '')
+        return f(url)
+      }
+      const claudeBin = await waitingClaude(scratch)
+      const ac = new AbortController()
+      const done = runWorker({
+        home, tailnet: net, claudeBin, userHome: scratch, botDirs: [], fetch: fetchWithFinish as never,
+        env: { PATH: process.env.PATH, HOME: scratch }, pause: async () => {}, log: () => {}, maxJobs: 2, waitS: 0, signal: ac.signal,
+      })
+      const started = (n: string) => existsSync(join(scratch, `started-${n}`))
+      const until = async (cond: () => boolean) => { for (let i = 0; i < 400 && !cond(); i++) await new Promise(r => setTimeout(r, 25)) }
+      await until(() => started('alpha'))
+      await until(() => started('beta') || slots === 1)
+      expect(started('alpha')).toBe(true)
+      expect(started('beta')).toBe(slots === 2) // one slot: beta has not started while alpha runs
+      expect(jobSlotsHeld(home)).toBe(1 * (slots === 2 ? 2 : 1))
+      // Let beta go first when it runs: it ends, alpha is still running.
+      if (slots === 2) {
+        await writeFile(join(scratch, 'go-beta'), '')
+        await until(() => 'j-beta' in finishes)
+        expect(finishes['j-beta']).toContain('finished beta')
+        expect('j-alpha' in finishes).toBe(false)
+        expect(jobSlotsHeld(home)).toBe(1)
+      }
+      await writeFile(join(scratch, 'go-alpha'), '')
+      await until(() => 'j-alpha' in finishes)
+      if (slots === 1) { await until(() => started('beta')); await writeFile(join(scratch, 'go-beta'), '') }
+      expect(await done).toEqual({ stopped: 'done' })
+      expect(finishes['j-alpha']).toContain('finished alpha')
+      expect(finishes['j-beta']).toContain('finished beta')
+      expect(jobSlotsHeld(home)).toBe(0)
+      void cancelled; void finished
+    }
+  }, 60_000)
+})

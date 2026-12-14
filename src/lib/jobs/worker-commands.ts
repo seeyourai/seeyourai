@@ -47,6 +47,18 @@ export interface WorkerInfo {
   browser?: boolean
   /** A jobs API key is configured on this worker. The key stays on the worker. */
   jobsApiKey?: boolean
+  /** Memory the system could hand out now (the worker's own reading, as Auto uses); absent from an older worker. */
+  memoryAvailableBytes?: number
+  /** The 1-minute load average; absent from an older worker. */
+  load1?: number
+}
+
+/** "memory 41% · CPU 12%" from a worker's report, or null when it did not give the numbers. */
+export function usageWords(i: Pick<WorkerInfo, 'memory' | 'cpuCores' | 'memoryAvailableBytes' | 'load1'> | null | undefined): string | null {
+  if (!i || i.memory.totalBytes <= 0) return null
+  const free = i.memoryAvailableBytes ?? i.memory.freeBytes
+  const mem = Math.round(Math.max(0, 1 - free / i.memory.totalBytes) * 100)
+  return `memory ${mem}%${typeof i.load1 === 'number' && i.cpuCores > 0 ? ` · CPU ${Math.round(i.load1 / i.cpuCores * 100)}%` : ''}`
 }
 
 /** The wire report comes from another machine. Validate it before rendering or caching it. */
@@ -58,7 +70,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands, browser, jobsApiKey } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands, browser, jobsApiKey, memoryAvailableBytes, load1 } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -86,7 +98,8 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
     harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
     ...(known ? { commands: known } : {}), ...(typeof browser === 'boolean' ? { browser } : {}),
-    ...(jobsApiKey === true ? { jobsApiKey } : {}) }
+    ...(jobsApiKey === true ? { jobsApiKey } : {}),
+    ...(number(memoryAvailableBytes) ? { memoryAvailableBytes } : {}), ...(number(load1) ? { load1 } : {}) }
 }
 
 export type WorkerCommandSpec =

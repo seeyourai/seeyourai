@@ -80,7 +80,7 @@ import { hasLegacyPrimary } from './worker-agent.ts'
 import { callerInstance, callerIsJob, isOwnAddress, type CloneCaller, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
 import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT } from '../lib/jobs/local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs.ts'
-import { cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerSlots, WORKER_NAME_RE, workerSlots } from '../lib/jobs/worker-tokens.ts'
+import { capacityHeader, capacityWords, cancelInvite, consumeInvite, consumeInviteByCode, countLegacyWorkers, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, workerSlots } from '../lib/jobs/worker-tokens.ts'
 import { BUNDLE_MAX_BYTES, fetchJobBundle, jobBundlePath } from '../lib/jobs/job-bundle.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { TERMINAL_REFUSAL_TEXT, terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
@@ -260,9 +260,11 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
     const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight') }
     // The owner's job-slot setting for this worker: how many jobs it may have open at once (default 1). It is also told to the worker.
-    const slots = workerSlots((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
+    const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
+    const slots = capacity.cap
+    const told = { 'x-worker-slots': String(slots), 'x-worker-capacity': capacityHeader(capacity) }
     const got = await o.jobs.claimNext(worker, waitOf(url), slots, features)
-    if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store', 'x-worker-slots': String(slots) } })
+    if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store', ...told } })
     return Response.json({
       job: {
         id: got.job.id, prompt: got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
@@ -284,7 +286,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.instance ? { instance: got.job.instance, lifetime: 'open' } : {}),
         ...(got.job.steerable ? { steerable: true } : {}),
       },
-    }, { headers: { ...nostore.headers, 'x-worker-slots': String(slots) } })
+    }, { headers: { ...nostore.headers, ...told } })
   }
   if (p === `${WORKER_API}info`) {
     if (req.method !== 'POST') return no('POST only', 405)
@@ -415,6 +417,8 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
         createdAt: w.createdAt,
         job: open.find(j => j.worker === w.name && (j.status === 'claimed' || j.status === 'running'))?.id ?? null,
         slots: workerSlots(w),
+        capacity: workerCapacity(w),
+        capacityText: capacityWords(workerCapacity(w)),
         busy: open.filter(j => j.worker === w.name && !j.instance && (j.status === 'claimed' || j.status === 'running')).length,
         connected: cached.connected,
         lastSeen: cached.lastSeen,
@@ -471,11 +475,21 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     const name = decodeURIComponent(sl[1]!)
     if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
     const b = await body(req)
-    if (typeof b?.slots !== 'number' || !Number.isFinite(b.slots)) return no(`send {slots: a whole number from 1 to ${MAX_WORKER_SLOTS}}`, 400)
-    const kept = await setWorkerSlots(aDir, name, b.slots)
-    if (kept === null) return no(`no worker called '${name}'`, 404)
-    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER SLOTS for '${name}' set to ${kept} by the owner`)
-    return Response.json({ slots: kept }, nostore)
+    // {slots: N} is a fixed number; {auto: true|false, cap, memoryPct, cpuPct, minFreeDiskGb} change how it takes jobs. Each is made safe.
+    const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : undefined
+    const patch = {
+      ...(typeof b?.auto === 'boolean' ? { auto: b.auto } : {}),
+      ...(num(b?.cap) !== undefined ? { cap: num(b?.cap)! } : {}),
+      ...(num(b?.memoryPct) !== undefined ? { memoryPct: num(b?.memoryPct)! } : {}),
+      ...(num(b?.cpuPct) !== undefined ? { cpuPct: num(b?.cpuPct)! } : {}),
+      ...(num(b?.minFreeDiskGb) !== undefined ? { minFreeDiskGb: num(b?.minFreeDiskGb)! } : {}),
+      ...(num(b?.slots) !== undefined ? { auto: false, cap: num(b?.slots)! } : {}),
+    }
+    if (!Object.keys(patch).length) return no(`send {slots: 1-${MAX_WORKER_SLOTS}} or {auto, cap, memoryPct, cpuPct, minFreeDiskGb}`, 400)
+    const kept = await setWorkerCapacity(aDir, name, patch)
+    if (!kept) return no(`no worker called '${name}'`, 404)
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER CAPACITY for '${name}' set by the owner: ${capacityWords(kept)}`)
+    return Response.json({ slots: kept.cap, capacity: kept, text: capacityWords(kept) }, nostore)
   }
   const ci = /^\/api\/workers\/([^/]+)\/cancel-invite$/.exec(p)
   if (ci) {

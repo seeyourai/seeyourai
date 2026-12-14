@@ -33,16 +33,52 @@ export interface Worker {
   /** The worker's Ed25519 public key (SPKI DER, base64url): every call must be signed by it. */
   publicKey: string
   createdAt: number
-  /** How many jobs it may run at once, set by the owner (1..MAX_WORKER_SLOTS). Absent = 1: one job at a time. */
-  slots?: number
+  /** How many jobs it runs at once, set by the owner; absent = Auto (DEFAULT_CAPACITY). */
+  capacity?: WorkerCapacity
 }
 
 /** The most jobs one worker may run at once. */
 export const MAX_WORKER_SLOTS = 10
+/**
+ * How many jobs a worker takes at once. `auto`: another job starts only while the worker's memory in use and load stay under
+ * the shares (the same check as this computer's own jobs, lib/jobs/local-jobs.ts autoRoom) and its free disk is above the
+ * floor; never more than `cap`. Not auto: exactly `cap`, whatever the machine is doing. A worker that cannot read its own
+ * memory and load runs one job at a time in Auto.
+ */
+export interface WorkerCapacity { auto: boolean; cap: number; memoryPct: number; cpuPct: number; minFreeDiskGb: number }
+export const DEFAULT_CAPACITY: WorkerCapacity = { auto: true, cap: MAX_WORKER_SLOTS, memoryPct: 80, cpuPct: 80, minFreeDiskGb: 10 }
 /** A slot count made safe: a whole number from 1 to MAX_WORKER_SLOTS (anything else is 1). */
 export const clampSlots = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) ? Math.min(MAX_WORKER_SLOTS, Math.max(1, Math.floor(n))) : 1
-/** How many jobs this worker may run at once. */
-export const workerSlots = (w: Pick<Worker, 'slots'> | undefined): number => clampSlots(w?.slots)
+const clampNum = (n: unknown, lo: number, hi: number, dflt: number): number => typeof n === 'number' && Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt
+/** A capacity read from a file or a request, with every field made safe; anything missing is the default. */
+export function sanitizeCapacity(raw: unknown, base: WorkerCapacity = DEFAULT_CAPACITY): WorkerCapacity {
+  const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+  return {
+    auto: typeof r.auto === 'boolean' ? r.auto : base.auto,
+    cap: r.cap === undefined ? base.cap : clampSlots(r.cap),
+    memoryPct: Math.round(clampNum(r.memoryPct, 10, 95, base.memoryPct)),
+    cpuPct: Math.round(clampNum(r.cpuPct, 10, 95, base.cpuPct)),
+    minFreeDiskGb: Math.round(clampNum(r.minFreeDiskGb, 0, 10_000, base.minFreeDiskGb) * 10) / 10,
+  }
+}
+/** How a worker takes jobs now (a worker with no setting is in Auto). */
+export const workerCapacity = (w: Pick<Worker, 'capacity'> | undefined): WorkerCapacity => w?.capacity ? sanitizeCapacity(w.capacity) : DEFAULT_CAPACITY
+/** The setting in plain words: "Auto, up to 10 at once (memory and CPU under 80%, 10 GB of disk kept free)" or "3 at once". */
+export function capacityWords(c: WorkerCapacity): string {
+  return c.auto
+    ? `Auto, up to ${c.cap} at once (memory under ${c.memoryPct}% and CPU under ${c.cpuPct}%, ${c.minFreeDiskGb} GB of disk kept free)`
+    : `${c.cap} at once`
+}
+/** The header a worker is told its setting in (GET /api/worker/next), and its reading of it. Wire form: "auto=1;cap=10;mem=80;cpu=80;disk=10". */
+export const capacityHeader = (c: WorkerCapacity): string => `auto=${c.auto ? 1 : 0};cap=${c.cap};mem=${c.memoryPct};cpu=${c.cpuPct};disk=${c.minFreeDiskGb}`
+export function parseCapacityHeader(h: string | null): WorkerCapacity | null {
+  if (!h || h.length > 200) return null
+  const kv = Object.fromEntries(h.split(';').map(p => p.split('=') as [string, string]))
+  if (kv.cap === undefined) return null
+  return sanitizeCapacity({ auto: kv.auto === '1', cap: Number(kv.cap), memoryPct: Number(kv.mem), cpuPct: Number(kv.cpu), minFreeDiskGb: Number(kv.disk) })
+}
+/** The most jobs the worker may have open at once. */
+export const workerSlots = (w: Pick<Worker, 'capacity'> | undefined): number => workerCapacity(w).cap
 
 export interface WorkerInvite {
   name: string
@@ -104,7 +140,7 @@ export function sanitizeWorkers(raw: unknown): WorkerFile {
     const publicKey = parseWorkerPublicKey(x.publicKey)
     if (!publicKey) continue
     seen.add(x.name)
-    workers.push({ name: x.name, tokenHash: x.tokenHash, nodeId: x.nodeId, publicKey, createdAt: typeof x.createdAt === 'number' ? x.createdAt : 0, ...(clampSlots(x.slots) > 1 ? { slots: clampSlots(x.slots) } : {}) })
+    workers.push({ name: x.name, tokenHash: x.tokenHash, nodeId: x.nodeId, publicKey, createdAt: typeof x.createdAt === 'number' ? x.createdAt : 0, ...(x.capacity && typeof x.capacity === 'object' ? { capacity: sanitizeCapacity(x.capacity) } : {}) })
   }
   const invites: WorkerInvite[] = []
   for (const i of Array.isArray(r.invites) ? r.invites : []) {
@@ -264,17 +300,19 @@ export async function revokeWorker(authDirPath: string, name: string): Promise<b
   })
 }
 
-/** Set how many jobs a worker runs at once (clamped to 1..MAX_WORKER_SLOTS). Returns the number kept, or null when no such worker. */
-export async function setWorkerSlots(authDirPath: string, name: string, slots: number): Promise<number | null> {
-  const n = clampSlots(slots)
+/** Change how a worker takes jobs (only the fields given). Returns what is kept, or null when no such worker. */
+export async function setWorkerCapacity(authDirPath: string, name: string, patch: Partial<WorkerCapacity>): Promise<WorkerCapacity | null> {
   return change(authDirPath, async f => {
     const w = f.workers.find(x => x.name === name)
     if (!w) return { file: null, out: null }
-    const { slots: _old, ...rest } = w
-    const workers = f.workers.map(x => x === w ? { ...rest, ...(n > 1 ? { slots: n } : {}) } : x)
-    return { file: { ...f, workers }, out: n }
+    const next = sanitizeCapacity({ ...workerCapacity(w), ...patch })
+    return { file: { ...f, workers: f.workers.map(x => x === w ? { ...w, capacity: next } : x) }, out: next }
   })
 }
+
+/** A fixed number of jobs at once (1 to MAX_WORKER_SLOTS), no Auto. */
+export const setWorkerSlots = (authDirPath: string, name: string, slots: number): Promise<WorkerCapacity | null> =>
+  setWorkerCapacity(authDirPath, name, { auto: false, cap: clampSlots(slots) })
 
 /** The worker a presented token belongs to, or null. Every digest is compared, in constant time. */
 export async function verifyWorkerToken(file: WorkerFile, token: string | null): Promise<Worker | null> {

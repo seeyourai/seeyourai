@@ -328,7 +328,8 @@ Real gaps in what is built today, so the pattern above is clear about where it s
   a pull request is not settled.
 - **Codex and Antigravity jobs are unsandboxed**, so they take no `--repo`, and like Grok Build jobs they carry no agent
   package and have no job tools, so they cannot `ask` or `propose`.
-- **One job at a time per worker.** A busy worker is still picked when it fits; the job waits for it.
+- **Jobs at once per worker are the owner's setting** (Auto by memory, CPU and free disk, or a fixed number, up to 10). A
+  worker with a free slot starts a job at once; a job waits only when every slot is taken.
 - **No helpers inside a job.** A Claude Code or Ollama job has six tools and its job tools, so it cannot split its own
   work across helpers the way an agent's session can.
 - **No chat with a running job** (the planned "talk to a sub-agent"), and no clone.

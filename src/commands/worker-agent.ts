@@ -66,6 +66,8 @@ import { AI_TOOL_BINS, localAiSetupReader } from './ai-setup.ts'
 import { startBot, stopBot } from './bot-lifecycle.ts'
 import { listBots } from './bots.ts'
 import { jobEnv, startUpdateJob } from './update-job.ts'
+import { autoRoom, readMachine } from '../lib/jobs/local-jobs.ts'
+import { parseCapacityHeader, type WorkerCapacity } from '../lib/jobs/worker-tokens.ts'
 import { jobSlotsHeld, MAX_JOB_SLOTS, tryJobSlot, type Maintenance, type ManagementResult } from './worker-maintenance.ts'
 
 /** What a worker keeps about the primary it joined: <home>/worker/primary.json, 0600. */
@@ -630,6 +632,28 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   /** Jobs running here now (each holds one slot lock); `slots` is how many the owner allows, as the primary last said. */
   const running = new Set<Promise<void>>()
   let slots = 1
+  /** How the owner has this worker take jobs, as the primary last said (null: a fixed `slots`). */
+  let capacity: WorkerCapacity | null = null
+  /** When each job just claimed started: counted at its estimated cost until the machine's numbers show it. */
+  let starts: number[] = []
+  let diskSaid = false
+  /** May another job be asked for now? Fixed: while fewer than `slots` run. Auto: also while memory and load stay under the shares and the disk floor holds (the same check as this computer's own jobs). */
+  const roomForAnother = async (): Promise<boolean> => {
+    if (running.size >= slots) return false
+    if (!capacity?.auto) return true
+    const t = (d.now ?? Date.now)()
+    starts = starts.filter(x => t - x < 60_000)
+    const disk = await statfs(d.home).then(s => Number(s.bsize) * Number(s.bavail)).catch(() => null)
+    if (disk !== null && disk < capacity.minFreeDiskGb * 1024 ** 3) {
+      if (!diskSaid) { log(`not taking a job: ${(disk / 1024 ** 3).toFixed(1)} GB of disk is free, under the ${capacity.minFreeDiskGb} GB the owner asked to keep`); diskSaid = true }
+      return false
+    }
+    diskSaid = false
+    const m = await readMachine().catch(() => null)
+    // The machine cannot be read: one job at a time, never a guess.
+    if (!m) return running.size === 0
+    return autoRoom(m, capacity, { starting: starts.length, running: running.size }).room > 0
+  }
   let started = 0
   let fatal: { err: unknown } | undefined
   const slotFree = () => { const r = tryJobSlot(d.home); r?.(); return r !== null }
@@ -665,7 +689,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       }
       // Every slot taken (by jobs here, or by maintenance holding them all): wait for one to free. A worker with one slot
       // never asks for a second job while it runs the first.
-      if (running.size >= slots || !slotFree()) {
+      if (!await roomForAnother() || !slotFree()) {
         await Promise.race([retry(WORKER_RETRY_MS, loopAc.signal, d.pause), ...running])
         continue
       }
@@ -692,6 +716,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       // The primary says how many jobs the owner lets this worker run at once; with no word, one.
       const said = Number(res.headers.get('x-worker-slots'))
       slots = Number.isInteger(said) && said >= 1 ? Math.min(MAX_JOB_SLOTS, said) : 1
+      capacity = parseCapacityHeader(res.headers.get('x-worker-capacity'))
       if (!await stillPrimary()) return
       if (res.status === 401) {
         if (await jobRefusals.revoked(res)) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
@@ -736,6 +761,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         release = tryJobSlot(d.home)
       }
       started++
+      starts.push((d.now ?? Date.now)())
       const slotRelease = release
       // Each job runs on its own (its folder, key, settings and bridge are named by its id); this loop goes on to ask for another while a slot is free.
       const payload: WorkerJobPayload = {
@@ -1759,6 +1785,7 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
     os,
     cpuCores: cpus().length,
     memory: { totalBytes: totalmem(), freeBytes: freemem() },
+    ...await readMachine().then(m => m ? { memoryAvailableBytes: m.availableMemBytes, load1: m.load1 } : {}).catch(() => ({})),
     disk,
     harnesses: {
       claude: Boolean(workerToolBin(d, 'claude-code')),

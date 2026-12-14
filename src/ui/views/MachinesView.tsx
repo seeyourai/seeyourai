@@ -10,7 +10,7 @@ import { Link } from '../components/bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
 import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
 import { workerAlias } from '../computer-merge.ts'
-import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerInspectResult, type WorkerInstance } from '../api.ts'
+import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerCapacitySetting, type WorkerInspectResult, type WorkerInstance } from '../api.ts'
 import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
@@ -329,8 +329,8 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
         )}
         <div className="small muted mt-1.5">
           {worker.connected ? 'Connected' : worker.lastSeen ? `Last seen ${relative(new Date(worker.lastSeen).toISOString())}` : 'Waiting for worker'}
-          {worker.job && (worker.slots ?? 1) <= 1 && <> · running job <span className="mono-sm">{worker.job}</span></>}
-          {(worker.slots ?? 1) > 1 && <> · <span data-testid="worker-slots-busy">{workerSlotsBusy(worker)}</span></>}
+          {worker.job && (worker.slots ?? 1) <= 1 && !worker.capacity?.auto && <> · running job <span className="mono-sm">{worker.job}</span></>}
+          {(worker.slots ?? 1) > 1 || worker.capacity?.auto ? <> · <span data-testid="worker-slots-busy">{workerSlotsBusy(worker)}</span></> : null}
         </div>
         <WorkerSlotsRow worker={worker} isOwner={isOwner} onChanged={onChanged} />
         {info ? (
@@ -574,31 +574,54 @@ export function LocalJobsPanel() {
 }
 
 /** Install-wide: do the workers follow this computer's release on their own? The owner changes it. */
-/** "2 of 4 slots busy" for a worker that runs several jobs at once; empty for one that runs one. */
-export const workerSlotsBusy = (w: Pick<WorkerInstance, 'slots' | 'busy'>): string => `${Math.min(w.busy ?? 0, w.slots ?? 1)} of ${w.slots ?? 1} slots busy`
+/** "2 of up to 10 running · memory 41% · CPU 12%": what a worker that takes several jobs at once is doing; empty for one that takes one. */
+export function workerSlotsBusy(w: Pick<WorkerInstance, 'slots' | 'busy' | 'capacity' | 'info'>): string {
+  const cap = w.slots ?? 1
+  const i = w.info
+  const free = i ? (i.memoryAvailableBytes ?? i.memory.freeBytes) : null
+  const mem = i && free !== null && i.memory.totalBytes > 0 ? ` · memory ${Math.round(Math.max(0, 1 - free / i.memory.totalBytes) * 100)}%` : ''
+  const cpu = i && typeof i.load1 === 'number' && i.cpuCores > 0 ? ` · CPU ${Math.round(i.load1 / i.cpuCores * 100)}%` : ''
+  return `${Math.min(w.busy ?? 0, cap)} of ${w.capacity?.auto ? 'up to ' : ''}${cap} running${mem}${cpu}`
+}
 
-/** How many jobs a worker runs at once, 1 to 10: a number the owner picks (anyone else just reads it). */
+/** How a worker takes jobs: Auto (by memory, CPU and free disk) or a fixed number; and the most it takes at once. The owner changes it; anyone else reads it. */
 function WorkerSlotsRow({ worker, isOwner, onChanged }: { worker: WorkerInstance; isOwner: boolean; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  if (worker.slots === undefined) return null // an older computer does not know of slots
-  const change = async (n: number) => {
+  if (!worker.capacity) return null // an older computer does not know of capacity
+  const c = worker.capacity
+  const change = async (patch: Partial<WorkerCapacitySetting>) => {
     setBusy(true)
     setError(null)
-    try { await api.setWorkerSlots(worker.name, n); onChanged() }
+    try { await api.setWorkerCapacity(worker.name, patch); onChanged() }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
+  const numbers = Array.from({ length: 10 }, (_, i) => i + 1)
+  const select = 'min-h-11 rounded-md border border-line bg-transparent px-2'
   return (
     <div className="small muted mt-1.5" data-testid="worker-slots">
-      <label className="row gap-2">
-        Jobs at once
-        <select className="min-h-11 rounded-md border border-line bg-transparent px-2" aria-label={`Jobs ${worker.name} runs at once`} data-testid="worker-slots-select"
-          disabled={busy || !isOwner} value={worker.slots} onChange={e => void change(Number(e.target.value))}>
-          {Array.from({ length: 10 }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
-        </select>
+      <div className="row gap-2 flex-wrap">
+        <label className="row gap-2">
+          Jobs at once
+          <select className={select} aria-label={`How ${worker.name} takes jobs`} data-testid="worker-slots-mode" disabled={busy || !isOwner}
+            value={c.auto ? 'auto' : String(c.cap)} onChange={e => void change(e.target.value === 'auto' ? { auto: true } : { auto: false, cap: Number(e.target.value) })}>
+            <option value="auto">Auto</option>
+            {numbers.map(n => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+        {c.auto && (
+          <label className="row gap-2">
+            up to
+            <select className={select} aria-label={`Most jobs ${worker.name} takes at once`} data-testid="worker-slots-cap" disabled={busy || !isOwner}
+              value={c.cap} onChange={e => void change({ cap: Number(e.target.value) })}>
+              {numbers.map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+        )}
         {!isOwner && <span className="tiny faint">Only the owner can change this.</span>}
-      </label>
+      </div>
+      {c.auto && <div className="tiny faint mt-1">Takes another job while memory stays under {c.memoryPct}%, CPU under {c.cpuPct}% and {c.minFreeDiskGb} GB of disk is free.</div>}
       {error && <div role="status" className="tiny mt-1 text-err">{error}</div>}
     </div>
   )

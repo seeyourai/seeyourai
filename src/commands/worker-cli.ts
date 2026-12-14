@@ -14,7 +14,7 @@ import { COMMAND_TIMEOUT_MS, commandErrorWords, isCommandFinal, type WorkerComma
 import { inspectLines, parseWorkerInspect } from '../lib/jobs/worker-inspect.ts'
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
-import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerSlots, WORKER_NAME_RE, workerSlots } from '../lib/jobs/worker-tokens.ts'
+import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, capacityWords, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, type WorkerCapacity } from '../lib/jobs/worker-tokens.ts'
 import { LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT, loadLocalJobs } from '../lib/jobs/local-jobs.ts'
 import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from '../lib/jobs/trusted-computers.ts'
 import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
@@ -149,15 +149,15 @@ async function runPrimaryCommand(
   return r.ok ? r.value : r
 }
 
-/** "2 of 4 slots busy" for a worker that runs several jobs at once; null for one that runs one (its line names the job). */
-export const slotsWords = (busy: number, slots: number): string | null => slots > 1 ? `${Math.min(busy, slots)} of ${slots} slots busy` : null
+/** "2 of up to 10 running" for a worker that takes several jobs at once; null for one that takes one (its line names the job). */
+export const slotsWords = (busy: number, c: WorkerCapacity): string | null => c.auto || c.cap > 1 ? `${busy} of ${c.auto ? 'up to ' : ''}${c.cap} running` : null
 
 export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<number> {
   const [verb, ...rest] = args
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'slots' && rest[1] !== undefined) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
+  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'slots' && rest.length > 1) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
@@ -211,7 +211,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         lines.push('Workers of this computer:', ...f.workers.map(w => {
           const l = live.get(w.name)
           const state = !l || l.lastSeen === null ? 'not heard from yet' : l.connected ? 'connected' : `last seen ${ago(now() - l.lastSeen)}`
-          const bits = [state, slotsWords(l?.busy ?? 0, workerSlots(w)) ?? (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null].filter(Boolean)
+          const bits = [state, slotsWords(l?.busy ?? 0, workerCapacity(w)) ?? (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.usage ?? null, l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null].filter(Boolean)
           const a = auto[w.name]?.enrollment === w.tokenHash ? autoUpdateWords(auto[w.name], e => commandErrorWords(e, w.name)) : null
           return `  ${w.name}  ${bits.join(' · ')}  · since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}${l?.selfCheck ? `  · ${l.selfCheck}` : ''}`
         }))
@@ -270,19 +270,28 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       return 0
     }
     case 'slots': {
-      // How many jobs a worker runs at once (1 to MAX_WORKER_SLOTS; default 1). No number: show it. A number: the owner, at a terminal.
+      // How a worker takes jobs: Auto (by memory, CPU and free disk, up to a cap) or a fixed number, 1 to MAX_WORKER_SLOTS.
+      // No setting given: show it. A setting: the owner, at a terminal.
       const name = rest[0]?.trim().toLowerCase()
-      const raw = rest[1]
-      const n = raw === undefined ? undefined : /^\d{1,3}$/.test(raw) ? Number(raw) : NaN
-      if (!name || rest.length > 2 || (n !== undefined && Number.isNaN(n))) { d.write(`usage: seeyourai worker slots <worker> [1-${MAX_WORKER_SLOTS}]\n`); return 1 }
+      const bad = () => { d.write(`usage: seeyourai worker slots <worker> [N | auto] [--cap 1-${MAX_WORKER_SLOTS}] [--memory PCT] [--cpu PCT] [--disk GB]\n`); return 1 }
+      if (!name) return bad()
+      const patch: Partial<WorkerCapacity> = {}
+      const flags: Record<string, keyof WorkerCapacity> = { '--cap': 'cap', '--memory': 'memoryPct', '--cpu': 'cpuPct', '--disk': 'minFreeDiskGb' }
+      for (let i = 1; i < rest.length; i++) {
+        const t = rest[i]!
+        if (t === 'auto') patch.auto = true
+        else if (/^\d{1,3}$/.test(t) && i === 1) { patch.auto = false; patch.cap = Number(t) }
+        else if (flags[t] && /^\d+(\.\d+)?$/.test(rest[i + 1] ?? '')) { (patch as Record<string, number>)[flags[t]!] = Number(rest[++i]) }
+        else return bad()
+      }
       const w = (await loadWorkers(aDir)).workers.find(x => x.name === name)
       if (!w) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
-      if (n === undefined) { d.write(`${name} runs ${workerSlots(w)} job${workerSlots(w) === 1 ? '' : 's'} at once.\n`); return 0 }
-      const why = d.ownerCheck ? await d.ownerCheck(`set how many jobs ${name.slice(0, 60)} runs at once`) : 'the owner must run this at a terminal'
+      if (!Object.keys(patch).length) { d.write(`${name} takes jobs: ${capacityWords(workerCapacity(w))}.\n`); return 0 }
+      const why = d.ownerCheck ? await d.ownerCheck(`change how many jobs ${name.slice(0, 60)} runs at once`) : 'the owner must run this at a terminal'
       if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
-      const kept = await setWorkerSlots(aDir, name, n)
-      if (kept === null) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
-      d.write(`${name} runs ${kept} job${kept === 1 ? '' : 's'} at once${kept !== n ? ` (${n} was out of range: 1 to ${MAX_WORKER_SLOTS})` : ''}. It takes effect on the worker's next poll.\n`)
+      const kept = await setWorkerCapacity(aDir, name, patch)
+      if (!kept) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
+      d.write(`${name} takes jobs: ${capacityWords(kept)}. It takes effect on the worker's next poll.\n`)
       return 0
     }
     case 'revoke': case 'remove': case 'rm': {
