@@ -4,7 +4,7 @@
 // (HISTORY_TO_REPO=on, docs/SYNC.md). threadsDir() is the one place that decides which.
 // Lines are { direction: "in" | "out", text, ts, id } or reaction lines
 // ({ kind: "reaction", target, emoji, by, ts }) folded in on read (lib/channels/chat-reactions.ts).
-// channels/web/server.ts is a separate process that re-implements this layout; keep the two in sync.
+// channels/web/server.ts is a separate process that re-implements this layout (channels/web/inbound.ts reads archives too); keep the two in sync.
 
 import { appendFile, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { constants, readFileSync, statSync } from 'node:fs'

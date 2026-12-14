@@ -1,9 +1,9 @@
 // The web channel's inbound watcher reads a thread by byte offset: only new bytes, whole lines only.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { appendFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { commitCursor, cursorFor, emptyState, itemKey, newInbound, realIo, remember, resetCursor, threadHasMessage, type Io } from '../channels/web/inbound.ts'
+import { commitCursor, cursorFor, emptyState, itemKey, newInbound, realIo, remember, resetCursor, threadHasMessage, threadHasText, type Io } from '../channels/web/inbound.ts'
 import { mkdtempSync } from './tmp'
 
 let dir: string
@@ -269,7 +269,7 @@ test('F1: a replaced file whose last line changed resumes after the lines alread
   lines[599] = lines[599]!.replace('}', ',"extra":1}')
   writeFileSync(join(dir, 'tmp.jsonl'), lines.join('\n') + '\n' + line('r601'))
   renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
-  const got = newInbound(io, dir, F, cur, state.recent.demo!, () => {}, state.processed.demo)!
+  const got = newInbound(io, dir, F, cur, state.recent.demo!, () => {}, state.processed.demo!)!
   expect(ids(got)).toEqual(['r601'])
   expect(got.baseLines).toBe(600)
   // With no count at all, it still reads from the start.
@@ -309,4 +309,80 @@ test('F4: commitCursor reports a state that gained a count once, then nothing on
   expect(state.processed['demo'] as number | undefined).toBe(2)
   const idle2 = newInbound(io, dir, F, state.cursors.demo!, [])!
   expect(commitCursor(io, dir, F, state, state.cursors.demo!, idle2, idle2.end)).toBe(false)
+})
+
+// -- archives (SYA-455 slice 5): <id>.archive/*.jsonl in name order, then the live file ----------
+
+const ioWithList: Io = { ...io, list: d => realIo.list!(d) }
+const ARCH = join('demo.archive')
+function archive(name: string, text: string) {
+  mkdirSync(join(dir, ARCH), { recursive: true })
+  writeFileSync(join(dir, ARCH, `${name}.jsonl`), text)
+}
+
+test('archives: react / reply_to / stuck checks find ids and text in an archived month, and a missing one is still false', () => {
+  archive('2026-10', line('o01') + line('o02', 'the needle'))
+  archive('2026-11', line('n01'))
+  writeFileSync(join(dir, F), line('l01'))
+  expect(threadHasMessage(ioWithList, join(dir, F), 'o02')).toBe(true)
+  expect(threadHasMessage(ioWithList, join(dir, F), 'n01')).toBe(true)
+  expect(threadHasMessage(ioWithList, join(dir, F), 'l01')).toBe(true)
+  expect(threadHasMessage(ioWithList, join(dir, F), 'nope0000')).toBe(false)
+  expect(threadHasText(ioWithList, join(dir, F), 'the needle')).toBe(true)
+  expect(threadHasText(ioWithList, join(dir, F), 'not there')).toBe(false)
+  // No archive listing (or no archive folder): as before.
+  expect(threadHasMessage(io, join(dir, F), 'o02')).toBe(false)
+  // The live file is gone (just rolled): the thread still exists.
+  rmSync(join(dir, F))
+  expect(threadHasMessage(ioWithList, join(dir, F), 'o01')).toBe(true)
+  expect(threadHasMessage(ioWithList, join(dir, 'other.jsonl'), 'o01')).toBeNull()
+})
+
+test('archives: a reaction in the live file finds its target message in an archive', () => {
+  archive('2026-11', line('t01', 'what the reaction is about'))
+  writeFileSync(join(dir, F), JSON.stringify({ kind: 'reaction', target: 't01', emoji: '👍', by: 'human', ts: '2026-12-01T00:00:00.000Z' }) + '\n')
+  const got = newInbound(ioWithList, dir, F, { ino: realIo.stat(join(dir, F))!.ino, off: 0 }, [])!
+  expect(got.items).toHaveLength(1)
+  expect(got.items[0]!.content).toContain('what the reaction is about')
+})
+
+test('archives: a roll loses nothing and repeats nothing: the rest of the archive, then the new live file from 0', () => {
+  const live = join(dir, F)
+  writeFileSync(live, line('r01') + line('r02'))
+  const state = emptyState()
+  let cur = cursorFor(ioWithList, dir, F, state).cursor!
+  let got = newInbound(ioWithList, dir, F, cur, [])!
+  expect(ids(got)).toEqual(['r01', 'r02'])
+  commitCursor(ioWithList, dir, F, state, cur, got, got.end)
+  // r03 lands in the old file, which then rolls (renamed: same inode); the first line of the new month follows.
+  appendFileSync(live, line('r03'))
+  mkdirSync(join(dir, ARCH), { recursive: true })
+  renameSync(live, join(dir, ARCH, '2026-12.jsonl'))
+  writeFileSync(live, line('r04'))
+  const seen: string[] = []
+  for (let n = 0; n < 5; n++) {
+    cur = state.cursors.demo!
+    got = newInbound(ioWithList, dir, F, cur, [], undefined, state.processed.demo!)!
+    seen.push(...ids(got).map(String))
+    commitCursor(ioWithList, dir, F, state, cur, got, got.end)
+    if (!got.more) break
+  }
+  expect(seen).toEqual(['r03', 'r04'])
+  expect(ids(newInbound(ioWithList, dir, F, state.cursors.demo!, []))).toEqual([])
+  appendFileSync(live, line('r05'))
+  expect(ids(newInbound(ioWithList, dir, F, state.cursors.demo!, []))).toEqual(['r05'])
+})
+
+test('archives: a roll with the live file not yet created reads the archive and then waits', () => {
+  const live = join(dir, F)
+  writeFileSync(live, line('s01'))
+  const state = emptyState()
+  const cur = cursorFor(ioWithList, dir, F, state).cursor!
+  appendFileSync(live, line('s02'))
+  mkdirSync(join(dir, ARCH), { recursive: true })
+  renameSync(live, join(dir, ARCH, '2026-12.jsonl'))
+  const part = newInbound(ioWithList, dir, F, cur, [])!
+  expect(ids(part)).toEqual(['s01', 's02'])
+  commitCursor(ioWithList, dir, F, state, cur, part, part.end)
+  expect(newInbound(ioWithList, dir, F, state.cursors.demo!, [])).toBeNull()
 })
