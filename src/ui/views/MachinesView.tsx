@@ -696,16 +696,19 @@ export function DashboardService() {
   )
 }
 
-/** The panels about this one computer (not a worker): shown on its page. */
-export function ThisComputerPanels({ isOwner }: { isOwner: boolean }) {
-  return (
+/** The panels about this one computer (not a worker), shown on its page: `settings` (this install) or `jobs` (what its jobs may reach). */
+export function ThisComputerPanels({ isOwner, part }: { isOwner: boolean; part: 'settings' | 'jobs' }) {
+  return part === 'jobs' ? (
+    <>
+      <AllowedHostsSection isOwner={isOwner} />
+      <TrustedReposSection isOwner={isOwner} />
+    </>
+  ) : (
     <>
       <HarnessPanel />
       <DashboardService />
       <OwnResponsibilityRow />
       <OldBuildsRow />
-      <AllowedHostsSection isOwner={isOwner} />
-      <TrustedReposSection isOwner={isOwner} />
     </>
   )
 }

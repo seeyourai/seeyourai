@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { HarnessCard } = (await ui('components/HarnessPanel.tsx')) as { HarnessCard: (p: Record<string, unknown>) => ReactElement }
-const { ThisComputerPanels } = (await ui('views/MachinesView.tsx')) as { ThisComputerPanels: (p: { isOwner: boolean }) => ReactElement }
+const { ThisComputerPanels } = (await ui('views/MachinesView.tsx')) as { ThisComputerPanels: (p: { isOwner: boolean; part: string }) => ReactElement }
 
 const card = (p: Record<string, unknown>) => renderToStaticMarkup(createElement(HarnessCard, {
   info: null, error: null, waiting: false, down: false, finished: null, starting: false, onUpdate() {}, onCheck() {}, ...p,
@@ -17,7 +17,7 @@ const run = (over: Record<string, unknown>) => ({ id: 'r', state: 'done', starte
 
 describe('This harness', () => {
   test('is on this computer\'s page', () => {
-    expect(renderToStaticMarkup(createElement(ThisComputerPanels, { isOwner: false }))).toContain('This harness')
+    expect(renderToStaticMarkup(createElement(ThisComputerPanels, { isOwner: false, part: 'settings' }))).toContain('This harness')
   })
 
   test('an update: how many commits, which, and the button', () => {

@@ -3,9 +3,11 @@
 // Every "on <computer>" in the dashboard (a job, a clone, a card) opens this. Read-only data from the calls the list already makes.
 
 import { useState } from 'react'
+import { computerSectionHref, computerSectionOf, COMPUTER_SECTIONS, type ComputerSection } from '../computer-sections.ts'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api, relative } from '../api.ts'
-import { usePoll } from '../hooks.ts'
-import { resolveComputer, clonesOn, dashboardOffer } from '../computer-page.ts'
+import { navigate, usePathname, usePoll } from '../hooks.ts'
+import { computerHref, resolveComputer, clonesOn, dashboardOffer } from '../computer-page.ts'
 import { cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { newestKnown } from '../update-home.ts'
 import { runsOf, runState, runWhat } from '../run-rows.ts'
@@ -86,6 +88,9 @@ export function ComputerPage({ name }: { name: string }) {
   const isOwner = workers.data?.isOwner === true
   const newest = newestKnown([...peerList, ...workerList.map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const ref = resolveComputer(name, peerList, workerList)
+  // Only this computer has sections; any other computer's page is the one list.
+  const address = usePathname() + (typeof location === 'undefined' ? '' : location.hash)
+  const section: ComputerSection = ref?.self ? computerSectionOf(address) : 'computer'
   const settled = (peers.data || peers.error) && (workers.data || workers.error)
   return (
     <SectionStack>
@@ -99,15 +104,22 @@ export function ComputerPage({ name }: { name: string }) {
         )
       ) : (
         <>
-          <Now jobWorker={ref.worker?.name ?? LOCAL_WORKER} names={ref.names} />
-          {ref.peer ? (
+          {ref.self && (
+            <Tabs value={section} activationMode="manual" onValueChange={v => navigate(computerSectionHref(computerHref(LOCAL_WORKER), v as ComputerSection))}>
+              <TabsList aria-label="This computer" className="h-10 w-full max-desk:h-11 pointer-coarse:h-11" data-testid="computer-sections">
+                {COMPUTER_SECTIONS.map(c => <TabsTrigger key={c.id} value={c.id} className="px-2">{c.label}</TabsTrigger>)}
+              </TabsList>
+            </Tabs>
+          )}
+          {section === 'computer' && <Now jobWorker={ref.worker?.name ?? LOCAL_WORKER} names={ref.names} />}
+          {section === 'computer' && (ref.peer ? (
             <ComputerCard here peer={ref.peer} localSetup={localSetup} onChanged={peers.reload} worker={ref.worker} isOwner={isOwner} newest={newest} onWorkerChanged={workers.reload} />
           ) : ref.worker ? (
             <WorkerCard here worker={ref.worker} isOwner={isOwner} newest={newest} onChanged={workers.reload} />
-          ) : null}
-          <DashboardLine offer={dashboardOffer(ref, peerList)} />
-          {ref.self && <LocalJobsPanel />}
-          {ref.self && <ThisComputerPanels isOwner={isOwner} />}
+          ) : null)}
+          {section === 'computer' && <DashboardLine offer={dashboardOffer(ref, peerList)} />}
+          {ref.self && section === 'jobs' && <LocalJobsPanel />}
+          {ref.self && (section === 'jobs' || section === 'settings') && <ThisComputerPanels isOwner={isOwner} part={section} />}
           {ref.peer && !ref.worker && !ref.self && (
             <div className="tiny faint" data-testid="computer-not-worker">This computer is not enrolled as a worker, so no jobs run here.</div>
           )}
