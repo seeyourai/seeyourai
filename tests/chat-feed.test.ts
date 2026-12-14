@@ -283,6 +283,35 @@ describe('the feed with archives (a thread file that rolled into <id>.archive/)'
     expect((await feed.read({ cursor: 'e1.2' })).items.map(i => i.text)).toEqual(['later'])
   })
 
+  test('a replaced file with no matching archive pushes no old items', async () => {
+    write('helperbot', 'voice', line('out', 'one') + line('out', 'two'))
+    const { feed, changed } = track(harness())
+    const { cursor } = await feed.read({})
+    // Replaced by a different, shorter file: no archive holds the old inode, so it is not a roll.
+    const live = join(dirOf('helperbot'), 'voice.jsonl')
+    rmSync(live)
+    writeFileSync(live, line('out', 'x'))
+    changed('helperbot', 'voice')
+    expect((await feed.read({ cursor })).items).toEqual([])
+    write('helperbot', 'voice', line('out', 'after'))
+    changed('helperbot', 'voice')
+    expect((await feed.read({ cursor })).items.map(i => i.text)).toEqual(['after'])
+  })
+
+  test('the moment with no live file loses nothing: the rest of the old file comes from the archive once the new file appears', async () => {
+    write('helperbot', 'voice', line('out', 'read before'))
+    const { feed, changed } = track(harness())
+    const { cursor } = await feed.read({})
+    write('helperbot', 'voice', line('out', 'unread tail'))
+    const live = join(dirOf('helperbot'), 'voice.jsonl')
+    mkdirSync(join(dirOf('helperbot'), 'voice.archive'), { recursive: true })
+    renameSync(live, join(dirOf('helperbot'), 'voice.archive', '2026-12.jsonl'))
+    changed('helperbot', 'voice') // the feed looks while the live file is missing
+    writeFileSync(live, line('out', 'new month'))
+    changed('helperbot', 'voice')
+    expect((await feed.read({ cursor })).items.map(i => i.text)).toEqual(['unread tail', 'new month'])
+  })
+
   test('a backfill after a restart reaches into the newest archive when the live file is short', async () => {
     const old = line('out', 'in the archive')
     const since = (JSON.parse(old) as { ts: string }).ts

@@ -234,17 +234,26 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
   function readFile(b: Bot, file: string): boolean {
     const path = join(b.dir, file)
     const st = (() => { try { const x = statSync(path); return { size: x.size, ino: x.ino } } catch { return null } })()
-    if (st === null) { b.offsets.delete(file); b.inos.delete(file); return false }
-    let added = false
-    // A new inode is a live file that rolled into an archive (docs/design/history-at-scale.md 2.2): the
-    // newest archive has the rest of what the old file held after our offset, and the new file is read from 0.
+    // The newest archive, when it is the old live file renamed (same inode): the file rolled (docs/design/history-at-scale.md 2.2).
     const was = b.inos.get(file)
-    if (was !== undefined && was !== st.ino && b.offsets.has(file)) {
-      const archives = archiveFilesSync(path)
-      const newest = archives.at(-1)
-      const from = b.offsets.get(file)!
-      if (newest) added = readRange(b, file, newest, from, sizeOf(newest) ?? 0, false).added
-      b.offsets.set(file, 0)
+    const rolledTo = (): string | null => {
+      if (was === undefined || !b.offsets.has(file)) return null
+      const newest = archiveFilesSync(path).at(-1)
+      return newest && inoOf(newest) === was ? newest : null
+    }
+    if (st === null) {
+      // Between the rename and the next append there is no live file: keep the offset, so the unread rest of the old file is read from its archive once the new file appears.
+      if (rolledTo()) return false
+      b.offsets.delete(file); b.inos.delete(file); return false
+    }
+    let added = false
+    // A new inode that is the old file's archive: the rest of what the old file held after our offset is there, and the new file is read from 0. Any other replaced file is handled by size, as before.
+    if (was !== undefined && was !== st.ino) {
+      const newest = rolledTo()
+      if (newest) {
+        added = readRange(b, file, newest, b.offsets.get(file)!, sizeOf(newest) ?? 0, false).added
+        b.offsets.set(file, 0)
+      }
     }
     b.inos.set(file, st.ino)
     const from = b.offsets.get(file) ?? 0 // a file new since the baseline is read from its start
