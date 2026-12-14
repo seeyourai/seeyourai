@@ -4,6 +4,8 @@
 // (HISTORY_TO_REPO=on, docs/SYNC.md). threadsDir() is the one place that decides which.
 // Lines are { direction: "in" | "out", text, ts, id } or reaction lines
 // ({ kind: "reaction", target, emoji, by, ts }) folded in on read (lib/channels/chat-reactions.ts).
+// A thread may also have finished months behind it, <threadId>.archive/*.jsonl in name order (lib/core/segments.ts):
+// its history is the archives then the live file. Readers learn that first; nothing writes archives yet.
 // channels/web/server.ts is a separate process that re-implements this layout (channels/web/inbound.ts reads archives too); keep the two in sync.
 
 import { appendFile, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
