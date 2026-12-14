@@ -3,6 +3,8 @@
 // that computer's connection, plus the server's liveness fields when it sends them (working, waitingForAnswer, lastActivityAt: all optional, so an
 // older server just leaves them out). "thinking" without a server signal needs a message to the clone it has not answered yet.
 
+import { limitWords } from '../lib/jobs/clone-limit-words.ts'
+
 /** "5m ago", "2h 10m ago", "under a minute ago". */
 const seenWords = (ms: number): string => {
   const m = Math.max(0, Math.round(ms / 60_000))
@@ -12,7 +14,7 @@ const seenWords = (ms: number): string => {
 /** How long an unanswered message is read as "thinking"; past this the line says when it was last active instead. */
 export const THINKING_MAX_MS = 10 * 60_000
 
-export interface LiveClone { state: 'running' | 'ended'; created: number; ended?: number; endReason?: string; on?: string; working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number }
+export interface LiveClone { state: 'running' | 'ended'; created: number; ended?: number; endReason?: string; on?: string; working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; planLimit?: { resetsAt?: number } }
 /** A thread line, as far as this needs it: 'in' is a message to the clone, 'out' one from it. */
 export interface LiveLine { direction: 'in' | 'out'; ts: string }
 /** The clone's computer, when it is another one: absent = not known (never read as down). */
@@ -40,6 +42,8 @@ export function cloneLiveLine(o: { clone: LiveClone; lines: readonly LiveLine[];
   if (clone.on && computer && !computer.connected) {
     return `${clone.on} is not connected${computer.lastSeen ? ` (last seen ${seenWords(now - computer.lastSeen)})` : ''}.`
   }
+  // Blocked by the plan of the login it started with: a restart (the chat offers it) uses the login this computer has now.
+  if (clone.planLimit) return limitWords(clone.planLimit, now)
   const unanswered = times.filter(l => l.dir === 'in' && (lastOut === null || l.at > lastOut))
   const since = unanswered.length ? Math.min(...unanswered.map(l => l.at)) : null
   if (clone.waitingForAnswer) return 'waiting for an answer in its terminal'

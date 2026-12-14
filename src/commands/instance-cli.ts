@@ -24,6 +24,8 @@ import { boardsRootOf, setBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { boardBot } from './board-cli.ts'
 import type { Instance } from '../lib/jobs/instance.ts'
 import type { InstanceService } from './instances.ts'
+import { limitWords } from '../lib/jobs/clone-limit-words.ts'
+import type { CloneActivity } from '../lib/jobs/clone-activity.ts'
 
 export interface InstanceCliDeps {
   home: string
@@ -166,7 +168,8 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     const list = await d.service.list({ ...(p.v.agent ? { agent: p.v.agent } : {}), all: p.b.has('all') })
     if (!list.length) { out('no instances running'); return 0 }
     for (const i of list) {
-      out(`${i.id}  ${i.agent}  ${i.state}  ${instanceAge(i, now())}  ${i.card?.id ?? '-'}  ${i.task}`)
+      const lim = i.state === 'running' ? (await d.service.activity(i).catch(() => ({}) as CloneActivity)).planLimit : undefined
+      out(`${i.id}  ${i.agent}  ${i.state}${lim ? ` (${limitWords(lim, now())})` : ''}  ${instanceAge(i, now())}  ${i.card?.id ?? '-'}  ${i.task}`)
       if (p.b.has('last') && canReadThread(d.env, i)) {
         const last = cloneLastLine(await readThread(d.home, i.agent, i.thread, 20).catch(() => []), i.id, i.agent)
         out(`    last: ${last || '(no messages yet)'}`)

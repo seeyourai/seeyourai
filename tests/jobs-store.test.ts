@@ -295,3 +295,11 @@ describe('job dials', () => {
     expect(dialsOf(old).lifetime).toBe('open')
   })
 })
+
+describe('limit events', () => {
+  test('a limit event is a flag with an optional reset time, never words', () => {
+    expect(cleanEvent({ type: 'limit' })).toEqual({ type: 'limit' })
+    expect(cleanEvent({ type: 'limit', resetsAt: 1_800_000_000_000, text: 'ignored' })).toEqual({ type: 'limit', resetsAt: 1_800_000_000_000 })
+    expect(cleanEvent({ type: 'limit', resetsAt: 'soon' })).toEqual({ type: 'limit' })
+  })
+})

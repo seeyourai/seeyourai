@@ -38,4 +38,10 @@ describe('cloneLiveLine', () => {
     expect(cloneLiveLine({ clone, lines: [{ direction: 'in', ts: ago(1000) }], now: NOW, computer: { connected: true, lastSeen: NOW } })).toBe('thinking…')
     expect(cloneLiveLine({ clone, lines: [], now: NOW, computer: null })).toBe('starting…')
   })
+  test('blocked by a plan limit, with the reset when it is in the future', () => {
+    const lines = [{ direction: 'in' as const, ts: ago(30_000) }]
+    expect(cloneLiveLine({ clone: { ...running, planLimit: {} }, lines, now: NOW })).toBe('blocked by a plan limit')
+    expect(cloneLiveLine({ clone: { ...running, planLimit: { resetsAt: NOW + 3_600_000 } }, lines, now: NOW })).toMatch(/^blocked by a plan limit, resets /)
+    expect(cloneLiveLine({ clone: { ...running, planLimit: { resetsAt: NOW - 1 } }, lines, now: NOW })).toBe('blocked by a plan limit')
+  })
 })

@@ -479,3 +479,14 @@ describe('seeyourai job key workspace', () => {
     expect(existsSync(computerWorkspaceFile(home))).toBe(false)
   })
 })
+
+describe('plan-limit turns in a worker clone stream', () => {
+  const line = (o: object) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Out of plan.' }] }, ...o })
+  test('only the error field makes a limit event, last in the batch', () => {
+    const p = parseStreamLine(line({ error: 'rate_limit', isApiErrorMessage: true }))
+    expect(p).toEqual({ kind: 'events', events: [{ type: 'progress', text: 'Out of plan.' }, { type: 'limit' }] })
+  })
+  test('the same words without the field are just words', () => {
+    expect(parseStreamLine(line({}))).toEqual({ kind: 'events', events: [{ type: 'progress', text: 'Out of plan.' }] })
+  })
+})

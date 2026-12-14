@@ -22,7 +22,7 @@ const inst = (o: Partial<Instance> = {}): Instance => ({
   created: Date.parse('2026-12-14T09:00:00Z'), ...o,
 }) as Instance
 const service = (list: Instance[]): InstanceService => ({
-  list: async () => list, get: async (id: string) => list.find(i => i.id === id) ?? null,
+  list: async () => list, get: async (id: string) => list.find(i => i.id === id) ?? null, activity: async () => ({}),
 }) as unknown as InstanceService
 
 describe('clone-log formatting', () => {

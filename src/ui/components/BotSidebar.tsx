@@ -74,6 +74,7 @@ function CloneItem({ c, route, isOwner, onPick, unread = 0 }: { c: InstanceBrief
           <CopyIcon aria-hidden className="size-3.5 flex-none text-ok" data-testid="sidebar-clone-dot" />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[13px] font-medium text-fg">{title}<span className="sr-only">, clone</span></span>
+            {isOwner && c.planLimit && <span className="truncate text-[12px] text-warn" data-testid="sidebar-clone-limit">Plan limit</span>}
             {/* Only a clone on another computer says where; the clone's own page links to that computer. */}
             {where && (
               <span className="flex min-w-0 items-center gap-1 text-[12px] text-dim">

@@ -62,8 +62,10 @@ export type JobEvent =
   | { type: 'note'; text: string }
   | { type: 'link'; url: string; label?: string }
   | { type: 'error'; text: string }
+  /** The clone's newest turn failed with the plan-limit error (a structural flag, never worded); resetsAt in ms when known. An older primary drops it. */
+  | { type: 'limit'; resetsAt?: number }
 
-export const EVENT_TYPES = ['text', 'tool', 'progress', 'note', 'link', 'error'] as const
+export const EVENT_TYPES = ['text', 'tool', 'progress', 'note', 'link', 'error', 'limit'] as const
 
 /** The card a job came from, and how far its events have been written onto it (job-card.ts). */
 export interface JobCard {
@@ -356,10 +358,13 @@ export function cleanEvent(raw: unknown): JobEvent | null {
     try { if (!['http:', 'https:'].includes(new URL(url).protocol)) return null } catch { return null }
     const label = typeof r.label === 'string' ? r.label.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
     ev = { type, url, ...(label ? { label } : {}) }
+  } else if (type === 'limit') {
+    const at = typeof r.resetsAt === 'number' && Number.isFinite(r.resetsAt) && r.resetsAt > 0 ? Math.round(r.resetsAt) : undefined
+    ev = { type, ...(at !== undefined ? { resetsAt: at } : {}) }
   } else if (typeof type === 'string' && (EVENT_TYPES as readonly string[]).includes(type)) {
     const text = typeof r.text === 'string' ? r.text : ''
     if (!text.trim()) return null
-    ev = { type: type as Exclude<JobEvent['type'], 'link'>, text } as JobEvent
+    ev = { type: type as Exclude<JobEvent['type'], 'link' | 'limit'>, text } as JobEvent
   }
   if (!ev) return null
   return Buffer.byteLength(JSON.stringify(ev)) > MAX_EVENT_BYTES ? null : ev

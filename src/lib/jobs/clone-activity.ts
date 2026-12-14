@@ -7,7 +7,8 @@
 import { open, stat } from 'node:fs/promises'
 import { paneFree } from '../bot/pane-free.ts'
 
-export interface CloneActivity { working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number }
+/** planLimit: its newest turn failed with the plan-limit error (see clone-limit.ts); resetsAt (ms) only when known. */
+export interface CloneActivity { working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; planLimit?: { resetsAt?: number } }
 
 /** A clone on a worker is working while its newest event is this fresh (and its turn is not known to be over). */
 export const WORKING_WINDOW_MS = 2 * 60_000
