@@ -7,13 +7,14 @@
 // replies to its own calls. Everything it touches is injected, so a test runs it in-process with a
 // fake `claude` that prints stream-json.
 
+import { readAuth } from '../lib/claude/auth-read.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { randomBytes } from 'node:crypto'
 import { processLauncher } from '../lib/jobs/launcher.ts'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { constants, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { samplesToSend } from '../lib/claude/plan-meter.ts'
+import { bucketsToSend, samplesToSend } from '../lib/claude/plan-meter.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { appendFile, copyFile, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
 import { arch, cpus, freemem, platform, release, totalmem, uptime } from 'node:os'
@@ -527,6 +528,12 @@ export interface RunDeps {
   /** The argv that starts an Agent SDK job (default: this seeyourai; its `internal job-sdk` follows). Tests give a stand-in. */
   jobSdk?: readonly string[]
   /** The API key for an Agent SDK job, found on this computer (default: lib/jobs/job-key.ts); null = none. Tests give a fake. */
+  /** Tests: this computer's 10-minute equivalent-cost buckets (default: read from its own Claude Code transcripts). */
+  costBuckets?: () => Promise<Record<string, number>>
+  /** Tests: how this worker repeats its info report (cost buckets and meter samples) while it runs; default every 10 minutes. */
+  reportEvery?: (fn: () => void) => () => void
+  /** Tests: what a Claude Code job on this computer is paid with (default: read from the worker's own settings). */
+  authKind?: () => Promise<'plan' | 'api-key' | undefined>
   apiKey?: (agent: string | undefined) => Promise<{ key: string; from: string; workspaceId?: string } | null>
   /**
    * Check a real job works on this release before claiming any (lib/jobs/worker-self-check.ts). Off unless
@@ -557,6 +564,8 @@ export type RunOutcome = { stopped: 'revoked' | 'signal' | 'done' } | { error: s
 
 const HEARTBEAT_MS = 10_000
 const WORKER_RETRY_MS = 1000
+/** How often a managed worker repeats its info report on its own. */
+const REPORT_EVERY_MS = 600_000
 
 /** How long past the long poll's own wait a poll may go unanswered before its connection is taken as dead. */
 export const POLL_GRACE_MS = 30_000
@@ -578,7 +587,7 @@ function oneLine(s: string, max = 140): string {
 export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
   report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
-  finish(body: { status: string; result: string; reason?: string; commitsLost?: string; diffStat?: DiffStat; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
+  finish(body: { status: string; result: string; billing?: 'plan' | 'api-key'; reason?: string; commitsLost?: string; diffStat?: DiffStat; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** A repo job's commits (a git bundle file, lib/jobs/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
@@ -641,6 +650,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   d.signal?.addEventListener('abort', onParentAbort)
   if (d.signal?.aborted) loopAc.abort(d.signal.reason)
   if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d)
+  // Beside the start-up report and the one after each job: a modest timer, so the primary's numbers for this computer never go stale while it idles.
+  const stopReports = d.manage ? (d.reportEvery ?? ((fn: () => void) => { const t = setInterval(fn, REPORT_EVERY_MS); return () => clearInterval(t) }))(() => { if (!loopAc.signal.aborted) void reportWorkerInfo(primary, d) }) : () => {}
 
   let outcome: RunOutcome = { stopped: 'signal' }
   const setOutcome = (o: RunOutcome) => { if (!loopAc.signal.aborted) { outcome = o; loopAc.abort() } }
@@ -826,7 +837,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         const msg = err instanceof Error ? err.message : String(err)
         log(`job ${payload.id} failed unexpectedly: ${msg}`)
         await primaryLink(primary, payload, d).finish({ status: 'failed', result: `the worker hit an unexpected error: ${msg}`, reason: 'worker error', exitCode: null }).catch(() => {})
-      }).finally(() => { running.delete(run) })
+      }).finally(() => { running.delete(run); if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d) })
       running.add(run)
     }
     } finally {
@@ -881,6 +892,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     if (instances.size) { loopAc.abort(); await Promise.allSettled([...instances]) }
   } finally {
     d.signal?.removeEventListener('abort', onParentAbort)
+    stopReports()
   }
   return outcome
 }
@@ -1524,6 +1536,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let tokens: JobTokens | undefined
     let limitHit: 'budget' | 'turns' | undefined
     let modelUsed = resolved.ollama?.model
+    // What paid for it, when this computer knows: the key it injected, or a plan sign-in. Nothing when unknown.
+    const jobBilling: 'plan' | 'api-key' | undefined = sdk ? 'api-key'
+      : harness !== 'claude' || resolved.ollama ? undefined
+        : await (d.authKind ?? (async () => (await readAuth({ botDir: join(d.home, 'worker'), env: cmd.env, home: d.home, claudeHome: cmd.env.CLAUDE_CONFIG_DIR || join(d.userHome, '.claude') }).catch(() => null))?.kind))().catch(() => undefined)
     const plainOut: string[] = []
     let initSeen = false
     let guardWhy = ''
@@ -1722,7 +1738,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : hasOutput ? `${harness} reported that the job failed`
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      await link.finish({ status, result, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
+      await link.finish({ status, result, ...(jobBilling ? { billing: jobBilling } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
         .catch(e => log(`job ${job.id}: could not report the end (${e instanceof Error ? e.message : String(e)})`))
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }
@@ -1920,6 +1936,7 @@ export async function finishManagement(
 
 /** The plan meter samples the primary has not been sent yet (once each: a watermark beside the history moves after the primary accepts them). */
 const meterSentFile = (home: string): string => join(home, 'usage', 'plan-meter-sent.json')
+const bucketsSentFile = (home: string): string => join(home, 'usage', 'cost-buckets-sent.json')
 
 async function reportWorkerInfo(primary: PrimaryFile, d: RunDeps): Promise<unknown> {
   try {
@@ -1927,14 +1944,28 @@ async function reportWorkerInfo(primary: PrimaryFile, d: RunDeps): Promise<unkno
     let after = 0
     try { after = Number(JSON.parse(readFileSync(meterSentFile(d.home), 'utf8')).at) || 0 } catch { /* none sent yet */ }
     const planMeter = samplesToSend(d.home, after, await shortHostName())
+    // This computer's own cost per 10 minutes (numbers only), newer than what was sent last; never a name or a line of text.
+    let costBuckets: Record<string, number> = {}
+    try {
+      let bucketsAfter = 0
+      try { bucketsAfter = Number(JSON.parse(readFileSync(bucketsSentFile(d.home), 'utf8')).at) || 0 } catch { /* none sent yet */ }
+      costBuckets = bucketsToSend(await (d.costBuckets ?? (async () => (await (await import('./usage.ts')).gatherUsage({ bots: [] })).buckets))(), bucketsAfter)
+    } catch { /* usage unreadable: the report goes without it */ }
+    const sentKeys = Object.keys(costBuckets)
     const res = await primaryFetch(primary, d.fetch)(`${primary.url}/api/worker/info`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(planMeter.length ? { ...info, planMeter } : info),
+      body: JSON.stringify({ ...info, ...(planMeter.length ? { planMeter } : {}), ...(sentKeys.length ? { costBuckets } : {}) }),
       signal: AbortSignal.timeout(10_000),
     })
     if (res?.ok && planMeter.length) {
       try { mkdirSync(join(d.home, 'usage'), { recursive: true }); writeFileSync(meterSentFile(d.home), JSON.stringify({ at: Date.parse(planMeter[planMeter.length - 1]!.at) })) } catch { /* sent again, and the primary drops the repeat */ }
+    }
+    // Moved on only when the primary says it took them: an older primary answers ok and drops what it does not know.
+    let tookBuckets = false
+    if (res?.ok && sentKeys.length) tookBuckets = typeof (await res.clone().json().catch(() => null) as { costBuckets?: unknown } | null)?.costBuckets === 'number'
+    if (tookBuckets) {
+      try { mkdirSync(join(d.home, 'usage'), { recursive: true }); writeFileSync(bucketsSentFile(d.home), JSON.stringify({ at: Math.max(...sentKeys.map(Number)) })) } catch { /* sent again; the primary keeps the larger value */ }
     }
     return res
   } catch { /* the next report tries again */ }

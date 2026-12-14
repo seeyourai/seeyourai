@@ -74,7 +74,8 @@ import { notify } from './notify.ts'
 import { sendPlanNotices } from './plan-notice-send.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { commandErrorWords } from '../lib/jobs/worker-command-words.ts'
-import { parseWireSamples, recordRemoteSamples } from '../lib/claude/plan-meter.ts'
+import { jobUsageReport } from '../lib/jobs/job-usage.ts'
+import { forgetRemoteBuckets, parseWireBuckets, parseWireSamples, recordRemoteBuckets, recordRemoteSamples } from '../lib/claude/plan-meter.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
 import { callerInstance, callerIsJob, isOwnAddress, type CloneCaller, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
@@ -299,6 +300,15 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     await o.workerCommands.reportInfo(worker, info, enrollment)
     // The worker's plan meter samples (meter numbers and a masked account label only) join this computer's history under its name.
     try { recordRemoteSamples(homeOf(o), worker, parseWireSamples((raw as { planMeter?: unknown } | null)?.planMeter)) } catch { /* a missed sample is not a failed report */ }
+    // Its own 10-minute cost buckets (numbers only) let the meter see usage on that computer. An old worker sends none.
+    // The answer says how many were taken, so a worker talking to an older primary (which answers ok and drops them) sends them again.
+    let costBuckets: number | undefined
+    try {
+      const at = (o.now ?? Date.now)()
+      const sent = parseWireBuckets((raw as { costBuckets?: unknown } | null)?.costBuckets, at)
+      recordRemoteBuckets(homeOf(o), worker, sent, at)
+      costBuckets = Object.keys(sent).length
+    } catch { /* a missed bucket is not a failed report */ }
     // A worker whose self-check failed is paused: the owner hears of it once per release (worker-self-check.ts).
     await alertSelfCheckOnce(homeOf(o), worker, info.selfCheck, o.ownerAlert ?? (async message => {
       const alertCtx = await resolveAlertContext(homeOf(o), assets().root())
@@ -306,7 +316,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
       await notify(alertCtx, message)
       return true
     })).catch(() => {})
-    return Response.json({ ok: true }, nostore)
+    return Response.json({ ok: true, ...(costBuckets !== undefined ? { costBuckets } : {}) }, nostore)
   }
   if (p === `${WORKER_API}commands/next`) {
     if (req.method !== 'GET') return no('GET only', 405)
@@ -389,7 +399,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
     return r.ok ? Response.json({ cancel: r.job.cancel }, nostore) : no(r.error, r.status)
   }
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat })
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat })
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }
 
@@ -514,6 +524,8 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     const gone = await revokeWorker(aDir, name)
     // Its trusted mark goes with it: a computer enrolled again under this name is a new one, strict until the owner marks it.
     const unmarked = await forgetTrustedComputer(homeOf(o), name)
+    // So are its cost buckets: they would keep counting in the plan meter, and a worker enrolled again under this name would inherit them.
+    if (gone) forgetRemoteBuckets(homeOf(o), name)
     if (unmarked) (o.log ?? ((l: string) => console.error(l)))(`daemon: TRUSTED COMPUTERS: '${name}' unmarked (revoked)`)
     await o.jobs.sweepAll()
     await o.workerCommands?.sweep()
@@ -664,6 +676,12 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
     return createJob(req, ctx, o, { clone })
+  }
+  if (p === '/api/jobs/usage') {
+    // What jobs and clones cost, by computer and kind, with or without a card (numbers and ids only; lib/jobs/job-usage.ts).
+    if (req.method !== 'GET') return no('GET only', 405)
+    const days = Number(url.searchParams.get('days'))
+    return Response.json(jobUsageReport(await o.jobs.list(), { now: Date.now(), ...(Number.isFinite(days) && days > 0 && days <= 365 ? { days } : {}) }), nostore)
   }
   if (p === '/api/jobs/run-now') {
     // The Run now button: the owner's signed-in hand only. A bot starts a job with POST /api/jobs, and a worker never starts one.

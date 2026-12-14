@@ -13,6 +13,7 @@ import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
 // No real `claude`, Tailscale, daemon on 4300, or home: everything is a temp folder and a fake.
 
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
+import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1000,6 +1001,8 @@ async function withPair(fn: (h: E2E) => Promise<void>, extra: (home: string) => 
           for (const w of waiters.filter(w => w.state === st.state)) w.go()
         },
         maxJobs: 1, waitS: 2,
+        // never this computer's own transcripts or Claude settings
+        costBuckets: async () => ({}),
         ...o,
       })
       const until = (state: string) => states.includes(state) ? Promise.resolve() : new Promise<void>(go => waiters.push({ state, go }))
@@ -1014,6 +1017,9 @@ async function withPair(fn: (h: E2E) => Promise<void>, extra: (home: string) => 
     s.stop()
   }
 }
+
+/** Wait for a condition by yielding to the event loop, with no timer: the test's own timeout ends it if it never holds. */
+const yieldUntil = async (ok: () => Promise<boolean>) => { while (!(await ok())) await new Promise(r => setImmediate(r)) }
 
 async function enrolPair(h: E2E) {
   expect(await h.worker(['invite', 'worker-box', '--address', '127.0.0.1'])).toBe(0)
@@ -1153,6 +1159,81 @@ describe('the primary instance manages its worker instances', () => {
         await worker.done
       }
     })
+  })
+
+  test('a worker sends its own cost buckets (numbers only), newer than the last it sent, and the primary stores them under its name', async () => {
+    // One fixed time for both sides, taken once: the invite made during enrolment is checked against the routes' clock.
+    const clock = Date.now()
+    await withPair(async h => {
+      await enrolPair(h)
+      const t0 = Math.floor((clock - 3_600_000) / 600_000) * 600_000
+      const costBuckets = { [String(t0)]: 0.5, [String(t0 + 600_000)]: 1.25 }
+      const ac = new AbortController()
+      const bodies: Record<string, unknown>[] = []
+      let repeat: () => void = () => {}
+      const sentFile = join(h.workerHome, 'usage', 'cost-buckets-sent.json')
+      const worker = h.start({ signal: ac.signal, now: () => clock, maxJobs: undefined, manage: { collectInfo: async () => managementInfo }, costBuckets: async () => costBuckets,
+        reportEvery: fn => { repeat = fn; return () => { repeat = () => {} } },
+        fetch: async (url: string, init?: RequestInit) => {
+          if (new URL(url).pathname === '/api/worker/info' && init?.body) bodies.push(JSON.parse(String(init.body)))
+          return fetch(url, init)
+        } })
+      try {
+        const file = join(h.home, 'usage', 'plan-meter.costs', 'worker-box.json')
+        await yieldUntil(async () => existsSync(sentFile))
+        expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(costBuckets)
+        // only bucket starts and numbers travel
+        expect(bodies.find(b => b.costBuckets)!.costBuckets).toEqual(costBuckets)
+        // the timed report resends only the last bucket sent (it may have grown), never the older one
+        const before = bodies.length
+        repeat()
+        await yieldUntil(async () => bodies.length > before)
+        expect(Object.keys(bodies[before]!.costBuckets as Record<string, number>)).toEqual([String(t0 + 600_000)])
+      } finally {
+        ac.abort()
+        await worker.done
+      }
+    }, () => ({ workerClock: () => clock }))
+  })
+
+  test('a worker keeps sending its buckets until the primary says it took them', async () => {
+    // One fixed time for both sides, taken once: the invite made during enrolment is checked against the routes' clock.
+    const clock = Date.now()
+    await withPair(async h => {
+      await enrolPair(h)
+      const t0 = Math.floor((clock - 3_600_000) / 600_000) * 600_000
+      const costBuckets = { [String(t0)]: 0.5 }
+      const ac = new AbortController()
+      const bodies: Record<string, unknown>[] = []
+      let repeat: () => void = () => {}
+      const sentFile = join(h.workerHome, 'usage', 'cost-buckets-sent.json')
+      let older = true
+      const worker = h.start({ signal: ac.signal, now: () => clock, maxJobs: undefined, manage: { collectInfo: async () => managementInfo }, costBuckets: async () => costBuckets,
+        reportEvery: fn => { repeat = fn; return () => { repeat = () => {} } },
+        fetch: async (url: string, init?: RequestInit) => {
+          const info = new URL(url).pathname === '/api/worker/info' && init?.body
+          if (info) bodies.push(JSON.parse(String(init.body)))
+          const res = await fetch(url, init)
+          // an older primary: ok, and no word of the buckets
+          return info && older ? Response.json({ ok: true }) : res
+        } })
+      try {
+        await yieldUntil(async () => bodies.length > 0)
+        const first = bodies.length
+        repeat()
+        await yieldUntil(async () => bodies.length > first)
+        expect(existsSync(sentFile)).toBe(false)
+        expect(bodies.at(-1)!.costBuckets).toEqual(costBuckets)
+        older = false
+        const n = bodies.length
+        repeat()
+        await yieldUntil(async () => existsSync(sentFile))
+        expect(bodies.length).toBeGreaterThan(n)
+      } finally {
+        ac.abort()
+        await worker.done
+      }
+    }, () => ({ workerClock: () => clock }))
   })
 
   test('a lost offer is redelivered, invalid completion nonces are refused, and a finish refusal is dropped', async () => {

@@ -6,6 +6,7 @@
 // ends at once; a claimed or running one is told on its next heartbeat reply and ends when the
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
+import { breakTotal, costParts } from '../claude/pricing.ts'
 import { billingOfRunner, cleanTokens } from './job-runner.ts'
 import { cleanDiffStat, type DiffStat } from './diff-stat.ts'
 import { endsWithQuestion, PACKAGE_TTL_MS, runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
@@ -182,6 +183,8 @@ export interface Job {
   billing?: JobBilling
   /** What the runner reported it cost, in US dollars; absent = not known (never a guess). */
   costUsd?: number
+  /** List-price equivalent of the tokens, when the runner gave tokens and a model but no cost (never written into costUsd). */
+  equivCostUsd?: number
   /** What the runner reported it used (input, output, cache); absent = not reported. */
   tokens?: JobTokens
   /** The model the runner said it ran, as opposed to `model`, the one asked for. */
@@ -430,7 +433,13 @@ export function cleanText(s: string, max = 6000): string {
   return s.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, max)
 }
 
-export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown }, now: number): Step {
+function equivCost(model: string, t: JobTokens, at: number): number | undefined {
+  const { parts, priced } = costParts(model, { input_tokens: t.input, output_tokens: t.output, cache_read_input_tokens: t.cacheRead ?? 0, cache_creation_input_tokens: t.cacheCreation ?? 0 }, undefined, new Date(at))
+  const v = breakTotal(parts)
+  return priced && Number.isFinite(v) && v > 0 ? Math.round(v * 1e6) / 1e6 : undefined
+}
+
+export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}: this report (a result or commits) came too late and was refused`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -446,14 +455,18 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   // A local model costs nothing: Claude Code reports a list price even when it talks to Ollama, so none is kept.
   const costUsd = job.harness !== 'ollama' && typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) && o.costUsd >= 0 && o.costUsd < 1e6 ? o.costUsd : undefined
   const tokens = cleanTokens(o.tokens)
+  // What the worker says paid for it fills a gap only: a billing set at creation is never replaced.
+  const billing = !job.billing && (o.billing === 'plan' || o.billing === 'api-key') && job.harness !== 'ollama' ? o.billing : undefined
   const modelUsed = typeof o.modelUsed === 'string' && /^[\w.:/@+-]{1,120}$/.test(o.modelUsed) ? o.modelUsed : undefined
+  // No cost but tokens and a known Anthropic model: the list price of those tokens, in its own field.
+  const equivCostUsd = costUsd === undefined && tokens && modelUsed && job.harness !== 'ollama' ? equivCost(modelUsed, tokens, now) : undefined
   const limitHit = o.limitHit === 'budget' || o.limitHit === 'turns' ? o.limitHit : undefined
   const commitsLost = typeof o.commitsLost === 'string' && o.commitsLost.trim() ? cleanText(o.commitsLost, 500).replace(/ +/g, ' ').trim() : undefined
   // Only a repo job whose commits came back has commits to describe (lib/jobs/diff-stat.ts); the worker's numbers are checked and capped again here.
   const diffStat = job.repo && job.bundle ? cleanDiffStat(o.diffStat) : undefined
   // No done tool, and the plain result ends on a question with nothing asked through the ask tool: nobody could answer it.
   const plainQuestion = status === 'done' && !dc && o.blocked !== true && !job.questions?.length && endsWithQuestion(result)
-  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
+  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 

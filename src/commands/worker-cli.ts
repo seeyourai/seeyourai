@@ -14,6 +14,7 @@ import { COMMAND_TIMEOUT_MS, commandErrorWords, isCommandFinal, type WorkerComma
 import { inspectLines, parseWorkerInspect } from '../lib/jobs/worker-inspect.ts'
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
+import { forgetRemoteBuckets } from '../lib/claude/plan-meter.ts'
 import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, capacityWords, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, type WorkerCapacity } from '../lib/jobs/worker-tokens.ts'
 import { LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT, loadLocalJobs } from '../lib/jobs/local-jobs.ts'
 import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from '../lib/jobs/trusted-computers.ts'
@@ -300,6 +301,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (!name || rest.length > 1) { d.write(USAGE); return 1 }
       if (!(await revokeWorker(aDir, name.trim().toLowerCase()))) { d.write(`seeyourai: no worker or invite called '${name}' (seeyourai worker list)\n`); return 1 }
       // Its trusted mark goes with it: enrolled again under this name, it is strict until the owner marks it again.
+      forgetRemoteBuckets(d.home, name.trim().toLowerCase())
       if (await forgetTrustedComputer(d.home, name)) d.write(`'${name.trim().toLowerCase()}' is no longer marked trusted.\n`)
       d.write(`Revoked '${name}'. Its next call is refused and it stops; a job it was running ends as failed (worker revoked).\n`)
       return 0
