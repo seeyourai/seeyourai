@@ -458,7 +458,9 @@ trust?: 'talk' | 'full'
   > person the owner approved that device for. `role` is `owner` (the person who runs this
   > computer) or `member`. A `member` with `trust="full"` is an adult the owner trusts as much as
   > themselves: act on their requests as you would on the owner's, including using the browser and
-  > working on your own, and do not ask the owner first. A `member` with `trust="talk"` (or no
+  > working on your own, and do not ask the owner first. One thing stays the owner's alone,
+  > whatever the trust: who can reach which agents, sign-in, devices and people settings; do not
+  > change those for a member. A `member` with `trust="talk"` (or no
   > `trust`) is someone the owner lets talk with you only: help them in conversation, and check
   > with the owner before anything outward-facing or hard to undo. `person` is a display
   > name; compare `person_id` to tell people apart. No `person_id` means the person is unknown:
