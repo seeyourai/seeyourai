@@ -439,14 +439,16 @@ export async function importWebThreads(fromDir: string, history: History): Promi
       const dest = join(toDir, f)
       const thread = f.slice(0, -'.jsonl'.length)
       const isNew = !existsSync(dest) && !existsSync(archiveDirOf(dest))
-      importArchives(archiveDirOf(join(fromDir, f)), archiveDirOf(dest), history)
+      const have = existsSync(dest) ? readFileSync(dest, 'utf8').split('\n').filter(l => l.trim()) : null
+      // The keys the destination holds: its live file, and (read when needed) its archives. A line it has is never copied again.
+      const keys = new Set((have ?? []).map(lineKey))
+      importArchives(archiveDirOf(join(fromDir, f)), archiveDirOf(dest), history, keys)
       if (!existsSync(join(fromDir, f))) {
         if (isNew) copied.push(thread)
         continue
       }
       const src = readFileSync(join(fromDir, f), 'utf8').split('\n').filter(l => l.trim())
-      const have = existsSync(dest) ? readFileSync(dest, 'utf8').split('\n').filter(l => l.trim()) : null
-      const keys = new Set((have ?? []).map(lineKey))
+      for (const k of archiveKeys(archiveDirOf(dest))) keys.add(k)
       const add = src.filter(l => !keys.has(lineKey(l))).map(l => {
         try {
           return JSON.stringify(history.webLine(JSON.parse(l)))
@@ -467,37 +469,64 @@ export async function importWebThreads(fromDir: string, history: History): Promi
   })
 }
 
-/** Copy the archives of one thread that the destination does not have yet (see importWebThreads). */
-function importArchives(fromArchive: string, toArchive: string, history: History): void {
+/** The line keys of every archive in a folder (none when it is not there). */
+function archiveKeys(archiveDir: string): Set<string> {
+  const keys = new Set<string>()
+  let names: string[] = []
+  try { names = readdirSync(archiveDir).filter(n => n.endsWith('.jsonl') && !n.startsWith('.')) } catch { return keys }
+  for (const n of names) {
+    try { for (const l of readFileSync(join(archiveDir, n), 'utf8').split('\n')) if (l.trim()) keys.add(lineKey(l)) } catch { /* unreadable: no keys */ }
+  }
+  return keys
+}
+
+/**
+ * Copy the archives of one thread that the destination does not have yet (see importWebThreads).
+ * `keys` holds the line keys the destination already has in its live file; a line in it is left out of the
+ * copy (the destination got it another way), and an archive left with no line is not copied at all.
+ * Each file is written through a temporary file and renamed, so a crash leaves no half archive.
+ */
+function importArchives(fromArchive: string, toArchive: string, history: History, keys: Set<string>): void {
   let names: string[]
   try {
     names = readdirSync(fromArchive).filter(n => n.endsWith('.jsonl') && !n.startsWith('.')).sort()
   } catch {
     return
   }
+  // What the destination's own archives hold counts too (read once, and only when there is an archive to bring over).
+  let toKeys: Set<string> | null = null
   for (const n of names) {
     const to = join(toArchive, n)
     if (existsSync(to)) continue
     const from = join(fromArchive, n)
+    if (toKeys === null) {
+      toKeys = archiveKeys(toArchive)
+      for (const k of keys) toKeys.add(k)
+    }
     const lines = readFileSync(from, 'utf8').split('\n')
     let changed = false
-    const out = lines.map(l => {
-      if (!l.trim()) return l
+    const out: string[] = []
+    let kept = 0
+    for (const l of lines) {
+      if (!l.trim()) { out.push(l); continue }
+      if (toKeys.has(lineKey(l))) { changed = true; continue }
+      kept++
       try {
         const scanned = JSON.stringify(history.webLine(JSON.parse(l)))
         if (scanned !== l) changed = true
-        return scanned
+        out.push(scanned)
       } catch {
-        return l
+        out.push(l)
       }
-    })
+    }
+    if (kept === 0 && changed) continue // every line is already there
     mkdirSync(toArchive, { recursive: true })
     const meta = from.replace(/\.jsonl$/, '.meta.json')
     const metaTo = to.replace(/\.jsonl$/, '.meta.json')
-    if (changed) writeFileAtomicSync(to, out.join('\n'))
+    if (changed) writeFileAtomicSync(to, out.filter((l, i) => l.trim() || i === out.length - 1).join('\n'))
     else {
-      copyFileSync(from, to)
-      if (existsSync(meta) && !existsSync(metaTo)) copyFileSync(meta, metaTo)
+      writeFileAtomicSync(to, readFileSync(from, 'utf8'))
+      if (existsSync(meta) && !existsSync(metaTo)) writeFileAtomicSync(metaTo, readFileSync(meta, 'utf8'))
     }
   }
 }
