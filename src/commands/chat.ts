@@ -243,7 +243,18 @@ export async function readThreadPage(
 ): Promise<{ messages: ChatMessage[]; hasMore: boolean; cursor?: string }> {
   const limit = Math.min(PAGE_MAX, Math.max(1, Math.floor(opts.limit ?? PAGE_DEFAULT) || PAGE_DEFAULT))
   const page = await (opts.reader ?? threadReader).page<ChatMessage>(threadPath(home, bot, threadId), { before: opts.before, cursor: opts.cursor, limit })
-  return { ...page, messages: applyReceipts(page.messages, readReceiptStore(home, bot)) }
+  const reader = opts.reader ?? threadReader
+  const msgs = page.messages
+  const last = msgs.at(-1)
+  // A message of theirs at the page's edge is answered by a message past the page: read forward to
+  // the first reply (bounded) so its receipt does not depend on where the page was cut.
+  let extra: ChatMessage | null = null
+  if (last && last.direction === 'in') {
+    extra = (await reader.outAfter(threadPath(home, bot, threadId), last.id)) as ChatMessage | null
+  }
+  const store = readReceiptStore(home, bot)
+  if (!extra) return { ...page, messages: applyReceipts(msgs, store) }
+  return { ...page, messages: applyReceipts([...msgs, extra], store).slice(0, msgs.length) }
 }
 
 /** Where readThreadTail starts looking: the end of the file, doubling until what it wants is in it. */
@@ -694,6 +705,7 @@ export async function waitForReply(
   // Where to look for an answer: the lines after the anchor. The first look finds the anchor through
   // the overlay and reads from it; after that each poll reads only the bytes appended since.
   let pos: number | null = null // up to where the file has been looked at (a line start)
+  let ino: number | undefined // which file that was: a rewrite under a new inode starts the look again
   let anchored = false // the anchor has been seen
   const answered = (records: unknown[]): boolean => {
     for (const rec of records) {
@@ -707,6 +719,7 @@ export async function waitForReply(
   for (;;) {
     if (pos === null) {
       anchored = false
+      ino = (await reader.identity(file)) ?? undefined
       const o = await reader.overlay(file)
       const upTo = reader.foldedTo(file) // BEFORE the read below, so a line appended meanwhile is never skipped
       const found = o ? await reader.since<ChatMessage>(file, after) : null
@@ -716,7 +729,7 @@ export async function waitForReply(
         if (replyAfter(found, after)) return readThread(home, bot, threadId, 500, reader)
       }
     } else {
-      const more = await reader.appended(file, pos)
+      const more = await reader.appended(file, pos, ino)
       if (!more) pos = null // the file shrank or was replaced: look again from the anchor
       else {
         pos = more.next

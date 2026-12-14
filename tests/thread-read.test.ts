@@ -240,3 +240,76 @@ describe('callers', () => {
     expect(marks[3]! - marks[2]!).toBe(0)
   }, 60_000)
 })
+
+describe('review findings (SYA-455 slice 1)', () => {
+  const HOME = '/synthetic-home'
+  const BOT = 'helperbot'
+  const path = threadPath(HOME, BOT, 'main')
+  const line = (id: string, direction: 'in' | 'out', n: number, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ direction, text: `t ${id}`, ts: new Date(1_700_000_000_000 + n * 1000).toISOString(), id, ...extra })
+  const lines = (...l: string[]) => `${l.join('\n')}\n`
+
+  test('an older page keeps the reply receipt of its last message, though the reply is past the page edge', async () => {
+    const m = memFs()
+    m.set(path, lines(line('m0', 'in', 0), line('m1', 'out', 1), line('m2', 'in', 2), line('m3', 'out', 3)))
+    const r = new ThreadReader({ fs: m.fs, chunkBytes: 64 })
+    const page = await readThreadPage(HOME, BOT, 'main', { before: 'm3', limit: 1, reader: r })
+    expect(page.messages.map(x => x.id)).toEqual(['m2'])
+    expect(page.messages[0]!.receipt).toEqual({ started: new Date(1_700_000_000_000 + 3000).toISOString(), via: 'reply' })
+  })
+
+  test('a repeated message id keeps its first place: paging reaches the older messages, before= anchors on the first copy', async () => {
+    const m = memFs()
+    m.set(FILE, lines(line('dup', 'in', 0), line('m1', 'out', 1), line('m2', 'in', 2), line('m3', 'out', 3), line('m4', 'in', 4), line('m5', 'out', 5), line('dup', 'in', 6)))
+    const r = new ThreadReader({ fs: m.fs, chunkBytes: 64 })
+    const seen: string[] = []
+    let cursor: string | undefined
+    for (let i = 0; i < 10; i++) {
+      const p = await r.page<ChatMessage>(FILE, { limit: 2, cursor })
+      seen.unshift(...p.messages.map(x => x.id))
+      if (!p.hasMore) break
+      cursor = p.cursor
+    }
+    expect(seen).toEqual(oracle(lines(line('dup', 'in', 0), line('m1', 'out', 1), line('m2', 'in', 2), line('m3', 'out', 3), line('m4', 'in', 4), line('m5', 'out', 5), line('dup', 'in', 6))).map(x => x.id))
+    expect(seen).toContain('m1')
+    expect((await r.page<ChatMessage>(FILE, { limit: 5, before: 'dup' })).messages).toEqual([])
+  })
+
+  test('waitForReply starts again when the file is replaced by a larger rewrite whose reply lies before the old end', async () => {
+    const m = memFs()
+    m.set(path, lines(line('a0', 'out', 0), line('ask', 'in', 1), line('pad0', 'in', 2, { text: 'y'.repeat(300) })))
+    const r = new ThreadReader({ fs: m.fs, chunkBytes: 64 })
+    let polls = 0
+    const out = await waitForReply(HOME, BOT, 'main', {
+      after: 'ask', waitMs: 10_000, pollMs: 50, reader: r,
+      now: () => polls * 400,
+      sleep: async () => {
+        polls++
+        if (polls === 1) m.set(path, lines(line('a0', 'out', 0), line('ask', 'in', 1), line('ans', 'out', 2), line('pad', 'out', 3, { text: 'x'.repeat(900) })), true)
+      },
+    })
+    expect(out.map(x => x.id)).toContain('ans')
+    expect(polls).toBeLessThan(5)
+  })
+
+  test('a final complete line without a newline is shown and found; a half-written one stays hidden', async () => {
+    const m = memFs()
+    const full = lines(line('m0', 'in', 0), line('m1', 'out', 1)) + line('m2', 'in', 2)
+    m.set(path, full)
+    const r = new ThreadReader({ fs: m.fs, chunkBytes: 64 })
+    expect((await readThread(HOME, BOT, 'main', 500, r)).map(x => x.id)).toEqual(['m0', 'm1', 'm2'])
+    expect(await threadHasMessage(HOME, BOT, 'main', 'm2', r)).toBe(true)
+    expect((await readThreadSince(HOME, BOT, 'main', 'm2', 0, r))!.map(x => x.id)).toEqual(['m2'])
+    expect((await r.page<ChatMessage>(path, { before: 'm2', limit: 5 })).messages.map(x => x.id)).toEqual(['m0', 'm1'])
+    m.set(path, `${lines(line('m0', 'in', 0), line('m1', 'out', 1))}{"direction":"in","text":"half`)
+    expect((await readThread(HOME, BOT, 'main', 500, new ThreadReader({ fs: m.fs, chunkBytes: 64 }))).map(x => x.id)).toEqual(['m0', 'm1'])
+  })
+
+  test('a delete line that comes before its message still hides it', async () => {
+    const m = memFs()
+    m.set(path, lines(JSON.stringify({ kind: 'delete', target: 'm1', ts: '2026-01-03T00:00:00.000Z', text: '' }), line('m0', 'out', 0), line('m1', 'in', 1), line('m2', 'out', 2)))
+    const r = new ThreadReader({ fs: m.fs, chunkBytes: 64 })
+    expect(await threadHasMessage(HOME, BOT, 'main', 'm1', r)).toBe(false)
+    expect((await readThread(HOME, BOT, 'main', 500, r)).map(x => x.id)).toEqual(['m0', 'm2'])
+  })
+})

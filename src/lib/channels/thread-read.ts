@@ -31,7 +31,7 @@ export interface Overlay {
   offs: Map<string, number>
   /** target id -> its reaction / edit / delete lines, in file order. */
   changes: Map<string, Change[]>
-  /** Ids of the person's messages that have a delete line. */
+  /** Ids that have a delete line (honoured only for the person's messages). */
   deleted: Set<string>
 }
 
@@ -54,11 +54,14 @@ const overlayFold: TranscriptFold<Overlay> = {
     else if (isEditLine(rec)) add(rec.target, { off: at })
     else if (isDeleteLine(rec)) {
       add(rec.target, { rec })
-      const p = o.offs.get(rec.target)
-      if (p !== undefined && isIn(p)) o.deleted.add(rec.target)
+      // By target id, even when that message is not known yet (a delete line may come first); the
+      // readers only honour it for the person's messages.
+      o.deleted.add(rec.target)
     } else if (isMessageLine(rec)) {
       const id = (rec as { id?: unknown }).id
-      o.offs.set(typeof id === 'string' && id ? id : `#${at}`, at * 2 + (rec.direction === 'in' ? 1 : 0))
+      const key = typeof id === 'string' && id ? id : `#${at}`
+      // A repeated id keeps its FIRST place (what an anchor and the oldest-message walk expect).
+      if (!o.offs.has(key)) o.offs.set(key, at * 2 + (rec.direction === 'in' ? 1 : 0))
     }
   },
   // Rough: an entry of the id map, and a change line.
@@ -143,8 +146,60 @@ export class ThreadReader {
   async has(file: string, id: string): Promise<boolean> {
     const o = await this.overlay(file)
     if (!o) return false
-    const p = o.offs.get(id)
+    const p = o.offs.get(id) ?? (await this.tail(file))?.get(id)
     return p !== undefined && !(isIn(p) && o.deleted.has(id))
+  }
+
+  /**
+   * The last line when it is complete JSON but has no newline yet (the overlay folds whole lines
+   * only): id -> packed place, like the overlay's. Null when there is none, or it does not parse
+   * (a write in progress stays hidden).
+   */
+  private async tail(file: string): Promise<Map<string, number> | null> {
+    const from = this.foldedTo(file)
+    let h: TranscriptHandle | null = null
+    try {
+      const size = (await this.fs.stat(file)).size
+      if (size <= from || size - from > 8 * 1024 * 1024) return null
+      h = await this.openOrNull(file)
+      if (!h) return null
+      const buf = Buffer.allocUnsafe(size - from)
+      if ((await readFully(h, buf, from)) !== buf.length) return null
+      const rec = parse(buf)
+      if (!isMessageLine(rec)) return null
+      const id = (rec as { id?: unknown }).id
+      return new Map([[typeof id === 'string' && id ? id : `#${from}`, from * 2 + (rec.direction === 'in' ? 1 : 0)]])
+    } catch { return null } finally { await h?.close() }
+  }
+
+  /** The identity (inode) of the file now, or null when it is not there. */
+  async identity(file: string): Promise<number | null> {
+    try { return (await this.fs.stat(file)).ino } catch { return null }
+  }
+
+  /**
+   * The first message of the agent's ("out", not a harness notice) after the line of message `id`,
+   * read forward from there, at most `maxBytes`. For the receipt of a page's last message, whose
+   * answer lies past the page. Null when there is none in reach.
+   */
+  async outAfter(file: string, id: string, maxBytes = 1024 * 1024): Promise<{ id?: string; direction: 'out'; ts: string; undelivered?: unknown } | null> {
+    const o = await this.overlay(file)
+    const p = o?.offs.get(id)
+    if (p === undefined) return null
+    const h = await this.openOrNull(file)
+    if (!h) return null
+    try {
+      const size = (await this.fs.stat(file)).size
+      let hit: { id?: string; direction: 'out'; ts: string; undelivered?: unknown } | null = null
+      await this.forward(h, offOf(p), Math.min(size, offOf(p) + maxBytes), (off, bytes) => {
+        if (hit || off === offOf(p)) return
+        const r = parse(bytes)
+        if (isMessageLine(r) && r.direction === 'out' && !(r as { undelivered?: unknown }).undelivered) hit = r as never
+      })
+      return hit
+    } finally {
+      await h.close()
+    }
   }
 
   /**
@@ -169,7 +224,7 @@ export class ThreadReader {
         if (cursor && cursor.seg === 0 && (await this.idAt(h, cursor.off, size)) === cursor.id) at = cursor.off
         // Else the overlay's offset for the id (a stale cursor, or a plain before=<id>).
         if (at === null) {
-          const p = o.offs.get(anchor)
+          const p = o.offs.get(anchor) ?? (await this.tail(file))?.get(anchor)
           if (p === undefined) return { messages: [], hasMore: false }
           if ((await this.idAt(h, offOf(p), size)) === anchor) at = offOf(p)
         }
@@ -196,7 +251,7 @@ export class ThreadReader {
    */
   async since<M extends FoldableMessage>(file: string, id: string, before = 0): Promise<M[] | null> {
     const o = await this.overlay(file)
-    const p = o?.offs.get(id)
+    const p = o?.offs.get(id) ?? (o ? (await this.tail(file))?.get(id) : undefined)
     if (!o || p === undefined) return null
     const h = await this.openOrNull(file)
     if (!h) return null
@@ -213,7 +268,7 @@ export class ThreadReader {
         }
       }
       const records: unknown[] = []
-      await this.forward(h, start, size, (_off, bytes) => { const r = parse(bytes); if (r !== undefined) records.push(r) })
+      await this.forward(h, start, size, (_off, bytes) => { const r = parse(bytes); if (r !== undefined) records.push(r) }, true)
       return foldThread<M>(records)
     } finally {
       await h.close()
@@ -224,9 +279,13 @@ export class ThreadReader {
    * The raw message lines appended after byte `from` (a complete-line position), for a long poll
    * that watches for an answer. Reads only [from, end of file); returns where it got to.
    */
-  async appended(file: string, from: number): Promise<{ records: unknown[]; next: number } | null> {
+  async appended(file: string, from: number, ino?: number): Promise<{ records: unknown[]; next: number } | null> {
     let size: number
-    try { size = (await this.fs.stat(file)).size } catch { return null }
+    try {
+      const st = await this.fs.stat(file)
+      size = st.size
+      if (ino !== undefined && st.ino !== ino) return null // another file now (a rewrite): the bytes before `from` are not the ones we saw
+    } catch { return null }
     if (size < from) return null // shorter than where we were: replaced
     if (size === from) return { records: [], next: from }
     const h = await this.openOrNull(file)
@@ -266,7 +325,7 @@ export class ThreadReader {
   }
 
   /** Lines of [from, to) in file order, whole ones only; the position after the last whole line. */
-  private async forward(h: TranscriptHandle, from: number, to: number, each: (off: number, bytes: Buffer) => void): Promise<number> {
+  private async forward(h: TranscriptHandle, from: number, to: number, each: (off: number, bytes: Buffer) => void, withPartial = false): Promise<number> {
     let pos = from
     let carry: Buffer = Buffer.alloc(0)
     let carryAt = from
@@ -284,6 +343,8 @@ export class ThreadReader {
       carryAt += at
       pos += got
     }
+    // A last line with no newline: only for a caller that does not keep the position, and only when it is whole JSON.
+    if (withPartial && carry.length && parse(carry) !== undefined) each(carryAt, carry)
     return carryAt
   }
 
@@ -291,7 +352,7 @@ export class ThreadReader {
   private async *linesBack(h: TranscriptHandle, end: number, trailingPartial: boolean): AsyncGenerator<BackLine> {
     let pos = end
     let carry: Buffer = Buffer.alloc(0)
-    let drop = false
+    let drop = false // the unterminated last line: shown only when it parses
     let first = trailingPartial
     while (pos > 0) {
       const start = Math.max(0, pos - this.chunkBytes)
@@ -304,13 +365,13 @@ export class ThreadReader {
       for (let nl = hi > 0 ? data.lastIndexOf(NL, hi - 1) : -1; nl !== -1; nl = hi > 0 ? data.lastIndexOf(NL, hi - 1) : -1) {
         const seg = data.subarray(nl + 1, hi)
         if (seg.length) {
-          if (drop) drop = false
+          if (drop) { drop = false; if (parse(seg) !== undefined) yield { off: start + nl + 1, bytes: seg } }
           else yield { off: start + nl + 1, bytes: seg }
         }
         hi = nl
       }
       if (start === 0) {
-        if (hi > 0 && !drop) yield { off: 0, bytes: data.subarray(0, hi) }
+        if (hi > 0 && (!drop || parse(data.subarray(0, hi)) !== undefined)) yield { off: 0, bytes: data.subarray(0, hi) }
         return
       }
       carry = Buffer.from(data.subarray(0, hi))
