@@ -70,6 +70,18 @@ async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail; version?: strin
 }
 
 describe('start', () => {
+  test('a kind of work is kept on the clone, its job record and its card; a clone with none has none', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'review the patch', kind: 'Reviews' })
+    if (!r.ok) throw new Error(r.error)
+    expect(r.instance.workKind).toBe('review')
+    expect(JSON.parse(await readFile(join(f.home, 'jobs', `${r.instance.job}.json`), 'utf8')).clone.workKind).toBe('review')
+    expect((await loadBoard(f.agentDir, 'helperbot')).tasks.find(t => t.id === r.instance.card?.id)?.labels).toEqual(['review'])
+    const plain = await f.svc.start({ agent: 'helperbot', task: 'sort the notes', kind: 'shiny' })
+    if (!plain.ok) throw new Error(plain.error)
+    expect(plain.instance.workKind).toBeUndefined()
+  })
+
   test('makes a record, a card, a mail address, a thread and a session of its own', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })

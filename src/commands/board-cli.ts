@@ -5,7 +5,7 @@
 //
 //   list [--all] [--mine]                         the cards, grouped by status, furthest along first
 //   show <id>                            one card in full
-//   add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L]
+//   add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L] [--kind K]
 //   (add, start, done and move may take --why "<reason>", for add: who asked, in their words; --reason is the same flag.
 //    The reason is kept on the card and on its feed line.)
 //   start <id> [--as WORKER]             move it to In Progress, and assign it to the bot (or WORKER)
@@ -19,9 +19,9 @@
 //   add and done may take --link <url> (repeat for more)
 //   summary [--json]                     what is going on across EVERY bot's board (all computers): in progress, done in the last 24h, waiting on the person
 //   usage --rebuild-turns [--bot NAME]                                                     rewrite an agent's turn lines from its transcripts with the current card attribution (owner, or the agent itself)
-//   usage [<id>] [--by agent|label|model|where|session] [--since 7d] [--outliers] [--json]         what a card cost in LLM use: tokens and dollars, summed over its jobs
+//   usage [<id>] [--by agent|label|kind|model|where|session] [--since 7d] [--outliers] [--json]         what a card cost in LLM use: tokens and dollars, summed over its jobs
 //   prefix [NEW] [--dry-run]             show the board's id prefix, or rename it (task-12 becomes sya-12; the old ids keep working)
-//   edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]
+//   edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--kind K] [--dependencies D]
 //
 // Which bot: `--bot <name>`, else the BOT_NAME / BOT_DIR a bot's session has, else the bot whose
 // folder the current directory is in. This file takes the clock, the environment and the
@@ -37,6 +37,7 @@ import { gatherSummary, summaryJson, summaryText, type RemoteWork } from './boar
 import { loadSpaces } from '../lib/bot/board-all.ts'
 import { boardDir, boardFor, boardsRootOf, noteBot, setBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { renameBoardPrefix, type PrefixResult } from '../lib/bot/board-prefix.ts'
+import { KINDS_HINT, kindOfLabels, parseKindFlag, withKind } from '../lib/bot/work-kind.ts'
 import { cardUsage } from '../lib/bot/board-usage.ts'
 import { rebuildTurnUsage } from '../lib/bot/board-usage-turns.ts'
 import { rebuildText, reportText, usageJson, usageText } from './board-usage-text.ts'
@@ -236,7 +237,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
     return up.flags.has('json') ? JSON.stringify(r, null, 2) : reportText(r as UsageReport, up.flags.has('outliers'))
   }
   const edits = verb === 'edit'
-  const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
+  const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels', 'kind'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
     ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all', 'mine'] : verb === 'usage' ? ['json'] : verb === 'done' || verb === 'move' ? ['force'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
   const bot = await boardBot(one(p, 'bot'), d)
   // A call from inside an agent's session (BOT_NAME) is that agent: it may only use a board it is listed on, or one with no list.
@@ -274,17 +275,18 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
       const title = p.pos[0]
       if (!title?.trim()) throw new CliError('a card needs a title: seeyourai board add "<title>"')
       const status = one(p, 'status')
+      const newLabels = withKindFlag(listOf(p, 'labels'), one(p, 'kind'))
       const r = await act({
         action: 'add', title,
         ...(status !== undefined ? { status: statusIn(board, status) } : {}),
         ...(one(p, 'priority') !== undefined ? { priority: one(p, 'priority')! } : {}),
         ...(one(p, 'description') !== undefined ? { description: one(p, 'description')! } : {}),
         ...(listOf(p, 'assignee') ? { assignee: assignees(listOf(p, 'assignee')!) } : {}),
-        ...(listOf(p, 'labels') ? { labels: listOf(p, 'labels')! } : {}),
+        ...(newLabels ? { labels: newLabels } : {}),
         ...(p.vals.link ? { links: p.vals.link } : {}),
         ...why,
       })
-      return capital(r.summary) + (said ? '' : '\nhint: add --why "<who asked, in their words>" so the card says why it exists.')
+      return capital(r.summary) + (said ? '' : '\nhint: add --why "<who asked, in their words>" so the card says why it exists.') + (kindOfLabels(newLabels) ? '' : `\n${KINDS_HINT}`)
     }
     case 'start': {
       extra(1)
@@ -388,21 +390,30 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
       extra(1)
       const t = cardIn(board, p.pos[0], { ideas: true })
       const deps = listOf(p, 'dependencies')?.map(x => cardIn(board, x).id)
+      const editLabels = withKindFlag(listOf(p, 'labels'), one(p, 'kind'), t.labels)
       const a: Extract<BoardAction, { action: 'edit' }> = {
         action: 'edit', id: t.id,
         ...(one(p, 'title') !== undefined ? { title: one(p, 'title')! } : {}),
         ...(one(p, 'description') !== undefined ? { description: one(p, 'description')! } : {}),
         ...(one(p, 'priority') !== undefined ? { priority: one(p, 'priority')! } : {}),
         ...(listOf(p, 'assignee') ? { assignee: assignees(listOf(p, 'assignee')!) } : {}),
-        ...(listOf(p, 'labels') ? { labels: listOf(p, 'labels')! } : {}),
+        ...(editLabels ? { labels: editLabels } : {}),
         ...(deps ? { dependencies: deps } : {}),
       }
-      if (Object.keys(a).length === 2) throw new CliError('nothing to change: give --title, --description, --priority, --assignee, --labels or --dependencies')
+      if (Object.keys(a).length === 2) throw new CliError('nothing to change: give --title, --description, --priority, --assignee, --labels --kind or --dependencies')
       const r = await act(a)
       return r.summary ? capital(r.summary) : `${t.id} is already like that.`
     }
   }
   throw new CliError('unknown verb')
+}
+
+/** --kind K on top of the card's labels (--labels, else `current`): replaces any earlier kind and keeps every other label. */
+function withKindFlag(labels: string[] | undefined, kind: string | undefined, current: readonly string[] = []): string[] | undefined {
+  if (kind === undefined) return labels
+  let k
+  try { k = parseKindFlag(kind) } catch (e) { throw new CliError(e instanceof Error ? e.message : String(e)) }
+  return withKind(labels ?? current, k)
 }
 
 function prefixText(r: PrefixResult): string {

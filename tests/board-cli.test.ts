@@ -190,8 +190,8 @@ describe('the verbs', () => {
       expect('why' in e.at(-1)!).toBe(false)
       // without a reason the add still works, with one line of advice and no Why line on the card
       const plain = await run(['add', 'No reason', ...o])
-      expect(plain).toEqual({ text: 'Added ALPH-2 "No reason" to To Do\nhint: add --why "<who asked, in their words>" so the card says why it exists.', code: 0 })
-      expect((await run(['add', 'With reason', '--why', 'ok', ...o])).text).not.toContain('hint')
+      expect(plain).toEqual({ text: 'Added ALPH-2 "No reason" to To Do\nhint: add --why "<who asked, in their words>" so the card says why it exists.\nhint: give the card a kind with --kind (feature, bug, ui, design, review, upkeep, docs, chat) so usage can say what each kind of work costs.', code: 0 })
+      expect((await run(['add', 'With reason', '--why', 'ok', '--kind', 'docs', ...o])).text).not.toContain('hint')
       expect((await feed()).filter(x => x.id === 'ALPH-2').map(x => [x.kind, 'why' in x])).toEqual([['added', false]])
       const long = await run(['add', 'Long reason', '--why', 'x'.repeat(900), ...o])
       expect(long.code).toBe(0)
@@ -302,7 +302,7 @@ describe('the verbs', () => {
       await mkdir(join(dirs.alphabot!, 'backlog'), { recursive: true })
       await writeFile(join(dirs.alphabot!, 'backlog', 'config.yml'), 'default_status: "Ideas"\nstatuses: ["Ideas", "Doing", "Shipped"]\ntask_prefix: "ab"\n')
       const o = ['--bot', 'alphabot']
-      expect((await run(['add', 'A thing', '--why', 'a test', ...o])).text).toBe('Added AB-1 "A thing" to Ideas')
+      expect((await run(['add', 'A thing', '--why', 'a test', '--kind', 'docs', ...o])).text).toBe('Added AB-1 "A thing" to Ideas')
       expect((await run(['start', 'AB-1', ...o])).text).toContain('no In Progress status (it has: Ideas, Doing, Shipped)')
       expect((await run(['move', 'ab-1', 'doing', ...o])).text).toBe('Moved "A thing" (AB-1) from Ideas to Doing')
       expect((await run(['done', 'AB-1', ...o])).text).toBe('Marked "A thing" (AB-1) done')

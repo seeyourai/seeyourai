@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import type { WorkKind } from '../bot/work-kind.ts'
 // An INSTANCE: a copy of an agent you can talk to, running in its own tmux session beside the agent's
 // own. Pure parts only (the record, its words, the launch command); commands/instances.ts does the
 // files, the tmux session and the card.
@@ -62,6 +63,8 @@ export interface Instance {
   tier?: string
   model?: string
   card?: { id: string; bot: string }
+  /** The kind of work this clone is for (lib/bot/work-kind.ts), chosen with --kind. */
+  workKind?: WorkKind
   /** Set when it runs on a worker computer: which one, the job that carries it, and how many of the job's events are in its thread. */
   remote?: { worker: string; job: string; after: number; /** Card notes waiting for the one-a-minute pace, and when the last went. */ pending?: string[]; noteAt?: number }
   questions: InstanceQuestion[]

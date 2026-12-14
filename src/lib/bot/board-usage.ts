@@ -17,6 +17,7 @@ import { TranscriptCache, type TranscriptFold, type TranscriptFs } from '../clau
 import { LOCAL_WORKER } from '../jobs/run-record.ts'
 import { breakTotal, costParts } from '../claude/pricing.ts'
 import type { Job } from '../jobs/job-store.ts'
+import { normalizeKind, type WorkKind } from './work-kind.ts'
 import { hostOfWorker, localHost, whereKey, whereLabel, whereOf, type UsageWhere } from './usage-where.ts'
 
 export type { UsageWhere } from './usage-where.ts'
@@ -42,6 +43,8 @@ export interface UsageLine {
   approx?: boolean
   /** Where the work ran. Absent on lines written before it was kept: `whereOf` reads those. Older readers ignore it. */
   where?: UsageWhere
+  /** The kind of work, stored at the time of the work (a job's or clone's own, or a sub-agent's from its description). Absent: the card's kind is read at report time, else unlabeled. */
+  work?: WorkKind
 }
 /** One place that worked on a card (or an agent), with what it cost. */
 export interface PlaceUsage { where: UsageWhere; label: string; slices: number; costUsd: number | null; tokens: UsageTokens; /** The part of `costUsd` that is a list-price equivalent (shown ≈), absent when none. */ approxUsd?: number; /** The part of `costUsd` that sub-agents spent (already included in it); absent when none. */ subagentUsd?: number }
@@ -81,6 +84,7 @@ function parseUsageLine(line: string): UsageLine | null {
       tokens: { input: num(t.input), output: num(t.output), cacheRead: num(t.cacheRead), cacheWrite: num(t.cacheWrite) },
       costUsd: typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) ? o.costUsd : null,
       ...(o.approx === true ? { approx: true } : {}),
+      ...(normalizeKind(typeof o.work === 'string' ? o.work : null) ? { work: normalizeKind(o.work as string)! } : {}),
       ...(o.where && typeof o.where === 'object' && typeof o.where.kind === 'string' ? { where: o.where } : {}),
     }
   } catch { return null /* a torn last line */ }
@@ -163,7 +167,7 @@ export function jobUsageLine(job: Job, o: { orphan?: boolean } = {}): UsageLine 
   if (costUsd === null && typeof job.equivCostUsd === 'number') { costUsd = job.equivCostUsd; approx = true }
   const host = hostOfWorker(job.worker)
   const where: UsageWhere = clone ? { kind: 'clone', host, clone: clone.id, worker: job.worker } : { kind: 'job', host, worker: job.worker }
-  return { key: `job:${job.id}`, card: card?.id ?? '', agent: job.agent ?? card?.bot ?? job.askedBy ?? '', kind: 'job', ...(clone ? { source: 'clone' as const } : {}), at: new Date(at).toISOString(), model, tokens, costUsd, ...(approx ? { approx: true } : {}), where }
+  return { key: `job:${job.id}`, card: card?.id ?? '', agent: job.agent ?? card?.bot ?? job.askedBy ?? '', kind: 'job', ...(clone ? { source: 'clone' as const } : {}), at: new Date(at).toISOString(), model, tokens, costUsd, ...(approx ? { approx: true } : {}), where, ...(job.workKind ? { work: job.workKind } : clone?.workKind ? { work: clone.workKind } : {}) }
 }
 
 /**

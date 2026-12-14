@@ -40,6 +40,7 @@ export function usageJson(id: string, u: CardUsage | null): unknown {
 export function reportText(r: UsageReport, onlyOutliers = false): string {
   if (r.by === 'where') return whereText(r)
   if (r.by === 'session') return sessionText(r)
+  if (r.by === 'kind') return kindText(r)
   const out: string[] = []
   const span = r.since ? ` over the last ${r.since}` : ''
   if (!onlyOutliers) {
@@ -54,6 +55,17 @@ export function reportText(r: UsageReport, onlyOutliers = false): string {
   }
   out.push(r.outliers.length ? `Outliers (above p90 of their label, groups of ${OUTLIER_MIN_CARDS}+ cards, over ${money(OUTLIER_MIN_USD)}):` : `No outliers (a label needs ${OUTLIER_MIN_CARDS}+ costed cards, and a card over ${money(OUTLIER_MIN_USD)} above its p90).`)
   for (const o of r.outliers) out.push(`  ${o.id}: ${money(o.costUsd)}${o.xMedian === null ? '' : ` (${o.xMedian}x the median)`}, ${o.label}, ${o.agent}`)
+  return out.join('\n')
+}
+
+/** `--by kind`: each kind of work with its cost and share, split by who spent it. Unlabeled and no-card are rows of their own. */
+export function kindText(r: UsageReport): string {
+  const out = [`LLM usage by kind of work${r.since ? ` over the last ${r.since}` : ''} (equivalent API cost at list prices):`]
+  if (!r.kinds.length) out.push('  nothing recorded yet.')
+  for (const k of r.kinds) {
+    const parts = ([['main session', k.split.main], ['sub-agents', k.split.subagents], ['clones', k.split.clones], ['jobs', k.split.jobs]] as const).filter(([, v]) => v > 0).map(([n, v]) => `${n} ${money(v)}`)
+    out.push(`  ${k.label}: ${money(k.costUsd)} (${Math.round(k.share * 100)}%)${parts.length ? ` · ${parts.join(' · ')}` : ''}`)
+  }
   return out.join('\n')
 }
 

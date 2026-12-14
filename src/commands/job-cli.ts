@@ -4,7 +4,7 @@
 //
 //   run [--on <worker>] [--tier T] [--model M] [--harness H] [--bot <agent>]  (each optional and independent: what is left out, the router chooses)
 //   say <id> "<text>"        steer a running copy (or answer a question a job is waiting on); only the agent that started it, or the owner
-//   run [--on <worker>] [--card <id>] [--memory a,b] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
+//   run [--on <worker>] [--card <id>] [--kind K] [--memory a,b] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
 //   run ... --repo <url> [--setup "CMD"]   (owner only) run CMD in the checkout before the agent, for a repo on the trusted list (docs/WORKERS.md)
 //   run ... [--queue-timeout 3h]   how long it may wait queued for a worker before it ends failed (default and most: 3h, the agent package's life)
 //   run ... [--web]                owner only: the job gets web search (WebSearch, run on Anthropic's side); --web-fetch is refused for now
@@ -39,6 +39,7 @@ import { manifestLines } from '../lib/jobs/package-manifest.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { boardBot } from './board-cli.ts'
 import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
+import { normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts'
 import { cardWorker } from '../lib/jobs/card-where.ts'
 
 export interface JobCliDeps {
@@ -154,11 +155,12 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       }
       const hv = validateAllowHosts(allowHosts)
       if (!hv.ok) throw new Stop(hv.error)
-      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs'], ['detach', 'outside', 'web', 'web-fetch'])
+      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs', 'kind'], ['detach', 'outside', 'web', 'web-fetch'])
       const web = f.b.has('web')
       const needs = !!(f.v.tier || f.v.model || f.v.harness || f.v.needs)
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
+      if (f.v.kind !== undefined && !normalizeKind(f.v.kind)) throw new Stop(`'${f.v.kind}' is not a kind of work: use ${WORK_KINDS.join(', ')}`)
       if (f.v.tier && !parseTier(f.v.tier)) throw new Stop(unknownTierText(f.v.tier))
       if (f.v.ref && !f.v.repo) throw new Stop('--ref requires --repo <url>')
       if (f.v.setup !== undefined && !f.v.repo) throw new Stop('--setup requires --repo <url>: setup runs in the repo checkout')
@@ -213,6 +215,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.model ? { model: f.v.model } : {}),
         ...(f.v.tier ? { tier: f.v.tier } : {}),
         ...(f.v.runner ? { runner: f.v.runner } : {}),
+        ...(f.v.kind ? { kind: normalizeKind(f.v.kind)! } : {}),
       }
       if (placedLine) d.write(placedLine)
       // A host off the owner's allowed list needs the owner's sign-in. Say so up front, in words, instead of

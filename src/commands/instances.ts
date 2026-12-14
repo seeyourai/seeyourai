@@ -20,6 +20,7 @@ import { botEnvPath, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { changeBoard, loadBoard } from '../lib/bot/board.ts'
+import { normalizeKind } from '../lib/bot/work-kind.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
 import { cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
@@ -145,7 +146,7 @@ export interface InstanceDeps {
 }
 
 export interface InstanceService {
-  start(o: { agent: string; task: string; title?: string; forkSession?: string; tool?: string; tier?: string; runner?: string; on?: string; repo?: string; ref?: string; outside?: string; context?: ContextSpec }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
+  start(o: { agent: string; task: string; title?: string; forkSession?: string; /** Kind of work (lib/bot/work-kind.ts). */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; repo?: string; ref?: string; outside?: string; context?: ContextSpec }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
   list(o?: { agent?: string; all?: boolean; recent?: boolean }): Promise<Instance[]>
   get(id: string): Promise<Instance | null>
   end(id: string, o?: { reason?: string; by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
@@ -167,7 +168,8 @@ export interface InstanceService {
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec }
+interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; /** The kind of work (lib/bot/work-kind.ts): `--kind`, or the kind of the card a restart keeps. */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec }
+const workKindOf = (a: { kind?: string }) => normalizeKind(a.kind)
 /** Ended instances keep their run files and appear in the CLI's list for one day. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
 const dirOf = (home: string) => join(home, 'instances')
@@ -297,7 +299,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     try {
       const board = await loadBoard(agentDir, agent)
       const lane = inProgressLane(board.statuses)
-      const ch = await changeBoard(agentDir, { action: 'add', title: `Instance ${id}: ${title}`, description: `${task || 'No task: started to pick up a conversation from its recent chat.'}\n\nInstance ${id}, talk to it at ${inst.address} or in its dashboard thread.`, ...(lane ? { status: lane } : {}), why: 'an instance was started for this' }, new Date(now()), author(inst), { bot: agent, by: 'bot' })
+      const ch = await changeBoard(agentDir, { action: 'add', title: `Instance ${id}: ${title}`, description: `${task || 'No task: started to pick up a conversation from its recent chat.'}\n\nInstance ${id}, talk to it at ${inst.address} or in its dashboard thread.`, ...(lane ? { status: lane } : {}), ...(inst.workKind ? { labels: [inst.workKind] } : {}), why: 'an instance was started for this' }, new Date(now()), author(inst), { bot: agent, by: 'bot' })
       const cid = /^added (\S+) "/.exec(ch.summary)?.[1]
       if (cid) inst.card = { id: cid, bot: agent }
     } catch (e) { log(`${id}: no card: ${e instanceof Error ? e.message : String(e)}`) }
@@ -338,7 +340,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!task && !ctx.text) return { ok: false as const, error: noTaskError(a) }
     const id = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
-    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', remote: { worker: on, job: '', after: 0 }, questions: [], ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}) }
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', remote: { worker: on, job: '', after: 0 }, ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [], ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}) }
     await openCard(inst, info.dir)
     // The record is saved BEFORE the job exists: a job is never open without an instance that owns it (the tick cancels any that is).
     let jobId = ''
@@ -347,7 +349,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       await createThread(o.home, agent, inst.thread)
       await save(inst)
       const made = await jobs.create({
-        worker: on, prompt: instanceHeader(inst, undefined, on, ctx.text ? `${RECENT_CHAT_PATH} in the package folder (named at the end of your instructions)` : undefined), askedBy: agent, startedBy: agent, instance: id,
+        worker: on, prompt: instanceHeader(inst, undefined, on, ctx.text ? `${RECENT_CHAT_PATH} in the package folder (named at the end of your instructions)` : undefined), askedBy: agent, startedBy: agent, instance: id, ...(inst.workKind ? { workKind: inst.workKind } : {}),
         ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
         ...(a.outside ? { outside: a.outside } : {}),
         ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}),
@@ -459,7 +461,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const id = a.id ?? o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const session = instanceSession(agent, id)
-    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), startedOn: version(), tool, ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), questions: [] }
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), startedOn: version(), tool, ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [] }
 
     if (a.card) inst.card = a.card
     else await openCard(inst, info.dir)
@@ -1047,7 +1049,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const r = await start({
       agent: old.agent, task: old.task, ...(old.title ? { title: old.title } : {}),
       ...(old.tier ? { tier: old.tier } : old.tool ? { tool: old.tool } : {}),
-      ...(fork ? { forkSession: fork } : {}), ...(old.card ? { card: old.card } : {}), restartOf: id, id: newId,
+      ...(fork ? { forkSession: fork } : {}), ...(old.card ? { card: old.card } : {}), ...(old.workKind ? { kind: old.workKind } : {}), restartOf: id, id: newId,
     })
     if (!r.ok) {
       await say1(old, `It was ended to restart, but the new clone could not start: ${r.error}`)

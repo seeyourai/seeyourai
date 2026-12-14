@@ -22,6 +22,7 @@ import { boardViewHref, boardViewOf, taskHref, type BoardViewId } from '../bot-t
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { KIND_LABELS, normalizeKind, WORK_KINDS, type WorkKind } from '../../lib/bot/work-kind.ts'
 import { Card as UiCard } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle, ItemActions } from '@/components/ui/item'
@@ -208,7 +209,8 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
               <LaneHead title={laneName(status, board.statuses)} count={cards.length} addLabel={`Add a task to ${laneName(status, board.statuses)}`} onAdd={readOnly ? undefined : () => setAdding(adding === status ? null : status)} />
               {!readOnly && adding === status && (
                 <AddCard
-                  onAdd={async title => { if (await act({ action: 'add', title, status, assignee: [`@${bot}`] })) setAdding(null) }}
+                  kinds
+                  onAdd={async (title, kind) => { if (await act({ action: 'add', title, status, assignee: [`@${bot}`], ...(kind ? { labels: [kind] } : {}) })) setAdding(null) }}
                   onCancel={() => setAdding(null)}
                 />
               )}
@@ -370,11 +372,13 @@ export function BoardCard({ task, bot, now, follow, position, dragging = false, 
   )
 }
 
-function AddCard({ onAdd, onCancel, placeholder = 'What needs doing?' }: { onAdd: (title: string) => Promise<void>; onCancel: () => void; placeholder?: string }) {
+function AddCard({ onAdd, onCancel, placeholder = 'What needs doing?', kinds = false }: { onAdd: (title: string, kind?: WorkKind) => Promise<void>; onCancel: () => void; placeholder?: string; /** Offer the kind of work as a simple choice (none = unlabeled). */ kinds?: boolean }) {
   const [title, setTitle] = useState('')
+  const [kind, setKind] = useState('')
   return (
-    <form className="flex gap-1.5 px-2.5 pt-2.5" onSubmit={e => { e.preventDefault(); if (title.trim()) void onAdd(title.trim()) }}>
+    <form className="flex gap-1.5 px-2.5 pt-2.5" onSubmit={e => { e.preventDefault(); if (title.trim()) void onAdd(title.trim(), normalizeKind(kind) ?? undefined) }}>
       <Input autoFocus value={title} placeholder={placeholder} aria-label={placeholder} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') onCancel() }} maxLength={200} />
+      {kinds && <select value={kind} onChange={e => setKind(e.target.value)} aria-label="Kind of work" className="h-9 max-w-[7rem] rounded-md border bg-transparent px-1 text-xs max-desk:h-11"><option value="">No kind</option>{WORK_KINDS.map(k => <option key={k} value={k}>{KIND_LABELS[k]}</option>)}</select>}
       <Button size="sm" className="max-desk:h-11" type="submit" disabled={!title.trim()}>Add</Button>
     </form>
   )
