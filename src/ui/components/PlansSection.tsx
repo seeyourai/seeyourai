@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import type { PlanMeterAccount } from '../api.ts'
 import { recentUseText } from '../../lib/claude/plan-recent.ts'
-import { pacePerDayWords } from '../../lib/claude/plan-pace.ts'
+import { pacePerDayWords, STEADY_WEEK } from '../../lib/claude/plan-pace.ts'
 import { money } from '../format.ts'
 import { chartLabel, dayTicks, evenPace, nearest, projection, timeWindow, xFor, yFor, Y_GRID, Y_TICKS, type ChartBox, type MeterPoint } from '../plan-chart.ts'
 
@@ -100,6 +100,8 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
           <dt className="text-dim">Pace</dt>
           <dd className="m-0 font-mono">{pct(a.pace.usedPct)} used, {pct(a.pace.weekGonePct)} of the week gone</dd>
           {a.pace.perDay && (<>
+            <dt className="text-dim">Steady week</dt>
+            <dd className="m-0 font-mono" data-testid="plan-pace-steady">{STEADY_WEEK}</dd>
             <dt className="text-dim">Per day so far</dt>
             <dd className="m-0 font-mono" data-testid="plan-pace-average">{pacePerDayWords(a.pace.perDay, a.pace.usedPct).average}</dd>
             <dt className="text-dim">To use it all</dt>
