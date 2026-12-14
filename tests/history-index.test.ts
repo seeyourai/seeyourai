@@ -461,4 +461,19 @@ describe('one unreadable file does not stop the others', () => {
       expect(r.messages).toBe(5)
     } finally { index.close(); chmodSync(bad, 0o600) }
   })
+
+  test.skipIf(asRoot)('a bad file does not close the database: another file is indexed in the same pass', async () => {
+    const home = newHome()
+    const bad = unreadable(home)
+    const ok = fixture(home, 't1', 5)
+    const index = new HistoryIndex(home, { throttleMs: 0 })
+    try {
+      await Promise.allSettled([index.catchUp(bad), index.catchUp(ok)])
+      await index.idle()
+      const db = new Database(index.path, { readonly: true })
+      const n = (db.query('SELECT count(*) AS n FROM messages WHERE path = ?').get(ok) as { n: number }).n
+      db.close()
+      expect(n).toBe(5)
+    } finally { index.close(); chmodSync(bad, 0o600) }
+  })
 })

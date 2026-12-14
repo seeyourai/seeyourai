@@ -47,6 +47,15 @@ function isBrokenDatabase(e: unknown): boolean {
   return /file is not a database|database disk image is malformed/i.test(typeof x?.message === 'string' ? x.message : '')
 }
 
+/** A database error that means the open handle is no good (damaged, not a database, I/O failure, closed): not a file that could not be read. */
+function isBrokenHandle(e: unknown): boolean {
+  if (isBrokenDatabase(e)) return true
+  const x = e as { code?: unknown; message?: unknown } | null
+  const code = typeof x?.code === 'string' ? x.code : ''
+  if (code.startsWith('SQLITE_IOERR')) return true
+  return /closed database|disk I\/O error/i.test(typeof x?.message === 'string' ? x.message : '')
+}
+
 export const indexPathOf = (home: string): string => join(home, 'index', 'history.db')
 
 /**
@@ -336,7 +345,7 @@ export class HistoryIndex {
   catchUp(file: string): Promise<void> {
     const prev = this.running.get(file)
     if (prev) return prev
-    const run = this.catchUpNow(file).catch(() => { this.failed.add(file); this.closeDb() }).finally(() => { if (this.running.get(file) === run) this.running.delete(file) })
+    const run = this.catchUpNow(file).catch((e) => { this.failed.add(file); if (isBrokenHandle(e)) this.closeDb() }).finally(() => { if (this.running.get(file) === run) this.running.delete(file) })
     this.running.set(file, run)
     return run
   }
