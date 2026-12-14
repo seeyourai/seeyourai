@@ -21,7 +21,10 @@ so a change applies without a restart.
   sleeping (the minute check refuses it) and the panel says so.
 - **An agent with Remote Control** (`--remote-control` in its launch command). The Claude app
   reaches it only through its running session, so it would be unreachable from there while asleep.
-  Refused the same way, with the reason in the CLI and on the panel.
+  Automatic (idle) sleep refuses it the same way, with the reason in the CLI and on the panel: the owner
+  turned Remote Control on to reach the agent. An explicit sleep by a person (menu, CLI, API) is allowed:
+  the menu item shows "The Claude app can't reach it while asleep" and the sleep result says it too.
+  Waking launches the same command, so Remote Control comes back.
 - **An agent that does not run Claude Code** (another harness): not tried yet, refused the same way.
 
 Turning it off is always allowed.

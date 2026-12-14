@@ -6,7 +6,7 @@
 // model; seconds on a big machine, so nothing waits on it to draw).
 
 import { sleepStateOf, type SleepState } from '../lib/bot/sleep-state.ts'
-import { sleepRefusal } from '../lib/bot/sleep-rules.ts'
+import { sleepNote, sleepRefusal } from '../lib/bot/sleep-rules.ts'
 import { displayNameOf } from '../lib/bot/display-name.ts'
 import { descriptionOf } from '../lib/bot/about.ts'
 import { USERNAME_KEY } from '../lib/bot/bot-username.ts'
@@ -82,6 +82,8 @@ export interface BotBrief {
   sleep?: SleepState
   /** Why this agent may not be put to sleep (lib/bot/sleep-rules.ts sleepRefusal); absent = it may. */
   sleepRefusal?: string
+  /** A caution for a sleep that is allowed (Remote Control: the Claude app can't reach it while asleep). */
+  sleepNote?: string
   /** Web messages are typed into this bot's session (a model provider bot, which
    *  gets no channel pushes). `channels` reads BOT_CMD, so it can't see this. */
   typedWeb?: boolean
@@ -314,7 +316,8 @@ async function readBrief(
       ...(queued ? { restartWhenIdle: queued } : {}),
       ...(working ? { working: true as const } : {}),
       ...(sleep !== 'awake' ? { sleep } : {}),
-      ...(s.running && sleepRefusal(botCmd, tool) ? { sleepRefusal: sleepRefusal(botCmd, tool)! } : {}),
+      ...(s.running && sleepRefusal(botCmd, tool, { explicit: true }) ? { sleepRefusal: sleepRefusal(botCmd, tool, { explicit: true })! } : {}),
+      ...(s.running && sleepNote(botCmd) ? { sleepNote: sleepNote(botCmd)! } : {}),
       ...(permissionsWaiting ? { permissionsWaiting } : {}),
       ...withLastChat(home, s.bot, s.dir, projects),
     },

@@ -77,7 +77,11 @@ function markerMs(botDir: string): number | null {
   }
 }
 
-/** The agent's sleep setting, and why it may not sleep (null = it may). */
+/**
+ * The agent's sleep setting, and why it may not sleep on its own (null = it may). This is AUTOMATIC sleep, so an
+ * agent with Remote Control is skipped: the owner turned it on to reach the agent from the Claude app. A person's
+ * explicit Put to sleep is allowed (sleepRefusal with `explicit`).
+ */
 export function sleepSetting(ctx: Pick<BotContext, 'raw' | 'botCmd'>): { minutes: number; refusal: string | null } {
   return { minutes: sleepMinutes(ctx.raw.SLEEP_AFTER_MINUTES), refusal: sleepRefusal(ctx.botCmd, harnessOf(ctx.raw).harness.kind) }
 }

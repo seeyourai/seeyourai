@@ -91,7 +91,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   const [sleepErr, setSleepErr] = useState<string | null>(null)
   const sleepKind = mine?.running ? (!mine.sleep ? 'sleep' as const : mine.sleep === 'asleep' ? 'wake' as const : undefined) : undefined
   const sleepItem: BotMenuConfig['sleepItem'] = sleepKind
-    ? { kind: sleepKind, ...(sleepKind === 'sleep' && mine?.sleepRefusal ? { refusal: mine.sleepRefusal } : {}), run: () => { setSleepErr(null); (sleepKind === 'sleep' ? api.sleepBot(bot) : api.wakeBot(bot)).then(() => list.reload(), e => setSleepErr(e instanceof Error ? e.message : String(e))) } }
+    ? { kind: sleepKind, ...(sleepKind === 'sleep' && mine?.sleepRefusal ? { refusal: mine.sleepRefusal } : {}), ...(sleepKind === 'sleep' && mine?.sleepNote ? { note: mine.sleepNote } : {}), run: () => { setSleepErr(null); (sleepKind === 'sleep' ? api.sleepBot(bot) : api.wakeBot(bot)).then(() => list.reload(), e => setSleepErr(e instanceof Error ? e.message : String(e))) } }
     : undefined
   const menuConfig: BotMenuConfig = {
     bot,

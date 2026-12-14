@@ -9,7 +9,7 @@
 // service file is left in place: at the next login (or `seeyourai bot restart`)
 // the bot comes back, and every caller says so.
 
-import { SleepRefusedError, sleepRefusal } from '../lib/bot/sleep-rules.ts'
+import { SleepRefusedError, sleepNote, sleepRefusal } from '../lib/bot/sleep-rules.ts'
 import { clearWakeRequest, requestWake, sleepStateOf, sleepWatcherAlive, writeSleepState } from '../lib/bot/sleep-state.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { existsSync, rmSync } from 'node:fs'
@@ -359,13 +359,13 @@ export const SLEPT_BY_ITSELF = 'went to sleep when asked'
 /**
  * Put a running agent to sleep now, as the idle timer would, without SLEEP_AFTER_MINUTES. It writes the same
  * `sleeping` record the tick does; the watchdog stops it (after the same busy check) and wakes it on a web
- * message, mail or schedule. Refused with sleepRefusal's reason for Telegram or Remote Control.
+ * message, mail or schedule. Refused with sleepRefusal's reason for the Telegram plugin; allowed with Remote Control (the result says the Claude app can't reach it while asleep).
  */
 export async function sleepBot(name: string, deps: LifecycleDeps, o: { now?: number; watcher?: (dir: string) => boolean; afterTurn?: boolean } = {}): Promise<string[]> {
   const d = fill(deps)
   const bot = await mustBe(name, deps)
   const harness = harnessOf(bot.raw).harness
-  const refusal = sleepRefusal(bot.botCmd, harness.kind)
+  const refusal = sleepRefusal(bot.botCmd, harness.kind, { explicit: true })
   if (refusal) throw new SleepRefusedError(refusal)
   if (!(await d.hasSession(bot.session))) return [`${name} is not running, so there is nothing to put to sleep. Start it first.`]
   const state = sleepStateOf(bot.dir)
@@ -373,14 +373,16 @@ export async function sleepBot(name: string, deps: LifecycleDeps, o: { now?: num
   if (state === 'waking') return [`${name} is waking up; try again in a few seconds.`]
   if (!(o.watcher ?? sleepWatcherAlive)(bot.dir)) throw new Error(`${name}'s watchdog runs older code that cannot put it to sleep: restart it first`)
   const now = o.now ?? Date.now()
+  const rc = sleepNote(bot.botCmd)
+  const warn = rc ? ` ${rc}.` : ''
   clearWakeRequest(bot.dir)
   if (o.afterTurn) {
     // The agent asked for it from inside its own turn: the watchdog stops it once the turn is over, so its reply goes out.
     writeSleepState(bot.dir, { state: 'sleeping', at: now, activeUntil: now, why: SLEPT_BY_ITSELF, afterTurn: true })
-    return [`${name} will go to sleep when this turn ends. A web chat message, mail or a schedule wakes it.`]
+    return [`${name} will go to sleep when this turn ends. A web chat message, mail or a schedule wakes it.${warn}`]
   }
   writeSleepState(bot.dir, { state: 'sleeping', at: now, activeUntil: now, why: SLEPT_BY_HAND })
-  return [`${name} is going to sleep (${SLEPT_BY_HAND}). A web chat message, mail or a schedule wakes it; Stop would keep it off. If it is in the middle of work, it stays awake: try again when it is done.`]
+  return [`${name} is going to sleep (${SLEPT_BY_HAND}). A web chat message, mail or a schedule wakes it; Stop would keep it off. If it is in the middle of work, it stays awake: try again when it is done.${warn}`]
 }
 
 // --- stop --------------------------------------------------------------------

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync } from './tmp.ts'
 import type { BotContext } from '../src/lib/bot/config.ts'
-import { SLEEP_KEY, SleepRefusedError, sleepMinutes, sleepRefusal } from '../src/lib/bot/sleep-rules.ts'
+import { SLEEP_KEY, SleepRefusedError, sleepMinutes, sleepNote, sleepRefusal } from '../src/lib/bot/sleep-rules.ts'
 import { decideSleep, readSleepRecord, requestWake, sleepStateOf, writeSleepState, hasWakeRequest } from '../src/lib/bot/sleep-state.ts'
 import { backgroundWork, idleSleep, readSleepWhy, wakeForAttach, markAwakeWhenReady, newsSince, noteSleepActive, pendingWake, settleExit, unstickSleeping, waitForWake, watchForSleep, SLEEPING_STALE_MS } from '../src/commands/idle-sleep.ts'
 import { exitOutcome, stopLaunch } from '../src/commands/watchdog.ts'
@@ -242,7 +242,12 @@ describe('the stop waits out a message that raced it', () => {
 
 describe('refused with Telegram', () => {
   test('the rule', () => {
+    // Automatic (idle) sleep skips Remote Control; an explicit sleep by a person is allowed, with a note.
     expect(sleepRefusal('claude --remote-control')).toContain('Remote Control')
+    expect(sleepRefusal('claude --remote-control', 'claude-code', { explicit: true })).toBeNull()
+    expect(sleepNote('claude --remote-control')).toBe("The Claude app can't reach it while asleep")
+    expect(sleepNote('claude')).toBeNull()
+    expect(sleepRefusal(TELEGRAM_CMD, 'claude-code', { explicit: true })).toContain('Telegram')
     expect(sleepRefusal(TELEGRAM_CMD)).toContain('Telegram')
     // The built-in channel may sleep: the service polls Telegram while it does (telegram-sleep-watch).
     expect(sleepRefusal('claude --dangerously-load-development-channels server:telegram')).toBeNull()
