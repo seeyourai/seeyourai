@@ -6,8 +6,11 @@
 import { useEffect, useState } from 'react'
 import { CheckCheckIcon } from 'lucide-react'
 import { THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
-import { api, type BotBrief, type ChatLine } from '../api.ts'
-import { deviceKV, markSeen, onSeen, seedSeen, totalUnread, unreadByBot } from '../chat-seen.ts'
+import { api, type BotBrief, type ChatLine, type InstanceBrief } from '../api.ts'
+import { cloneKey, deviceKV, markSeen, onSeen, seedSeen, totalUnread, unreadByBot, unreadByClone } from '../chat-seen.ts'
+import { cloneHref, isCloneDiagnostic } from '../../lib/jobs/clone-chat.ts'
+import { cloneTitle } from '../../lib/jobs/instance-title.ts'
+import { cloneSpeaker } from '../clones.ts'
 import { rowHref } from '../bot-list.ts'
 import { ago, botsWithRecent, botsWithUnread, GLANCE_PAGE, GLANCE_READ, markAllRead, readUnreadOnly, recentRows, RECENT_DAYS, writeUnreadOnly, type GlanceRow } from '../unread-glance.ts'
 import { useBots } from '../useBotList.ts'
@@ -29,14 +32,21 @@ export function useUnreadCount(): number {
     window.addEventListener('storage', again)
     return () => window.removeEventListener('storage', again)
   }, [])
+  const clones = useSharedPoll('clones', api.allInstances, 5000)
   const bots = list.data?.bots
-  return bots ? totalUnread(unreadByBot(bots, seedSeen(deviceKV, bots))) : 0
+  if (!bots) return 0
+  const seen = seedSeen(deviceKV, bots)
+  return totalUnread(unreadByBot(bots, seen)) + totalUnread(unreadByClone(clones.data?.instances ?? [], seen))
 }
 
-function Row({ b, r, now }: { b: BotBrief; r: GlanceRow; now: number }) {
+function Row({ b, r, now, clone }: { b: BotBrief; r: GlanceRow; now: number; clone?: InstanceBrief }) {
   const id = b.remote?.bot ?? b.bot
-  const name = useBotLabel(b.bot, id)
-  const href = rowHref(b).href
+  const agentName = useBotLabel(b.bot, id)
+  // A clone's row says what it is: "clone i-063d of helperbot", with its title under the name.
+  const name = clone ? cloneSpeaker(clone) : agentName
+  const markKey = clone ? cloneKey(clone.agent, clone.id) : b.bot
+  const lastTs = clone ? clone.lastChat?.ts : b.lastChat?.ts
+  const href = clone ? cloneHref(clone.agent, clone.id) : rowHref(b).href
   const inner = (
     <>
       <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" />
@@ -46,15 +56,16 @@ function Row({ b, r, now }: { b: BotBrief; r: GlanceRow; now: number }) {
           <span className={`min-w-0 flex-1 truncate text-[14px] text-fg ${r.unread ? 'font-semibold' : 'font-normal'}`}>{name}</span>
           <span className="flex-none text-[12px] text-faint" title={new Date(r.ts).toLocaleString()}>{ago(r.ts, now)}</span>
         </span>
+        {clone && <span className="block truncate text-[12.5px] text-faint" data-testid="unread-clone-title">{cloneTitle(clone)}</span>}
         <span className="mt-0.5 line-clamp-3 text-[14px] leading-[1.35] text-dim [overflow-wrap:anywhere]" data-testid="unread-preview">{r.preview}</span>
       </span>
     </>
   )
   const cls = 'flex min-h-14 items-start gap-3 border-t border-line-soft px-3.5 py-3 text-inherit first:border-t-0'
   return (
-    <li data-testid="unread-row" data-unread={r.unread ? '1' : '0'} className={r.unread ? '' : 'opacity-70'}>
+    <li data-testid="unread-row" data-clone={clone?.id} data-unread={r.unread ? '1' : '0'} className={r.unread ? '' : 'opacity-70'}>
       {href
-        ? <Link className={cls} to={href} onClick={() => { if (b.lastChat?.ts) markSeen(deviceKV, b.bot, b.lastChat.ts) }}>{inner}</Link>
+        ? <Link className={cls} to={href} onClick={() => { if (lastTs) markSeen(deviceKV, markKey, lastTs) }}>{inner}</Link>
         : <div className={cls}>{inner}</div>}
     </li>
   )
@@ -68,13 +79,21 @@ export function UnreadView() {
   useEffect(() => onSeen(() => tick(n => n + 1)), [])
   const bots = list.data?.bots ?? []
   const seen = list.data ? seedSeen(deviceKV, bots) : {}
-  const by = unreadByBot(bots, seen)
+  const clones = useSharedPoll('clones', api.allInstances, 5000).data?.instances ?? []
+  const cloneBy = new Map(clones.map(c => [cloneKey(c.agent, c.id), c]))
+  const by = { ...unreadByBot(bots, seen), ...unreadByClone(clones, seen) }
   const now = Date.now()
   // Read: every agent with a message this week or anything unread. The key names what is read: these agents, as of their newest message.
-  const who = [...new Set([...botsWithRecent(bots, now), ...botsWithUnread(by)])].sort()
-  const key = who.map(w => `${w}@${bots.find(b => b.bot === w)?.lastChat?.ts}`).join(',')
+  // A running clone's thread is listed under its mark's name (agent/clone id), beside the agents.
+  const tails = [...bots, ...clones.map(c => ({ bot: cloneKey(c.agent, c.id), lastChat: c.lastChat }))]
+  const who = [...new Set([...botsWithRecent(tails, now), ...botsWithUnread(by)])].sort()
+  const key = who.map(w => `${w}@${tails.find(b => b.bot === w)?.lastChat?.ts}`).join(',')
   const lines = useSharedPoll(`unread:${key}`, async () => {
-    const got = await Promise.all(who.map(async w => [w, (await api.chatThread(w, THREAD, { limit: GLANCE_READ })).messages] as const))
+    const got = await Promise.all(who.map(async w => {
+      const c = cloneBy.get(w)
+      const msgs = (await api.chatThread(c ? c.agent : w, c ? c.id : THREAD, { limit: GLANCE_READ })).messages
+      return [w, c ? msgs.filter(m => m.direction !== 'out' || !isCloneDiagnostic(m.text)) : msgs] as const
+    }))
     return Object.fromEntries(got) as Record<string, ChatLine[]>
   }, 30_000)
 
@@ -91,7 +110,7 @@ export function UnreadView() {
       <div className="ph mb-2 flex items-center gap-2">
         <h1 className="flex-1">Recent{shown > 0 && <span className="unread ml-2 align-middle" data-testid="unread-count">{shown}</span>}</h1>
         {count > 0 && (
-          <Button variant="outline" size="sm" className="max-desk:h-11" onClick={() => markAllRead(deviceKV, bots)} data-testid="unread-mark-all">
+          <Button variant="outline" size="sm" className="max-desk:h-11" onClick={() => markAllRead(deviceKV, bots, clones)} data-testid="unread-mark-all">
             <CheckCheckIcon aria-hidden /> Mark all read
           </Button>
         )}
@@ -106,7 +125,7 @@ export function UnreadView() {
           : (
             <>
               <ul className="botlist m-0 list-none p-0" aria-label="Recent messages">
-                {rows.map(r => { const b = byName.get(r.bot); return b ? <Row key={`${r.bot}/${r.id}`} b={b} r={r} now={now} /> : null })}
+                {rows.map(r => { const c = cloneBy.get(r.bot); const b = byName.get(c ? c.agent : r.bot); return b ? <Row key={`${r.bot}/${r.id}`} b={b} r={r} now={now} {...(c ? { clone: c } : {})} /> : null })}
               </ul>
               {all.length > limit && (
                 <Button variant="outline" size="sm" className="mx-auto mt-3 flex max-desk:h-11" onClick={() => setLimit(n => n + GLANCE_PAGE)} data-testid="unread-more">Show more</Button>

@@ -16,7 +16,7 @@ import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
 import { isLead, isMaintainer, isOpenBot, hostTag, pinLead, readSleepingOpen, readStoppedOpen, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, splitSleeping, writeSleepingOpen, writeStoppedOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
-import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
+import { agentUnread, cloneKey, deviceKV, seedSeen, unreadByClone } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
@@ -57,7 +57,7 @@ export interface SidebarRoute extends ListRoute { tab: PageId }
 const ROW = 'h-auto min-h-14 gap-3 py-2 group-has-data-[sidebar=menu-action]/menu-item:pr-2 pointer-coarse:group-has-data-[sidebar=menu-action]/menu-item:pr-10 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:min-h-0 group-data-[collapsible=icon]:p-0.5! group-data-[collapsible=icon]:justify-center'
 
 /** A running clone of an agent: an indented row under it, marked a clone, that opens the clone's own chat. Folded to pictures, it is not shown. */
-function CloneItem({ c, route, isOwner, onPick }: { c: InstanceBrief; isOwner: boolean; route: SidebarRoute & { clone?: string }; onPick: () => void }) {
+function CloneItem({ c, route, isOwner, onPick, unread = 0 }: { c: InstanceBrief; isOwner: boolean; route: SidebarRoute & { clone?: string }; onPick: () => void; unread?: number }) {
   const name = cloneName(c)
   // Under its agent's row the agent's name says nothing new: the row reads as its task, a badge on the dot says it is a clone, and a quiet line says where it runs (only when elsewhere).
   const title = cloneLine(c) || name
@@ -67,7 +67,7 @@ function CloneItem({ c, route, isOwner, onPick }: { c: InstanceBrief; isOwner: b
     <CloneRowMenu c={c} isOwner={isOwner} onPick={onPick}>
     <SidebarMenuItem data-testid="sidebar-clone" data-clone={c.id} className="group-data-[collapsible=icon]:hidden">
       <SidebarMenuButton asChild isActive={current} tooltip={`${name}${where ? ` on ${where}` : ''}: ${title}`} className="ml-6 h-auto min-h-11 w-auto gap-2 py-1.5 data-active:shadow-[inset_2px_0_0_var(--brand)]">
-        <Link to={cloneHref(c.agent, c.id)} current={current} aria-label={`${name}, running${where ? ` on ${where}` : ''}`} onClick={onPick}>
+        <Link to={cloneHref(c.agent, c.id)} current={current} aria-label={`${name}, running${where ? ` on ${where}` : ''}${unread ? `, ${unread} unread` : ''}`} onClick={onPick}>
           {/* The indented row is always a clone: its copy icon is its mark, green while it runs (the status dot's job). */}
           <CopyIcon aria-hidden className="size-3.5 flex-none text-ok" data-testid="sidebar-clone-dot" />
           <span className="flex min-w-0 flex-1 flex-col">
@@ -79,6 +79,7 @@ function CloneItem({ c, route, isOwner, onPick }: { c: InstanceBrief; isOwner: b
               </span>
             )}
           </span>
+          {unread > 0 && <span className="min-w-5 flex-none rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-(--on-brand)" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`} data-testid="sidebar-clone-unread">{badgeText(unread)}</span>}
         </Link>
       </SidebarMenuButton>
     </SidebarMenuItem>
@@ -124,13 +125,13 @@ function JobsRow({ agent, jobs, isOwner, onPick }: { agent: string; isOwner: boo
 }
 
 /** One bot's row. */
-function BotItem({ b, f, route, seenTs, onPick, groups, clones = [], jobs = [], isOwner = false, line: lineOverride, dim }: { isOwner?: boolean; line?: string; dim?: boolean; b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void; groups?: BotGroupsApi; clones?: InstanceBrief[]; jobs?: AgentJob[] }) {
+function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones = [], jobs = [], isOwner = false, line: lineOverride, dim }: { isOwner?: boolean; line?: string; dim?: boolean; b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; cloneUnread?: Readonly<Record<string, number>>; onPick: () => void; groups?: BotGroupsApi; clones?: InstanceBrief[]; jobs?: AgentJob[] }) {
   const id = b.remote?.bot ?? b.bot
   const name = botLabel(b.bot, id)
   const handle = b.username || botUsername(b.bot, id)
   const line = lineOverride ?? rowLine(b, f)
   const word = rowWord(f)
-  const unread = unreadCount(b.lastChat, seenTs)
+  const unread = agentUnread(b.lastChat, seenTs, b.bot, cloneUnread)
   const tag = hostTag(b)
   const href = switchHref(b, route)
   const current = isOpenBot(b, route)
@@ -170,7 +171,7 @@ function BotItem({ b, f, route, seenTs, onPick, groups, clones = [], jobs = [], 
         </SidebarMenuButton>
       </BotRowMenu>
       {!b.remote && jobs.length > 0 && <JobsRow agent={b.bot} jobs={jobs} isOwner={isOwner} onPick={onPick} />}
-      {!b.remote && clones.map(c => <CloneItem key={c.id} c={c} route={route} isOwner={isOwner} onPick={onPick} />)}
+      {!b.remote && clones.map(c => <CloneItem key={c.id} c={c} route={route} isOwner={isOwner} onPick={onPick} unread={cloneUnread[cloneKey(c.agent, c.id)] ?? 0} />)}
     </>
   )
 }
@@ -222,6 +223,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   useEffect(() => { setOpenMobile(false) }, [path, setOpenMobile])
   const close = () => setOpenMobile(false)
   const seen = list.data ? seedSeen(deviceKV, list.data.bots) : {}
+  const cloneUnread = unreadByClone(cloneList.data?.instances ?? [], seen)
   const home = route.kind === 'tab' && route.tab === 'home'
   const unreadPage = route.kind === 'tab' && route.tab === 'unread'
   const unreadN = useUnreadCount()
@@ -280,7 +282,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
           <>
             <SidebarGroup className="pb-0" data-testid="sidebar-lead">
               <SidebarMenu aria-label="Lead agent">
-                <BotItem b={pinned.lead} f={factsOf(pinned.lead)} route={route} seenTs={seen[pinned.lead.bot]} onPick={close} clones={clonesOf.get(pinned.lead.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(pinned.lead.bot)} />
+                <BotItem b={pinned.lead} f={factsOf(pinned.lead)} route={route} seenTs={seen[pinned.lead.bot]} cloneUnread={cloneUnread} onPick={close} clones={clonesOf.get(pinned.lead.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(pinned.lead.bot)} />
               </SidebarMenu>
             </SidebarGroup>
             <SidebarSeparator className="mx-3 w-auto" data-testid="sidebar-lead-divider" />
@@ -288,14 +290,14 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
         )}
         {(() => {
           // ONE list: every computer's bots together, a bot elsewhere tagged with its computer (the tag, not a heading).
-          const { awake: rest, sleeping, stopped } = splitSleeping(pinned.groups[0]!.bots, factsOf, b => unreadCount(b.lastChat, seen[b.bot]), Date.now(), b => isOpenBot(b, route))
+          const { awake: rest, sleeping, stopped } = splitSleeping(pinned.groups[0]!.bots, factsOf, b => agentUnread(b.lastChat, seen[b.bot], b.bot, cloneUnread), Date.now(), b => isOpenBot(b, route))
           // Folded to pictures, the sleepers show too (a hidden group would hide its pictures).
           const sleepShown = sleepOpen || (!isMobile && !open)
           const stoppedShown = stoppedOpen || (!isMobile && !open)
-          const stoppedUnread = stopped.reduce((n, b) => n + unreadCount(b.lastChat, seen[b.bot]), 0)
+          const stoppedUnread = stopped.reduce((n, b) => n + agentUnread(b.lastChat, seen[b.bot], b.bot, cloneUnread), 0)
           const parts = groupSections(rest, bg.groups)
           const grouped = bg.groups.length > 0
-          const row = (b: BotBrief) => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(b.bot)} />
+          const row = (b: BotBrief) => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} cloneUnread={cloneUnread} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(b.bot)} />
           return (
             <div data-testid="sidebar-section">
               {/* The list's own line: its name, New bot and New group. */}
@@ -337,7 +339,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                   {sleepShown && (
                     <div data-testid="sidebar-sleeping-list">
                       <SidebarMenu aria-label="Sleeping agents">
-                        {sleeping.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(b.bot)} dim line={factsOf(b).kind === 'sleeping' ? undefined : idleLine(b, Date.now())} />)}
+                        {sleeping.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} cloneUnread={cloneUnread} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(b.bot)} dim line={factsOf(b).kind === 'sleeping' ? undefined : idleLine(b, Date.now())} />)}
                       </SidebarMenu>
                     </div>
                   )}
@@ -355,7 +357,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                   {stoppedShown && (
                     <div data-testid="sidebar-stopped-list">
                       <SidebarMenu aria-label="Stopped agents">
-                        {stopped.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(b.bot)} dim />)}
+                        {stopped.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} cloneUnread={cloneUnread} onPick={close} groups={b.remote ? undefined : bg} clones={clonesOf.get(b.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(b.bot)} dim />)}
                       </SidebarMenu>
                     </div>
                   )}

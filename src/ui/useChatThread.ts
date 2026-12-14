@@ -26,7 +26,7 @@ import { isMessageLine, withReactions } from '../lib/channels/chat-reactions.ts'
 import { withEdits, withoutDeleted } from '../lib/channels/chat-edits.ts'
 import { cleanReceipt, withReceipts, type ChatReceipt } from '../lib/channels/chat-receipts.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
-import { deviceKV, markSeen, readSeen } from './chat-seen.ts'
+import { cloneKey, deviceKV, markSeen, readSeen } from './chat-seen.ts'
 import { moreAfterLook, moreAfterPage, prependPage, type MoreState } from './chat-history.ts'
 import { reachHit, REACH_MAX_PAGES } from './chat-search.ts'
 import { FIRST_LOOK, PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
@@ -94,7 +94,7 @@ export function useChatThread(
     // The newest line held, marked seen whenever the page is in view.
     let newest = ''
     const markRead = () => {
-      if (viewingRef.current && thread === THREAD && newest && !document.hidden) markSeen(deviceKV, bot, newest)
+      if (viewingRef.current && newest && !document.hidden) markSeen(deviceKV, thread === THREAD ? bot : cloneKey(bot, thread), newest)
     }
     markReadRef.current = markRead
 
