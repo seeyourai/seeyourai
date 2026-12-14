@@ -690,6 +690,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       // Every slot taken (by jobs here, or by maintenance holding them all): wait for one to free. A worker with one slot
       // never asks for a second job while it runs the first.
       if (!await roomForAnother() || !slotFree()) {
+        // Waiting for room is not a stall: the loop is alive and choosing not to poll.
+        d.onJobLoop?.('held')
         await Promise.race([retry(WORKER_RETRY_MS, loopAc.signal, d.pause), ...running])
         continue
       }

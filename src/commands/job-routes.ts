@@ -92,7 +92,9 @@ export interface WorkerServiceStatus {
   paused: boolean
   running: boolean
   currentJob: string | null
-  /** Live instances running on this worker (apart from its one job). */
+  /** Every job running now, when the worker runs several. Absent from an older worker. */
+  currentJobs?: string[]
+  /** Live instances running on this worker (apart from its jobs). */
   instances?: number
   lastError: string | null
   /** The last run ended in an error (lastError) and the loop tries again at this time (ms). */

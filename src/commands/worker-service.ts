@@ -121,7 +121,8 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
   const sleep = o.sleep ?? waitFor
   let controller: AbortController | null = null
   let runningPromise: Promise<void> | null = null
-  let currentJob: string | null = null
+  /** Every job running now (a worker may run several); `currentJob` in the status is the first of them. */
+  const currentJobs = new Set<string>()
   let lastError: string | null = null
   let retryAt: number | null = null
   const stallMs = o.stallMs ?? WORKER_STALL_MS
@@ -130,7 +131,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
   let lastPollAt: number | null = null
   // The last sign of life: the run began, the primary answered a poll, or a job ended.
   let contactAt = 0
-  let inJob = false
+  let jobsRunning = 0
   /** Live instances running beside the job loop: counted apart, so they never look like a job or hide a stall. */
   let instances = 0
   let stalled: string | null = null
@@ -145,7 +146,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
 
   /** How long the running loop has gone without a sign of life, once that is long enough to call it stuck; else null. */
   const quietFor = (): number | null => {
-    if (!run || inJob || currentJob || retryAt !== null) return null
+    if (!run || jobsRunning > 0 || currentJobs.size > 0 || retryAt !== null) return null
     const quiet = now() - contactAt
     return quiet >= stallMs ? quiet : null
   }
@@ -201,22 +202,22 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
           lastStep = STEP_WORDS[e] ?? lastStep
           if (e === 'held') contactAt = now()
           else if (e === 'answered') { lastPollAt = now(); contactAt = lastPollAt }
-          else if (e === 'job-start') inJob = true
-          else if (e === 'job-end') { inJob = false; contactAt = now() }
+          else if (e === 'job-start') jobsRunning++
+          else if (e === 'job-end') { jobsRunning = Math.max(0, jobsRunning - 1); contactAt = now() }
           else if (e === 'instance-start') instances++
           else if (e === 'instance-end') instances = Math.max(0, instances - 1)
         },
         ...(o.pollDeadline ? { pollDeadline: o.pollDeadline } : {}),
         onState: s => {
           if (s.instance || !current()) return
-          if (s.state === 'started') currentJob = s.job
-          else if (s.state === 'finished' || s.state === 'cleaned') currentJob = null
+          if (s.state === 'started') currentJobs.add(s.job)
+          else if (s.state === 'finished' || s.state === 'cleaned') currentJobs.delete(s.job)
         },
       })
     } catch (e) {
       return { error: `worker loop failed: ${e instanceof Error ? e.message : String(e)}` }
     } finally {
-      if (current()) currentJob = null
+      if (current()) currentJobs.clear()
     }
   }
 
@@ -233,7 +234,8 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
       ac.signal.addEventListener('abort', endRun, { once: true })
       run = runAc
       contactAt = began
-      inJob = false
+      jobsRunning = 0
+      currentJobs.clear()
       instances = 0
       stalled = null
       lastStep = null
@@ -244,8 +246,8 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
         ac.signal.removeEventListener('abort', endRun)
         run = null
         leaveRun = null
-        inJob = false
-        currentJob = null
+        jobsRunning = 0
+        currentJobs.clear()
       }
       if (out === 'left') out = { error: stalled ?? 'the worker loop was stuck' }
       if (ac.signal.aborted) return
@@ -276,7 +278,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
     stoppingAt = null
     lastError = null
     retryAt = null
-    currentJob = null
+    currentJobs.clear()
     stopWatch = (o.watch ?? defaultWatch)(watchdog)
     runningPromise = supervise(ac).catch(e => {
       lastError = e instanceof Error ? e.message : String(e)
@@ -287,7 +289,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
         stopWatch = null
         controller = null
         runningPromise = null
-        currentJob = null
+        currentJobs.clear()
         retryAt = null
       }
     })
@@ -309,7 +311,8 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
       joined: primary ? { name: primary.name, url: primary.url } : null,
       paused,
       running: controller !== null,
-      currentJob,
+      currentJob: currentJobs.values().next().value ?? null,
+      currentJobs: [...currentJobs],
       instances,
       lastError,
       ...(retryAt !== null ? { retryAt } : {}),
