@@ -682,7 +682,6 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     machine: () => readMachine().catch(() => null),
   })
   let started = 0
-  let fatal: { err: unknown } | undefined
   const slotFree = () => { const r = tryJobSlot(d.home); r?.(); return r !== null }
   const jobLoop = async () => {
     // A release not yet checked on this machine proves itself with a tiny job before any claim.
@@ -711,7 +710,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (loopAc.signal.aborted) return
       if (d.maxJobs !== undefined && started >= d.maxJobs) {
         await Promise.allSettled([...running])
-        if (!fatal) setOutcome({ stopped: 'done' })
+        setOutcome({ stopped: 'done' })
         return
       }
       // Every slot taken (by jobs here, or by maintenance holding them all): wait for one to free. A worker with one slot
@@ -819,13 +818,17 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
           out = await runJob(payload, primaryLink(primary, payload, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal }, log)
         } finally { slotRelease(); d.onJobLoop?.('job-end') }
         if (out === 'revoked') setOutcome({ stopped: 'revoked' })
-      })().catch(err => { fatal ??= { err }; loopAc.abort() }).finally(() => { running.delete(run) })
+      })().catch(async err => {
+        // An unexpected failure in one job fails only that job: its siblings keep running and the loop keeps asking for work.
+        const msg = err instanceof Error ? err.message : String(err)
+        log(`job ${payload.id} failed unexpectedly: ${msg}`)
+        await primaryLink(primary, payload, d).finish({ status: 'failed', result: `the worker hit an unexpected error: ${msg}`, reason: 'worker error', exitCode: null }).catch(() => {})
+      }).finally(() => { running.delete(run) })
       running.add(run)
     }
     } finally {
       // Stopping: each job was told by loopAc and ends itself; none is left behind.
       await Promise.allSettled([...running])
-      if (fatal) throw fatal.err
     }
   }
 

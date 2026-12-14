@@ -287,6 +287,7 @@ describe('a two-slot worker', () => {
         await until(() => 'j-betajob' in finishes)
         expect(finishes['j-betajob']).toContain('finished beta')
         expect('j-alphajob' in finishes).toBe(false)
+        await until(() => jobSlotsHeld(home) === 1) // its slot frees just after its finish is posted
         expect(jobSlotsHeld(home)).toBe(1)
       }
       await writeFile(join(scratch, 'go-alpha'), '')
@@ -299,4 +300,45 @@ describe('a two-slot worker', () => {
       void cancelled; void finished
     }
   }, 30_000)
+})
+
+describe('one job failing unexpectedly', () => {
+  test('fails only that job: the sibling finishes and the worker ends normally', async () => {
+    const home = await temp('syai-slotfail-')
+    const scratch = await temp('syai-slotfailscratch-')
+    const { cert } = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
+    const file: PrimaryFile = { url: 'https://127.0.0.1:4303', pin: spkiPin(cert), cert, token: 'syaw_example', privateKey: newWorkerKeys().privateKey, primaryNodeId: PRIMARY.nodeId, name: 'demo-mac', joinedAt: 0 }
+    await mkdir(join(home, 'worker'), { recursive: true })
+    await writeFile(primaryPath(home), JSON.stringify(file))
+    const queue = ['alpha', 'beta'].map(n => ({ id: `j-${n}job`, prompt: n, jobKey: `key-${n}`, timeoutSec: 60 }))
+    const finishes: Record<string, { status: string; result: string }> = {}
+    const f = async (url: string, init?: RequestInit): Promise<Response> => {
+      const path = new URL(url).pathname
+      if (path === '/api/worker/next') {
+        const job = queue.shift()
+        const headers = { 'x-worker-slots': '2' }
+        return job ? Response.json({ job }, { headers }) : new Response(null, { status: 204, headers })
+      }
+      const m = /^\/api\/worker\/jobs\/(j-[a-z]+)\/(events|finish)$/.exec(path)
+      if (m?.[2] === 'finish') { const b = JSON.parse(String(init?.body)); if (!(m[1]! in finishes) || b.status === 'failed') finishes[m[1]!] ??= { status: b.status, result: String(b.result ?? '') } }
+      return Response.json(m?.[2] === 'events' ? { cancel: false } : { ok: true })
+    }
+    const claude = join(scratch, 'quick-claude')
+    await writeFile(claude, `#!/bin/bash\nIFS= read -r P || true\necho '{"type":"result","subtype":"success","is_error":false,"result":"all done"}'\n`)
+    await chmod(claude, 0o755)
+    const lines: string[] = []
+    const outcome = await runWorker({
+      home, tailnet: net, claudeBin: claude, userHome: scratch, botDirs: [], fetch: f as never,
+      env: { PATH: process.env.PATH, HOME: scratch }, pause: tick, log: l => lines.push(l), maxJobs: 2, waitS: 0,
+      // The first job's bookkeeping blows up the moment it starts.
+      onState: s => { if (s.job === 'j-alphajob' && s.state === 'started') throw new Error('boom') },
+    })
+    expect(outcome).toEqual({ stopped: 'done' })
+    expect(lines.some(l => l.includes('j-alphajob') && l.includes('boom'))).toBe(true)
+    expect(finishes['j-alphajob']?.status).toBe('failed')
+    // The sibling ran its own course (its fake claude is not a full session, so it ends its own way, not with the worker's error).
+    expect(finishes['j-betajob']?.result).toContain('all done')
+    expect(finishes['j-betajob']?.result).not.toContain('unexpected error')
+    expect(jobSlotsHeld(home)).toBe(0)
+  })
 })
