@@ -226,9 +226,9 @@ export function computerState(p: { reachable: boolean; lastSeen?: string }, now 
 export function unattributedSplit(u: { bySource?: Record<string, number>; tokensBySource?: Record<string, number> }): string {
   const by = u.bySource ?? {}
   const tok = u.tokensBySource ?? {}
-  const order = ['chat', 'schedule', 'mail', 'clone', 'other']
+  const order = ['chat', 'schedule', 'mail', 'clone', 'subagent', 'other']
   const names = order.filter(k => tok[k] !== undefined)
-  return names.map(k => (by[k] !== undefined ? `${k} ${money(by[k]!)}` : `${k} n/a (${tok[k]!.toLocaleString('en-US')} tokens)`)).join(', ')
+  return names.map(k => { const n = k === 'subagent' ? 'sub-agents' : k; return (by[k] !== undefined ? `${n} ${money(by[k]!)}` : `${n} n/a (${tok[k]!.toLocaleString('en-US')} tokens)`) }).join(', ')
 }
 
 /** "session on demo-host $1.20 · clone i-3f9a on demo-host $0.40 · job on demo-linux $2.10": the places that worked on a card; '' when none is known. */

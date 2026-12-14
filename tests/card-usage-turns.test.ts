@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { BUCKET_MS, createScanCache } from '../src/lib/claude/agent-scan.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import type { FeedEvent } from '../src/lib/bot/board-feed-event.ts'
-import { appendUsageBatch, readUsageLines } from '../src/lib/bot/board-usage.ts'
+import { appendUsageBatch, placesOf, readUsageLines } from '../src/lib/bot/board-usage.ts'
 import { boardView, openCards, rebuildTurnUsage, recordTurnUsage, turnSlices, workIntervals } from '../src/lib/bot/board-usage-turns.ts'
 import { mkdtemp } from './tmp'
 
@@ -122,5 +122,73 @@ describe('rebuild turn lines', () => {
       await rebuildTurnUsage(botDir, 'helperbot', o)
       expect((await readUsageLines(botDir)).map(l => l.key).sort()).toEqual(first.map(l => l.key).sort())
     } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('sub-agents count as part of their session', () => {
+  const line = (min: number, id: string, model: string, n = 1000) => JSON.stringify({ type: 'assistant', timestamp: at(min), message: { id, model, usage: { input_tokens: n, output_tokens: 100 } } })
+  async function setup(dir: string) {
+    const botDir = join(dir, 'helperbot')
+    const root = join(dir, 'projects')
+    const sdir = join(root, escapeCwd(botDir))
+    await mkdir(join(sdir, 's1', 'subagents'), { recursive: true })
+    await mkdir(botDir, { recursive: true })
+    await Bun.write(join(sdir, 's1.jsonl'), [line(1, 'm1', 'claude-sonnet-4-6'), line(7, 'm2', 'claude-sonnet-4-6')].join('\n') + '\n')
+    // two sub-agents on different models; a repeated message id in one counts once
+    await Bun.write(join(sdir, 's1', 'subagents', 'agent-aaa.jsonl'), [line(2, 'a1', 'claude-opus-4-6'), line(2, 'a1', 'claude-opus-4-6'), line(8, 'a2', 'claude-opus-4-6')].join('\n') + '\n')
+    await Bun.write(join(sdir, 's1', 'subagents', 'agent-bbb.jsonl'), line(3, 'b1', 'claude-haiku-4-5') + '\n')
+    await Bun.write(join(sdir, 's1', 'subagents', 'agent-aaa.meta.json'), '{}')
+    // bucket 0 (T0..T0+5) has one card open; bucket 1 (T0+5..T0+10) has two
+    const events = [ev(0, 'T-1', 'status', 'To Do', 'In Progress'), ev(6, 'T-2', 'status', 'To Do', 'In Progress')]
+    return { botDir, o: { now: new Date(NOW), root, cache: createScanCache(), events } }
+  }
+
+  test('sub-agent spend is recorded under the session, priced by its own model, with the card rule', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'syai-sub-'))
+    try {
+      const { botDir, o } = await setup(dir)
+      expect(await recordTurnUsage(botDir, 'helperbot', o)).toBe(5)
+      const lines = await readUsageLines(botDir)
+      const subs = lines.filter(l => l.source === 'subagent')
+      expect(subs).toHaveLength(3)
+      expect(subs.every(l => l.where?.kind === 'session' && l.agent === 'helperbot')).toBe(true)
+      const a0 = subs.find(l => l.key === `turns:helperbot:s1:sub:aaa:${T0}:T-1`)!
+      expect(a0.tokens.input).toBe(1000) // the repeated message id counted once
+      expect(a0.model).toBe('claude-opus-4-6')
+      const b0 = subs.find(l => l.key === `turns:helperbot:s1:sub:bbb:${T0}:T-1`)!
+      expect(b0.model).toBe('claude-haiku-4-5')
+      expect(a0.costUsd!).toBeGreaterThan(b0.costUsd!)
+      // bucket with two cards open: on no card
+      expect(subs.find(l => l.key === `turns:helperbot:s1:sub:aaa:${T0 + BUCKET_MS}:unattributed`)!.card).toBe('')
+      // lead lines keep their old keys
+      expect(lines.some(l => l.key === `turns:helperbot:s1:${T0}:T-1`)).toBe(true)
+      // idempotent
+      expect(await recordTurnUsage(botDir, 'helperbot', { ...o, cache: createScanCache() })).toBe(0)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+
+  test('a rebuild writes the same lines, and a report counts them in the session place', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'syai-sub-'))
+    try {
+      const { botDir, o } = await setup(dir)
+      await recordTurnUsage(botDir, 'helperbot', o)
+      const before = (await readUsageLines(botDir)).map(l => l.key).sort()
+      const r = await rebuildTurnUsage(botDir, 'helperbot', { ...o, cache: createScanCache() })
+      expect(r.written).toBe(5)
+      expect((await readUsageLines(botDir)).map(l => l.key).sort()).toEqual(before)
+      const lines = await readUsageLines(botDir)
+      const place = placesOf(lines, 'demo-host')
+      expect(place).toHaveLength(1)
+      const subTotal = lines.filter(l => l.source === 'subagent').reduce((a, l) => a + (l.costUsd ?? 0), 0)
+      expect(place[0]!.subagentUsd).toBeCloseTo(subTotal, 9)
+      expect(place[0]!.costUsd!).toBeCloseTo(lines.reduce((a, l) => a + (l.costUsd ?? 0), 0), 9)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+
+  test('a clone\'s sub-agents go on the clone\'s card', () => {
+    const s = { sessionId: 'c1', model: 'claude-haiku-4-5', buckets: new Map([[T0, tok(500)]]), subagent: { fileId: 'x' }, clone: { card: 'T-9', since: T0, id: 'i-1' } }
+    const out = turnSlices('helperbot', [], [s], NOW, T0, 'demo-host')
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ card: 'T-9', source: 'subagent', where: { kind: 'clone', clone: 'i-1' } })
   })
 })

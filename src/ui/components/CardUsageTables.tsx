@@ -72,7 +72,7 @@ export function WhereTables({ report }: { report: CardUsageReport }) {
           <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
             {a.places.map(p => (
               <li key={p.label} className="flex flex-wrap items-baseline gap-x-2" title={`${compact(tokensOf(p.tokens))} tokens`}>
-                <span>{p.label}</span>
+                <span>{p.label}{p.subagentUsd ? <span className="text-dim"> (incl. sub-agents {money(p.subagentUsd)})</span> : null}</span>
                 <span className="ml-auto font-mono">{p.costUsd === null ? 'n/a' : money(p.costUsd)}</span>
               </li>
             ))}

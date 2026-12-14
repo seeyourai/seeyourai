@@ -18,8 +18,8 @@ import { hostOfWorker, localHost, whereKey, whereLabel, whereOf, type UsageWhere
 
 export type { UsageWhere } from './usage-where.ts'
 
-export type UsageSource = 'chat' | 'schedule' | 'mail' | 'clone'
-export const USAGE_SOURCES: readonly UsageSource[] = ['chat', 'schedule', 'mail', 'clone']
+export type UsageSource = 'chat' | 'schedule' | 'mail' | 'clone' | 'subagent'
+export const USAGE_SOURCES: readonly UsageSource[] = ['chat', 'schedule', 'mail', 'clone', 'subagent']
 export const USAGE_LEDGER = 'usage.jsonl'
 
 export interface UsageTokens { input: number; output: number; cacheRead: number; cacheWrite: number }
@@ -39,7 +39,7 @@ export interface UsageLine {
   where?: UsageWhere
 }
 /** One place that worked on a card (or an agent), with what it cost. */
-export interface PlaceUsage { where: UsageWhere; label: string; slices: number; costUsd: number | null; tokens: UsageTokens }
+export interface PlaceUsage { where: UsageWhere; label: string; slices: number; costUsd: number | null; tokens: UsageTokens; /** The part of `costUsd` that sub-agents spent (already included in it); absent when none. */ subagentUsd?: number }
 /** A card's usage added up. `costUsd` is null when no slice has a cost; a slice with none counts nothing toward it. */
 export interface CardUsage {
   card: string
@@ -133,7 +133,7 @@ export function placesOf(lines: readonly UsageLine[], local = localHost()): Plac
     const k = whereKey(where)
     const p = by.get(k) ?? { where, label: whereLabel(where), slices: 0, costUsd: null, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
     p.slices++
-    if (l.costUsd !== null) p.costUsd = (p.costUsd ?? 0) + l.costUsd
+    if (l.costUsd !== null) { p.costUsd = (p.costUsd ?? 0) + l.costUsd; if (l.source === 'subagent') p.subagentUsd = (p.subagentUsd ?? 0) + l.costUsd }
     for (const t of Object.keys(p.tokens) as (keyof UsageTokens)[]) p.tokens[t] += l.tokens[t]
     by.set(k, p)
   }
