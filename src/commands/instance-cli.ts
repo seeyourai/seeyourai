@@ -1,7 +1,8 @@
 // `seeyourai instance <verb>`: copies of an agent you can talk to (lib/jobs/instance.ts).
 //
 //   start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD [--context-messages N] [--context-minutes M]] [--title "short name"] [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only)
-//   list [--agent A] [--all]                        the running ones (--all: ended too)
+//   list [--agent A] [--all] [--last]                        the running ones (--all: ended too)
+//   show ID [--messages N]                          the last N messages of a clone's thread with the owner (its own agent, or the owner, only)
 //   end ID                                          stop its pane and mark it ended
 //
 // It works on this computer's own files and tmux, like `seeyourai board`: whoever can run it has the shell
@@ -17,6 +18,8 @@ import { cloneTitle } from '../lib/jobs/instance-title.ts'
 import { INSTANCE_TOOL_LABEL } from '../lib/jobs/instance-tool.ts'
 import { instanceAge, TASK_MAX } from '../lib/jobs/instance.ts'
 import { callerInstance, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
+import { cloneLastLine, cloneLog, LOG_DEFAULT, LOG_MAX } from '../lib/jobs/clone-log.ts'
+import { readThread } from './chat.ts'
 import { boardBot } from './board-cli.ts'
 import type { Instance } from '../lib/jobs/instance.ts'
 import type { InstanceService } from './instances.ts'
@@ -57,6 +60,12 @@ function parse(args: string[], values: string[], bools: string[]): { pos: string
     out.v[name] = val
   }
   return out
+}
+
+/** Only the clone's own original agent (BOT_NAME) or the owner at a shell (no agent name) may read its thread; never a clone, never another agent. */
+export function canReadThread(env: Record<string, string | undefined>, inst: Pick<Instance, 'agent'>): boolean {
+  if (env.SEEYOURAI_INSTANCE) return false
+  return !env.BOT_NAME || env.BOT_NAME === inst.agent
 }
 
 export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promise<number> {
@@ -149,11 +158,34 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     return 0
   }
   if (verb === 'list') {
-    const p = parse(rest, ['agent'], ['all'])
+    const p = parse(rest, ['agent'], ['all', 'last'])
     if (typeof p === 'string') { out(p); return 2 }
     const list = await d.service.list({ ...(p.v.agent ? { agent: p.v.agent } : {}), all: p.b.has('all') })
     if (!list.length) { out('no instances running'); return 0 }
-    for (const i of list) out(`${i.id}  ${i.agent}  ${i.state}  ${instanceAge(i, now())}  ${i.card?.id ?? '-'}  ${i.task}`)
+    for (const i of list) {
+      out(`${i.id}  ${i.agent}  ${i.state}  ${instanceAge(i, now())}  ${i.card?.id ?? '-'}  ${i.task}`)
+      if (p.b.has('last') && canReadThread(d.env, i)) {
+        const last = cloneLastLine(await readThread(d.home, i.agent, i.thread, 20).catch(() => []), i.id, i.agent)
+        out(`    last: ${last || '(no messages yet)'}`)
+      }
+    }
+    return 0
+  }
+  if (verb === 'show') {
+    const p = parse(rest, ['messages'], [])
+    if (typeof p === 'string') { out(p); return 2 }
+    const id = p.pos[0]
+    if (!id) { out('usage: seeyourai instance show <i-id> [--messages N]'); return 2 }
+    const n = p.v.messages === undefined ? LOG_DEFAULT : countFlag('--messages', p.v.messages, LOG_MAX)
+    if (typeof n === 'string') { out(n); return 2 }
+    const inst = await d.service.get(id)
+    if (!inst) { out(`no instance ${id}`); return 1 }
+    if (!canReadThread(d.env, inst)) { out(`refused: instance ${id} is a clone of ${inst.agent}; only ${inst.agent} and the owner may read its thread`); return 1 }
+    // The thread is on this computer even for a clone that runs on a worker (its words come back to the primary).
+    const lines = cloneLog(await readThread(d.home, inst.agent, inst.thread, n).catch(() => []), inst.id, inst.agent, n)
+    out(`Instance ${inst.id} of ${inst.agent} (${inst.state}${inst.remote ? `, on ${inst.remote.worker}` : ''}): ${inst.task || '(no task)'}`)
+    out(lines.length ? `Its thread with the owner, last ${lines.length}:` : 'Its thread is empty so far.')
+    for (const l of lines) out(`  ${l}`)
     return 0
   }
   if (verb === 'end') {
@@ -172,6 +204,6 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     out(`Ended instance ${id}.`)
     return 0
   }
-  out('usage: seeyourai instance start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD] [--title "short name"] [--tool T | --tier T] [--fork-session ID] [--on WORKER] | list [--agent A] [--all] | end ID')
+  out('usage: seeyourai instance start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD] [--title "short name"] [--tool T | --tier T] [--fork-session ID] [--on WORKER] | list [--agent A] [--all] [--last] | show ID [--messages N] | end ID')
   return verb ? 2 : 0
 }

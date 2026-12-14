@@ -15,7 +15,8 @@ seeyourai instance start helperbot --task "check the links" --tool codex       #
 seeyourai instance start helperbot --task "check the links" --tier small       # the tool the "small" tier picks right now
 seeyourai instance start helperbot --context-from web:main                    # no task: it picks up the chat it was started from
 seeyourai instance start helperbot --task-file brief.md                      # a long brief from a file
-seeyourai instance list [--agent helperbot] [--all]
+seeyourai instance list [--agent helperbot] [--all] [--last]
+seeyourai instance show i-3f9a1c20 [--messages 20]
 seeyourai instance end i-3f9a1c20
 ```
 
@@ -97,6 +98,17 @@ seeyourai instance start helperbot --task "sort the tomato notes" --on demo-work
 - **No zombies.** If the worker restarts or is stopped, the copy is ended first and the instance says `the worker stopped, so the instance ended`. If the worker loses the primary for 90 seconds it ends the copy itself (`lost its connection`); if the primary loses the worker for a minute the instance ends with `the worker disconnected`. A worker killed hard closes the copy's input, so it exits.
 
 Starting and ending an instance on a worker go through this computer's dashboard service, so run `seeyourai daemon` first and sign in at the terminal when asked; they are owner actions.
+
+## How the original sees its clones
+
+An agent sees every clone of its own, on this computer or on a worker, and what each one is saying:
+
+- `seeyourai instance list --last` adds each clone's latest message line under its row.
+- `seeyourai instance show <id> [--messages N]` prints the last N messages (default 20, at most 200) of the clone's thread with the owner, oldest first: time (UTC), who, and the text cut to one line. The owner's messages, the clone's replies, its questions and mails to the original, and the original's answers all show, so you can see what the clone promised or asked. The thread is kept on the computer the agent runs on even when the clone runs on a worker, so both read it the same way.
+- **Who may read.** The owner at a shell, and the clone's own original agent. Another agent is refused, and so is a clone (it cannot read its siblings' threads). It is read-only.
+- To steer one, use `seeyourai job say <id> "..."`.
+
+**Jobs a clone starts.** When a one-shot job started from inside a clone ends, the "job ended" notice is mailed to the clone that started it (`<agent>+i-<hex>`) and typed to its pane as a notice, and the original gets a copy whose subject says `(started by clone i-<hex>)`. The clone only takes such a notice for a job its own record names as started by it.
 
 ## Mail from a clone
 

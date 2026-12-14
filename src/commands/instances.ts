@@ -768,6 +768,15 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   async function drainMail(inst: Instance): Promise<void> {
     // Anyone else's mail (the dashboard's, a peer's) is never typed into a session.
     for (const m of await readInbox(o.home, inst.address, { drain: true })) {
+      // The notice that a job THIS clone started has ended (commands/job-notice-send.ts): checked against the job record, typed as a notice, never taken for an answer.
+      const noticeJob = new RegExp(`^${inst.agent.replace(/[^\w-]/g, '\\$&')}\\+(j-[0-9a-f]+)$`).exec(m.from)?.[1]
+      if (noticeJob) {
+        const j = await o.jobs?.get(noticeJob).catch(() => null)
+        const text = bodyOf(m).trim().slice(0, 1500)
+        if (j?.startedByClone === inst.id && text) { await side1(inst, 'from-original', text); await hold(inst.id, typedMessage(inst.agent, text)) }
+        else log(`${inst.id}: mail from '${m.from}' ignored`)
+        continue
+      }
       if (m.from !== inst.agent) { log(`${inst.id}: mail from '${m.from}' ignored`); continue }
       const text = bodyOf(m).trim()
       if (!text) continue
