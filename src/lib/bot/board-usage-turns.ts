@@ -108,7 +108,9 @@ export function turnSlices(agent: string, intervals: readonly Interval[], sessio
   for (const s of sessions) {
     for (const [start, t] of s.buckets) {
       if (start + BUCKET_MS > now) continue
-      if (s.clone ? start < Math.floor(s.clone.since / BUCKET_MS) * BUCKET_MS : start < since) continue
+      // A sub-agent's buckets before the feed began are still its session's spend (on no card: nothing is known of the cards then). Only the
+      // lead's are held back: those were written, and may be split across cards, by earlier versions, so remaking them would count twice.
+      if (s.clone ? start < Math.floor(s.clone.since / BUCKET_MS) * BUCKET_MS : !s.subagent && start < since) continue
       // Recorded once with its full cost. It lands on a card only when that is unambiguous (exactly one card open in the bucket);
       // otherwise on no card (''). It is never split across cards: a split would show the same dollars on each.
       const cards = s.clone ? [s.clone.card] : openCards(intervals, start, start + BUCKET_MS)
