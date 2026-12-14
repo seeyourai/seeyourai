@@ -1012,6 +1012,8 @@ export interface PlanMeterAccount {
   burnPerDay: number | null
   projectedAtReset: number | null
   pace: { usedPct: number; weekGonePct: number; ratio: number | null } | null
+  /** Points used in the last 1 h / 5 h / 24 h; absent from an older computer. */
+  recentUse?: { hours: number; points: number | null; sinceReset: boolean }[]
   calibration: { dollarsPer1Pct: number; from: string; to: string; hours: number; risePts: number; dollars: number; samples: number } | null
   calibrationNote: string | null
   spark: { at: string; pct: number }[]

@@ -5,6 +5,7 @@
 import { useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import type { PlanMeterAccount } from '../api.ts'
+import { recentUseText } from '../../lib/claude/plan-recent.ts'
 import { money } from '../format.ts'
 import { chartLabel, dayTicks, evenPace, nearest, projection, timeWindow, xFor, yFor, Y_GRID, Y_TICKS, type ChartBox, type MeterPoint } from '../plan-chart.ts'
 
@@ -83,6 +84,10 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
         <dd className="m-0 font-mono">{pct(a.nowPct)}{a.resetsAt ? <span className="text-dim"> · resets {new Date(a.resetsAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span> : null}</dd>
         <dt className="text-dim">Burn rate</dt>
         <dd className="m-0 font-mono">{a.burnPerDay === null ? <span className="text-dim">not enough samples yet</span> : <>≈ {pct(a.burnPerDay)} per day <span className="text-dim">(estimate, last 24 h)</span></>}</dd>
+        {a.recentUse && (<>
+          <dt className="text-dim">Recent use</dt>
+          <dd className="m-0 font-mono" data-testid="plan-recent-use">{recentUseText(a.recentUse)}</dd>
+        </>)}
         <dt className="text-dim">At the reset</dt>
         <dd className="m-0 font-mono">{a.projectedAtReset === null ? <span className="text-dim">unknown</span> : <>≈ {pct(a.projectedAtReset)} <span className="text-dim">(estimate{a.projectedAtReset > 100 ? ', over the cap' : ''})</span></>}</dd>
         {a.pace && (<>

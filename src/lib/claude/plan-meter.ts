@@ -18,6 +18,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { archiveFilesSync } from '../core/segments.ts'
+import { recentUse, recentUseText, type RecentUseSpan } from './plan-recent.ts'
 
 export const RETENTION_DAYS = 60
 /** An unchanged meter is written again after this long, so the history shows it was still watched. */
@@ -334,6 +335,8 @@ export interface AccountReport {
   projectedAtReset: number | null
   /** Used vs elapsed: `weekGonePct` of the 7 days have passed; ratio > 1 is ahead of an even pace. */
   pace: { usedPct: number; weekGonePct: number; ratio: number | null } | null
+  /** Meter points used in the last 1 h / 5 h / 24 h (see plan-recent.ts). */
+  recentUse: RecentUseSpan[]
   calibration: Calibration | null
   /** Why `calibration` is missing, in words. */
   calibrationNote: string | null
@@ -453,6 +456,7 @@ export function reportAccounts(all: readonly MeterSample[], costs: Readonly<Reco
       nowPct: latest.sevenDayPct,
       resetsAt: latest.sevenDayResetsAt,
       ...burnAndPace(mine, now),
+      recentUse: recentUse(mine.map(m => ({ at: m.at, pct: m.sevenDayPct, resetsAt: m.sevenDayResetsAt })), now),
       calibration,
       calibrationNote: note,
       spark: downsample(mine.filter(s => ms(s.at) >= now - WEEK_MS).map(s => ({ at: s.at, pct: s.sevenDayPct })), 84),
@@ -486,6 +490,7 @@ export function formatHistory(reports: readonly AccountReport[]): string {
     lines.push(`  7-day meter   ${pct1(r.nowPct)}${r.resetsAt ? ` (resets ${r.resetsAt})` : ''}`)
     lines.push(`  burn rate     ${r.burnPerDay === null ? 'not enough samples yet' : `≈ ${pct1(r.burnPerDay)} per day over the last 24 h (estimate)`}`)
     if (r.projectedAtReset !== null) lines.push(`  at the reset  ≈ ${pct1(r.projectedAtReset)} if it keeps this pace (estimate)${r.projectedAtReset > 100 ? ' — over the cap' : ''}`)
+    lines.push(`  recent use    ${recentUseText(r.recentUse)}`)
     if (r.pace) lines.push(`  pace          ${pct1(r.pace.usedPct)} used, ${pct1(r.pace.weekGonePct)} of the week gone${r.pace.ratio === null ? '' : ` (${r.pace.ratio.toFixed(2)}x an even pace)`}`)
     if (r.calibration) {
       const c = r.calibration
