@@ -40,7 +40,8 @@ if (unknown.length) {
 }
 const chosen = args.length ? scenes.filter(s => args.some(a => pick(a).includes(s))) : scenes
 
-const { leaks, pathLeaks } = await import('../../examples/demo/kit/check.ts')
+const { hardwareLeaks, leaks, pathLeaks, realHardware } = await import('../../examples/demo/kit/check.ts')
+const REAL_HARDWARE = await realHardware()
 const { launch, openPage, settle } = await import('./lib/browser.ts')
 const { NOW } = await import('./lib/clock.ts')
 const { cwebp, encodeWebp } = await import('./lib/encode.ts')
@@ -57,6 +58,7 @@ async function check(page: Page, name: string, isStagePath?: (path: string) => b
   const text = `${html}\n${shown}`
   const bad = leaks(text).filter(l => !/^private address 100\.64\.0\.\d+$/.test(l))
   bad.push(...pathLeaks(text, [MEDIA_DIR, (() => { try { return realpathSync(MEDIA_DIR) } catch { return MEDIA_DIR } })()], isStagePath))
+  bad.push(...hardwareLeaks(text, REAL_HARDWARE))
   if (bad.length) throw new Error(`${name}: the page shows private data:\n  ${[...new Set(bad)].join('\n  ')}`)
 }
 
