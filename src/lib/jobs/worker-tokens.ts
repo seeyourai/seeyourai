@@ -33,7 +33,16 @@ export interface Worker {
   /** The worker's Ed25519 public key (SPKI DER, base64url): every call must be signed by it. */
   publicKey: string
   createdAt: number
+  /** How many jobs it may run at once, set by the owner (1..MAX_WORKER_SLOTS). Absent = 1: one job at a time. */
+  slots?: number
 }
+
+/** The most jobs one worker may run at once. */
+export const MAX_WORKER_SLOTS = 10
+/** A slot count made safe: a whole number from 1 to MAX_WORKER_SLOTS (anything else is 1). */
+export const clampSlots = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) ? Math.min(MAX_WORKER_SLOTS, Math.max(1, Math.floor(n))) : 1
+/** How many jobs this worker may run at once. */
+export const workerSlots = (w: Pick<Worker, 'slots'> | undefined): number => clampSlots(w?.slots)
 
 export interface WorkerInvite {
   name: string
@@ -95,7 +104,7 @@ export function sanitizeWorkers(raw: unknown): WorkerFile {
     const publicKey = parseWorkerPublicKey(x.publicKey)
     if (!publicKey) continue
     seen.add(x.name)
-    workers.push({ name: x.name, tokenHash: x.tokenHash, nodeId: x.nodeId, publicKey, createdAt: typeof x.createdAt === 'number' ? x.createdAt : 0 })
+    workers.push({ name: x.name, tokenHash: x.tokenHash, nodeId: x.nodeId, publicKey, createdAt: typeof x.createdAt === 'number' ? x.createdAt : 0, ...(clampSlots(x.slots) > 1 ? { slots: clampSlots(x.slots) } : {}) })
   }
   const invites: WorkerInvite[] = []
   for (const i of Array.isArray(r.invites) ? r.invites : []) {
@@ -252,6 +261,18 @@ export async function revokeWorker(authDirPath: string, name: string): Promise<b
     const invites = f.invites.filter(i => i.name !== name)
     if (workers.length === f.workers.length && invites.length === f.invites.length) return { file: null, out: false }
     return { file: { workers, invites }, out: true }
+  })
+}
+
+/** Set how many jobs a worker runs at once (clamped to 1..MAX_WORKER_SLOTS). Returns the number kept, or null when no such worker. */
+export async function setWorkerSlots(authDirPath: string, name: string, slots: number): Promise<number | null> {
+  const n = clampSlots(slots)
+  return change(authDirPath, async f => {
+    const w = f.workers.find(x => x.name === name)
+    if (!w) return { file: null, out: null }
+    const { slots: _old, ...rest } = w
+    const workers = f.workers.map(x => x === w ? { ...rest, ...(n > 1 ? { slots: n } : {}) } : x)
+    return { file: { ...f, workers }, out: n }
   })
 }
 

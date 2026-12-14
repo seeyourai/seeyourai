@@ -1771,6 +1771,8 @@ export const api = {
   workerUpdate: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/update`, {}),
   /** Install-wide: workers follow this computer's release on their own. Changing it is the owner's. */
   setWorkerAutoUpdate: (enabled: boolean) => postJSON<{ enabled: boolean }>('/api/workers/auto-update', { enabled }),
+  /** How many jobs a worker runs at once (1 to 10). Changing it is the owner's. */
+  setWorkerSlots: (name: string, slots: number) => postJSON<{ slots: number }>(`/api/workers/${encodeURIComponent(name)}/slots`, { slots }),
   workerRestart: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/restart`, {}),
   /** Take a worker paused by a failed self-check out of its pause; it checks again. */
   workerResume: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/resume`, {}),
@@ -1863,6 +1865,9 @@ export interface WorkerInstance {
   nodeId?: string
   createdAt: number
   job: string | null
+  /** How many jobs it runs at once, and how many it has open now (absent from an older computer: one at a time). */
+  slots?: number
+  busy?: number
   connected: boolean
   lastSeen: number | null
   info: WorkerInstanceInfo | null

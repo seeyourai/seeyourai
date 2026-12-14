@@ -1,6 +1,6 @@
 // `seeyourai worker <verb>` (docs/WORKERS.md). Two sides:
 //
-//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
+//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | slots <name> [N] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
 //   on the worker computer:        join [<primary> <code> | '<link>'] | status | start | stop | run | leave
 //
 // Management uses a signed-in dashboard session obtained at the local terminal.
@@ -14,7 +14,7 @@ import { COMMAND_TIMEOUT_MS, commandErrorWords, isCommandFinal, type WorkerComma
 import { inspectLines, parseWorkerInspect } from '../lib/jobs/worker-inspect.ts'
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
-import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
+import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerSlots, WORKER_NAME_RE, workerSlots } from '../lib/jobs/worker-tokens.ts'
 import { LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT, loadLocalJobs } from '../lib/jobs/local-jobs.ts'
 import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from '../lib/jobs/trusted-computers.ts'
 import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
@@ -55,7 +55,7 @@ export interface WorkerCliDeps {
   peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
 }
 
-const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | slots <worker> [1-10] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -149,12 +149,15 @@ async function runPrimaryCommand(
   return r.ok ? r.value : r
 }
 
+/** "2 of 4 slots busy" for a worker that runs several jobs at once; null for one that runs one (its line names the job). */
+export const slotsWords = (busy: number, slots: number): string | null => slots > 1 ? `${Math.min(busy, slots)} of ${slots} slots busy` : null
+
 export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<number> {
   const [verb, ...rest] = args
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
+  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'slots' && rest[1] !== undefined) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
@@ -208,7 +211,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         lines.push('Workers of this computer:', ...f.workers.map(w => {
           const l = live.get(w.name)
           const state = !l || l.lastSeen === null ? 'not heard from yet' : l.connected ? 'connected' : `last seen ${ago(now() - l.lastSeen)}`
-          const bits = [state, l?.jobId ? `job ${l.jobId}` : 'no job', l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null].filter(Boolean)
+          const bits = [state, slotsWords(l?.busy ?? 0, workerSlots(w)) ?? (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null].filter(Boolean)
           const a = auto[w.name]?.enrollment === w.tokenHash ? autoUpdateWords(auto[w.name], e => commandErrorWords(e, w.name)) : null
           return `  ${w.name}  ${bits.join(' · ')}  · since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}${l?.selfCheck ? `  · ${l.selfCheck}` : ''}`
         }))
@@ -264,6 +267,22 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       d.write(verb === 'trust'
         ? `${label} is trusted: its jobs get normal network (setup with no lists, setup and agent any public host over HTTPS, never this computer or its network). Jobs on outside input keep the strict rules. Mark only computers you own.\n`
         : `${label} is no longer trusted: its jobs run with the strict network rules again.\n`)
+      return 0
+    }
+    case 'slots': {
+      // How many jobs a worker runs at once (1 to MAX_WORKER_SLOTS; default 1). No number: show it. A number: the owner, at a terminal.
+      const name = rest[0]?.trim().toLowerCase()
+      const raw = rest[1]
+      const n = raw === undefined ? undefined : /^\d{1,3}$/.test(raw) ? Number(raw) : NaN
+      if (!name || rest.length > 2 || (n !== undefined && Number.isNaN(n))) { d.write(`usage: seeyourai worker slots <worker> [1-${MAX_WORKER_SLOTS}]\n`); return 1 }
+      const w = (await loadWorkers(aDir)).workers.find(x => x.name === name)
+      if (!w) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
+      if (n === undefined) { d.write(`${name} runs ${workerSlots(w)} job${workerSlots(w) === 1 ? '' : 's'} at once.\n`); return 0 }
+      const why = d.ownerCheck ? await d.ownerCheck(`set how many jobs ${name.slice(0, 60)} runs at once`) : 'the owner must run this at a terminal'
+      if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
+      const kept = await setWorkerSlots(aDir, name, n)
+      if (kept === null) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
+      d.write(`${name} runs ${kept} job${kept === 1 ? '' : 's'} at once${kept !== n ? ` (${n} was out of range: 1 to ${MAX_WORKER_SLOTS})` : ''}. It takes effect on the worker's next poll.\n`)
       return 0
     }
     case 'revoke': case 'remove': case 'rm': {

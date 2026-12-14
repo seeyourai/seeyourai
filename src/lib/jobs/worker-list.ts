@@ -16,19 +16,19 @@ export const CONNECTED_MS = 60_000
  */
 export const BRIEFLY_AWAY_MS = 10 * 60_000
 
-export interface WorkerLine { connected: boolean; lastSeen: number | null; jobId: string | null; version: string | null; harnesses: string[]; selfCheck: string | null }
+export interface WorkerLine { connected: boolean; lastSeen: number | null; jobId: string | null; /** Jobs open on it now (live instances left out). */ busy: number; version: string | null; harnesses: string[]; selfCheck: string | null }
 
 const ACTIVE = new Set(['claimed', 'running'])
 
 export async function workerLines(home: string, workers: ReadonlyArray<{ name: string; tokenHash: string }>, now: number): Promise<Map<string, WorkerLine>> {
   const out = new Map<string, WorkerLine>()
-  const jobs: Array<{ id: string; worker: string; status: string; beatAt: number }> = []
+  const jobs: Array<{ id: string; worker: string; status: string; beatAt: number; instance: boolean }> = []
   for (const n of await readdir(jobsDir(home)).catch(() => [] as string[])) {
     const m = /^(j-[a-z0-9]+)\.json$/.exec(n)
     if (!m) continue
     try {
-      const j = JSON.parse(await readFile(join(jobsDir(home), n), 'utf8')) as { worker?: unknown; status?: unknown; beatAt?: unknown; claimedAt?: unknown }
-      if (typeof j.worker === 'string' && typeof j.status === 'string') jobs.push({ id: m[1]!, worker: j.worker, status: j.status, beatAt: typeof j.beatAt === 'number' ? j.beatAt : typeof j.claimedAt === 'number' ? j.claimedAt : 0 })
+      const j = JSON.parse(await readFile(join(jobsDir(home), n), 'utf8')) as { worker?: unknown; status?: unknown; beatAt?: unknown; claimedAt?: unknown; instance?: unknown }
+      if (typeof j.worker === 'string' && typeof j.status === 'string') jobs.push({ id: m[1]!, worker: j.worker, status: j.status, beatAt: typeof j.beatAt === 'number' ? j.beatAt : typeof j.claimedAt === 'number' ? j.claimedAt : 0, instance: typeof j.instance === 'string' })
     } catch { /* torn or unreadable: skip */ }
   }
   const polled = await readSeen(home)
@@ -52,7 +52,7 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
     seen = Math.max(seen, polled[w.tokenHash] ?? 0)
     const active = jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status)).sort((a, b) => b.beatAt - a.beatAt)[0]
     if (active) seen = Math.max(seen, active.beatAt)
-    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, version, harnesses, selfCheck })
+    out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, busy: jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status) && !j.instance).length, version, harnesses, selfCheck })
   }
   return out
 }

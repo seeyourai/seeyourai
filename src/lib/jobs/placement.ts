@@ -7,7 +7,7 @@
 //     when no computer can run the asked one, so the cheapest that satisfies the request wins;
 //   - a computer that is off, full or not connected is never picked while one that can take it now fits; a worker away
 //     only for a moment (heard from lately, or busy with a job) is picked next, and the job waits in its queue for it;
-//   - a worker that fits first (this computer is the brain and portal: heavy work goes to workers), the least busy of them,
+//   - a worker that fits first (this computer is the brain and portal: heavy work goes to workers), the least busy of them (one with a free job slot before one whose slots are all taken),
 //     then by name; this computer only when no worker fits, so an install with no workers runs jobs here as before.
 // No imports of Node: the dashboard uses it too.
 
@@ -42,6 +42,8 @@ export interface PlacementCandidate {
   models?: Partial<Record<JobHarness, readonly string[]>>
   /** Jobs open on it now. */
   busy: number
+  /** How many jobs it runs at once (the owner's setting; absent = 1). A worker with a free slot is free: a job sent there starts at once. */
+  slots?: number
   /** The billable pool for each tool, shared by computers signed in to the same account. */
   planIds?: Partial<Record<JobHarness, string>>
   /** Tools installed there whose usage meter shows no credit left, each with its short reason ("out of credit", "limit reached, back Dec 15 22:34"). A tool not listed is available or its meter is unknown. */
@@ -118,8 +120,10 @@ export function ladder(tier: Tier): Tier[] {
 const has = (c: PlacementCandidate, h: JobHarness, model: string | null): boolean =>
   c.harnesses.includes(h) && (!model || !c.models?.[h] || c.models[h]!.includes(model))
 const credit = (c: PlacementCandidate, h: JobHarness): boolean => !c.outOfCredit?.[h]
+/** Every slot is taken: a job sent there waits behind another. */
+const full = (c: PlacementCandidate): boolean => c.busy >= (c.slots ?? 1)
 const computerOrder = (a: PlacementCandidate, b: PlacementCandidate) =>
-  Number(!!a.local) - Number(!!b.local) || a.busy - b.busy || a.computer.localeCompare(b.computer)
+  Number(!!a.local) - Number(!!b.local) || Number(full(a)) - Number(full(b)) || a.busy / (a.slots ?? 1) - b.busy / (b.slots ?? 1) || a.busy - b.busy || a.computer.localeCompare(b.computer)
 
 const named = (h: JobHarness) => HARNESS_NAMES[h]
 /** The short name a fallback sentence uses: "Codex plan used up, using Grok". */

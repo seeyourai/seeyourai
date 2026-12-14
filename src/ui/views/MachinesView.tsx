@@ -329,8 +329,10 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
         )}
         <div className="small muted mt-1.5">
           {worker.connected ? 'Connected' : worker.lastSeen ? `Last seen ${relative(new Date(worker.lastSeen).toISOString())}` : 'Waiting for worker'}
-          {worker.job && <> · running job <span className="mono-sm">{worker.job}</span></>}
+          {worker.job && (worker.slots ?? 1) <= 1 && <> · running job <span className="mono-sm">{worker.job}</span></>}
+          {(worker.slots ?? 1) > 1 && <> · <span data-testid="worker-slots-busy">{workerSlotsBusy(worker)}</span></>}
         </div>
+        <WorkerSlotsRow worker={worker} isOwner={isOwner} onChanged={onChanged} />
         {info ? (
           <div className="mt-2.5 flex flex-col gap-1.5 text-xs text-dim">
             <div className="mono-sm flex flex-wrap gap-x-3 gap-y-1">
@@ -572,6 +574,36 @@ export function LocalJobsPanel() {
 }
 
 /** Install-wide: do the workers follow this computer's release on their own? The owner changes it. */
+/** "2 of 4 slots busy" for a worker that runs several jobs at once; empty for one that runs one. */
+export const workerSlotsBusy = (w: Pick<WorkerInstance, 'slots' | 'busy'>): string => `${Math.min(w.busy ?? 0, w.slots ?? 1)} of ${w.slots ?? 1} slots busy`
+
+/** How many jobs a worker runs at once, 1 to 10: a number the owner picks (anyone else just reads it). */
+function WorkerSlotsRow({ worker, isOwner, onChanged }: { worker: WorkerInstance; isOwner: boolean; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (worker.slots === undefined) return null // an older computer does not know of slots
+  const change = async (n: number) => {
+    setBusy(true)
+    setError(null)
+    try { await api.setWorkerSlots(worker.name, n); onChanged() }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  return (
+    <div className="small muted mt-1.5" data-testid="worker-slots">
+      <label className="row gap-2">
+        Jobs at once
+        <select className="min-h-11 rounded-md border border-line bg-transparent px-2" aria-label={`Jobs ${worker.name} runs at once`} data-testid="worker-slots-select"
+          disabled={busy || !isOwner} value={worker.slots} onChange={e => void change(Number(e.target.value))}>
+          {Array.from({ length: 10 }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
+        </select>
+        {!isOwner && <span className="tiny faint">Only the owner can change this.</span>}
+      </label>
+      {error && <div role="status" className="tiny mt-1 text-err">{error}</div>}
+    </div>
+  )
+}
+
 function WorkerAutoUpdateRow({ enabled, isOwner, onChanged }: { enabled: boolean; isOwner: boolean; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
