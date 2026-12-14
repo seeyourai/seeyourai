@@ -1,6 +1,7 @@
 // One run, opened from a row of Runs: its state, computer and time, the result, the event log (live while it
 // runs), the questions it asked (each with an Answer box), a Say box for a job that reads messages, Cancel, and
-// for a repo job whose commits came back the `seeyourai job fetch` command to copy. The browser never writes
+// for a repo job whose commits came back the `seeyourai job fetch` command to copy, and the files it brought back (pictures and
+// videos shown, everything a download). The browser never writes
 // a checkout: fetching is the owner's own command at their terminal. Same routes the CLI uses (commands/job-routes.ts).
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -9,7 +10,8 @@ import { usePoll } from '../hooks.ts'
 import { Link } from './bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
 import { copyText } from '../copy-text.ts'
-import { canSay, cloneLastReply, commitsWords, eventText, fetchCommandFor, jobEnded, openQuestions } from '../job-detail.ts'
+import { canSay, cloneLastReply, commitsWords, eventText, fetchCommandFor, jobEnded, jobFileUrl, openQuestions } from '../job-detail.ts'
+import { filesFetchCommand, filesWords, shownKind, sizeWords } from '../../lib/jobs/job-output-words.ts'
 import { computerLabel, withRunRecord } from '../../lib/jobs/run-record.ts'
 import { cloneHref } from '../clones.ts'
 import { awayLine, runDuration, runLine, runState } from '../run-rows.ts'
@@ -73,6 +75,51 @@ function FetchCommand({ job, copy }: { job: JobFull; copy: JobDetailActions['cop
   )
 }
 
+/**
+ * The files a job brought back. Pictures and videos (the short list in lib/jobs/job-output-words.ts) are shown, each from the
+ * dashboard's own file route, which serves nothing else as itself; every file has a download link, and the command that copies
+ * them all is there to copy. What was left out is said, with why.
+ */
+function FilesBlock({ job, copy }: { job: JobFull; copy: JobDetailActions['copy'] }) {
+  const files = job.files ?? []
+  const [copied, setCopied] = useState(false)
+  const cmd = filesFetchCommand(job.id)
+  return (
+    <Block title="Files" testid="job-files">
+      {files.length > 0 && <p className="m-0 text-sm">{filesWords(files.length)} came back. They came from another computer: pictures and videos are shown here, everything else is a download.</p>}
+      {job.filesExpired && files.length === 0 && <p className="m-0 text-sm text-warn">Its files were kept two weeks and have been removed.</p>}
+      {files.map(f => {
+        const kind = shownKind(f.name)
+        const src = jobFileUrl(job.id, f.name)
+        return (
+          <div key={f.name} className="flex flex-col gap-1.5 rounded-lg border border-line p-2.5" data-testid={`job-file-${f.name}`}>
+            {kind === 'image' && <img src={src} alt={f.name} loading="lazy" className="max-h-72 max-w-full self-start rounded-md" data-testid="job-file-image" />}
+            {kind === 'video' && <video src={src} controls preload="metadata" className="max-h-72 max-w-full self-start rounded-md" data-testid="job-file-video" />}
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="font-mono [overflow-wrap:anywhere]">{f.name}</span>
+              <span className="text-xs text-muted-foreground">{f.type} · {sizeWords(f.bytes)}</span>
+              <a className="linkish text-xs" href={jobFileUrl(job.id, f.name, true)} download={f.name} data-testid="job-file-download">Download</a>
+            </div>
+          </div>
+        )
+      })}
+      {files.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <pre className="m-0 overflow-x-auto rounded-lg bg-muted p-2.5 text-xs" data-testid="job-files-command"><code>{cmd}</code></pre>
+          <Button type="button" variant="outline" size="sm" className="self-start" data-testid="job-files-copy"
+            onClick={async () => { await copy(cmd); setCopied(true); setTimeout(() => setCopied(false), 1500) }}>{copied ? 'Copied' : 'Copy command'}</Button>
+        </div>
+      )}
+      {(job.filesLeft ?? []).length > 0 && (
+        <div className="flex flex-col gap-0.5" data-testid="job-files-left">
+          <p className="m-0 text-xs font-semibold text-warn">Left out</p>
+          {job.filesLeft!.map((l, i) => <p key={i} className="m-0 text-xs text-warn [overflow-wrap:anywhere]"><span className="font-mono">{l.name}</span>: {l.why}</p>)}
+        </div>
+      )}
+    </Block>
+  )
+}
+
 /** The view from known data (the tests and the pictures draw it the same way). */
 export function JobDetailView({ job: raw, events, actions, now = Date.now(), lastReply }: { job: JobFull; events: JobEventView[]; actions: JobDetailActions; now?: number; /** A clone: when it last replied (ms); null/absent = no reply yet. */ lastReply?: number | null }) {
   const job = withRunRecord(raw) as JobFull
@@ -121,6 +168,8 @@ export function JobDetailView({ job: raw, events, actions, now = Date.now(), las
         : job.commitsLost || job.bundleExpired
           ? <Block title="Commits" testid="job-commits"><p className="m-0 text-sm text-warn">{job.bundleExpired ? 'Its commits were kept two weeks and have been removed.' : job.commitsLost}</p></Block>
           : null}
+
+      {(job.files?.length || job.filesLeft?.length || job.filesExpired) ? <FilesBlock job={job} copy={actions.copy} /> : null}
 
       {clone
         ? (

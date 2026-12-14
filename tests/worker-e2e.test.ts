@@ -121,6 +121,7 @@ const world: {
   report: { package?: Report; repo?: Report; steer?: Report }
   packageJob: string; repoJob: string
   packageStatus: string; repoStatus: string
+  files?: { code: number; out: string; notes: string; clipBytes: number }
   packageLogs: string; repoLogs: string
   cardNotes: Record<string, string>
   setupError?: string
@@ -250,6 +251,12 @@ beforeAll(async () => {
     // 2) the repo job (the package too, laid out outside the checkout).
     world.repoJob = await submit(['--bot', 'helperbot', '--card', cardRepo, '--repo', `http://127.0.0.1:${gitServer.port}/app.git`, '--ref', 'main', 'MODE:repo run git in your checkout'])
     world.repoStatus = await waitFor(world.repoJob, finished, 60_000)
+
+    // 2a) and the files it left, sent on the real signed worker call.
+    out.length = 0
+    const filesInto = join(root, 'files-back')
+    const filesCode = await cli(['fetch', world.repoJob, '--files', filesInto])
+    world.files = { code: filesCode, out: out.join(''), notes: await readFile(join(filesInto, 'notes.txt'), 'utf8').catch(() => ''), clipBytes: (await readFile(join(filesInto, 'clip.mp4')).catch(() => Buffer.alloc(0))).length }
 
     // 2b) the job's commits come back: a checkout of the repo, `job fetch`, and the same SHAs land as job/<id>.
     if (HAS_SANDBOX) {
@@ -459,6 +466,15 @@ describe('1. what reached the job from the agent (package)', () => {
   })
 })
 
+describe('1c. files a job leaves come back with it', () => {
+  test('over the real signed worker call, a 9 MB one too; listed in the status, and never in the commits', () => {
+    expect(world.files).toMatchObject({ code: 0, notes: 'the latch is fixed\n', clipBytes: 9 * 1024 * 1024 })
+    expect(world.repoStatus).toContain('2 files came back')
+    expect(world.repoStatus).toContain('clip.mp4  video/mp4  9.0 MB')
+    expect(world.repoStatus).not.toContain('.seeyourai-files')
+  })
+})
+
 describe('1b. a job WITH a repo gets the package too, outside the checkout', () => {
   const files = () => (world.report.repo?.packageFiles ?? {}) as Record<string, string>
   test('the instructions, skills, notes and card reached the repo job', () => {
@@ -474,8 +490,8 @@ describe('1b. a job WITH a repo gets the package too, outside the checkout', () 
     const cwd = get<string>(world.report.repo, 'cwd')!
     const pkg = get<string>(world.report.repo, 'packageDir')!
     expect(pkg.startsWith(`${cwd}/`)).toBe(false)
-    // The job's own temp folder (JOB_TMP_NAME) is in the job folder by design and git-ignored; nothing of the package is.
-    expect(get<string[]>(world.report.repo, 'cwdFiles')!.filter(f => !f.startsWith(`${JOB_TMP_NAME}/`)).sort()).toEqual(['latch.txt'])
+    // The job's own temp folder (JOB_TMP_NAME) and the folder for files it brings back are in the job folder by design and git-ignored; nothing of the package is.
+    expect(get<string[]>(world.report.repo, 'cwdFiles')!.filter(f => !f.startsWith(`${JOB_TMP_NAME}/`)).sort()).toEqual(['.seeyourai-files/.gitignore', 'latch.txt'])
     expect(get<string[]>(world.report.repo, 'loadFlags')).toContain('--plugin-dir')
     expect(world.repoLogs).toMatch(/outside the repo checkout/)
   })

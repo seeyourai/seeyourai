@@ -116,6 +116,10 @@ export interface JobFull extends RunRecordJob {
   commitsLost?: string
   diffStat?: DiffStat
   bundleExpired?: true
+  /** Files it brought back (lib/jobs/job-output-words.ts), what was left out, and whether they were removed after their keeping time. */
+  files?: { name: string; type: string; bytes: number; at: number }[]
+  filesLeft?: { name: string; why: string }[]
+  filesExpired?: true
 }
 /** One line of a job's event log. */
 export type JobEventView = { type: 'text' | 'tool' | 'progress' | 'note' | 'error'; text: string } | { type: 'link'; url: string; label?: string }

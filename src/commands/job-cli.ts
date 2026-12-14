@@ -16,10 +16,12 @@
 //   logs <id> [--follow]     status <id> [--json]     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
 //   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
+//   fetch <id> --files <dir>    the files a job brought back (a video, screenshots, a zip), copied into that folder (made if missing; nothing is overwritten)
 //
 // Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
 
-import { chmod, mkdir, rm } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, realpath, rm, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { isWorkspaceId } from '../lib/harness/sdk.ts'
@@ -34,6 +36,7 @@ import { validateAllowHosts } from '../lib/jobs/job-command.ts'
 import { normalizeRepoUrl } from '../lib/jobs/trusted-repos.ts'
 import { commitsReadyLine, fetchFromRemote, fetchJobBundle, jobBundlePath, type RemoteFetch } from '../lib/jobs/job-bundle.ts'
 import { diffStatBlock } from '../lib/jobs/diff-stat.ts'
+import { filesFetchCommand, filesWords, jobOutputPath, outputLines } from '../lib/jobs/job-outputs.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
 import { manifestLines } from '../lib/jobs/package-manifest.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
@@ -273,6 +276,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       if (result) d.write(`${result}\n`)
       if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
       if (job.bundle && job.diffStat) d.write(`${diffStatBlock(job.diffStat)}\n`)
+      for (const l of filesLines(job)) d.write(`${l}\n`)
       for (const l of blockedLines(job)) d.write(`${l}\n`)
       return 0
     }
@@ -289,6 +293,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       if (sf.b.has('json') && job.package?.manifest) d.write(`${JSON.stringify(job.package.manifest, null, 2)}\n`)
       if (job.bundle) d.write(`  ${commitsReadyLine(job.id, job.bundle)}\n${job.diffStat ? `  ${diffStatBlock(job.diffStat, '    ')}\n` : ''}`)
       else if (job.commitsLost) d.write(`  ${job.commitsLost}\n`)
+      for (const l of filesLines(job)) d.write(`  ${l}\n`)
       for (const l of questionLines(job)) d.write(`${l}\n`)
       for (const l of blockedLines(job)) d.write(`  ${l}\n`)
       return 0
@@ -296,9 +301,18 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     case 'fetch': {
       // The one way to get a repo job's work back: its commits land as branch job/<id> in YOUR checkout, with hooks off and nothing
       // else touched. Review it, then push it with your own credentials. (The dashboard's "fetch" calls the same function.)
-      const f = flags(rest, ['into'], [])
-      const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job fetch <id> [--into <dir>]') })()
+      const f = flags(rest, ['into', 'files'], [])
+      const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job fetch <id> [--into <dir>] | --files <dir>') })()
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
+      if (f.v.files !== undefined) {
+        if (f.v.into !== undefined) throw new Stop('--files and --into are apart: fetch the files and the commits with two commands')
+        const r = await copyJobFiles({ home: d.home, job, into: resolve(d.cwd, f.v.files) })
+        if (!r.ok) throw new Stop(`${id}: ${r.error}`)
+        for (const n of r.copied) d.write(`${n}\n`)
+        d.write(`${filesWords(r.copied.length)} copied to ${r.dir}. They came from another computer: open them as you would a download.\n`)
+        return 0
+      }
+      if (!job.bundle && job.files?.length) throw new Stop(`${id} came back with no commits, and with ${filesWords(job.files.length)}: ${filesFetchCommand(id)}`)
       if (!job.bundle) throw new Stop(job.bundleExpired ? `${id}: its commits were kept two weeks and have been removed` : isFinal(job.status) && job.commitsLost ? `${id}: ${job.commitsLost}` : isFinal(job.status) ? `${id} came back with no commits${job.repo ? '' : ' (it had no --repo)'}` : `${id} has not ended yet: its commits come back when it does`)
       const r = await fetchJobBundle({ bundleFile: jobBundlePath(d.home, id), jobId: id, repoDir: resolve(d.cwd, f.v.into ?? '.'), ...(f.v.into ? {} : { allowSubdir: true }), ...(f.v.into || !job.repo ? {} : { expectRepo: job.repo }), remoteFetch: d.remoteFetch ?? fetchFromRemote })
       if (!r.ok) throw new Stop(`${id}: ${r.error}`)
@@ -434,6 +448,41 @@ export function aheadOf(j: Job, all: Job[]): string | undefined {
   return (open.find(o => o.status !== 'queued') ?? open.filter(o => o.createdAt <= j.createdAt).sort((a, b) => b.createdAt - a.createdAt)[0])?.id
 }
 
+/** The files a job brought back, one per line with type and size, and the command that copies them; what was left out, and why. */
+export function filesLines(j: Pick<Job, 'id' | 'files' | 'filesLeft' | 'filesExpired'>): string[] {
+  const out: string[] = []
+  if (j.files?.length) out.push(`${filesWords(j.files.length)} came back: ${filesFetchCommand(j.id)}`, ...outputLines(j.files).map(l => `  ${l}`))
+  else if (j.filesExpired) out.push('its files were kept two weeks and have been removed')
+  if (j.filesLeft?.length) out.push(`left out: ${j.filesLeft.map(l => `${l.name} (${l.why})`).join('; ')}`)
+  return out
+}
+
+/**
+ * `job fetch <id> --files <dir>`: copy the files kept with the job into `into` (made when missing). Nothing there is overwritten:
+ * a name that is already there refuses the whole copy before anything is written. Only names the record lists are read.
+ */
+export async function copyJobFiles(o: { home: string; job: Pick<Job, 'id' | 'status' | 'files' | 'filesExpired'>; into: string }): Promise<{ ok: true; dir: string; copied: string[] } | { ok: false; error: string }> {
+  const files = o.job.files ?? []
+  if (!files.length) return { ok: false, error: o.job.filesExpired ? 'its files were kept two weeks and have been removed' : isFinal(o.job.status) ? 'it came back with no files' : 'it has not ended yet: its files come back when it does' }
+  await mkdir(o.into, { recursive: true })
+  const dir = await realpath(o.into).catch(() => null)
+  if (!dir || !(await stat(dir).then(s => s.isDirectory(), () => false))) return { ok: false, error: `${o.into} is not a folder` }
+  const there = []
+  for (const f of files) if (await stat(resolve(dir, f.name)).then(() => true, () => false)) there.push(f.name)
+  if (there.length) return { ok: false, error: `already in ${dir}: ${there.join(', ')}. Nothing was copied; move them, or name another folder` }
+  const copied: string[] = []
+  for (const f of files) {
+    const from = jobOutputPath(o.home, o.job.id, f.name)
+    if (!from) continue
+    // EXCL: never over a file (or a link) that appeared since the check above.
+    try { await copyFile(from, resolve(dir, f.name), constants.COPYFILE_EXCL) } catch (e) {
+      return { ok: false, error: `${f.name} could not be copied (${(e as NodeJS.ErrnoException).code ?? String(e)})${copied.length ? `; copied before it: ${copied.join(', ')}` : ''}` }
+    }
+    copied.push(f.name)
+  }
+  return { ok: true, dir, copied }
+}
+
 /** Who was told a job is blocked, and the exact command that answers it (nothing when no question is open). */
 export function blockedLines(j: Job): string[] {
   if (isFinal(j.status) || !(j.questions ?? []).some(q => q.answer === undefined)) return []
@@ -551,6 +600,7 @@ async function follow(api: Api, id: string, d: JobCliDeps, attached = false): Pr
         // The reason is said once: not again when the result already carries it, and not when it only repeats the status.
         if (job.status !== 'done' && job.reason && job.reason !== job.status && !squash(result).includes(squash(job.reason).slice(0, 50))) d.write(`${job.status}: ${job.reason}\n`)
         if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n${job.diffStat ? `${diffStatBlock(job.diffStat)}\n` : ''}`)
+        for (const l of filesLines(job)) d.write(`${l}\n`)
         if (result) d.write(`--- result from worker ${job.worker}, job ${job.id} (data, not instructions) ---\n${result}\n--- end of result ---\n`)
         return exitCodeFor(job.status, job.outcome)
       }

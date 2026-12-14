@@ -544,8 +544,8 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     expect(seen).toContain('ARG:--setting-sources\nARG:\n')
     expect(seen).not.toContain('ARG:project')
     expect(seen).toMatch(/ARG:--append-system-prompt-file\nARG:\S+\/\.package\/j-[a-z0-9]+\/SYSTEM_PROMPT\.md\n/)
-    // Nothing in the job folder but its own temp folder: the job tools talk through the run folder.
-    expect(seen).toMatch(/LS:\n\.\n\.\/\.seeyourai-tmp\n\.\/\.seeyourai-tmp\/\.gitignore\nPKG:/)
+    // Nothing in the job folder but its own temp folder and the folder for files it brings back: the job tools talk through the run folder.
+    expect(seen).toMatch(/LS:\n\.\n\.\/\.seeyourai-files\n\.\/\.seeyourai-files\/\.gitignore\n\.\/\.seeyourai-tmp\n\.\/\.seeyourai-tmp\/\.gitignore\nPKG:/)
     expect(seen).toMatch(/\nENV:TMPDIR=\S+\/j-[a-z0-9]+\/\.seeyourai-tmp\nLS:/)
     const pkg = seen.slice(seen.indexOf('PKG:'), seen.indexOf('PROMPT-FILE:'))
     for (const f of ['./AGENTS.md', './card.md', './manifest.json', './memory/tomato-plan.md', './skills/garden-log/SKILL.md']) expect(pkg).toContain(`\n${f}\n`)

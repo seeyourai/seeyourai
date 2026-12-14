@@ -60,6 +60,7 @@ import { saveInboxFiles } from '../lib/jobs/inbox-files.ts'
 import type { InboxFile } from '../lib/jobs/job-files.ts'
 import { findUnsavedWork, unsavedWorkWords } from '../lib/jobs/unsaved-work.ts'
 import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
+import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTaskLine, type OutputLeftOut } from '../lib/jobs/job-outputs.ts'
 import { trackJob, JOB_TAG_ENV } from '../lib/jobs/job-sweep.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { withMachineLock } from '../lib/system/machine-lock.ts'
@@ -599,11 +600,13 @@ function oneLine(s: string, max = 140): string {
 export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
   report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
-  finish(body: { status: string; result: string; billing?: 'plan' | 'api-key'; reason?: string; commitsLost?: string; diffStat?: DiffStat; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
+  finish(body: { status: string; result: string; billing?: 'plan' | 'api-key'; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** A repo job's commits (a git bundle file, lib/jobs/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
   sendBundle?(b: { file: string; commits: number }): Promise<{ ok: true } | { ok: false; error: string }>
+  /** One file the job brings back (lib/jobs/job-outputs.ts), sent before the end; the primary checks it again and keeps it with the job. */
+  sendFile?(f: { name: string; data: Buffer }): Promise<{ ok: true } | { ok: false; error: string }>
   /** One call of the job's tool server (lib/jobs/job-tools.ts), sent to the primary with the job's key. */
   tool?(call: unknown): Promise<ToolResult>
   /** A live instance's inbox: messages after number `after` (waiting up to `waitS`), or `ended` when the primary says the instance is over. Only an instance job has one. */
@@ -641,6 +644,8 @@ export interface WorkerJobPayload {
   instance?: string
   /** An ordinary Claude Code job whose inbox the primary will fill (`job say`): its input stays open, and its end closes it. */
   steerable?: boolean
+  /** The primary keeps files the job brings back (lib/jobs/job-outputs.ts): make the folder, tell the job, send them at the end. Absent (an older primary) = none. */
+  files?: true
 }
 
 /** `seeyourai worker run`: ask for work, run it, report, until revoked or stopped. */
@@ -783,7 +788,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; files?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -837,6 +842,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         ...(typeof j.agent === 'string' ? { agent: j.agent } : {}),
         ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
         ...(j.steerable === true ? { steerable: true } : {}),
+        ...(j.files === true ? { files: true as const } : {}),
       }
       const run: Promise<void> = (async () => {
         let out: Awaited<ReturnType<typeof runJob>>
@@ -997,6 +1003,12 @@ function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDep
     sendBundle: async b => {
       const data = await readFile(b.file)
       const res = await f(`${base}/bundle`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey, 'x-commits': String(b.commits) }, body: data, signal: AbortSignal.timeout(5 * 60_000) })
+      if (res.ok) return { ok: true }
+      const j = (await res.json().catch(() => null)) as { error?: unknown } | null
+      return { ok: false, error: typeof j?.error === 'string' ? j.error : `the primary answered ${res.status}` }
+    },
+    sendFile: async file => {
+      const res = await f(`${base}/file?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey }, body: file.data, signal: AbortSignal.timeout(5 * 60_000) })
       if (res.ok) return { ok: true }
       const j = (await res.json().catch(() => null)) as { error?: unknown } | null
       return { ok: false, error: typeof j?.error === 'string' ? j.error : `the primary answered ${res.status}` }
@@ -1426,6 +1438,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The job's own temp folder lives in the checkout. The probe uses the job sandbox settings,
     // before adding the SDK's API-key helper.
     const tmpDir = await makeJobTmpDir(dir)
+    // The folder for files the job brings back, when the primary keeps them (an older one does not say so, and the job is not told).
+    const outputs = job.files === true && !persistent && !!link.sendFile
+    if (outputs) await makeOutputDir(dir)
     // Only a trusted computer's browser job got anything widened, so only it is checked; elsewhere the job runs as before.
     if (browser && job.trustedComputer === true) {
       await writeFileAtomic(settingsFile, JSON.stringify(settings, null, 2), { mode: 0o600 })
@@ -1489,7 +1504,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
     // A web job with no agent package (whose instructions say it) is told in its task that what the web returns is data.
     // So is a clone that has web search from its computer's trust: its package was built without --web, so it does not say it.
-    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, job.prompt]
+    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, outputs ? outputsTaskLine() : undefined, job.prompt]
       .filter((part): part is string => part !== undefined).join('\n\n')
     const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
@@ -1797,6 +1812,20 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (made.kind === 'ok' && sent?.ok && made.stat) diffStat = made.stat
       }
       if (commitsLost) { log(`job ${job.id}: ${commitsLost}`); queue.push({ type: 'progress', text: commitsLost.slice(0, 500) }); await flush() }
+      // The files it left in its files folder: read here (outside the sandbox, the job is over), each sent before the end.
+      let filesLeft: OutputLeftOut[] | undefined
+      if (outputs) {
+        const got = await collectOutputs(dir).catch(e => ({ files: [], left: [{ name: OUTPUT_DIR_NAME, why: `it could not be read (${e instanceof Error ? e.message : String(e)})` }] }))
+        const left = [...got.left]
+        let sent = 0
+        for (const f of got.files) {
+          const r = await link.sendFile!({ name: f.name, data: f.data }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
+          if (r.ok) sent++
+          else left.push({ name: f.name, why: `the primary did not take it: ${r.error}` })
+        }
+        if (sent || left.length) log(`job ${job.id}: ${sent} file(s) sent${left.length ? `, ${left.length} left out` : ''}`)
+        if (left.length) filesLeft = left.slice(0, MAX_LEFT_OUT).map(l => ({ name: l.name, why: redactSecrets(l.why, [secret]).slice(0, 200) }))
+      }
       const result = redactSecrets((persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' && !killedFor ? failMsg : '')) + commitsNote, [secret])
       // The reason shown on the run row: only our own words (never what the model wrote), one short line.
       const stderrLine = oneLine(redactSecrets(tail.split('\n').filter(l => l.trim()).at(-1) ?? '', [secret]), 100)
@@ -1811,7 +1840,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : hasOutput ? `${harness} reported that the job failed`
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      await link.finish({ status, result, ...(jobBilling ? { billing: jobBilling } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
+      await link.finish({ status, result, ...(jobBilling ? { billing: jobBilling } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
         .catch(e => log(`job ${job.id}: could not report the end (${e instanceof Error ? e.message : String(e)})`))
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }

@@ -5,6 +5,7 @@
 import { computerLabel, displayStatus, harnessBillingLabel } from './run-record.ts'
 import { isFinal, type Job, type JobEvent } from './job-store.ts'
 import { diffStatSummary } from './diff-stat.ts'
+import { filesFetchCommand, kindsWords, sizeWords } from './job-outputs.ts'
 
 /** Quiet from 21:30 to 07:00, local time. A notice that falls in them is held and joined into one morning summary. */
 export const QUIET_FROM_MIN = 21 * 60 + 30
@@ -86,7 +87,12 @@ export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; even
   const took = minutesWords((job.endedAt ?? job.createdAt) - (job.startedAt ?? job.claimedAt ?? job.createdAt))
   const where = `(job on ${computerLabel(job.worker)}, ${harnessBillingLabel(job)}, ${took})`
   // What its commits changed, in our own numbers only (no file names: those are the job's words): "Commits: 3 files changed, +120 -14."
-  const changed = job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : ''
+  // The files it brought back, in counts by kind and size only (their names are the job's words, and a chat app links a name like
+  // "example.com"): "Files: 3 (2 images, 1 video, 4.2 MB), on the job's page or with seeyourai job fetch j-x --files <folder>."
+  const files = job.files?.length
+    ? ` Files: ${job.files.length} (${kindsWords(job.files)}, ${sizeWords(job.files.reduce((n, f) => n + f.bytes, 0))}), on the job's page or with ${filesFetchCommand(job.id)}.`
+    : ''
+  const changed = (job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : '') + files
   switch (kind) {
     case 'pr': {
       const pr = prOf(o.events, job.repo)!

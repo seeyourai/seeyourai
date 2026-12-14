@@ -93,6 +93,11 @@ if (mode !== 'steer') {
   report.mcpServers = Object.keys(mcp0.mcpServers ?? {})
   report.mcpConfigText = after('--mcp-config') ?? ''
   report.cwdFiles = Object.keys(walk(cwd))
+  // Files it brings back: a small one, and one over the 8 MB every other worker call may carry.
+  if (existsSync(join(cwd, '.seeyourai-files'))) {
+    writeFileSync(join(cwd, '.seeyourai-files', 'notes.txt'), 'the latch is fixed\n')
+    writeFileSync(join(cwd, '.seeyourai-files', 'clip.mp4'), Buffer.alloc(9 * 1024 * 1024, 7))
+  }
 }
 
 if (mode === 'package') {

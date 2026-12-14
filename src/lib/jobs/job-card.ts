@@ -10,6 +10,7 @@ import type { BoardAction } from '../bot/board-model.ts'
 import { displayStatus, harnessBillingLabel } from './run-record.ts'
 import { isFinal, type Job, type JobCard, type JobEvent } from './job-store.ts'
 import { diffStatBlock } from './diff-stat.ts'
+import { filesFetchCommand, outputLines } from './job-outputs.ts'
 
 /** At most one note a minute from a job's progress; what comes in between is joined into the next. */
 export const NOTE_EVERY_MS = 60_000
@@ -79,7 +80,10 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
     const result = job.result ? `\n\n${firstLines(job.result)}` : ''
     // What its commits changed, worked out by the worker (lib/jobs/diff-stat.ts): counts and the biggest files, never contents.
     const changed = job.diffStat ? `\n\nCommits: ${diffStatBlock(job.diffStat)}` : ''
-    actions.push({ action: 'note', id, text: `${head} (${harnessBillingLabel(job)})${next.started ? '' : starter}${result}${changed}\n\nFull log: seeyourai job logs ${job.id}` })
+    // The files it brought back (lib/jobs/job-outputs.ts): name, type and size each, and the command that copies them.
+    const files = job.files?.length ? `\n\nFiles (${job.files.length}), on the job's page or with ${filesFetchCommand(job.id)}:\n${outputLines(job.files).join('\n')}` : ''
+    const left = job.filesLeft?.length ? `\n\nFiles left out: ${job.filesLeft.map(l => `${l.name} (${l.why})`).join('; ')}` : ''
+    actions.push({ action: 'note', id, text: `${head} (${harnessBillingLabel(job)})${next.started ? '' : starter}${result}${changed}${files}${left}\n\nFull log: seeyourai job logs ${job.id}` })
     next.closed = true
     next.written = events.length
   }
