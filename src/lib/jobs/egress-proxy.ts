@@ -45,7 +45,9 @@ export interface EgressProxy {
 /** The most entries `refused` and `reached` keep each. */
 export const MAX_LOG = 200
 const MAX_HEAD = 8 * 1024
-const MAX_OPEN = 64
+/** The most connections held at once, both sides counted (a tunnel is two). An install keeps dozens open to its registry
+ *  while it fetches from another host, so this is well above that; it only bounds a job that loops. */
+export const MAX_OPEN = 512
 const IDLE_MS = 5 * 60_000
 const CONNECT_MS = 10_000
 /** The most of a ClientHello the proxy holds before deciding (a real one is well under this). */
@@ -182,6 +184,8 @@ export async function startEgressProxy(o: {
   dial?: Dial
   /** Is this address one of this computer's own (its interfaces)? Default: job-caller.ts isOwnAddress. Tests give their own. */
   ownAddress?: (address: string) => boolean
+  /** Connections held at once (default MAX_OPEN). Tests give a small one. */
+  maxOpen?: number
   onEvent?: (line: string) => void
 }): Promise<EgressProxy> {
   if (o.anyHost && o.hosts.length) throw new Error('an any-host proxy takes no host list')
@@ -208,8 +212,15 @@ export async function startEgressProxy(o: {
     sock.end(`HTTP/1.1 ${status}\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nrefused by the job's setup proxy: ${why}\n`)
   }
 
+  let toldFull = false
   const handle = (sock: Socket) => {
-    if (open.size >= MAX_OPEN) { sock.destroy(); return }
+    if (open.size >= (o.maxOpen ?? MAX_OPEN)) {
+      // Said, not silent: the install only sees a closed connection. Not a refusal: nothing was asked for yet.
+      if (!toldFull) { toldFull = true; o.onEvent?.(`too many connections at once (over ${o.maxOpen ?? MAX_OPEN}): some were closed`) }
+      sock.on('error', () => {})
+      sock.end('HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\n\r\n', () => sock.destroy())
+      return
+    }
     open.add(sock)
     sock.on('close', () => open.delete(sock))
     sock.on('error', () => {})
