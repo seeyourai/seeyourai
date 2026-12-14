@@ -19,6 +19,7 @@ import { join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { archiveFilesSync } from '../core/segments.ts'
 import { recentUse, recentUseText, type RecentUseSpan } from './plan-recent.ts'
+import { pacePerDay, pacePerDayWords, type PacePerDay } from './plan-pace.ts'
 
 export const RETENTION_DAYS = 60
 /** An unchanged meter is written again after this long, so the history shows it was still watched. */
@@ -44,6 +45,7 @@ export interface MeterSample {
 
 export const meterFile = (home: string): string => join(home, 'usage', 'plan-meter.jsonl')
 
+const ms = (iso: string): number => Date.parse(iso)
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
 function parseLine(line: string): MeterSample | null {
@@ -130,6 +132,27 @@ function lastSample(live: string, account: string, computer: string): MeterSampl
   }
   const newest = archiveFilesSync(live).at(-1)
   return newest ? lastOf(newest, account, computer) : null
+}
+
+/** Two reset times are the same one when they differ by less than this (the API's own sub-second jitter). */
+export const RESET_JITTER_MS = 5_000
+
+const sameReset = (a: string, b: string): boolean => Math.abs(ms(a) - ms(b)) < RESET_JITTER_MS
+
+/**
+ * True when `next` cannot belong to the account whose newest sample is `last`: its reset time differs and the
+ * window `last` described had not ended yet at `next`'s time. A genuine weekly reset (the old window is over)
+ * is not a contradiction. Samples without a reset time say nothing.
+ */
+export function contradicts(last: MeterSample | null, next: MeterSample): boolean {
+  if (!last?.sevenDayResetsAt || !next.sevenDayResetsAt) return false
+  if (!Number.isFinite(ms(last.sevenDayResetsAt)) || !Number.isFinite(ms(next.sevenDayResetsAt))) return false
+  return !sameReset(last.sevenDayResetsAt, next.sevenDayResetsAt) && ms(next.at) < ms(last.sevenDayResetsAt) - RESET_JITTER_MS
+}
+
+/** The newest recorded sample of `account` on `computer` (live file tail, else the newest archive). */
+export function lastRecorded(home: string, account: string, computer: string): MeterSample | null {
+  return lastSample(meterFile(home), account, computer)
 }
 
 /** True when `next` says nothing the last line did not, and that line is not yet old. */
@@ -324,7 +347,10 @@ export interface Calibration {
 
 export interface AccountReport {
   account: string
+  /** Computers signed in to this account NOW: each one's newest sample is under it. */
   computers: string[]
+  /** When a computer switched to this account (its first sample here after another account), last 7 days. */
+  switches: { at: string; computer: string }[]
   /** The newest sample. */
   latest: MeterSample
   nowPct: number
@@ -334,7 +360,7 @@ export interface AccountReport {
   /** Where the meter lands at the next reset at that rate; null without a burn rate or a reset time. */
   projectedAtReset: number | null
   /** Used vs elapsed: `weekGonePct` of the 7 days have passed; ratio > 1 is ahead of an even pace. */
-  pace: { usedPct: number; weekGonePct: number; ratio: number | null } | null
+  pace: { usedPct: number; weekGonePct: number; ratio: number | null; perDay: PacePerDay } | null
   /** Meter points used in the last 1 h / 5 h / 24 h (see plan-recent.ts). */
   recentUse: RecentUseSpan[]
   calibration: Calibration | null
@@ -344,8 +370,6 @@ export interface AccountReport {
   spark: { at: string; pct: number }[]
   samples: number
 }
-
-const ms = (iso: string): number => Date.parse(iso)
 
 function bucketsCost(b: CostBuckets, from: number, to: number): number {
   let t = 0
@@ -426,7 +450,7 @@ export function burnAndPace(samples: readonly MeterSample[], now: number): Pick<
   let pace: AccountReport['pace'] = null
   if (hasReset) {
     const gone = Math.min(100, Math.max(0, (1 - (resetsMs - now) / WEEK_MS) * 100))
-    pace = { usedPct: last.sevenDayPct, weekGonePct: gone, ratio: gone >= 1 ? last.sevenDayPct / gone : null }
+    pace = { usedPct: last.sevenDayPct, weekGonePct: gone, ratio: gone >= 1 ? last.sevenDayPct / gone : null, perDay: pacePerDay(last.sevenDayPct, resetsMs, now, burnPerDay) }
   }
   return { burnPerDay, projectedAtReset, pace }
 }
@@ -439,9 +463,59 @@ export function downsample<T>(xs: readonly T[], max: number): T[] {
   return out
 }
 
+/** How long a new reset time must hold to count as this account's own early reset. */
+export const EARLY_RESET_MS = 15 * 60_000
+
+/**
+ * Drop samples that cannot belong to their account: after a login switch a sample of the NEW account's meter
+ * could be filed under the old one. Per account, oldest first, the current window is the reset time of the
+ * samples kept so far; a sample whose reset time disagrees (beyond the API's jitter) while that window has not
+ * ended is dropped. Once the window is over, the new reset time is a genuine weekly reset and becomes current.
+ * Nothing is reassigned: a dropped sample is not certainly anyone's.
+ * A reset that comes early (the provider starts the week over) also looks foreign at first. What tells them apart
+ * is time: a wrong label lasts minutes, so a new reset time this account still reports EARLY_RESET_MS later,
+ * with the old one never seen again, is the account's own.
+ */
+export function dropForeignSamples(samples: readonly MeterSample[]): { kept: MeterSample[]; dropped: Set<MeterSample> } {
+  const kept: MeterSample[] = []
+  const dropped = new Set<MeterSample>()
+  const current = new Map<string, string>() // account -> reset time of the window now
+  const ordered = [...samples].sort((a, b) => ms(a.at) - ms(b.at))
+  const isEarlyReset = (i: number, reset: string, old: string): boolean => {
+    const later = ordered.slice(i + 1).filter(t => t.account === ordered[i]!.account && t.sevenDayResetsAt)
+    return !later.some(t => sameReset(t.sevenDayResetsAt!, old)) &&
+      later.some(t => sameReset(t.sevenDayResetsAt!, reset) && ms(t.at) - ms(ordered[i]!.at) >= EARLY_RESET_MS)
+  }
+  for (const [i, s] of ordered.entries()) {
+    const reset = s.sevenDayResetsAt && Number.isFinite(ms(s.sevenDayResetsAt)) ? s.sevenDayResetsAt : null
+    const cur = current.get(s.account)
+    if (reset && cur && !sameReset(reset, cur) && ms(s.at) < ms(cur) - RESET_JITTER_MS && !isEarlyReset(i, reset, cur)) { dropped.add(s); continue }
+    if (reset) current.set(s.account, reset)
+    kept.push(s)
+  }
+  return { kept, dropped }
+}
+
+/** Where a computer's samples change over to `account` from another one (its first sample there), last 7 days. */
+function switchesTo(account: string, samples: readonly MeterSample[], now: number): { at: string; computer: string }[] {
+  const prev = new Map<string, string>()
+  const out: { at: string; computer: string }[] = []
+  for (const s of [...samples].sort((a, b) => ms(a.at) - ms(b.at))) {
+    const before = prev.get(s.computer)
+    if (s.account === account && before !== undefined && before !== account && ms(s.at) >= now - WEEK_MS) out.push({ at: s.at, computer: s.computer })
+    prev.set(s.computer, s.account)
+  }
+  return out
+}
+
 /** One report per account that has a sample in the last 7 days; most recently seen first. */
 export function reportAccounts(all: readonly MeterSample[], costs: Readonly<Record<string, CostBuckets>>, now: number): AccountReport[] {
-  const samples = pruneSamples(all, now)
+  const { kept: samples, dropped } = dropForeignSamples(pruneSamples(all, now))
+  // Who is signed in where NOW: each computer's newest sample says which account (a computer whose newest
+  // sample was dropped as foreign is in none until a sound one arrives).
+  const newestOf = new Map<string, MeterSample>()
+  for (const s of [...all].sort((a, b) => ms(a.at) - ms(b.at))) newestOf.set(s.computer, s)
+  const signedInNow = (account: string): string[] => [...newestOf].filter(([, s]) => s.account === account && !dropped.has(s)).map(([c]) => c)
   const accounts = [...new Set(samples.map(s => s.account))]
   const out: AccountReport[] = []
   for (const account of accounts) {
@@ -451,7 +525,8 @@ export function reportAccounts(all: readonly MeterSample[], costs: Readonly<Reco
     const { calibration, note } = calibrate(mine, costs)
     out.push({
       account,
-      computers: [...new Set(mine.map(s => s.computer))],
+      computers: signedInNow(account),
+      switches: switchesTo(account, samples, now),
       latest,
       nowPct: latest.sevenDayPct,
       resetsAt: latest.sevenDayResetsAt,
@@ -486,12 +561,16 @@ export function formatHistory(reports: readonly AccountReport[]): string {
   if (!reports.length) return 'No plan meter history yet. The tick records a sample about once a minute while Claude is signed in.'
   const lines: string[] = []
   for (const r of reports) {
-    lines.push(`${r.account}  (${r.computers.join(', ')})`)
+    lines.push(`${r.account}  (${r.computers.length ? r.computers.join(', ') : 'no computer signed in now'})`)
     lines.push(`  7-day meter   ${pct1(r.nowPct)}${r.resetsAt ? ` (resets ${r.resetsAt})` : ''}`)
     lines.push(`  burn rate     ${r.burnPerDay === null ? 'not enough samples yet' : `≈ ${pct1(r.burnPerDay)} per day over the last 24 h (estimate)`}`)
     if (r.projectedAtReset !== null) lines.push(`  at the reset  ≈ ${pct1(r.projectedAtReset)} if it keeps this pace (estimate)${r.projectedAtReset > 100 ? ' — over the cap' : ''}`)
     lines.push(`  recent use    ${recentUseText(r.recentUse)}`)
-    if (r.pace) lines.push(`  pace          ${pct1(r.pace.usedPct)} used, ${pct1(r.pace.weekGonePct)} of the week gone${r.pace.ratio === null ? '' : ` (${r.pace.ratio.toFixed(2)}x an even pace)`}`)
+    if (r.pace) {
+      lines.push(`  pace          ${pct1(r.pace.usedPct)} used, ${pct1(r.pace.weekGonePct)} of the week gone${r.pace.ratio === null ? '' : ` (${r.pace.ratio.toFixed(2)}x an even pace)`}`)
+      const w = pacePerDayWords(r.pace.perDay, r.pace.usedPct)
+      lines.push(`  so far        ${w.average}`, `  to use it all ${w.needed}`)
+    }
     if (r.calibration) {
       const c = r.calibration
       lines.push(`  $ per 1%      ≈ $${c.dollarsPer1Pct.toFixed(2)} (estimate: $${c.dollars.toFixed(2)} of equivalent API cost for a ${pct1(c.risePts)} rise over ${c.hours} h, ${c.samples} samples, ${c.from.slice(0, 16)} to ${c.to.slice(0, 16)})`)

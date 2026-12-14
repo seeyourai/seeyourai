@@ -1005,16 +1005,21 @@ export interface JobUsageReport {
   noCard: JobUsageTotals
 }
 
+import type { PacePerDay } from '../lib/claude/plan-pace.ts'
+
 /** One Claude account's plan meter history (GET /api/plan-meter, lib/claude/plan-meter.ts). Every derived number is an estimate. */
 export interface PlanMeterAccount {
   account: string
+  /** Computers signed in to this account now. */
   computers: string[]
+  /** When a computer switched to this account; absent from an older computer. */
+  switches?: { at: string; computer: string }[]
   agents: string[]
   nowPct: number
   resetsAt: string | null
   burnPerDay: number | null
   projectedAtReset: number | null
-  pace: { usedPct: number; weekGonePct: number; ratio: number | null } | null
+  pace: { usedPct: number; weekGonePct: number; ratio: number | null; perDay?: PacePerDay } | null
   /** Points used in the last 1 h / 5 h / 24 h; absent from an older computer. */
   recentUse?: { hours: number; points: number | null; sinceReset: boolean }[]
   calibration: { dollarsPer1Pct: number; from: string; to: string; hours: number; risePts: number; dollars: number; samples: number } | null

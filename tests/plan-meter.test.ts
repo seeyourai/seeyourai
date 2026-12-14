@@ -5,11 +5,12 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
-  parseWireSamples, recordRemoteSamples, samplesToSend, MAX_WIRE_SAMPLES, burnAndPace, calibrate, downsample, formatHistory, meterFile, pruneFile, pruneSamples, readSamples, recordSample, reportAccounts, shareOfWeek, shareText,
+  parseWireSamples, recordRemoteSamples, samplesToSend, MAX_WIRE_SAMPLES, burnAndPace, calibrate, downsample, formatHistory, meterFile, pruneFile, pruneSamples, dropForeignSamples, readSamples, recordSample, reportAccounts, shareOfWeek, shareText,
   type CostBuckets, type MeterSample,
 } from '../src/lib/claude/plan-meter.ts'
 import { recentUse, recentUseText } from '../src/lib/claude/plan-recent.ts'
-import { recordPlanMeter } from '../src/commands/plan-meter-record.ts'
+import { pacePerDay, pacePerDayWords } from '../src/lib/claude/plan-pace.ts'
+import { accountLabel, recordPlanMeter } from '../src/commands/plan-meter-record.ts'
 import { mkdtempSync } from './tmp'
 
 const H = 3_600_000
@@ -261,5 +262,116 @@ describe('recentUse', () => {
     const [r] = reportAccounts(all, {}, T0 + 24 * H)
     expect(r!.recentUse.map(x => x.points)).toEqual([3, 3, 7])
     expect(formatHistory([r!])).toContain('recent use    +3% last hour')
+  })
+})
+
+describe('pace per day', () => {
+  const D = 24 * H
+  const reset = T0 + 7 * D
+  test('average so far, and what is needed to reach 100% at the reset, against the recent rate', () => {
+    const now = T0 + 2 * D // 2 days gone, 5 left
+    const p = pacePerDay(20, reset, now, 5)
+    expect(p.avgPerDay).toBeCloseTo(10)
+    expect(p.neededPerDay).toBeCloseTo(16)
+    expect(p.needVsRecent).toBeCloseTo(3.2)
+    const w = pacePerDayWords(p, 20)
+    expect(w.average).toContain('10%')
+    expect(w.needed).toContain('16% per day')
+    expect(w.needed).toContain('3.2x the last 24 h')
+  })
+  test('just reset, under a few hours left, already full, no recent rate', () => {
+    expect(pacePerDay(2, reset, T0 + H, 1).state).toBe('just-reset')
+    expect(pacePerDay(2, reset, T0 + H, 1).avgPerDay).toBeNull()
+    expect(pacePerDayWords(pacePerDay(2, reset, T0 + H, 1), 2).average).toContain('only just begun')
+    const ending = pacePerDay(90, reset, reset - H, 4)
+    expect(ending.state).toBe('ending')
+    expect(ending.neededPerDay).toBeNull()
+    expect(pacePerDayWords(ending, 90).needed).toContain('only a few hours to go')
+    const full = pacePerDay(100, reset, T0 + 3 * D, 4)
+    expect(full.neededPerDay).toBeNull()
+    expect(pacePerDayWords(full, 100).needed).toContain('already at 100%')
+    expect(pacePerDayWords(pacePerDay(20, reset, T0 + 2 * D, null), 20).needed).not.toContain('last 24 h')
+    expect(pacePerDayWords(pacePerDay(20, reset, T0 + 2 * D, 0.1), 20).needed).not.toContain('last 24 h')
+  })
+  test('burnAndPace and the printed history carry it', () => {
+    const now = T0 + 2 * D
+    const samples = [sample(now - 24 * H, 10), sample(now, 20)]
+    const r = reportAccounts(samples, {}, now)[0]!
+    expect(r.pace!.perDay.avgPerDay).toBeCloseTo(10)
+    const text = formatHistory([r])
+    expect(text).toContain('per day')
+    expect(text).toContain('to use it all')
+    expect(text).toContain('≈ 16% per day')
+  })
+})
+
+describe('accounts after a login switch', () => {
+  const OTHER = 'ne•••ew@example.com · 9f9f'
+  const NEXT = '2026-03-14T00:00:00Z'
+  const D = 24 * H
+  test('a new account sample filed under the old one is dropped on reading; a genuine reset is not', () => {
+    const now = T0 + 2 * D
+    const samples = [
+      sample(now - 2 * H, 98), sample(now - H, 99),
+      sample(now - 30 * 60_000, 8, { sevenDayResetsAt: NEXT }), // the new account's meter, filed under the old one
+      sample(now - 20 * 60_000, 99),
+    ]
+    const [r] = reportAccounts(samples, {}, now)
+    expect(r!.nowPct).toBe(99)
+    expect(r!.samples).toBe(3)
+    // sub-second jitter in the reset time is the same window
+    const jitter = [sample(T0, 5), sample(T0 + H, 6, { sevenDayResetsAt: '2026-03-09T00:00:00.400Z' })]
+    expect(dropForeignSamples(jitter).dropped.size).toBe(0)
+    // after the window ended a new reset time is a real weekly reset
+    const week = [sample(T0, 90), sample(Date.parse(RESET) + H, 2, { sevenDayResetsAt: '2026-03-16T00:00:00Z' })]
+    expect(dropForeignSamples(week).dropped.size).toBe(0)
+  })
+  test('a week that resets early is kept once the new reset time has held; a brief wrong label is not', () => {
+    const t = T0 + 2 * D
+    const early = (m: number, pct: number) => sample(t + m * 60_000, pct, { sevenDayResetsAt: NEXT })
+    const now = t + H
+    expect(reportAccounts([sample(t - H, 80), early(0, 1), early(20, 2)], {}, now)[0]!.nowPct).toBe(2)
+    expect(reportAccounts([sample(t - H, 80), early(0, 1), early(9, 2)], {}, now)[0]!.nowPct).toBe(80)
+    expect(reportAccounts([sample(t - H, 80), early(0, 1), early(20, 2), sample(t + 30 * 60_000, 81)], {}, now)[0]!.nowPct).toBe(81)
+  })
+  test('recording: a stale cached label is replaced when the meter contradicts it', async () => {
+    const h = mkdtempSync('plan-meter-switch-')
+    const old = async () => 'old@example.com'
+    const fresh = async () => 'new@example.com'
+    const lim = (pct: number, resets: string, ms: number) => async () => ({ ok: true as const, fetchedAt: at(ms), fiveHour: { pct: 1, resetsAt: null }, sevenDay: { pct, resetsAt: resets }, stale: false }) as never
+    await recordPlanMeter({ home: h, computer: async () => 'demo-host', email: old, limits: lim(99, RESET, T0), now: () => T0 })
+    // the login switched two minutes later; the label is still cached, the meter is the new account's
+    await recordPlanMeter({ home: h, computer: async () => 'demo-host', email: fresh, limits: lim(8, NEXT, T0 + 2 * 60_000), now: () => T0 + 2 * 60_000 })
+    const s = readSamples(h)
+    expect(s).toHaveLength(2)
+    expect(s[0]!.account).not.toBe(s[1]!.account)
+    expect(s[1]!.sevenDayPct).toBe(8)
+  })
+  test('an unknown label is asked for again within a minute', async () => {
+    const h = mkdtempSync('plan-meter-unknown-')
+    let calls = 0
+    const email = async () => (++calls === 1 ? null : 'late@example.com')
+    expect(await accountLabel(h, email, T0)).toBe('unknown account')
+    expect(await accountLabel(h, email, T0 + 30_000)).toBe('unknown account')
+    expect(await accountLabel(h, email, T0 + 61_000)).not.toBe('unknown account')
+  })
+  test('each account lists only the computers signed in now, and the switch is marked', () => {
+    const now = T0 + 3 * D
+    const samples = [
+      sample(T0 + D, 40, { computer: 'demo-host' }),
+      sample(T0 + D, 40, { computer: 'demo-linux' }),
+      sample(T0 + 2 * D, 3, { computer: 'demo-linux', account: OTHER, sevenDayResetsAt: NEXT }),
+      sample(T0 + 2 * D + H, 5, { computer: 'demo-linux', account: OTHER, sevenDayResetsAt: NEXT }),
+      sample(T0 + 2 * D + 2 * H, 41, { computer: 'demo-host' }),
+    ]
+    const rs = reportAccounts(samples, {}, now)
+    const a = rs.find(r => r.account === ACCT)!, b = rs.find(r => r.account === OTHER)!
+    expect(a.computers).toEqual(['demo-host'])
+    expect(b.computers).toEqual(['demo-linux'])
+    expect(b.switches).toEqual([{ at: at(T0 + 2 * D), computer: 'demo-linux' }])
+    expect(a.switches).toEqual([])
+  })
+  test('a worker sends its account label with its samples', () => {
+    expect(parseWireSamples([{ at: at(T0), account: ACCT, fiveHourPct: 1, sevenDayPct: 2, sevenDayResetsAt: RESET }])[0]!.account).toBe(ACCT)
   })
 })
