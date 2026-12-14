@@ -31,6 +31,9 @@ import { heldStats } from '../lib/jobs/held-text.ts'
 import { callerIsInstance } from '../lib/jobs/job-caller.ts'
 import { fromThisComputer, homeOf, knownBots, no, nostore, ownerSessionRefusal, requireOwnerSession, isOwnerSession, type RouteCtx } from './route-kit.ts'
 
+/** Why promote is refused to anyone but the owner's signed-in dashboard session. */
+export const PROMOTE_OWNER_ONLY = 'only the owner, signed in, can promote held memory into the brain, and only from the dashboard (Held for you): look at it with `brain changes show`. The agent may drop it.'
+
 export interface BrainChangeOpts {
   botsDir?: string
   seeyouraiHome?: string
@@ -131,11 +134,13 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     // at) and its name is self-declared. The agent may drop.
     if (verb === 'promote') {
       // A browser always sends Origin on a POST, and it must be one of our own pages (as permission-routes.ts does).
-      if (req.headers.get('origin') === null || !isOwnOrigin(req, ctx.peerIp, declaredHosts())) return no('not from this dashboard', 403)
+      // The command line sends no Origin, so it lands here: say the real reason.
+      if (req.headers.get('origin') === null) return no(PROMOTE_OWNER_ONLY, 403, { reason: 'owner-only' })
+      if (!isOwnOrigin(req, ctx.peerIp, declaredHosts())) return no('not from this dashboard', 403)
       const site = req.headers.get('sec-fetch-site')
       if (site !== null && site !== 'same-origin') return no('not from this dashboard', 403)
     }
-    if (verb === 'promote' && !owner) return no('only the owner, signed in, can promote held memory into the brain: look at it with `brain changes show`, then do it from the dashboard or a signed-in terminal. The agent may drop it.', 403, { reason: 'owner-only' })
+    if (verb === 'promote' && !owner) return no(PROMOTE_OWNER_ONLY, 403, { reason: 'owner-only' })
     const r = await o.jobs.exclusive(async () => {
       const rec = await readChange(home, ref.name, id)
       if (!rec) return null

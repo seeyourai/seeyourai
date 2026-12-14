@@ -267,7 +267,7 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
     return { ok: false, error, status, rec: r }
   }
   if (rec.state === 'accepted' || rec.state === 'declined') return fail(`${rec.id} is already ${rec.state}`, 409)
-  if (!o.fromQuarantine && (rec.state === 'quarantined' || trustOf(rec) === 'untrusted')) return fail(`${rec.id} is quarantined (it came from outside input): look at it, then promote or drop it`, 409)
+  if (!o.fromQuarantine && (rec.state === 'quarantined' || trustOf(rec) === 'untrusted')) return fail(`${rec.id} is quarantined (it came from outside input): look at it or drop it; only the owner can keep it, from the dashboard`, 409)
   try {
     const t = targetOf(rec)
     if (rec.op !== 'archive' && !rec.content.trim()) return await fail('the change has no content', 400)

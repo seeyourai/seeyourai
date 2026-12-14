@@ -16,7 +16,7 @@ cannot archive a skill. An agent has at most 20 held changes (apart from the 50 
 promotes or drops is deleted after 14 days. A change record with no trust mark counts as trusted only if it was made before
 this existed.
 
-`promote <c-id>` is the owner's, signed in: the agent may have read the text, so it cannot promote it. Promote moves the
+`promote <c-id>` is the owner's, signed in, from the dashboard (Held for you), never from the command line: the agent may have read the text, so it cannot promote it, and it must not copy the text into memory by hand. The command line answers with that reason. Promote moves the
 held text into the brain as a normal accept would (one path built from the kind and slug, not committed), stamped from the
 record with `source`, `outside_input` and `promoted_by: owner`; front matter in the text is replaced from the record. If it is
 refused (the file changed since, or is already there) the change stays held. `drop <c-id>` deletes the held text and is the

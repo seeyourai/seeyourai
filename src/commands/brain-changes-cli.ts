@@ -5,7 +5,7 @@
 //   accept <c-id> [--agent X] [--force]       writes ONE file; --force (a stale change) needs the owner's sign-in at this terminal
 //   decline <c-id> --reason "..." [--agent X]  the reason goes back to the job
 //   quarantine [--agent X]                    what came from outside input and is held, never loaded
-//   promote <c-id> [--agent X]                a held change into the brain, stamped with its source
+//   promote <c-id> [--agent X]                the OWNER's, from the dashboard only (Held for you); the agent may only show or drop
 //   drop <c-id> [--agent X]                   delete a held change
 //
 // What a job proposed is text written by the job: it is printed between framing lines saying so.
