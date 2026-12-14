@@ -19,7 +19,7 @@ import { declaredBotDir } from '../lib/bot/config.ts'
 import { clearTrustGrant, stateInsideBotDir } from '../lib/harness/trust-grant.ts'
 import { waitUntilReady, type BotNow } from './bot-ready.ts'
 import { declaredBot } from './bot-lifecycle.ts'
-import { appendMessage, appendThreadLine, readThread, replyAfter, SWITCH_CHECK_THREAD, type ChatMessage } from './chat.ts'
+import { appendMessage, appendThreadLine, readThreadSince, replyAfter, SWITCH_CHECK_THREAD, type ChatMessage } from './chat.ts'
 import { PICKS, switchHarness, TOOL_OF, realProbe, type HarnessProbe, type Picked } from './bot-harness.ts'
 
 /** How long a switched agent has to answer the test message, counted from when it was SENT. */
@@ -249,7 +249,7 @@ export function realSwitchWatchDeps(o: {
     },
     sendCanary: async bot => (await appendMessage(o.home, bot, SWITCH_CHECK_THREAD, 'in', CANARY_TEXT)).id!,
     // The agent's own answer only: not a notice the web server wrote into the thread (undelivered, unmatched, unsure). A fallback line is the agent's real answer when it forgot the reply tool.
-    canaryAnswered: async (bot, id) => !!replyAfter(ownLines(await readThread(o.home, bot, SWITCH_CHECK_THREAD, 0)), id),
+    canaryAnswered: async (bot, id) => !!replyAfter(ownLines((await readThreadSince(o.home, bot, SWITCH_CHECK_THREAD, id)) ?? []), id),
     insideBotDir: (bot, stateDir) => { try { const raw = parseEnvFile(readFileSync(botEnvPath(botsDir, bot), 'utf8')); return stateInsideBotDir(stateDir, declaredBotDir(o.home, bot, raw)) } catch { return false } },
     log: o.log ?? (l => console.error(`daemon: ${l}`)),
   }

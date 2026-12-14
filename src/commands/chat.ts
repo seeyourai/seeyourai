@@ -30,6 +30,7 @@ import { markerLine } from '../lib/channels/chat-markers.ts'
 import { HTML_ATTACHMENT_HEADERS, isHtmlAttachment } from '../lib/channels/html-attachment.ts'
 import { matchIndex, normalizeQuery, SEARCH_LIMIT, snippetOf, type SearchResult } from '../lib/channels/chat-search.ts'
 import { applyReceipts, foldReceiptLines, RECEIPTS_FILE, type ChatReceipt, type ReceiptStore } from '../lib/channels/chat-receipts.ts'
+import { threadReader, type ThreadReader } from '../lib/channels/thread-read.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
 
 export interface ChatMessage {
@@ -183,7 +184,18 @@ export function readReceiptStore(home: string, bot: string): ReceiptStore {
   return store
 }
 
-export async function readThread(home: string, bot: string, threadId: string, limit = 500): Promise<ChatMessage[]> {
+/**
+ * A thread's messages, oldest first, with reactions, edits and deletes folded in. With a `limit`
+ * (the default) it is the newest `limit`, read from the END of the file through the thread's overlay
+ * (lib/channels/thread-read.ts): a request costs what it shows, not the thread's age. `limit` 0 is
+ * the whole thread, which reads the whole file: only a write path that needs every id, or a
+ * caller that is being moved off it, should ask for that.
+ */
+export async function readThread(home: string, bot: string, threadId: string, limit = 500, reader: ThreadReader = threadReader): Promise<ChatMessage[]> {
+  if (limit > 0) {
+    const newest = await reader.newest<ChatMessage>(threadPath(home, bot, threadId), limit)
+    return applyReceipts(newest, readReceiptStore(home, bot))
+  }
   let text: string
   try {
     text = await readFile(threadPath(home, bot, threadId), 'utf8')
@@ -200,50 +212,53 @@ export async function readThread(home: string, bot: string, threadId: string, li
       // skip a partial/corrupt line rather than failing the whole read
     }
   }
-  const out = applyReceipts(foldThread<ChatMessage>(records), readReceiptStore(home, bot))
-  return limit > 0 ? out.slice(-limit) : out
+  return applyReceipts(foldThread<ChatMessage>(records), readReceiptStore(home, bot))
 }
 
-/** Where a page read starts looking: the end of the file, doubling until the page is in it. */
-const PAGE_START_BYTES = 64 * 1024
+/** Is there a message `id` in the thread (a deleted one does not count)? Looks it up in the overlay: no read of the file. */
+export async function threadHasMessage(home: string, bot: string, threadId: string, id: string, reader: ThreadReader = threadReader): Promise<boolean> {
+  return reader.has(threadPath(home, bot, threadId), id)
+}
 
 /**
- * One page of a thread, oldest first: up to `limit` messages ending just before the message
- * `before` (an id), or the newest ones without it. The anchor is the message's place in the thread,
- * never a time. It reads from the END of the file in growing pieces, so a page costs what lies
- * between it and the end, not the whole file. Reactions come later in the file than their
- * message, so every message in the page has its reactions folded in. `hasMore`: older messages
- * exist. An unknown `before` gives an empty page.
+ * The messages from `before` messages before `id` (itself included) to the end of the thread, or
+ * null when `id` is not in it. For a caller that keeps a position and wants what came after.
+ */
+export async function readThreadSince(home: string, bot: string, threadId: string, id: string, before = 0, reader: ThreadReader = threadReader): Promise<ChatMessage[] | null> {
+  const msgs = await reader.since<ChatMessage>(threadPath(home, bot, threadId), id, before)
+  return msgs && applyReceipts(msgs, readReceiptStore(home, bot))
+}
+
+/**
+ * One page of a thread, oldest first: up to `limit` messages ending just before the page the
+ * `cursor` came from, or just before the message `before` (an id), or the newest ones with
+ * neither. The cursor is opaque and comes back in each answer (lib/channels/thread-read.ts): it
+ * says where the page's oldest message starts, so the next page reads from there instead of
+ * searching the file; one that no longer matches the file is looked up by its id. Reactions, edits
+ * and deletes lie later in the file than their message: the thread's overlay supplies them. `hasMore`:
+ * older messages exist. An unknown `before` gives an empty page.
  */
 export async function readThreadPage(
-  home: string, bot: string, threadId: string, opts: { before?: string; limit?: number } = {},
-): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
+  home: string, bot: string, threadId: string, opts: { before?: string; cursor?: string; limit?: number; reader?: ThreadReader } = {},
+): Promise<{ messages: ChatMessage[]; hasMore: boolean; cursor?: string }> {
   const limit = Math.min(PAGE_MAX, Math.max(1, Math.floor(opts.limit ?? PAGE_DEFAULT) || PAGE_DEFAULT))
-  const file = threadPath(home, bot, threadId)
-  for (let bytes = PAGE_START_BYTES; ; bytes *= 2) {
-    const t = readTail(file, bytes)
-    if (!t) return { messages: [], hasMore: false }
-    const lines = t.text.split('\n')
-    if (t.truncated) lines.shift() // starts mid-line
-    const records: unknown[] = []
-    for (const l of lines) {
-      if (!l.trim()) continue
-      try {
-        records.push(JSON.parse(l))
-      } catch {
-        // skip a partial/corrupt line
-      }
-    }
-    const all = foldThread<ChatMessage>(records)
-    const end = opts.before === undefined ? all.length : all.findIndex(m => m.id === opts.before)
-    if (end < 0) {
-      if (t.truncated) continue // the anchor is further back
-      return { messages: [], hasMore: false }
-    }
-    if (end < limit && t.truncated) continue // not enough in view yet
-    return { messages: applyReceipts(all, readReceiptStore(home, bot)).slice(Math.max(0, end - limit), end), hasMore: end > limit || t.truncated }
+  const page = await (opts.reader ?? threadReader).page<ChatMessage>(threadPath(home, bot, threadId), { before: opts.before, cursor: opts.cursor, limit })
+  const reader = opts.reader ?? threadReader
+  const msgs = page.messages
+  const last = msgs.at(-1)
+  // A message of theirs at the page's edge is answered by a message past the page: read forward to
+  // the first reply (bounded) so its receipt does not depend on where the page was cut.
+  let extra: ChatMessage | null = null
+  if (last && last.direction === 'in') {
+    extra = (await reader.outAfter(threadPath(home, bot, threadId), last.id)) as ChatMessage | null
   }
+  const store = readReceiptStore(home, bot)
+  if (!extra) return { ...page, messages: applyReceipts(msgs, store) }
+  return { ...page, messages: applyReceipts([...msgs, extra], store).slice(0, msgs.length) }
 }
+
+/** Where readThreadTail starts looking: the end of the file, doubling until what it wants is in it. */
+const PAGE_START_BYTES = 64 * 1024
 
 /**
  * The end of a thread, oldest first: at least the `newest` most recent messages and every message
@@ -662,6 +677,8 @@ export interface WaitForReplyOptions {
   /** Injectable clock + sleep so tests do not actually wait. */
   now?: () => number
   sleep?: (ms: number) => Promise<void>
+  /** The thread reader (tests give one with a counting fs). */
+  reader?: ThreadReader
 }
 
 /**
@@ -680,13 +697,46 @@ export async function waitForReply(
   const now = opts.now ?? (() => Date.now())
   const sleep = opts.sleep ?? realSleep
 
+  const file = threadPath(home, bot, threadId)
+  const reader = opts.reader ?? threadReader
   const started = now()
+  // No anchor or no budget: a plain read.
+  if (!after || waitMs === 0) return readThread(home, bot, threadId, 500, reader)
+  // Where to look for an answer: the lines after the anchor. The first look finds the anchor through
+  // the overlay and reads from it; after that each poll reads only the bytes appended since.
+  let pos: number | null = null // up to where the file has been looked at (a line start)
+  let ino: number | undefined // which file that was: a rewrite under a new inode starts the look again
+  let anchored = false // the anchor has been seen
+  const answered = (records: unknown[]): boolean => {
+    for (const rec of records) {
+      const m = rec as Partial<ChatMessage> & { kind?: unknown }
+      if (!isMessageLine(rec)) continue
+      if (!anchored) { if (m.id === after) anchored = true; continue }
+      if (m.direction === 'out' && typeof m.text === 'string' && m.text.trim()) return true
+    }
+    return false
+  }
   for (;;) {
-    const messages = await readThread(home, bot, threadId)
-    // No anchor or no budget: a plain read.
-    if (!after || waitMs === 0) return messages
-    if (replyAfter(messages, after)) return messages
-    if (now() - started >= waitMs) return messages
+    if (pos === null) {
+      anchored = false
+      ino = (await reader.identity(file)) ?? undefined
+      const o = await reader.overlay(file)
+      const upTo = reader.foldedTo(file) // BEFORE the read below, so a line appended meanwhile is never skipped
+      const found = o ? await reader.since<ChatMessage>(file, after) : null
+      if (o) pos = upTo // not there yet: the anchor may land in what comes next
+      if (found) {
+        anchored = true
+        if (replyAfter(found, after)) return readThread(home, bot, threadId, 500, reader)
+      }
+    } else {
+      const more = await reader.appended(file, pos, ino)
+      if (!more) pos = null // the file shrank or was replaced: look again from the anchor
+      else {
+        pos = more.next
+        if (answered(more.records)) return readThread(home, bot, threadId, 500, reader)
+      }
+    }
+    if (now() - started >= waitMs) return readThread(home, bot, threadId, 500, reader)
     await sleep(pollMs)
   }
 }
