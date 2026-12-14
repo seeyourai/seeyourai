@@ -192,6 +192,10 @@ export function withJobTmp(env: Record<string, string>, tmpDir?: string): Record
   const out = { ...env }
   for (const k of TMP_ENV) out[k] = tmpDir
   out.CLAUDE_CODE_TMPDIR = tmpDir
+  // The package managers' default caches (~/.bun/install/cache, ~/.npm/_cacache) are read-only in the sandbox, so an install there
+  // fails with EPERM. Each job gets its own, in its temp folder: nothing is opened, jobs share no cache, and it goes with the job.
+  out.BUN_INSTALL_CACHE_DIR = join(tmpDir, 'bun-install-cache')
+  out.npm_config_cache = join(tmpDir, 'npm-cache')
   return out
 }
 

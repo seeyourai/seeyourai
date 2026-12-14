@@ -146,6 +146,15 @@ describe('other Claude Code sessions\' temp files are out of a job\'s reach', ()
     expect(withJobTmp({ A: '1' })).toEqual({ A: '1' })
   })
 
+  test('bun and npm install caches are in the job\'s own temp folder, one per job', () => {
+    const a = withJobTmp({ PATH: '/usr/bin' }, '/w/jobs/j-abc123/.seeyourai-tmp')
+    const b = withJobTmp({ PATH: '/usr/bin' }, '/w/jobs/j-def456/.seeyourai-tmp')
+    expect(a.BUN_INSTALL_CACHE_DIR).toBe('/w/jobs/j-abc123/.seeyourai-tmp/bun-install-cache')
+    expect(a.npm_config_cache).toBe('/w/jobs/j-abc123/.seeyourai-tmp/npm-cache')
+    expect(b.BUN_INSTALL_CACHE_DIR).not.toBe(a.BUN_INSTALL_CACHE_DIR)
+    expect(withJobTmp({ A: '1' })).not.toHaveProperty('BUN_INSTALL_CACHE_DIR')
+  })
+
   test('the patterns reach the sandbox and the permission rules, unless the job itself is under them', () => {
     const t = claudeSharedTmp({ uid: 501, platform: 'darwin' })
     const s = jobSettings({ jobDir: '/w/jobs/j-abc123', privateDirs: [], denyGlobs: t.globs }) as Settings
