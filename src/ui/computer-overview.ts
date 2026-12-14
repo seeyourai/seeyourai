@@ -72,6 +72,15 @@ export function summarize(peers: readonly Peer[], workers: readonly WorkerInstan
   return all.sort((a, b) => Number(b.self) - Number(a.self) || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
 }
 
+/** The name shown for this computer when nothing gives it one. */
+export const THIS_COMPUTER = 'This computer'
+
+/** The computer list with this computer in it: when no listed computer is this one (a lone install, nothing on a tailnet), a row for it is added, with the version it reports. Never a second row when it is already listed. */
+export function withThisComputer(peers: readonly Peer[], version?: string | null): Peer[] {
+  if (peers.some(p => p.self)) return [...peers]
+  return [{ name: THIS_COMPUTER, ip: '127.0.0.1', os: '', online: true, reachable: true, self: true, version: version ?? '', hostname: LOCAL_WORKER, port: 0, bots: [] }, ...peers]
+}
+
 export interface OverviewTotals { online: number; of: number; jobs: number; clones: number }
 export const totals = (rows: readonly ComputerSummary[]): OverviewTotals => ({
   online: rows.filter(r => r.online).length, of: rows.length,
