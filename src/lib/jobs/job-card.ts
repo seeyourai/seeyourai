@@ -14,7 +14,8 @@ import { diffStatBlock } from './diff-stat.ts'
 /** At most one note a minute from a job's progress; what comes in between is joined into the next. */
 export const NOTE_EVERY_MS = 60_000
 const NOTE_MAX = 3000
-const RESULT_LINES = 8
+const RESULT_LINES = 6
+const RESULT_CHARS = 600
 
 export interface CardPlan {
   actions: BoardAction[]
@@ -28,10 +29,11 @@ export const jobAuthor = (job: Pick<Job, 'id' | 'worker'>): string => `job ${job
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 /** The first lines of a result, for the closing note. */
-export function firstLines(text: string, n = RESULT_LINES): string {
+export function firstLines(text: string, n = RESULT_LINES, max = RESULT_CHARS): string {
   const lines = text.split('\n').map(l => l.trimEnd()).filter(l => l.trim())
   const head = lines.slice(0, n).join('\n')
-  return (lines.length > n ? `${head}\n…` : head).slice(0, NOTE_MAX)
+  if (head.length > max) return `${head.slice(0, max).trimEnd()}…`
+  return lines.length > n ? `${head}\n…` : head
 }
 
 /**
@@ -54,7 +56,10 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
 
   const final = isFinal(job.status)
   const pending = events.slice(card.written)
-  const texts = pending.filter((e): e is Extract<JobEvent, { type: 'progress' | 'note' }> => e.type === 'progress' || e.type === 'note').map(e => oneLine(e.text)).filter(Boolean)
+  // Only the job's own deliberate notes go on the card. Progress chatter stays in the job log
+  // (`seeyourai job logs <id>`); a note the closing note already says is dropped.
+  const closingText = final && job.result ? oneLine(job.result) : ''
+  const texts = pending.filter((e): e is Extract<JobEvent, { type: 'note' }> => e.type === 'note').map(e => oneLine(e.text)).filter(t => t && !(closingText && closingText.includes(t)))
   const mayNote = final || now - card.noteAt >= NOTE_EVERY_MS
   if (pending.length && (mayNote || !texts.length)) {
     if (texts.length) {

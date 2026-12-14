@@ -538,7 +538,9 @@ describe('running a job here', () => {
     expect((await readdir(join(t.home, 'jobs'))).filter(n => !n.startsWith('j-'))).toEqual([])
     expect((await readdir(join(t.home, 'jobs'))).filter(n => !n.endsWith('.json') && !n.endsWith('.jsonl'))).toEqual([])
     expect(await readdir(join(t.home, 'worker', 'run'))).toEqual([])
-    expect(JSON.stringify((await loadBoard(t.botDir, 'helperbot')).tasks[0])).toContain('Reading the card')
+    const card = JSON.stringify((await loadBoard(t.botDir, 'helperbot')).tasks[0])
+    expect(card).not.toContain('Reading the card') // progress stays in the job log
+    expect(card).toContain('Full log: seeyourai job logs')
     await t.runner.stop()
   }, 30_000)
 
