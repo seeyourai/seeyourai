@@ -590,6 +590,17 @@ describe('a member with trust "full" is held exactly like any member', () => {
     const env = channelEnvelope(line.text, { id: line.id, ts: line.ts, thread: r.alex.id, person_id: sender.person_id!, role: sender.role!, trust: sender.trust! } as never)
     expect(env).toContain('trust="full"')
   })
+
+  test('the agents on a message come from the person record, never the body', async () => {
+    const r = await rig()
+    const res = await r.call(`/api/chat/helperbot/threads/${r.alex.id}/send`, asAlex(r), { method: 'POST', body: { text: 'hello', agents: ['gardenbot'] } })
+    const id = (await r.json(res.res)).id as string
+    const line = (await readThread(r.home, 'helperbot', r.alex.id)).find(m => m.id === id)!
+    expect(line.agents).toEqual(['helperbot'])
+    const sender = parseSender({ person_id: line.person_id, role: line.role, agents: line.agents })!
+    const env = channelEnvelope(line.text, { id: line.id, ts: line.ts, thread: r.alex.id, person_id: sender.person_id!, role: sender.role!, agents: sender.agents!.join(',') } as never)
+    expect(env).toContain('agents="helperbot"')
+  })
 })
 
 // ------------------------------------------------------------------ chat

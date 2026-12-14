@@ -52,6 +52,8 @@ export interface ChatMessage {
   person?: string
   role?: 'owner' | 'member'
   trust?: 'talk' | 'full'
+  /** A member's agents (names), from the person record on the server. */
+  agents?: string[]
   /** Where an outside app SAYS it was written (lib/channels/message-source.ts): claimed by the poster, never checked, never an access fact. */
   source?: MessageSource
   /** Ids of the messages this "out" line answers because the bot never called `reply` (reply-fallback.ts). */
