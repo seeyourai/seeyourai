@@ -290,6 +290,9 @@ describe('review findings', () => {
     expect(stripCredentials('https://tok@example.com/a/b.git?x=1#f')).toBe('https://example.com/a/b.git')
     expect(stripCredentials('git@example.com:demo/helperbot.git')).toBe('git@example.com:demo/helperbot.git')
     expect(stripCredentials('not a url with secret:pw@host')).toBe('[redacted]')
+    expect(stripCredentials('/Volumes/demo-disk/helperbot-brain.git')).toBe('/Volumes/demo-disk/helperbot-brain.git')
+    expect(stripCredentials('~/remotes/helperbot-brain.git')).toBe('~/remotes/helperbot-brain.git')
+    expect(stripCredentials('/odd/user:pw@path')).toBe('[redacted]')
   })
 
   test('7: an entry outside files/ and manifest.json is an error', async () => {

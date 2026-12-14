@@ -35,9 +35,12 @@ async function create(args: string[]): Promise<void> {
   const out = (s: string) => process.stdout.write(s + '\n')
   out(`Wrote ${archive} (${manifest.files.length} files, ${kb(bytes)} before compression).`)
   out('WARNING: this archive contains secrets (bot tokens, sign-in and device files). It is readable by you only (mode 600). Keep it somewhere private; never share or publish it.')
-  if (manifest.brains.length) {
+  const copied = manifest.brains.filter(b => b.inBackup)
+  if (copied.length) out(`Agent folders with no git, copied into it: ${copied.map(b => b.agent).join(', ')}`)
+  const outside = manifest.brains.filter(b => !b.inBackup)
+  if (outside.length) {
     out('Agent brains are not in it. They have their own git remote:')
-    for (const b of manifest.brains) out(`  ${b.agent}: ${b.path}  ${b.remote ?? '(no remote)'}  ${b.head?.slice(0, 12) ?? ''}${b.note ? `  [${b.note}]` : ''}`)
+    for (const b of outside) out(`  ${b.agent}: ${b.path}  ${b.remote ?? '(no remote)'}  ${b.head?.slice(0, 12) ?? ''}${b.note ? `  [${b.note}]` : ''}`)
   }
   if (manifest.skipped.length) {
     out(`Left out (${manifest.skipped.length}, each with its reason in manifest.json):`)
@@ -70,9 +73,10 @@ async function restore(args: string[]): Promise<void> {
   out(`Restored ${r.filesRestored} files into ${r.target}. Nothing was started, stopped or changed.`)
   out(`Look at it: ls ${r.target}/ ; the files are under it as they were under the home (bots/, config, data/, ...).`)
   out('Switching this computer to the restored copy is a separate, manual step. Nothing here does it; stop the agents and the dashboard yourself first.')
-  if (r.manifest.brains.length) {
+  const outside = r.manifest.brains.filter(b => !b.inBackup)
+  if (outside.length) {
     out('Agent brains are not in the archive; clone them again from:')
-    for (const b of r.manifest.brains) out(`  ${b.agent}: ${b.remote ?? '(no remote)'} at ${b.head?.slice(0, 12) ?? '?'}`)
+    for (const b of outside) out(`  ${b.agent}: ${b.remote ?? '(no remote)'} at ${b.head?.slice(0, 12) ?? '?'}`)
   }
 }
 

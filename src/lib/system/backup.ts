@@ -4,7 +4,8 @@
 //
 // In: the home's settings, sign-in and device files, each agent's declaration and data folder,
 // schedules, mail and channel state. SQLite files are copied with VACUUM INTO, never raw.
-// Out: agent brains (their own git remote: the manifest lists path, remote and HEAD), caches,
+// Out: agent brains in git (their own git remote: the manifest lists path, remote and HEAD; a declared
+// folder with no git inside the home is carried instead, it has no other copy), caches,
 // browser profiles, node_modules, runtime files (pid, socket, lock), logs and files over a size
 // cap, symlinks. Everything left out is listed in the manifest with its reason.
 
@@ -37,7 +38,7 @@ const SQLITE_MAGIC = 'SQLite format 3\0'
 
 export interface ManifestFile { path: string; size: number; sha256: string; sqlite?: boolean }
 export interface ManifestSkip { path: string; reason: string; size?: number }
-export interface ManifestBrain { agent: string; path: string; remote: string | null; head: string | null; note?: string }
+export interface ManifestBrain { agent: string; path: string; remote: string | null; head: string | null; note?: string; /** A folder with no git, inside the home: its files are in this backup (it has no other copy). */ inBackup?: boolean }
 export interface Manifest {
   format: number
   kind: 'seeyourai-backup'
@@ -60,6 +61,24 @@ export interface CreateOpts {
   /** Called just before each file is copied, with its path in the backup (tests: something changes the home right then). */
   beforeCopy?: (rel: string) => void | Promise<void>
 }
+
+/** A write that failed because the disk (or the owner's quota) is full. Such a backup is never finished with files quietly left out. */
+const isOutOfSpace = (err: unknown): boolean => {
+  const code = (err as NodeJS.ErrnoException | null)?.code
+  return code === 'ENOSPC' || code === 'EDQUOT' || code === 'SQLITE_FULL' || /database or disk is full/i.test(err instanceof Error ? err.message : '')
+}
+class DiskFullError extends Error {
+  constructor(rel: string, err: unknown) {
+    super(`the disk is full: ${rel} could not be copied (${(err as NodeJS.ErrnoException).code ?? (err instanceof Error ? err.message : String(err))}); no archive was made. Free some space and run it again.`)
+  }
+}
+/** Stop the whole backup when a copy failed for lack of space; any other failure is the caller's to list. */
+const stopIfFull = (rel: string, err: unknown): void => {
+  if (err instanceof DiskFullError) throw err
+  if (isOutOfSpace(err)) throw new DiskFullError(rel, err)
+}
+const isGone = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+const GONE = 'removed or renamed while the backup ran (not in this backup)'
 
 export interface CreateResult { archive: string; manifest: Manifest }
 
@@ -102,8 +121,9 @@ function snapshotSqlite(src: string, dest: string): void {
   }
 }
 
-/** A remote URL with no username, password, query or fragment. One that does not parse is kept only if it is plain scp style (user@host:path); anything else is blanked. */
+/** A remote URL with no username, password, query or fragment. One that does not parse is kept only if it is plain scp style (user@host:path) or a local path (a remote on this computer or a mounted disk, which carries no credentials); anything else is blanked. */
 export function stripCredentials(url: string): string {
+  if (/^(\/|~\/)[^\s:@?#]*$/.test(url)) return url
   try {
     const u = new URL(url)
     u.username = ''
@@ -116,6 +136,9 @@ export function stripCredentials(url: string): string {
   }
 }
 
+const NOT_GIT = 'not a git folder: copy it yourself'
+const NOT_GIT_COPIED = 'not a git folder: its files are in this backup'
+
 async function listBrains(home: string): Promise<ManifestBrain[]> {
   const declared = (await readDeclared(botsDirOf(home), { sort: true, unreadable: 'skip' })) ?? []
   const out: ManifestBrain[] = []
@@ -123,7 +146,7 @@ async function listBrains(home: string): Promise<ManifestBrain[]> {
     const path = expandTilde(env.BOT_DIR || join(home, 'checkouts', name))
     const git = (...a: string[]) => execCapture(['git', '-C', path, '-c', 'core.fsmonitor=false', ...a], { timeoutMs: 15000 })
     const inside = await git('rev-parse', '--is-inside-work-tree')
-    if (inside.code !== 0) { out.push({ agent: name, path, remote: null, head: null, note: 'not a git folder: copy it yourself' }); continue }
+    if (inside.code !== 0) { out.push({ agent: name, path, remote: null, head: null, note: NOT_GIT }); continue }
     const remote = await git('config', '--get', 'remote.origin.url')
     const head = await git('rev-parse', 'HEAD')
     out.push({
@@ -178,7 +201,10 @@ export async function createBackup(o: CreateOpts): Promise<CreateResult> {
     await o.beforeCopy?.(rel)
     if (await isSqlite(abs, size)) {
       sqlite = true
-      try { snapshotSqlite(abs, dest) } catch (err) { skip(rel, `database could not be copied safely: ${err instanceof Error ? err.message : String(err)}`, size); return }
+      try { snapshotSqlite(abs, dest) } catch (err) {
+        stopIfFull(rel, err)
+        skip(rel, `database could not be copied safely: ${err instanceof Error ? err.message : String(err)}`, size); return
+      }
     } else {
       await copyFile(abs, dest)
     }
@@ -190,15 +216,27 @@ export async function createBackup(o: CreateOpts): Promise<CreateResult> {
     if (was >= 0) skipped.splice(was, 1)
   }
 
-  const brains = await Promise.all((await listBrains(home)).map(async b => ({ ...b, real: await realpath(b.path).catch(() => resolve(b.path)) })))
+  // A declared folder with no git (an app user's agent under provisioned/) has no other copy: one inside
+  // the home is carried like any data. Brains in git are left to their remote.
+  const brains = await Promise.all((await listBrains(home)).map(async b => {
+    const real = await realpath(b.path).catch(() => resolve(b.path))
+    const parts = relative(home, real).split(sep)
+    const walked = real !== home && within(home, real) && !TOP_LEVEL_SKIPS[parts[0]!] && !parts.some(p => REGENERABLE_DIRS.has(p))
+    return b.note === NOT_GIT && walked ? { ...b, note: NOT_GIT_COPIED, inBackup: true, real } : { ...b, real }
+  }))
   const walk = async (dir: string, rel: string): Promise<void> => {
-    const entries = (await readdir(dir)).sort()
+    // A folder or file can go between the listing and the look (a running install moves and deletes
+    // files): it is listed as gone, and the backup goes on.
+    const listed = await readdir(dir).catch((err: unknown) => { if (isGone(err) && rel) return null; throw err })
+    if (!listed) { skip(rel, GONE); return }
+    const entries = listed.sort()
     for (const name of entries) {
       const abs = join(dir, name)
       const r = rel ? `${rel}/${name}` : name
-      const st = await lstat(abs)
+      const st = await lstat(abs).catch((err: unknown) => { if (isGone(err)) return null; throw err })
+      if (!st) { skip(r, GONE); continue }
       const brain = brains.find(b => b.real === abs)
-      if (brain && st.isDirectory()) { skip(r, `agent brain of ${brain.agent} (own git remote; see brains)`); continue }
+      if (brain && st.isDirectory() && !brain.inBackup) { skip(r, `agent brain of ${brain.agent} (own git remote; see brains)`); continue }
       if (rel === '' && TOP_LEVEL_SKIPS[name] && st.isDirectory()) { skip(r, TOP_LEVEL_SKIPS[name]!); continue }
       if (st.isFile() && EARLIER_ARCHIVE_RE.test(name)) { skip(r, 'an earlier backup archive (never packed into a new one)', st.size); continue }
       if (st.isSymbolicLink()) { skip(r, `symlink to ${await readlink(abs).catch(() => '?')} (not followed)`); continue }
@@ -214,7 +252,10 @@ export async function createBackup(o: CreateOpts): Promise<CreateResult> {
       if (st.size > maxFile) { skip(r, `over the ${maxFile}-byte size cap`, st.size); continue }
       if (name.endsWith('.jsonl') && !added.has(r)) { await addSegmented(abs, r, dir, rel); continue }
       if (added.has(r)) continue
-      try { await addFile(abs, r, st.size); added.add(r) } catch (err) { skip(r, `could not be read: ${(err as NodeJS.ErrnoException).code ?? String(err)}`, st.size) }
+      try { await addFile(abs, r, st.size); added.add(r) } catch (err) {
+        stopIfFull(r, err)
+        skip(r, isGone(err) ? GONE : `could not be read: ${(err as NodeJS.ErrnoException).code ?? String(err)}`, st.size)
+      }
     }
   }
 
@@ -235,7 +276,10 @@ export async function createBackup(o: CreateOpts): Promise<CreateResult> {
       added.delete(r)
       if (before?.isFile()) {
         if (before.size > maxFile) { skip(r, `over the ${maxFile}-byte size cap`, before.size); return }
-        try { await addFile(abs, r, before.size); added.add(r) } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') { skip(r, `could not be read: ${(err as NodeJS.ErrnoException).code ?? String(err)}`, before.size); return } }
+        try { await addFile(abs, r, before.size); added.add(r) } catch (err) {
+          stopIfFull(r, err)
+          if (!isGone(err)) { skip(r, `could not be read: ${(err as NodeJS.ErrnoException).code ?? String(err)}`, before.size); return }
+        }
       }
       const after = await lstat(abs).catch(() => null)
       if ((before?.ino ?? null) === (after?.ino ?? null) || attempt >= 2) return
@@ -433,8 +477,17 @@ export async function refuseTarget(target: string, liveHomes: readonly string[])
 
 export interface RestoreResult { target: string; filesRestored: number; manifest: Manifest }
 
-/** Check the archive, then write its files under `target`. Never starts or stops anything. */
-export async function restoreBackup(archive: string, target: string, liveHomes: readonly string[], scratchParent: string = tmpdir()): Promise<RestoreResult> {
+export interface RestoreHooks {
+  /** Called just before each file is written, with its path in the backup (tests: the disk fills up right then). */
+  beforeWrite?: (rel: string) => void | Promise<void>
+}
+
+/**
+ * Check the archive, then write its files under `target`. Never starts or stops anything. A restore that
+ * fails part way (a full disk) removes the folder it made, so no half-restored home is left to be mistaken
+ * for a whole one, and the same command can simply be run again.
+ */
+export async function restoreBackup(archive: string, target: string, liveHomes: readonly string[], scratchParent: string = tmpdir(), hooks: RestoreHooks = {}): Promise<RestoreResult> {
   const refusal = await refuseTarget(target, liveHomes)
   if (refusal) throw new Error(refusal)
   const report = await verifyBackup(archive, scratchParent, true)
@@ -446,21 +499,32 @@ export async function restoreBackup(archive: string, target: string, liveHomes: 
     const realDest = await realpath(dest)
     const conflict = await homeConflict(realDest, target, liveHomes)
     if (conflict) { await rm(dest, { recursive: true, force: true }); throw new Error(conflict) }
-    const src = join(report.dir, 'files')
-    const put = async (from: string, to: string, mode: number) => {
-      const fd = await open(to, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, mode)
-      try { await fd.writeFile(await readFile(from)) } finally { await fd.close() }
+    try {
+      return await writeAll(report.manifest, report.dir, realDest, hooks)
+    } catch (err) {
+      // This call made dest (exclusively, just above), so what is in it is only this restore's own half.
+      await rm(realDest, { recursive: true, force: true })
+      throw new Error(`the restore stopped part way and ${target} was removed again: ${err instanceof Error ? err.message : String(err)}`)
     }
-    for (const f of report.manifest.files) {
-      const to = resolve(realDest, f.path)
-      if (!within(realDest, to) || relative(realDest, to).startsWith('..')) throw new Error(`refusing a path that escapes the target: ${f.path}`)
-      await mkdir(dirname(to), { recursive: true, mode: 0o700 })
-      if (!within(realDest, await realpath(dirname(to)))) throw new Error(`refusing a path that escapes the target: ${f.path}`)
-      await put(join(src, f.path), to, (await stat(join(src, f.path))).mode & 0o700 || 0o600)
-    }
-    await put(join(report.dir, MANIFEST_NAME), join(realDest, MANIFEST_NAME), 0o600)
-    return { target: realDest, filesRestored: report.manifest.files.length, manifest: report.manifest }
   } finally {
     if (report.dir) await rm(report.dir, { recursive: true, force: true })
   }
+}
+
+async function writeAll(manifest: Manifest, unpacked: string, realDest: string, hooks: RestoreHooks): Promise<RestoreResult> {
+  const src = join(unpacked, 'files')
+  const put = async (from: string, to: string, mode: number) => {
+    const fd = await open(to, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, mode)
+    try { await fd.writeFile(await readFile(from)) } finally { await fd.close() }
+  }
+  for (const f of manifest.files) {
+    const to = resolve(realDest, f.path)
+    if (!within(realDest, to) || relative(realDest, to).startsWith('..')) throw new Error(`refusing a path that escapes the target: ${f.path}`)
+    await mkdir(dirname(to), { recursive: true, mode: 0o700 })
+    if (!within(realDest, await realpath(dirname(to)))) throw new Error(`refusing a path that escapes the target: ${f.path}`)
+    await hooks.beforeWrite?.(f.path)
+    await put(join(src, f.path), to, (await stat(join(src, f.path))).mode & 0o700 || 0o600)
+  }
+  await put(join(unpacked, MANIFEST_NAME), join(realDest, MANIFEST_NAME), 0o600)
+  return { target: realDest, filesRestored: manifest.files.length, manifest }
 }
