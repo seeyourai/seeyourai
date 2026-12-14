@@ -20,6 +20,8 @@ import { userServicesUp } from '../lib/system/service-manager.ts'
 import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import type { Command } from './command.ts'
 import { spawnJournalWorker } from './schedules.ts'
+import { threadReader } from '../lib/channels/thread-read.ts'
+import { HistoryIndex } from '../lib/channels/history-index.ts'
 import { workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 import { workerBindHost } from '../lib/jobs/worker-invite.ts'
 import { commandExists } from '../lib/system/proc.ts'
@@ -157,6 +159,8 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
   }
   // Started from a bot's pane, it is not in that bot.
   leaveTmux(process.env)
+  // Chat threads start from the history index after a restart (a rebuildable copy; the files stay the truth).
+  if (process.env.SEEYOURAI_NO_HISTORY_INDEX !== '1') threadReader.useIndex(new HistoryIndex(SEEYOURAI_HOME))
   let server
   try {
     server = await startDaemon({ port, botsDir, seeyouraiHome: SEEYOURAI_HOME, hasSession, version: harnessVersion(), harnessDir: SELF_HARNESS, appApiPort: o.appApiPort, workerPort: port === DEFAULT_PORT || process.env.SEEYOURAI_WORKER_PORT ? workerPortFromEnv() : null, workerPortWhen: 'needed', workerHost: workerBindHost({ env: process.env, tailnet: localTailnet, installed: () => commandExists('tailscale') }),

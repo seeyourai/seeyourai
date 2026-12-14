@@ -23,6 +23,7 @@
 import { TranscriptCache, nodeTranscriptFs, type TranscriptFold, type TranscriptFs, type TranscriptHandle } from '../claude/transcript-cache.ts'
 import { foldThread, isMessageLine, isReactionLine, type FoldableMessage } from './chat-reactions.ts'
 import { isDeleteLine, isEditLine } from './chat-edits.ts'
+import type { HistoryIndex } from './history-index.ts'
 import { listSegments, parseSegmentMeta, segmentMetaPath, type SegmentMeta } from '../core/segments.ts'
 
 /** A folder whose mtime is younger than this is listed again rather than cached (racy mtime ticks). */
@@ -138,7 +139,7 @@ class View {
   /** Segment `i`'s overlay (an archive's is built once and kept: it never changes). */
   async ov(i: number): Promise<Overlay> {
     let o = this.ovs[i]
-    if (!o) o = this.ovs[i] = (await this.rd.cache.read(this.files[i]!, undefined)) ?? overlayFold.init()
+    if (!o) o = this.ovs[i] = (await this.rd.load(this.files[i]!)) ?? overlayFold.init()
     return o
   }
 
@@ -196,7 +197,32 @@ export class ThreadReader {
 
   /** The thread's LIVE file's overlay, brought up to date (only the appended bytes are read), or null when there is no such file. */
   overlay(file: string): Promise<Overlay | null> {
-    return this.cache.read(file, undefined)
+    return this.load(file)
+  }
+
+  private index: HistoryIndex | null = null
+
+  /** Use (or stop using, with null) a history index: a thread this reader holds nothing for starts from the index's overlay, not from a read of the whole file. */
+  useIndex(index: HistoryIndex | null): void { this.index = index }
+
+  /**
+   * A thread file's overlay, brought up to date from the file. With an index, a file the cache
+   * does not hold yet is seeded from the index first; the cache then reads only the bytes after
+   * what the index covered, so the answer comes from the file either way. The index catches up
+   * in the background afterwards.
+   * @internal shared with a View
+   */
+  async load(file: string): Promise<Overlay | null> {
+    const ix = this.index
+    if (ix && this.cache.offsetOf(file) === null) {
+      try {
+        const s = await ix.seed(file)
+        if (s) await this.cache.seed(file, s.overlay, s.offset)
+      } catch { /* no seed: the file is read */ }
+    }
+    const o = await this.cache.read(file, undefined)
+    if (ix && o) ix.schedule(file)
+    return o
   }
 
   /** Complete lines of the live file are folded up to here; the rest is a write in progress. */
