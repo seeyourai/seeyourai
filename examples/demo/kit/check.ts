@@ -1,9 +1,12 @@
 // Nothing from this machine may reach the seed or a picture. What to look for is
 // read from the machine at run time; there is no list of names in the repo.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { hostname, networkInterfaces, userInfo } from 'node:os'
+import { hostname, networkInterfaces, release, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { die, HOST, IP, realHome, REPO } from './env.ts'
+import { readDisk, readSpecs } from '../../../src/lib/insights/computer-insights.ts'
+import { bytes } from '../../../src/ui/format.ts'
+import { uptimeText } from '../../../src/ui/insights-rows.ts'
 
 const run = (...cmd: string[]): string => {
   try { const p = Bun.spawnSync(cmd, { stdout: 'pipe', stderr: 'ignore', timeout: 4000 }); return p.exitCode === 0 ? p.stdout.toString().trim() : '' } catch { return '' }
@@ -61,6 +64,34 @@ export function pathLeaks(text: string, own: string[] = [], isStagePath?: (path:
     if (d.length > 1 && text.toLowerCase().includes(d.toLowerCase())) add("this run's folder", d)
   }
   return [...new Set(out)]
+}
+
+/** What this computer says about its own hardware: what the Computers page prints from it. */
+// osVersions: the system's version, and the kernel's, which a stage falls back to (its PATH has no sw_vers).
+export interface RealHardware { os: string; osVersions: string[]; uptimeSec: number; diskTotalBytes: number | null }
+
+/** Read from this machine, once. Tests pass their own values to hardwareLeaks instead. */
+export async function realHardware(): Promise<RealHardware> {
+  const [specs, disk] = await Promise.all([readSpecs(), readDisk()])
+  return { os: specs.os, osVersions: [...new Set([specs.osVersion, release()])], uptimeSec: specs.uptimeSec, diskTotalBytes: disk?.totalBytes ?? null }
+}
+
+/** The page's own words for the real figures, as the Computers page formats them (ui/insights-rows.ts):
+ *  "macOS 15.0 · up 3d 4h" (the uptime may have moved a few minutes since it was read) and "free of 494.0 GB". */
+export function hardwareLeaks(text: string, real: RealHardware): string[] {
+  const out: string[] = []
+  for (const k of new Set([-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5].map(m => uptimeText(Math.max(0, real.uptimeSec + m * 60))))) {
+    for (const v of real.osVersions) {
+      const line = `${real.os} ${v}`.trim() + ` · up ${k}`
+      if (text.includes(line)) out.push(`the real OS version and uptime of this machine: ${line}`)
+    }
+  }
+  // The free space moves while the pictures are taken; the size of the disk does not, so that is what is looked for.
+  if (real.diskTotalBytes !== null && real.diskTotalBytes > 0) {
+    const size = `free of ${bytes(real.diskTotalBytes)}`
+    if (text.includes(size)) out.push(`the real disk of this machine: ${size}`)
+  }
+  return out
 }
 
 export function checkSeed(): void {

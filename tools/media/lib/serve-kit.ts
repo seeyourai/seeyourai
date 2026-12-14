@@ -6,6 +6,7 @@ import { AI_TOOLS, type AiSetup } from '../../../src/lib/ai-setup/types.ts'
 
 import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { exampleInsights, warmed } from './example-machine.ts'
 
 export const REPO = resolve(import.meta.dir, '../../..')
 export const MIN = 60_000
@@ -167,6 +168,8 @@ export async function startExample(o: ExampleOpts): Promise<void> {
     },
     // The example machine has no real install to check: its update check answers "up to date".
     harnessUpdate: { plan: async (dir: string) => ({ kind: 'plan', plan: { dir, branch: 'main', target: 'origin/main', oldSha: 'a'.repeat(40), newSha: 'a'.repeat(40), commits: [], ahead: 0, behind: 0, upToDate: true, depsChanged: false, move: { kind: 'ff', branch: 'main' } } }) },
+    // Invented disk, specs and uptime for every stage; a stage's own `insights` in extra wins.
+    insights: await warmed(exampleInsights(o.ctx.host, o.ctx.now)),
     ...o.extra,
   } as unknown as Parameters<typeof startDaemon>[0])
 }
