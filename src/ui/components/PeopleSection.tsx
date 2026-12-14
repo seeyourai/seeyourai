@@ -132,7 +132,7 @@ function TrustChoice({ p, disabled, onPick }: { p: PersonInfo; disabled: boolean
       </label>
       <label className="flex cursor-pointer items-start gap-1.5 small">
         <input type="radio" name={`trust-${p.id}`} checked={cur === 'full'} disabled={disabled} onChange={() => onPick('full')} />
-        <span><strong>Same as me</strong><br /><span className="muted tiny">The agent acts on their requests as it would on yours, on the agents you give them. Their phone still opens only those agents and chats.</span></span>
+        <span><strong>Same as me</strong><br /><span className="muted tiny">The agent acts on their requests as it would on yours, on the agents you give them. Their phone still opens only those agents and chats, but the agent can do anything for them that it can do for you, short of changing who gets in.</span></span>
       </label>
     </div>
   )
