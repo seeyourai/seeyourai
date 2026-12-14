@@ -254,7 +254,7 @@ const instance: Command = {
   name: 'instance',
   startsDaemon: false,
   help: [
-    '  seeyourai instance start [AGENT] --task "TEXT" [--tool claude|codex|grok|antigravity | --tier TIER] [--fork-session ID] [--on WORKER]   start a copy of an agent you can talk to, in its own tmux session (own folder when AGENT is left out; its own tool unless told); --on runs it on a worker computer (Claude Code, a snapshot of the agent, the worker\'s own sign-in); left out, a worker with a free slot is picked. An agent may start a copy of itself that way; steer it with `job say`',
+    '  seeyourai instance start [AGENT] (--task "TEXT" | --task-file FILE) [--context-from web:THREAD [--context-messages N] [--context-minutes M]] [--tool claude|codex|grok|antigravity | --tier TIER] [--fork-session ID] [--on WORKER]   start a copy of an agent you can talk to, in its own tmux session (own folder when AGENT is left out; its own tool unless told); --context-from gives it the last messages of that chat thread (default 20 messages within 30 minutes) as context/recent-chat.md, and with no task it picks up that conversation; --on runs it on a worker computer (Claude Code, a snapshot of the agent, the worker\'s own sign-in); left out, a worker with a free slot is picked. An agent may start a copy of itself that way; steer it with `job say`',
     '  seeyourai instance list [--agent A] [--all] | end ID   the running copies / stop one',
   ],
   run: async args => {

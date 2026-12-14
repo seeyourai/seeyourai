@@ -53,6 +53,7 @@ import { findCard, type BoardTask } from '../bot/board-model.ts'
 import type { JobPackage } from './run-record.ts'
 import { SKILLS_PLUGIN_NAME } from './job-command.ts'
 import type { PackagePart, PackageSkillView, PackageView } from './package-view-types.ts'
+import { RECENT_CHAT_PATH } from './recent-chat.ts'
 import { badPackagePath, readTarGz, writeTarGz, type TarFile } from './package-tar.ts'
 
 export const PACKAGE_LIMITS = {
@@ -661,7 +662,7 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number },
+  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (lib/jobs/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string },
 ): Promise<BuiltPackage> {
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
@@ -699,6 +700,7 @@ export async function buildAgentPackage(
       add(`cards/${c.id.toUpperCase()}.md`, 'card', r.text)
     }
   }
+  if (o.context) add(RECENT_CHAT_PATH, 'context', o.context)
   // The agent's MCP servers, as a list with every secret replaced: for the job to know what the agent has, never to start them.
   const mcpRaw = await readPlain(join(root, '.mcp.json'), PACKAGE_LIMITS.importBytes, '.mcp.json').catch(e => { warnings.push(`the MCP list was skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
   let mcpServers: string[] = []
@@ -826,7 +828,7 @@ export async function buildAgentPackage(
   if (sum('memory') > PACKAGE_LIMITS.memoryBytes) throw new PackageError(`the memory part is ${kb(sum('memory'))}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
   const total = files.reduce((a, f) => a + f.data.length, 0)
   if (total > PACKAGE_LIMITS.totalBytes || files.length + 1 > PACKAGE_LIMITS.files) {
-    const parts = (['instructions', 'worker', 'skills', 'memory', 'card', 'mcp'] as const).map(p => ({ p, n: sum(p) })).sort((a, b) => b.n - a.n)
+    const parts = (['instructions', 'worker', 'skills', 'memory', 'card', 'mcp', 'context'] as const).map(p => ({ p, n: sum(p) })).sort((a, b) => b.n - a.n)
     throw new PackageError(`the package is ${kb(total)} in ${files.length + 1} files, over the ${kb(PACKAGE_LIMITS.totalBytes)} / ${PACKAGE_LIMITS.files} files allowed; the biggest part is ${parts[0]!.p} (${kb(parts[0]!.n)}); biggest files: ${[...files].sort((a, b) => b.data.length - a.data.length).slice(0, 3).map(f => `${f.path} ${kb(f.data.length)}`).join(', ')}`)
   }
 
@@ -971,6 +973,7 @@ export function composeSystemPrompt(entries: readonly TarFile[], dest: string, l
     `This is a job for the agent whose instructions are above. What it was given is in ${dest} (read-only; do not try to change it). Your own working folder is the current directory: write only there.`,
     ...(get('card.md') ? [`- The task card: ${join(dest, 'card.md')}`] : []),
     ...(entries.some(e => e.path.startsWith('cards/')) ? [`- Other cards of the agent's board that the task names (description and notes; you cannot read the board from here): ${join(dest, 'cards')}/<card id>.md`] : []),
+    ...(get(RECENT_CHAT_PATH) ? [`- The last messages of the chat you were started from: ${join(dest, RECENT_CHAT_PATH)}`] : []),
     ...(get('memory/MEMORY.md') ? [`- Notes the agent chose to share: ${join(dest, 'memory', 'MEMORY.md')} lists them; each is a file next to it.`] : []),
     ...(get('memory/shared-MEMORY.md') ? [`- The shared index (one line per note of the team's shared memory): ${join(dest, 'memory', 'shared-MEMORY.md')}; a note is a file next to it only when it is listed in the notes index above.`] : []),
     ...(get('mcp.json') ? [`- The agent's MCP servers, with every secret removed: ${join(dest, 'mcp.json')}. They are listed so you know what the agent has; none is running in this job, and you cannot use them. Ask if you need what one would give you.`] : []),

@@ -13,9 +13,24 @@ seeyourai instance start --task "sort the tomato notes"                      # f
 seeyourai instance start helperbot --task "continue the review" --fork-session <session id>
 seeyourai instance start helperbot --task "check the links" --tool codex       # Codex, Grok Build, Antigravity or Claude Code
 seeyourai instance start helperbot --task "check the links" --tier small       # the tool the "small" tier picks right now
+seeyourai instance start helperbot --context-from web:main                    # no task: it picks up the chat it was started from
+seeyourai instance start helperbot --task-file brief.md                      # a long brief from a file
 seeyourai instance list [--agent helperbot] [--all]
 seeyourai instance end i-3f9a1c20
 ```
+
+- **The task** is optional and up to 8000 characters. Give a longer brief with `--task-file FILE` (use `--task` or `--task-file`, not both).
+- **Start from a chat** (`--context-from web:<thread>`). A clone that knows nothing about what you were just talking about is a poor
+  second. With `--context-from` it gets the last messages of that dashboard chat thread as one small file, `context/recent-chat.md`
+  (for a clone on this computer, `<home>/instances/<id>.context.md`; the header gives its path). It is a middle ground between
+  nothing and `--fork-session`, which copies the whole transcript. By default the last 20 messages within the last 30 minutes (the
+  fewer wins); `--context-messages N` and `--context-minutes M` change that. The file is at most 12 KB (the oldest lines go first),
+  each line is `time, who, text` (`you` is the person, `agent` the agent; a family member by name), attachments appear by file name
+  only, and a clone's side talk with its original is left out. It goes through the same secret check as every package file: a token, key or password in it stops the start and is never shown.
+  With no `--task` the clone's first prompt says it was started to pick up that conversation: it reads the file, says one short line that it
+  is ready, and waits for the person's next message in its own thread. With no task and nothing recent in the thread the start is refused (widen `--context-minutes`).
+- **Where it runs, with no `--on`.** The router picks as before, except that a task or recent chat that names a file by an absolute path
+  under your home folder that exists on this computer keeps the clone here (a worker could not read it); the output says so.
 
 - **Which tool.** With no flag a copy runs on the tool its agent runs on. `--tool claude|codex|grok|antigravity` names one.
   `--tier frontier|flagship|workhorse|small` uses the tier routes (`seeyourai tier pick`): the first tool on the list that is

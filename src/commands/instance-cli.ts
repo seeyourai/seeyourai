@@ -1,15 +1,21 @@
 // `seeyourai instance <verb>`: copies of an agent you can talk to (lib/jobs/instance.ts).
 //
-//   start [AGENT] --task "…" [--title "short name"] [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only)
+//   start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD [--context-messages N] [--context-minutes M]] [--title "short name"] [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only)
 //   list [--agent A] [--all]                        the running ones (--all: ended too)
 //   end ID                                          stop its pane and mark it ended
 //
 // It works on this computer's own files and tmux, like `seeyourai board`: whoever can run it has the shell
 // already. The dashboard's End button is the owner-gated route (commands/instance-routes.ts).
 
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { resolve } from 'node:path'
+import { localOnlyPaths, localPathLine } from '../lib/jobs/local-paths.ts'
+import { countFlag, parseContextFrom, RECENT_CHAT } from '../lib/jobs/recent-chat.ts'
+import { loadRecentChat, type ContextSpec } from './recent-chat-read.ts'
 import { cloneTitle } from '../lib/jobs/instance-title.ts'
 import { INSTANCE_TOOL_LABEL } from '../lib/jobs/instance-tool.ts'
-import { instanceAge } from '../lib/jobs/instance.ts'
+import { instanceAge, TASK_MAX } from '../lib/jobs/instance.ts'
 import { callerInstance, type InstanceCallerDeps } from '../lib/jobs/job-caller.ts'
 import { boardBot } from './board-cli.ts'
 import type { Instance } from '../lib/jobs/instance.ts'
@@ -23,16 +29,19 @@ export interface InstanceCliDeps {
   service: InstanceService
   instanceCaller?: InstanceCallerDeps
   /** Start one on a worker computer, as the owner signed in at the terminal: it goes through the dashboard service, which holds the jobs. */
-  startRemoteAsOwner?: (body: { agent: string; task: string; title?: string; on: string; tool?: string }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
+  startRemoteAsOwner?: (body: { agent: string; task: string; title?: string; on: string; tool?: string; context?: ContextSpec }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
   /** End its own copy on a worker, as the agent itself. */
   endRemoteAsAgent?: (id: string, bot: string) => Promise<{ ok: true } | { ok: false; error: string }>
   /** The same, as the agent itself starting a copy of ITSELF (no sign-in: the dashboard checks it is that agent calling from this computer). */
-  startRemoteAsAgent?: (body: { agent: string; task: string; title?: string; on: string; tool?: string; bot: string }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
+  startRemoteAsAgent?: (body: { agent: string; task: string; title?: string; on: string; tool?: string; bot: string; context?: ContextSpec }) => Promise<{ ok: true; instance: Instance } | { ok: false; error: string }>
   /** Where a copy would go when --on is left out: the router's pick, or null when it could not say (then it starts here, as before). */
   place?: () => Promise<{ computer: string; local: boolean; line: string } | null>
   /** End one that runs on a worker, as the owner signed in at the terminal (through the dashboard service, which holds its job). */
   endRemoteAsOwner?: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>
   now?: () => number
+  /** The person's home folder and what exists on this computer, for the placement check (default: the real ones). */
+  homeDir?: string
+  exists?: (path: string) => boolean
 }
 
 function parse(args: string[], values: string[], bools: string[]): { pos: string[]; v: Record<string, string>; b: Set<string> } | string {
@@ -59,8 +68,26 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     const caller = d.env.SEEYOURAI_INSTANCE ? 'clone' : await callerInstance(process.pid, d.home, d.instanceCaller)
     if (caller === 'unknown') { out('refused: a clone is running and this caller could not be traced (end it, or wait for the tick to notice it is gone)'); return 1 }
     if (caller !== 'no') { out('a clone cannot start a clone'); return 1 }
-    const p = parse(rest, ['task', 'title', 'fork-session', 'tool', 'tier', 'on'], [])
+    const p = parse(rest, ['task', 'task-file', 'title', 'fork-session', 'tool', 'tier', 'on', 'context-from', 'context-messages', 'context-minutes'], [])
     if (typeof p === 'string') { out(p); return 2 }
+    if (p.v.task !== undefined && p.v['task-file'] !== undefined) { out('give --task or --task-file, not both'); return 2 }
+    let task = p.v.task ?? ''
+    if (p.v['task-file'] !== undefined) {
+      try { task = await readFile(resolve(d.cwd, p.v['task-file']), 'utf8') } catch { out(`cannot read --task-file ${p.v['task-file']}`); return 2 }
+      if (!task.trim()) { out(`--task-file ${p.v['task-file']} is empty`); return 2 }
+    }
+    if (task.replace(/\s+/g, ' ').trim().length > TASK_MAX) { out(`the task is over ${TASK_MAX} characters: shorten it`); return 2 }
+    let context: ContextSpec | undefined
+    if (p.v['context-from'] !== undefined) {
+      const cf = parseContextFrom(p.v['context-from'])
+      if (typeof cf === 'string') { out(cf); return 2 }
+      const m = p.v['context-messages'] === undefined ? undefined : countFlag('--context-messages', p.v['context-messages'], 200)
+      const mi = p.v['context-minutes'] === undefined ? undefined : countFlag('--context-minutes', p.v['context-minutes'], 7 * 24 * 60)
+      if (typeof m === 'string') { out(m); return 2 }
+      if (typeof mi === 'string') { out(mi); return 2 }
+      context = { from: p.v['context-from'], ...(m ? { messages: m } : {}), ...(mi ? { minutes: mi } : {}) }
+    } else if (p.v['context-messages'] !== undefined || p.v['context-minutes'] !== undefined) { out('--context-messages and --context-minutes go with --context-from web:<thread>'); return 2 }
+    if (!task.trim() && !context) { out('say what it is for: --task "…" (or --task-file FILE), or start from a chat with --context-from web:<thread>'); return 2 }
     let agent = p.pos[0]
     if (!agent) {
       try { agent = (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name } catch { out('name the agent, or run this from the agent\'s own folder: seeyourai instance start AGENT --task "…"'); return 2 }
@@ -69,7 +96,19 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     // --fork-session are things only a copy here can do, so they keep it here.
     let on = p.v.on
     let sent = ''
-    if (on === undefined && !p.v['fork-session'] && !p.v.tier && !p.v.tool && d.place) {
+    let contextCount = 0
+    let contextText = ''
+    if (context) {
+      // Read it here too: to say what goes in, to refuse early (a secret, no such thread) and for the placement check below.
+      const r = await loadRecentChat(d.home, agent, context, now())
+      if (!r.ok) { out(r.error); return 1 }
+      if (r.chat) { contextCount = r.chat.count; contextText = r.chat.text }
+      else if (!task.trim()) { out(`nothing in ${context.from} is recent enough to start from (the last ${context.messages ?? RECENT_CHAT.messages} messages within ${context.minutes ?? RECENT_CHAT.minutes} minutes): give --task, or widen --context-minutes`); return 1 }
+    }
+    // A clone that is to read a file that exists only here stays here (the router would otherwise put it on a worker).
+    const here = on === undefined ? localOnlyPaths(`${task}\n${contextText}`, d.homeDir ?? homedir(), d.exists) : []
+    if (on === undefined && here.length && !p.v['fork-session'] && !p.v.tier && !p.v.tool) out(`${localPathLine(here)}.`)
+    if (on === undefined && !here.length && !p.v['fork-session'] && !p.v.tier && !p.v.tool && d.place) {
       const pl = await d.place().catch(() => null)
       if (pl && !pl.local) { on = pl.computer; sent = `${pl.line}.` }
       else if (pl?.local && pl.line) out(`${pl.line}.`)
@@ -79,26 +118,28 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       // An agent starts a copy of itself with its own hand; anyone else is the owner, signed in at this terminal.
       const own = !!d.env.BOT_NAME && d.env.BOT_NAME === agent && !!d.startRemoteAsAgent
       if (!own && !d.startRemoteAsOwner) { out('this build cannot start an instance on another computer from here'); return 1 }
-      const body = { agent, task: p.v.task ?? '', ...(p.v.title ? { title: p.v.title } : {}), on, ...(p.v.tool ? { tool: p.v.tool } : {}) }
+      const body = { agent, task, ...(context ? { context } : {}), ...(p.v.title ? { title: p.v.title } : {}), on, ...(p.v.tool ? { tool: p.v.tool } : {}) }
       const rr = own ? await d.startRemoteAsAgent!({ ...body, bot: agent }) : await d.startRemoteAsOwner!(body)
       if (!rr.ok) { out(rr.error); return 1 }
       if (sent) out(sent)
       out(`Started instance ${rr.instance.id} of ${rr.instance.agent} on ${on}.`)
       out(`  title:   ${cloneTitle(rr.instance)}`)
-      out(`  task:    ${rr.instance.task}`)
+      out(`  task:    ${rr.instance.task || '(none: it picks up the conversation)'}`)
+      if (contextCount) out(`  context: the last ${contextCount} message${contextCount === 1 ? '' : 's'} of ${context!.from} (context/recent-chat.md)`)
       out(`  mail:    ${rr.instance.address}`)
       out(`  thread:  ${rr.instance.thread} (the agent's chat in the dashboard)`)
       if (rr.instance.card) out(`  card:    ${rr.instance.card.id}`)
       out(`End it with: seeyourai instance end ${rr.instance.id} (it stops on ${on} within a poll). Steer it: seeyourai job say ${rr.instance.id} "..."`)
       return 0
     }
-    const r = await d.service.start({ agent, task: p.v.task ?? '', ...(p.v.title ? { title: p.v.title } : {}), ...(p.v['fork-session'] ? { forkSession: p.v['fork-session'] } : {}), ...(p.v.tool ? { tool: p.v.tool } : {}), ...(p.v.tier ? { tier: p.v.tier } : {}) })
+    const r = await d.service.start({ agent, task, ...(context ? { context } : {}), ...(p.v.title ? { title: p.v.title } : {}), ...(p.v['fork-session'] ? { forkSession: p.v['fork-session'] } : {}), ...(p.v.tool ? { tool: p.v.tool } : {}), ...(p.v.tier ? { tier: p.v.tier } : {}) })
     if (!r.ok) { out(r.error); return 1 }
     const i = r.instance
     out(`Started instance ${i.id} of ${i.agent}.`)
     out(`  tool:    ${INSTANCE_TOOL_LABEL[i.tool ?? 'claude']}${i.tier ? ` (${i.tier} tier${i.model ? `, ${i.model}` : ''})` : ''}`)
     out(`  title:   ${cloneTitle(i)}`)
-    out(`  task:    ${i.task}`)
+    out(`  task:    ${i.task || '(none: it picks up the conversation)'}`)
+    if (contextCount) out(`  context: the last ${contextCount} message${contextCount === 1 ? '' : 's'} of ${context!.from}`)
     out(`  base:    ${i.base}`)
     out(`  mail:    ${i.address}`)
     out(`  thread:  ${i.thread} (the agent's chat in the dashboard)`)
@@ -131,6 +172,6 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     out(`Ended instance ${id}.`)
     return 0
   }
-  out('usage: seeyourai instance start [AGENT] --task "…" [--title "short name"] [--tool T | --tier T] [--fork-session ID] [--on WORKER] | list [--agent A] [--all] | end ID')
+  out('usage: seeyourai instance start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD] [--title "short name"] [--tool T | --tier T] [--fork-session ID] [--on WORKER] | list [--agent A] [--all] | end ID')
   return verb ? 2 : 0
 }
