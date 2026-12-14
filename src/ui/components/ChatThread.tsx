@@ -909,7 +909,7 @@ function MessageRow({
   // A message the person sent from a card's page starts with a line naming the card: a chip, not text.
   const about = line.direction === 'in' ? parseAbout(text) : null
   return (
-    <div className={`chat-row ${line.direction}${cloneBadge && line.direction === 'out' ? ' clone-voice' : ''}${canReact ? ' reactable' : ''}${found ? ' chat-hit' : ''}`} data-state={pending?.state} data-line-id={line.id}>
+    <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}${found ? ' chat-hit' : ''}`} data-state={pending?.state} data-line-id={line.id}>
       {line.direction === 'out' && (cloneBadge
         ? <span className="relative mr-2 mt-0.5 shrink-0 self-start" data-testid="clone-avatar"><BotPicture bot={bot} size="sm" /><span className="absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full bg-background ring-1 ring-border" title="Clone"><CopyIcon className="size-2.5 text-muted-foreground" aria-hidden="true" /></span><span className="sr-only">clone</span></span>
         : <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />)}
