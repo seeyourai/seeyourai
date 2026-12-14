@@ -72,6 +72,20 @@ describe('the record: runner, billing, cost, tokens', () => {
     const kept = finish(sdk, 'demo-linux', { status: 'done', result: 'ok', exitCode: 0, billing: 'plan' }, 2)
     expect(kept.ok && kept.job.billing).toBe('api-key')
   })
+  test('tokens and a model but no cost store a list-price equivalent apart from costUsd; a real cost or an unknown model stores none', () => {
+    const j = { ...newJob({ id: 'j-ffffff', worker: 'demo-linux', prompt: 'x' }, 1), status: 'running' as const }
+    const tokens = { input: 1_000_000, output: 100_000 }
+    const eq = finish(j, 'demo-linux', { status: 'done', result: 'ok', exitCode: 0, tokens, modelUsed: 'claude-haiku-4-5' }, 2)
+    expect(eq.ok && eq.job.costUsd).toBeUndefined()
+    expect(eq.ok && eq.job.equivCostUsd).toBeCloseTo(1.5, 6)
+    expect(runLine(eq.ok ? eq.job : j)).toContain('≈ $1.50 (list price)')
+    const real = finish(j, 'demo-linux', { status: 'done', result: 'ok', exitCode: 0, tokens, modelUsed: 'claude-haiku-4-5', costUsd: 0.2 }, 2)
+    expect(real.ok && real.job.equivCostUsd).toBeUndefined()
+    const odd = finish(j, 'demo-linux', { status: 'done', result: 'ok', exitCode: 0, tokens, modelUsed: 'local-model-1' }, 2)
+    expect(odd.ok && odd.job.equivCostUsd).toBeUndefined()
+    const none = finish(j, 'demo-linux', { status: 'done', result: 'ok', exitCode: 0, modelUsed: 'claude-haiku-4-5' }, 2)
+    expect(none.ok && none.job.equivCostUsd).toBeUndefined()
+  })
   test('usage comes from the result line: modelUsage totals, else usage; nothing is invented', () => {
     expect(usageOf({ total_cost_usd: 0.5, modelUsage: { a: { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 5 }, b: { inputTokens: 1, outputTokens: 2 } } }))
       .toEqual({ costUsd: 0.5, tokens: { input: 101, output: 22, cacheRead: 5 } })

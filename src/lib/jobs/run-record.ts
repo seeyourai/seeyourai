@@ -72,6 +72,8 @@ export interface RunRecordJob {
   billing?: JobBilling
   /** What the runner reported it cost, in US dollars; absent = not known. */
   costUsd?: number
+  /** What its tokens would cost at list price, worked out when the runner gave tokens and a model but no cost. Kept apart from costUsd, which is only ever what the runner said. */
+  equivCostUsd?: number
   /** What the runner reported it used; absent = not reported. */
   tokens?: JobTokens
   /** The model the runner said it ran (its start-up report), as opposed to the one asked for. */
