@@ -4,7 +4,7 @@
 // (not a symlink) whose real path sits directly in the real jobs root, and is not, holds or sits
 // inside a bot's folder or a folder with a bot's state in it. No globs, no `rm -rf` on a variable.
 
-import { lstat, mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, realpath, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { JOB_ID_RE } from './job-store.ts'
 import { jobTmpDir } from './job-command.ts'
@@ -69,4 +69,55 @@ export async function removeJobDir(home: string, id: string, botDirs: readonly s
   // rm does not follow symlinks inside the folder: it removes the links themselves.
   await rm(join(rootDir ?? workerJobsRoot(home), id), { recursive: true, force: true })
   return { removed: true }
+}
+
+/** Where a job's checkout is kept when its commits could not be sent: `.kept/` in the jobs root (a name no job id can have). */
+export const keptRoot = (home: string, rootDir?: string): string => join(rootDir ?? workerJobsRoot(home), '.kept')
+export const KEEP_MS = 3 * 24 * 60 * 60 * 1000
+export const KEEP_MAX_FOLDERS = 5
+
+/**
+ * Remove kept checkouts that are older than `maxAgeMs`, then the oldest until at most `max` remain. Each goes through
+ * removeJobDir (exact folder, same refusals as a job's own). Returns the ids removed.
+ */
+export async function pruneKept(home: string, botDirs: readonly string[], o: { rootDir?: string; now?: number; maxAgeMs?: number; max?: number } = {}): Promise<string[]> {
+  const kroot = keptRoot(home, o.rootDir)
+  if ((await lstat(kroot).catch(() => null))?.isSymbolicLink()) return []
+  const names = (await readdir(kroot).catch(() => [] as string[])).filter(n => JOB_ID_RE.test(n))
+  const items: { id: string; at: number }[] = []
+  for (const id of names) {
+    const l = await lstat(join(kroot, id)).catch(() => null)
+    if (l) items.push({ id, at: l.mtimeMs })
+  }
+  items.sort((a, b) => b.at - a.at) // newest first
+  const now = o.now ?? Date.now()
+  const max = o.max ?? KEEP_MAX_FOLDERS
+  const gone: string[] = []
+  for (const [i, it] of items.entries()) {
+    if (now - it.at <= (o.maxAgeMs ?? KEEP_MS) && i < max) continue
+    const r = await removeJobDir(home, it.id, botDirs, kroot)
+    if (r.removed) gone.push(it.id)
+  }
+  return gone
+}
+
+/**
+ * Keep a finished job's folder instead of deleting it: move it (same disk, one rename) to `.kept/<id>`, stamp it now, and prune
+ * older ones. The same refusals as removal apply first. Returns where it is, or why it could not be kept.
+ */
+export async function keepJobDir(home: string, id: string, botDirs: readonly string[], rootDir?: string, now: () => number = Date.now): Promise<{ kept: true; dir: string } | { kept: false; why: string }> {
+  const why = await refuseRemoval(home, id, botDirs, rootDir)
+  if (why) return { kept: false, why }
+  const kroot = keptRoot(home, rootDir)
+  try {
+    if ((await lstat(kroot).catch(() => null))?.isSymbolicLink()) return { kept: false, why: `${kroot} is a symlink` }
+    await mkdir(kroot, { recursive: true, mode: 0o700 })
+    const dest = join(kroot, id)
+    await rm(dest, { recursive: true, force: true })
+    await rename(join(rootDir ?? workerJobsRoot(home), id), dest)
+    const t = new Date(now())
+    await utimes(dest, t, t).catch(() => {})
+    await pruneKept(home, botDirs, { rootDir, now: now() })
+    return { kept: true, dir: await realpath(dest).catch(() => dest) }
+  } catch (e) { return { kept: false, why: e instanceof Error ? e.message : String(e) } }
 }

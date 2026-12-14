@@ -145,7 +145,7 @@ const MAX_GIT_ENTRIES = 500_000
  */
 const GIT_WALK_ATTEMPTS = 3
 const GIT_WALK_RETRY_MS = 100
-export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number) => Promise<void>; lstat?: typeof lstat } = {}): Promise<string | null> {
+export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number) => Promise<void>; lstat?: typeof lstat; readdir?: typeof readdir } = {}): Promise<string | null> {
   const sleep = dep.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
   const stat1 = dep.lstat ?? lstat
   const top = await stat1(gitDir).catch(() => null)
@@ -157,6 +157,8 @@ export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number
   for (let attempt = 1; ; attempt++) {
     let seen = 0
     let lost = ''
+    // Files under .git/objects with more than one link (a local clone hard-links its objects): kept by dev:inode until every link is found inside the job folder.
+    const linked = new Map<string, { nlink: number; found: number; where: string }>()
     const walk = async (dir: string, rel: string): Promise<string | null | typeof VANISHED> => {
       let names: string[]
       try { names = await readdir(dir) } catch { lost = `${rel || '.git'} vanished while it was checked`; return VANISHED }
@@ -168,17 +170,51 @@ export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number
         if (!st) { lost = `${here} vanished while it was checked`; return VANISHED }
         if (st.isSymbolicLink()) return `${here} is a symbolic link`
         if (REDIRECTS.has(name)) return `${here} points git elsewhere`
-        if (st.isDirectory()) { const why = await walk(path, here); if (why) return why } else if (st.isFile() && st.nlink > 1) return `${here} is a hard link`
-        else if (!st.isFile()) return `${here} is not a plain file`
+        if (st.isDirectory()) { const why = await walk(path, here); if (why) return why } else if (st.isFile() && st.nlink > 1) {
+          if (!here.startsWith('objects/')) return `${here} is a hard link`
+          linked.set(`${st.dev}:${st.ino}`, { nlink: st.nlink, found: 0, where: here })
+        } else if (!st.isFile()) return `${here} is not a plain file`
       }
       return null
     }
     const r = await walk(gitDir, '')
-    if (r !== VANISHED) return r
+    if (r !== VANISHED) {
+      if (r || !linked.size) return r
+      return outsideLinks(dirname(gitDir), linked, stat1, dep.readdir ?? readdir)
+    }
     if (attempt >= GIT_WALK_ATTEMPTS) return lost
     await sleep(GIT_WALK_RETRY_MS * attempt)
   }
 }
+
+/**
+ * A multiply-linked object file is allowed only when every one of its links lies inside the job's own folder: count them by dev:inode
+ * (never following a link) and compare with the link count. One link found elsewhere (or not found) means it may be a planted link to a
+ * file the sandbox hid, so it refuses.
+ */
+async function outsideLinks(jobDir: string, linked: Map<string, { nlink: number; found: number; where: string }>, stat1: typeof lstat, list: typeof readdir): Promise<string | null> {
+  let seen = 0
+  const walk = async (dir: string): Promise<string | null> => {
+    let names: string[]
+    try { names = await list(dir) } catch { return null }
+    for (const name of names) {
+      if (++seen > MAX_JOB_ENTRIES) return 'the job folder is too large to check its hard links'
+      const path = join(dir, name)
+      const st = await stat1(path).catch(() => null)
+      if (!st || st.isSymbolicLink()) continue
+      if (st.isDirectory()) { const why = await walk(path); if (why) return why } else if (st.isFile() && st.nlink > 1) {
+        const e = linked.get(`${st.dev}:${st.ino}`)
+        if (e) e.found++
+      }
+    }
+    return null
+  }
+  const why = await walk(jobDir)
+  if (why) return why
+  for (const e of linked.values()) if (e.found !== e.nlink) return `${e.where} is a hard link to a file outside the job's folder`
+  return null
+}
+const MAX_JOB_ENTRIES = 3_000_000
 
 /** Config keys that make git run a program, fetch from somewhere, or read more config. None belongs in a job's plain clone. */
 const BAD_CONFIG_KEY = /(^|\.)(include|includeif)\.|promisor|partialclone|uploadpack|receivepack|fsmonitor|sshcommand|gitproxy|hookspath|askpass|editor|pager|textconv|command$|\.cmd$|^submodule\..*\.update$|\.driver$|^diff\.external$|\.program$|^filter\.|^credential|^url\.|^alias\.|^core\.(worktree|attributesfile|excludesfile|gitdir)|^extensions\.(?!objectformat$|worktreeconfig$|refstorage$)/i
@@ -235,7 +271,16 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
     const ns = await g(['diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', o.baseSha, head, '--'])
     const stat = ns.code === 0 ? parseNumstat(ns.stdout) : undefined
     const name = jobRefName(o.jobId)
-    const u = await g(['update-ref', name, head])
+    let u = await g(['update-ref', name, head])
+    if (u.code !== 0) {
+      // A branch the job made can block the name (a branch `job` blocks `job/<id>`, and the other way round). Drop only that
+      // blocking name: the commit itself is already known by its id and is what gets packed.
+      const refs = await g(['for-each-ref', '--format=%(refname)', 'refs/heads/job'])
+      for (const r of refs.stdout.split('\n').map(x => x.trim()).filter(Boolean)) {
+        if (r === 'refs/heads/job' || r.startsWith(`${name}/`)) await g(['update-ref', '-d', r])
+      }
+      u = await g(['update-ref', name, head])
+    }
     if (u.code !== 0) return { kind: 'failed', why: `could not name ${name}: ${lastLine(u.stderr)}` }
     const made = join(outDir, 'job.bundle')
     const b = await g(['bundle', 'create', made, name, '--not', o.baseSha])
@@ -253,9 +298,9 @@ export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha:
 }
 
 /** Why a repo job's commits did not come back, in one plain sentence, or null when nothing was lost. */
-export function bundleLostWhy(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, secrets: string[] = []): string | null {
+export function bundleLostWhy(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, secrets: string[] = [], kept?: KeptCheckout | null): string | null {
   const w = bundleLostRaw(made, sent)
-  return w ? redactSecrets(cleanText(w, 500), secrets) : null
+  return w ? redactSecrets(cleanText(`${w}. ${keptWords(kept)}`, 500), secrets) : null
 }
 function bundleLostRaw(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null): string | null {
   if (made.kind === 'failed') return `the worker could not pack the commits: ${made.why}`
@@ -264,13 +309,20 @@ function bundleLostRaw(made: MadeBundle, sent: { ok: true } | { ok: false; error
   return null
 }
 
+/** Where a checkout was kept on the worker after its commits could not be sent. */
+export interface KeptCheckout { computer: string; dir: string; days: number }
+export const KEEP_DAYS = 3
+export const keptWords = (k?: KeptCheckout | null): string => k
+  ? `The checkout was kept on ${k.computer} at ${k.dir} for ${k.days} days.`
+  : 'The checkout could not be kept, so the commits are lost.'
+
 /** What the result text says about the commits of a job that had a repo (empty when it added none). */
-export function bundleNote(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, jobId: string): string {
+export function bundleNote(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, jobId: string, kept?: KeptCheckout | null): string {
   if (made.kind === 'none') return ''
   const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`
-  if (made.kind === 'toobig') return `\n\n[The job made ${commitsWords(made.commits)}, but the bundle is ${mb(made.bytes)}, over the ${mb(BUNDLE_MAX_BYTES)} limit, so they were NOT sent and are gone with the checkout. Run it again with a smaller change.]`
-  if (made.kind === 'failed') return `\n\n[The job may have made commits, but they could not be packed (${made.why}); they are gone with the checkout.]`
-  if (sent && !sent.ok) return `\n\n[The job made ${commitsWords(made.commits)}, but the primary did not take them (${sent.error}); they are gone with the checkout.]`
+  if (made.kind === 'toobig') return `\n\n[The job made ${commitsWords(made.commits)}, but the bundle is ${mb(made.bytes)}, over the ${mb(BUNDLE_MAX_BYTES)} limit, so they were NOT sent. ${keptWords(kept)} Run it again with a smaller change.]`
+  if (made.kind === 'failed') return `\n\n[The job may have made commits, but they could not be packed (${made.why}). ${keptWords(kept)}]`
+  if (sent && !sent.ok) return `\n\n[The job made ${commitsWords(made.commits)}, but the primary did not take them (${sent.error}). ${keptWords(kept)}]`
   return `\n\n[${commitsWords(made.commits)} came back with this job: ${fetchCommand(jobId)}]`
 }
 

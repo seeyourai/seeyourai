@@ -17,7 +17,7 @@ import { constants, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { bucketsToSend, samplesToSend } from '../lib/claude/plan-meter.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { appendFile, copyFile, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
-import { arch, cpus, freemem, platform, release, totalmem, uptime } from 'node:os'
+import { arch, cpus, freemem, hostname, platform, release, totalmem, uptime } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { digest, timingSafeEqual } from '../lib/access/auth-store.ts'
@@ -51,14 +51,14 @@ import { clearSelfCheck, ensureSelfCheck, readSelfCheck, type SelfCheckRun } fro
 import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, WORKER_EXTRA_COMMANDS, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, type WorkerInspect } from '../lib/jobs/worker-inspect.ts'
 import { semverOrder } from '../lib/core/semver-order.ts'
-import { bundleLostWhy, bundleNote, headOf, makeJobBundle, type MadeBundle } from '../lib/jobs/job-bundle.ts'
+import { bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, type KeptCheckout, type MadeBundle } from '../lib/jobs/job-bundle.ts'
 import type { DiffStat } from '../lib/jobs/diff-stat.ts'
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
 import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
 import { saveInboxFiles } from '../lib/jobs/inbox-files.ts'
 import type { InboxFile } from '../lib/jobs/job-files.ts'
-import { makeJobDir, makeJobTmpDir, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
+import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
 import { trackJob, JOB_TAG_ENV } from '../lib/jobs/job-sweep.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { withMachineLock } from '../lib/system/machine-lock.ts'
@@ -1028,6 +1028,7 @@ async function removePackageDir(d: RunDeps, id: string, log: (l: string) => void
  */
 export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Promise<void> {
   const root = d.jobsRoot ?? workerJobsRoot(d.home)
+  for (const id of await pruneKept(d.home, d.botDirs, { rootDir: root }).catch(() => [] as string[])) log(`removed a kept checkout that was past its time: ${id}`)
   for (const [base, isPkg] of [[root, false], [join(root, '.package'), true]] as const) {
     for (const name of await readdir(base).catch(() => [] as string[])) {
       const g = !isPkg && /^(j-[a-z0-9]+)\.grok$/.exec(name)
@@ -1112,7 +1113,8 @@ async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: str
   // Other jobs' agent packages too (this job's own is read through its own folder name).
   const pkgRootReal = await real(pkgRoot)
   const otherPackages = (await readdir(pkgRootReal).catch(() => [] as string[])).filter(n => n !== jobId)
-  const otherJobPaths = [...otherJobs.map(n => join(jobsRootReal, n)), ...otherPackages.map(n => join(pkgRootReal, n))]
+  // Checkouts kept after their commits could not be sent are other jobs' folders too (named even before the first one is there).
+  const otherJobPaths = [...otherJobs.map(n => join(jobsRootReal, n)), keptRoot(d.home, jobsRootReal), ...otherPackages.map(n => join(pkgRootReal, n))]
   const userReal = await real(d.userHome)
   const homeLs = net ? await readdir(userReal).catch(() => [] as string[]) : []
   const homeKids: Record<string, string[]> = {}
@@ -1723,12 +1725,20 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       // A repo job's commits die with its checkout: pack them here (outside the sandbox, the job is over) and send them first, so the result can say where they are.
       let commitsNote = ''
       let commitsLost: string | undefined
+      // The commits did not get away: keep the checkout (3 days, at most 5, oldest first) instead of deleting it, and say where.
+      const keepCheckout = async (): Promise<KeptCheckout | null> => {
+        const k = await keepJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
+        if (!k.kept) { log(`job ${job.id}: could not keep its checkout: ${k.why}`); return null }
+        log(`job ${job.id}: its checkout is kept at ${k.dir} for ${KEEP_DAYS} days`)
+        return { computer: hostname(), dir: k.dir, days: KEEP_DAYS }
+      }
       let diffStat: DiffStat | undefined
       if (job.repo && !baseSha && !persistent) {
         // Without the commit it started from, nothing can be counted: say so, never stay silent.
         const made: MadeBundle = { kind: 'failed', why: 'the worker never learned which commit the job started from' }
-        commitsLost = bundleLostWhy(made, null, [secret]) ?? undefined
-        commitsNote = bundleNote(made, null, job.id)
+        const kept = await keepCheckout()
+        commitsLost = bundleLostWhy(made, null, [secret], kept) ?? undefined
+        commitsNote = bundleNote(made, null, job.id, kept)
       }
       if (job.repo && baseSha && !persistent) {
         const file = join(runDir(d.home), `${job.id}.bundle`)
@@ -1742,8 +1752,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
             log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${sent.error})`}`)
           } else if (made.kind !== 'none') log(`job ${job.id}: commits not sent: ${made.kind === 'failed' ? made.why : `bundle ${made.bytes} bytes is over the limit`}`)
         } catch (e) { made = { kind: 'failed', why: e instanceof Error ? e.message : String(e) } } finally { await rm(file, { force: true }).catch(() => {}) }
-        commitsNote = bundleNote(made, sent, job.id)
-        commitsLost = bundleLostWhy(made, sent, [secret]) ?? undefined
+        const lost = made.kind === 'failed' || made.kind === 'toobig' || (made.kind === 'ok' && !!sent && !sent.ok)
+        const kept = lost ? await keepCheckout() : null
+        commitsNote = bundleNote(made, sent, job.id, kept)
+        commitsLost = bundleLostWhy(made, sent, [secret], kept) ?? undefined
         // What the commits changed, only for commits that came back (lib/jobs/diff-stat.ts).
         if (made.kind === 'ok' && sent?.ok && made.stat) diffStat = made.stat
       }
@@ -1778,7 +1790,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     }
     if (pkgDir) await removePackageDir(d, job.id, log)
     const r = await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
-    if (!r.removed) log(`job ${job.id}: left its folder in place: ${r.why}`)
+    if (!r.removed && r.why !== 'not there') log(`job ${job.id}: left its folder in place: ${r.why}`)
     if (cloneDir) await pruneJobWorktree(cloneDir, d.gitExec)
     d.onState?.({ job: job.id, state: 'cleaned', detail: r.removed ? 'removed' : r.why })
   }

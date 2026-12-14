@@ -786,7 +786,7 @@ describe('the worker runs setup before the agent', () => {
     const w = workerRig({ '.seeyourai/job.json': '{ not json' })
     const r = await w.run({})
     expect(r.agentStarted).toBe(true)
-    expect(w.events.some(e => /setup/i.test(e) && !e.startsWith('Fetching') )).toBe(false)
+    expect(w.events.some(e => /\bsetup\b/i.test(e) && !e.startsWith('Fetching'))).toBe(false)
   })
 })
 

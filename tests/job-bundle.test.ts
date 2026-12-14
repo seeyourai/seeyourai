@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { authDir, digest } from '../src/lib/access/auth-store.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { BUNDLE_MAX_REFS, untrustedGitDir, bundleNote, checkBundleRefs, commitsReadyLine, fetchFromRemote, fetchJobBundle, headOf, inspectBundle, jobRefName, bundleLostWhy, makeJobBundle, repoKey, sandboxedGit } from '../src/lib/jobs/job-bundle.ts'
+import { BUNDLE_MAX_REFS, untrustedGitDir, bundleNote, checkBundleRefs, commitsReadyLine, fetchFromRemote, fetchJobBundle, headOf, inspectBundle, jobRefName, bundleLostWhy, makeJobBundle, repoKey, safeGitArgs, sandboxedGit, type BundleGit } from '../src/lib/jobs/job-bundle.ts'
 import { runSandboxed, sandboxKind } from '../src/lib/jobs/job-sandbox.ts'
 import { prepareJobWorktree } from '../src/lib/jobs/repo.ts'
 import { eventLine } from '../src/commands/job-cli.ts'
@@ -577,7 +577,7 @@ describe('a lost bundle is said plainly, never "no commits"', () => {
   test('no new commits is still "none"; the words name the cause', async () => {
     const w = await world()
     expect((await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })).kind).toBe('none')
-    expect(bundleLostWhy({ kind: 'failed', why: 'x' }, null)).toBe('the worker could not pack the commits: x')
+    expect(bundleLostWhy({ kind: 'failed', why: 'x' }, null)).toStartWith('the worker could not pack the commits: x')
     expect(bundleLostWhy({ kind: 'none' }, null)).toBeNull()
     expect(bundleLostWhy({ kind: 'ok', commits: 1, bytes: 1, file: 'f' }, { ok: true })).toBeNull()
     expect(bundleLostWhy({ kind: 'ok', commits: 1, bytes: 1, file: 'f' }, { ok: false, error: 'boom' })).toContain('boom')
@@ -595,5 +595,60 @@ describe('text from a job is printed clean', () => {
     expect(why).not.toContain('s3cr3t-token-value')
     expect(why).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/)
     expect(why).toContain('the worker could not pack the commits')
+  })
+})
+
+/** Real git without the sandbox (the sandbox cannot nest inside a test run), told the one repository as the worker does. */
+const plainGit: BundleGit = (args, o) => execCapture(['git', ...safeGitArgs({ fileOk: false }), ...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...(o.isolate && o.cwd ? { GIT_DIR: join(o.cwd, '.git') } : {}) } })
+
+describe('work is never thrown away: a branch named job, local clones, a kept checkout', () => {
+  test('a branch the job named "job" does not block packing', async () => {
+    const w = await world()
+    await commit(w.jobDir, 'b.txt', 'second')
+    await git(w.jobDir, 'branch', 'job')
+    const tip = (await git(w.jobDir, 'rev-parse', 'HEAD')).trim()
+    const made = await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out, git: plainGit })
+    expect(made).toMatchObject({ kind: 'ok', commits: 1 })
+    const seen = await inspectBundle(w.out, ID)
+    expect(seen.ok && seen.refs.map(r => `${r.ref} ${r.sha}`)).toEqual([`refs/heads/job/${ID} ${tip}`])
+  })
+  test('a branch named job/<id>/x does not block packing either', async () => {
+    const w = await world()
+    await commit(w.jobDir, 'b.txt', 'second')
+    await git(w.jobDir, 'branch', `job/${ID}/x`)
+    expect(await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out, git: plainGit })).toMatchObject({ kind: 'ok' })
+  })
+  test('a local clone (hard-linked objects, every link inside the job folder) is packed', async () => {
+    const w = await world()
+    const inner = join(w.jobDir, 'sub-clone')
+    await git(w.root, 'clone', '-q', w.jobDir, inner) // hard-links the objects
+    const obj = join(w.jobDir, '.git', 'objects')
+    // Make a link of an object file of the job's own inside the job folder: both links are in the folder.
+    expect(await untrustedGitDir(join(w.jobDir, '.git'))).toBeNull()
+    await commit(w.jobDir, 'b.txt', 'second')
+    expect(await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out, git: plainGit })).toMatchObject({ kind: 'ok' })
+    expect((await lstat(obj)).isDirectory()).toBe(true)
+  })
+  test('an object hard-linked to a file OUTSIDE the job folder is still refused', async () => {
+    const w = await world()
+    await commit(w.jobDir, 'b.txt', 'second')
+    const objs = (await git(w.jobDir, 'rev-parse', 'HEAD:b.txt')).trim()
+    const loose = join(w.jobDir, '.git', 'objects', objs.slice(0, 2), objs.slice(2))
+    await link(loose, join(w.root, 'planted-outside'))
+    expect(await untrustedGitDir(join(w.jobDir, '.git'))).toContain('hard link')
+    const made = await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out, git: plainGit })
+    expect(made.kind).toBe('failed')
+  })
+  test('a hard link outside .git/objects is refused even when its other link is inside the job folder', async () => {
+    const w = await world()
+    await writeFile(join(w.jobDir, 'x.txt'), 'x')
+    await link(join(w.jobDir, 'x.txt'), join(w.jobDir, '.git', 'twin'))
+    expect(await untrustedGitDir(join(w.jobDir, '.git'))).toContain('twin is a hard link')
+  })
+  test('the words say where the checkout was kept, or that it could not be', () => {
+    const kept = { computer: 'demo-host', dir: '/demo/jobs/.kept/j-1', days: 3 }
+    expect(bundleNote({ kind: 'failed', why: 'x' }, null, ID, kept)).toContain('kept on demo-host at /demo/jobs/.kept/j-1 for 3 days')
+    expect(bundleLostWhy({ kind: 'failed', why: 'x' }, null, [], kept)).toContain('kept on demo-host')
+    expect(bundleNote({ kind: 'failed', why: 'x' }, null, ID)).not.toContain('gone with the checkout')
   })
 })
