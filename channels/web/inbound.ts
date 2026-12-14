@@ -68,7 +68,35 @@ export interface Cursor {
   off: number
   /** Fingerprint of the last whole line read (its byte length and a short hash): finds the place again in a replaced file. */
   last?: string
+  /**
+   * The id of the newest message (an "in" or "out" line) read, and the time (`ts`) of the last line read.
+   * They find the place in a thread with archives whose bytes were rewritten (no fingerprint matches).
+   * Used only for a thread with archives; an older build's parser drops them (it keeps ino, off, last).
+   */
+  lastId?: string
+  lastTs?: string
 }
+
+/** What a thread with archives needs to find its place when it has none saved (see startOf). */
+export interface PlaceOpts {
+  /** The ids of the thread's messages that have a receipt (they went into the agent's session). Read only when needed. */
+  receipts?: (tid: string) => ReadonlySet<string>
+  log?: (s: string) => void
+}
+
+/** Longest id / time kept in a cursor (a message id is short; anything longer is not one). */
+const MARK_MAX = 128
+const markStr = (v: unknown): string | undefined => (typeof v === 'string' && v && v.length <= MARK_MAX ? v : undefined)
+
+/** The cursor's place marks of one stored record: its time, and its id when it is a message. */
+function markOf(rec: unknown): { id?: string; ts?: string } {
+  const o = rec as { direction?: unknown; id?: unknown; ts?: unknown } | null
+  if (!o || typeof o !== 'object') return {}
+  const id = o.direction === 'in' || o.direction === 'out' ? markStr(o.id) : undefined
+  const ts = markStr(o.ts)
+  return { ...(id ? { id } : {}), ...(ts ? { ts } : {}) }
+}
+const markFields = (m: { last?: string; id?: string; ts?: string }) => ({ ...(m.last ? { last: m.last } : {}), ...(m.id ? { lastId: m.id } : {}), ...(m.ts ? { lastTs: m.ts } : {}) })
 
 /** The server's saved state. `processed` is the old per-thread line count, migrated on first read. */
 export interface InboundState {
@@ -96,7 +124,11 @@ export function parseState(raw: unknown): InboundState {
   if (r.cursors && typeof r.cursors === 'object') {
     for (const [k, v] of Object.entries(r.cursors)) {
       const c = v as Partial<Cursor> | null
-      if (c && typeof c.ino === 'number' && typeof c.off === 'number' && c.off >= 0) s.cursors[k] = { ino: c.ino, off: c.off, ...(typeof c.last === 'string' && c.last ? { last: c.last } : {}) }
+      if (c && typeof c.ino === 'number' && typeof c.off === 'number' && c.off >= 0) {
+        const lastId = markStr(c.lastId)
+        const lastTs = markStr(c.lastTs)
+        s.cursors[k] = { ino: c.ino, off: c.off, ...(typeof c.last === 'string' && c.last ? { last: c.last } : {}), ...(lastId ? { lastId } : {}), ...(lastTs ? { lastTs } : {}) }
+      }
     }
   }
   if (r.recent && typeof r.recent === 'object') {
@@ -208,6 +240,21 @@ export function offsetAfterLines(io: Io, path: string, size: number, n: number):
 
 /** The fingerprint of the line that ends at `off` (read backwards), or undefined when it is blank or `off` is not a line end. */
 export function lastLineFingerprint(io: Io, path: string, off: number): string | undefined {
+  const line = lastLineBytes(io, path, off)
+  return line ? fingerprint(line) : undefined
+}
+
+/** The cursor marks of the line that ends at `off`: its fingerprint, its time, and its id when it is a message. */
+export function lastLineInfo(io: Io, path: string, off: number): { last?: string; id?: string; ts?: string } {
+  const line = lastLineBytes(io, path, off)
+  if (!line) return {}
+  let rec: unknown = null
+  try { rec = JSON.parse(line.toString('utf8')) } catch {}
+  return { last: fingerprint(line), ...markOf(rec) }
+}
+
+/** The bytes of the line that ends at `off` (read backwards), or undefined when it is blank or `off` is not a line end. */
+function lastLineBytes(io: Io, path: string, off: number): Buffer | undefined {
   if (off <= 0) return undefined
   const tail = io.read(path, off - 1, off)
   if (tail.length !== 1 || tail[0] !== 10) return undefined
@@ -219,12 +266,12 @@ export function lastLineFingerprint(io: Io, path: string, off: number): string |
     const nl = piece.lastIndexOf(10)
     if (nl >= 0) {
       acc = Buffer.concat([piece.subarray(nl + 1), acc])
-      return acc.toString('utf8').trim() ? fingerprint(acc) : undefined
+      return acc.toString('utf8').trim() ? acc : undefined
     }
     acc = Buffer.concat([piece, acc])
     end = start
   }
-  return acc.toString('utf8').trim() ? fingerprint(acc) : undefined
+  return acc.toString('utf8').trim() ? acc : undefined
 }
 
 /** The key of one stored record for the delivered-before set: '' when it is never delivered (our own lines). */
@@ -242,17 +289,20 @@ export function recordKey(rec: unknown, start: number, text: string): string {
  * The read position for a thread file. A thread with only an old line count is migrated here: the
  * file is read once to find where that line starts, the keys of the lines before it are added to the
  * delivered-before set, and the line count is kept (an older binary still reads it). Returns the
- * cursor (null when the file is gone) and whether the state changed.
+ * cursor (null when the file is gone) and whether the state changed. A thread with archives and no
+ * saved place at all does not start at its oldest archive: see startOf (`o` is for that).
  */
-export function cursorFor(io: Io, dir: string, f: string, state: InboundState): { cursor: Cursor | null; changed: boolean } {
+export function cursorFor(io: Io, dir: string, f: string, state: InboundState, o: PlaceOpts = {}): { cursor: Cursor | null; changed: boolean } {
   const tid = f.replace(/\.jsonl$/, '')
-  if (state.cursors[tid] || typeof state.processed[tid] !== 'number') return cursorForOnce(io, dir, f, state) // no read of the file
-  // The one-time migration reads the file by its path: it must be the file it stat'ed (see sameFile).
+  // No read of the file: a saved cursor, or a thread with neither a line count nor archives (its start).
+  if (state.cursors[tid] || (typeof state.processed[tid] !== 'number' && !archivesOf(io, join(dir, f)).length)) return cursorForOnce(io, dir, f, state, o)
+  // The one-time migration (or the search of a thread with archives) reads the file by its path: it must be the file it stat'ed (see sameFile).
   const saved = { processed: state.processed[tid], recent: state.recent[tid] ? [...state.recent[tid]!] : undefined }
-  const r = sameFile(io, join(dir, f), () => cursorForOnce(io, dir, f, state))
+  const r = sameFile(io, join(dir, f), () => cursorForOnce(io, dir, f, state, o))
   if (r) return r
   delete state.cursors[tid]
-  state.processed[tid] = saved.processed!
+  if (typeof saved.processed === 'number') state.processed[tid] = saved.processed
+  else delete state.processed[tid]
   if (saved.recent) state.recent[tid] = saved.recent
   else delete state.recent[tid]
   return { cursor: null, changed: false }
@@ -275,7 +325,7 @@ function sameFile<T>(io: Io, path: string, fn: () => T): T | null {
   return before === after ? out : null
 }
 
-function cursorForOnce(io: Io, dir: string, f: string, state: InboundState): { cursor: Cursor | null; changed: boolean } {
+function cursorForOnce(io: Io, dir: string, f: string, state: InboundState, o: PlaceOpts): { cursor: Cursor | null; changed: boolean } {
   const tid = f.replace(/\.jsonl$/, '')
   const path = join(dir, f)
   const st = io.stat(path)
@@ -284,7 +334,7 @@ function cursorForOnce(io: Io, dir: string, f: string, state: InboundState): { c
   if (!archives.length && !st) return { cursor: null, changed: false }
   const have = state.cursors[tid]
   if (have) return { cursor: have, changed: false }
-  if (archives.length) return cursorAcross(io, tid, [...archives, ...(st ? [path] : [])], state)
+  if (archives.length) return cursorAcross(io, tid, [...archives, ...(st ? [path] : [])], state, o)
   const n = state.processed[tid]
   const cur: Cursor = { ino: st!.ino, off: 0 }
   if (typeof n === 'number') {
@@ -295,6 +345,7 @@ function cursorForOnce(io: Io, dir: string, f: string, state: InboundState): { c
     let off: number | null = null
     let lastLine: Buffer | null = null
     const keys: string[] = []
+    const mark: { id?: string; ts?: string } = {}
     while (pos < buf.length) {
       const nl = buf.indexOf(10, pos)
       if (nl < 0) break
@@ -304,8 +355,10 @@ function cursorForOnce(io: Io, dir: string, f: string, state: InboundState): { c
         count++
         lastLine = buf.subarray(pos, nl)
         try {
-          const k = recordKey(JSON.parse(text), pos, text)
+          const rec = JSON.parse(text)
+          const k = recordKey(rec, pos, text)
           if (k) keys.push(k)
+          Object.assign(mark, markOf(rec))
         } catch {}
       }
       lastWhole = nl + 1
@@ -316,6 +369,8 @@ function cursorForOnce(io: Io, dir: string, f: string, state: InboundState): { c
     if (count < n) state.processed[tid] = count
     // The last non-blank line before the offset (blank lines between it and the offset are fine).
     if (lastLine) cur.last = fingerprint(lastLine)
+    if (mark.id) cur.lastId = mark.id
+    if (mark.ts) cur.lastTs = mark.ts
     for (const k of keys.slice(-RECENT_MAX)) remember(state, tid, k)
   }
   state.cursors[tid] = cur
@@ -324,24 +379,29 @@ function cursorForOnce(io: Io, dir: string, f: string, state: InboundState): { c
 
 /**
  * The first cursor of a thread that has archives (`segs`: archives oldest first, then the live file
- * when it is there). No line count: the start of the oldest archive (the whole thread is new, as a
- * thread with no archives is read from its start). An old line count (from before cursors) counted
- * the lines of the file the thread was then: it runs across the segments in order. The cursor is in
- * the segment where it lands; `processed` becomes the count of lines before it in THAT segment (what
- * commitCursor keeps from then on).
+ * when it is there). No line count: no saved place at all (a new thread, or a state file that was lost),
+ * so where the agent left off is worked out from the thread (startOf). An old line count (from before
+ * cursors) counted the lines of the file the thread was then: it runs across the segments in order. The
+ * cursor is in the segment where it lands; `processed` becomes the count of lines before it in THAT
+ * segment (what commitCursor keeps from then on).
  */
-function cursorAcross(io: Io, tid: string, segs: string[], state: InboundState): { cursor: Cursor | null; changed: boolean } {
+function cursorAcross(io: Io, tid: string, segs: string[], state: InboundState, o: PlaceOpts): { cursor: Cursor | null; changed: boolean } {
   const n = state.processed[tid]
   const first = io.stat(segs[0]!)
   if (!first) return { cursor: null, changed: false }
   if (typeof n !== 'number') {
-    state.cursors[tid] = { ino: first.ino, off: 0 }
+    const at = startOf(io, tid, segs, o)
+    const st = io.stat(segs[at.k]!)
+    if (!st) return { cursor: null, changed: false }
+    state.cursors[tid] = { ino: st.ino, off: at.off, ...markFields(lastLineInfo(io, segs[at.k]!, at.off)) }
+    state.processed[tid] = at.lines
     return { cursor: state.cursors[tid]!, changed: true }
   }
   let count = 0
   const keys: string[] = []
   let cur: Cursor = { ino: first.ino, off: 0 }
   let inSeg = 0
+  const mark: { id?: string; ts?: string } = {}
   for (const seg of segs) {
     const st = io.stat(seg)
     if (!st) continue
@@ -361,14 +421,16 @@ function cursorAcross(io: Io, tid: string, segs: string[], state: InboundState):
         inSeg++
         lastLine = buf.subarray(pos, nl)
         try {
-          const k = recordKey(JSON.parse(text), pos, text)
+          const rec = JSON.parse(text)
+          const k = recordKey(rec, pos, text)
           if (k) keys.push(k)
+          Object.assign(mark, markOf(rec))
         } catch {}
       }
       lastWhole = nl + 1
       pos = nl + 1
     }
-    cur = { ino: st.ino, off: off ?? lastWhole, ...(lastLine ? { last: fingerprint(lastLine) } : {}) }
+    cur = { ino: st.ino, off: off ?? lastWhole, ...markFields({ ...mark, ...(lastLine ? { last: fingerprint(lastLine) } : {}) }) }
     if (off !== null) break
   }
   // Fewer lines than counted (a half-written last line was counted): keep the whole ones found.
@@ -376,6 +438,75 @@ function cursorAcross(io: Io, tid: string, segs: string[], state: InboundState):
   for (const k of keys.slice(-RECENT_MAX)) remember(state, tid, k)
   state.cursors[tid] = cur
   return { cursor: cur, changed: true }
+}
+
+/**
+ * Where a thread with archives starts when nothing says where the agent left off (no cursor, no line
+ * count: a lost state file, or a cursor whose place is in no segment any more). Reading it all again
+ * would hand the agent months of old requests, which it may carry out again. So, newest first:
+ *   1. just after the newest message of the person's that has a receipt (it went into the agent's session);
+ *   2. else just after the agent's own last message (an "out" line; the server's stuck notices are not its own);
+ *   3. else the start of the oldest archive (nothing shows the agent ever saw the thread: all of it is new).
+ * The log says which, and what was passed over. `lines` = non-blank lines before the place in its segment.
+ */
+function startOf(io: Io, tid: string, segs: string[], o: PlaceOpts): { k: number; off: number; lines: number } {
+  const ids = o.receipts?.(tid) ?? new Set<string>()
+  let out: { k: number; off: number; id: string } | null = null
+  let got: { k: number; off: number; id: string; why: string } | null = null
+  for (let k = segs.length - 1; k >= 0 && !got; k--) {
+    const st = io.stat(segs[k]!)
+    if (!st) continue
+    scanBack(io, segs[k]!, st.size, (rec, end) => {
+      const r = rec as { direction?: unknown; id?: unknown; undelivered?: unknown } | null
+      if (!r || typeof r !== 'object' || typeof r.id !== 'string') return false
+      if (r.direction === 'in' && ids.has(r.id)) { got = { k, off: end, id: r.id, why: 'the newest message with a receipt' }; return true }
+      if (r.direction === 'out' && r.undelivered === undefined && !out) {
+        out = { k, off: end, id: r.id }
+        if (!ids.size) return true // no receipts to look for: this is the place
+      }
+      return false
+    })
+  }
+  const place = got ?? (out ? { ...(out as { k: number; off: number; id: string }), why: "the agent's own last message" } : null)
+  if (!place) return { k: 0, off: 0, lines: 0 }
+  const lines = countLines(io, segs[place.k]!, place.off)
+  o.log?.(`thread ${tid} has archives and no saved place: resuming after ${place.why} (${place.id}) in ${basename(segs[place.k]!)}; passed over (not delivered): ${lines} line(s) of that file and ${place.k} older file(s) of the thread`)
+  return { k: place.k, off: place.off, lines }
+}
+
+/**
+ * Reads `path` backwards from `end` (a line end) one line at a time, newest first, and calls `fn` with
+ * each parsed non-blank line and the offset just past it, until `fn` says stop.
+ */
+function scanBack(io: Io, path: string, end: number, fn: (rec: unknown, lineEnd: number) => boolean): void {
+  let carry: Buffer = Buffer.alloc(0) // the start of a line whose end is already scanned
+  let to = wholeEnd(io, path, end)
+  while (to > 0) {
+    const start = Math.max(0, to - BACK_CHUNK_BYTES)
+    const piece = Buffer.concat([io.read(path, start, to), carry])
+    let base = start
+    let lines = piece
+    if (start > 0) {
+      const nl = piece.indexOf(10)
+      if (nl < 0) { carry = piece; to = start; continue }
+      carry = piece.subarray(0, nl + 1)
+      lines = piece.subarray(nl + 1)
+      base = start + nl + 1
+    } else carry = Buffer.alloc(0)
+    to = start
+    // The lines of `lines` (which ends with a newline), newest first.
+    let e = lines.length
+    while (e > 0) {
+      const s = e >= 2 ? lines.lastIndexOf(10, e - 2) + 1 : 0
+      const text = lines.subarray(s, e - 1).toString('utf8')
+      if (text.trim()) {
+        let rec: unknown = null
+        try { rec = JSON.parse(text) } catch {}
+        if (rec !== null && fn(rec, base + e)) return
+      }
+      e = s
+    }
+  }
 }
 
 /** Parsed lines of a chunk, oldest first. Unparseable lines are null. */
@@ -514,8 +645,8 @@ export interface NewInbound {
   baseLines: number | null
   /** Set when this read was the end of an archive the live file rolled into: call again for the new live file. */
   more?: boolean
-  /** The cursor fields at a place in [from, end]: the line fingerprint, and how many non-blank lines were read since reading started. */
-  advance(off: number): { last: string | undefined; lines: number }
+  /** The cursor fields at a place in [from, end]: the line fingerprint (and the id / time marks), and how many non-blank lines were read since reading started. */
+  advance(off: number): { last: string | undefined; lines: number; id?: string; ts?: string }
 }
 
 /** What to save after reading up to `off`: the cursor (with its line fingerprint) and the old-style line count. */
@@ -523,12 +654,13 @@ export function commitCursor(io: Io, dir: string, f: string, state: InboundState
   const tid = f.replace(/\.jsonl$/, '')
   const a = got.advance(off)
   const before = state.processed[tid]
-  state.cursors[tid] = { ino: got.ino, off, ...(a.last ? { last: a.last } : {}) }
+  state.cursors[tid] = { ino: got.ino, off, ...markFields(a) }
   let base = got.baseLines
   if (base === null) base = state.processed[tid] ?? (prev.off > 0 ? countLines(io, join(dir, f), prev.off) : 0)
   state.processed[tid] = base + a.lines
   // Whether the saved state differs: the cursor moved, or the line count was missing or changed.
-  return prev.ino !== got.ino || prev.off !== off || prev.last !== state.cursors[tid]!.last || before !== state.processed[tid]
+  const now = state.cursors[tid]!
+  return prev.ino !== got.ino || prev.off !== off || prev.last !== now.last || prev.lastId !== now.lastId || prev.lastTs !== now.lastTs || before !== state.processed[tid]
 }
 
 /** Put a thread's cursor at the end of its last whole line (lines already there are not delivered). */
@@ -542,30 +674,29 @@ export function resetCursor(io: Io, dir: string, f: string, state: InboundState)
   if (!at || !st) return
   if (at !== path) {
     const off = wholeEnd(io, at, st.size)
-    const last = lastLineFingerprint(io, at, off)
-    state.cursors[tid] = { ino: st.ino, off, ...(last ? { last } : {}) }
+    state.cursors[tid] = { ino: st.ino, off, ...markFields(lastLineInfo(io, at, off)) }
     state.processed[tid] = countLines(io, at, off)
     return
   }
   const off = wholeEnd(io, path, st.size)
-  const last = lastLineFingerprint(io, path, off)
-  state.cursors[tid] = { ino: st.ino, off, ...(last ? { last } : {}) }
+  state.cursors[tid] = { ino: st.ino, off, ...markFields(lastLineInfo(io, path, off)) }
   state.processed[tid] = countLines(io, path, off)
 }
 
 /**
  * The deliverable items of a thread file from its cursor on, reading only the bytes after it.
  * An item whose key is in `recent` was delivered before (the file was replaced) and is left out.
+ * `o` is used only by a thread with archives whose saved place is found nowhere (see startOf).
  */
 export function newInbound(
-  io: Io, dir: string, f: string, cur: Cursor, recent: readonly string[], log: (s: string) => void = () => {}, processed?: number,
+  io: Io, dir: string, f: string, cur: Cursor, recent: readonly string[], log: (s: string) => void = () => {}, processed?: number, o: PlaceOpts = {},
 ): NewInbound | null {
   // Null when the live file rolled (or was replaced) while it was read: nothing is committed, and the next pass reads it again.
-  return sameFile(io, join(dir, f), () => newInboundOnce(io, dir, f, cur, recent, log, processed))
+  return sameFile(io, join(dir, f), () => newInboundOnce(io, dir, f, cur, recent, log, processed, o))
 }
 
 function newInboundOnce(
-  io: Io, dir: string, f: string, cur: Cursor, recent: readonly string[], log: (s: string) => void, processed?: number,
+  io: Io, dir: string, f: string, cur: Cursor, recent: readonly string[], log: (s: string) => void, processed: number | undefined, o: PlaceOpts,
 ): NewInbound | null {
   const tid = f.replace(/\.jsonl$/, '')
   const path = join(dir, f)
@@ -573,13 +704,17 @@ function newInboundOnce(
   const archives = archivesOf(io, path)
   // No archives: exactly as before rolling existed.
   if (!archives.length) return st ? newInboundIn(io, path, tid, path, cur, recent, log, processed) : null
-  // The cursor is in the live file. `processed` is never applied to a live file that has archives:
-  // after a roll it may count the lines of another segment.
-  if (st && st.ino === cur.ino) return newInboundIn(io, path, tid, path, cur, recent, log)
+  // The cursor is in the live file, and its last line read is still there. `processed` is never applied
+  // to a live file that has archives: after a roll it may count the lines of another segment.
+  if (st && st.ino === cur.ino && st.size >= cur.off && endsWithLast(io, path, cur)) return newInboundIn(io, path, tid, path, cur, recent, log)
   const segs = [...archives, ...(st ? [path] : [])]
-  const at = locate(io, archives, cur)
-  if (!at) return st ? newInboundIn(io, path, tid, path, cur, recent, log) : null
-  // From the cursor's place in archive `at.k` on: the rest of it, then each later segment in order.
+  let at = locate(io, segs, cur, tid, log)
+  if (!at) {
+    log(`thread ${tid}: the saved place (byte ${cur.off}${cur.lastId ? `, after message ${cur.lastId}` : ''}) is in no file of the thread any more`)
+    const s = startOf(io, tid, segs, { ...o, log: o.log ?? log })
+    at = { k: s.k, off: s.off, exact: false }
+  }
+  // From the cursor's place in segment `at.k` on: the rest of it, then each later segment in order.
   // One segment per call; `more` says a later one is left (the caller calls again).
   for (let k = at.k; k < segs.length; k++) {
     const seg = segs[k]!
@@ -589,7 +724,13 @@ function newInboundOnce(
     const from = k === at.k ? at.off : 0
     // A complete line is left only up to the last newline: a half-written tail is never delivered, so it must not hold the thread here.
     if (!isLive && from >= wholeEnd(io, seg, sst.size)) continue
-    const c: Cursor = k === at.k ? { ino: sst.ino, off: from, ...(cur.last ? { last: cur.last } : {}) } : { ino: sst.ino, off: 0 }
+    // The place's marks: the cursor's own where it was found as it was; else those of the line just before it.
+    const marks = k !== at.k
+      ? {}
+      : at.exact
+        ? markFields({ last: cur.last, id: cur.lastId, ts: cur.lastTs })
+        : { ...markFields({ id: cur.lastId, ts: cur.lastTs }), ...markFields(lastLineInfo(io, seg, from)) }
+    const c: Cursor = { ino: sst.ino, off: from, ...marks }
     const part = newInboundIn(io, seg, tid, path, c, recent, log)
     if (!part) return null
     // The line count: the state's own while still in the cursor's segment at its place, else counted from that segment's start.
@@ -600,23 +741,80 @@ function newInboundOnce(
 }
 
 /**
- * Which archive the cursor is in, and where: the archive with its inode (a roll renames, so the inode
- * goes with the file), else the one whose bytes end with its last line at its offset (archives copied
- * or restored: new inodes, same bytes), else the first in which that line is found at all. Oldest first:
- * a wrong early pick can deliver a line twice (the delivered keys catch that); a wrong late one would
- * skip lines for good. Null when it is in none of them.
+ * Which segment of the thread (`segs`: archives oldest first, then the live file when it is there) the
+ * cursor is in, and where, when it is not plainly in the live file. In this order:
+ *   1. a segment with its inode AND its last line read ending at its offset (a roll renames, so the
+ *      inode goes with the file; an inode alone is not proof: a freed one is reused by a new file);
+ *   2. the live file, when its last line read ends at its offset there (the live file copied: a new inode);
+ *   3. the archive whose bytes end with that line at the offset (archives copied or restored);
+ *   4. the first segment in which that line is found at all (archives, then the live file);
+ *   5. the segment with its last message (by id), just after it (the bytes were rewritten: the
+ *      thread's history turned on, say, adds fields to each line);
+ *   6. the first line at or after its last time (that message is gone too).
+ * Oldest first where it can be more than one: a wrong early pick can deliver a line twice (the delivered
+ * keys catch that); a wrong late one would skip lines for good. Null when it is in none of them.
+ * `exact`: the state's line count still holds at the place.
  */
-function locate(io: Io, archives: string[], cur: Cursor): { k: number; off: number; exact: boolean } | null {
-  const sts = archives.map(a => io.stat(a))
-  for (let k = 0; k < archives.length; k++) if (sts[k]?.ino === cur.ino) return { k, off: cur.off, exact: true }
-  if (!cur.last || cur.off <= 0) return null
-  for (let k = 0; k < archives.length; k++) {
-    if (sts[k] && sts[k]!.size >= cur.off && endsWithLast(io, archives[k]!, cur)) return { k, off: cur.off, exact: true }
+function locate(io: Io, segs: string[], cur: Cursor, tid: string, log: (s: string) => void): { k: number; off: number; exact: boolean } | null {
+  const sts = segs.map(a => io.stat(a))
+  const live = segs.length - 1 // the live file when it is there (else the newest archive: looked at twice, harmlessly)
+  const fits = (k: number) => !!sts[k] && sts[k]!.size >= cur.off && endsWithLast(io, segs[k]!, cur)
+  for (let k = 0; k < segs.length; k++) if (sts[k]?.ino === cur.ino && fits(k)) return { k, off: cur.off, exact: true }
+  if (cur.last && cur.off > 0) {
+    if (fits(live)) return { k: live, off: cur.off, exact: false }
+    for (let k = 0; k < segs.length; k++) if (fits(k)) return { k, off: cur.off, exact: true }
+    for (let k = 0; k < segs.length; k++) {
+      if (!sts[k]) continue
+      const off = resumeAfter(io, segs[k]!, sts[k]!.size, cur.off, cur.last)
+      if (off !== null) return { k, off, exact: false }
+    }
   }
-  for (let k = 0; k < archives.length; k++) {
-    if (!sts[k]) continue
-    const off = resumeAfter(io, archives[k]!, sts[k]!.size, cur.off, cur.last)
-    if (off !== null) return { k, off, exact: false }
+  if (cur.lastId) {
+    const id = cur.lastId
+    for (let k = segs.length - 1; k >= 0; k--) {
+      if (!sts[k]) continue
+      let off: number | null = null
+      scanBack(io, segs[k]!, sts[k]!.size, (rec, end) => {
+        const r = rec as { direction?: unknown; id?: unknown } | null
+        if (!r || typeof r !== 'object' || r.id !== id || (r.direction !== 'in' && r.direction !== 'out')) return false
+        off = end
+        return true
+      })
+      if (off !== null) {
+        log(`thread ${tid}: the saved place was not found by its bytes (rewritten?); resuming after message ${id} in ${basename(segs[k]!)}`)
+        return { k, off, exact: false }
+      }
+    }
+  }
+  const since = cur.lastTs ? Date.parse(cur.lastTs) : NaN
+  if (Number.isFinite(since)) {
+    for (let k = 0; k < segs.length; k++) {
+      if (!sts[k]) continue
+      const off = firstAtOrAfter(io, segs[k]!, sts[k]!.size, since)
+      if (off !== null) {
+        log(`thread ${tid}: the saved place was not found by its bytes${cur.lastId ? ` or its last message (${cur.lastId})` : ''}; resuming at the first line at or after ${cur.lastTs} in ${basename(segs[k]!)}`)
+        return { k, off, exact: false }
+      }
+    }
+  }
+  return null
+}
+
+/** The offset where the first whole line with a time at or after `since` starts in `path`; null when there is none. */
+function firstAtOrAfter(io: Io, path: string, size: number, since: number): number | null {
+  const buf = io.read(path, 0, size)
+  let pos = 0
+  while (pos < buf.length) {
+    const nl = buf.indexOf(10, pos)
+    if (nl < 0) break
+    const text = buf.subarray(pos, nl).toString('utf8')
+    if (text.trim()) {
+      try {
+        const t = Date.parse(String((JSON.parse(text) as { ts?: unknown })?.ts ?? ''))
+        if (Number.isFinite(t) && t >= since) return pos
+      } catch {}
+    }
+    pos = nl + 1
   }
   return null
 }
@@ -634,6 +832,8 @@ function newInboundIn(
   let resumed = false
   let baseLines: number | null = null
   let fromLast = cur.last
+  // The id / time marks at `from` (see Cursor): carried on until a line read sets them.
+  let fromMark: { id?: string; ts?: string } = { id: cur.lastId, ts: cur.lastTs }
   if (rescanned) {
     // Replaced: resume after the last line read if the new file still has it, else read it all again (deduped by key).
     const at = cur.last ? resumeAfter(io, path, st.size, cur.off, cur.last) : null
@@ -646,14 +846,17 @@ function newInboundIn(
       const r = offsetAfterLines(io, path, st.size, processed)
       from = r.off
       baseLines = r.count
-      fromLast = lastLineFingerprint(io, path, from)
+      const info = lastLineInfo(io, path, from)
+      fromLast = info.last
+      fromMark = { id: info.id, ts: info.ts }
     } else {
       from = 0
       baseLines = 0
       fromLast = undefined
+      fromMark = {}
     }
   }
-  const idle = (end: number): NewInbound => ({ ino: st.ino, end, items: [], rescanned, resumed, baseLines, advance: () => ({ last: fromLast, lines: 0 }) })
+  const idle = (end: number): NewInbound => ({ ino: st.ino, end, items: [], rescanned, resumed, baseLines, advance: () => ({ last: fromLast, lines: 0, ...fromMark }) })
   if (st.size === from) return idle(from)
   let buf = io.read(path, from, st.size)
   const lastNl = buf.lastIndexOf(10)
@@ -745,15 +948,18 @@ function newInboundIn(
     }
     push(hostNote(host) + quote + String(rec.text ?? ''), { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}), ...(surface ? { surface } : {}), ...(sender?.device ? { device: sender.device } : {}), ...(sender?.via ? { via: sender.via } : {}), ...(sender?.auth ? { auth: sender.auth } : {}), ...(sender?.device_id ? { device_id: sender.device_id } : {}), ...personMeta(sender), ...sourceMeta(source), ...(quote ? { reply_to: String(rec.replyTo) } : {}) })
   }
-  const advance = (off: number): { last: string | undefined; lines: number } => {
+  const advance = (off: number): { last: string | undefined; lines: number; id?: string; ts?: string } => {
     let last = fromLast
     let lines = 0
-    for (const l of raw) {
+    const mark = { ...fromMark }
+    for (let k = 0; k < raw.length; k++) {
+      const l = raw[k]!
       if (l.end > off) break
       lines++
       last = fingerprint(buf.subarray(l.start - from, l.end - from - 1))
+      Object.assign(mark, markOf(parsed[k]))
     }
-    return { last, lines }
+    return { last, lines, ...(mark.id ? { id: mark.id } : {}), ...(mark.ts ? { ts: mark.ts } : {}) }
   }
   return { ino: st.ino, end, items, rescanned, resumed, baseLines, advance }
 }

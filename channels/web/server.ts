@@ -65,7 +65,7 @@ import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { CANVAS_TOOL, runCanvas } from './canvas.ts'
 import { ASK_TOOL, runAsk } from './ask.ts'
 import { botReactionLine, isMessageId, isReactionEmoji } from './reactions.ts'
-import { commitCursor, cursorFor, emptyState, newInbound, parseState, realIo, remember, resetCursor, threadHasMessage, threadHasText, type Inbound, type InboundState, type NewInbound } from './inbound.ts'
+import { commitCursor, cursorFor, emptyState, newInbound, parseState, realIo, remember, resetCursor, threadHasMessage, threadHasText, type Inbound, type InboundState, type NewInbound, type PlaceOpts } from './inbound.ts'
 
 import { isReplyTo } from '../../src/lib/channels/chat-reply.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
@@ -75,7 +75,7 @@ import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writ
 import { appendThreadChunk, threadsLockPath } from '../../src/lib/channels/thread-roll.ts'
 import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from './permissions.ts'
 import { PERMISSIONS_FILE } from '../../src/lib/channels/permission-log.ts'
-import { RECEIPTS_FILE, receiptLine, sinceLine, type ReceiptStage } from '../../src/lib/channels/chat-receipts.ts'
+import { RECEIPTS_FILE, receiptIdsOf, receiptLine, sinceLine, type ReceiptStage } from '../../src/lib/channels/chat-receipts.ts'
 import { readPickedUp } from '../../src/lib/claude/web-picked-up.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
@@ -176,6 +176,18 @@ function startReceipts(): void {
   writeReceipt(sinceLine(new Date().toISOString()))
 }
 startReceipts()
+
+/**
+ * Where a thread with archives resumes when no place is saved for it (a lost state file): after its
+ * newest message with a receipt, else after the bot's own last message (./inbound.ts, startOf). Read
+ * only then.
+ */
+const placeOpts: PlaceOpts = {
+  receipts: tid => {
+    try { return receiptIdsOf(readFileSync(RECEIPTS, 'utf8'), tid) } catch { return new Set() }
+  },
+  log: s => process.stderr.write(`web channel: ${s}\n`),
+}
 
 const sanitizeId = (id: string) => String(id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'main'
 const threadFile = (tid: string) => join(THREADS_DIR, `${sanitizeId(tid)}.jsonl`)
@@ -421,10 +433,10 @@ function notifyAll(): void {
    for (let again = true, passes = 0; again && passes < MORE_PASSES; passes++) {
     again = false
     const tid = f.replace(/\.jsonl$/, '')
-    const c = cursorFor(realIo, THREADS_DIR, f, state)
+    const c = cursorFor(realIo, THREADS_DIR, f, state, placeOpts)
     if (c.changed) moved = true
     if (!c.cursor) break
-    const got = newInbound(realIo, THREADS_DIR, f, c.cursor, state.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`), state.processed[tid])
+    const got = newInbound(realIo, THREADS_DIR, f, c.cursor, state.recent[tid] ?? [], placeOpts.log, state.processed[tid], placeOpts)
     if (!got) break
     let off = got.end
     for (const { content, meta, start, key } of got.items) {
@@ -503,9 +515,9 @@ async function injectPass(): Promise<boolean> {
       // `more`: the rest of an archive the live file rolled into was read; the new live file is next.
       for (let again = true, passes = 0; again && passes < MORE_PASSES; passes++) {
         again = false
-        const c = cursorFor(realIo, THREADS_DIR, file, injectState)
+        const c = cursorFor(realIo, THREADS_DIR, file, injectState, placeOpts)
         if (!c.cursor) break
-        const got = newInbound(realIo, THREADS_DIR, file, c.cursor, injectState.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`), injectState.processed[tid])
+        const got = newInbound(realIo, THREADS_DIR, file, c.cursor, injectState.recent[tid] ?? [], placeOpts.log, injectState.processed[tid], placeOpts)
         const head = got?.items[0]
         if (got && !head) done(file, got, got.end)
         else if (c.changed) writeState(injectState)
