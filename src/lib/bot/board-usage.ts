@@ -38,11 +38,13 @@ export interface UsageLine {
   model: string | null
   tokens: UsageTokens
   costUsd: number | null
+  /** True when `costUsd` is a list-price equivalent of the tokens (the runner reported no cost), never a charge. */
+  approx?: boolean
   /** Where the work ran. Absent on lines written before it was kept: `whereOf` reads those. Older readers ignore it. */
   where?: UsageWhere
 }
 /** One place that worked on a card (or an agent), with what it cost. */
-export interface PlaceUsage { where: UsageWhere; label: string; slices: number; costUsd: number | null; tokens: UsageTokens; /** The part of `costUsd` that sub-agents spent (already included in it); absent when none. */ subagentUsd?: number }
+export interface PlaceUsage { where: UsageWhere; label: string; slices: number; costUsd: number | null; tokens: UsageTokens; /** The part of `costUsd` that is a list-price equivalent (shown ≈), absent when none. */ approxUsd?: number; /** The part of `costUsd` that sub-agents spent (already included in it); absent when none. */ subagentUsd?: number }
 /** One session that worked on a card (or the whole report row of it): the agent's own session, a clone (`i-…`), or a job (`j-…`). */
 export interface SessionRef { id: string; label: string; costUsd: number | null; subagentUsd?: number }
 /** A card's usage added up. `costUsd` is null when no slice has a cost; a slice with none counts nothing toward it. */
@@ -78,6 +80,7 @@ function parseUsageLine(line: string): UsageLine | null {
       at: typeof o.at === 'string' ? o.at : '', model: typeof o.model === 'string' ? o.model : null,
       tokens: { input: num(t.input), output: num(t.output), cacheRead: num(t.cacheRead), cacheWrite: num(t.cacheWrite) },
       costUsd: typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) ? o.costUsd : null,
+      ...(o.approx === true ? { approx: true } : {}),
       ...(o.where && typeof o.where === 'object' && typeof o.where.kind === 'string' ? { where: o.where } : {}),
     }
   } catch { return null /* a torn last line */ }
@@ -134,27 +137,62 @@ export async function readUsageParts(botDir: string): Promise<{ archived: UsageL
   return { archived: parts.slice(0, -1).flatMap(p => p.lines), live: parts.at(-1)!.lines.slice() }
 }
 
-/** The ledger line for a finished job that came from a card; null when it has no card or reported nothing. */
-export function jobUsageLine(job: Job): UsageLine | null {
+/**
+ * The ledger line for a finished job that came from a card; null when it has no card or reported nothing.
+ * With `orphan`, a job with no card still gets a line (card ''), which is how the "where" and "session" views
+ * list a clone that ran on a worker but has no card; such a line is never written to a ledger.
+ */
+export function jobUsageLine(job: Job, o: { orphan?: boolean } = {}): UsageLine | null {
   // A clone on a worker counts on the clone's card; what the worker reported is all there is (never estimated), and a clone that
   // reported nothing is a line with no cost ("n/a"). A clone on this computer has its own transcript instead (board-usage-turns.ts).
   const clone = job.clone
   if (clone && job.worker === LOCAL_WORKER) return null
   const card = job.card ?? (clone?.card ? { ...clone.card, id: clone.card.id } : undefined)
-  if (!card) return null
-  if (!clone && !job.tokens && job.costUsd === undefined) return null
+  if (!card && !(o.orphan && clone)) return null
+  if (!clone && !job.tokens && job.costUsd === undefined && job.equivCostUsd === undefined) return null
   const tokens: UsageTokens = { input: job.tokens?.input ?? 0, output: job.tokens?.output ?? 0, cacheRead: job.tokens?.cacheRead ?? 0, cacheWrite: job.tokens?.cacheCreation ?? 0 }
   const model = job.modelUsed ?? job.model ?? null
   const at = job.endedAt ?? job.createdAt
   let costUsd: number | null = job.costUsd ?? null
+  let approx = false
+  // No reported cost: the tokens at list prices, else the runner's own list-price equivalent. Marked approx (≈), never $0.
   if (costUsd === null && job.tokens && model) {
     const r = costParts(model, { input_tokens: tokens.input, output_tokens: tokens.output, cache_read_input_tokens: tokens.cacheRead, cache_creation_input_tokens: tokens.cacheWrite }, undefined, new Date(at))
-    if (r.priced) costUsd = breakTotal(r.parts)
+    if (r.priced) { costUsd = breakTotal(r.parts); approx = true }
   }
+  if (costUsd === null && typeof job.equivCostUsd === 'number') { costUsd = job.equivCostUsd; approx = true }
   const host = hostOfWorker(job.worker)
   const where: UsageWhere = clone ? { kind: 'clone', host, clone: clone.id, worker: job.worker } : { kind: 'job', host, worker: job.worker }
-  return { key: `job:${job.id}`, card: card.id, agent: job.agent ?? card.bot, kind: 'job', ...(clone ? { source: 'clone' as const } : {}), at: new Date(at).toISOString(), model, tokens, costUsd, where }
+  return { key: `job:${job.id}`, card: card?.id ?? '', agent: job.agent ?? card?.bot ?? job.askedBy ?? '', kind: 'job', ...(clone ? { source: 'clone' as const } : {}), at: new Date(at).toISOString(), model, tokens, costUsd, ...(approx ? { approx: true } : {}), where }
 }
+
+/**
+ * Ledger lines read against the job records. A job line written before `where` was kept has no host and read "an
+ * unrecorded computer": the job record knows its worker, so the line takes it from there. A clone that ran on a worker
+ * and has no ledger line (no card) is listed from its record, so the where and session views are not missing it.
+ * Pure; the lines given are not changed.
+ */
+export function withJobRecords(lines: readonly UsageLine[], jobs: readonly Job[], local = localHost()): UsageLine[] {
+  const byId = new Map(jobs.map(j => [j.id, j]))
+  const have = new Set<string>()
+  const out = lines.map(l => {
+    have.add(l.key)
+    const id = l.kind === 'job' ? /^job:(.+)$/.exec(l.key)?.[1] : undefined
+    const j = id ? byId.get(id) : undefined
+    if (!j || !j.worker) return l
+    if (l.where && l.where.host && (l.where.kind !== 'job' || l.where.worker)) return l
+    const host = hostOfWorker(j.worker, local)
+    const where: UsageWhere = j.clone ? { kind: 'clone', host, clone: j.clone.id, worker: j.worker } : { kind: 'job', host, worker: j.worker }
+    return { ...l, where }
+  })
+  for (const j of jobs) {
+    if (!j.clone || !isFinalStatus(j.status) || have.has(`job:${j.id}`)) continue
+    const l = jobUsageLine(j, { orphan: true })
+    if (l) out.push(l)
+  }
+  return out
+}
+const isFinalStatus = (s: string): boolean => s === 'done' || s === 'failed' || s === 'cancelled'
 
 /** Add a slice to the board's ledger unless its key is there already. True when a line was written. */
 export async function appendUsage(botDir: string, line: UsageLine): Promise<boolean> {
@@ -189,7 +227,7 @@ export function placesOf(lines: readonly UsageLine[], local = localHost()): Plac
     const k = whereKey(where)
     const p = by.get(k) ?? { where, label: whereLabel(where), slices: 0, costUsd: null, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
     p.slices++
-    if (l.costUsd !== null) { p.costUsd = (p.costUsd ?? 0) + l.costUsd; if (l.source === 'subagent') p.subagentUsd = (p.subagentUsd ?? 0) + l.costUsd }
+    if (l.costUsd !== null) { p.costUsd = (p.costUsd ?? 0) + l.costUsd; if (l.approx) p.approxUsd = (p.approxUsd ?? 0) + l.costUsd; if (l.source === 'subagent') p.subagentUsd = (p.subagentUsd ?? 0) + l.costUsd }
     for (const t of Object.keys(p.tokens) as (keyof UsageTokens)[]) p.tokens[t] += l.tokens[t]
     by.set(k, p)
   }

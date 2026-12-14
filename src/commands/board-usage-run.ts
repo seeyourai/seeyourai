@@ -5,6 +5,7 @@ import { botRefs } from '../lib/bot/bot-roster.ts'
 import { agentsOfDir } from '../lib/bot/board-access.ts'
 import { boardDir } from '../lib/bot/board-spaces.ts'
 import { gatherReport, USAGE_BYS, type GatherOpts, type UsageBy } from '../lib/bot/board-usage-report.ts'
+import { allJobsReader } from '../lib/jobs/clone-jobs.ts'
 import { usageJson } from './board-usage-text.ts'
 
 export interface UsageQuery {
@@ -30,6 +31,6 @@ export async function runUsage(a: UsageAsk): Promise<unknown> {
   if (a.by !== undefined && !(USAGE_BYS as readonly string[]).includes(a.by)) throw new Error(`by is one of ${USAGE_BYS.join(', ')} (got '${a.by}')`)
   let refs = await botRefs({ seeyouraiHome: a.home, includeDeclared: true })
   if (a.bot) refs = refs.filter(r => r.name.toLowerCase() === a.bot!.toLowerCase())
-  const r = await gatherReport({ refs, asAgent: a.asAgent, steward: a.steward, by: a.by as UsageBy | undefined, since: a.since, now: a.now, id: a.id, turns: { home: a.home, ...a.turns } }, ref => agentsOfDir(boardDir(ref.dir)))
+  const r = await gatherReport({ refs, asAgent: a.asAgent, steward: a.steward, by: a.by as UsageBy | undefined, since: a.since, now: a.now, id: a.id, turns: { home: a.home, ...a.turns }, jobs: allJobsReader(a.home) }, ref => agentsOfDir(boardDir(ref.dir)))
   return 'usage' in r ? usageJson(r.id, r.usage) : r
 }

@@ -146,7 +146,7 @@ export interface UsageOpts {
 /** Every transcript of one project dir: lead sessions (`<sessionId>.jsonl`) AND sub-agents
  *  (`<sessionId>/subagents/agent-<id>.jsonl`). A sub-agent's spend is nowhere in the lead
  *  transcript, and a delegating bot can have more of it than its own. */
-async function collectFiles(projPath: string): Promise<Array<{ path: string; sub: boolean }>> {
+export async function collectFiles(projPath: string): Promise<Array<{ path: string; sub: boolean }>> {
   const out: Array<{ path: string; sub: boolean }> = []
   let entries: string[] = []
   try {

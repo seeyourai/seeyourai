@@ -969,8 +969,11 @@ export type { PromptView }
 
 /** One group of the card usage report (lib/bot/board-usage-report.ts). */
 export interface CardUsageGroup { key: string; cards: number; meanUsd: number; medianUsd: number; p90Usd: number; totalUsd: number; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } }
-export interface CardUsagePlace { where: { kind: 'session' | 'clone' | 'job'; host: string; clone?: string; worker?: string }; label: string; slices: number; costUsd: number | null; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }; /** Part of costUsd that sub-agents spent. */ subagentUsd?: number }
+export interface CardUsagePlace { where: { kind: 'session' | 'clone' | 'job'; host: string; clone?: string; worker?: string }; label: string; slices: number; costUsd: number | null; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }; /** Part of costUsd that sub-agents spent. */ subagentUsd?: number; /** Part of costUsd that is a list-price equivalent (shown ≈). */ approxUsd?: number }
 export interface CardUsageAgent { agent: string; costUsd: number | null; totalTokens: number; places: CardUsagePlace[] }
+export type { WindowReport } from '../lib/bot/usage-window.ts'
+import type { WindowReport } from '../lib/bot/usage-window.ts'
+
 export interface CardUsageReport {
   since: string | null
   by: 'label' | 'agent' | 'model' | 'where' | 'session'
@@ -985,7 +988,7 @@ export interface CardUsageReport {
 export interface CardUsageSession {
   id: string; agent: string; where: CardUsagePlace['where']; label: string
   started: string | null; lastActive: string | null; slices: number; costUsd: number | null; totalTokens: number
-  costPerDayUsd: number | null; subagentUsd: number
+  costPerDayUsd: number | null; subagentUsd: number; approxUsd?: number
   cards: { card: string; costUsd: number; share: number }[]
   offCardUsd: number
 }
@@ -1396,6 +1399,8 @@ export const api = {
     return getJSON<HistoryPage>(`/api/bot/${encodeURIComponent(bot)}/history${qs ? `?${qs}` : ''}`)
   },
   usage: () => getJSON<Usage>('/api/usage'),
+  /** The last N hours by trigger, card and place (GET /api/usage/window). */
+  usageWindow: (hours: number) => getJSON<WindowReport>(`/api/usage/window?hours=${hours}`),
   planMeter: () => getJSON<PlanMeterReport>('/api/plan-meter'),
   /** What jobs and clones cost, by computer and kind, with or without a card (GET /api/jobs/usage). */
   jobUsage: () => getJSON<JobUsageReport>('/api/jobs/usage'),

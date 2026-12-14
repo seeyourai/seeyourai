@@ -17,6 +17,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Bar } from '../components/Bar.tsx'
 import { CardUsageTables, JobUsageTables, SessionTables, WhereTables } from '../components/CardUsageTables.tsx'
 import { Section } from '../components/Section.tsx'
+import { WindowUsage } from '../components/WindowUsage.tsx'
 import { PlansSection } from '../components/PlansSection.tsx'
 
 /** Input and output costs at list prices, as one proportional bar. */
@@ -154,6 +155,10 @@ function SpendTab() {
 
           <Section title="Plans" note="estimates from the meter's history" className="mt-6">
             <Plans />
+          </Section>
+
+          <Section title="Last hours" note="what started the work, which cards, and where it ran, with each one's cost and share" className="mt-6">
+            <WindowUsage />
           </Section>
 
           <Section title="Cost over time" className="mt-6">

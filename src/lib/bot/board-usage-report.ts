@@ -6,10 +6,11 @@ import { loadBoard } from './board.ts'
 import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
 import { mayUse } from './board-access.ts'
-import { cardUsage, placesOf, sessionIdOf, readUsageLines, type CardUsage, type PlaceUsage, type UsageLine, type UsageTokens } from './board-usage.ts'
+import { cardUsage, placesOf, withJobRecords, sessionIdOf, readUsageLines, type CardUsage, type PlaceUsage, type UsageLine, type UsageTokens } from './board-usage.ts'
 import { whereLabel, whereOf, type UsageWhere } from './usage-where.ts'
 import { recordTurnUsage, type RecordTurnsOpts } from './board-usage-turns.ts'
 import type { BotDirRef } from './board-all.ts'
+import type { Job } from '../jobs/job-store.ts'
 
 export type UsageBy = 'agent' | 'label' | 'model' | 'where' | 'session'
 export const USAGE_BYS: readonly UsageBy[] = ['agent', 'label', 'model', 'where', 'session']
@@ -34,6 +35,8 @@ export interface SessionUsage {
   /** Cost over the days from first to last slice, at least one day; null with no cost. */
   costPerDayUsd: number | null
   subagentUsd: number
+  /** Part of `costUsd` that is a list-price equivalent (shown ≈): the runner reported no cost. 0 when none. */
+  approxUsd: number
   cards: SessionCard[]
   /** Cost on no single card: shown plainly as "not on one card". */
   offCardUsd: number
@@ -119,7 +122,7 @@ export function sessionUsages(lines: readonly UsageLine[], host?: string): Sessi
     const [agent, id] = k.split('\u0000') as [string, string]
     const w = whereOf(ls[0]!, host)
     const tokens = zero()
-    let cost: number | null = null, sub = 0, off = 0
+    let cost: number | null = null, sub = 0, off = 0, approx = 0
     const cards = new Map<string, { card: string; cost: number }>()
     const times: number[] = []
     for (const l of ls) {
@@ -129,6 +132,7 @@ export function sessionUsages(lines: readonly UsageLine[], host?: string): Sessi
       if (l.costUsd === null) continue
       cost = (cost ?? 0) + l.costUsd
       if (l.source === 'subagent') sub += l.costUsd
+      if (l.approx) approx += l.costUsd
       if (!l.card) off += l.costUsd
       else { const c = cards.get(l.card.toLowerCase()) ?? { card: l.card, cost: 0 }; c.cost += l.costUsd; cards.set(l.card.toLowerCase(), c) }
     }
@@ -139,7 +143,7 @@ export function sessionUsages(lines: readonly UsageLine[], host?: string): Sessi
       id, agent, where: w, label: `${id} · ${whereLabel(w)}`,
       started: first === null ? null : new Date(first).toISOString(), lastActive: last === null ? null : new Date(last).toISOString(),
       slices: ls.length, costUsd: cost === null ? null : round(cost), tokens, totalTokens: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite,
-      costPerDayUsd: cost === null ? null : round(cost / days), subagentUsd: round(sub),
+      costPerDayUsd: cost === null ? null : round(cost / days), subagentUsd: round(sub), approxUsd: round(approx),
       cards: [...cards.values()].sort((a, b) => b.cost - a.cost || a.card.localeCompare(b.card)).map(c => ({ card: c.card, costUsd: round(c.cost), share: cost ? round(c.cost / cost) : 0 })),
       offCardUsd: round(off),
     }
@@ -241,6 +245,8 @@ export interface GatherOpts extends ReportScope {
   turns?: RecordTurnsOpts
   /** One card instead of the grouped report. */
   id?: string
+  /** The job records (all jobs): old ledger lines take their computer from them, and a clone on a worker with no card is listed from its record. */
+  jobs?: () => Promise<Job[]>
 }
 
 /** The grouped report, or one card's usage when `id` is given. Reads each distinct board folder once. */
@@ -269,5 +275,12 @@ export async function gatherReport(o: GatherOpts, boardAgents: (ref: BotDirRef) 
     lines.push(...(await readUsageLines(r.dir)).map(l => ({ ...l, card: canon(l.card) })))
     for (const t of b.tasks) labels.set(canon(t.id).toLowerCase(), t.labels)
   }
-  return buildReport(lines, c => labels.get(c.toLowerCase()) ?? [], { by: o.by, since: o.since, now: now.getTime() })
+  let shown = lines
+  if (o.jobs && (o.by === 'where' || o.by === 'session')) {
+    const filled = withJobRecords(lines, await o.jobs().catch(() => [] as Job[]))
+    const me = o.asAgent && !o.steward ? o.asAgent.replace(/^@/, '').toLowerCase() : null
+    // An agent that is not a steward sees only its own clones among the records added.
+    shown = me ? filled.filter((l, i) => i < lines.length || l.agent.toLowerCase() === me) : filled
+  }
+  return buildReport(shown, c => labels.get(c.toLowerCase()) ?? [], { by: o.by, since: o.since, now: now.getTime() })
 }

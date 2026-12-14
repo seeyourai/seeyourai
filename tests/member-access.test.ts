@@ -281,6 +281,7 @@ const MEMBER_DECISIONS: Record<string, 'allow' | 'deny'> = {
   "/api/people/per_aaaaaaaaaaaaaaaaaaaaaaaaaa": 'deny',
   "/api/people/per_aaaaaaaaaaaaaaaaaaaaaaaaaa/remove": 'deny',
   "/api/plan-meter": 'deny',
+  "/api/usage/window": 'deny',
   "/api/push/": 'deny',
   "/api/push/key": 'allow',
   "/api/push/subscribe": 'allow',
