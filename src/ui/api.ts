@@ -1025,6 +1025,10 @@ export interface PlanMeterAccount {
   calibration: { dollarsPer1Pct: number; from: string; to: string; hours: number; risePts: number; dollars: number; samples: number } | null
   calibrationNote: string | null
   spark: { at: string; pct: number }[]
+  /** Work per hour over the 7-day window (168 dollar amounts from `from`, ms); absent when unknown or from an older computer. */
+  hourly?: { from: number; costs: number[] }
+  /** Computers on this account whose work the hourly bars leave out. */
+  hourlyMissing?: string[]
   samples: number
 }
 export interface PlanMeterReport { computer: string; generatedAt: string; accounts: PlanMeterAccount[] }

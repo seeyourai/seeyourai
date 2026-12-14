@@ -19,6 +19,7 @@ import { join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { archiveFilesSync } from '../core/segments.ts'
 import { recentUse, recentUseText, type RecentUseSpan } from './plan-recent.ts'
+import { hourlyWork, type HourlyWork } from './plan-hourly.ts'
 import { pacePerDay, pacePerDayWords, STEADY_WEEK, type PacePerDay } from './plan-pace.ts'
 
 export const RETENTION_DAYS = 60
@@ -368,6 +369,10 @@ export interface AccountReport {
   calibrationNote: string | null
   /** Up to ~84 points of the meter over the last 7 days. */
   spark: { at: string; pct: number }[]
+  /** Work per hour over the meter window (168 hours up to the reset); absent when nothing is known. */
+  hourly?: HourlyWork
+  /** Computers on this account with no cost data here: the hourly bars leave their work out. */
+  hourlyMissing?: string[]
   samples: number
 }
 
@@ -523,6 +528,7 @@ export function reportAccounts(all: readonly MeterSample[], costs: Readonly<Reco
     if (ms(mine[mine.length - 1]!.at) < now - WEEK_MS) continue
     const latest = mine[mine.length - 1]!
     const { calibration, note } = calibrate(mine, costs)
+    const { hourly, missing } = hourlyWork(account, samples, costs, latest.sevenDayResetsAt)
     out.push({
       account,
       computers: signedInNow(account),
@@ -535,6 +541,8 @@ export function reportAccounts(all: readonly MeterSample[], costs: Readonly<Reco
       calibration,
       calibrationNote: note,
       spark: downsample(mine.filter(s => ms(s.at) >= now - WEEK_MS).map(s => ({ at: s.at, pct: s.sevenDayPct })), 84),
+      ...(hourly ? { hourly } : {}),
+      ...(missing.length ? { hourlyMissing: missing } : {}),
       samples: mine.length,
     })
   }

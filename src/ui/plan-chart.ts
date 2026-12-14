@@ -93,3 +93,60 @@ export function chartLabel(points: readonly MeterPoint[], resetsAt: string | nul
   const reset = resetsAt ? `, next reset ${new Date(resetsAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''
   return `The 7-day meter on a 0 to 100 percent scale, from ${first}% to ${last}% (peak ${peak}%)${reset}`
 }
+
+// ---- work per hour (the strip of bars under the line) ----
+
+export interface Hourly { from: number; costs: readonly number[] }
+export const HOUR_MS = 3_600_000
+
+/** One bar per hour that had work: x and width on the same plot as the line (`win` is the line's window), height as a share of the busiest hour. Empty hours get no bar. */
+export function hourBars(h: Hourly, win: { t0: number; t1: number }, box: Pick<ChartBox, 'left' | 'right'>, maxHeight: number): { i: number; x: number; width: number; height: number }[] {
+  const peak = Math.max(0, ...h.costs)
+  if (!(peak > 0)) return []
+  const out: { i: number; x: number; width: number; height: number }[] = []
+  h.costs.forEach((c, i) => {
+    if (!(c > 0)) return
+    const a = h.from + i * HOUR_MS
+    const x0 = xFor(a, win, box), x1 = xFor(a + HOUR_MS, win, box)
+    if (x1 <= x0) return
+    out.push({ i, x: x0, width: Math.max(0.4, x1 - x0 - 0.3), height: Math.max(1, (c / peak) * maxHeight) })
+  })
+  return out
+}
+
+/** The hour under a position across the plot (0..1), or null outside the hours. */
+export function hourAt(f: number, h: Hourly, win: { t0: number; t1: number }): number | null {
+  const i = Math.floor((win.t0 + Math.max(0, Math.min(1, f)) * (win.t1 - win.t0) - h.from) / HOUR_MS)
+  return i >= 0 && i < h.costs.length ? i : i === h.costs.length && f >= 1 ? i - 1 : null
+}
+
+/** "Tue 2-3 PM": the hour in local time, from the instants (an hour is an hour of real time, so a clock change is safe). */
+export function hourName(startMs: number, locale?: string, timeZone?: string): string {
+  const part = (t: number) => {
+    const d = new Date(t)
+    const ps = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone }).formatToParts(d)
+    const onTheHour = ps.find(p => p.type === 'minute')?.value === '00'
+    const keep = ps.filter(p => p.type === 'hour' || (!onTheHour && (p.type === 'minute' || p.type === 'literal')))
+    return { time: keep.map(p => p.value).join('').trim(), period: ps.find(p => p.type === 'dayPeriod')?.value ?? '' }
+  }
+  const a = part(startMs), b = part(startMs + HOUR_MS)
+  const wd = new Date(startMs).toLocaleDateString(locale, { weekday: 'short', timeZone })
+  return `${wd} ${a.time}${a.period && a.period !== b.period ? ` ${a.period}` : ''}-${b.time}${b.period ? ` ${b.period}` : ''}`
+}
+
+const dollars = (n: number): string => `$${n >= 100 ? Math.round(n) : n.toFixed(2)}`
+
+/** The readout for an hour: "Tue 2-3 PM: about $4.10 of work", or that there was none. */
+export function hourReadout(h: Hourly, i: number, locale?: string, timeZone?: string): string {
+  const c = h.costs[i] ?? 0
+  const name = hourName(h.from + i * HOUR_MS, locale, timeZone)
+  return c > 0 ? `${name}: about ${dollars(c)} of work` : `${name}: no work recorded`
+}
+
+/** What a screen reader hears for the strip. */
+export function hourlyLabel(h: Hourly, locale?: string, timeZone?: string): string {
+  let best = 0
+  h.costs.forEach((c, i) => { if (c > (h.costs[best] ?? 0)) best = i })
+  const active = h.costs.filter(c => c > 0).length
+  return `Work per hour over the week, in equivalent API cost: ${active} active hours, busiest ${hourReadout(h, best, locale, timeZone)}`
+}
