@@ -19,6 +19,19 @@ import type { Command } from './command.ts'
 import { missing, setupSteps, throughSsh, type SetupCliDeps } from './setup-cli.ts'
 import { speechSetup, speechStatus, type SpeechCliDeps } from './speech-cli.ts'
 import { makeBot, reportReady } from './bot-manage.ts'
+import { ensureMaintainer, ensureSays } from '../commands/maintainer.ts'
+import { bringUp } from '../commands/bot-lifecycle.ts'
+import { lifecycle } from './context.ts'
+
+/** `maintainer ensure`, said in a line or two; never fails setup. */
+async function runMaintainerEnsure(daemon: DaemonStart): Promise<void> {
+  try {
+    const r = await ensureMaintainer({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, bringUp: (n, service, o) => bringUp(n, service, lifecycle(daemon), o) })
+    if (r.made || r.why !== 'exists') say([ensureSays(r), ...(r.made && r.notStarted ? [`It is not started yet: ${r.notStarted}`] : [])])
+  } catch (e) {
+    say([`The Maintainer was not made: ${e instanceof Error ? e.message : String(e)}. Try again with: seeyourai maintainer ensure`])
+  }
+}
 
 /** Asks; Ctrl-C or Ctrl-D stops setup. */
 const askHere = (question: string) => askOnce(question).catch(() => { throw new Error('stopped') })
@@ -77,6 +90,8 @@ const setup: Command = {
       process.exitCode = 0
       ready = await reportReady((await declaredBot(SEEYOURAI_HOME, name))!)
     }
+    // This computer's Maintainer, once there is a first agent (docs/MAINTAINER.md). A failure here leaves setup done.
+    await runMaintainerEnsure(daemon)
     const text = (await askHere(`Say something to ${name}: (Enter: Hello! Who are you?) `)).trim() || 'Hello! Who are you?'
     await createThread(SEEYOURAI_HOME, name, SAY_IN)
     const sent = await appendMessage(SEEYOURAI_HOME, name, SAY_IN, 'in', text)

@@ -35,6 +35,7 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 - [Schedules](SCHEDULES.md): prompts that run on a cron line
 - [Your brain: what goes where](BRAIN.md): every folder and file in a brain, who writes it, what is committed
 - [Dreaming](DREAMING.md): the nightly pass that tidies each agent's memory
+- [The Maintainer](MAINTAINER.md): the built-in agent that looks after its computer, and changes settings when you say yes
 - [Sync](SYNC.md): the brain is a git repo, committed and pushed as it changes
 - [How work flows](HOW-WORK-FLOWS.md): one primary for your agents, workers for the heavy work, jobs and sub-agents, in pictures
 - [Workers](WORKERS.md): another of your computers runs one-off jobs for this one (experimental)

@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { mailServerSpec, mergeMcpServer, ensureChannelFlag, missingChannelServer } from '../lib/channels/channel-setup.ts'
+import { isMaintainerEnv } from '../lib/bot/maintainer-role.ts'
 
 export interface MailSetupReport {
   bot: string
@@ -37,6 +38,8 @@ export async function mailSetup(
     throw new Error(`no such agent declaration: ${envPath}`)
   }
   const env = parseEnvFile(envText)
+  // The Maintainer takes instructions from its owner only: no mail reaches it (docs/MAINTAINER.md).
+  if (isMaintainerEnv(env)) throw new Error(`${bot} is this computer's Maintainer, which has no mail: only its owner talks to it, in the dashboard`)
   const harnessDir = env.SEEYOURAI_DIR ? expandTilde(env.SEEYOURAI_DIR) : selfHarnessDir
   const botDir = expandTilde(env.BOT_DIR || join(dirname(botsDir), 'checkouts', bot))
   if (!existsSync(botDir)) {

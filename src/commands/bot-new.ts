@@ -41,6 +41,7 @@ import { CODEX_CONFIG_FILE } from '../lib/harness/codex.ts'
 import { isModelId } from '../lib/harness/model-choices.ts'
 import { applyHarnessToEnv, type HarnessProbe, type RunsOn } from './bot-harness.ts'
 import { trustAgyWorkspace } from '../lib/harness/agy-trust.ts'
+import { MAINTAINER_PURPOSE, MAINTAINER_ROLE, maintainerLaunchCmd, maintainerTemplate, ROLE_KEY } from '../lib/bot/maintainer-role.ts'
 
 export type Where = 'new' | 'existing' | 'repo'
 
@@ -105,6 +106,10 @@ export interface NewBotDeps {
   reuseRetired?: boolean
   /** Set by the owner entry points. Never taken from a creation request. */
   trustAgy?: boolean
+  /** The built-in Maintainer (commands/maintainer.ts ensureMaintainer): web chat only, its own template
+   *  and permissions, BOT_ROLE in its .env, never the lead. Only ensureMaintainer sets it; never taken
+   *  from a creation request (the dashboard's page or `agent new`). */
+  role?: typeof MAINTAINER_ROLE
 }
 
 /** Why a new bot was not started. */
@@ -300,7 +305,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   }
 
   // --- what it is for
-  const purpose = cleanPurpose(r.purpose ?? '')
+  const purpose = d.role === MAINTAINER_ROLE ? MAINTAINER_PURPOSE : cleanPurpose(r.purpose ?? '')
   if (purpose.length > PURPOSE_MAX) errors.purpose = `At most ${PURPOSE_MAX} characters; put the rest in files in its folder.`
   else if (!purpose && !instructionsFile && r.where !== 'repo') errors.purpose = 'Say what it is for; a sentence is enough.'
 
@@ -333,7 +338,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   else if (ollama && r.model) will.push(`Run it on ${r.model}${r.noThinking ? ', with thinking off' : ''}`)
   if (runsOn === 'antigravity' && d.trustAgy) will.push('Trust this folder in Antigravity')
   if (runsOn === 'codex') will.push(`Set up its Mail, Chat and Talk channels in its ${CODEX_CONFIG_FILE}`)
-  else will.push(ollama ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
+  else will.push(ollama || d.role === MAINTAINER_ROLE ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
   will.push(`Declare it in ${envPath}`)
   will.push(r.board === 'shared' ? 'Put it on the shared board' : `Make a board of its own for it, named ${name}`)
   if (d.shortcut && !errors.name) {
@@ -529,8 +534,10 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const { name, id, dir } = plan
   const repo = r.where === 'repo' ? expandTilde(oneLine(r.repo ?? ''), d.home ?? homedir()) : undefined
   const clone = d.clone ?? cloneQuietly
-  const purpose = cleanPurpose(r.purpose ?? '')
-  const template = findTemplate(r.template) as BotTemplate
+  const maintainer = d.role === MAINTAINER_ROLE
+  if (maintainer && (runsOn !== 'claude-code' || r.where !== 'new')) throw new NewBotError('the Maintainer runs on Claude Code, in a new folder', 400)
+  const purpose = maintainer ? MAINTAINER_PURPOSE : cleanPurpose(r.purpose ?? '')
+  const template = maintainer ? maintainerTemplate(d.seeyouraiHome, d.home ?? homedir()) : findTemplate(r.template) as BotTemplate
   const brainTop = d.cwd ? brainRepoAt(d.cwd) : null
   const sharedImport = brainTop ? sharedMemoryImport(dir, brainTop) : null
   const agentsMd = plan.instructionsFile ? undefined : renderAgentsMd(name, purpose, template, { known: !!(await readAboutYou(d.seeyouraiHome).catch(() => '')) }, sharedImport)
@@ -541,7 +548,8 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const bin = runsOn === 'antigravity' ? 'agy' : runsOn === 'grok' ? 'grok' : runsOn === 'codex' ? 'codex' : 'claude'
   const missing = await missingProgram(bin, undefined, d.ready, { service: r.service })
   if (missing) throw new NewBotError(bin === 'claude' ? missingProgramSays(missing) : `'${missing}' is not installed, or not where agents look for it, so an agent could not run.`, 400)
-  for (const channel of ollama ? (['web'] as const) : (['mail', 'web'] as const)) {
+  // The Maintainer has the web chat only: no mail server, so no peer's mail reaches it.
+  for (const channel of ollama || maintainer ? (['web'] as const) : (['mail', 'web'] as const)) {
     const why = missingChannelServer(channel, d.harnessDir)
     if (why) throw new NewBotError(`the ${channel} channel cannot start: ${why}`, 500)
   }
@@ -553,7 +561,14 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
       throw e instanceof NewBotError ? e : new NewBotError(e instanceof Error ? e.message : String(e), 400)
     })
   } else {
-    let env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: gitSyncFor(r), remoteControl: r.remoteControl === true, channels: ['mail', 'web'] })
+    let env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: maintainer ? 'off' : gitSyncFor(r), remoteControl: r.remoteControl === true, channels: maintainer ? ['web'] : ['mail', 'web'] })
+    if (maintainer) {
+      env = setLiveEnvLine(env, ROLE_KEY, MAINTAINER_ROLE)
+      // Its own explicit default mode: every tool call asks. The computer's default (auto or bypass) is never added to it.
+      env = setLiveEnvLine(env, 'BOT_CMD', maintainerLaunchCmd(parseEnvFile(env).BOT_CMD ?? 'claude'))
+      // Never reachable from the Claude app, whatever the computer's setting is.
+      env = setLiveEnvLine(env, 'BOT_REMOTE_CONTROL', 'off')
+    }
     // Off for this agent alone, whatever the computer's setting is.
     if (r.remoteControl === false) env = setLiveEnvLine(env, 'BOT_REMOTE_CONTROL', 'off')
     if (runsOn === 'antigravity' || runsOn === 'grok' || runsOn === 'codex') env = applyHarnessToEnv(env, runsOn, { model: r.model, effort: r.effort, remember: false }).text
@@ -562,7 +577,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
     await placeBot({
       botDir: dir, envPath, env, repo, agentsMd, files, say, clone,
       check: folder => {
-        const mcp = mcpWith(join(folder, '.mcp.json'), [['mail', mailServerSpec(d.harnessDir)], ['web', webServerSpec(d.harnessDir)]], true)
+        const mcp = mcpWith(join(folder, '.mcp.json'), maintainer ? [['web', webServerSpec(d.harnessDir)]] : [['mail', mailServerSpec(d.harnessDir)], ['web', webServerSpec(d.harnessDir)]], true)
         return { ...mcp, said: mcp.before === null ? 'created' : 'added the channels to' }
       },
     })
@@ -588,7 +603,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
 
   // The first bot on an install is the lead (lib/bot/lead-bot.ts) unless one was chosen: the agent that helps
   // set up the rest. Never with full scope; that stays the owner's to give.
-  if (!leadNamed(d.seeyouraiHome) && declaredBots(botsDir).length === 1) await setLeadBot(d.seeyouraiHome, botsDir, name).catch(() => {})
+  if (!maintainer && !leadNamed(d.seeyouraiHome) && declaredBots(botsDir).length === 1) await setLeadBot(d.seeyouraiHome, botsDir, name).catch(() => {})
 
   // It exists and works without a shortcut, so that is not worth failing for.
   const taken = d.shortcut && shadowed(name, d)

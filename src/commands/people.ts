@@ -69,7 +69,7 @@ export async function peopleAgents(ref: string, o: { add?: string; remove?: stri
   const names = [...found.person.agents.map(a => a.name).filter(n => !remove.has(n)), ...add.filter(n => !found.person.agents.some(a => a.name === n))]
   const bots = readBotNames(homeOf(deps))
   // An agent already on the person that is gone from the computer would make the whole list refuse: leave it out, say so.
-  const keepable = names.filter(n => add.includes(n) || bots.some(b => b.name === n))
+  const keepable = names.filter(n => add.includes(n) || bots.some(b => b.name === n && !b.maintainer))
   const r = await updatePerson(dir, found.person.id, { agents: keepable }, bots, deps.now)
   if (!r.ok) return { ok: false, text: `Not changed: ${r.error}\n` }
   return { ok: true, text: `${r.person.name} may now talk with ${r.person.agents.map(a => a.name).join(', ') || 'no agents'}. Their devices follow at once.\n` }

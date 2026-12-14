@@ -37,6 +37,7 @@ import { assets, SOURCE_ROOT } from '../lib/core/assets.ts'
 import { errorText, NO_STORE } from './route-kit.ts'
 import { idleStateFile, parseSleepState, readSleepState, type SleepState } from '../lib/bot/sleep-state.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
+import { isMaintainerBot } from '../lib/bot/maintainer-store.ts'
 
 /**
  * What this host's talk SDK is, so an app can check its copy: the checkout's version (its release
@@ -536,6 +537,8 @@ export function createAppApi(opts: AppApiOpts): AppApiHandler {
       }
       const ref = await resolveBotRef(bot, gather)
       if (!ref) return apiError(404, 'unknown_bot', `no agent '${bot}' on this host`)
+      // The Maintainer answers its owner only, on the dashboard: never an app, whatever its token lists.
+      if (isMaintainerBot(home, ref.name)) return apiError(403, 'forbidden', `agent '${bot}' is this computer's Maintainer, which only its owner talks to`)
 
       if (action === 'transcribe') return await transcribe(req, url, bot, ref.dir)
       if (action === 'speak') return await speak(req, url, ref)

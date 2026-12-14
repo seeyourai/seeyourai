@@ -16,6 +16,7 @@ import { readForwards } from './bot-forwards.ts'
 import { retiredIdError } from './retired-bots.ts'
 import { BOT_NAME_RE } from './bot-name.ts'
 import { resolveBotFromList, type BotNames } from './bot-resolve.ts'
+import { isMaintainerEnv } from './maintainer-role.ts'
 
 export type { BotNames }
 export const USERNAME_KEY = 'BOT_USERNAME'
@@ -39,7 +40,7 @@ export function readBotNames(home: string): BotNames[] {
     const name = f.slice(0, -4)
     let env: Record<string, string> = {}
     try { env = parseEnvFile(readFileSync(join(dir, f), 'utf8')) } catch { /* unreadable: its own name only */ }
-    return { name, ...(env[BOT_ID_KEY] ? { id: env[BOT_ID_KEY] } : {}), username: (env[USERNAME_KEY] || '').trim() || name }
+    return { name, ...(env[BOT_ID_KEY] ? { id: env[BOT_ID_KEY] } : {}), username: (env[USERNAME_KEY] || '').trim() || name, ...(isMaintainerEnv(env) ? { maintainer: true as const } : {}) }
   })
 }
 

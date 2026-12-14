@@ -46,6 +46,8 @@ export interface RemoteFleetBot {
   activeAgents?: number
   /** On a turn right now, as its host saw it; absent from an older host (never a guess). */
   working?: true
+  /** That computer's Maintainer, as its host lists it: talked to there only, never relayed. */
+  maintainer?: true
   /** The version its watchdog started from and whether a binary or a checkout; absent from an older host. Never its path. */
   startedVersion?: string
   startedKind?: 'binary' | 'source'
@@ -108,6 +110,7 @@ function pickRemoteDetail(b: Record<string, unknown>): Partial<RemoteFleetBot> {
   const last = parseLastActivity(b.lastActivity)
   if (last) out.lastActivity = last
   if (b.working === true) out.working = true
+  if (b.maintainer === true) out.maintainer = true
   if (typeof b.startedVersion === 'string') out.startedVersion = b.startedVersion
   if (b.startedKind === 'binary' || b.startedKind === 'source') out.startedKind = b.startedKind
   if (typeof b.activeAgents === 'number') out.activeAgents = b.activeAgents

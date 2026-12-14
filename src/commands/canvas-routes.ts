@@ -12,6 +12,7 @@ import { parseTap, staleTap } from '../lib/channels/canvas.ts'
 import { senderOf } from '../lib/channels/sender-request.ts'
 import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import { loadCanvas, recordTap } from './canvas.ts'
+import { maintainerWriteGate } from './maintainer-gate.ts'
 import { errorText, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 
 export interface CanvasOpts {
@@ -36,6 +37,9 @@ export async function canvasRoutes(req: Request, url: URL, ctx: RouteCtx, o: Can
     if (!ref) return no(`unknown agent: ${m[1]} (unknown bot)`, 404)
     const canvas = await loadCanvas(home, ref.name)
     if (!isAction) return Response.json({ bot: ref.name, canvas }, nostore)
+    // A tap writes an inbound line into the thread: the Maintainer's door applies.
+    const closed = maintainerWriteGate(home, ref.name, ctx)
+    if (closed) return closed
 
     const parsed = parseTap(await req.json().catch(() => null))
     if (!parsed.ok) return no(parsed.error, 400)

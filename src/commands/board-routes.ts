@@ -19,6 +19,7 @@ import { BoardError, changeBoard, loadBoard, loadFeed, priorityOf, waitingOnHuma
 import { mergeFeeds, type FeedEvent } from '../lib/bot/board-feed.ts'
 import { loadSpaces, workByBot } from '../lib/bot/board-all.ts'
 import { sharedScanCache } from '../lib/bot/board-usage-turns.ts'
+import { isMaintainerBot } from '../lib/bot/maintainer-store.ts'
 import { runUsage } from './board-usage-run.ts'
 import { messageBot } from './mail.ts'
 import type { RemoteServices } from './remote-services.ts'
@@ -79,7 +80,8 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     if (denied) return denied
     if (req.method !== 'GET') return no('GET only', 405)
     try {
-      const mine = await workByBot(await botRefs(bots))
+      const hostAsking = ctx.access === 'host' || ctx.via === 'host'
+      const mine = (await workByBot(await botRefs(bots))).filter(w => !(hostAsking && isMaintainerBot(homeOf(o), w.bot)))
       // Only the person's own page asks the other computers, and never when a peer is asking.
       const peer = url.searchParams.get('local') === '1' || !o.remote ? null : await o.remote.work.get()
       return Response.json({ bots: mine, ...(peer ? { remote: peer.bots, hosts: peer.hosts } : {}) }, nostore)
@@ -113,6 +115,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     try {
       const refs = fm ? [await resolveBotRef(fm[1]!, bots)] : await botRefs(bots)
       if (fm && !refs[0]) return no(`unknown agent: ${fm[1]} (unknown bot)`, 404)
+      if (fm && ctx.via === 'host' && isMaintainerBot(homeOf(o), refs[0]!.name)) return no('this is a computer\'s Maintainer: only its owner reads it, on that computer\'s own dashboard', 403)
       const feeds: FeedEvent[][] = await Promise.all(refs.map(r => loadFeed(r!.dir, r!.name, now, { limit, before, id })))
       const events = mergeFeeds(feeds, limit)
       return Response.json({ ...(fm ? { bot: refs[0]!.name } : {}), events, ...(events.length === limit ? { next: events[events.length - 1]!.ts } : {}) }, nostore)
@@ -128,6 +131,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
   try {
     const ref = await resolveBotRef(m[1]!, bots)
     if (!ref) return no(`unknown agent: ${m[1]} (unknown bot)`, 404)
+    if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Maintainer: only its owner reads it, on that computer\'s own dashboard', 403)
     if (req.method === 'GET') return Response.json({ bot: ref.name, ...(await loadBoard(ref.dir, ref.name)) }, nostore)
 
     const body = (await req.json().catch(() => null)) as (Record<string, unknown> & { action?: string }) | null

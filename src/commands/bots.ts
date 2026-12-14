@@ -14,6 +14,7 @@ import { ensureChannelFlag } from '../lib/channels/channel-setup.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
+import { isMaintainerEnv, maintainerWriteRefusal, ROLE_KEY } from '../lib/bot/maintainer-role.ts'
 import { DEFAULT_PERMISSION_ARGS } from '../lib/bot/permission-mode.ts'
 import { botEnvPath, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { SLEEP_KEY, SleepRefusedError, sleepMinutes, sleepRefusal } from '../lib/bot/sleep-rules.ts'
@@ -194,6 +195,16 @@ export async function configGet(botsDir: string, name: string, key: string): Pro
   return declared[key] ?? ''
 }
 
+/** Raised when a write would set or drop BOT_ROLE, or loosen the Maintainer's permissions. Only ensureMaintainer makes the role. */
+export class RoleProtectedError extends Error {}
+
+/** What may not be written to this agent's declaration; null when it may. The role is never written here, and the Maintainer never leaves default permission mode. */
+export function protectedWrite(before: Record<string, string>, key: string, value: string | null): string | null {
+  if (key === ROLE_KEY) return 'an agent\'s role is set when it is made, and cannot be changed here'
+  if (isMaintainerEnv(before)) return maintainerWriteRefusal(key, value)
+  return null
+}
+
 export async function configSet(botsDir: string, name: string, key: string, value: string): Promise<string> {
   if (key === CONTEXT_WINDOW_KEY) parseContextWindow(value) // throws on a value out of range: nothing is written
   const f = botEnvPath(botsDir, name)
@@ -211,6 +222,8 @@ export async function configSet(botsDir: string, name: string, key: string, valu
     const refusal = sleepRefusal(launchCmdOf(raw, harnessOf(raw).harness).cmd, harnessOf(raw).harness.kind)
     if (refusal) throw new SleepRefusedError(refusal)
   }
+  const why = protectedWrite(parseEnvFile(text) as Record<string, string>, key, value)
+  if (why) throw new RoleProtectedError(why)
   await writeFile(f, setLiveEnvLine(text, key, value))
   await chmod(f, 0o600).catch(() => {})
   return f
@@ -220,6 +233,8 @@ export async function configUnset(botsDir: string, name: string, key: string): P
   const f = botEnvPath(botsDir, name)
   if (!(await Bun.file(f).exists())) throw new Error(`no such agent: ${name}`)
   const text = await readFile(f, 'utf8')
+  const why = protectedWrite(parseEnvFile(text) as Record<string, string>, key, null)
+  if (why) throw new RoleProtectedError(why)
   await writeFile(f, setLiveEnvLine(text, key, null))
   return f
 }

@@ -2,6 +2,7 @@
 // folder, the links bots declare, usage and telemetry from their transcripts, the
 // fleet and recent activity, and what one bot did on its other channels.
 
+import { isMaintainerBot, maintainerOf } from '../lib/bot/maintainer-store.ts'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { leadBot, leadHasFullScope } from '../lib/bot/lead-bot.ts'
@@ -98,9 +99,11 @@ const BOT_READS = { '/api/calendar': 'calendar', '/api/schedules/runs': 'schedul
  * computer (`?bot=`, lib/access/host-credential.ts), for its own dashboard's read-only tabs.
  * Anything else a host asks of them is refused here too, not only by the gate.
  */
-function hostRead(ctx: RouteCtx, url: URL): Response | null {
-  if (ctx.access !== 'host') return null
-  return ctx.host?.chat === true && /^[A-Za-z0-9._-]{1,64}$/.test(url.searchParams.get('bot') ?? '') ? null : no('not allowed from this device', 403)
+function hostRead(ctx: RouteCtx, url: URL, home: string): Response | null {
+  if (ctx.access !== 'host' && ctx.via !== 'host') return null
+  const bot = url.searchParams.get('bot') ?? ''
+  if (!(ctx.host?.chat === true && /^[A-Za-z0-9._-]{1,64}$/.test(bot))) return no('not allowed from this device', 403)
+  return isMaintainerBot(home, bot) ? no('this is a computer\'s Maintainer: only its owner reads it, on that computer\'s own dashboard', 403) : null
 }
 
 export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
@@ -115,7 +118,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       if (denied) return denied
       return o.remote.proxy[read](req, url, addr)
     }
-    const refused = hostRead(ctx, url)
+    const refused = hostRead(ctx, url, homeOf(o))
     if (refused) return refused
   }
   if (url.pathname === '/api/schedules' || url.pathname === '/api/calendar') {
@@ -173,7 +176,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   // and the file is streamed, so a large one is not held in memory.
   if (url.pathname === '/api/schedules/payload') {
     if (req.method !== 'GET') return no('GET only', 405)
-    const refused = hostRead(ctx, url)
+    const refused = hostRead(ctx, url, homeOf(o))
     if (refused) return refused
     const bot = url.searchParams.get('bot') ?? ''
     const id = url.searchParams.get('id') ?? ''
@@ -272,11 +275,12 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       if (name) {
         const ref = await resolveBotRef(name, bots)
         if (!ref) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
+        if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Maintainer: only its owner reads it, on that computer\'s own dashboard', 403)
         const [one] = await gatherLinks([{ name: ref.name, dir: ref.dir }], { probe, ownPort })
         return Response.json(one, nostore)
       }
       const [all, peer] = await Promise.all([
-        gatherLinks((await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir })), { probe, ownPort }),
+        gatherLinks((await botRefs(bots)).filter(b => !(ctx.via === 'host' && isMaintainerBot(homeOf(o), b.name))).map(b => ({ name: b.name, dir: b.dir })), { probe, ownPort }),
         // The other computers' links too: only when asked (`fleet=1`, one call per computer), and
         // never when a peer is the one asking (`local=1`), so hosts do not list each other's back.
         wantFleet ? o.remote.links.get({ probe }) : null,
@@ -387,6 +391,11 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const lead = leadBot(homeOf(o), o.botsDir ?? botsDirOf(homeOf(o)))
       const full = lead !== null && leadHasFullScope(homeOf(o), o.botsDir ?? botsDirOf(homeOf(o)))
       if (lead) for (const b of list.bots as { bot: string; lead?: boolean; leadFullScope?: boolean; remote?: unknown }[]) if (b.bot === lead && !b.remote) { b.lead = true; if (full) b.leadFullScope = true }
+      // This computer's Maintainer (lib/bot/maintainer-role.ts), flagged on its row as the lead is.
+      const maintainer = maintainerOf(homeOf(o))?.name
+      if (maintainer) for (const b of list.bots as { bot: string; maintainer?: boolean; remote?: unknown }[]) if (b.bot === maintainer && !b.remote) b.maintainer = true
+      // Another computer never sees it: only its owner reads it, on this computer's own dashboard.
+      if (maintainer && (ctx.access === 'host' || ctx.via === 'host')) list.bots = (list.bots as { bot: string; remote?: unknown }[]).filter(b => b.remote || b.bot !== maintainer) as typeof list.bots
       // Each bot's last chat line is a person's words: only for a device with full access (a
       // peer host asking ?local=1 gets the list without them).
       // The newest line on any channel (lastActivity) also goes to a listed host that may read this
@@ -585,6 +594,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       const ref = await resolveBotRef(activity[1]!, bots)
       if (!ref) return no(`unknown agent: ${activity[1]} (unknown bot)`, 404)
+      if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Maintainer: only its owner reads it, on that computer\'s own dashboard', 403)
       const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || ACTIVITY_LIMIT))
       const home = homeOf(o)
       const raw = await readFile(botEnvPath(o.botsDir ?? botsDirOf(home), ref.name), 'utf8')

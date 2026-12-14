@@ -2,6 +2,7 @@
 // and save it. The rules are provider.ts's own (what launch refuses, this refuses
 // to write); operator guide: docs/OLLAMA.md.
 
+import { isMaintainerEnv, MAINTAINER_FIXED } from '../lib/bot/maintainer-role.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -296,6 +297,7 @@ export function saveProvider(p: ProviderPaths, c: ProviderChoice): { changed: bo
   const file = realpathSync(p.envPath)
   const before = readFileSync(file, 'utf8')
   const raw = parseEnvFile(before)
+  if (isMaintainerEnv(raw)) throw new ProviderSaveError(MAINTAINER_FIXED, 403)
   if (c.rev !== rev(raw)) throw new ProviderSaveError('the config changed since this page read it; reload and try again', 409)
 
   const want: Record<string, string | null> = {}
