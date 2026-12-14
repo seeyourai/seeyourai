@@ -3,7 +3,7 @@
 // a forged source get nothing. Temp home, a fake tmux, an injected clock, no sleeping. `bun test` from the root only.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'
@@ -163,9 +163,12 @@ describe('a busy pane gets no keys', () => {
 
 describe('an instance\'s proposals use the change queue', () => {
   const propose = async (t: Awaited<ReturnType<typeof setup>>, id: string, content: string) => {
-    const bridge = join(t.home, 'instances', `${id}.bridge`)
-    const p = callBridge(bridge, { tool: 'propose', kind: 'note', name: 'from-copy', content, op: 'add' }, { timeoutMs: 5000, pollMs: 10 })
-    for (let k = 0; k < 200; k++) { await t.svc.tick(); await new Promise(r => setTimeout(r, 10)); if ((await readdir(bridge)).some(n => n.startsWith('res-'))) break }
+    const p = callBridge(join(t.home, 'instances', `${id}.bridge`), { tool: 'propose', kind: 'note', name: 'from-copy', content, op: 'add' }, { timeoutMs: 5000, pollMs: 10 })
+    // callBridge removes the answer file as soon as it reads it, so watching for res-* files misses it and spins all
+    // 200 rounds (about 3 s, close to the 5 s test limit): stop when the call itself has answered instead.
+    let answered = false
+    void p.then(() => { answered = true }, () => { answered = true })
+    for (let k = 0; k < 200 && !answered; k++) { await t.svc.tick(); await new Promise(r => setTimeout(r, 10)) }
     return p
   }
   test('propose makes a real record with the instance as source; decline and accept reach the instance by mail, typed only when the pane is free', async () => {
