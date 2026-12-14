@@ -256,14 +256,14 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
               </SidebarMenuButton>
             </SidebarMenuItem>
             <SidebarMenuItem>
-              <SidebarMenuButton asChild size="lg" isActive={unreadPage} tooltip={unreadN ? `Unread: ${unreadN}` : 'Unread'} className={ROW}>
-                <Link to="/unread" current={unreadPage} onClick={close} aria-label={unreadN ? `Unread, ${unreadN} new` : 'Unread'} data-testid="sidebar-unread">
+              <SidebarMenuButton asChild size="lg" isActive={unreadPage} tooltip={unreadN ? `Recent: ${unreadN} unread` : 'Recent'} className={ROW}>
+                <Link to="/unread" current={unreadPage} onClick={close} aria-label={unreadN ? `Recent, ${unreadN} unread` : 'Recent'} data-testid="sidebar-unread">
                   <span className="relative flex size-10 flex-none items-center justify-center text-dim">
                     <BellIcon className="size-5!" aria-hidden />
                     {unreadN > 0 && <span aria-hidden className="absolute -top-0.5 -right-0.5 hidden size-2.5 rounded-full bg-brand ring-2 ring-sidebar group-data-[collapsible=icon]:block" />}
                   </span>
                   <span className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:hidden">
-                    <span className="text-[14px] font-semibold text-fg">Unread</span>
+                    <span className="text-[14px] font-semibold text-fg">Recent</span>
                     {unreadN > 0 && <span className="ml-auto min-w-5 rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-(--on-brand)" data-testid="sidebar-unread-count">{badgeText(unreadN)}</span>}
                   </span>
                 </Link>
