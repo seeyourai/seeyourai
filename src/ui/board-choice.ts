@@ -29,9 +29,9 @@ export function boardRows(data: { spaces: readonly (ChoiceSpace & { todo: number
   ]
 }
 
-/** The counts as one line: "3 to do · 1 in progress · 2 need you", leaving out what is zero (all zero: "Nothing to do"). */
+/** The counts as one line: "3 to do · 1 in progress · 2 waiting on you", leaving out what is zero (all zero: "Nothing to do"). */
 export function countsText(r: { todo: number; doing: number; needsYou: number }): string {
-  const parts = [r.todo && `${r.todo} to do`, r.doing && `${r.doing} in progress`, r.needsYou && `${r.needsYou} ${r.needsYou === 1 ? 'needs' : 'need'} you`].filter(Boolean)
+  const parts = [r.todo && `${r.todo} to do`, r.doing && `${r.doing} in progress`, r.needsYou && `${r.needsYou} waiting on you`].filter(Boolean)
   return parts.length ? parts.join(' · ') : 'Nothing to do'
 }
 

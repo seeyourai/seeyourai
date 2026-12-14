@@ -36,6 +36,7 @@ import { BotHistory } from '../components/BotHistory.tsx'
 import { BotInstances, StartCloneDialog } from '../components/BotInstances.tsx'
 import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
+import { BotWaiting } from '../components/BotWaiting.tsx'
 import { PermissionNotice } from '../components/PermissionNotice.tsx'
 import { useWide } from '../components/RightNow.tsx'
 import { readCollapsed, writeCollapsed } from '../right-now.ts'
@@ -123,6 +124,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           {sleepErr && <div className="small text-warn wrap" role="alert" data-testid="sleep-error">{sleepErr}</div>}
           <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
           <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
+          <BotWaiting bot={bot} />
           <BotInstances key={bot} bot={bot} showLine={tab === 'chat'} open={archiveFor === bot} onOpenChange={open => setArchiveFor(open ? bot : null)} />
           {mine?.lead && <FleetRequestCards from={bot} />}
           {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} openedView={openedView} />}
