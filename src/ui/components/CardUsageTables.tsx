@@ -83,6 +83,40 @@ export function WhereTables({ report }: { report: CardUsageReport }) {
   )
 }
 
+const day = (iso: string | null): string => (iso ? iso.slice(0, 10) : '?')
+
+/** One block per session, dearest first: agent, kind and computer, first and last slice, cost, cost per day, and each card it worked on, then what was on no single card. */
+export function SessionTables({ report }: { report: CardUsageReport }) {
+  const sessions = report.sessions ?? []
+  if (!sessions.length) return <p className="m-0 text-xs text-dim">Nothing costed yet.</p>
+  return (
+    <div className="grid cols2">
+      {sessions.map(s => (
+        <Card key={`${s.agent}:${s.id}`}><CardContent data-testid="session-block">
+          <div className="mb-1 flex items-baseline justify-between gap-2">
+            <span className="font-mono text-xs font-semibold">{s.agent} · {s.id}</span>
+            <span className="font-mono text-xs" title={`${compact(s.totalTokens)} tokens`}>{s.costUsd === null ? 'n/a' : money(s.costUsd)}</span>
+          </div>
+          <div className="mb-2 text-xs text-dim">
+            {s.label.slice(s.id.length + 3)} · {day(s.started)} to {day(s.lastActive)}{s.costPerDayUsd !== null ? ` · ${money(s.costPerDayUsd)}/day` : ''}{s.subagentUsd ? ` · incl. sub-agents ${money(s.subagentUsd)}` : ''}
+          </div>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
+            {s.cards.map(c => (
+              <li key={c.card} className="flex flex-wrap items-baseline gap-x-2">
+                <Link to={taskHref(s.agent, c.card)}>{c.card}</Link>
+                <span className="ml-auto font-mono">{money(c.costUsd)} <span className="text-dim">{Math.round(c.share * 100)}%</span></span>
+              </li>
+            ))}
+            {s.offCardUsd > 0 && (
+              <li className="flex flex-wrap items-baseline gap-x-2"><span className="text-dim">not on one card</span><span className="ml-auto font-mono">{money(s.offCardUsd)}</span></li>
+            )}
+          </ul>
+        </CardContent></Card>
+      ))}
+    </div>
+  )
+}
+
 /** The two tables, the outliers and the line for spend on no card. `byLabel` and `byAgent` are the report grouped each way. */
 export function CardUsageTables({ byLabel, byAgent, plans = [] }: { byLabel: CardUsageReport; byAgent: CardUsageReport; plans?: readonly PlanMeterAccount[] }) {
   const un = byLabel.unattributed

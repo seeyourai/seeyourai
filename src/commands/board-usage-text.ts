@@ -4,6 +4,7 @@
 import type { CardUsage } from '../lib/bot/board-usage.ts'
 import type { RebuildResult } from '../lib/bot/board-usage-turns.ts'
 import { OUTLIER_MIN_CARDS, OUTLIER_MIN_USD, type UsageReport } from '../lib/bot/board-usage-report.ts'
+import { whereLabel } from '../lib/bot/usage-where.ts'
 import { money, unattributedSplit, usageLabel } from '../ui/format.ts'
 
 const dollars = (n: number | null): string => (n === null ? 'n/a' : money(n))
@@ -25,18 +26,20 @@ export function usageText(id: string, u: CardUsage | null): string {
     `${id}: ${usageLabel({ costUsd: u.costUsd, tokens: u.totalTokens })}`,
     `  ${kinds.join(', ')}`,
     ...(u.places.length ? [`  where: ${placesLine(u.places)}`] : []),
+    ...(u.sessions.length ? [`  sessions: ${u.sessions.map(x => `${x.id} ${dollars(x.costUsd)}`).join(' · ')}`] : []),
     `  tokens: ${t.input} input, ${t.output} output, ${t.cacheRead} cache read, ${t.cacheWrite} cache write`,
     '  (cost is the equivalent API price at list prices)',
   ].join('\n')
 }
 
 export function usageJson(id: string, u: CardUsage | null): unknown {
-  return u ? { id, ...u, card: undefined } : { id, slices: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, totalTokens: 0, costUsd: null, byKind: { job: { slices: 0, costUsd: null }, turns: { slices: 0, costUsd: null } }, places: [] }
+  return u ? { id, ...u, card: undefined } : { id, slices: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, totalTokens: 0, costUsd: null, byKind: { job: { slices: 0, costUsd: null }, turns: { slices: 0, costUsd: null } }, places: [], sessions: [] }
 }
 
 /** The grouped report as text: one line per group, then the outliers (only those, with `onlyOutliers`). */
 export function reportText(r: UsageReport, onlyOutliers = false): string {
   if (r.by === 'where') return whereText(r)
+  if (r.by === 'session') return sessionText(r)
   const out: string[] = []
   const span = r.since ? ` over the last ${r.since}` : ''
   if (!onlyOutliers) {
@@ -61,6 +64,20 @@ export function whereText(r: UsageReport): string {
   for (const a of r.agents) {
     out.push(`  ${a.agent}: ${dollars(a.costUsd)} · ${a.totalTokens.toLocaleString('en-US')} tokens`)
     for (const p of a.places) out.push(`    ${p.label}: ${dollars(p.costUsd)} · ${(p.tokens.input + p.tokens.output + p.tokens.cacheRead + p.tokens.cacheWrite).toLocaleString('en-US')} tokens${p.subagentUsd ? ` · incl. sub-agents ${dollars(p.subagentUsd)}` : ''}`)
+  }
+  return out.join('\n')
+}
+
+/** `--by session`: one block per session, dearest first, with the cards it worked on and what was on no single card. */
+export function sessionText(r: UsageReport): string {
+  const out = [`LLM usage by session${r.since ? ` over the last ${r.since}` : ''} (equivalent API cost at list prices):`]
+  if (!r.sessions.length) out.push('  nothing recorded yet.')
+  const day = (s: string | null) => (s ? s.slice(0, 16).replace('T', ' ') : '?')
+  for (const s of r.sessions) {
+    out.push(`  ${s.agent} · ${s.id} · ${whereLabel(s.where)}: ${dollars(s.costUsd)} · ${s.totalTokens.toLocaleString('en-US')} tokens · ${dollars(s.costPerDayUsd)}/day${s.subagentUsd ? ` · incl. sub-agents ${dollars(s.subagentUsd)}` : ''}`)
+    out.push(`    ${day(s.started)} to ${day(s.lastActive)} UTC, ${s.slices} slice${s.slices === 1 ? '' : 's'}`)
+    for (const c of s.cards) out.push(`    ${c.card}: ${dollars(c.costUsd)} (${Math.round(c.share * 100)}%)`)
+    if (s.offCardUsd > 0) out.push(`    not on one card: ${dollars(s.offCardUsd)}`)
   }
   return out.join('\n')
 }

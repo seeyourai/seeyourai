@@ -30,3 +30,6 @@ packages/buddy-sdk/out/
 # Videos are hosted on the website (seeyour.ai/media), not in git.
 docs/media/*.mp4
 docs/media/*.gif
+
+# left behind by plan-meter tests that run in the repo folder
+plan-meter-remote-*/
