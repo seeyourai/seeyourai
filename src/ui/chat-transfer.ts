@@ -18,6 +18,8 @@ export interface Transferred<F> {
   folders: string[]
 }
 
+const sig = (f: unknown): string => { const x = f as { name?: string; size?: number; type?: string }; return `${x.name ?? ''}|${x.size ?? 0}|${x.type ?? ''}` }
+
 /** The files in a paste or a drop. A clipboard screenshot is one image file; a copied file is a file. */
 export function filesFromTransfer<F>(dt: TransferLike<F> | null | undefined): Transferred<F> {
   const folders: string[] = []
@@ -29,17 +31,26 @@ export function filesFromTransfer<F>(dt: TransferLike<F> | null | undefined): Tr
     const entry = it.webkitGetAsEntry?.()
     if (entry?.isDirectory) { dirNames.add(entry.name); folders.push(entry.name) }
   }
-  const fromFiles = dt?.files ? Array.from(dt.files) : []
-  const all = fromFiles.length
-    ? fromFiles
-    : items.flatMap(it => (it.kind === 'file' ? [it.getAsFile()] : [])).filter((f): f is F => f !== null)
+  // `files` can be empty or short while `items` holds the image (a Chrome screenshot copy, an image
+  // copied from a page, the macOS screenshot thumbnail dragged in), so read both and drop repeats.
+  const all: F[] = dt?.files ? Array.from(dt.files) : []
+  const seen = new Set(all.map(sig))
+  for (const it of items) {
+    if (it.kind !== 'file') continue
+    const file = it.getAsFile()
+    if (file === null || seen.has(sig(file))) continue
+    seen.add(sig(file))
+    all.push(file)
+  }
   const files = all.filter(f => !dirNames.has((f as { name?: string }).name ?? ''))
   return { files, folders }
 }
 
 /** Is a drag carrying files (as against text or a link)? */
-export function dragHasFiles(dt: Pick<TransferLike<unknown>, 'types'> | null | undefined): boolean {
-  return !!dt?.types && Array.from(dt.types).includes('Files')
+export function dragHasFiles(dt: Pick<TransferLike<unknown>, 'types' | 'items'> | null | undefined): boolean {
+  if (dt?.types && Array.from(dt.types).includes('Files')) return true
+  // Some drags (a screenshot thumbnail) list the file only as an item.
+  return !!dt?.items && Array.from(dt.items).some(it => it.kind === 'file')
 }
 
 /**

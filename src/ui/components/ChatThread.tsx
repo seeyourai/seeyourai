@@ -170,6 +170,8 @@ export interface ChatThreadProps {
   live?: boolean
   composer?: boolean
   attach?: boolean
+  /** Set when this thread cannot take files: a paste or drop says so (this text) instead of doing nothing. */
+  noFiles?: string
   readOnly?: boolean
   /** Display transform for a line's text (e.g. strip a machine suffix). */
   formatText?: (line: ChatLine) => string
@@ -257,6 +259,8 @@ export interface ChatComposerProps {
   composer?: boolean
   /** A paperclip button, and paste and drop: send files of any type. */
   attach?: boolean
+  /** Why files cannot be attached here; a pasted or dropped file shows it under the box. */
+  noFiles?: string
   /** Where files may be dropped (default: nowhere; the chat thread passes itself). */
   dropRef?: RefObject<HTMLElement | null>
   /** Told when a file drag is over the drop area (to highlight it). */
@@ -323,7 +327,7 @@ export function ChatComposerAction({ text, staged, mic, busy }: {
 }
 
 export function ChatComposer({
-  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, editing, onSaveEdit, onCancelEdit, focusKey,
+  bot, thread, composer = false, attach = false, noFiles, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, editing, onSaveEdit, onCancelEdit, focusKey,
 }: ChatComposerProps) {
   const caps = useChatCaps()
   const sendText = (text: string) => (sender ? sender.text(text) : api.chatSend(bot, thread, text, replyTo))
@@ -389,18 +393,24 @@ export function ChatComposer({
   }
   // Paste: files on the clipboard (a screenshot, a copied file) are staged; plain text pastes as text.
   const onPaste = (e: ReactClipboardEvent) => {
-    if (!attach || busy) return
     const got = filesFromTransfer<File>(e.clipboardData)
     if (!got.files.length && !got.folders.length) return
+    if (!attach || busy) {
+      // Say why nothing was attached rather than pasting nothing.
+      const why = !attach ? noFiles : 'Wait for the send to finish, then paste again.'
+      if (why) { e.preventDefault(); setErr(why) }
+      return
+    }
     e.preventDefault()
     stageFiles(got)
   }
   // Drop: files dragged onto the drop area (the whole chat) are staged, and the area is highlighted meanwhile.
-  const dropLatest = useRef({ busy, stageFiles })
-  dropLatest.current = { busy, stageFiles }
+  const dropLatest = useRef({ busy, stageFiles, attach, noFiles, setErr })
+  dropLatest.current = { busy, stageFiles, attach, noFiles, setErr }
+  const dropsOn = attach || !!noFiles
   useEffect(() => {
     const area = dropRef?.current
-    if (!attach || !area) return
+    if (!dropsOn || !area) return
     let depth = 0
     const show = (on: boolean) => onDragging?.(on)
     const enter = (e: DragEvent) => {
@@ -412,7 +422,7 @@ export function ChatComposer({
     const over = (e: DragEvent) => {
       if (!dragHasFiles(e.dataTransfer)) return
       e.preventDefault() // a drop only happens where dragover was cancelled
-      if (e.dataTransfer) e.dataTransfer.dropEffect = dropLatest.current.busy ? 'none' : 'copy'
+      if (e.dataTransfer) e.dataTransfer.dropEffect = dropLatest.current.busy || !dropLatest.current.attach ? 'none' : 'copy'
     }
     const leave = (e: DragEvent) => {
       if (!dragHasFiles(e.dataTransfer)) return
@@ -424,7 +434,12 @@ export function ChatComposer({
       e.preventDefault()
       depth = dragDepth(depth, 'drop')
       show(false)
-      if (!dropLatest.current.busy) dropLatest.current.stageFiles(filesFromTransfer<File>(e.dataTransfer))
+      const d = dropLatest.current
+      if (!d.attach) { if (d.noFiles) d.setErr(d.noFiles); return }
+      if (d.busy) { d.setErr('Wait for the send to finish, then drop again.'); return }
+      const got = filesFromTransfer<File>(e.dataTransfer)
+      if (!got.files.length && !got.folders.length) { d.setErr('Could not read that drop. Save the picture first, then attach it.'); return }
+      d.stageFiles(got)
     }
     area.addEventListener('dragenter', enter)
     area.addEventListener('dragover', over)
@@ -437,7 +452,7 @@ export function ChatComposer({
       area.removeEventListener('drop', drop)
       show(false)
     }
-  }, [attach, dropRef, onDragging])
+  }, [dropsOn, dropRef, onDragging])
 
   const send = async (ev?: FormEvent) => {
     ev?.preventDefault()
@@ -1134,7 +1149,7 @@ export function ChatThread({ caps, fixedStatus, ...props }: ChatThreadProps) {
 }
 
 function ChatThreadBody({
-  bot, thread, lines, live, composer = false, attach = false, readOnly = false,
+  bot, thread, lines, live, composer = false, attach = false, noFiles, readOnly = false,
   formatText, youLabel = 'you', botLabel: givenLabel, clone, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
 }: Omit<ChatThreadProps, 'caps' | 'fixedStatus'>) {
@@ -1692,6 +1707,7 @@ function ChatThreadBody({
         thread={thread}
         composer={composer && !readOnly}
         attach={attach && !readOnly && !editing}
+        {...(noFiles && !readOnly ? { noFiles } : {})}
         placeholder={openCard(shown) ? ANSWER_HINT : 'Message'}
         label={`Message ${botLabel}`}
         onSent={(id, text) => { pinned.current = true; markRead(); onSent?.(id, text) }}

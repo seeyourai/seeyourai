@@ -14,9 +14,20 @@ describe('filesFromTransfer', () => {
   test('a clipboard screenshot is one image file', () => {
     expect(filesFromTransfer<F>({ files: [f('image.png')] }).files.map(x => x.name)).toEqual(['image.png'])
   })
-  test('files win over items; items are used when files is empty (some browsers)', () => {
-    expect(filesFromTransfer<F>({ files: [f('a.pdf', 'application/pdf')], items: [item(f('b.png'))] }).files.map(x => x.name)).toEqual(['a.pdf'])
+  test('files and items are both read; items alone are used when files is empty (some browsers)', () => {
+    expect(filesFromTransfer<F>({ files: [f('a.pdf', 'application/pdf')], items: [item(f('b.png'))] }).files.map(x => x.name)).toEqual(['a.pdf', 'b.png'])
     expect(filesFromTransfer<F>({ files: [], items: [item(f('b.png'))] }).files.map(x => x.name)).toEqual(['b.png'])
+  })
+  test('an image only in items (Chrome screenshot copy) with text/html beside it is attached', () => {
+    const html = { kind: 'string', getAsFile: () => null }
+    expect(filesFromTransfer<F>({ files: [], items: [html, item(f('image.png'))] }).files.map(x => x.name)).toEqual(['image.png'])
+  })
+  test('an item the files list lacks is added; one it has is not repeated', () => {
+    const got = filesFromTransfer<F>({ files: [f('a.png')], items: [item(f('a.png')), item(f('b.png', 'image/png', 7))] })
+    expect(got.files.map(x => x.name)).toEqual(['a.png', 'b.png'])
+  })
+  test('an item with no entry (no webkitGetAsEntry) still counts', () => {
+    expect(filesFromTransfer<F>({ files: [], items: [{ kind: 'file', getAsFile: () => f('shot.png') }] }).files).toHaveLength(1)
   })
   test('a string item (pasted text) is not a file', () => {
     expect(filesFromTransfer<F>({ files: [], items: [{ kind: 'string', getAsFile: () => null }] })).toEqual({ files: [], folders: [] })
@@ -37,6 +48,8 @@ describe('dragHasFiles', () => {
     expect(dragHasFiles({ types: ['text/plain'] })).toBe(false)
     expect(dragHasFiles({ types: ['text/uri-list', 'Files'] })).toBe(true)
     expect(dragHasFiles(null)).toBe(false)
+    expect(dragHasFiles({ types: ['text/uri-list'], items: [{ kind: 'file', getAsFile: () => null }] })).toBe(true)
+    expect(dragHasFiles({ types: ['text/plain'], items: [{ kind: 'string', getAsFile: () => null }] })).toBe(false)
   })
 })
 
