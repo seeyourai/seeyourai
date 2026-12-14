@@ -289,3 +289,45 @@ describe('backups leave the index out', () => {
     expect(manifest.files.some(f => f.path.endsWith('t1.jsonl'))).toBe(true) // the thread itself is kept
   })
 })
+
+describe('a locked database never stalls the caller', () => {
+  /** A second connection that holds the write lock of the index database. */
+  function lockWriter(home: string): Database {
+    mkdirSync(join(home, 'index'), { recursive: true })
+    const other = new Database(indexPathOf(home), { create: true })
+    other.exec('PRAGMA journal_mode = WAL')
+    other.exec('BEGIN IMMEDIATE')
+    return other
+  }
+
+  test('seed on a database being created by another process is "no seed", quickly', async () => {
+    const home = newHome()
+    const file = fixture(home, 't1', 20)
+    const other = lockWriter(home)
+    const index = new HistoryIndex(home, { throttleMs: 0 })
+    const t0 = performance.now()
+    expect(await index.seed(file)).toBeNull()
+    expect(performance.now() - t0).toBeLessThan(200)
+    other.exec('ROLLBACK')
+    other.close()
+    index.close()
+  })
+
+  test('catchUp skips when the write lock is held, does not throw, and indexes on a later try', async () => {
+    const home = newHome()
+    const file = fixture(home, 't1', 20)
+    const index = new HistoryIndex(home, { throttleMs: 0 })
+    await index.catchUp(file)
+    appendFileSync(file, `${line(500)}\n`)
+    const other = lockWriter(home)
+    const t0 = performance.now()
+    await index.catchUp(file)
+    expect(performance.now() - t0).toBeLessThan(200)
+    other.exec('ROLLBACK')
+    other.close()
+    await index.catchUp(file)
+    const seed = await index.seed(file)
+    expect(seed?.overlay.offs.has(mid(500))).toBe(true)
+    index.close()
+  })
+})

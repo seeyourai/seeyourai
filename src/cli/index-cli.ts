@@ -44,7 +44,7 @@ export function threadSources(home: string): string[] {
 async function cmdIndex(args: string[]): Promise<void> {
   const verb = args[0]
   const out = (s: string) => process.stdout.write(s + '\n')
-  const ix = new HistoryIndex(SEEYOURAI_HOME, { throttleMs: 0 })
+  const ix = new HistoryIndex(SEEYOURAI_HOME, { throttleMs: 0, busyMs: 3000 })
   try {
     if (verb === 'rebuild') {
       const files = threadSources(SEEYOURAI_HOME)

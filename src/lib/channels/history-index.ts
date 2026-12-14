@@ -151,6 +151,12 @@ export interface IndexOpts {
   throttleMs?: number
   /** Bytes per read and per transaction while indexing. */
   chunkBytes?: number
+  /**
+   * How long (ms) a locked database is waited for. bun:sqlite is synchronous, so a wait blocks the
+   * caller's event loop: the default is short and a busy database means "no seed" or "later".
+   * The CLI (`index rebuild`), which has nothing else to serve, passes a longer one.
+   */
+  busyMs?: number
 }
 
 export class HistoryIndex {
@@ -161,11 +167,13 @@ export class HistoryIndex {
   private readonly fs: TranscriptFs
   private readonly throttleMs: number
   private readonly chunk: number
+  private readonly busyMs: number
 
   constructor(readonly home: string, opts: IndexOpts = {}) {
     this.fs = opts.fs ?? nodeTranscriptFs
     this.throttleMs = opts.throttleMs ?? 1000
     this.chunk = opts.chunkBytes ?? CHUNK
+    this.busyMs = opts.busyMs ?? 25
   }
 
   get path(): string { return indexPathOf(this.home) }
@@ -179,8 +187,8 @@ export class HistoryIndex {
       mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 })
       const db = new Database(this.path, { create: true })
       try {
+        db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(this.busyMs))}`)
         db.exec('PRAGMA journal_mode = WAL')
-        db.exec('PRAGMA busy_timeout = 3000')
         const has = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'").get()
         const version = has ? (db.query("SELECT value FROM meta WHERE key='schema_version'").get() as { value: string } | null)?.value : undefined
         if (version !== INDEX_SCHEMA_VERSION) {
@@ -198,8 +206,12 @@ export class HistoryIndex {
           CREATE TABLE IF NOT EXISTS threads(agent TEXT, channel TEXT, conv TEXT, title TEXT, first_ts TEXT, last_ts TEXT, count INTEGER,
             PRIMARY KEY (agent, channel, conv));
         `)
-        db.query("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)").run(INDEX_SCHEMA_VERSION)
-        db.query("INSERT OR IGNORE INTO meta(key, value) VALUES ('built_at', ?)").run(new Date().toISOString())
+        // Written only when the database is new or was reset: a normal open (a chat request, via
+        // seed) writes nothing, so it never waits for another process's write lock.
+        if (version !== INDEX_SCHEMA_VERSION) {
+          db.query("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)").run(INDEX_SCHEMA_VERSION)
+          db.query("INSERT OR IGNORE INTO meta(key, value) VALUES ('built_at', ?)").run(new Date().toISOString())
+        }
       } catch (e) { db.close(); throw e }
       this.db = db
       return db
