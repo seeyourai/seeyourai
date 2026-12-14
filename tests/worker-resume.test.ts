@@ -194,6 +194,16 @@ describe('the worker service comes back by itself', () => {
     const stranger = node({ nodeId: 'nx', userId: 'u2', name: 'stranger', hostname: 'stranger', ips: ['127.0.0.1'] })
     const net: Tailnet = { whois: async () => stranger, status: async () => ({ self: WORKER, peers: [stranger] }) }
     expect(await runWorker({ ...base, tailnet: net })).toEqual({ error: 'the primary no longer matches the enrolled Tailscale node' })
+    // So is one of the owner's other machines, and a tagged one.
+    const other = node({ ...stranger, userId: WORKER.userId })
+    expect(await runWorker({ ...base, tailnet: { whois: async () => other, status: async () => ({ self: WORKER, peers: [other] }) } })).toEqual({ error: 'the primary no longer matches the enrolled Tailscale node' })
+    const tagged = node({ ...stranger, tagged: true })
+    expect(await runWorker({ ...base, tailnet: { whois: async () => tagged, status: async () => null } })).toEqual({ error: 'the primary no longer matches the enrolled Tailscale node' })
+    // The machine is named but this one's own lookup did not answer, or the first answer was slow: unknown, never another machine.
+    const named = workerNet(() => true)
+    expect(await runWorker({ ...base, tailnet: { whois: named.whois, status: async () => null } })).toMatchObject({ error: expect.stringContaining('cannot confirm') })
+    let asked = 0
+    expect(await runWorker({ ...base, tailnet: { whois: async ip => (asked++ === 0 ? null : named.whois(ip)), status: named.status } })).toMatchObject({ error: expect.stringContaining('cannot confirm') })
     // A lookup that fails is only unknown.
     expect(await runWorker({ ...base, tailnet: workerNet(() => false) })).toMatchObject({ error: expect.stringContaining('cannot confirm') })
   })
