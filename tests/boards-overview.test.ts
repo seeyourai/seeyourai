@@ -41,13 +41,13 @@ describe('the overview', () => {
     expect(rows[2]!.href).toBe('/boards?bot=tripbot')
   })
   test('counts read plainly, leaving out zeros', () => {
-    expect(countsText({ todo: 3, doing: 1, needsYou: 2 })).toBe('3 to do · 1 in progress · 2 need you')
-    expect(countsText({ todo: 0, doing: 0, needsYou: 1 })).toBe('1 needs you')
+    expect(countsText({ todo: 3, doing: 1, needsYou: 2 })).toBe('3 to do · 1 in progress · 2 waiting on you')
+    expect(countsText({ todo: 0, doing: 0, needsYou: 1 })).toBe('1 waiting on you')
     expect(countsText({ todo: 0, doing: 0, needsYou: 0 })).toBe('Nothing to do')
   })
   test('draws 2 boards and 1 old bot board with counts and bots; Manage holds the forms', () => {
     const html = renderToStaticMarkup(createElement(BoardsPanel, { data, onMake: async () => {}, onUse: async () => {}, onAgents: async () => {} }))
-    for (const w of ['data-testid="board-default"', 'data-testid="board-code"', 'data-testid="board-bot:tripbot"', '3 to do · 1 in progress', '2 need you', 'Agents: helperbot, researchbot', 'Agents: tripbot', 'its own list, not moved yet', '>Manage<']) expect(html).toContain(w)
+    for (const w of ['data-testid="board-default"', 'data-testid="board-code"', 'data-testid="board-bot:tripbot"', '3 to do · 1 in progress', '2 waiting on you', 'Agents: helperbot, researchbot', 'Agents: tripbot', 'its own list, not moved yet', '>Manage<']) expect(html).toContain(w)
     expect(html).not.toContain('Make the board')
     expect(renderToStaticMarkup(createElement(BoardsPanel, { data, manage: true, onMake: async () => {}, onUse: async () => {}, onAgents: async () => {} }))).toContain('Make the board')
   })

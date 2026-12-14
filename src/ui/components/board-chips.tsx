@@ -21,9 +21,9 @@ export function PriorityChip({ priority }: { priority: string | undefined }) {
   return p === 'none' ? null : <Badge variant={PRIORITY_BADGE[p]} data-priority={p} title={`${p} priority`}>{p}</Badge>
 }
 
-/** "Needs you": the same badge as the bot list's, for a card that waits on the person. */
+/** "Waiting on you": the same badge as the bot list's, for a card that waits on the person. */
 export function NeedsYouChip({ className }: { className?: string }) {
-  return <Badge variant="attention" className={className} data-testid="needs-you-chip" title="This card is waiting on you">Needs you</Badge>
+  return <Badge variant="attention" className={className} data-testid="needs-you-chip" title="This card is waiting on you">Waiting on you</Badge>
 }
 
 /** One assignee as a badge. */

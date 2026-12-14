@@ -34,9 +34,10 @@ const verdict = (name: string, state: Verdict['state']): Verdict => ({ bot: name
 const facts = (o: Partial<RowFacts> = {}): RowFacts => ({ kind: 'online', working: false, needsYou: false, waiting: 0, nowTitle: null, ...o })
 
 describe('what a row knows', () => {
-  test('a stuck verdict, or a card waiting on you, is "needs you"; an offline bot never is', () => {
+  test('only a live blocker (a stuck verdict, a tool prompt) is "needs you"; cards waiting on you are counted but never light it; an offline bot never is', () => {
     expect(rowFacts(bot('a'), verdict('a', 'stuck'), null, null)).toMatchObject({ kind: 'needs', needsYou: true, waiting: 0 })
-    expect(rowFacts(bot('a'), verdict('a', 'ready'), null, [{ bot: 'a', title: 'Pick a date' }, { bot: 'b', title: 'x' }])).toMatchObject({ kind: 'online', needsYou: true, waiting: 1 })
+    expect(rowFacts(bot('a'), verdict('a', 'ready'), null, [{ bot: 'a', title: 'Pick a date' }, { bot: 'b', title: 'x' }])).toMatchObject({ kind: 'online', needsYou: false, waiting: 1 })
+    expect(rowFacts(bot('a', { permissionsWaiting: 1 }), verdict('a', 'ready'), null, [])).toMatchObject({ needsYou: true, waiting: 0 })
     expect(rowFacts(bot('a'), verdict('a', 'ready'), null, [])).toMatchObject({ needsYou: false })
     const away = bot('codebot@demo-mac', { remote: { host: 'demo-mac', bot: 'codebot', reachable: false, seenAt: iso(60) } })
     expect(rowFacts(away, null, null, [{ bot: 'codebot', host: 'demo-mac', title: 'x' }])).toMatchObject({ kind: 'offline', needsYou: false, waiting: 1 })
@@ -225,14 +226,14 @@ describe('the column, drawn', () => {
   const bots = [
     { bot: 'helperbot', running: true, channels: [], emoji: '🧭', working: true, lastChat: { direction: 'out', text: 'On it.', ts: iso(2), replies: 1 } },
     { bot: 'researchbot', running: true, channels: [], emoji: '🔎', lastChat: { direction: 'out', text: 'Here are three kits.', ts: iso(1), replies: 1 } },
-    { bot: 'gardenbot', running: true, channels: [], emoji: '🌱', lastChat: { direction: 'in', text: 'Water at six', ts: iso(30), replies: 0 } },
+    { bot: 'gardenbot', running: true, channels: [], emoji: '🌱', permissionsWaiting: 1, lastChat: { direction: 'in', text: 'Water at six', ts: iso(30), replies: 0 } },
   ]
   const prime = () => {
     pollStore.prime('bots', { bots })
     pollStore.prime('peers', { peers: [{ name: 'demo-host', self: true, reachable: true, ip: '', port: 0, bots: [] }] })
     pollStore.prime('states:helperbot,researchbot,gardenbot', bots.map(b => verdict(b.bot, 'ready')))
     pollStore.prime('board-work', { bots: [{ bot: 'helperbot', now: [{ id: 'TASK-2', title: 'Order new soil sensor batteries' }], queue: [], counts: { now: 1, queue: 0 } }] })
-    pollStore.prime('board-waiting', { waiting: [{ bot: 'gardenbot', id: 'TASK-9', title: 'Pick a watering time', status: 'To Do', priority: 'high', blocks: 0, updated: '' }] })
+    pollStore.prime('board-waiting', { waiting: [{ bot: 'researchbot', id: 'TASK-8', title: 'Approve the kit list', status: 'To Do', priority: 'none', blocks: 0, updated: '' }, { bot: 'gardenbot', id: 'TASK-9', title: 'Pick a watering time', status: 'To Do', priority: 'high', blocks: 0, updated: '' }] })
   }
   // Drawn with the browser's address set to `href` (no effects run when rendering to a string, so nothing is fetched).
   const at = (href: string, fn: () => string) => {
@@ -254,7 +255,9 @@ describe('the column, drawn', () => {
     const html = draw('/bot/researchbot/board')
     expect(html).toContain('data-slot="sidebar"')
     expect(html).toMatch(/data-testid="sidebar-everything"/)
+    // researchbot and gardenbot both have cards waiting on the owner, but only gardenbot is blocked on a live prompt.
     expect(html).toContain('>1 needs you<')
+    expect(html.split('>needs you<').length - 1).toBe(1)
     const order = [...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1])
     expect(order).toEqual(['gardenbot', 'helperbot', 'researchbot'])
     // One line each: the card helperbot is on; the others' newest message.

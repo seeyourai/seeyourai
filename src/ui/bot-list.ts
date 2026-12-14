@@ -75,7 +75,7 @@ export interface RowFacts {
   /** Its status word's kind (bot-status.ts): needs is a stuck verdict. */
   kind: BotStatusKind
   working: boolean
-  /** Stuck, a card on its board is waiting on you, or it asks to use a tool and waits on your Allow or Deny. */
+  /** Live and blocking: stuck, or it asks to use a tool and waits on your Allow or Deny. Cards waiting on you do NOT count (they show inside the agent's page). */
   needsYou: boolean
   /** Tool permission prompts waiting on you (the card is in its chat). */
   asking?: number
@@ -97,7 +97,7 @@ export function rowFacts(b: ListBot, state: Verdict | null | undefined, work: re
   return {
     kind,
     working: working(b),
-    needsYou: kind === 'needs' || asking > 0 || (cards > 0 && kind !== 'offline'),
+    needsYou: kind === 'needs' || asking > 0,
     asking,
     waiting: cards,
     nowTitle: w.nowTitle,
@@ -133,7 +133,7 @@ export const needYouCount = (facts: readonly Pick<RowFacts, 'needsYou'>[]): numb
 /** "2 need you" ('' for none). */
 export const needYouText = (n: number): string => (n > 0 ? `${n} need${n === 1 ? 's' : ''} you` : '')
 
-/** The picture's corner mark: working, else needs you (a card waiting counts), else the status word's. */
+/** The picture's corner mark: working, else needs you (a live prompt), else the status word's. */
 export function rowMark(f: Pick<RowFacts, 'kind' | 'working' | 'needsYou'> & { asking?: number }): 'online' | 'working' | 'needs' | 'starting' | 'off' {
   // A bot blocked on a prompt reads as working on its screen: waiting on you is the truer mark.
   if (f.asking) return 'needs'

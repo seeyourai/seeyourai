@@ -109,7 +109,7 @@ function BoardRowCard({ r }: { r: BoardRow }) {
         <div className="flex flex-wrap items-baseline gap-x-2">
           <b>{r.title}</b><span className="mono-sm faint">{r.prefix}-</span>
           {r.old && <span className="small faint">its own list, not moved yet</span>}
-          {r.needsYou > 0 && <Badge variant="attention" className="ml-auto">{r.needsYou} {r.needsYou === 1 ? 'needs' : 'need'} you</Badge>}
+          {r.needsYou > 0 && <Badge variant="attention" className="ml-auto">{r.needsYou} waiting on you</Badge>}
         </div>
         <div className="small muted" data-testid="board-counts">{countsText({ ...r, needsYou: 0 })}</div>
         <div className="small muted">{r.bots.length ? `Agents: ${r.bots.join(', ')}` : 'No agents'}</div>
