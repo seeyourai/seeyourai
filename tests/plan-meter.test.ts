@@ -8,6 +8,7 @@ import {
   parseWireSamples, recordRemoteSamples, samplesToSend, MAX_WIRE_SAMPLES, burnAndPace, calibrate, downsample, formatHistory, meterFile, pruneFile, pruneSamples, readSamples, recordSample, reportAccounts, shareOfWeek, shareText,
   type CostBuckets, type MeterSample,
 } from '../src/lib/claude/plan-meter.ts'
+import { recentUse, recentUseText } from '../src/lib/claude/plan-recent.ts'
 import { recordPlanMeter } from '../src/commands/plan-meter-record.ts'
 import { mkdtempSync } from './tmp'
 
@@ -222,5 +223,43 @@ describe('samples from a worker', () => {
     const first = samplesToSend(h, 0, 'demo-host')
     expect(first.map(s => s.sevenDayPct)).toEqual([...Array(MAX_WIRE_SAMPLES).keys()])
     expect(samplesToSend(h, Date.parse(first.at(-1)!.at), 'demo-host').map(s => s.sevenDayPct)).toEqual([20, 21, 22, 23, 24])
+  })
+})
+
+describe('recentUse', () => {
+  const pt = (ms: number, pct: number, resetsAt: string | null = RESET) => ({ at: at(ms), pct, resetsAt })
+  const now = T0 + 30 * H
+
+  test('the rise from the sample nearest each cut-off to the latest', () => {
+    const s = [pt(T0, 10), pt(now - 24 * H, 20), pt(now - 5 * H, 25), pt(now - 1 * H, 27), pt(now, 28)]
+    const r = recentUse(s, now)
+    expect(r.map(x => x.points)).toEqual([1, 3, 8])
+    expect(r.every(x => !x.sinceReset)).toBe(true)
+    expect(recentUseText(r)).toBe('+1% last hour · +3% last 5 h · +8% last 24 h')
+  })
+
+  test('a reset inside the span counts only since the reset, and says so', () => {
+    const next = '2026-03-16T00:00:00Z'
+    const s = [pt(now - 24 * H, 90), pt(now - 5 * H, 95), pt(now - 2 * H, 1, next), pt(now - H, 2, next), pt(now, 4, next)]
+    const r = recentUse(s, now)
+    expect(r[0]).toEqual({ hours: 1, points: 2, sinceReset: false })
+    expect(r[1]).toEqual({ hours: 5, points: 4, sinceReset: true })
+    expect(r[2]!.sinceReset).toBe(true)
+    expect(recentUseText(r)).toContain('+4% last 5 h (since the reset)')
+  })
+
+  test('short history says not enough samples; no samples at all too', () => {
+    const s = [pt(now - 2 * H, 10), pt(now - H, 11), pt(now, 12)]
+    const r = recentUse(s, now)
+    expect(r.map(x => x.points)).toEqual([1, null, null])
+    expect(recentUseText(r)).toBe('+1% last hour · last 5 h: not enough samples · last 24 h: not enough samples')
+    expect(recentUse([], now).every(x => x.points === null)).toBe(true)
+  })
+
+  test('reportAccounts and formatHistory carry it', () => {
+    const all = [sample(T0, 5), sample(T0 + 12 * H, 9), sample(T0 + 24 * H, 12)]
+    const [r] = reportAccounts(all, {}, T0 + 24 * H)
+    expect(r!.recentUse.map(x => x.points)).toEqual([3, 3, 7])
+    expect(formatHistory([r!])).toContain('recent use    +3% last hour')
   })
 })
