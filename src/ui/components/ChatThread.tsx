@@ -188,6 +188,10 @@ export interface ChatThreadProps {
   composerMic?: ReactNode
   /** A line just above the composer (e.g. that mic's status). */
   composerNote?: ReactNode
+  /** A row after the last line, in the list (a call's "hearing you" bubble). */
+  tail?: ReactNode
+  /** Whether `tail` is drawn now: when it comes, a thread pinned to the bottom keeps its foot in view. */
+  tailShown?: boolean
   /** Stays on top of a full-screen picture. */
   viewerOver?: ReactNode
   /** Shown when the thread has no lines. */
@@ -1150,7 +1154,7 @@ export function ChatThread({ caps, fixedStatus, ...props }: ChatThreadProps) {
 
 function ChatThreadBody({
   bot, thread, lines, live, composer = false, attach = false, noFiles, readOnly = false,
-  formatText, youLabel = 'you', botLabel: givenLabel, clone, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
+  formatText, youLabel = 'you', botLabel: givenLabel, clone, onSent, sender, composerMic, composerNote, tail, tailShown = false, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
 }: Omit<ChatThreadProps, 'caps' | 'fixedStatus'>) {
   const caps = useChatCaps()
@@ -1499,7 +1503,7 @@ function ChatThreadBody({
       return
     }
     if (pinned.current && !readerHoldsSelection(el)) el.scrollTop = el.scrollHeight
-  }, [rows.length, outcomeStore.get(bot).length, firstId, working, pending.map(p => p.state).join()])
+  }, [rows.length, outcomeStore.get(bot).length, firstId, working, pending.map(p => p.state).join(), tailShown])
   // Opened with lines not seen yet: show them from the "New messages" line down, not the newest.
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -1659,6 +1663,7 @@ function ChatThreadBody({
           )
         })}
         {!readOnly && <BotStatusRow bot={bot} label={botLabel} grace={working} />}
+        {tail}
       </div>
       {away && (
         <Button type="button" variant="outline" size="icon-lg" className="chat-jump border-primary text-foreground absolute right-3 bottom-3 rounded-full shadow-md" aria-label={missed ? `Jump to the newest message, ${missed} new` : 'Jump to the newest message'} onClick={jump}>
@@ -1669,7 +1674,7 @@ function ChatThreadBody({
       </div>
       {reactErr && <div className="chat-err small" role="alert">{reactErr}</div>}
       {live !== undefined && (
-        <div className="chat-status tiny faint">{live ? '● live' : '○ reconnecting'}</div>
+        <div className={`chat-status tiny faint${live ? ' is-live' : ''}`}>{live ? '● live' : '○ reconnecting'}</div>
       )}
       {/* The note and the composer stay together: in `fit` this dock is what sticks to the screen's
           bottom, so a note (a permission prompt, Stop speaking) is never under the composer. */}
