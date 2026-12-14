@@ -19,7 +19,7 @@ import { localDateKey, onceWords, parseAtDate, parseCountValue, parseLocalDate, 
 import { opsAlert } from './ops-alert.ts'
 import { reconcileCheck } from './reconcile-check.ts'
 import { runSchedule, runWaitingSchedules, waitingCount, type PreparedRun } from './run-schedule.ts'
-import { recordWaitingCheck, type WhenJob } from '../lib/bot/schedule-check.ts'
+import { newCheckId, recordWaitingCheck, upsertCheck, type WhenJob } from '../lib/bot/schedule-check.ts'
 import { isCheckApproved } from '../lib/bot/schedule-check-approval.ts'
 import { launchWhenCheck } from './schedule-check.ts'
 import { advanceRuns, alertsSent, runInFlight } from './schedule-channel.ts'
@@ -33,7 +33,7 @@ import { existsSync } from 'node:fs'
 import { restartPendingStep } from '../lib/bot/restart-after-update.ts'
 import { capturePane } from '../lib/system/tmux.ts'
 import { DREAMING_NAME, DREAMING_PROMPT } from '../lib/bot/built-in-dreaming.ts'
-import { dreamingPlan, noteDreamingSince } from './built-in-dreaming.ts'
+import { dreamingCheck, dreamingPlan, noteDreamingPass, noteDreamingSince } from './built-in-dreaming.ts'
 import { buildSchedulePrompt } from './run-schedule.ts'
 
 /** How late a one-time schedule may still fire (e.g. after sleep) before being marked missed. */
@@ -368,11 +368,21 @@ async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: Bo
   if (!plan.enabled) return false
   noteDreamingSince(ctx.seeyouraiHome, ctx.botName, now.getTime())
   if (!cronMatches(plan.cron, now)) return false
+  // The built-in `when:` check: nothing changed since the last pass = no model is started. It needs no approval (the framework ships it).
+  const need = dreamingCheck({ home: ctx.seeyouraiHome, bot: ctx.botName, botDir: ctx.botDir, now })
+  if (!need.run) {
+    const due = new Date(now)
+    due.setSeconds(0, 0)
+    upsertCheck(ctx.seeyouraiHome, ctx.botName, { id: newCheckId(now.getTime()), schedule: DREAMING_NAME, due: due.getTime(), startedAt: now.getTime(), finishedAt: now.getTime(), state: 'nothing', reason: need.why }, now.getTime())
+    await deps.log(`skipped: ${DREAMING_NAME} for ${ctx.botName}: ${need.why}`)
+    return false
+  }
   await deps.log(`firing: ${DREAMING_NAME} (${plan.cron}) for ${ctx.botName}`)
   const prompt = buildSchedulePrompt(DREAMING_NAME, DREAMING_PROMPT, tickStamp(now))
   const run = deps.run ?? ((c, n, l, prepared) => runSchedule(c, n, l, undefined, prepared?.prompt ? prepared : undefined))
   try {
     await run(ctx, DREAMING_NAME, deps.log, { prompt })
+    noteDreamingPass(ctx.seeyouraiHome, ctx.botName, now.getTime())
   } catch (e) {
     await deps.log(`schedule ${DREAMING_NAME} FAILED: ${e instanceof Error ? e.message : String(e)}`)
   }

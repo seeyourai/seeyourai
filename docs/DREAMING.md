@@ -52,6 +52,21 @@ machine-wide tick (see [Schedules](SCHEDULES.md#how-it-fires)) types the prompt 
 session at that minute, the same way as any schedule. As with other schedules, nothing is typed if the
 agent's session is not running.
 
+### A quiet night is skipped
+
+Before it types anything, the tick runs a check that ships with seeyourai (a built-in `when:` check, so it
+needs no approval from you, and it starts no model, so it costs no tokens). The pass runs only if one of
+these is true:
+
+- `memory/` has a commit since the last pass, not counting the `dreaming(...)` commits the pass makes itself;
+- the agent's auto-memory inbox has a note newer than the last pass;
+- it is Sunday: once a week the pass runs whatever changed.
+
+If the check cannot tell (the agent's folder is not in git, or there is no record of a last pass yet), the
+pass runs. A skipped night shows on the Schedules tab as "checked, nothing had changed since the last pass,
+so no model was started", the same state a `when:` check that found nothing shows, and the tick log says
+`skipped: built-in-dreaming`.
+
 ## Who gets it
 
 | Agent | Dreams by default? |

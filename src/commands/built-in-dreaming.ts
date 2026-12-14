@@ -1,11 +1,13 @@
 // Reads what the built-in nightly dreaming run needs (lib/bot/built-in-dreaming.ts): the agent's
 // memory/ folder, its schedule files, and the computer's default. The tick and the Schedules page both ask here.
 
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { readInstallDefaults } from '../lib/bot/install-defaults.ts'
-import { dreamingSlots, dreamingState, ownDreamingSchedule, type DreamingState } from '../lib/bot/built-in-dreaming.ts'
+import { memoryInboxDir } from '../lib/bot/memory-inbox.ts'
+import { dreamingNeeded, dreamingSlots, dreamingState, ownDreamingSchedule, type DreamingState } from '../lib/bot/built-in-dreaming.ts'
 
 export interface DreamingPlan extends DreamingState {
   /** `M H * * *`, in the 03:00-04:59 window. */
@@ -60,4 +62,63 @@ export function dreamingSince(home: string, bot: string): number | null {
   } catch {
     return null
   }
+}
+
+const lastPassPath = (home: string, bot: string) => join(home, 'scheduler', bot, 'dreaming-last')
+
+/** Note that a pass was handed over at this time. Never throws: a record that cannot be written must not stop a pass. */
+export function noteDreamingPass(home: string, bot: string, at: number): void {
+  try {
+    const p = lastPassPath(home, bot)
+    mkdirSync(join(p, '..'), { recursive: true, mode: 0o700 })
+    writeFileSync(p, String(at), { mode: 0o600 })
+  } catch {
+    // the next night runs, which is the safe side
+  }
+}
+
+/** When the last pass was handed over, or null when there is no record. */
+export function lastDreamingPass(home: string, bot: string): number | null {
+  try {
+    const n = Number(readFileSync(lastPassPath(home, bot), 'utf8'))
+    return Number.isFinite(n) && n > 0 ? n : null
+  } catch {
+    return null
+  }
+}
+
+/** The commits that touch memory/ (commit time in ms, subject), or null when there is no git or it fails. */
+export function memoryCommits(botDir: string): { at: number; subject: string }[] | null {
+  const r = spawnSync('git', ['log', '-n', '200', '--format=%ct%x09%s', '--', 'memory'], { cwd: botDir, encoding: 'utf8', timeout: 10_000 })
+  if (r.error) return null
+  if (r.status !== 0) return /does not have any commits yet/.test(r.stderr) ? [] : null
+  return r.stdout.split('\n').filter(Boolean).map(line => {
+    const tab = line.indexOf('\t')
+    return { at: Number(line.slice(0, tab)) * 1000, subject: line.slice(tab + 1) }
+  })
+}
+
+/** The newest file in the auto-memory inbox (ms), or null when it is empty or missing. */
+export function inboxNewest(home: string, bot: string): number | null {
+  let newest: number | null = null
+  try {
+    for (const f of readdirSync(memoryInboxDir(home, bot))) {
+      if (f.startsWith('.')) continue
+      const m = statSync(join(memoryInboxDir(home, bot), f)).mtimeMs
+      if (newest === null || m > newest) newest = m
+    }
+  } catch {
+    return null
+  }
+  return newest
+}
+
+/** The built-in `when:` check for tonight: no model, no shell command, so nothing to approve. */
+export function dreamingCheck(i: { home: string; bot: string; botDir: string; now: Date }) {
+  return dreamingNeeded({
+    now: i.now,
+    lastPass: lastDreamingPass(i.home, i.bot),
+    commits: memoryCommits(i.botDir),
+    inboxNewest: inboxNewest(i.home, i.bot),
+  })
 }
