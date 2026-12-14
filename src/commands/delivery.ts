@@ -12,11 +12,12 @@
 // A launch command error (a server missing from the channel flags, a plugin not allowed) is
 // reported and never papered over by typed delivery.
 
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
+import { seenFiles } from '../lib/channels/mail-seen.ts'
 import { declaredChannels } from '../lib/channels/channel-status.ts'
 import {
   applyTypedDelivery,
@@ -229,9 +230,9 @@ export function returnUndelivered(ctx: BotContext, s: Snapshot): string {
   const seen = join(ctx.botMailDir, ctx.botName, 'seen')
   const inbox = join(ctx.botMailDir, ctx.botName, 'inbox')
   let mails = 0
-  for (const f of existsSync(seen) ? readdirSync(seen) : []) {
+  for (const { dir: from, name: f } of existsSync(seen) ? seenFiles(seen) : []) {
     if (!f.endsWith('.json')) continue
-    const file = join(seen, f)
+    const file = join(from, f)
     try {
       const st = statSync(file)
       if (st.ctimeMs < s.at) continue

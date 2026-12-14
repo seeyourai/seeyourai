@@ -491,11 +491,15 @@ export async function gatherMail(seeyouraiHome: string, opts: GatherMailOpts = {
   const entries: { rel: string; state: 'processed' | 'pending'; epoch: number | null; order: number }[] = []
   // 'seen' first so de-dupe keeps the processed copy.
   for (const [sub, state] of [['seen', 'processed'], ['inbox', 'pending']] as const) {
-    const glob = new Bun.Glob(`*/${sub}/*.json`)
-    for await (const rel of glob.scan({ cwd: mailRoot })) {
-      const epoch = fileEpoch(rel)
-      if (cutoff !== null && epoch !== null && epoch < cutoff) continue
-      entries.push({ rel, state, epoch, order: entries.length })
+    // seen/ also holds YYYY-MM/ folders of finished months (lib/channels/mail-seen.ts); the files directly in it are the oldest month.
+    const globs = sub === 'seen' ? [`*/seen/*.json`, `*/seen/*/*.json`] : [`*/${sub}/*.json`]
+    for (const pattern of globs) {
+      const glob = new Bun.Glob(pattern)
+      for await (const rel of glob.scan({ cwd: mailRoot })) {
+        const epoch = fileEpoch(rel)
+        if (cutoff !== null && epoch !== null && epoch < cutoff) continue
+        entries.push({ rel, state, epoch, order: entries.length })
+      }
     }
   }
   // Files with no epoch in their name cannot be placed in time: they come first, so they are always read.

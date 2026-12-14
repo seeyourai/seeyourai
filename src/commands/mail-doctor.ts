@@ -14,6 +14,7 @@
 //
 // The agent sees an injected message only at its next turn, so a busy bot is ok-queued.
 
+import { seenDirs } from '../lib/channels/mail-seen.ts'
 import { existsSync, mkdirSync, readdirSync, unlinkSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -295,13 +296,16 @@ async function probeBot(
 // Remove the probe from wherever it ended up — seen/, inbox/, failed/.
 function cleanupProbe(dir: string, nonce: string): void {
   for (const sub of ['seen', 'inbox', 'failed']) {
-    try {
-      for (const f of readdirSync(join(dir, sub))) {
-        if (f.includes(nonce)) {
-          try { unlinkSync(join(dir, sub, f)) } catch {}
+    // seen/ also has YYYY-MM/ folders (lib/channels/mail-seen.ts).
+    for (const d of sub === 'seen' ? seenDirs(join(dir, sub)) : [join(dir, sub)]) {
+      try {
+        for (const f of readdirSync(d)) {
+          if (f.includes(nonce)) {
+            try { unlinkSync(join(d, f)) } catch {}
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
   }
 }
 
