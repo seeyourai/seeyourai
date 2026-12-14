@@ -23,10 +23,10 @@
 import { readFile } from 'node:fs/promises'
 import { scopeAllows } from '../lib/access/scope-policy.ts'
 import { assets, EYEBOT_STILLS, EYEBOT_VRM } from '../lib/core/assets.ts'
-import { checkPicture, formatPicture, parsePicture, type PictureSetting } from '../lib/bot/picture.ts'
+import { parsePicture, type PictureSetting } from '../lib/bot/picture.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { configSet, configUnset } from './bots.ts'
+import { applyPicture, PictureError } from './picture-set.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { AvatarError, customAvatar, ownStill, resetAvatar, saveAvatar, saveStill } from '../lib/bot/avatar.ts'
 import { PictureImageError, pictureImage, savePictureImage, uploadedPictureImage } from '../lib/bot/picture-image.ts'
@@ -84,17 +84,9 @@ async function pictureRoute(req: Request, url: URL, ctx: RouteCtx, o: { botsDir?
   if (!(await Bun.file(botEnvPath(botsDir, name)).exists())) return no(`unknown agent: ${name} (unknown bot)`, 404)
   const body = await req.json().catch(() => null)
   try {
-    if (body && typeof body === 'object' && (body as { kind?: unknown }).kind === 'none') {
-      await configUnset(botsDir, name, 'BOT_PICTURE')
-      return Response.json({ ok: true, picture: '' }, nostore)
-    }
-    const r = checkPicture(body)
-    if (!r.ok) return no(r.error, 400)
-    const picture = formatPicture(r.picture)
-    await configSet(botsDir, name, 'BOT_PICTURE', picture)
-    return Response.json({ ok: true, picture }, nostore)
+    return Response.json({ ok: true, picture: await applyPicture(botsDir, name, body) }, nostore)
   } catch (e) {
-    return no(errorText(e), 500)
+    return no(errorText(e), e instanceof PictureError ? e.status : 500)
   }
 }
 

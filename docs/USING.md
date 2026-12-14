@@ -718,7 +718,11 @@ every size:
 
 The colour is one of ten, picked to keep the letters readable. **Use the default** puts it back
 to what you get with nothing chosen: the first two letters of the name, on a colour from the
-name. An agent with no picture yet shows a card, **Give the agent a face**, at the top of its page;
+name. **Let it choose** asks the agent, in one chat message, to pick its own picture and say why; it
+is off while the agent is stopped. The agent looks with `seeyourai picture options` and sets
+it with `seeyourai picture set --emoji E --color C`, `--letters AB --color C` or `--avatar ID`, and the
+picker shows the new one when it lands. An agent changes only its own picture; a clone, a job or a
+locked-down agent may not. An agent with no picture yet shows a card, **Give the agent a face**, at the top of its page;
 **Choose** opens the picker, and the cross puts the card away for that agent on that device.
 
 The choice is one line in the agent's declaration, `BOT_PICTURE=avatar`, `BOT_PICTURE=image`,

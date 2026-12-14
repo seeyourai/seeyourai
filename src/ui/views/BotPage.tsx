@@ -167,7 +167,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           <BotNameField key={`name-${bot}`} bot={bot} />
           <BotUsername key={`username-${bot}`} bot={bot} username={mine?.username} />
           <BotLeadField key={`lead-${bot}`} bot={bot} />
-          <PicturePicker key={`picture-${bot}`} bot={bot} />
+          <PicturePicker key={`picture-${bot}`} bot={bot} agent={mine ? { running: mine.running } : undefined} />
           <BotAdmin key={`admin-${bot}`} bot={bot} live={live} userHome={inv.userHome} />
           <TerminalLink bot={bot} />
           <BotLinksPanel bot={bot} />

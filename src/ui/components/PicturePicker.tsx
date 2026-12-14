@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
 import { botPictureOf, picturesVersion, subscribePictures } from '../bot-identity.ts'
 import { botTabHref } from '../bot-tabs.ts'
-import { avatarTiles, nudgeKey, removeOwnPrompt, SUGGESTED_EMOJI, WAY_HINTS } from '../bot-picture.ts'
+import { ASK_HOLD_MS, avatarTiles, chooseState, letItChooseMessage, nudgeKey, removeOwnPrompt, SUGGESTED_EMOJI, WAY_HINTS } from '../bot-picture.ts'
 import { hasOwn } from '../avatar/BotAvatar.tsx'
 import { ensureOwnStill } from '../avatar/own-still.ts'
 import { refreshBots } from '../useBotList.ts'
@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Check } from 'lucide-react'
+import { THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 
 type Way = 'avatar' | 'emoji' | 'text'
 type Face = 'character' | 'image'
@@ -40,7 +41,8 @@ function draftValue(way: Way, face: Face, hasImage: boolean, emoji: string, text
   return t ? `text:${t}:${color}` : null
 }
 
-export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => void }) {
+/** `agent` (whether it is running) turns on "Let it choose"; without it the button is not drawn. */
+export function PicturePicker({ bot, onSaved, agent }: { bot: string; onSaved?: () => void; agent?: { running: boolean } }) {
   // A saved choice or a new still re-draws this too.
   useSyncExternalStore(subscribePictures, picturesVersion, picturesVersion)
   const known = parsePicture(botPictureOf(bot)?.picture)
@@ -57,6 +59,26 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
   const [own, setOwn] = useState(known?.kind !== 'image' && !!listedStill)
   const [hasImage, setHasImage] = useState(known?.kind === 'image')
   const [imageVersion, setImageVersion] = useState(known?.kind === 'image' ? (listedStill ?? '') : '')
+  // "Let it choose": the picture setting when it was asked; null = not asked. A new setting after that is the agent's choice.
+  const [askedFrom, setAskedFrom] = useState<string | null>(null)
+  const [askErr, setAskErr] = useState<string | null>(null)
+  const current = botPictureOf(bot)?.picture ?? ''
+  const choose = agent ? chooseState({ bot, running: agent.running, askedFrom, current }) : null
+  useEffect(() => {
+    if (askedFrom === null || current === askedFrom) return
+    const k = parsePicture(current)
+    if (k?.kind === 'emoji' || k?.kind === 'text') { setWay(k.kind); setColor(k.color); if (k.kind === 'emoji') setEmoji(k.emoji); else setText(k.text) } else if (k) { setWay('avatar'); setFace(k.kind === 'image' ? 'image' : 'character') }
+  }, [current, askedFrom])
+  useEffect(() => {
+    if (askedFrom === null || current !== askedFrom) return
+    const t = setTimeout(() => setAskedFrom(null), ASK_HOLD_MS)
+    return () => clearTimeout(t)
+  }, [current, askedFrom])
+  const askToChoose = () => {
+    if (askedFrom !== null && current === askedFrom) return // one is pending
+    setAskErr(null); setAskedFrom(current)
+    api.chatSend(bot, THREAD, letItChooseMessage()).catch(e => { setAskedFrom(null); setAskErr(e instanceof Error ? e.message : String(e)) })
+  }
   const input = useRef<HTMLInputElement | null>(null)
   const imageInput = useRef<HTMLInputElement | null>(null)
   useEffect(() => { let live = true; void hasOwn(bot).then(h => { if (!live) return; setOwn(h); if (h) void ensureOwnStill(bot) /* a model put there by hand has no still yet */ }); return () => { live = false } }, [bot])
@@ -66,7 +88,7 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
   const photo = known?.kind === 'image'
   const imagePreview = photo ? pictureImageUrl(bot, imageVersion) : undefined
   const save = async (body: Parameters<typeof api.setPicture>[1], said: string) => {
-    setBusy(true); setErr(null); setDone(null)
+    setBusy(true); setErr(null); setDone(null); setAskedFrom(null) // their own pick is not the agent's
     try {
       await api.setPicture(bot, body)
       await refreshBots() // registers it and updates every view (sidebar, nudge, Home) at once
@@ -77,7 +99,7 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
   }
   /** Their model: stored, a still made of it, and chosen as the picture. */
   const upload = async (file: File) => {
-    setBusy(true); setErr(null); setDone(null)
+    setBusy(true); setErr(null); setDone(null); setAskedFrom(null)
     try {
       const r = await api.setAvatar(bot, file)
       const still = await ensureOwnStill(bot, { force: true })
@@ -91,7 +113,7 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
   }
   /** A still JPG, PNG or WebP: shrunk here, stored, and chosen as the picture. */
   const uploadImage = async (file: File) => {
-    setBusy(true); setErr(null); setDone(null)
+    setBusy(true); setErr(null); setDone(null); setAskedFrom(null)
     try {
       const blob = await preparePictureImage(file)
       const r = await api.setPictureImage(bot, blob)
@@ -239,7 +261,10 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
         <div className="flex flex-wrap gap-2">
           <Button disabled={busy || !value} onClick={saveDraft}>{busy ? 'Saving…' : 'Save'}</Button>
           <Button variant="outline" disabled={busy || !known} onClick={() => void save({ kind: 'none' }, `${bot} wears its letters again.`)}>Use the default</Button>
+          {choose && <Button variant="outline" data-testid="let-it-choose" disabled={busy || choose.kind === 'unavailable' || choose.kind === 'asked'} onClick={askToChoose}>Let it choose</Button>}
         </div>
+        {choose && choose.kind !== 'ready' && <div className={`text-xs ${choose.kind === 'chose' ? 'text-ok' : 'text-muted-foreground'}`} role="status" data-testid="let-it-choose-note">{choose.kind === 'unavailable' ? choose.why : choose.text}</div>}
+        {askErr && <ErrorBox error={askErr} />}
       </Card>
     </Section>
   )
