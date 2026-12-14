@@ -44,6 +44,9 @@ export function pacePerDay(usedPct: number, resetsMs: number, now: number, recen
 const r1 = (n: number): string => `${Math.round(n * 10) / 10}%`
 const days = (n: number): string => `${Math.round(n * 10) / 10} day${Math.round(n * 10) / 10 === 1 ? '' : 's'}`
 
+/** A steady week, in words: the same share every day uses exactly 100% by the reset. */
+export const STEADY_WEEK = `≈ ${r1(100 / 7)} per day (100% over 7 days)`
+
 /** Two short lines: what the week has averaged, and what it takes to use all of it. */
 export function pacePerDayWords(p: PacePerDay, usedPct: number): { average: string; needed: string } {
   const average = p.avgPerDay === null ? 'the week has only just begun' : `≈ ${r1(p.avgPerDay)} per day (${r1(usedPct)} in ${days(p.daysGone)})`

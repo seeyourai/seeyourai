@@ -301,6 +301,7 @@ describe('pace per day', () => {
     const text = formatHistory([r])
     expect(text).toContain('per day')
     expect(text).toContain('to use it all')
+    expect(text).toContain('steady week   ≈ 14.3% per day')
     expect(text).toContain('≈ 16% per day')
   })
 })

@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { archiveFilesSync } from '../core/segments.ts'
 import { recentUse, recentUseText, type RecentUseSpan } from './plan-recent.ts'
-import { pacePerDay, pacePerDayWords, type PacePerDay } from './plan-pace.ts'
+import { pacePerDay, pacePerDayWords, STEADY_WEEK, type PacePerDay } from './plan-pace.ts'
 
 export const RETENTION_DAYS = 60
 /** An unchanged meter is written again after this long, so the history shows it was still watched. */
@@ -569,7 +569,7 @@ export function formatHistory(reports: readonly AccountReport[]): string {
     if (r.pace) {
       lines.push(`  pace          ${pct1(r.pace.usedPct)} used, ${pct1(r.pace.weekGonePct)} of the week gone${r.pace.ratio === null ? '' : ` (${r.pace.ratio.toFixed(2)}x an even pace)`}`)
       const w = pacePerDayWords(r.pace.perDay, r.pace.usedPct)
-      lines.push(`  so far        ${w.average}`, `  to use it all ${w.needed}`)
+      lines.push(`  steady week   ${STEADY_WEEK}`, `  so far        ${w.average}`, `  to use it all ${w.needed}`)
     }
     if (r.calibration) {
       const c = r.calibration
