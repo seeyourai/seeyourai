@@ -12,6 +12,7 @@ import { lastChat } from './chat.ts'
 import { cloneTitle } from '../lib/jobs/instance-title.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { callerIsInstance, callerIsJob } from '../lib/jobs/job-caller.ts'
+import type { CloneActivity } from '../lib/jobs/clone-activity.ts'
 import type { InstanceService } from './instances.ts'
 import { fromThisComputer, isOwnerSession, no, nostore, ownerSessionRefusal, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
@@ -45,6 +46,15 @@ function cloneLastChat(i: { agent: string; thread: string; state: string; remote
   return last ? { lastChat: { direction: last.direction, ts: last.ts, replies: last.replies } } : {}
 }
 
+/** Only the three liveness fields leave the server, whatever the service returns. */
+function cloneLiveFields(a: CloneActivity): CloneActivity {
+  return {
+    ...(typeof a.working === 'boolean' ? { working: a.working } : {}),
+    ...(a.waitingForAnswer === true ? { waitingForAnswer: true } : {}),
+    ...(typeof a.lastActivityAt === 'number' && Number.isFinite(a.lastActivityAt) ? { lastActivityAt: a.lastActivityAt } : {}),
+  }
+}
+
 export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: InstanceRouteOpts): Promise<Response | null> {
   const p = url.pathname
   if (p !== '/api/instances' && !p.startsWith('/api/instances/')) return null
@@ -76,7 +86,10 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (req.method !== 'GET') return no('GET only', 405)
     const agent = url.searchParams.get('agent') ?? undefined
     const list = await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1', recent: url.searchParams.get('recent') === '1' })
-    return Response.json({ isOwner: isOwnerSession(ctx), now: Date.now(), version: o.instances.version(), instances: list.map(i => ({ ...cloneLastChat(i, ctx, o), id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
+    // Liveness (working, waiting, last activity) is the owner's, for running clones only; the service caches it for a few seconds.
+    const owner = isOwnerSession(ctx)
+    const live = await Promise.all(list.map(async i => (owner && i.state === 'running' ? await o.instances!.activity(i).catch(() => ({})) : {}) as CloneActivity))
+    return Response.json({ isOwner: owner, now: Date.now(), version: o.instances.version(), instances: list.map((i, n) => ({ ...cloneLastChat(i, ctx, o), ...cloneLiveFields(live[n]!), id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
   }
   const term = /^\/api\/instances\/([^/]+)\/terminal$/.exec(p)
   if (term) {

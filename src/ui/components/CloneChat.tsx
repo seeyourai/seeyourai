@@ -14,6 +14,7 @@ import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { cloneTitle } from '../../lib/jobs/instance-title.ts'
 import { staleCloneLine } from '../../lib/jobs/instance-version.ts'
 import { instanceAge } from '../../lib/jobs/instance-age.ts'
+import { cloneLiveLine } from '../clone-live.ts'
 import { isCloneDiagnostic, waitingOnOriginal } from '../../lib/jobs/clone-chat.ts'
 import type { ChatSender } from './ChatThread.tsx'
 import { ChatThread } from './ChatThread.tsx'
@@ -36,6 +37,10 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const composerState = cloneComposer({ loaded: !!q.data, clone, misses: seen.current.misses })
   const t = useChatThread(bot, id, false)
   const lines = useMemo(() => t.lines.filter(line => line.direction !== 'out' || !isCloneDiagnostic(line.text)), [t.lines])
+  // A clone on another computer: that computer's connection, from the workers list (already polled elsewhere; the owner's view).
+  const workers = usePoll(() => api.workers().catch(() => null), 15_000, [bot, id], !!clone?.on && owner)
+  const computer = clone?.on ? workers.data?.workers.find(w => w.name === clone.on) : undefined
+  const live = clone && owner ? cloneLiveLine({ clone, lines, now: q.data?.now ?? Date.now(), ...(computer ? { computer } : {}) }) : null
   const waiting = clone ? waitingOnOriginal(lines, bot) : null
   const [view, setView] = useState<'chat' | 'terminal'>(() => new URLSearchParams(window.location.search).get('view') === 'terminal' ? 'terminal' : 'chat')
   const [ending, setEnding] = useState(false)
@@ -112,7 +117,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         sender={sender}
         history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: t.seenAt }}
         readOnly={composerState === 'ended'}
-        composerNote={waiting ? <WaitingOnOriginal text={waiting} /> : undefined}
+        composerNote={waiting ? <WaitingOnOriginal text={waiting} /> : live && composerState !== 'ended' ? <p className="m-0 px-1 text-xs text-muted-foreground" data-testid="clone-live">{live}</p> : undefined}
         youLabel="you"
         botLabel={cloneSpeaker({ agent: bot, id })}
         {...(composerState === 'show' ? { clone: { original: bot, originalLabel: bot } } : {})}
