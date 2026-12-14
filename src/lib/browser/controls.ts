@@ -63,6 +63,9 @@ export interface ViewportFrame {
   offsetTop: number
   frameWidth: number
   frameHeight: number
+  /** How far the page is scrolled, in CSS pixels (CDP `scrollOffsetX` / `scrollOffsetY`). Absent counts as 0. */
+  scrollX?: number
+  scrollY?: number
 }
 
 export function viewportFromScreencast(opts: {
@@ -85,6 +88,8 @@ export function viewportFromScreencast(opts: {
   if (!(deviceScaleFactor > 0)) return null
   const pageScale = Number(m.pageScaleFactor)
   const offsetTop = Number(m.offsetTop)
+  const scrollX = Number(m.scrollOffsetX)
+  const scrollY = Number(m.scrollOffsetY)
   // Some frames give the page size in device pixels (twice the CSS width at 2x) while their neighbours give CSS
   // pixels. Taken as is, such a frame flips the picture's shape and maps every tap to the wrong place.
   const inDevicePixels = deviceScaleFactor > 1 && opts.cssWidth !== undefined && opts.cssWidth > 0
@@ -99,6 +104,9 @@ export function viewportFromScreencast(opts: {
     offsetTop: Number.isFinite(offsetTop) ? offsetTop / toCss : 0,
     frameWidth: opts.frameWidth,
     frameHeight: opts.frameHeight,
+    // Only a scrolled page carries them; an unscrolled one reads as 0.
+    ...(Number.isFinite(scrollX) && scrollX > 0 ? { scrollX: scrollX / toCss } : {}),
+    ...(Number.isFinite(scrollY) && scrollY > 0 ? { scrollY: scrollY / toCss } : {}),
   }
 }
 
@@ -136,6 +144,25 @@ export function mapPointerToViewport(
   if (point.x < 0 || point.y < 0 || point.x > point.displayWidth || point.y > point.displayHeight) return null
   const x = point.x * scale.sx / frame.pageScaleFactor
   const y = (point.y * scale.sy - frame.offsetTop) / frame.pageScaleFactor
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+  return { x, y }
+}
+
+/**
+ * The way back: a point in the page's viewport (CSS pixels) → a point on the displayed image. The same scale
+ * and zoom as mapPointerToViewport, run the other way, so a pin lands where the tap that made it was.
+ * Null when the mapping is unknown; the point may lie outside the picture (a pin scrolled out of view).
+ */
+export function mapViewportToDisplay(
+  point: { x: number; y: number },
+  display: { displayWidth: number; displayHeight: number },
+  frame: ViewportFrame,
+): { x: number; y: number } | null {
+  const scale = cssPerDisplayPixel(display.displayWidth, display.displayHeight, frame)
+  if (!scale) return null
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null
+  const x = (point.x * frame.pageScaleFactor) / scale.sx
+  const y = (point.y * frame.pageScaleFactor + frame.offsetTop) / scale.sy
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null
   return { x, y }
 }

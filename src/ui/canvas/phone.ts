@@ -72,6 +72,15 @@ export function parseTap(text: string): TapMessage | null {
   }
 }
 
+const NOTE = /^\[canvas note #(\d+): ("(?:[^"\\]|\\.)*")\]\n\[page data for note #(\d+), quoted from a website [^\n]+\]$/
+
+/** The note in a message that is EXACTLY what the live browser view sends (lib/browser/page-notes.ts formatNote): its number and the person's words. */
+export function parseNote(text: string): { n: number; text: string } | null {
+  const m = NOTE.exec(text)
+  if (!m || m[1] !== m[3]) return null
+  try { return { n: Number(m[1]), text: JSON.parse(m[2]!) as string } } catch { return null }
+}
+
 /** A component of the stored A2UI messages, by id (a later message of the same id wins). */
 function componentsOf(messages: readonly unknown[]): Map<string, Record<string, unknown>> {
   const out = new Map<string, Record<string, unknown>>()

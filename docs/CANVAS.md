@@ -20,6 +20,7 @@ Every agent on the web channel has one tool, `canvas`:
 | `show` | puts something up. Exactly one of `view` or `a2ui` (below), an optional `title`, and optional `controls` for `view: "browser"` |
 | `read` | what is showing (the view, any browser controls, or the A2UI messages, and when it was set), and your last 20 taps on it |
 | `clear` | empties the canvas and hides the pane |
+| `resolve_note` | marks one of the agent's own notes on the live browser view as dealt with (`note` is its number). Its pin goes away. |
 | `open` | switches the main dashboard for people currently viewing the agent's chat. Set `main_view` to `board`, `board-timeline`, `schedules`, or `activity`. The Back chip returns them to their conversation. It reaches only viewers connected to the chat at that moment (never a page that opens later), never during a live call, and at most once every 5 seconds per agent. |
 
 On the wire, `open` writes `navigation: { view, rev }` into `canvas.json` (`rev` counts requests). The chat
@@ -128,6 +129,23 @@ In the conversation the message the agent reads is shown as a slim line, not a b
 "Tapped: Confirm the dentist" (the Button's own words, when the canvas still has that Button,
 else the event's name, "Tapped: open"). Only the exact message above is shown that way; the
 text is stored and sent to the agent unchanged.
+
+## Notes on the live browser view
+
+While you have taken over the live browser view (`view: "browser"`), **Add a note** lets you tap a spot on
+the page and write a short note there. The tap does not reach the page; with the switch off, taps work as
+before. Sending the note tells the agent, in the chat thread that is open, as two lines: yours
+(`[canvas note #1: "Is this date still right?"]`), and one that quotes the page (its address, title, the spot
+in the page's CSS pixels, how far it was scrolled, and a short selector and text of the element under it, each
+cut to 120 characters). That second line is data from a website, labelled as such, with control characters
+stripped, and is never written as your words. The address loses its query and fragment unless you tick to keep
+them. The value of an input is never read, and for a password or payment field no text is sent at all.
+
+A numbered pin stays on the picture at that spot of that page: it moves as the page scrolls and is hidden on
+another page. It goes when the agent calls `canvas` with `resolve_note` and the note's number (an agent can
+resolve only its own notes), or when you remove it from the pin. A note is at most 500 characters and a view
+keeps at most 20 live notes; a new one is refused until one is resolved or removed. Anyone who may control
+the live view may add a note, and no one else.
 
 ## On a phone
 

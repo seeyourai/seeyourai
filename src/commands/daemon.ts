@@ -38,6 +38,8 @@ import {
   type RemoteChatSocketData,
 } from './chat-ws.ts'
 import { createTerminalHub, matchTerminalWs, termSize, type TerminalSocketData } from './terminal-ws.ts'
+import { dropNote, loadPins, recordNote } from './page-notes.ts'
+import { senderOf } from '../lib/channels/sender-request.ts'
 import { createBrowserHub, matchBrowserWs, type BrowserSocketData } from './browser-ws.ts'
 import { createAgentBrowserManager, type AgentBrowserManagerOpts } from '../lib/browser/agent-browser.ts'
 import type { CdpConnector } from '../lib/browser/cdp-screencast.ts'
@@ -382,6 +384,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     manager: agentBrowsers,
     ...(opts.browserAdmitCacheMs !== undefined ? { admitCacheMs: opts.browserAdmitCacheMs } : {}),
     ...(opts.connectCdp ? { connectCdp: opts.connectCdp } : {}),
+    // Notes on the live view: stored and told to the agent in the daemon's own home (commands/page-notes.ts).
+    notes: {
+      pins: bot => loadPins(opts.seeyouraiHome ?? defaultHarnessHome(), bot),
+      add: (bot, input, sender) => recordNote(opts.seeyouraiHome ?? defaultHarnessHome(), bot, input, new Date(), sender),
+      drop: (bot, n) => dropNote(opts.seeyouraiHome ?? defaultHarnessHome(), bot, n),
+    },
   })
   const workerService: DaemonWorkerService | undefined = opts.workerService === false
     ? undefined
@@ -570,6 +578,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       bot: ref.name,
       who: g.via ?? 'session',
       ip: at,
+      sender: await senderOf(req, ctx, await loadAuth(authDir(opts.seeyouraiHome)), authDir(opts.seeyouraiHome)).catch(() => undefined),
       // Re-check both gate admission and owner status on each sweep so sign-out/revocation
       // closes an open live-view socket even if sign-in is later turned off or watched.
       admitted: async () => {

@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { authDir, digest, loadAuth, saveAuth } from '../../../src/lib/access/auth-store.ts'
+import { NOTE_FILE } from '../../../src/lib/browser/page-notes.ts'
 import { applyShow, CANVAS_FILE, emptyCanvas } from '../../../src/lib/channels/canvas.ts'
 import { startExample, type StageCtx } from '../lib/serve-kit.ts'
 
@@ -79,6 +80,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const web = join(home, 'channels', 'helperbot', 'web')
   const threads = join(web, 'threads')
   const slides = ctx.arg === 'slides'
+  const notes = ctx.arg === 'notes'
   mkdirSync(join(home, 'bots'), { recursive: true })
   mkdirSync(dir, { recursive: true })
   mkdirSync(threads, { recursive: true })
@@ -106,6 +108,15 @@ export async function serve(ctx: StageCtx): Promise<void> {
   }, new Date(ctx.now - 30_000))
   if (!set.ok) throw new Error(set.error)
   writeFileSync(join(web, CANVAS_FILE), JSON.stringify(set.state))
+
+  // One pin, on the order page, where the delivery date is; the agent has not resolved it.
+  if (notes) {
+    writeFileSync(join(web, NOTE_FILE), JSON.stringify({
+      v: 1,
+      next: 2,
+      notes: [{ n: 1, text: 'Is this date still right?', page: `http://127.0.0.1:${EXAMPLE_PORT}/order.html`, x: 200, y: 157, ts: new Date(ctx.now - 60_000).toISOString() }],
+    }))
+  }
 
   const aDir = authDir(home)
   const state = await loadAuth(aDir)

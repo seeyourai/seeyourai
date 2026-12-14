@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeftIcon, KeyboardIcon, ArrowRightIcon, ExternalLinkIcon, GlobeIcon, RotateCwIcon } from 'lucide-react'
+import { ArrowLeftIcon, KeyboardIcon, ArrowRightIcon, ExternalLinkIcon, GlobeIcon, RotateCwIcon, StickyNoteIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { browserSocketUrl, reconnectAfterSignIn } from '../api.ts'
 import { Button } from '@/components/ui/button'
@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { browserPopoutHref, canPopOut, messagesForInput, paneHidden, pinnedLabel, POPOUT_CHANNEL, type PopoutMsg } from './browser-input.ts'
 import { browserPlayerEnv, createVideoPlayer, videoSupported } from './browser-video.ts'
 import { isPhoneLike, keyboardWanted, takeoverFullScreen, takeoverPageSize, typeBarWanted } from './browser-keyboard.ts'
+import { MAX_NOTE_CHARS, type PinView } from '../../lib/browser/page-notes.ts'
 import { createSizeReporter, pageRect, requestedSize, RESIZE_DEBOUNCE_MS } from './browser-size.ts'
 
 interface BrowserStateMsg {
@@ -42,6 +43,19 @@ interface BrowserFocusMsg {
   editable?: boolean
 }
 
+interface BrowserNotesMsg {
+  t: 'notes'
+  pins: PinView[]
+}
+
+interface BrowserNotedMsg {
+  t: 'noted'
+  n: number
+}
+
+/** How often the open view asks again which notes the agent has resolved. */
+const NOTES_POLL_MS = 3_000
+
 interface BrowserErrorMsg {
   t: 'error'
   error?: string
@@ -58,7 +72,7 @@ function modifiersOf(e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; s
  * streaming a second copy, and comes back when the window closes (or when the owner asks for it).
  * `popout`: this is the pop-out window itself (it announces itself and fills the window).
  */
-export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boolean }) {
+export function BrowserBody({ bot, popout = false, thread }: { bot: string; popout?: boolean; thread?: string }) {
   const [hidden, setHidden] = useState(false)
   const channelRef = useRef<BroadcastChannel | null>(null)
   useEffect(() => {
@@ -87,10 +101,10 @@ export function BrowserBody({ bot, popout = false }: { bot: string; popout?: boo
       </div>
     )
   }
-  return <BrowserLive bot={bot} popout={popout} />
+  return <BrowserLive bot={bot} popout={popout} thread={thread} />
 }
 
-function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
+function BrowserLive({ bot, popout, thread }: { bot: string; popout: boolean; thread?: string }) {
   const [running, setRunning] = useState(false)
   const [url, setUrl] = useState('')
   const [title, setTitle] = useState('')
@@ -109,6 +123,14 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
   // The on-screen keyboard: only for a text field in the page, or the keyboard button.
   const [keyboard, setKeyboard] = useState(false)
   const [phone, setPhone] = useState(() => typeof window !== 'undefined' && isPhoneLike(window.innerWidth, window.matchMedia?.('(pointer: coarse)').matches ?? false))
+  // Notes: while `noting` is on a tap on the picture places a note and does not reach the page.
+  const [noting, setNoting] = useState(false)
+  const [pins, setPins] = useState<PinView[]>([])
+  const [openPin, setOpenPin] = useState<number | null>(null)
+  const [draftAt, setDraftAt] = useState<{ fx: number; fy: number } | null>(null)
+  const [noteText, setNoteText] = useState('')
+  const [keepQuery, setKeepQuery] = useState(false)
+  const notingRef = useRef(false)
   const dragScrollRef = useRef(false)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -141,6 +163,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
 
   controllingRef.current = controlling
   dragScrollRef.current = dragScroll
+  notingRef.current = noting
 
   const revokeFrame = () => {
     setHasFrame(false)
@@ -229,19 +252,30 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
         // Say whether this browser can play the video stream; without it the server keeps sending JPEG.
         player?.reset()
         void videoSupported().then(ok => { if (!gone && wsRef.current === ws) send({ t: 'caps', video: ok }) })
+        send({ t: 'notes' })
       })
 
       ws.addEventListener('message', ev => {
         if (gone) return
         if (typeof ev.data === 'string') {
-          let msg: BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg | BrowserFocusMsg
+          let msg: BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg | BrowserFocusMsg | BrowserNotesMsg | BrowserNotedMsg
           try {
-            msg = JSON.parse(ev.data) as BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg | BrowserFocusMsg
+            msg = JSON.parse(ev.data) as BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg | BrowserFocusMsg | BrowserNotesMsg | BrowserNotedMsg
           } catch {
             return
           }
           if (msg.t === 'video') {
             if (msg.enabled && msg.codec) player?.configure(msg.codec)
+            return
+          }
+          if (msg.t === 'notes') {
+            setPins(Array.isArray(msg.pins) ? msg.pins : [])
+            return
+          }
+          if (msg.t === 'noted') {
+            setDraftAt(null)
+            setNoteText('')
+            setNoting(false)
             return
           }
           if (msg.t === 'focus') {
@@ -310,6 +344,8 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     }
 
     connect()
+    // The agent resolves notes on its own time: ask again now and then which pins are still up.
+    const notesTimer = setInterval(() => send({ t: 'notes' }), NOTES_POLL_MS)
 
     reportRef.current = size => reporter.report(size)
     measureRef.current = measure
@@ -327,6 +363,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
 
     return () => {
       gone = true
+      clearInterval(notesTimer)
       if (reconnectTimer) clearTimeout(reconnectTimer)
       reporter.dispose()
       window.removeEventListener('resize', onResizeWin)
@@ -370,7 +407,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     return () => { ro?.disconnect(); stage.removeEventListener('wheel', onWheel) }
   }, [fullScreen, running, denied])
 
-  useEffect(() => { if (!controlling) { setKeyboard(k => keyboardWanted(k, { t: 'handback' })); setEditable(false) } }, [controlling])
+  useEffect(() => { if (!controlling) { setKeyboard(k => keyboardWanted(k, { t: 'handback' })); setEditable(false); setNoting(false); setDraftAt(null) } }, [controlling])
   // Android opens the keyboard only for a focus made inside the user's tap, so the input is focused there (see
   // focusInput) and this effect only flips inputMode on the already-focused input: 'text' asks for the keyboard,
   // 'none' keeps it closed.
@@ -475,15 +512,25 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     go({ t: 'text', text })
   }
 
+  /** Send the note to the agent: the point goes as a fraction of the picture, laid on the picture's box as it is now. */
+  const sendNote = (e: React.FormEvent) => {
+    e.preventDefault()
+    const at = draftAt
+    const rect = canvasRef.current?.getBoundingClientRect()
+    if (!at || !rect || !canDrive || !thread || !noteText.trim()) return
+    go({ t: 'note', x: at.fx * rect.width, y: at.fy * rect.height, displayWidth: rect.width, displayHeight: rect.height, text: noteText, thread, keepQuery })
+  }
+
   const onPointerDown = (e: React.PointerEvent<HTMLInputElement>) => {
     if (!canDrive) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
     // A touch tap never focuses the input (that would raise the keyboard); a mouse needs it for typing.
-    if (e.pointerType === 'mouse') e.currentTarget.focus({ preventScroll: true })
+    if (e.pointerType === 'mouse' && !notingRef.current) e.currentTarget.focus({ preventScroll: true })
     e.currentTarget.setPointerCapture(e.pointerId)
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, pointerType: e.pointerType }
     const point = imagePoint(e)
-    if (e.pointerType === 'mouse' && point && !dragScrollRef.current) go({ t: 'pointer', phase: 'down', ...point })
+    // Adding a note: the tap is the note's spot, so it must not reach the page.
+    if (e.pointerType === 'mouse' && point && !dragScrollRef.current && !notingRef.current) go({ t: 'pointer', phase: 'down', ...point })
   }
 
   const onPointerMove = (e: React.PointerEvent<HTMLInputElement>) => {
@@ -496,7 +543,7 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     const point = imagePoint(e, true)
     if (!point) return
     if (d.pointerType === 'mouse' && !dragScrollRef.current) {
-      go({ t: 'pointer', phase: 'move', ...point })
+      if (!notingRef.current) go({ t: 'pointer', phase: 'move', ...point })
     } else {
       go({ t: 'wheel', ...point, deltaX: d.x - e.clientX, deltaY: d.y - e.clientY })
       d.x = e.clientX
@@ -508,6 +555,15 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
     drag.current = null
+    if (notingRef.current) {
+      // A tap (not a scroll) on the picture puts the note box there. Nothing is sent to the page.
+      const at = imagePoint(e)
+      if (!d.moved && canDrive && at && at.x >= 0 && at.y >= 0 && at.x <= at.displayWidth && at.y <= at.displayHeight) {
+        setOpenPin(null)
+        setDraftAt({ fx: at.x / at.displayWidth, fy: at.y / at.displayHeight })
+      }
+      return
+    }
     if (e.pointerType === 'mouse') e.currentTarget.focus({ preventScroll: true })
     else if (!d.moved) focusInput(false)
     const point = imagePoint(e, d.pointerType === 'mouse')
@@ -565,6 +621,19 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
               }}
             >
               <KeyboardIcon />
+            </Button>
+          )}
+          {controlling && thread && (
+            <Button
+              type="button"
+              size="sm"
+              variant={noting ? 'default' : 'outline'}
+              className="shrink-0"
+              aria-pressed={noting}
+              title="Tap a spot on the page to leave the agent a note there"
+              onClick={() => { setNoting(v => !v); setDraftAt(null) }}
+            >
+              <StickyNoteIcon /> Add a note
             </Button>
           )}
           {controlling && (
@@ -641,6 +710,65 @@ function BrowserLive({ bot, popout }: { bot: string; popout: boolean }) {
             )}
             {label && (
               <span className="pointer-events-none absolute right-2 top-2 rounded bg-background/85 px-2 py-0.5 text-xs text-muted-foreground shadow-sm" role="status">{label}</span>
+            )}
+            {hasFrame && shown && pins.filter(p => p.fx >= 0 && p.fx <= 1 && p.fy >= 0 && p.fy <= 1).map(p => (
+              <div key={p.n} className="absolute z-10" style={{ left: shown.x + p.fx * shown.width, top: shown.y + p.fy * shown.height }}>
+                <button
+                  type="button"
+                  className="-translate-x-1/2 -translate-y-1/2 flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground shadow ring-2 ring-background"
+                  aria-label={`Note ${p.n}`}
+                  aria-expanded={openPin === p.n}
+                  onClick={() => setOpenPin(v => (v === p.n ? null : p.n))}
+                >
+                  {p.n}
+                </button>
+                {openPin === p.n && (
+                  <div className="absolute left-3 top-3 z-20 w-56 rounded-md border border-border bg-background p-2 text-xs shadow-md" role="dialog" aria-label={`Note ${p.n}`}>
+                    <p className="whitespace-pre-wrap break-words text-foreground">{p.text}</p>
+                    <div className="mt-2 flex justify-end gap-1">
+                      <Button type="button" size="sm" variant="outline" onClick={() => setOpenPin(null)}>Close</Button>
+                      {canDrive && <Button type="button" size="sm" variant="outline" onClick={() => { go({ t: 'unnote', n: p.n }); setOpenPin(null) }}>Remove</Button>}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+            {hasFrame && shown && draftAt && canDrive && (
+              <span className="pointer-events-none absolute z-10 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary ring-2 ring-background" style={{ left: shown.x + draftAt.fx * shown.width, top: shown.y + draftAt.fy * shown.height }} aria-hidden="true" />
+            )}
+            {hasFrame && shown && draftAt && canDrive && (
+              <form
+                className="absolute z-20 flex w-60 flex-col gap-1.5 rounded-md border border-border bg-background p-2 text-xs shadow-md"
+                style={{
+                  left: Math.min(Math.max(0, shown.x + draftAt.fx * shown.width - 16), Math.max(0, (box?.width ?? 0) - 240)),
+                  top: Math.min(shown.y + draftAt.fy * shown.height + 14, Math.max(0, (box?.height ?? 0) - 170)),
+                }}
+                aria-label="Add a note"
+                onSubmit={sendNote}
+              >
+                <textarea
+                  autoFocus
+                  aria-label="Note for the agent"
+                  value={noteText}
+                  maxLength={MAX_NOTE_CHARS}
+                  rows={3}
+                  placeholder="What should the agent know about this spot?"
+                  className="w-full resize-none rounded border border-input bg-background p-1.5 font-sans text-base"
+                  onChange={e => setNoteText(e.target.value)}
+                  onKeyDown={e => e.stopPropagation()}
+                />
+                <label className="flex items-center gap-1.5 text-muted-foreground">
+                  <input type="checkbox" checked={keepQuery} onChange={e => setKeepQuery(e.target.checked)} />
+                  Send the full address, with anything after ? or #
+                </label>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-muted-foreground">{noteText.length}/{MAX_NOTE_CHARS}</span>
+                  <span className="flex gap-1">
+                    <Button type="button" size="sm" variant="outline" onClick={() => { setDraftAt(null); setNoteText('') }}>Cancel</Button>
+                    <Button type="submit" size="sm" disabled={!noteText.trim()}>Send</Button>
+                  </span>
+                </div>
+              </form>
             )}
             {canDrive && hasFrame && (
               <input

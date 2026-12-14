@@ -39,7 +39,7 @@ export async function loadTaps(home: string, bot: string): Promise<Tap[]> {
 
 // One tap at a time per bot: it reads the log, adds to it and writes it back.
 const queue = new Map<string, Promise<unknown>>()
-function inTurn<T>(bot: string, fn: () => Promise<T>): Promise<T> {
+export function inTurn<T>(bot: string, fn: () => Promise<T>): Promise<T> {
   const run = (queue.get(bot) ?? Promise.resolve()).then(fn, fn)
   const tail = run.catch(() => {})
   queue.set(bot, tail)

@@ -189,6 +189,8 @@ export interface ScreencastSession {
   insertText: (text: string) => Promise<ControlResult>
   /** Whether the page's focused element takes text (an input, a textarea, or editable content). */
   editableFocused: () => Promise<boolean>
+  /** Run a read-only expression in the page and give back its value (a string or null). Used to read what is under a spot. */
+  evaluate?: (expression: string) => Promise<unknown>
   close: () => void
 }
 
@@ -619,6 +621,16 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
         sid,
       ).catch(() => null)
       return res?.result?.value === true
+    },
+    async evaluate(expression: string) {
+      const sid = activeSessionId
+      if (closed || !sid) return null
+      const res = await call<{ result?: { value?: unknown } }>(
+        'Runtime.evaluate',
+        { expression, returnByValue: true },
+        sid,
+      ).catch(() => null)
+      return res?.result?.value ?? null
     },
     async resize(width: number, height: number, scale = 1) {
       const next = fitViewer({ width, height, scale })
