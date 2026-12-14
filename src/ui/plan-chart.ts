@@ -14,13 +14,44 @@ export function yFor(pct: number, box: Pick<ChartBox, 'top' | 'bottom'>): number
   return box.bottom - (p / 100) * (box.bottom - box.top)
 }
 
-/** The time window the chart spans: the first sample to the later of the last sample and the reset. */
-export function timeWindow(points: readonly MeterPoint[], resetsAt: string | null): { t0: number; t1: number } {
-  const t0 = Date.parse(points[0]!.at)
-  let t1 = Date.parse(points[points.length - 1]!.at)
+/** The usual meter window: 7 days. Used when the data does not carry its own. */
+export const DEFAULT_WINDOW_MS = 7 * 86_400_000
+const DAY = 86_400_000
+
+/**
+ * The time window the chart spans. With a reset time it is the whole meter window: `windowMs` before the reset,
+ * up to the reset, whatever samples exist. Without one it falls back to the first to the last sample.
+ */
+export function timeWindow(points: readonly MeterPoint[], resetsAt: string | null, windowMs = DEFAULT_WINDOW_MS): { t0: number; t1: number } {
   const r = resetsAt ? Date.parse(resetsAt) : NaN
-  if (Number.isFinite(r) && r > t1) t1 = r
+  if (Number.isFinite(r) && windowMs > 0) return { t0: r - windowMs, t1: r }
+  const t0 = Date.parse(points[0]!.at)
+  const t1 = Date.parse(points[points.length - 1]!.at)
   return { t0, t1: Math.max(t1, t0 + 1) }
+}
+
+/** Where an even spend would be at a time: 0% at the window start to 100% at the reset, clamped. */
+export function evenPace(t: number, win: { t0: number; t1: number }): number {
+  return Math.max(0, Math.min(100, ((t - win.t0) / (win.t1 - win.t0)) * 100))
+}
+
+export interface Projection { from: { t: number; pct: number }; to: { t: number; pct: number }; overCap: boolean }
+
+/**
+ * The estimate: from the last sample, straight on at `burnPerDay` to the reset. If it would pass 100% the line
+ * stops where it meets the top edge (`overCap` is true). Null without a burn rate, or when the last sample is
+ * already at or past the reset.
+ */
+export function projection(last: MeterPoint, burnPerDay: number | null, win: { t0: number; t1: number }): Projection | null {
+  const t = Date.parse(last.at)
+  if (burnPerDay === null || !Number.isFinite(burnPerDay) || !Number.isFinite(t) || t >= win.t1) return null
+  const from = Math.max(t, win.t0)
+  const start = Math.min(100, last.pct)
+  const end = last.pct + burnPerDay * ((win.t1 - t) / DAY)
+  if (end <= 100) return { from: { t: from, pct: start }, to: { t: win.t1, pct: Math.max(0, end) }, overCap: false }
+  if (last.pct >= 100) return { from: { t: from, pct: 100 }, to: { t: win.t1, pct: 100 }, overCap: true }
+  const hit = t + ((100 - last.pct) / burnPerDay) * DAY
+  return { from: { t: from, pct: start }, to: { t: hit, pct: 100 }, overCap: true }
 }
 
 /** Where a time falls across the plot, in chart units. */

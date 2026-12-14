@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { chartLabel, dayTicks, nearest, timeWindow, xFor, yFor } from '../src/ui/plan-chart.ts'
+import { chartLabel, dayTicks, evenPace, nearest, projection, timeWindow, xFor, yFor } from '../src/ui/plan-chart.ts'
 
 const box = { left: 28, right: 294, top: 6, bottom: 98 }
 
@@ -40,5 +40,49 @@ describe('plan chart scale', () => {
     expect(l).toContain('0 to 100')
     expect(l).toContain('10%')
     expect(l).toContain('97%')
+  })
+})
+
+describe('whole-window chart', () => {
+  const reset = '2026-12-08T00:00:00Z'
+  const pts = [{ at: '2026-12-04T00:00:00Z', pct: 10 }, { at: '2026-12-05T00:00:00Z', pct: 30 }]
+  test('the window is the whole 7 days before the reset, however few samples there are', () => {
+    const w = timeWindow(pts, reset)
+    expect(w.t1).toBe(Date.parse(reset))
+    expect(w.t0).toBe(Date.parse('2026-12-01T00:00:00Z'))
+    expect(xFor(Date.parse(pts[1]!.at), w, box)).toBeLessThan((box.left + box.right) / 2 + 40)
+  })
+  test('a meter with its own window length is used', () => {
+    const w = timeWindow(pts, reset, 2 * 86_400_000)
+    expect(w.t0).toBe(Date.parse('2026-12-06T00:00:00Z'))
+  })
+  test('even pace is 0% at the start, 50% in the middle, 100% at the reset, clamped outside', () => {
+    const w = timeWindow(pts, reset)
+    expect(evenPace(w.t0, w)).toBe(0)
+    expect(evenPace(Date.parse('2026-12-04T12:00:00Z'), w)).toBe(50)
+    expect(evenPace(w.t1, w)).toBe(100)
+    expect(evenPace(w.t0 - 1e6, w)).toBe(0)
+    expect(evenPace(w.t1 + 1e6, w)).toBe(100)
+  })
+  test('the projection runs from the last sample to the reset at the burn rate', () => {
+    const w = timeWindow(pts, reset)
+    const p = projection(pts[1]!, 5, w)!
+    expect(p.overCap).toBe(false)
+    expect(p.from).toEqual({ t: Date.parse('2026-12-05T00:00:00Z'), pct: 30 })
+    expect(p.to.t).toBe(w.t1)
+    expect(p.to.pct).toBe(45)
+  })
+  test('a projection past 100% stops at the top edge', () => {
+    const w = timeWindow(pts, reset)
+    const p = projection(pts[1]!, 50, w)!
+    expect(p.overCap).toBe(true)
+    expect(p.to.pct).toBe(100)
+    expect(p.to.t).toBe(Date.parse('2026-12-05T00:00:00Z') + 1.4 * 86_400_000)
+    expect(p.to.t).toBeLessThan(w.t1)
+  })
+  test('no projection without a burn rate or after the reset', () => {
+    const w = timeWindow(pts, reset)
+    expect(projection(pts[1]!, null, w)).toBeNull()
+    expect(projection({ at: '2026-12-09T00:00:00Z', pct: 50 }, 5, w)).toBeNull()
   })
 })

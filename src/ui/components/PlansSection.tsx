@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import type { PlanMeterAccount } from '../api.ts'
 import { money } from '../format.ts'
-import { chartLabel, dayTicks, nearest, timeWindow, xFor, yFor, Y_GRID, Y_TICKS, type ChartBox, type MeterPoint } from '../plan-chart.ts'
+import { chartLabel, dayTicks, evenPace, nearest, projection, timeWindow, xFor, yFor, Y_GRID, Y_TICKS, type ChartBox, type MeterPoint } from '../plan-chart.ts'
 
 const pct = (n: number): string => `${Math.round(n * 10) / 10}%`
 
@@ -15,12 +15,14 @@ const BOX: ChartBox = { left: 28, right: 294, top: 8, bottom: 100 }
 const day = (t: number): string => new Date(t).toLocaleDateString(undefined, { weekday: 'short' })
 
 /** The meter over the week on a fixed 0-100% scale, with day labels, the next reset marked, and a readout on hover or touch. */
-export function Sparkline({ points, resetsAt = null }: { points: readonly MeterPoint[]; resetsAt?: string | null }) {
+export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs }: { points: readonly MeterPoint[]; resetsAt?: string | null; burnPerDay?: number | null; windowMs?: number }) {
   const [sel, setSel] = useState<MeterPoint | null>(null)
   if (points.length < 2) return <span className="text-xs text-dim">Not enough samples for a chart yet.</span>
-  const win = timeWindow(points, resetsAt)
+  const win = timeWindow(points, resetsAt, windowMs)
+  const proj = projection(points[points.length - 1]!, burnPerDay, win)
+  const hasPace = !!resetsAt && Number.isFinite(Date.parse(resetsAt))
   const x = (t: number) => xFor(t, win, BOX), y = (p: number) => yFor(p, BOX)
-  const line = points.map(p => `${x(Date.parse(p.at)).toFixed(1)},${y(p.pct).toFixed(1)}`).join(' ')
+  const line = points.filter(p => Date.parse(p.at) >= win.t0 && Date.parse(p.at) <= win.t1).map(p => `${x(Date.parse(p.at)).toFixed(1)},${y(p.pct).toFixed(1)}`).join(' ')
   const reset = resetsAt ? Date.parse(resetsAt) : NaN
   const showReset = Number.isFinite(reset) && reset >= win.t0 && reset <= win.t1
   const pick = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -34,7 +36,7 @@ export function Sparkline({ points, resetsAt = null }: { points: readonly MeterP
   return (
     <div>
       <div className="h-4 text-xs font-mono text-dim" aria-live="polite">
-        {sel ? `${new Date(sel.at).toLocaleString(undefined, { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${pct(Math.min(100, sel.pct))}` : 'Touch the chart to read a point'}
+        {sel ? `${new Date(sel.at).toLocaleString(undefined, { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${pct(Math.min(100, sel.pct))} used${hasPace ? ` · even pace ${pct(evenPace(Date.parse(sel.at), win))}` : ''}` : 'Touch the chart to read a point'}
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={chartLabel(points, resetsAt)} className="w-full touch-none select-none"
         onPointerDown={pick} onPointerMove={pick} onPointerLeave={() => setSel(null)}>
@@ -51,6 +53,13 @@ export function Sparkline({ points, resetsAt = null }: { points: readonly MeterP
           <line x1={x(reset)} x2={x(reset)} y1={BOX.top} y2={BOX.bottom} stroke="var(--text-dim)" strokeWidth="1" strokeDasharray="3 3" />
           <text x={x(reset) - 3} y={BOX.top + 8} textAnchor="end" fontSize="9" fill="var(--text-dim)">reset</text>
         </g>)}
+        {hasPace && (<g>
+          <line x1={x(win.t0)} y1={y(0)} x2={x(win.t1)} y2={y(100)} stroke="var(--text-dim)" strokeWidth="1" strokeDasharray="4 3" opacity="0.7" />
+          <text x={x(win.t0 + (win.t1 - win.t0) * 0.6) + 4} y={y(60) + 10} fontSize="8" fill="var(--text-dim)">even pace</text>
+        </g>)}
+        {proj && (
+          <line x1={x(proj.from.t)} y1={y(proj.from.pct)} x2={x(proj.to.t)} y2={y(proj.to.pct)} stroke="currentColor" strokeWidth="1.5" strokeDasharray="1 3" strokeLinecap="round" opacity="0.5" className="text-accent-from" />
+        )}
         <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" className="text-accent-from" />
         {sel && (<g>
           <line x1={sx} x2={sx} y1={BOX.top} y2={BOX.bottom} stroke="var(--border-strong)" strokeWidth="1" />
@@ -86,7 +95,7 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
             : <span className="text-dim">{a.calibrationNote ?? 'unknown'}</span>}
         </dd>
       </dl>
-      <div className="mt-2"><Sparkline points={a.spark} resetsAt={a.resetsAt} /></div>
+      <div className="mt-2"><Sparkline points={a.spark} resetsAt={a.resetsAt} burnPerDay={a.burnPerDay} /></div>
     </CardContent></Card>
   )
 }
