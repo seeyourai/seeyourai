@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { tryMachineLock } from '../system/machine-lock.ts'
 import { execCapture, execGroup } from '../system/proc.ts'
 
 export type GitExec = (cmd: string[], opts?: { timeoutMs?: number; signal?: AbortSignal; /** Set over the environment for this command (checkoutGitEnv). */ env?: Record<string, string> }) => Promise<{ code: number; stdout: string; stderr: string }>
@@ -91,6 +92,37 @@ export function repoCloneDir(home: string, repoUrl: string): string {
 
 const exists = (p: string) => stat(p).then(() => true, () => false)
 
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+
+/**
+ * Run `fn` while holding the lock of one shared copy (`<copy>.lock`, lib/system/machine-lock.ts: the system drops it when its
+ * holder dies, so none is ever stale). Jobs that start together on one repo would otherwise clone or fetch into the same bare
+ * copy at once. `onWait` is called once if another job has it; `signal` ends the wait.
+ */
+export async function withCloneLock<T>(cloneDir: string, o: { signal?: AbortSignal; pollMs?: number; onWait?: () => void }, fn: () => Promise<T>): Promise<T> {
+  let release = tryMachineLock(`${cloneDir}.lock`)
+  if (!release) o.onWait?.()
+  while (!release) {
+    if (o.signal?.aborted) throw new Error('setup stopped: the job is no longer wanted')
+    await sleep(o.pollMs ?? 150)
+    release = tryMachineLock(`${cloneDir}.lock`)
+  }
+  try { return await fn() } finally { release() }
+}
+
+/** A git failure that comes from two git processes on one folder (a ref or file lock), so one more try can pass. */
+export const isLockError = (text: string): boolean => /cannot lock ref|unable to create '[^']*\.lock'|could not lock|another git process|file exists/i.test(text)
+
+/** Git's progress, not a reason: "Cloning into", "From <url>", and the ref lines (" * [new branch] a -> b", "   1a2b..3c4d  x -> y"). A rejected ref ("! ") stays. */
+const GIT_PROGRESS = /^(cloning into|from )|^([*+=t-] )?(\[[^\]]+\]|[0-9a-f]{7,}\.{2,3}[0-9a-f]{7,})\s.*->/i
+
+/** Git's output without its progress lines, so a failure shows what went wrong; all of it when that leaves nothing. */
+export function gitErrorLines(text: string): string[] {
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean)
+  const said = lines.filter(l => !GIT_PROGRESS.test(l))
+  return said.length ? said : lines
+}
+
 /**
  * Ensure `<home>/worker/repos/<hash>` is cloned and fetched, then make a fresh detached
  * clone at `jobDir` (`<home>/jobs/<id>`).
@@ -127,34 +159,40 @@ export async function prepareJobWorktree(o: {
   // A command on the job's checkout: none of the worker's own git settings (CHECKOUT_GIT_ENV).
   const jobGit = async (cmd: string[], bounded = false) => { stopped(); const r = await raw(cmd, { ...(bounded ? { timeoutMs: limit } : {}), ...(o.signal ? { signal: o.signal } : {}), env: { ...CHECKOUT_GIT_ENV } }); stopped(); return r }
   const gitFail = (what: string, r: { code: number; stdout: string; stderr: string }) => {
-    const out = hideUrlAuth((r.stderr || r.stdout).trim()).split('\n').map(l => l.trim()).filter(l => l && !/^Cloning into/i.test(l)).slice(-3).join(' / ').slice(-400) || `exit ${r.code}`
+    const out = gitErrorLines(hideUrlAuth((r.stderr || r.stdout).trim())).slice(-3).join(' / ').slice(-400) || `exit ${r.code}`
     const hint = /host key verification failed|permission denied|could not read username|terminal prompts disabled|authentication failed/i.test(out)
       ? ' (git runs here without prompts: the worker needs its own working git credentials or ssh key, and the host in its known_hosts)' : ''
     return new Error(r.code === 124 ? `${what} timed out after ${Math.round(limit / 60_000)} min: ${out}` : `${what} failed: ${out}${hint}`)
   }
   const cloneDir = repoCloneDir(o.home, vUrl.url)
-  const hasRepo = await exists(join(cloneDir, 'HEAD'))
-  let justCloned = false
-  if (!hasRepo) {
-    justCloned = true
-    await rm(cloneDir, { recursive: true, force: true }).catch(() => {})
-    await mkdir(dirname(cloneDir), { recursive: true, mode: 0o700 })
-    step(`Fetching ${vUrl.url} (first time: a full clone)`)
-    const t0 = now()
-    const cl = await git(['git', 'clone', '--bare', '--', vUrl.url, cloneDir], true).catch(async e => { await rm(cloneDir, { recursive: true, force: true }).catch(() => {}); throw e })
-    if (cl.code !== 0) {
+  // One job at a time clones or fetches the shared copy, across job processes (a second one waits, then finds it current).
+  await withCloneLock(cloneDir, { ...(o.signal ? { signal: o.signal } : {}), onWait: () => step('Waiting for another job to update the same repo') }, async () => {
+    const hasRepo = await exists(join(cloneDir, 'HEAD'))
+    let justCloned = false
+    if (!hasRepo) {
+      justCloned = true
       await rm(cloneDir, { recursive: true, force: true }).catch(() => {})
-      throw gitFail('git clone', cl)
+      await mkdir(dirname(cloneDir), { recursive: true, mode: 0o700 })
+      step(`Fetching ${vUrl.url} (first time: a full clone)`)
+      const t0 = now()
+      const cl = await git(['git', 'clone', '--bare', '--', vUrl.url, cloneDir], true).catch(async e => { await rm(cloneDir, { recursive: true, force: true }).catch(() => {}); throw e })
+      if (cl.code !== 0) {
+        await rm(cloneDir, { recursive: true, force: true }).catch(() => {})
+        throw gitFail('git clone', cl)
+      }
+      step(`Fetched in ${Math.round((now() - t0) / 1000)} s`)
     }
-    step(`Fetched in ${Math.round((now() - t0) / 1000)} s`)
-  }
-  // A clone just made is current, so no "Updating" line; the fetch still runs once, since a bare clone keeps branches
-  // under refs/heads and the job's checkout reads them as refs/remotes/origin.
-  if (!justCloned) step(`Updating ${vUrl.url}`)
-  const t1 = now()
-  const ft = await git(['git', '-C', cloneDir, 'fetch', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
-  if (ft.code !== 0) throw gitFail('git fetch', ft)
-  if (!justCloned) step(`Updated in ${Math.round((now() - t1) / 1000)} s`)
+    // A clone just made is current, so no "Updating" line; the fetch still runs once, since a bare clone keeps branches
+    // under refs/heads and the job's checkout reads them as refs/remotes/origin.
+    if (!justCloned) step(`Updating ${vUrl.url}`)
+    const t1 = now()
+    const fetchShared = () => git(['git', '-C', cloneDir, 'fetch', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
+    let ft = await fetchShared()
+    // A ref lock lost to another git process: once more, after a short wait.
+    if (ft.code !== 0 && isLockError(`${ft.stderr}\n${ft.stdout}`)) { await sleep(500 + Math.floor(Math.random() * 500)); ft = await fetchShared() }
+    if (ft.code !== 0) throw gitFail('git fetch', ft)
+    if (!justCloned) step(`Updated in ${Math.round((now() - t1) / 1000)} s`)
+  })
 
   // What to check out: the --ref (a fetched branch, else a tag or commit), or the default branch's fresh remote copy.
   let target = ''
