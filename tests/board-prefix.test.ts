@@ -1,14 +1,18 @@
 // Renaming a board's prefix (lib/bot/board-prefix.ts): every file, id and reference moves together, old ids keep
 // working, the feed finds both, and what cannot be done is refused before anything is written.
 
-import { describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { changeBoard, loadBoard, loadFeed, parseTask, reconcileBoard } from '../src/lib/bot/board.ts'
 import { renameBoardPrefix } from '../src/lib/bot/board-prefix.ts'
+import { forgetBots, setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
 import { canonicalId, defaultPrefix, findCard, idVariants, prefixProblem } from '../src/lib/bot/board-model.ts'
 import { mkdtemp } from './tmp'
+
+// Other boards on the install decide which prefixes are taken: start each test with none known, whatever ran before.
+beforeEach(() => { setBoardsRoot(null); forgetBots() })
 
 const NOW = new Date(2026, 11, 5, 10, 30)
 const at = (n: number) => new Date(NOW.getTime() + n * 60_000)

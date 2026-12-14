@@ -1,7 +1,7 @@
 // Boards in spaces (lib/bot/board-spaces.ts) and `seeyourai boards move` (commands/boards-move.ts):
 // nothing is lost, the old folder is never changed, and a bot not yet moved still reads its own board.
 
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -11,12 +11,13 @@ import { runBoard } from '../src/commands/board-cli.ts'
 import { BoardError, changeBoard, loadBoard } from '../src/lib/bot/board.ts'
 import { renameBoardPrefix } from '../src/lib/bot/board-prefix.ts'
 import { loadSpaces, workByBot } from '../src/lib/bot/board-all.ts'
-import { boardDir, boardsRootOf, setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
+import { boardDir, boardsRootOf, forgetBots, setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
 import { botRefs } from '../src/lib/bot/bot-roster.ts'
 import { brainRoot } from '../src/lib/core/brain-root.ts'
 import { MIGRATIONS } from '../src/migrations/index.ts'
 import { mkdtemp } from './tmp'
 
+beforeEach(() => { setBoardsRoot(null); forgetBots() })
 afterEach(() => setBoardsRoot(null))
 
 const NOW = new Date(2026, 11, 5, 10, 30)

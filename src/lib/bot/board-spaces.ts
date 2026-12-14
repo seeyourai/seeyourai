@@ -32,6 +32,8 @@ export const getBoardsRoot = () => root
 const names = new Map<string, string>()
 /** The roster tells the library which bot a folder is, so a bot whose folder is not named after it still finds its space. */
 export function noteBot(dir: string, name: string): void { names.set(dir, name) }
+/** Forget every bot the roster named (tests: one test's roster must not decide another's prefix clashes). */
+export function forgetBots(): void { names.clear() }
 const botIdOf = (botDir: string) => names.get(botDir) ?? basename(botDir)
 
 /** A folder that holds a board: a config or a tasks folder. */
