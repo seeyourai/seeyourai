@@ -386,3 +386,28 @@ test('archives: a roll with the live file not yet created reads the archive and 
   commitCursor(ioWithList, dir, F, state, cur, part, part.end)
   expect(newInbound(ioWithList, dir, F, state.cursors.demo!, [])).toBeNull()
 })
+
+test('archives: an archive whose last line has no newline does not stall the roll: complete lines once, then the new live file', () => {
+  const live = join(dir, F)
+  writeFileSync(live, line('u01'))
+  const state = emptyState()
+  const cur0 = cursorFor(ioWithList, dir, F, state).cursor!
+  appendFileSync(live, line('u02') + line('u03').trimEnd())
+  mkdirSync(join(dir, ARCH), { recursive: true })
+  renameSync(live, join(dir, ARCH, '2026-12.jsonl'))
+  writeFileSync(live, line('u04'))
+  const seen: string[] = []
+  let more = true
+  for (let n = 0; n < 6 && more; n++) {
+    const cur = n === 0 ? cur0 : state.cursors.demo!
+    const got = newInbound(ioWithList, dir, F, cur, [], undefined, state.processed.demo)!
+    seen.push(...ids(got).map(String))
+    commitCursor(ioWithList, dir, F, state, cur, got, got.end)
+    more = got.more === true
+  }
+  expect(more).toBe(false)
+  expect(seen).toEqual(['u01', 'u02', 'u04'])
+  expect(state.processed.demo).toBe(1)
+  appendFileSync(live, line('u05'))
+  expect(ids(newInbound(ioWithList, dir, F, state.cursors.demo!, []))).toEqual(['u05'])
+})

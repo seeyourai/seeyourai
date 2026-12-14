@@ -459,7 +459,8 @@ export function newInbound(
     const archive = archivesOf(io, path).at(-1)
     const ast = archive ? io.stat(archive) : null
     if (archive && ast && ast.ino === cur.ino) {
-      if (cur.off < ast.size) {
+      // A complete line is left only up to the last newline: a half-written tail is never delivered, so it must not hold the thread here.
+      if (cur.off < wholeEnd(io, archive, ast.size)) {
         const part = newInboundIn(io, archive, tid, path, cur, recent, log)
         return part && { ...part, baseLines: 0, more: true }
       }
