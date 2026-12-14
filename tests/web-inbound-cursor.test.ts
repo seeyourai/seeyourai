@@ -276,7 +276,7 @@ test('F4: commitCursor reports a state that gained a count once, then nothing on
   delete state.processed.demo // a state saved by a build without the count
   const idle = newInbound(io, dir, F, c2, [])!
   expect(commitCursor(io, dir, F, state, c2, idle, idle.end)).toBe(true)
-  expect(state.processed.demo).toBe(2)
+  expect(state.processed['demo'] as number | undefined).toBe(2)
   const idle2 = newInbound(io, dir, F, state.cursors.demo!, [])!
   expect(commitCursor(io, dir, F, state, state.cursors.demo!, idle2, idle2.end)).toBe(false)
 })
