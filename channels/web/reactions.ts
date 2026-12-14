@@ -41,6 +41,7 @@ interface Reaction {
   person_id?: unknown
   person?: unknown
   role?: unknown
+  trust?: unknown
 }
 interface Message {
   direction: 'in' | 'out'
@@ -108,7 +109,7 @@ export interface ReactionDelivery {
   text: string
   ts: string
   /** The line's server-stamped sender fields, raw (the server cleans them). */
-  sender: { device?: unknown; via?: unknown; auth?: unknown; device_id?: unknown; person_id?: unknown; person?: unknown; role?: unknown }
+  sender: { device?: unknown; via?: unknown; auth?: unknown; device_id?: unknown; person_id?: unknown; person?: unknown; role?: unknown; trust?: unknown }
 }
 
 /**
@@ -133,7 +134,7 @@ export function reactionDeliveries(records: readonly unknown[], from: number): R
     if (!a.on || before.get(k) === true) continue
     const m = msgs.get(a.r.target)
     if (!m) continue
-    out.push({ index: a.index, target: a.r.target, emoji: a.r.emoji, text: hostNote(fromHost(a.r)) + reactionNote(a.r.emoji, m), ts: String(a.r.ts ?? ''), sender: { device: a.r.device, via: a.r.via, auth: a.r.auth, device_id: a.r.device_id, person_id: a.r.person_id, person: a.r.person, role: a.r.role } })
+    out.push({ index: a.index, target: a.r.target, emoji: a.r.emoji, text: hostNote(fromHost(a.r)) + reactionNote(a.r.emoji, m), ts: String(a.r.ts ?? ''), sender: { device: a.r.device, via: a.r.via, auth: a.r.auth, device_id: a.r.device_id, person_id: a.r.person_id, person: a.r.person, role: a.r.role, trust: a.r.trust } })
   }
   return out.sort((x, y) => x.index - y.index)
 }

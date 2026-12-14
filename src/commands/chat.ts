@@ -51,6 +51,7 @@ export interface ChatMessage {
   person_id?: string
   person?: string
   role?: 'owner' | 'member'
+  trust?: 'talk' | 'full'
   /** Where an outside app SAYS it was written (lib/channels/message-source.ts): claimed by the poster, never checked, never an access fact. */
   source?: MessageSource
   /** Ids of the messages this "out" line answers because the bot never called `reply` (reply-fallback.ts). */

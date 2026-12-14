@@ -85,9 +85,22 @@ describe('people-ui words and rules', () => {
 })
 
 describe('the People section', () => {
+  test('offers Talk only and Same as me, with the one-line meaning, and shows the current choice', () => {
+    const noop = async () => {}
+    const handlers = { setAgents: noop, setTrust: noop, rename: noop, remove: noop, signOutDevice: noop, renameDevice: noop }
+    const talk = html(createElement(PeopleSectionView, { people: [alex], agents, signIn: 'on', handlers }))
+    expect(talk).toContain('Talk only')
+    expect(talk).toContain('Same as me')
+    expect(talk).toContain('Their phone still opens only those agents and chats, but the agent can do anything for them that it can do for you, short of changing who gets in.')
+    const full = html(createElement(PeopleSectionView, { people: [{ ...alex, trust: 'full' }], agents, signIn: 'on', handlers }))
+    const checkedLabel = (h: string) => /<input type="radio"[^>]*checked=""[^>]*\/><span><strong>([^<]*)</.exec(h)?.[1]
+    expect(checkedLabel(talk)).toBe('Talk only')
+    expect(checkedLabel(full)).toBe('Same as me')
+  })
+
   test('lists a person with agent checkboxes, devices, Rename and Remove', () => {
     const noop = async () => {}
-    const h = html(createElement(PeopleSectionView, { people: [alex], agents, signIn: 'on', handlers: { setAgents: noop, rename: noop, remove: noop, signOutDevice: noop, renameDevice: noop }, sessions: [{ id: 'handle1', deviceId: 'dev_1' } as SessionInfo] }))
+    const h = html(createElement(PeopleSectionView, { people: [alex], agents, signIn: 'on', handlers: { setAgents: noop, setTrust: noop, rename: noop, remove: noop, signOutDevice: noop, renameDevice: noop }, sessions: [{ id: 'handle1', deviceId: 'dev_1' } as SessionInfo] }))
     expect(h).toContain('People')
     expect(h).toContain('Alex')
     expect(h).toContain('demo-phone')

@@ -47,6 +47,7 @@ export function NewPersonFields({ name, agentsChosen, agents, onName, onToggle, 
 export interface PeopleHandlers {
   setAgents: (id: string, agents: string[]) => Promise<void>
   rename: (id: string, name: string) => Promise<void>
+  setTrust: (id: string, trust: 'talk' | 'full') => Promise<void>
   remove: (id: string) => Promise<void>
   /** Sign a person's device out (its session handle, from the devices list). */
   signOutDevice: (handle: string) => Promise<void>
@@ -105,6 +106,7 @@ function PersonCard({ p, agents, handlers, sessions, busy }: { p: PersonInfo; ag
         <AgentChecks agents={agents} chosen={chosen} disabled={busy || !handlers} label={p.name}
           onToggle={(name, on) => void run(() => handlers!.setAgents(p.id, toggleName(chosen, name, on)))} />
       )}
+      {p.role === 'member' && <TrustChoice p={p} disabled={busy || !handlers} onPick={t => void run(() => handlers!.setTrust(p.id, t))} />}
       {p.devices.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label={`${p.name}'s devices`}>
           {p.devices.map(d => {
@@ -115,6 +117,23 @@ function PersonCard({ p, agents, handlers, sessions, busy }: { p: PersonInfo; ag
       )}
       {p.devices.length === 0 && p.role === 'member' && <p className="tiny faint">No device yet. {chosen.length === 1 ? 'This agent is' : 'These agents are'} reached only from a device approved for {p.name}.</p>}
       {err && <p className="small access-err" role="alert">{err}</p>}
+    </div>
+  )
+}
+
+/** Two plain choices: what the agents do with this person's asks. It never changes what their phone can open. */
+function TrustChoice({ p, disabled, onPick }: { p: PersonInfo; disabled: boolean; onPick: (t: 'talk' | 'full') => void }) {
+  const cur = p.trust === 'full' ? 'full' : 'talk'
+  return (
+    <div role="radiogroup" aria-label={`How much the agents trust ${p.name}`} className="flex flex-col gap-1" data-testid="person-trust">
+      <label className="flex cursor-pointer items-start gap-1.5 small">
+        <input type="radio" name={`trust-${p.id}`} checked={cur === 'talk'} disabled={disabled} onChange={() => onPick('talk')} />
+        <span><strong>Talk only</strong><br /><span className="muted tiny">The agent helps in conversation and checks with you before anything outward-facing or hard to undo.</span></span>
+      </label>
+      <label className="flex cursor-pointer items-start gap-1.5 small">
+        <input type="radio" name={`trust-${p.id}`} checked={cur === 'full'} disabled={disabled} onChange={() => onPick('full')} />
+        <span><strong>Same as me</strong><br /><span className="muted tiny">The agent acts on their requests as it would on yours, on the agents you give them. Their phone still opens only those agents and chats, but the agent can do anything for them that it can do for you, short of changing who gets in.</span></span>
+      </label>
     </div>
   )
 }
@@ -157,6 +176,7 @@ export function PeopleSection({ people, agents, error, reload, signIn, sessions,
   const handlers: PeopleHandlers = {
     setAgents: (id, names) => done(id, () => api.personUpdate(id, { agents: names })),
     rename: (id, name) => done(id, () => api.personUpdate(id, { name })),
+    setTrust: (id, trust) => done(id, () => api.personUpdate(id, { trust })),
     remove: id => done(id, () => api.personRemove(id)),
     signOutDevice: handle => done('', () => api.deviceRevoke(handle)),
     renameDevice: (deviceId, name) => done('', () => api.deviceRename(deviceId, name)),

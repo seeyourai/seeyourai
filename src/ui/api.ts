@@ -1264,7 +1264,7 @@ export interface PersonAgent { id: string; name: string; displayName: string }
 /** One device signed in for a person. */
 export interface PersonDevice { id: string; name: string; lastSeen: number | null }
 /** A person the owner let in (GET /api/people). */
-export interface PersonInfo { id: string; name: string; role: 'owner' | 'member'; agents: PersonAgent[]; devices: PersonDevice[] }
+export interface PersonInfo { id: string; name: string; role: 'owner' | 'member'; /** Members only; absent = 'talk'. */ trust?: 'talk' | 'full'; agents: PersonAgent[]; devices: PersonDevice[] }
 /** A person record as POST /api/people answers (no devices). */
 export interface PersonBrief { id: string; name: string; role: 'owner' | 'member'; agents: { id: string; name: string }[] }
 /** GET /api/me: who this browser is and the one list of agents a member ever gets. `person: null` and no agents for an owner. */
@@ -1692,7 +1692,7 @@ export const api = {
   /** People the owner let in (owner only). */
   people: () => getJSON<{ people: PersonInfo[] }>('/api/people'),
   personAdd: (name: string, agents: string[]) => postJSON<{ person: PersonBrief }>('/api/people', { name, agents }),
-  personUpdate: (id: string, change: { name?: string; agents?: string[] }) => postJSON<{ person: PersonBrief }>(`/api/people/${encodeURIComponent(id)}`, change),
+  personUpdate: (id: string, change: { name?: string; agents?: string[]; trust?: 'talk' | 'full' }) => postJSON<{ person: PersonBrief }>(`/api/people/${encodeURIComponent(id)}`, change),
   personRemove: (id: string) => postJSON<{ ok: true; endedSessions: number }>(`/api/people/${encodeURIComponent(id)}/remove`, {}),
   deviceScope: (id: string, scope: SessionScope) => postJSON<{ ok: true; id: string; scope: SessionScope }>('/api/devices/scope', { id, scope }),
   deviceDeny: (id: string, reason?: string) => postJSON<{ ok: true }>('/api/devices/deny', { id, ...(reason ? { reason } : {}) }),

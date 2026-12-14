@@ -31,6 +31,8 @@ export interface Sender {
   person?: string
   /** 'owner' or 'member'. */
   role?: PersonRole
+  /** For a member: 'full' = the owner trusts them as their own (the agent acts on their asks as on the owner's); 'talk' = conversation only. From the person record on the server, never the page. */
+  trust?: PersonTrust
 }
 
 /** The role of a person: the one who runs this computer, or someone the owner lets talk with some agents. A closed set. */
@@ -39,6 +41,14 @@ export type PersonRole = (typeof PERSON_ROLES)[number]
 /** A person's id: "per_" and 26 base32 characters (lib/access/people.ts is the generator; this is the shape only, for the page too). */
 export const PERSON_ID_SHAPE = /^per_[a-z2-7]{26}$/
 export const PERSON_NAME_MAX = 40
+
+/** How far the agent trusts a member's asks: a closed set. Missing = 'talk'. */
+export const PERSON_TRUSTS = ['talk', 'full'] as const
+export type PersonTrust = (typeof PERSON_TRUSTS)[number]
+
+export function parsePersonTrust(v: unknown): PersonTrust | undefined {
+  return typeof v === 'string' && (PERSON_TRUSTS as readonly string[]).includes(v) ? (v as PersonTrust) : undefined
+}
 
 export function parsePersonRole(v: unknown): PersonRole | undefined {
   return typeof v === 'string' && (PERSON_ROLES as readonly string[]).includes(v) ? (v as PersonRole) : undefined
@@ -98,9 +108,11 @@ export function parseSender(v: unknown): Sender | undefined {
   const personId = typeof o.person_id === 'string' && PERSON_ID_SHAPE.test(o.person_id) ? o.person_id : undefined
   const person = plain(o.person, PERSON_NAME_MAX)
   const role = parsePersonRole(o.role)
+  const trust = parsePersonTrust(o.trust)
   if (person && personId) out.person = person
   if (personId) out.person_id = personId
   if (personId && role) out.role = role
+  if (personId && role === 'member' && trust) out.trust = trust
   if (device) out.device = device
   if (via) out.via = via
   if (auth) out.auth = auth
@@ -110,8 +122,8 @@ export function parseSender(v: unknown): Sender | undefined {
 
 /**
  * The header a relaying computer adds. Only the clean fields; the receiver cleans them again. A person never rides in it:
- * a person is this computer's own record (carrying one across computers is a later slice), so `person_id`, `person` and
- * `role` are left out here and ignored by readSenderHeader.
+ * a person is this computer's own record (carrying one across computers is a later slice), so `person_id`, `person`,
+ * `role` and `trust` are left out here and ignored by readSenderHeader.
  */
 export function senderHeader(s: Sender | undefined): Record<string, string> {
   const clean = parseSender(s)

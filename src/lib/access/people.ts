@@ -59,6 +59,9 @@ export function newPersonId(): string {
   return `per_${out}`
 }
 
+/** A trust level from outside (a request body, a flag): 'talk' or 'full', or undefined when it is neither. */
+export const parseTrust = (v: unknown): PersonRecord['trust'] => (v === 'talk' || v === 'full' ? v : undefined)
+
 export const isPersonId = (v: unknown): v is string => typeof v === 'string' && PERSON_ID_RE.test(v)
 
 /** A display name, cleaned like a device name (letters, digits, spaces and a few marks, at most 40). Empty = not usable. */
@@ -107,9 +110,11 @@ export function personAgentsNow(person: Pick<PersonRecord, 'agents'>, bots: read
 export const personAgentNamesNow = (person: Pick<PersonRecord, 'agents'>, home: string): string[] => personAgentsNow(person, readBotNames(home))
 
 /** Make a member. `bots`: the declarations on this computer (readBotNames(home)). */
-export async function addPerson(dir: string, input: { name: unknown; agents: unknown }, bots: readonly BotNames[], now = Date.now()): Promise<PersonOk<{ person: PersonRecord }> | PersonError> {
+export async function addPerson(dir: string, input: { name: unknown; agents: unknown; trust?: unknown }, bots: readonly BotNames[], now = Date.now()): Promise<PersonOk<{ person: PersonRecord }> | PersonError> {
   const name = cleanPersonName(input.name)
   if (!name) return bad(`a person needs a name (letters, digits and spaces, at most ${PERSON_NAME_MAX})`)
+  const trust = input.trust === undefined ? 'talk' : parseTrust(input.trust)
+  if (!trust) return bad("trust must be 'talk' or 'full'")
   const agents = resolvePersonAgents(input.agents, bots)
   if (!agents.ok) return agents
   if (agents.agents.length === 0) return bad('a person needs at least one agent')
@@ -120,7 +125,7 @@ export async function addPerson(dir: string, input: { name: unknown; agents: unk
     if (Object.values(people).some(p => p.name === name)) { out = bad(`there is already a person called '${name}'`, 409); return null }
     let id = newPersonId()
     while (Object.hasOwn(people, id)) id = newPersonId()
-    const person: PersonRecord = { id, name, role: 'member', agents: agents.agents, createdAt: now, updatedAt: now }
+    const person: PersonRecord = { id, name, role: 'member', trust, agents: agents.agents, createdAt: now, updatedAt: now }
     out = { ok: true, person }
     return { ...s, people: { ...people, [id]: person } }
   })
@@ -159,10 +164,12 @@ export async function setOwnerPerson(dir: string, nameIn: unknown, now = Date.no
 export const ownerPerson = (s: Pick<AuthState, 'people'>): PersonRecord | undefined => Object.values(s.people ?? {}).find(p => p.role === 'owner')
 
 /** Rename a person and/or set their agents (the whole new list). Devices follow at once: the gate reads the person on every request. */
-export async function updatePerson(dir: string, id: string, change: { name?: unknown; agents?: unknown }, bots: readonly BotNames[], now = Date.now()): Promise<PersonOk<{ person: PersonRecord }> | PersonError> {
+export async function updatePerson(dir: string, id: string, change: { name?: unknown; agents?: unknown; trust?: unknown }, bots: readonly BotNames[], now = Date.now()): Promise<PersonOk<{ person: PersonRecord }> | PersonError> {
   if (!isPersonId(id)) return bad('no such person', 404)
   const name = change.name === undefined ? undefined : cleanPersonName(change.name)
   if (name === '') return bad(`a person needs a name (letters, digits and spaces, at most ${PERSON_NAME_MAX})`)
+  const trust = change.trust === undefined ? undefined : parseTrust(change.trust)
+  if (change.trust !== undefined && !trust) return bad("trust must be 'talk' or 'full'")
   let agents: PersonRecord['agents'] | undefined
   if (change.agents !== undefined) {
     const r = resolvePersonAgents(change.agents, bots)
@@ -176,7 +183,8 @@ export async function updatePerson(dir: string, id: string, change: { name?: unk
     // An owner person names the owner; it has no agents to give (the owner reaches everything already).
     if (was.role === 'owner' && agents !== undefined) { out = bad('the owner has no agent list: it reaches every agent already', 400); return null }
     if (name !== undefined && Object.values(s.people!).some(p => p.id !== id && p.name === name)) { out = bad(`there is already a person called '${name}'`, 409); return null }
-    const person: PersonRecord = { ...was, ...(name !== undefined ? { name } : {}), ...(agents ? { agents } : {}), updatedAt: now }
+    if (was.role === 'owner' && trust !== undefined) { out = bad('the owner needs no trust setting: the agent already acts on the owner\'s asks', 400); return null }
+    const person: PersonRecord = { ...was, ...(name !== undefined ? { name } : {}), ...(agents ? { agents } : {}), ...(trust ? { trust } : {}), updatedAt: now }
     out = { ok: true, person }
     return { ...s, people: { ...s.people, [id]: person } }
   })

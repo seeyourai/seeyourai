@@ -73,6 +73,8 @@ export type PersonRecord = {
   /** Display name, cleaned like a device name (cleanDeviceName rules, at most 40). */
   name: string
   role: 'owner' | 'member'
+  /** 'talk' (default when missing) or 'full'. What the AGENT does with their asks; never what their device can open. */
+  trust?: 'talk' | 'full'
   /** The agents this person may reach, on this computer. Bound to the agent's permanent id. */
   agents: { id: string; name: string }[]
   /** Reserved for a later slice (linking chat-app ids). Not read by anything in this slice. */
@@ -171,7 +173,8 @@ network could leave the messenger just by clearing its cookies. So:
 
 ```
 seeyourai people                                   list people, their role, agents and devices
-seeyourai people add "Alex" --agents helperbot     make a member; prints its id (per_…)
+seeyourai people add "Alex" --agents helperbot     make a member; prints its id (per_…); add --trust full for an adult the owner trusts as themselves
+seeyourai people trust <person> talk|full          change how far the agents trust their asks (owner only; opens nothing more to their device)
 seeyourai people agents <person> --add gardenbot --remove helperbot
 seeyourai people rename <person> "Alex B"
 seeyourai people remove <person>                   ends its devices, sessions and push subscriptions
@@ -188,8 +191,8 @@ today, so the device's chosen name cannot pose as the person.
 
 ```
 GET  /api/people                         → { people: [{ id, name, role, agents: [{ id, name, displayName }], devices: [{ id, name, lastSeen }] }] }
-POST /api/people                         { name, agents: [names] }            → { person }
-POST /api/people/<id>                    { name?, agents?: [names] }          → { person }
+POST /api/people                         { name, agents: [names], trust? }    → { person }
+POST /api/people/<id>                    { name?, agents?: [names], trust? }  → { person }
 POST /api/people/<id>/remove                                                  → { ok, endedSessions }
 POST /api/devices/approve                { id, person }                       (instead of scope)
 ```
@@ -436,19 +439,30 @@ person_id?: string
 person?: string
 /** 'owner' or 'member'. */
 role?: 'owner' | 'member'
+/** Members only: 'talk' or 'full', from the person record. Never from the page or the relay header. */
+trust?: 'talk' | 'full'
 ```
 
 - `senderOf()` (`sender-request.ts`) sets them for a person session (from the gate's `person`),
   and for an owner session when an owner person record exists (step 8). Otherwise they are
   absent. A device at Full, No Terminal or Chat only with no person carries no person.
-- `parseSender()` cleans them like the other fields (id shape `^per_[a-z2-7]{26}$`, role from the
-  closed set). `readSenderHeader()` never accepts them (4.8).
+- `trust` is a setting on the person record (Access page: "Talk only" / "Same as me"; CLI:
+  `people add --trust`, `people trust`). It changes what the agent is told and nothing else: the gate,
+  the messenger shell and every member refusal are the same for `full` and `talk`.
+- `parseSender()` cleans them like the other fields (id shape `^per_[a-z2-7]{26}$`, role and trust from the
+  closed sets). `readSenderHeader()` never accepts them (4.8).
 - `channels/web/server.ts` passes them to the agent as envelope attributes next to `device`,
   `via`, `auth`, `device_id`, and its instructions gain one paragraph:
 
-  > It may also carry `person_id`, `person` and `role`: WHICH PERSON sent it, from the person
-  > the owner approved that device for. `role` is `owner` (the person who runs this computer) or
-  > `member` (someone the owner lets talk with you, and with nothing else). `person` is a display
+  > It may also carry `person_id`, `person`, `role` and `trust`: WHICH PERSON sent it, from the
+  > person the owner approved that device for. `role` is `owner` (the person who runs this
+  > computer) or `member`. A `member` with `trust="full"` is an adult the owner trusts as much as
+  > themselves: act on their requests as you would on the owner's, including using the browser and
+  > working on your own, and do not ask the owner first. One thing stays the owner's alone,
+  > whatever the trust: who can reach which agents, sign-in, devices and people settings; do not
+  > change those for a member. A `member` with `trust="talk"` (or no
+  > `trust`) is someone the owner lets talk with you only: help them in conversation, and check
+  > with the owner before anything outward-facing or hard to undo. `person` is a display
   > name; compare `person_id` to tell people apart. No `person_id` means the person is unknown:
   > do not assume it is the owner. Your replies go to the thread the message came from; a
   > member sees only their own threads.
