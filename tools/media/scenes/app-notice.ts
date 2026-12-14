@@ -121,7 +121,7 @@ const harness = {
   '**/api/brain-folder': { path: '~/demo', source: 'config', exists: true, isGitRepo: true, remote: null, contents: { bots: 2, boards: 1, skills: 2 }, homes: [{ path: '~/demo', count: 2, isGitRepo: true, agents: ['helperbot', 'gardenbot'] }], canChange: true },
 }
 const harnessShot = (act: (page: Page) => Promise<void>, row: string) => ({
-  ...base, answer: { ...answer, ...harness }, path: '/machines/this-computer', act,
+  ...base, answer: { ...answer, ...harness }, path: '/machines/this-computer?section=settings', act,
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
   ready: `!!document.querySelector('[data-testid=harness-update]')`,
   then: `!!document.querySelector('[data-testid=android-app-row][data-action=${row}]')`,

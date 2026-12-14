@@ -93,7 +93,7 @@ const inspect: Omit<Shot, 'size'> = {
 // Jobs on this computer itself: on (Auto), trusted, one run done and one running.
 const localJobs = {
   ...still,
-  path: '/machines/this-computer',
+  path: '/machines/this-computer?section=jobs',
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
   ready: `!!document.querySelector('[data-testid="local-runs"] [data-testid="run-j-0000000003"]') && !!document.querySelector('[data-testid="local-runs"] [data-testid="run-j-0000000002"]')`,
   clip: '[data-testid="local-jobs"]',
@@ -189,6 +189,11 @@ export const scenes: Scene[] = [
     init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
     ready: `!!document.querySelector('[data-testid="space-helperbot"]')`,
     clip: '[data-testid="computer-insights"]',
+  }),
+  shot('machines-sections-phone', 'This computer\'s own page on a phone: its sections Computer, Jobs and Settings, with Computer open', 'insights', {
+    ...still, path: '/machines/this-computer', size: [390, 844],
+    init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
+    ready: `!!document.querySelector('[data-testid="computer-sections"]') && !!document.querySelector('[data-testid="space-helperbot"]')`,
   }),
   shot('machines-ai-setup-phone', 'Computers: installed AI tools, sign-in, plan usage and model counts, then the model tiers with their one-line notes, on a phone', 'ai-setup', {
     ...still, path: '/machines/this-computer', size: [390, 844],

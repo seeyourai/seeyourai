@@ -19,9 +19,9 @@ export const scenes: Scene[] = [
     clip: '[data-testid="brain-folder"]',
   }),
   shot('own-responsibility-phone', 'The Computers page on a phone: the switch "Agents answer for themselves in macOS warnings", turned on, with one line saying macOS will name Claude Code or Codex instead of seeyourai and that it applies at each agent\'s next start', 'own-responsibility', {
-    path: '/machines/this-computer', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: `!!document.querySelector('[data-testid="own-responsibility"][data-on="true"]')`, clip: '[data-testid="own-responsibility"]',
+    path: '/machines/this-computer?section=settings', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: `!!document.querySelector('[data-testid="own-responsibility"][data-on="true"]')`, clip: '[data-testid="own-responsibility"]',
   }),
   shot('old-builds-phone', 'The Computers page on a phone: the Old builds row says 3 of 6 builds are not in use, with a Remove 3 old builds (15 MB) button; nothing is removed until it is confirmed', 'old-builds', {
-    path: '/machines/this-computer', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: `!!document.querySelector('[data-testid="old-builds"]') && document.body.innerText.includes('Remove 3 old builds')`, clip: '[data-testid="old-builds"]',
+    path: '/machines/this-computer?section=settings', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: `!!document.querySelector('[data-testid="old-builds"]') && document.body.innerText.includes('Remove 3 old builds')`, clip: '[data-testid="old-builds"]',
   }),
 ]
