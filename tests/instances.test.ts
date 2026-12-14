@@ -658,6 +658,31 @@ describe('review fixes', () => {
       expect(f.tmux.typed.at(-1)?.text).toContain('hello there')
       expect(f.tmux.typed.at(-1)?.text).not.toContain('the owner')
     })
+    const attach = (r: { instance: { id: string } }, f: { home: string; tmux: unknown; svc: InstanceService }, agent: string, ctx: Record<string, unknown>, remote: ReturnType<typeof createRemoteServices>) => {
+      const form = new FormData()
+      form.append('file', new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], 'tomato.png', { type: 'image/png' }))
+      form.append('text', 'what is this?')
+      const u = new URL(`http://x/api/chat/${agent}/threads/${r.instance.id}/attach`)
+      return chatRoutes(new Request(u.href, { method: 'POST', body: form }), u, ctx as never, { botsDir: join(f.home, 'bots'), seeyouraiHome: f.home, remote, instances: f.svc })
+    }
+    test('a picture sent to a local clone is saved for it and its saved path is typed to it; the same owner-only rule applies', async () => {
+      const { f } = await setup()
+      const r = (await f.svc.list({ agent: 'helperbot' }))[0]!
+      const remote = createRemoteServices({ port: 4300, seeyouraiHome: f.home, now: () => 0, remotePeers: async () => [], findComputers: async () => [] })
+      for (const ctx of [{ access: 'full', via: 'session', signIn: true, scope: 'chat' }, { access: 'full', via: 'loopback' }, { access: 'full', via: 'host', host: { name: 'demo-host' } }]) {
+        expect((await attach({ instance: r }, f, 'helperbot', ctx, remote))?.status).toBe(403)
+      }
+      expect((await attach({ instance: r }, f, 'otherbot', { access: 'full', via: 'session', signIn: true, scope: 'owner' }, remote))?.status).toBe(404)
+      expect(f.tmux.typed.length).toBe(0)
+      const ok = await attach({ instance: r }, f, 'helperbot', { access: 'full', via: 'session', signIn: true, scope: 'full' }, remote)
+      expect(ok?.status).toBe(200)
+      const typed = f.tmux.typed.at(-1)?.text ?? ''
+      expect(typed).toContain('what is this?')
+      expect(typed).toMatch(/\[attached image: [^\]]*tomato/)
+      const path = /\[attached image: ([^ |\]]+)/.exec(typed)?.[1]
+      expect(path && (await Bun.file(path).exists())).toBe(true)
+      expect(JSON.stringify(await readThread(f.home, 'helperbot', r.id))).toContain('attached image')
+    })
     test('a thread of another agent\'s instance is not typed into', async () => {
       const { f, send } = await setup()
       const res = await send('otherbot', { access: 'full', via: 'session', signIn: true, scope: 'owner' })

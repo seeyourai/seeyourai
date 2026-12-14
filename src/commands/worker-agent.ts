@@ -56,6 +56,8 @@ import type { DiffStat } from '../lib/jobs/diff-stat.ts'
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
 import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from '../lib/jobs/grok-home.ts'
+import { saveInboxFiles } from '../lib/jobs/inbox-files.ts'
+import type { InboxFile } from '../lib/jobs/job-files.ts'
 import { makeJobDir, makeJobTmpDir, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
 import { trackJob, JOB_TAG_ENV } from '../lib/jobs/job-sweep.ts'
 import { execCapture } from '../lib/system/proc.ts'
@@ -602,7 +604,7 @@ export interface JobLink {
   /** One call of the job's tool server (lib/jobs/job-tools.ts), sent to the primary with the job's key. */
   tool?(call: unknown): Promise<ToolResult>
   /** A live instance's inbox: messages after number `after` (waiting up to `waitS`), or `ended` when the primary says the instance is over. Only an instance job has one. */
-  inbox?(after: number, waitS: number, signal?: AbortSignal, turnDone?: boolean): Promise<{ messages: { n: number; text: string }[]; ended: boolean } | 'revoked' | 'gone'>
+  inbox?(after: number, waitS: number, signal?: AbortSignal, turnDone?: boolean): Promise<{ messages: { n: number; text: string; files?: InboxFile[] }[]; ended: boolean } | 'revoked' | 'gone'>
 }
 
 export interface WorkerJobPayload {
@@ -985,7 +987,7 @@ function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDep
       if (res.status === 404 || res.status === 403) return 'gone'
       if (!res.ok) throw new Error(`the primary answered ${res.status}`)
       const b = (await res.json().catch(() => null)) as { messages?: unknown; ended?: unknown } | null
-      const messages = Array.isArray(b?.messages) ? (b!.messages as unknown[]).flatMap(m => { const r = m as { n?: unknown; text?: unknown }; return typeof r?.n === 'number' && typeof r.text === 'string' ? [{ n: r.n, text: r.text }] : [] }) : []
+      const messages = Array.isArray(b?.messages) ? (b!.messages as unknown[]).flatMap(m => { const r = m as { n?: unknown; text?: unknown; files?: unknown }; const files = Array.isArray(r?.files) ? (r.files as InboxFile[]).filter(x => x && typeof x.name === 'string' && typeof x.type === 'string' && typeof x.data === 'string') : []; return typeof r?.n === 'number' && typeof r.text === 'string' ? [{ n: r.n, text: r.text, ...(files.length ? { files } : {}) }] : [] }) : []
       return { messages, ended: b?.ended === true }
     },
     sendBundle: async b => {
@@ -1673,7 +1675,12 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           lastHeard = now()
           if (r === 'revoked') { revoked = true; kill('revoked'); return }
           if (r === 'gone') { kill('cancel'); return }
-          for (const m of r.messages) { after = Math.max(after, m.n); try { child.stdin.write(userTurn(m.text)) } catch { /* it is going away */ } }
+          for (const m of r.messages) {
+            after = Math.max(after, m.n)
+            // Files that came with it are saved in the job's folder; the clone is told the paths like a chat attachment is.
+            const saved = m.files?.length ? await saveInboxFiles(dir, m.n, m.files).catch(() => []) : []
+            try { child.stdin.write(userTurn([m.text, ...saved].filter(Boolean).join('\n'))) } catch { /* it is going away */ }
+          }
           if (r.ended) { kill('cancel'); return }
           if (!r.messages.length && (d.waitS ?? 25) === 0) await retry(200, inboxAc.signal, d.pause)
         } catch (e) {
