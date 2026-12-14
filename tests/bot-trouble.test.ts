@@ -111,6 +111,14 @@ describe('the last error', () => {
     )
     expect(lastErrorIn(l)).toBe('web channel: could not report the stuck message: EACCES: permission denied')
   })
+  test('never a piece of the launch command, even wrapped; the real error beside it stays', () => {
+    const wrapped = log([MIN, 'agent exited with code 1 — on its screen: "ocompact 500000 (cwd=/work/demo) / claude --resume abc123 --channels x"'])
+    expect(lastErrorIn(wrapped)).toBe('exited with code 1')
+    const both = log([MIN, 'agent exited with code 1 — on its screen: "Error: unknown option \'--chanels\' / claude --resume abc123"'])
+    expect(lastErrorIn(both)).toBe("Error: unknown option '--chanels'")
+    const names = log([MIN, 'agent exited with code 1 — on its screen: "error: unknown option \'--model\' / claude --resume abc123"'])
+    expect(lastErrorIn(names)).toBe("error: unknown option '--model'") // a real error that names a launch flag
+  })
   test('else the exit code', () => {
     expect(lastErrorIn(CRASHING)).toBe('exited with code 1')
     expect(lastErrorIn(log([MIN, 'launching: claude']))).toBeUndefined()
@@ -135,6 +143,15 @@ describe('what is wrong', () => {
     const t = troubleOf(input())!
     expect(t).toMatchObject({ kind: 'crash-loop', restarts: { count: 5, since: iso(31 * MIN) }, lastError: 'exited with code 1', action: 'restart', since: iso(31 * MIN) })
     expect(troubleOf(input({ verdict: { state: 'starting', channels: [] } }))).toMatchObject({ kind: 'crash-loop' })
+  })
+  test('only waiting on a question: no last error, even with an old exit in the log', () => {
+    const l = log([20 * MIN, 'agent exited with code 1 — on its screen: "Error: boom"'], [5 * MIN, 'launching: claude'])
+    const t = troubleOf(input({ verdict: { state: 'stuck', stuck: 'prompt', fix: { text: 'Open its terminal and answer it.' }, channels: [] }, log: l }))!
+    expect(t.kind).toBe('stuck')
+    expect(t.lastError).toBeUndefined()
+    expect(words(t).lines.join(' ')).not.toContain('Last error')
+    const slow = troubleOf(input({ verdict: { state: 'stuck', stuck: 'slow', channels: [] }, log: l }))!
+    expect(slow.lastError).toBe('Error: boom') // no question here: the error may say why
   })
   test('not signed in: what to do, which a restart does not do', () => {
     const fix = { text: 'Open its terminal, type /login and follow it, then restart the bot.', command: 'seeyourai bot attach helperbot' }
