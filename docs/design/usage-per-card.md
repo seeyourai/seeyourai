@@ -129,3 +129,13 @@ Claude Code writes each sub-agent's transcript to `<session>/subagents/agent-<id
 - Lines are recorded under the parent session: same agent, same `where` (a clone's sub-agents are the clone's), same card rule (a card only when exactly one was In Progress in the slice, else no card; a clone's go on the clone's card). `source` is `subagent`, and the key is `turns:<agent>:<sessionId>:sub:<agentFileId>:<bucketStart>:<card>`, so a re-scan writes nothing twice and the lead's lines keep their keys.
 - Reports: every total (`--by where`, a card's places, the by-agent and by-label views) includes sub-agent lines. Where a report splits by source, sub-agents are their own part ("sub-agents $X"); a place also shows "incl. sub-agents $X" (`subagentUsd`, already inside its cost).
 - `seeyourai board usage --rebuild-turns` backfills sub-agent spend from past transcripts. Normal recording skips a bucket that already has a line for the same session, sub-agent file and bucket.
+
+## Usage by session (SYA-756)
+
+One row per session, so a dollar can be pinned to the session that spent it and the cards that session worked on.
+
+- **A session is** an agent's own session (its session id, read from the turn line's key), a clone (its `i-` id), or a job (its `j-` id). Sub-agent lines count under their parent session; they are not rows of their own.
+- **Report.** `seeyourai board usage --by session [--since 7d] [--json]` and `GET /api/board/usage?by=session` (`sessions` in the JSON, dearest first). Each row: agent, `where` (kind and computer), `started` (first slice), `lastActive` (last slice), `costUsd`, tokens, `costPerDayUsd` (total over the days between first and last slice, at least one day), `subagentUsd` (already inside the total), `cards` (each card's cost and `share` of the session's total) and `offCardUsd`, the part spent on no single card, shown as "not on one card". A session with no costed line has no cost (n/a), never $0.
+- **Exact.** Every line counts, on a card or not, so a session's cards plus its remainder add up to its total. The owner sees every agent; an agent sees its own, as for the other groupings.
+- **Card.** The board read carries `usage.sessions` (id, label, cost), and the card page lists them under the title ("Sessions: s1 $3.00 · j-aaa111 $2.00") with a link to the Usage page. `board usage <id>` prints a `sessions:` line.
+- **Dashboard.** The Usage page's "By session" section: one block per session with its card breakdown.

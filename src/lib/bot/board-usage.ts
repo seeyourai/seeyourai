@@ -40,6 +40,8 @@ export interface UsageLine {
 }
 /** One place that worked on a card (or an agent), with what it cost. */
 export interface PlaceUsage { where: UsageWhere; label: string; slices: number; costUsd: number | null; tokens: UsageTokens; /** The part of `costUsd` that sub-agents spent (already included in it); absent when none. */ subagentUsd?: number }
+/** One session that worked on a card (or the whole report row of it): the agent's own session, a clone (`i-…`), or a job (`j-…`). */
+export interface SessionRef { id: string; label: string; costUsd: number | null; subagentUsd?: number }
 /** A card's usage added up. `costUsd` is null when no slice has a cost; a slice with none counts nothing toward it. */
 export interface CardUsage {
   card: string
@@ -52,6 +54,8 @@ export interface CardUsage {
   byKind: Record<'job' | 'turns', { slices: number; costUsd: number | null }>
   /** The places that worked on it (session, clones, workers), dearest first. */
   places: PlaceUsage[]
+  /** The sessions that worked on it (agent session, clones, jobs), dearest first. */
+  sessions: SessionRef[]
 }
 
 const ledgerPath = (botDir: string): string => join(boardDir(botDir), USAGE_LEDGER)
@@ -140,6 +144,25 @@ export function placesOf(lines: readonly UsageLine[], local = localHost()): Plac
   return [...by.values()].sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || a.label.localeCompare(b.label))
 }
 
+/** The session a line belongs to: a job's id, a clone's `i-` id, else the agent's session id (a sub-agent line's is its parent's). */
+export function sessionIdOf(l: Pick<UsageLine, 'key' | 'kind' | 'source' | 'where'>): string {
+  const p = l.key.split(':')
+  if (l.kind === 'job') return l.where?.clone ?? p[1] ?? l.key
+  return l.where?.kind === 'clone' && l.where.clone ? l.where.clone : p[2] || l.key
+}
+
+/** Lines added up per session, dearest first (no cost last). */
+export function sessionsOf(lines: readonly UsageLine[], local = localHost()): SessionRef[] {
+  const by = new Map<string, SessionRef>()
+  for (const l of lines) {
+    const id = sessionIdOf(l)
+    const r = by.get(id) ?? { id, label: whereLabel(whereOf(l, local)), costUsd: null }
+    if (l.costUsd !== null) { r.costUsd = (r.costUsd ?? 0) + l.costUsd; if (l.source === 'subagent') r.subagentUsd = (r.subagentUsd ?? 0) + l.costUsd }
+    by.set(id, r)
+  }
+  return [...by.values()].sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || a.id.localeCompare(b.id))
+}
+
 function total(card: string, lines: UsageLine[]): CardUsage {
   const tokens: UsageTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   const byKind: CardUsage['byKind'] = { job: { slices: 0, costUsd: null }, turns: { slices: 0, costUsd: null } }
@@ -150,7 +173,7 @@ function total(card: string, lines: UsageLine[]): CardUsage {
     b.slices++
     if (l.costUsd !== null) { b.costUsd = (b.costUsd ?? 0) + l.costUsd; cost = (cost ?? 0) + l.costUsd }
   }
-  return { card, slices: lines.length, tokens, totalTokens: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite, costUsd: cost, byKind, places: placesOf(lines) }
+  return { card, slices: lines.length, tokens, totalTokens: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite, costUsd: cost, byKind, places: placesOf(lines), sessions: sessionsOf(lines) }
 }
 
 /** What one card cost; null when the ledger has nothing for it. `id` matches without regard to case. */

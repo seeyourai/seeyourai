@@ -29,7 +29,7 @@ export interface BoardTask {
   /** Web links on the card (Backlog.md's `references`, the http(s) ones), in the order written. Absent when it has none. */
   links?: BoardLink[]
   /** What the card cost in LLM use (lib/bot/board-usage.ts), read from the board's ledger, never stored on the card. Absent when there is no data. */
-  usage?: { costUsd: number | null; tokens: number; /** Each place that worked on it, with its cost, dearest first. */ places?: { label: string; costUsd: number | null }[] }
+  usage?: { costUsd: number | null; tokens: number; /** Each place that worked on it, with its cost, dearest first. */ places?: { label: string; costUsd: number | null }[]; /** Each session (agent session, clone, job) that worked on it, dearest first. */ sessions?: { id: string; label: string; costUsd: number | null }[] }
 }
 
 export interface Board {

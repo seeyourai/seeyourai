@@ -6,12 +6,13 @@ import { loadBoard } from './board.ts'
 import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
 import { mayUse } from './board-access.ts'
-import { cardUsage, placesOf, readUsageLines, type CardUsage, type PlaceUsage, type UsageLine, type UsageTokens } from './board-usage.ts'
+import { cardUsage, placesOf, sessionIdOf, readUsageLines, type CardUsage, type PlaceUsage, type UsageLine, type UsageTokens } from './board-usage.ts'
+import { whereLabel, whereOf, type UsageWhere } from './usage-where.ts'
 import { recordTurnUsage, type RecordTurnsOpts } from './board-usage-turns.ts'
 import type { BotDirRef } from './board-all.ts'
 
-export type UsageBy = 'agent' | 'label' | 'model' | 'where'
-export const USAGE_BYS: readonly UsageBy[] = ['agent', 'label', 'model', 'where']
+export type UsageBy = 'agent' | 'label' | 'model' | 'where' | 'session'
+export const USAGE_BYS: readonly UsageBy[] = ['agent', 'label', 'model', 'where', 'session']
 /** An outlier needs a group of at least this many costed cards ... */
 export const OUTLIER_MIN_CARDS = 10
 /** ... and a cost over this many dollars. */
@@ -22,6 +23,21 @@ export interface UsageGroup { key: string; cards: number; meanUsd: number; media
 export interface UsageOutlier { id: string; agent: string; label: string; costUsd: number; xMedian: number | null }
 /** One agent's spend by where it ran: its own session, each clone, each worker or this computer that ran jobs for it. Exact totals: every line counts, on a card or not. */
 export interface AgentPlaces { agent: string; costUsd: number | null; totalTokens: number; tokens: UsageTokens; places: PlaceUsage[] }
+/** One card a session worked on, with its cost and share of the session's total. */
+export interface SessionCard { card: string; costUsd: number; share: number }
+/** One session: an agent's own (by session id), a clone (`i-…`) or a job (`j-…`). `subagentUsd` is already inside `costUsd`. */
+export interface SessionUsage {
+  id: string; agent: string; where: UsageWhere; label: string
+  /** ISO time of the first and the last slice. */
+  started: string | null; lastActive: string | null
+  slices: number; costUsd: number | null; tokens: UsageTokens; totalTokens: number
+  /** Cost over the days from first to last slice, at least one day; null with no cost. */
+  costPerDayUsd: number | null
+  subagentUsd: number
+  cards: SessionCard[]
+  /** Cost on no single card: shown plainly as "not on one card". */
+  offCardUsd: number
+}
 export interface UsageReport {
   since: string | null
   by: UsageBy
@@ -31,6 +47,8 @@ export interface UsageReport {
   outliers: UsageOutlier[]
   /** With `by: 'where'`: one entry per agent, dearest first (empty otherwise). */
   agents: AgentPlaces[]
+  /** With `by: 'session'`: one entry per session, dearest first (empty otherwise). */
+  sessions: SessionUsage[]
 }
 
 /** The p-th percentile (0..1) of numbers, by linear interpolation between the closest ranks. */
@@ -88,6 +106,47 @@ export function agentPlaces(lines: readonly UsageLine[], host?: string): AgentPl
   return out.sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || a.agent.localeCompare(b.agent))
 }
 
+const DAY_MS = 86_400_000
+
+/** Every line grouped by session (agent + session id), dearest first, each with the cards it worked on. */
+export function sessionUsages(lines: readonly UsageLine[], host?: string): SessionUsage[] {
+  const by = new Map<string, UsageLine[]>()
+  for (const l of lines) {
+    const k = `${l.agent || 'unknown'}\u0000${sessionIdOf(l)}`
+    by.set(k, [...(by.get(k) ?? []), l])
+  }
+  const out = [...by].map(([k, ls]): SessionUsage => {
+    const [agent, id] = k.split('\u0000') as [string, string]
+    const w = whereOf(ls[0]!, host)
+    const tokens = zero()
+    let cost: number | null = null, sub = 0, off = 0
+    const cards = new Map<string, { card: string; cost: number }>()
+    const times: number[] = []
+    for (const l of ls) {
+      for (const t of Object.keys(tokens) as (keyof UsageTokens)[]) tokens[t] += l.tokens[t]
+      const at = Date.parse(l.at)
+      if (!Number.isNaN(at)) times.push(at)
+      if (l.costUsd === null) continue
+      cost = (cost ?? 0) + l.costUsd
+      if (l.source === 'subagent') sub += l.costUsd
+      if (!l.card) off += l.costUsd
+      else { const c = cards.get(l.card.toLowerCase()) ?? { card: l.card, cost: 0 }; c.cost += l.costUsd; cards.set(l.card.toLowerCase(), c) }
+    }
+    const first = times.length ? Math.min(...times) : null
+    const last = times.length ? Math.max(...times) : null
+    const days = first === null || last === null ? 1 : Math.max(1, (last - first) / DAY_MS)
+    return {
+      id, agent, where: w, label: `${id} · ${whereLabel(w)}`,
+      started: first === null ? null : new Date(first).toISOString(), lastActive: last === null ? null : new Date(last).toISOString(),
+      slices: ls.length, costUsd: cost === null ? null : round(cost), tokens, totalTokens: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite,
+      costPerDayUsd: cost === null ? null : round(cost / days), subagentUsd: round(sub),
+      cards: [...cards.values()].sort((a, b) => b.cost - a.cost || a.card.localeCompare(b.card)).map(c => ({ card: c.card, costUsd: round(c.cost), share: cost ? round(c.cost / cost) : 0 })),
+      offCardUsd: round(off),
+    }
+  })
+  return out.sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || a.id.localeCompare(b.id))
+}
+
 /** Pure. `labelsOf(card)` is the card's labels (none known: unlabeled); a card with several labels counts once under each. */
 export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) => readonly string[], o: { by?: UsageBy; since?: string; now: number; host?: string }): UsageReport {
   const by = o.by ?? 'label'
@@ -121,7 +180,7 @@ export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) 
   for (const r of cardRows) for (const lb of labelsFor(r.key)) labelGroups.set(lb, [...(labelGroups.get(lb) ?? []), r])
 
   let groups: UsageGroup[]
-  if (by === 'where') groups = []
+  if (by === 'where' || by === 'session') groups = []
   else if (by === 'label') groups = [...labelGroups].map(([k, rs]) => groupOf(k, rs))
   else {
     // A card is counted once per agent (or model) that spent on it, with that agent's (or model's) share.
@@ -154,7 +213,7 @@ export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) 
     }
   }
   outliers.sort((a, b) => b.costUsd - a.costUsd || a.id.localeCompare(b.id))
-  return { since: o.since ?? null, by, unattributed, groups, outliers, agents: by === 'where' ? agentPlaces(lines, o.host) : [] }
+  return { since: o.since ?? null, by, unattributed, groups, outliers, agents: by === 'where' ? agentPlaces(lines, o.host) : [], sessions: by === 'session' ? sessionUsages(lines, o.host) : [] }
 }
 
 export interface ReportScope {
