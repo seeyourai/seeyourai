@@ -156,6 +156,11 @@ export class ThreadReader {
    * (a write in progress stays hidden).
    */
   private async tail(file: string): Promise<Map<string, number> | null> {
+    const t = await this.tailLine(file)
+    return t ? new Map([[t.key, t.packed]]) : null
+  }
+
+  private async tailLine(file: string): Promise<{ key: string; packed: number; rec: FoldableMessage } | null> {
     const from = this.foldedTo(file)
     let h: TranscriptHandle | null = null
     try {
@@ -168,7 +173,7 @@ export class ThreadReader {
       const rec = parse(buf)
       if (!isMessageLine(rec)) return null
       const id = (rec as { id?: unknown }).id
-      return new Map([[typeof id === 'string' && id ? id : `#${from}`, from * 2 + (rec.direction === 'in' ? 1 : 0)]])
+      return { key: typeof id === 'string' && id ? id : `#${from}`, packed: from * 2 + (rec.direction === 'in' ? 1 : 0), rec }
     } catch { return null } finally { await h?.close() }
   }
 
@@ -200,6 +205,133 @@ export class ThreadReader {
     } finally {
       await h.close()
     }
+  }
+
+  /**
+   * One message by id, folded with its own reactions / edits / delete (what `readThread(…, 0)`
+   * would show for it), reading only that line: overlay id -> offset -> one line. Null when there
+   * is no such live message as far as the overlay can tell, or the line at its offset is not that
+   * message any more (the file changed under it); a write path then falls back to the whole read
+   * before it answers "not found". The overlay is brought up to date first, so an id appended
+   * since its last look is found here.
+   */
+  async lookup<M extends FoldableMessage>(file: string, id: string): Promise<{ msg: M; off: number } | null> {
+    const o = await this.overlay(file)
+    if (!o) return null
+    let p = o.offs.get(id)
+    let rec: unknown
+    let h: TranscriptHandle | null = null
+    try {
+      if (p === undefined) {
+        const t = await this.tailLine(file)
+        if (!t || t.key !== id) return null
+        p = t.packed
+        rec = t.rec
+      }
+      if (isIn(p) && o.deleted.has(id)) return null
+      if (rec === undefined) {
+        h = await this.openOrNull(file)
+        if (!h) return null
+        rec = await this.lineAt(h, offOf(p))
+        if (!isMessageLine(rec) || (rec as { id?: unknown }).id !== id) return null
+      }
+      h ??= await this.openOrNull(file)
+      if (!h) return null
+      const records: unknown[] = [rec]
+      for (const c of o.changes.get(id) ?? []) {
+        if ('rec' in c) records.push(c.rec)
+        else { const e = await this.lineAt(h, c.off); if (e !== undefined) records.push(e) }
+      }
+      const msg = foldThread<M>(records)[0]
+      return msg ? { msg, off: offOf(p) } : null
+    } finally {
+      await h?.close()
+    }
+  }
+
+  /**
+   * Has the person said anything (a live "in" message) after the line of message `id`? Read
+   * forward from that line. Null when `id` is not known to the overlay.
+   */
+  async inAfter(file: string, id: string): Promise<boolean | null> {
+    const o = await this.overlay(file)
+    const p = o?.offs.get(id)
+    if (!o || p === undefined) return null
+    const h = await this.openOrNull(file)
+    if (!h) return null
+    try {
+      const size = (await this.fs.stat(file)).size
+      let hit = false
+      await this.forward(h, offOf(p), size, (off, bytes) => {
+        if (hit || off === offOf(p)) return
+        const r = parse(bytes)
+        if (!isMessageLine(r) || r.direction !== 'in') return
+        const rid = (r as { id?: unknown }).id
+        if (typeof rid === 'string' && o.deleted.has(rid)) return
+        hit = true
+      }, true)
+      return hit
+    } finally {
+      await h.close()
+    }
+  }
+
+  /**
+   * What a thread list shows of a thread without reading it: the first message with words (as
+   * edited), the newest message's time, and how many messages are shown. Only the lines of those
+   * two messages are read. Null when the first words are not within the first few messages (the
+   * caller reads the whole thread then).
+   */
+  async summary<M extends FoldableMessage & { text: string }>(file: string, titleOf: (m: M) => string | null): Promise<{ title: string | null; lastTs: string | null; count: number } | null> {
+    const o = await this.overlay(file)
+    if (!o) return { title: null, lastTs: null, count: 0 }
+    const h = await this.openOrNull(file)
+    if (!h) return null
+    try {
+      let count = 0
+      let lastP: number | undefined
+      const live: number[] = []
+      for (const [id, p] of o.offs) {
+        if (isIn(p) && o.deleted.has(id)) continue
+        count++
+        lastP = p
+        if (live.length < 32) live.push(p)
+      }
+      const t = await this.tailLine(file)
+      if (t && !o.offs.has(t.key) && !(isIn(t.packed) && o.deleted.has(t.key))) { count++; lastP = undefined }
+      let title: string | null = null
+      if (count) {
+        for (const p of live) {
+          const m = await this.messageAt<M>(h, o, offOf(p))
+          if (!m) return null
+          title = titleOf(m)
+          if (title !== null) break
+        }
+        if (title === null && count > live.length) return null
+      }
+      let lastTs: string | null = null
+      if (count) {
+        const rec = lastP === undefined ? t!.rec : await this.lineAt(h, offOf(lastP))
+        if (!isMessageLine(rec)) return null
+        lastTs = ((rec as { ts?: string }).ts ?? null)
+      }
+      return { title, lastTs, count }
+    } finally {
+      await h.close()
+    }
+  }
+
+  /** The message whose line starts at `off`, folded with its changes; null when that is not a message line. */
+  private async messageAt<M extends FoldableMessage>(h: TranscriptHandle, o: Overlay, off: number): Promise<M | null> {
+    const rec = await this.lineAt(h, off)
+    if (!isMessageLine(rec)) return null
+    const id = (rec as { id?: unknown }).id
+    const records: unknown[] = [rec]
+    for (const c of (typeof id === 'string' ? o.changes.get(id) : undefined) ?? []) {
+      if ('rec' in c) records.push(c.rec)
+      else { const e = await this.lineAt(h, c.off); if (e !== undefined) records.push(e) }
+    }
+    return foldThread<M>(records)[0] ?? null
   }
 
   /**

@@ -157,11 +157,30 @@ async function exists(p: string): Promise<boolean> {
     .catch(() => false)
 }
 
-function titleFrom(messages: ChatMessage[]): string {
-  const first = messages.find(m => typeof m.text === 'string' && m.text.trim())
-  if (!first) return '(empty)'
-  const t = first.text.trim().replace(/\s+/g, ' ')
+/** A message's words as a thread title, or null when it has none. */
+function titleOf(m: ChatMessage): string | null {
+  if (typeof m.text !== 'string' || !m.text.trim()) return null
+  const t = m.text.trim().replace(/\s+/g, ' ')
   return t.length > 48 ? `${t.slice(0, 47)}…` : t
+}
+
+function titleFrom(messages: ChatMessage[]): string {
+  for (const m of messages) { const t = titleOf(m); if (t !== null) return t }
+  return '(empty)'
+}
+
+/**
+ * One message of a thread by id, folded, for a write path: read through the overlay (that one
+ * line), not the whole file. It never answers "not found" because the overlay is behind: the overlay
+ * folds the appended bytes first, and a miss still falls back to the whole read. `msgs` is set only
+ * when the whole read was needed.
+ */
+async function findMessage(home: string, bot: string, threadId: string, id: string, reader: ThreadReader): Promise<{ msg: ChatMessage; msgs?: ChatMessage[] } | null> {
+  const hit = await reader.lookup<ChatMessage>(threadPath(home, bot, threadId), id)
+  if (hit) return { msg: hit.msg }
+  const msgs = await readThread(home, bot, threadId, 0)
+  const msg = msgs.find(m => m.id === id)
+  return msg ? { msg, msgs } : null
 }
 
 const receiptCache = new Map<string, { sig: string; store: ReceiptStore }>()
@@ -458,7 +477,7 @@ const THREAD_INFOS_MAX = 500
 export const SWITCH_CHECK_THREAD = 'switch-check'
 export const HIDDEN_THREADS: ReadonlySet<string> = new Set([SWITCH_CHECK_THREAD])
 
-export async function listThreads(home: string, bot: string): Promise<ThreadInfo[]> {
+export async function listThreads(home: string, bot: string, reader: ThreadReader = threadReader): Promise<ThreadInfo[]> {
   await migrateLegacy(home, bot)
   let files: string[] = []
   try {
@@ -477,8 +496,14 @@ export async function listThreads(home: string, bot: string): Promise<ThreadInfo
     try { const st = statSync(file); sig = `${st.size}:${st.mtimeMs}` } catch { /* gone meanwhile */ }
     const hit = sig ? threadInfos.get(file) : undefined
     if (hit && hit.sig === sig) { infos.push({ ...hit.info }); continue }
-    const msgs = await readThread(home, bot, id, 0)
-    const info = { id, title: titleFrom(msgs), lastTs: msgs.at(-1)?.ts ?? null, count: msgs.length }
+    // Title, newest time and count come from the overlay and two lines; the whole thread only when that cannot say.
+    const sum = await reader.summary<ChatMessage>(file, titleOf)
+    let info: ThreadInfo
+    if (sum) info = { id, title: sum.title ?? '(empty)', lastTs: sum.lastTs, count: sum.count }
+    else {
+      const msgs = await readThread(home, bot, id, 0)
+      info = { id, title: titleFrom(msgs), lastTs: msgs.at(-1)?.ts ?? null, count: msgs.length }
+    }
     if (sig) {
       threadInfos.delete(file)
       threadInfos.set(file, { sig, info })
@@ -512,9 +537,14 @@ export async function appendMessage(
   replyTo?: unknown,
   sender?: Sender,
   source?: MessageSource,
+  reader: ThreadReader = threadReader,
 ): Promise<ChatMessage> {
   // Only a message that is in this thread; anything else is dropped without a word.
-  const reply = replyTo === undefined || replyTo === null || replyTo === '' ? undefined : validReplyTo(replyTo, await readThread(home, bot, threadId, 0))
+  let reply: string | undefined
+  if (isMessageId(replyTo)) { // any other shape is dropped, as validReplyTo always did
+    if (await reader.has(threadPath(home, bot, threadId), replyTo)) reply = replyTo
+    else reply = validReplyTo(replyTo, await readThread(home, bot, threadId, 0)) // the overlay may be behind: the whole read decides
+  }
   const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}), ...parseSender(sender), ...(readSource(source) ? { source: readSource(source) } : {}), ...(reply ? { replyTo: reply } : {}) }
   return appendThreadLine(home, bot, threadId, rec)
 }
@@ -542,15 +572,16 @@ export async function appendReaction(
   bot: string,
   threadId: string,
   r: { target: string; emoji: string; by: ReactionBy; remove?: boolean; fromHost?: string; sender?: Sender },
+  reader: ThreadReader = threadReader,
 ): Promise<{ target: string; emoji: string; on: boolean; reactions: ReactionSummary[] }> {
   if (!isMessageId(r.target)) throw new ReactionError('bad target message id')
   if (!isReactionEmoji(r.emoji)) throw new ReactionError('emoji must be a single emoji')
-  const msgs = await readThread(home, bot, threadId, 0)
-  const target = msgs.find(m => m.id === r.target)
-  if (!target) throw new ReactionError(`no message '${r.target}' in thread '${sanitizeId(threadId)}'`, 404)
+  const found = await findMessage(home, bot, threadId, r.target, reader)
+  if (!found) throw new ReactionError(`no message '${r.target}' in thread '${sanitizeId(threadId)}'`, 404)
+  const target = found.msg
   const remove = r.remove ?? hasReaction(target, r.emoji, r.by)
   await appendThreadLine(home, bot, threadId, { ...reactionLine(r.target, r.emoji, r.by, remove), ...(r.fromHost ? { from_host: r.fromHost } : {}), ...parseSender(r.sender) })
-  const after = (await readThread(home, bot, threadId, 0)).find(m => m.id === r.target)
+  const after = (await findMessage(home, bot, threadId, r.target, reader))?.msg
   return { target: r.target, emoji: r.emoji, on: !remove, reactions: after?.reactions ?? [] }
 }
 
@@ -563,14 +594,14 @@ export function editMessage(
   bot: string,
   threadId: string,
   e: { id: string; text: string; fromHost?: string; now?: () => Date; /** A member: only a message from this person. */ personId?: string },
+  reader: ThreadReader = threadReader,
 ): Promise<{ id: string; text: string; edited: string; noChange?: boolean }> {
   const thread = sanitizeId(threadId)
   return oneAtATime(`${bot}/${thread}`, async () => {
     if (!isMessageId(e.id)) throw new ReactionError('bad message id')
     const text = String(e.text ?? '').trim()
     if (!text) throw new ReactionError('text required')
-    const msgs = await readThread(home, bot, thread, 0)
-    const target = msgs.find(m => m.id === e.id)
+    const target = (await findMessage(home, bot, thread, e.id, reader))?.msg
     if (!target) throw new ReactionError(`no message '${e.id}' in thread '${thread}'`, 404)
     if (target.direction !== 'in') throw new ReactionError('only your own messages can be edited', 403)
     if (e.personId !== undefined && target.person_id !== e.personId) throw new ReactionError('only your own messages can be edited', 403)
@@ -590,12 +621,12 @@ export function deleteMessage(
   bot: string,
   threadId: string,
   d: { id: string; fromHost?: string; now?: () => Date; /** A member: only a message from this person. */ personId?: string },
+  reader: ThreadReader = threadReader,
 ): Promise<{ id: string }> {
   const thread = sanitizeId(threadId)
   return oneAtATime(`${bot}/${thread}`, async () => {
     if (!isMessageId(d.id)) throw new ReactionError('bad message id')
-    const msgs = await readThread(home, bot, thread, 0)
-    const target = msgs.find(m => m.id === d.id)
+    const target = (await findMessage(home, bot, thread, d.id, reader))?.msg
     if (!target) throw new ReactionError(`no message '${d.id}' in thread '${thread}'`, 404)
     if (target.direction !== 'in') throw new ReactionError('only your own messages can be deleted', 403)
     if (d.personId !== undefined && target.person_id !== d.personId) throw new ReactionError('only your own messages can be deleted', 403)
@@ -622,17 +653,20 @@ function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
  */
 export function answerCard(
   home: string, bot: string, threadId: string, a: { card: unknown; choice: unknown; fromHost?: string; surface?: Surface; sender?: Sender },
+  reader: ThreadReader = threadReader,
 ): Promise<ChatMessage> {
   const thread = sanitizeId(threadId)
   return oneAtATime(`${bot}/${thread}`, async () => {
     if (!isMessageId(a.card)) throw new ReactionError('card must be the id of a decision card')
-    const msgs = await readThread(home, bot, thread, 0)
-    const line = msgs.find(m => m.id === a.card)
+    const found = await findMessage(home, bot, thread, a.card, reader)
+    const line = found?.msg
     const d = line && line.direction === 'out' ? parseDecision(line.decision) : null
     if (!line || !d) throw new ReactionError(`no decision card '${a.card}' in thread '${thread}'`, 404)
     const i = a.choice
     if (typeof i !== 'number' || !Number.isInteger(i) || i < 0 || i >= d.choices.length) throw new ReactionError(`choice must be 0-${d.choices.length - 1}`)
-    if (cardState(msgs, line.id).answered) throw new ReactionError('that card is already answered', 409)
+    // Answered = the person said anything after the card. Read forward from the card; the whole read only when it was the one that found the card.
+    const answered = found!.msgs ? cardState(found!.msgs, line.id).answered : (await reader.inAfter(threadPath(home, bot, thread), line.id)) ?? cardState(await readThread(home, bot, thread, 0), line.id).answered
+    if (answered) throw new ReactionError('that card is already answered', 409)
     const rec: ChatMessage = {
       direction: 'in', text: answerText(d, i), ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), replyTo: line.id, choice: i,
       ...(a.fromHost ? { from_host: a.fromHost } : {}), ...(parseSurface(a.surface) ? { surface: parseSurface(a.surface) } : {}), ...parseSender(a.sender),
