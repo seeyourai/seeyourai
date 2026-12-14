@@ -544,7 +544,7 @@ export function createJobService(o: JobServiceOpts): JobService {
         const made = makeChange({ id: change, agent: job.agent, kind: call.kind, name: call.name, op: call.op, content: call.content, job, now: now() })
         if (made.trust === 'untrusted') {
           // Outside input: kept in the agent's quarantine folder, never queued for accept, never loaded.
-          if (all.filter(r => r.state === 'quarantined').length >= CHANGE_LIMITS.quarantined) return refuse(`the agent already has ${CHANGE_LIMITS.quarantined} held changes from outside input: it must promote or drop some first`, 429)
+          if (all.filter(r => r.state === 'quarantined').length >= CHANGE_LIMITS.quarantined) return refuse(`the agent already has ${CHANGE_LIMITS.quarantined} held changes from outside input: the owner must keep or drop some first`, 429)
           const q = await quarantineChange(made, { home: o.home })
           if (!q.ok) return refuse(q.error, q.status)
         } else await saveChange(o.home, made)
@@ -554,7 +554,7 @@ export function createJobService(o: JobServiceOpts): JobService {
           await deleteChange(o.home, job.agent, change); return refuse(`the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, 502) }
         job = { ...job, proposals: [...(job.proposals ?? []), { kind: call.kind, name: call.name, bytes: Buffer.byteLength(call.content), at: now(), change }] }
         const held = made.trust === 'untrusted'
-        job = await addEvent(job, { type: 'note', text: `Proposed ${call.op === 'add' ? '' : `${call.op} of `}${call.kind} '${call.name}' as change ${change}. ${held ? 'It came from outside input, so it is held in quarantine: nothing is loaded unless the agent promotes it.' : 'It waits for the agent to accept or decline; nothing is saved until it accepts.'}` })
+        job = await addEvent(job, { type: 'note', text: `Proposed ${call.op === 'add' ? '' : `${call.op} of `}${call.kind} '${call.name}' as change ${change}. ${held ? 'It came from outside input, so it is held in quarantine: nothing is loaded unless the owner keeps it.' : 'It waits for the agent to accept or decline; nothing is saved until it accepts.'}` })
         await save(job)
         await toCard(job)
         return { ok: true, change }

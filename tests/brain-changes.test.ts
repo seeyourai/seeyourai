@@ -415,9 +415,39 @@ describe('quarantine: memory from outside input is kept, never loaded', () => {
     const go = (headers: Record<string, string>) => jobRoutes(new Request(`http://127.0.0.1:4300/api/brain-changes/${id}/promote`, { method: 'POST', body: JSON.stringify({ bot: 'helperbot' }), headers: { 'content-type': 'application/json', host: '127.0.0.1:4300', ...headers } }), new URL(`http://127.0.0.1:4300/api/brain-changes/${id}/promote`), owner as never, {
       seeyouraiHome: t.home, botsDir: join(t.home, 'bots'), jobs: t.jobs, identify: async () => null, now: t.now, log: () => {}, fromJob: async () => false,
     })
-    expect((await go({}))!.status).toBe(403)
+    // the command line sends no Origin: same 403, and the real (owner-only) reason, not 'not from this dashboard'
+    const cli = await go({})
+    expect(cli!.status).toBe(403)
+    const cb = (await cli!.json()) as { error?: string; reason?: string }
+    expect(cb.reason).toBe('owner-only')
+    expect(cb.error).toContain('only the owner, signed in')
+    expect(cb.error).toContain('dashboard (Held for you)')
+    expect(cb.error).not.toContain('not from this dashboard')
     expect((await go({ origin: 'http://evil.example' }))!.status).toBe(403)
     expect((await go({ origin: 'http://127.0.0.1:4300', 'sec-fetch-site': 'cross-site' }))!.status).toBe(403)
+    expect(await readChange(t.home, 'helperbot', id)).toMatchObject({ state: 'quarantined' })
+  })
+
+  test('the mail for a held note says only the owner keeps it, from the dashboard; the agent may look or drop; no promote command', async () => {
+    const { proposalMail } = await import('../src/lib/jobs/job-tools.ts')
+    const m = proposalMail({ id: 'j-1', worker: 'demo-host' }, { kind: 'note', name: 'tip', content: 'x', change: 'c-0123abcd' }, true)
+    expect(m.body).toContain('Only the owner can keep it')
+    expect(m.body).toContain('dashboard (Held for you)')
+    expect(m.body).toContain('by hand')
+    expect(m.body).toContain('brain changes show c-0123abcd')
+    expect(m.body).toContain('brain changes drop c-0123abcd')
+    expect(m.body).not.toContain('brain changes promote')
+  })
+
+  test('promote stays as strict: a non-owner session with a good Origin is refused with owner-only and nothing moves', async () => {
+    const t = await setup()
+    const j = await outsideJob(t)
+    const id = await t.propose(j, { kind: 'note', name: 'peer-tip', content: 'The port is 4300.\n' })
+    for (const who of [{ access: 'full', via: 'loopback' }]) {
+      const r = await post(t, `/api/brain-changes/${id}/promote`, { bot: 'helperbot' }, who as never)
+      expect(r!.status).toBe(403)
+      expect(((await r!.json()) as { reason?: string }).reason).toBe('owner-only')
+    }
     expect(await readChange(t.home, 'helperbot', id)).toMatchObject({ state: 'quarantined' })
   })
 
