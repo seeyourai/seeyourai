@@ -104,6 +104,8 @@ const NARRATION = /^(channel check:|launch gate|launching:|rebased|push |deliver
 const ERRORISH = /\b(error|errors|failed|failure|cannot|can't|could not|couldn't|not found|refus\w*|denied|fatal|panic|exception|invalid|expired|unauthori[sz]ed|not logged in)\b/i
 /** A Telegram bot token, or anything shaped like one. */
 const TOKEN = /\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g
+/** A piece of the launch command (the harness's own line, or the shell echoing it), wrapped or whole: not an error, unless it reads as one ("unknown option '--model'"). */
+const LAUNCH_PIECE = /\(cwd=|--resume\b|\bclaude\s+--|\bautocompact\b|compact \d{5,}|--(?:channels|dangerously-\S+|mcp-config|settings|debug-file|append-system-prompt|model)\b|^launching:/i
 export const QUOTE_MAX = 120
 
 /** Short enough for a phone, with nothing secret in it. */
@@ -121,7 +123,9 @@ export function lastErrorIn(log: string): string | undefined {
   const lines = logLines(log)
   const exit = lines.findLast(l => EXIT.test(l.text))
   const said = exit && /— on its screen: (.+)$/.exec(exit.text)?.[1]
-  if (said) return shortQuote(said.replace(/^"(.*)"$/, '$1'))
+  // The screen's last lines are joined with " / "; a launch command on it (wrapped, so cut mid-word) is not what went wrong.
+  const words = said ? said.replace(/^"(.*)"$/, '$1').split(' / ').filter(w => ERRORISH.test(w) || !LAUNCH_PIECE.test(w)).join(' / ') : ''
+  if (words) return shortQuote(words)
   const err = lines.findLast(l => !NARRATION.test(l.text) && !EXIT.test(l.text) && !FAST.test(l.text) && ERRORISH.test(l.text))
   if (err) return shortQuote(err.text)
   const code = exit && EXIT.exec(exit.text)![1]
@@ -159,7 +163,9 @@ export function troubleOf(i: TroubleInput): BotTrouble | null {
       : kind === 'channel' ? restarts?.sinceMs ?? i.channelGaveUpMs ?? i.sessionStartedMs
         : restarts?.sinceMs ?? i.sessionStartedMs
   const since = sinceMs ?? null
-  const lastError = lastErrorIn(i.log)
+  // Waiting on a question is not an error: whatever an earlier exit left in the log is not why. 'slow' (no prompt
+  // came up) is not a question, and there the last error may say why.
+  const lastError = kind === 'stuck' && v.stuck !== 'slow' ? undefined : lastErrorIn(i.log)
   return {
     kind,
     ...(restarts && kind !== 'stopped' ? { restarts: { count: restarts.count, since: new Date(restarts.sinceMs).toISOString() } } : {}),
