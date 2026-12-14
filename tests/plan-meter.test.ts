@@ -376,3 +376,59 @@ describe('accounts after a login switch', () => {
     expect(parseWireSamples([{ at: at(T0), account: ACCT, fiveHourPct: 1, sevenDayPct: 2, sevenDayResetsAt: RESET }])[0]!.account).toBe(ACCT)
   })
 })
+
+describe('work per hour', () => {
+  const D = 24 * H
+  const now = T0 + 5 * D
+  const WIN0 = Date.parse(RESET) - 7 * D // the window start
+  const at10 = (ms: number, v: number): CostBuckets => ({ [String(ms)]: v })
+  const hourOf = (r: { hourly?: { from: number; costs: number[] } }, ms: number) => r.hourly!.costs[Math.floor((ms - r.hourly!.from) / H)]!
+
+  test('hours line up with the window start to the reset, 168 of them, buckets summed per hour', () => {
+    const b: CostBuckets = { ...at10(WIN0, 1), ...at10(WIN0 + 600_000, 2), ...at10(WIN0 + 3 * H, 4.5), ...at10(Date.parse(RESET) - 600_000, 7) }
+    const [r] = reportAccounts([sample(WIN0, 5), sample(now, 15)], { 'demo-host': b }, now)
+    expect(r!.hourly!.costs.length).toBe(168)
+    expect(r!.hourly!.from).toBe(WIN0)
+    expect(r!.hourly!.costs[0]).toBe(3)
+    expect(r!.hourly!.costs[3]).toBe(4.5)
+    expect(r!.hourly!.costs[167]).toBe(7)
+    expect(r!.hourly!.costs[1]).toBe(0)
+  })
+  test('a login switch splits one computer between the accounts, by the sample in force at the bucket start', () => {
+    const OTHER = 'ne•••ew@example.com · 9f9f'
+    const sw = WIN0 + 2 * D
+    const b: CostBuckets = { ...at10(sw - 600_000, 1), ...at10(sw, 2), ...at10(sw + H, 3) }
+    const all = [sample(WIN0, 5), sample(sw - 1000, 10), sample(sw, 3, { account: OTHER }), sample(now, 20, { account: OTHER })]
+    const rs = reportAccounts(all, { 'demo-host': b }, now)
+    const old = rs.find(r => r.account === ACCT)!, next = rs.find(r => r.account === OTHER)!
+    expect(old.hourly!.costs.reduce((a, c) => a + c, 0)).toBe(1)
+    expect(next.hourly!.costs.reduce((a, c) => a + c, 0)).toBe(5)
+  })
+  test('before the computer first sample, or with no samples, buckets are left out; foreign samples do not count', () => {
+    const b: CostBuckets = { ...at10(WIN0 + H, 9), ...at10(T0 + 2 * D, 2) }
+    const [r] = reportAccounts([sample(T0 + D, 5), sample(now, 15)], { 'demo-host': b }, now)
+    expect(hourOf(r!, T0 + 2 * D)).toBe(2)
+    expect(r!.hourly!.costs.reduce((a, c) => a + c, 0)).toBe(2) // the bucket before the first sample (Mar 2 01:00 vs first Mar 3) is not guessed
+    // a foreign sample dropped does not take over a bucket
+    const foreign = sample(T0 + 2 * D - 30 * 60_000, 8, { sevenDayResetsAt: '2026-03-14T00:00:00Z' })
+    const [r2] = reportAccounts([sample(T0, 5), foreign, sample(now, 15)], { 'demo-host': at10(T0 + 2 * D, 2) }, now)
+    expect(hourOf(r2!, T0 + 2 * D)).toBe(2)
+  })
+  test('a computer on the account with no cost data is named and left out', () => {
+    const all = [sample(WIN0, 5), sample(now, 15), sample(WIN0, 5, { computer: 'demo-worker' }), sample(now, 15, { computer: 'demo-worker' })]
+    const [r] = reportAccounts(all, { 'demo-host': at10(WIN0, 2) }, now)
+    expect(r!.hourlyMissing).toEqual(['demo-worker'])
+    expect(r!.hourly!.costs[0]).toBe(2)
+  })
+  test('absent when nothing is known: no costs, no reset time', () => {
+    const [none] = reportAccounts([sample(WIN0, 5), sample(now, 15)], { 'demo-host': {} }, now)
+    expect(none!.hourly).toBeUndefined()
+    const [noreset] = reportAccounts([sample(WIN0, 5, { sevenDayResetsAt: null }), sample(now, 15, { sevenDayResetsAt: null })], { 'demo-host': at10(WIN0, 2) }, now)
+    expect(noreset!.hourly).toBeUndefined()
+  })
+  test('a reset time with sub-second jitter gives the same hour grid', () => {
+    const [r] = reportAccounts([sample(WIN0, 5), sample(now, 15, { sevenDayResetsAt: '2026-03-09T00:00:00.400Z' })], { 'demo-host': at10(WIN0, 2) }, now)
+    expect(r!.hourly!.from).toBe(WIN0)
+    expect(r!.hourly!.costs[0]).toBe(2)
+  })
+})

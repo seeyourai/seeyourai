@@ -86,3 +86,43 @@ describe('whole-window chart', () => {
     expect(projection({ at: '2026-12-09T00:00:00Z', pct: 50 }, 5, w)).toBeNull()
   })
 })
+
+import { hourAt, hourBars, hourName, hourReadout, hourlyLabel } from '../src/ui/plan-chart.ts'
+
+describe('work per hour strip', () => {
+  const HR = 3_600_000
+  const t0 = Date.parse('2026-12-01T20:00:00Z'), win = { t0, t1: t0 + 168 * HR }
+  const costs = new Array<number>(168).fill(0)
+  costs[10] = 4.1; costs[11] = 2.05; costs[100] = 8.2
+  const h = { from: t0, costs }
+  test('bars share the line x axis, are relative to the busiest hour, and empty hours draw nothing', () => {
+    const bars = hourBars(h, win, box, 24)
+    expect(bars.map(b => b.i)).toEqual([10, 11, 100])
+    expect(bars[0]!.x).toBeCloseTo(xFor(t0 + 10 * HR, win, box), 6)
+    expect(bars[2]!.height).toBe(24)
+    expect(bars[0]!.height).toBeCloseTo(12, 6)
+    expect(hourBars({ from: t0, costs: new Array<number>(168).fill(0) }, win, box, 24)).toEqual([])
+  })
+  test('a position maps to its hour, and outside the hours to null', () => {
+    expect(hourAt(10.5 / 168, h, win)).toBe(10)
+    expect(hourAt(1, h, win)).toBe(167)
+    expect(hourAt(0.5, { from: t0 + 30 * HR, costs }, win)).toBe(54)
+    expect(hourAt(0, { from: t0 + 30 * HR, costs }, win)).toBeNull()
+  })
+  test('the readout names the hour in local time and the amount', () => {
+    const tue2 = Date.parse('2026-12-01T19:00:00Z') // 2 PM New York
+    expect(hourName(tue2, 'en-US', 'America/New_York')).toBe('Tue 2-3 PM')
+    expect(hourName(Date.parse('2026-12-02T04:00:00Z') - 0, 'en-US', 'America/New_York')).toBe('Tue 11 PM-12 AM')
+    expect(hourReadout({ from: tue2, costs: [4.1] }, 0, 'en-US', 'America/New_York')).toBe('Tue 2-3 PM: about $4.10 of work')
+    expect(hourReadout({ from: tue2, costs: [0] }, 0, 'en-US', 'America/New_York')).toContain('no work recorded')
+    expect(hourlyLabel(h, 'en-US', 'UTC')).toContain('3 active hours')
+  })
+  test('across a clock change hours stay one real hour: spring forward skips 2 AM', () => {
+    const before = Date.parse('2026-03-08T06:00:00Z') // 1 AM EST
+    expect(hourName(before, 'en-US', 'America/New_York')).toBe('Sun 1-3 AM') // the next real hour is 3 AM EDT
+    expect(hourName(before + HR, 'en-US', 'America/New_York')).toBe('Sun 3-4 AM')
+    const fall = Date.parse('2026-11-01T05:00:00Z') // 1 AM EDT, first pass
+    expect(hourName(fall, 'en-US', 'America/New_York')).toBe('Sun 1-1 AM')
+    expect(hourName(fall + HR, 'en-US', 'America/New_York')).toBe('Sun 1-2 AM')
+  })
+})

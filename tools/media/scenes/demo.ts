@@ -33,6 +33,21 @@ const sample = (i: number) => {
   return { at: at.toISOString(), pct: Math.max(0, Math.min(64, i === 26 ? 64 : pct)) }
 }
 const NOW = Date.parse('2026-12-02T20:00:00Z')
+/** A believable week of work per hour (dollars): quiet nights, two busy days, a lull on the third. 168 hours from the window start, nothing after now. */
+const FROM = Date.parse('2026-12-05T12:00:00Z') - 168 * 3600_000
+const hourly = {
+  from: FROM,
+  costs: Array.from({ length: 168 }, (_, i) => {
+    const t = FROM + i * 3600_000
+    if (t >= NOW) return 0
+    const hod = new Date(t).getUTCHours() // evenings and mornings in the US, so the quiet stretch is 04:00-12:00 UTC
+    if (hod >= 4 && hod < 12) return 0
+    const day = Math.floor(i / 24)
+    const base = [3.2, 5.8, 6.4, 2.6][day] ?? 0
+    const wave = 0.55 + 0.45 * Math.sin(i * 1.7) * Math.cos(i * 0.6)
+    return i % 7 === 3 ? 0 : Math.round(base * wave * (hod >= 17 && hod < 22 ? 1.6 : 1) * 100) / 100
+  }),
+}
 const planMeter = {
   computer: 'demo-mac', generatedAt: new Date(NOW).toISOString(),
   accounts: [
@@ -43,7 +58,7 @@ const planMeter = {
       switches: [{ at: '2026-11-30T12:00:00Z', computer: 'demo-mac' }],
       calibration: { dollarsPer1Pct: 3.4, from: '2026-11-30T20:00:00Z', to: '2026-12-02T20:00:00Z', hours: 48, risePts: 24, dollars: 81.6, samples: 288 },
       calibrationNote: null,
-      spark: Array.from({ length: 27 }, (_, i) => sample(i)), samples: 1560,
+      spark: Array.from({ length: 27 }, (_, i) => sample(i)), hourly, samples: 1560,
     },
     {
       account: 'k***@example.com', computers: ['demo-linux'], agents: ['homebot'],
