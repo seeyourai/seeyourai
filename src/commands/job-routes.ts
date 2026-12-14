@@ -261,7 +261,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
     const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight') }
-    // The owner's job-slot setting for this worker: how many jobs it may have open at once (default 1). It is also told to the worker.
+    // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
     const told = { 'x-worker-slots': String(slots), 'x-worker-capacity': capacityHeader(capacity) }
@@ -421,7 +421,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
         slots: workerSlots(w),
         capacity: workerCapacity(w),
         capacityText: capacityWords(workerCapacity(w)),
-        busy: open.filter(j => j.worker === w.name && !j.instance && (j.status === 'claimed' || j.status === 'running')).length,
+        busy: open.filter(j => j.worker === w.name && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length,
         connected: cached.connected,
         lastSeen: cached.lastSeen,
         info: isOwnerSession(ctx) ? cached.info : null,
@@ -1393,7 +1393,8 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   }
   const localBrowser = await (o.localBrowser ?? (() => hasUsableBrowser({ env: process.env, userHome: homedir(), platform: platform() })))().catch(() => false)
   const open = await o.jobs.list()
-  const busyOn = (w: string) => open.filter(j => j.worker === w && (j.status === 'claimed' || j.status === 'running')).length
+  // Job slots only: live instances and clones have their own limits (the same count claimNext uses).
+  const busyOn = (w: string) => open.filter(j => j.worker === w && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length
   if (!o.localJobs) {
     // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
     out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, browser: localBrowser }, localCredit, localSetup))

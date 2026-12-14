@@ -187,6 +187,24 @@ describe('placement and the worker list', () => {
   })
 })
 
+describe('a live instance and the job count', () => {
+  test('a running instance does not fill a job slot in the candidates (claimNext does not count it either)', async () => {
+    const r = await rig()
+    try {
+      await setWorkerSlots(r.dir, 'demo-mac', 1)
+      const made = await r.jobs.create({ worker: 'demo-mac', prompt: 'be a copy', askedBy: 'helperbot', instance: 'i-00000001' })
+      expect(made.ok).toBe(true)
+      const got = await r.call('/api/worker/next?wait=0', { headers: { 'x-worker-features': 'package,job-tools,instance' } })
+      expect(got!.status).toBe(200)
+      const w = (await r.candidates()).find(c => c.computer === 'demo-mac')!
+      expect(w.busy).toBe(0)
+      await r.make('a real job')
+      const next = await r.call('/api/worker/next?wait=0')
+      expect(next!.status).toBe(200) // the slot really was free
+    } finally { r.workerCommands.close() }
+  })
+})
+
 describe('the worker\'s job locks', () => {
   test('each running job holds one; an update takes all of them or none', async () => {
     const home = await temp('syai-slotlocks-')
