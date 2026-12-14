@@ -157,7 +157,7 @@ data class ChannelSpec(val id: String, val name: String, val description: String
 const val CHANNEL_GROUP = "bots"
 const val CHANNEL_GROUP_NAME = "Agents"
 
-/** The shared channel for what can wait, and for the group's summary: no sound, no heads-up, nothing for the watch to buzz about. */
+/** The shared channel for what can wait, and for the group's summary: no sound, no heads-up, nothing for the watch to vibrate about. */
 val QUIET_CHANNEL = ChannelSpec("quiet", "Quiet messages", "Messages an agent marked as able to wait. No sound.", ChannelLevel.Quiet, CHANNEL_GROUP)
 
 /**

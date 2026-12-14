@@ -58,7 +58,7 @@ export interface RecorderDeps {
   now(): number
   setTimeout(fn: () => void, ms: number): unknown
   clearTimeout(t: unknown): void
-  /** A short buzz when recording starts (phones). */
+  /** A short vibration when recording starts (phones). */
   vibrate?(): void
   /** Report the stream's loudness (dBFS) until the returned function is called; with the new samples, if it can (live talk's clap clap needs them). */
   meter?(stream: StreamLike, onDb: (db: number, frame?: MeterFrame) => void): () => void

@@ -14,7 +14,7 @@ import { findPeer, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
 import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
 import { mkdtemp } from './tmp'
 
-const ok = { app: 'buzz', place: 'channel' as const, conversation: 'C0123:general', label: 'general' }
+const ok = { app: 'chatapp', place: 'channel' as const, conversation: 'C0123:general', label: 'general' }
 
 describe('parseSource', () => {
   test('absent is no source; a good one passes with a clean label', () => {
@@ -29,8 +29,8 @@ describe('parseSource', () => {
   })
   test('odd or oversize values are refused, not trimmed', () => {
     for (const bad of [
-      'buzz', [], 7,
-      { ...ok, app: 'Buzz' }, { ...ok, app: 'a b' }, { ...ok, app: 'x'.repeat(25) }, { ...ok, app: '' }, { ...ok, app: 3 },
+      'chatapp', [], 7,
+      { ...ok, app: 'Chatapp' }, { ...ok, app: 'a b' }, { ...ok, app: 'x'.repeat(25) }, { ...ok, app: '' }, { ...ok, app: 3 },
       { ...ok, conversation: '' }, { ...ok, conversation: 'x'.repeat(129) }, { ...ok, conversation: 'a b' }, { ...ok, conversation: 'a"b' },
       { ...ok, conversation: 'a<b>' }, { ...ok, conversation: 'a\nb' }, { ...ok, conversation: 12 },
       { ...ok, label: 5 }, { ...ok, device: 'Pixel phone' }, { ...ok, auth: 'passkey' },
@@ -47,8 +47,8 @@ describe('parseSource', () => {
 describe('thread per conversation', () => {
   test('stable, valid as a thread id, different for a different conversation or app', () => {
     const a = sourceThreadId(ok)
-    expect(a).toBe(sourceThreadId({ app: 'buzz', conversation: ok.conversation }))
-    expect(a).toMatch(/^buzz-[0-9a-f]{16}$/)
+    expect(a).toBe(sourceThreadId({ app: 'chatapp', conversation: ok.conversation }))
+    expect(a).toMatch(/^chatapp-[0-9a-f]{16}$/)
     expect(sourceThreadId({ ...ok, conversation: 'C9' })).not.toBe(a)
     expect(sourceThreadId({ ...ok, app: 'other' })).not.toBe(a)
   })
@@ -102,9 +102,9 @@ describe('the send routes', () => {
 
 describe('what the agent gets', () => {
   test('source_* attributes, apart from the trusted ones', () => {
-    const meta = { id: 'a1', ts: 't', thread: 'buzz-x', ...sourceMeta(parseSource(ok)) }
+    const meta = { id: 'a1', ts: 't', thread: 'chatapp-x', ...sourceMeta(parseSource(ok)) }
     const env = channelEnvelope('hi', meta)
-    expect(env).toContain(' source_app="buzz"')
+    expect(env).toContain(' source_app="chatapp"')
     expect(env).toContain(' source_place="channel"')
     expect(env).toContain(' source_conversation="C0123:general"')
     expect(env).toContain(' source_label="general"')
@@ -117,7 +117,7 @@ describe('what the agent gets', () => {
     expect(dirty).not.toContain('<b>')
     expect(attrs({ ...ok, place: 'huddle' })).not.toContain('source_')
     expect(attrs({ ...ok, conversation: 'a"b' })).not.toContain('source_')
-    expect(attrs('buzz')).not.toContain('source_')
+    expect(attrs('chatapp')).not.toContain('source_')
   })
   test('the agent is told the source is claimed, not trusted', async () => {
     const src = await readFile(join(import.meta.dir, '../channels/web/server.ts'), 'utf8')
