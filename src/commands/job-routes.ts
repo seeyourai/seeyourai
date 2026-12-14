@@ -29,7 +29,7 @@
 import { dirname, join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
-import { workerUnfit } from '../lib/jobs/worker-fit.ts'
+import { workerBehind, workerUnfit } from '../lib/jobs/worker-fit.ts'
 import { authDir, loadAuth, terminalOn } from '../lib/access/auth-store.ts'
 import { localTailnet, type NodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
@@ -706,7 +706,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   if (p === '/api/jobs/placement') {
     // Where a job would run, and why: nothing is made. The Run now box and `seeyourai job run` ask before they start one.
     if (req.method !== 'POST') return no('POST only', 405)
-    return previewPlacement(req, ctx, o)
+    return previewPlacement(req, ctx, o, clone)
   }
   if (p === '/api/jobs/allowed-hosts') {
     // The hosts any agent may ask a job to reach; the owner's signed-in session changes the list.
@@ -936,6 +936,32 @@ function allowsApiKeyPlacement(b: Record<string, unknown>, card: BoardTask | und
   return pick.ok && pick.from === 'default'
 }
 
+/**
+ * May this caller start a job on THIS computer? null when yes, else the refusal. The one rule for a named computer and for
+ * placement (which never picks this computer for a caller who would then be refused).
+ * A job here is a shell with the owner's own git credentials: the owner's hand only. A bot on loopback, a no-terminal or
+ * limited device are refused (the network alone, sign-in off, is not a session). On a computer the owner marked trusted, the
+ * owner's own agents may start jobs here too (a full-access caller on this computer); a limited or No Terminal device is still
+ * refused, and the Terminal switch still applies. A queue run stands in for the owner's session, but not for the Terminal switch.
+ */
+async function localJobsRefusal(req: Request, ctx: RouteCtx, o: JobRouteOpts, grant: QueueGrant | undefined, clone: CloneCaller | undefined): Promise<Response | null> {
+  if (grant) return terminalOn(await loadAuth(authDir(homeOf(o)))) ? null : terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
+  const trustedHere = await computerTrustedFor(homeOf(o), LOCAL_WORKER)
+  const agentHere = trustedHere && ctx.access === 'full' && (ctx.via === 'loopback' || (!!clone && fromThisComputer(ctx)))
+  if (agentHere) {
+    return terminalOn(await loadAuth(authDir(homeOf(o)))) ? null : terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
+  }
+  return requireOwnerTerminal(req, ctx, o)
+}
+
+/** Why this caller may not run jobs here, in words that follow "this computer"; null when it may. */
+async function localJobsRefusedWords(req: Request, ctx: RouteCtx, o: JobRouteOpts, grant: QueueGrant | undefined, clone: CloneCaller | undefined): Promise<string | null> {
+  const r = await localJobsRefusal(req, ctx, o, grant, clone)
+  if (!r) return null
+  const text = (await r.clone().json().catch(() => null) as { error?: string } | null)?.error
+  return `is not open to this caller for jobs${text ? ` (${text})` : ''}`
+}
+
 async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed, grant, clone }: CreateJobOpts = {}): Promise<Response> {
   const config = configOf(o)
   const auto = readAutoMode(config)
@@ -1031,6 +1057,9 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed,
     }
   }
   if (!worker) {
+    // A caller who may not run jobs on this computer is never placed on it (it would be refused after being picked).
+    const noLocal = await localJobsRefusedWords(req, ctx, o, grant, clone)
+    if (noLocal) askedWhat.localRefused = noLocal
     const pk = await placeJob(o, askedWhat, config, askedBy)
     if (!pk.ok) {
       await tellPlanLimits(pk)
@@ -1123,18 +1152,10 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   // jobs for other workers keep the full-access rule above.
   // On a computer the owner marked trusted, the owner's own agents may start jobs here too (a full-access caller on this
   // computer: an agent on loopback). A limited or No Terminal device is still refused, and the Terminal switch still applies.
-  if (worker === LOCAL_WORKER && !grant) {
-    const trustedHere = await computerTrustedFor(homeOf(o), LOCAL_WORKER)
-    const agentHere = trustedHere && ctx.access === 'full' && (ctx.via === 'loopback' || (!!clone && fromThisComputer(ctx)))
-    if (agentHere) {
-      if (!terminalOn(await loadAuth(authDir(homeOf(o))))) return terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
-    } else {
-      const owner = await requireOwnerTerminal(req, ctx, o)
-      if (owner) return owner
-    }
+  if (worker === LOCAL_WORKER) {
+    const refused = await localJobsRefusal(req, ctx, o, grant, clone)
+    if (refused) return refused
   }
-  // A queue run stands in for the owner's session, but not for the Terminal switch of the whole computer: off is off.
-  if (worker === LOCAL_WORKER && grant && !terminalOn(await loadAuth(authDir(homeOf(o))))) return terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
   let repo: string | undefined
   if (b.repo !== undefined) {
     if (typeof b.repo !== 'string') return no('repo must be a URL string', 400)
@@ -1453,12 +1474,14 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     const queueable = !cached.connected && (busy > 0 || (cached.lastSeen !== null && nowMs - cached.lastSeen < BRIEFLY_AWAY_MS))
     // A worker that cannot run jobs (paused by a failed self-check, behind this version) is never picked, not even to queue.
     const unfit = workerUnfit(cached.info, localVersion)
+    const onlyBehind = cached.connected && !!unfit && workerUnfit(cached.info) === null && workerBehind(cached.info, localVersion)
     const known = cached.connected || queueable
     // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
     out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy, slots,
       ...(cached.info?.browser === true ? { browser: true } : {}),
       available: cached.connected && !unfit,
+      ...(onlyBehind ? { behind: true as const } : {}),
       ...(unfit ? { unavailable: unfit, unfit: true as const } : away ? { unavailable: away } : {}), ...(queueable && !unfit ? { queueable: true } : {}),
     }, known ? creditOf(cached.info?.aiSetup, nowMs) : {}, known ? cached.info?.aiSetup : null))
     report(out[out.length - 1]!, cached.info?.aiSetup)
@@ -1513,7 +1536,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   }
 }
 
-async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<Response> {
+async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts, clone?: CloneCaller): Promise<Response> {
   let b = await body(req)
   if (!b) return no('expected a JSON body', 400)
   const config = configOf(o)
@@ -1536,6 +1559,8 @@ async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts): P
     if (tier) b = { ...b, tier }
   }
   const request = placementRequest(b)
+  const noLocal = await localJobsRefusedWords(req, ctx, o, undefined, clone)
+  if (noLocal) request.localRefused = noLocal
   if (budgeted && ownerSessionRefusal(ctx) === null && request.tier) {
     const decl = await jobAgentDecl(o, askedBy)
     request.allowApiKey = allowsApiKeyPlacement(b, cardTask, decl?.BOT_HARNESS)

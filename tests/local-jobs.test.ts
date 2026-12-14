@@ -230,6 +230,15 @@ describe('the owner switch (/api/local-jobs)', () => {
     expect((await post({ access: 'full', via: 'loopback' }, { on: 'demo-linux', prompt: 'hi' })).status).toBe(404)
   })
 
+  test('no --on: a caller who may not run jobs here is never placed here, and the refusal says why', async () => {
+    const t = await setup()
+    const req = new Request('http://x/api/jobs', { method: 'POST', body: JSON.stringify({ prompt: 'hi', bot: 'helperbot' }), headers: { 'content-type': 'application/json' } })
+    const res = (await jobRoutes(req, new URL(req.url), { access: 'full', via: 'loopback' }, { seeyouraiHome: t.home, jobs: t.jobs, identify: async () => null, fromJob: async () => false }))!
+    expect(res.status).toBe(409)
+    expect(((await res.json()) as { error: string }).error).toContain('this computer is not open to this caller for jobs')
+    expect(await t.jobs.list()).toEqual([])
+  })
+
   test('a trusted computer: the owner\'s agents (on this computer) may start jobs here; other callers are still refused', async () => {
     const t = await setup()
     await saveTrustedComputers(t.home, [LOCAL_WORKER])

@@ -108,3 +108,38 @@ describe('instance start without --on', () => {
     expect(lines.join('')).not.toContain('so this clone runs here')
   })
 })
+
+describe('a caller who may not run jobs here never gets this computer', () => {
+  const local = { computer: 'local', local: true, available: true, harnesses: ['claude'], busy: 0 } as const
+  const worker = (o = {}) => ({ computer: 'demo-linux', available: true, harnesses: ['claude'], busy: 0, slots: 2, ...o }) as never
+  test('a connected worker is picked, not this computer', () => {
+    expect(pickPlacement({ localRefused: 'is not open to this caller for jobs' }, [local as never, worker()])).toMatchObject({ ok: true, computer: 'demo-linux', local: false })
+  })
+  test('no worker fits: the refusal names each worker with its reason, and this computer', () => {
+    const p = pickPlacement({ localRefused: 'is not open to this caller for jobs' }, [local as never, worker({ available: false, unavailable: 'is not connected (last seen 2h ago)' }), worker({ computer: 'demo-mac', harnesses: ['codex'] })])
+    expect(p.ok).toBe(false)
+    if (!p.ok) {
+      expect(p.error).toContain('demo-linux is not connected (last seen 2h ago)')
+      expect(p.error).toContain('demo-mac does not have Claude Code')
+      expect(p.error).toContain('this computer is not open to this caller for jobs')
+    }
+  })
+  test('a worker that is only behind is the last resort: picked over a refusal, never over a current one', async () => {
+    const r = await rig(info({ version: '2026.12.2' }))
+    try {
+      const cs = await placementCandidates(r.opts as never)
+      const refused = { localRefused: 'is not open to this caller for jobs' }
+      expect(pickPlacement(refused, cs)).toMatchObject({ ok: true, computer: 'demo-linux', local: false })
+      expect(pickPlacement(refused, [...cs, worker({ computer: 'demo-mac', busy: 1 })])).toMatchObject({ ok: true, computer: 'demo-mac' })
+      expect(pickPlacement({ ...refused, needs: ['browser'] }, cs).ok).toBe(false)
+    } finally { r.workerCommands.close() }
+    const broken = await rig(info({ version: '2026.12.2', selfCheck: { status: 'failed', version: '2026.12.2' } }))
+    try { expect(pickPlacement({ localRefused: 'x' }, await placementCandidates(broken.opts as never)).ok).toBe(false) } finally { broken.workerCommands.close() }
+  })
+  test('only this computer exists: refused, not placed there', () => {
+    expect(pickPlacement({ localRefused: 'is not open to this caller for jobs' }, [local as never]).ok).toBe(false)
+  })
+  test('without the refusal this computer is still the fallback', () => {
+    expect(pickPlacement({}, [local as never])).toMatchObject({ ok: true, local: true })
+  })
+})

@@ -31,6 +31,8 @@ export interface PlacementCandidate {
   unavailable?: string
   /** It cannot run jobs at all (paused by a failed self-check, behind this computer's version): never picked, and `unavailable` says why. */
   unfit?: true
+  /** Its only fault is an older release, and it is connected: picked as a last resort, when the job would otherwise be refused. */
+  behind?: true
   /**
    * Not connected this moment, but heard from moments ago (or busy with a job): a job sent there waits in its queue for it
    * (and gives up after the queue's own limit) instead of being refused. Used only when no computer is available now.
@@ -63,6 +65,8 @@ export interface PlacementRequest {
   tier?: string; model?: string; harness?: string; needs?: readonly PlacementNeed[]
   /** Set by the server for owner sessions that have no runner override. */
   allowApiKey?: boolean
+  /** Set by the server when the caller may not start a job on this computer (words that follow "this computer": "is only for the owner's own session"): it is never picked, and a refusal says so. */
+  localRefused?: string
 }
 
 export interface AutoPlacement {
@@ -136,7 +140,21 @@ function askedWords(req: PlacementRequest, h: JobHarness | null): string {
   return h ? named(h) : 'that'
 }
 
-export function pickPlacement(req: PlacementRequest, all: readonly PlacementCandidate[], routes: Readonly<TierRoutes> = TIER_ROUTES, auto?: AutoPlacement): Placement {
+export function pickPlacement(req: PlacementRequest, everyone: readonly PlacementCandidate[], routes: Readonly<TierRoutes> = TIER_ROUTES, auto?: AutoPlacement): Placement {
+  // A caller who may not run jobs here never gets this computer, however free it is: only the workers are looked at.
+  const all = req.localRefused ? everyone.filter(c => !c.local) : everyone
+  const p = pickNeeding(req, all, routes, auto)
+  if (p.ok || p.invalid || !req.localRefused) return p
+  // Nothing up to date fits and this computer is closed to the caller: a worker one step behind is better than a refusal. It is the
+  // last resort only, so a worker waiting for its update is not kept busy by work another computer can do.
+  if (all.some(c => c.behind)) {
+    const last = pickNeeding(req, all.map(c => c.behind ? { ...c, available: true, unfit: undefined, unavailable: undefined } : c), routes, auto)
+    if (last.ok) return last
+  }
+  return { ...p, error: `${p.error}; this computer ${req.localRefused}` }
+}
+
+function pickNeeding(req: PlacementRequest, all: readonly PlacementCandidate[], routes: Readonly<TierRoutes>, auto?: AutoPlacement): Placement {
   // What the job needs of the computer: one that lacks it is never a candidate, whatever else it has. None has it: say what is missing, now.
   const candidates = req.needs?.length ? all.filter(c => hasNeeds(c, req.needs)) : all
   if (req.needs?.length && !candidates.length) {
@@ -376,11 +394,13 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
   }
   if (!holders.length) {
     const what = req.model && !t0.h ? `the model ${req.model}` : named(wanted)
-    return { ok: false, error: `No connected computer has ${what}: add a worker that does` }
+    const others = candidates.filter(c => !c.local).map(c => `${c.computer} ${c.available || c.queueable ? `does not have ${what}` : c.unavailable ?? 'is not available'}`)
+    return { ok: false, error: `No connected computer has ${what}: add a worker that does${others.length ? ` (${others.join('; ')})` : ''}` }
   }
   const why = holders.map(c => c.available && !credit(c, fitsWith(c, t0, false)!)
     ? `${c.local ? 'this computer' : c.computer} is out of credit for ${named(fitsWith(c, t0, false)!)} (${c.outOfCredit![fitsWith(c, t0, false)!]})`
-    : `${c.local ? 'this computer' : c.computer} ${c.unavailable ?? 'is not available'}`).join('; ')
+    : `${c.local ? 'this computer' : c.computer} ${c.unavailable ?? 'is not available'}`)
+    .concat(candidates.filter(c => !c.local && !holders.includes(c)).map(c => `${c.computer} ${c.available || c.queueable ? `does not have ${named(wanted)}` : c.unavailable ?? 'is not available'}`)).join('; ')
   return { ok: false, error: `No computer is available to run ${askedWords(req, wanted)}: ${why}` }
 }
 
