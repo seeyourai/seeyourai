@@ -1162,7 +1162,8 @@ describe('the primary instance manages its worker instances', () => {
   })
 
   test('a worker sends its own cost buckets (numbers only), newer than the last it sent, and the primary stores them under its name', async () => {
-    const clock = managementInfo.collectedAt
+    // One fixed time for both sides, taken once: the invite made during enrolment is checked against the routes' clock.
+    const clock = Date.now()
     await withPair(async h => {
       await enrolPair(h)
       const t0 = Math.floor((clock - 3_600_000) / 600_000) * 600_000
@@ -1196,7 +1197,8 @@ describe('the primary instance manages its worker instances', () => {
   })
 
   test('a worker keeps sending its buckets until the primary says it took them', async () => {
-    const clock = managementInfo.collectedAt
+    // One fixed time for both sides, taken once: the invite made during enrolment is checked against the routes' clock.
+    const clock = Date.now()
     await withPair(async h => {
       await enrolPair(h)
       const t0 = Math.floor((clock - 3_600_000) / 600_000) * 600_000
