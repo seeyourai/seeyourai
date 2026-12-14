@@ -802,16 +802,17 @@ describe('the card a job came from', () => {
     expect(await jobs.report(id, 'worker-box', 'wrong', 1, [])).toMatchObject({ ok: false, status: 403 })
     expect(await jobs.report(id, 'other-box', key, 1, [])).toMatchObject({ ok: false, status: 404 })
     clock.t += NOTE_EVERY_MS
-    await jobs.report(id, 'worker-box', key, 1, [{ type: 'progress', text: 'Reading the code' }, { type: 'tool', text: 'Bash' }])
+    await jobs.report(id, 'worker-box', key, 1, [{ type: 'note', text: 'Reading the code' }, { type: 'progress', text: 'Let me look' }, { type: 'tool', text: 'Bash' }])
     clock.t += 1000
-    await jobs.report(id, 'worker-box', key, 2, [{ type: 'progress', text: 'Found it' }, { type: 'link', url: 'https://example.com/pr/12', label: 'the PR' }])
+    await jobs.report(id, 'worker-box', key, 2, [{ type: 'note', text: 'Found it' }, { type: 'link', url: 'https://example.com/pr/12', label: 'the PR' }])
     // The same batch again (a retry) adds nothing.
-    await jobs.report(id, 'worker-box', key, 2, [{ type: 'progress', text: 'Found it' }])
+    await jobs.report(id, 'worker-box', key, 2, [{ type: 'note', text: 'Found it' }])
     let task = (await loadBoard(botDir, 'helperbot')).tasks[0]!
     expect(notesOf(task)).toContain('Started on worker-box, job ' + id)
     expect(notesOf(task)).toContain('Reading the code')
     expect(notesOf(task)).not.toContain('Found it') // waiting out the minute
     expect(notesOf(task)).not.toContain('Bash')
+    expect(notesOf(task)).not.toContain('Let me look') // progress stays in the job log
     // The daemon restarts: a new service over the same files.
     jobs = svc()
     await jobs.sweepAll()
@@ -2170,10 +2171,10 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
       // The job's folder and its settings file are gone; nothing else in the worker's home was touched.
       expect(await readdir(join(h.workerHome, 'jobs'))).toEqual([])
       expect(await readdir(join(h.workerHome, 'worker', 'run'))).toEqual([])
-      // The card: started, progress, the link, the closing proposal; its status untouched.
+      // The card: started, the link, the closing proposal (no progress); its status untouched.
       const task = (await loadBoard(h.botDir, 'helperbot')).tasks[0]!
       expect(notesOf(task)).toContain(`Started on worker-box, job ${id}.`)
-      expect(notesOf(task)).toContain('Reading the card')
+      expect(notesOf(task)).not.toContain('Reading the card') // progress stays in the job log
       expect(notesOf(task)).toContain('proposes this card is done (check before moving it)')
       expect(task.links?.map(l => l.url)).toEqual(['https://example.com/pr/42'])
       expect(task.status).toBe('To Do')

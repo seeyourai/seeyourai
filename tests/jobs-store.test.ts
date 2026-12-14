@@ -213,11 +213,11 @@ describe('the card', () => {
   }
   test('only notes and links, joined, at most once a minute, closed once', () => {
     let j = withCard(claimed())
-    const ev: JobEvent[] = [{ type: 'progress', text: 'Reading the code' }, { type: 'tool', text: 'Bash' }]
+    const ev: JobEvent[] = [{ type: 'progress', text: 'Reading the code' }, { type: 'tool', text: 'Bash' }, { type: 'note', text: 'Found the cause' }]
     let r = apply(j, ev, T0 + NOTE_EVERY_MS)
     expect(r.actions).toEqual([
       { action: 'note', id: 'TASK-7', text: 'Started on worker-box, job j-abc123. (Claude Code · billing unknown)' },
-      { action: 'note', id: 'TASK-7', text: 'Reading the code' },
+      { action: 'note', id: 'TASK-7', text: 'Found the cause' },
     ])
     j = r.job
     // Within the minute: waits, then goes on joined.
@@ -226,13 +226,13 @@ describe('the card', () => {
     expect(r.actions).toEqual([])
     r = apply(j, ev, T0 + 2 * NOTE_EVERY_MS)
     expect(r.actions).toEqual([
-      { action: 'note', id: 'TASK-7', text: 'Writing a test\nRan the tests' },
+      { action: 'note', id: 'TASK-7', text: 'Ran the tests' },
       { action: 'link', id: 'TASK-7', url: 'https://example.com/pr/9', label: 'job j-abc123' },
     ])
     j = r.job
     expect(apply(j, ev, T0 + 9 * NOTE_EVERY_MS).actions).toEqual([])
     // The end: whatever is left, then one closing note that proposes, never moves.
-    ev.push({ type: 'progress', text: 'Last words' })
+    ev.push({ type: 'note', text: 'Last words' })
     const done = { ...ok(finish({ ...j, status: 'running' }, W, { status: 'done', result: 'line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7' }, T0 + 3 * NOTE_EVERY_MS)), card: j.card }
     r = apply(done, ev, T0 + 3 * NOTE_EVERY_MS + 1)
     expect(r.actions.map(a => a.action)).toEqual(['note', 'note'])
@@ -242,6 +242,28 @@ describe('the card', () => {
     expect(r.job.card).toMatchObject({ closed: true, written: ev.length })
     expect(planCard(r.job, ev, T0 + 10 * NOTE_EVERY_MS)).toBeNull()
     for (const a of r.actions) expect(['note', 'link']).toContain(a.action)
+  })
+  test('progress-only events put nothing on the card', () => {
+    const j = { ...withCard(claimed()), card: { ...withCard(claimed()).card!, started: true } }
+    const ev: JobEvent[] = [{ type: 'progress', text: 'Unpacked the agent package' }, { type: 'progress', text: 'Let me read.' }]
+    const p = planCard(j, ev, T0 + 5 * NOTE_EVERY_MS)!
+    expect(p.actions).toEqual([])
+    expect(p.card.written).toBe(2)
+  })
+  test('a note that repeats the result is dropped; the closing note is bounded', () => {
+    const long = Array.from({ length: 20 }, (_, i) => `line ${i + 1} ${'x'.repeat(200)}`).join('\n')
+    const base = withCard(claimed())
+    const j = { ...ok(finish({ ...base, status: 'running' }, W, { status: 'done', result: `Fixed it.\n${long}` }, T0 + 5)), card: { ...base.card!, started: true } }
+    const ev: JobEvent[] = [{ type: 'note', text: 'Fixed it.' }, { type: 'note', text: 'Opened a PR' }]
+    const r = apply(j, ev, T0 + 6)
+    const texts = r.actions.map(a => (a as { text: string }).text)
+    expect(texts.length).toBe(2)
+    expect(texts[0]).toBe('Opened a PR')
+    const closing = texts[1]!
+    expect(closing).toContain('Fixed it.')
+    expect(closing).toContain('Full log: seeyourai job logs j-abc123')
+    expect(closing.length).toBeLessThan(900)
+    expect(closing).not.toContain('line 6 ')
   })
   test('cancelled before a worker took it: no "started" note, one closing note', () => {
     const c = withCard(requestCancel(queued(), T0 + 5))
