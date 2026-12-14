@@ -4,7 +4,10 @@ import { sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { wakeForAttach } from '../commands/idle-sleep.ts'
 import { parseArgs } from '../lib/core/args.ts'
 import { makeLogger } from '../lib/core/log.ts'
-import { hasSession } from '../lib/system/tmux.ts'
+import { capturePane, hasSession } from '../lib/system/tmux.ts'
+import { analyzePrompt } from '../lib/bot/prompt-detect.ts'
+import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
+import { createInstanceService } from '../commands/instances.ts'
 import { type BotContext } from '../lib/bot/config.ts'
 import { attachOrStart } from '../commands/bot.ts'
 import { attachBot, inspectPrompt, sendPromptChoice, NotRunningError, NoPromptError } from '../commands/attach.ts'
@@ -87,7 +90,7 @@ const peek: Command = {
   name: 'peek',
   botVerb: true,
   startsDaemon: false,
-  help: ["  seeyourai agent peek <agent> [--answer N]  [this agent's config] print a snapshot of an agent's terminal; if it's blocked on a prompt, show it (and optionally answer)"],
+  help: ["  seeyourai agent peek <agent|clone-id> [--answer N]  [this agent's config] print a snapshot of an agent's (or a clone's) terminal; if it's blocked on a prompt, show it (and optionally answer)"],
   run: cmdPeek,
 }
 
@@ -97,6 +100,7 @@ async function cmdPeek(args: string[]): Promise<void> {
   const { positionals, values } = parseArgs(args, { valueFlags: ['answer'] })
   const name = positionals[0]
   if (!name) return cmdAttach([]) // no arg → the same bot+state listing
+  if (INSTANCE_ID_RE.test(name)) return peekClone(name)
   const ctx = await resolveBot(name)
   try {
     const { pane, info } = await inspectPrompt(ctx)
@@ -120,6 +124,18 @@ async function cmdPeek(args: string[]): Promise<void> {
     if (err instanceof NotRunningError) die(err.message)
     throw err
   }
+}
+
+// A clone's pane, read only (a clone id like i-0123abcd). Nothing is typed into it; say to it with `seeyourai job say`.
+async function peekClone(id: string): Promise<void> {
+  const inst = await createInstanceService({ home: SEEYOURAI_HOME }).get(id)
+  if (!inst) die(`no clone '${id}' on this computer`)
+  if (inst.remote) die(`clone ${id} runs on ${inst.remote.worker}; its terminal is not viewable from here`)
+  if (inst.state !== 'running' || !(await hasSession(inst.session))) die(`clone ${id} isn't running — no tmux session '${inst.session}'.`)
+  const pane = (await capturePane(inst.session)) ?? ''
+  const info = analyzePrompt(pane)
+  process.stdout.write(pane.replace(/\s+$/, '') + '\n')
+  if (info.blocked) process.stdout.write(`\n⚠️  clone ${id} is BLOCKED on a prompt: ${info.summary}\nIt fails by itself if nobody can answer it; attach to answer: tmux attach -t ${inst.session}\n`)
 }
 
 const answer: Command = {

@@ -281,7 +281,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
     // goes no further than this.
     {
-      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, workerCommands, workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) })
+      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) })
       if (r) return r
     }
     {

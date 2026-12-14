@@ -23,7 +23,7 @@ import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
 import { cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
-import { TASK_MAX, AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
+import { TASK_MAX, AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../lib/jobs/agent-package.ts'
@@ -121,6 +121,9 @@ export interface InstanceDeps {
   exclusive?: <T>(fn: () => Promise<T>) => Promise<T>
   /** Git for the brain-change notices (tests inject one). */
   git?: Git
+  /** How long a clone may sit at an idle prompt with no turn before its kickoff is typed (default 90 s), and between tries (30 s). */
+  firstTurnMs?: number
+  firstTurnRetryMs?: number
   /** How long a clone's pane may wait on a prompt before it fails (default STALL_GRACE_MS). */
   stallGraceMs?: number
   /** The version of this program, recorded on each clone as `startedOn` (default: the build's own). */
@@ -433,7 +436,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
 
     const toolServer = toolServerCommand({ runDir: dir, argv: [...selfRun(), 'internal', 'job-tools'], bridgeDir: bridge })
     const args = tool === 'claude'
-      ? instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, stopHook: stopHookSettings({ selfRun: selfRun(), bridgeDir: bridge }), ...(a.forkSession ? { forkSession: a.forkSession } : {}), model })
+      ? instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, prompt: instanceKickoff(inst), stopHook: stopHookSettings({ selfRun: selfRun(), bridgeDir: bridge }), ...(a.forkSession ? { forkSession: a.forkSession } : {}), model })
       : otherToolArgs({ tool, bin: o.bins?.[tool] ?? findHarnessBin(tool === 'antigravity' ? 'agy' : tool, (o.env ?? process.env).PATH) ?? (tool === 'antigravity' ? 'agy' : tool), model, prompt: await readFile(headerFile, 'utf8') })
     const env = instanceEnv(o.env ?? process.env, info.declared ?? {}, { home: o.home, ...(process.env.SEEYOURAI_PORT ? { port: process.env.SEEYOURAI_PORT } : {}), agentDir: info.dir, agent })
     Object.assign(env, otherToolEnv(tool))
@@ -723,6 +726,29 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     }
     return false
   }
+  /** A Claude Code clone starts its first turn from its launch prompt. If it sits at an idle prompt long after that and no turn has ever ended (its Stop hook has not named a session), the kickoff is typed in, a few times; then it fails with the reason. */
+  const firstTurn = new Map<string, { tries: number; at: number }>()
+  const FIRST_TURN_MS = o.firstTurnMs ?? 90_000
+  const FIRST_TURN_RETRY_MS = o.firstTurnRetryMs ?? 30_000
+  const FIRST_TURN_TRIES = 3
+  async function watchFirstTurn(inst: Instance): Promise<boolean> {
+    if (!inst.job || inst.sessionId || (inst.tool ?? 'claude') !== 'claude' || !tmux.free) { firstTurn.delete(inst.id); return false }
+    if (now() - inst.created < FIRST_TURN_MS) return false
+    if (!(await tmux.free(inst.session))) return false // a turn is running, or a dialog is open (the stall watchdog's)
+    const st = firstTurn.get(inst.id) ?? { tries: 0, at: 0 }
+    if (st.tries && now() - st.at < FIRST_TURN_RETRY_MS) return false
+    if (st.tries >= FIRST_TURN_TRIES) {
+      firstTurn.delete(inst.id)
+      const why = 'did not start its first turn'
+      await stallSay(inst, `Clone ${inst.id} failed: ${why}`, `Clone ${inst.id} failed: it ${why}. It sat at an empty prompt through ${FIRST_TURN_TRIES} tries to start it, so it was ended. Start it again.`)
+      await end(inst.id, { reason: why })
+      return true
+    }
+    firstTurn.set(inst.id, { tries: st.tries + 1, at: now() })
+    log(`${inst.id}: idle at its prompt with no turn yet: typing its kickoff (try ${st.tries + 1} of ${FIRST_TURN_TRIES})`)
+    await tmux.type(inst.session, instanceKickoff(inst))
+    return false
+  }
   async function tick() {
     for (const inst of await all()) {
       if (inst.state === 'ended') {
@@ -755,6 +781,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         await end(inst.id, { reason: 'its session is gone' }); continue
       }
       if (await watchStall(inst)) continue
+      if (await watchFirstTurn(inst)) continue
       let b = bridges.get(inst.id)
       if (!b) { b = bridgeRunner(join(dir, `${inst.id}.bridge`), call => handleTool(inst, call)); bridges.set(inst.id, b) }
       await b.tick()

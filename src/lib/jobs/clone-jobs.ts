@@ -62,7 +62,7 @@ export function instanceOfJob(j: Job): Instance | null {
 /** How a clone's end reason reads as a job status: its done call is done; a stall or a lost session failed; anything else was ended (cancelled). */
 export function cloneEndStatus(reason: string): { status: JobStatus; blocked: boolean } {
   if (/^done\b/.test(reason)) return { status: 'done', blocked: /blocked/.test(reason) }
-  if (/^stalled on\b|session is gone/.test(reason)) return { status: 'failed', blocked: false }
+  if (/^stalled on\b|session is gone|did not start/.test(reason)) return { status: 'failed', blocked: false }
   return { status: 'cancelled', blocked: false }
 }
 

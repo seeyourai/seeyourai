@@ -697,3 +697,55 @@ describe('a clone started on an older version (SYA-736)', () => {
     expect((await f.svc.get(r.instance.id))?.state).toBe('ended')
   })
 })
+
+describe('the first turn of a local clone', () => {
+  test('the task goes in as the launch prompt, after `--`, so nothing is typed', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const argv = r.command
+    const dd = argv.lastIndexOf('--')
+    expect(argv[dd + 1]).toContain('your task is at the end of your instructions')
+    expect(argv.length).toBe(dd + 2)
+    expect(argv.indexOf('--append-system-prompt-file')).toBeLessThan(dd)
+    expect(f.tmux.typed).toEqual([])
+  })
+
+  test('a clone idle at an empty prompt gets its kickoff typed, then fails with the reason after three tries', async () => {
+    const tmux = fakeTmux() as Fake & { free: (s: string) => Promise<boolean> }
+    tmux.free = async () => true
+    const f = await fixture({ tmux })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    await f.svc.tick()
+    expect(tmux.typed).toEqual([]) // too young
+    f.advance(91_000)
+    await f.svc.tick()
+    expect(tmux.typed.length).toBe(1)
+    await f.svc.tick()
+    expect(tmux.typed.length).toBe(1) // not again within the retry gap
+    for (let k = 0; k < 2; k++) { f.advance(31_000); await f.svc.tick() }
+    expect(tmux.typed.length).toBe(3)
+    expect((await f.svc.get(r.instance.id))?.state).toBe('running')
+    f.advance(31_000)
+    await f.svc.tick()
+    const end = await f.svc.get(r.instance.id)
+    expect(end).toMatchObject({ state: 'ended', endReason: 'did not start its first turn' })
+    expect(tmux.sessions.has(r.instance.session)).toBe(false)
+    expect((await readThread(f.home, 'helperbot', r.instance.thread)).map(m => m.text).join('\n')).toContain('did not start its first turn')
+    expect(JSON.parse(await readFile(join(f.home, 'jobs', `${r.instance.job}.json`), 'utf8')).status).toBe('failed')
+  })
+
+  test('a clone that is working, or has already finished a turn, is left alone', async () => {
+    const tmux = fakeTmux() as Fake & { free: (s: string) => Promise<boolean> }
+    tmux.free = async () => false
+    const f = await fixture({ tmux })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    f.advance(200_000)
+    await f.svc.tick()
+    expect(tmux.typed).toEqual([])
+    expect((await f.svc.get(r.instance.id))?.state).toBe('running')
+  })
+})

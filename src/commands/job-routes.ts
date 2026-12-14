@@ -148,6 +148,8 @@ export interface JobRouteOpts {
   localBrowser?: () => Promise<boolean>
   /** This computer's release version, to leave out workers behind it; tests pass a fake. Absent = read the build. */
   localVersion?: () => string | null
+  /** This computer's clones (commands/instances.ts): `job say` on a clone job types into its pane, as the dashboard thread does. */
+  instances?: { say(id: string, from: string, text: string): Promise<boolean> }
   /** Builds the agent package for a job start. Tests can pause the build. */
   buildPackage?: typeof buildAgentPackage
 }
@@ -814,6 +816,12 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       // copy of an agent). A question the job is waiting on is answered through the same plumbing as `job answer`.
       const open = (job.questions ?? []).some(q => q.answer === undefined)
       if (isFinal(job.status) || job.cancelRequested) return no(`${job.id} has ended`, 409)
+      // A clone on this computer: typed into its pane when it is free, held until it is (the same path as its thread).
+      if (job.clone && o.instances) {
+        if (job.turnDone) return no(`${job.id} has finished its turn: it reads no more messages (it ends in a moment)`, 409)
+        const sent = await o.instances.say(job.clone.id, who.by, text)
+        return sent ? Response.json({ job: jobView(job), delivered: true }, nostore) : no('the clone is not running or its terminal could not be typed into: try again in a moment', 409)
+      }
       const canTake = job.instance || job.steerable || (job.status === 'queued' && job.worker !== LOCAL_WORKER && (job.harness ?? 'claude') === 'claude' && job.runner !== 'agent-sdk')
       if (!canTake && !open) return no(`${job.id} cannot take a message while it runs: ${job.worker === LOCAL_WORKER ? 'jobs on this computer have no inbox' : job.runner === 'agent-sdk' ? 'the Agent SDK runner has no inbox' : (job.harness ?? 'claude') !== 'claude' ? `${job.harness} jobs have no inbox` : 'its worker is too old to read one (update it)'}. Cancel it and run it again with the new words (seeyourai job cancel ${job.id})`, 409)
       if (canTake) {
