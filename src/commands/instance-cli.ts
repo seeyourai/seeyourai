@@ -153,6 +153,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       out(`  thread:  ${rr.instance.thread} (the agent's chat in the dashboard)`)
       if (rr.instance.card) out(`  card:    ${rr.instance.card.id}`)
       if (rr.instance.repo) out(`  repo:    ${rr.instance.repo}${rr.instance.ref ? ` @ ${rr.instance.ref}` : ''} (its commits come back when it ends: seeyourai job fetch ${rr.instance.job || rr.instance.remote?.job || '<job>'})`)
+      out(`When your owner decides something in your chat that touches its task, pass it on: seeyourai job say ${rr.instance.id} "Decision: ..."${rr.instance.card ? ` and seeyourai board note ${rr.instance.card.id} "Decision: ..."` : ''}`)
       out(`End it with: seeyourai instance end ${rr.instance.id} (it stops on ${on} within a poll). Steer it: seeyourai job say ${rr.instance.id} "..."`)
       return 0
     }
@@ -169,6 +170,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     out(`  thread:  ${i.thread} (the agent's chat in the dashboard)`)
     if (i.card) out(`  card:    ${i.card.id}`)
     out(`  pane:    tmux attach -t ${i.session}`)
+    out(`When your owner decides something in your chat that touches its task, pass it on: seeyourai job say ${i.id} "Decision: ..."${i.card ? ` and seeyourai board note ${i.card.id} "Decision: ..."` : ''}`)
     out('Its tools (ask, propose, note, link, done) are answered by the dashboard service: keep it running.')
     return 0
   }

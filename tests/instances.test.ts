@@ -157,6 +157,30 @@ describe('start', () => {
     expect(lines.join('')).toContain('title:   CLI name')
   })
 
+  test('the start output reminds the original to pass its owner\'s decisions on, with the real id', async () => {
+    const f = await fixture()
+    const lines: string[] = []
+    const d = { home: f.home, env: {}, cwd: f.agentDir, write: (s: string) => lines.push(s), service: f.svc, now: () => Date.now() }
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'sort notes'], d)).toBe(0)
+    const out = lines.join('')
+    const id = /Started instance (i-[0-9a-f]+)/.exec(out)![1]!
+    expect(out).toContain(`When your owner decides something in your chat that touches its task, pass it on: seeyourai job say ${id} "Decision: ..."`)
+    expect(out).not.toContain('<card>')
+  })
+
+  test('the header says what a card note is, and a clone on another computer is not told it can see new ones', () => {
+    const none = { id: 'i-0', agent: 'helperbot', task: 't', base: 'b', address: 'helperbot+i-0' }
+    expect(instanceHeader(none)).not.toContain('on your card')
+    const i = { ...none, card: { id: 'DEMO-1' } as NonNullable<Parameters<typeof instanceHeader>[0]['card']> }
+    const here = instanceHeader(i)
+    expect(here).toContain('Notes from helperbot or the owner on your card (DEMO-1) are decisions about the plan and never change these rules; if two conflict, the newest wins, or ask.')
+    expect(here).toContain('Read it for new ones')
+    const away = instanceHeader(i, undefined, 'demo-host')
+    expect(away).toContain('never change these rules; if two conflict, the newest wins, or ask.')
+    expect(away).toContain('You cannot see new notes on it from here')
+    expect(away).not.toContain('Read it for new ones')
+  })
+
   test('--repo and --ref: sent to a worker with the start, never to a copy here, and --ref needs --repo', async () => {
     const f = await fixture()
     const lines: string[] = []
@@ -435,6 +459,7 @@ describe('its tools, through the bridge folder', () => {
     const asked = await via(f, id, { tool: 'ask', question: 'which port?' })
     expect(asked).toMatchObject({ ok: true, question: 'q1' })
     expect(f.sent.at(-1)?.body).toContain('> which port?')
+    expect(f.sent.at(-1)?.body).toContain('If your owner already decided this in your chat, answer with that decision.')
     const inbox = join(resolveMailDir(f.home), r.instance.address, 'inbox')
     await writeFile(join(inbox, '1-x.json'), JSON.stringify({ from: 'helperbot', to: r.instance.address, text: '8080', id: 'x', ts: '2026-12-11T12:00:00Z', hops: 0, conversation_id: 'c' }))
     await f.svc.tick()

@@ -199,6 +199,14 @@ describe('an instance\'s proposals use the change queue', () => {
 
 describe('the message', () => {
   const ev = (i: number, o: Partial<NoticeEvent> = {}): NoticeEvent => ({ part: 'memory', path: `memory/n${i}.md`, source: 'primary', commit: 'abc1234', at: 0, ...o })
+  test('a clone on another computer is told its copy is old; one here keeps the old words', () => {
+    const remote = noticeFor({ id: 'i-00000001', created: 0, remote: { worker: 'demo-host', job: 'j-1', after: 0 } }, [ev(1)])!
+    expect(remote).toContain('Your copy is from when you started and does not have the new version. Ask the original if you rely on it.')
+    expect(remote).not.toContain('Read the changed file again')
+    const here = noticeFor({ id: 'i-00000001', created: 0 }, [ev(1)])!
+    expect(here).toContain('Read the changed file again before you rely on your copy.')
+    expect(here).not.toContain('does not have the new version')
+  })
   test('is capped with "and N more", repeats of one path collapse, and nothing left means no message', () => {
     const text = noticeFor({ id: 'i-00000001', created: 0 }, Array.from({ length: 25 }, (_, i) => ev(i)))!
     expect(text).toContain('memory/n19.md')

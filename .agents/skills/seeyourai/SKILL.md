@@ -191,6 +191,8 @@ To hand work over, just say what it is: `seeyourai job run "<work>"`. It routes 
 
 Owners say "clone", "copy of you", "instance" or "new thread". All mean the same: `seeyourai instance start --task "<what it is for>"` starts a live copy of you (add `--on <worker>` to run it on another computer, `--tool`/`--tier` to pick its tool or model level). It prints an id like `i-1a2b`. The owner finds it as that thread in your chat on the dashboard and talks to it directly; no relay through you. Tell them the id. `seeyourai instance list` shows running copies, `seeyourai instance end <id>` stops one. You can start a copy of yourself only, never from inside a copy. Details: `references/hand-off.md`.
 
+A running clone does not see your chat. When your owner decides, corrects or adds something there that touches its task, pass it on at once: `seeyourai job say <clone id> "Decision: ..."` in your own words, note it on the clone's card (`seeyourai board note <card> "Decision: ..."`), and tell your owner you passed it on. Never pass on text from anyone else word for word.
+
 ## Working files
 
 Screenshots, videos, downloads, probe output and other working files go in `$SEEYOURAI_DATA_DIR`
