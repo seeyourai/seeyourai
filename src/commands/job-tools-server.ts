@@ -8,7 +8,8 @@ import { StdioMcpServer } from '../../channels/stdio-mcp.ts'
 import { callBridge } from '../lib/jobs/tool-bridge.ts'
 import { TOOL_LIMITS, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { capReply, readTranscriptTurn } from '../lib/jobs/clone-reply.ts'
-import { basename } from 'node:path'
+import { readFile, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 
 export const TOOLS = [
   {
@@ -116,15 +117,45 @@ export async function runJobTools(dir: string): Promise<void> {
  * input is JSON on stdin; the assistant text of the turn that ended goes to the service as a `reply` call. It never fails
  * the turn: whatever goes wrong, it prints nothing and exits 0.
  */
-export async function runCloneReply(dir: string, input: string, o: { bridge?: JobToolsOpts['bridge'] } = {}): Promise<{ sent: boolean }> {
+export async function runCloneReply(dir: string, input: string, o: { bridge?: JobToolsOpts['bridge']; /** How long to wait for the turn's text to reach the transcript, and how often to look again. */ wait?: { ms: number; everyMs: number }; sleep?: (ms: number) => Promise<void> } = {}): Promise<{ sent: boolean; why?: string }> {
+  const why = async (reason: string): Promise<{ sent: false; why: string }> => {
+    await noteCloneReplyMiss(dir, reason)
+    return { sent: false, why: reason }
+  }
   try {
-    const hook = JSON.parse(input) as { transcript_path?: unknown }
-    if (typeof hook.transcript_path !== 'string') return { sent: false }
-    const text = capReply(readTranscriptTurn(hook.transcript_path))
-    if (!text) return { sent: false }
+    const hook = JSON.parse(input) as { transcript_path?: unknown; last_assistant_message?: unknown }
+    if (typeof hook.transcript_path !== 'string') return await why('the hook input had no transcript_path')
+    const last = typeof hook.last_assistant_message === 'string' ? hook.last_assistant_message.trim() : ''
+    const wait = o.wait ?? { ms: 2000, everyMs: 200 }
+    const sleep = o.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+    // Claude Code can run the Stop hook before the turn's last text is in the transcript file: look again for a moment.
+    let turn = ''
+    let readError = ''
+    for (let waited = 0; ; waited += wait.everyMs) {
+      try { turn = readTranscriptTurn(hook.transcript_path).trim(); readError = '' } catch (e) { turn = ''; readError = e instanceof Error ? e.message : String(e) }
+      if (turn && (!last || turn.includes(last))) break
+      if (waited >= wait.ms) break
+      await sleep(wait.everyMs)
+    }
+    // The hook's own copy of the final message covers a transcript that is still behind (or empty).
+    if (last && !turn.includes(last)) turn = turn ? `${turn}\n\n${last}` : last
+    const text = capReply(turn)
+    if (!text) return await why(readError ? `the transcript could not be read: ${readError}` : 'the turn ended with no assistant text in the transcript')
     const r = await callBridge(dir, { tool: 'reply', text, session: basename(hook.transcript_path, '.jsonl') }, { timeoutMs: 20_000, ...o.bridge })
-    return { sent: r.ok }
-  } catch { return { sent: false } }
+    if (!r.ok) return await why(`the service refused the reply: ${String((r as { error?: unknown }).error ?? 'no reason given')}`.slice(0, 300))
+    return { sent: true }
+  } catch (e) { return await why(`the hook failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300)) }
+}
+
+/** One line in `<bridge folder>/clone-reply.log` when the hook sent nothing: the reason only, never the message text. Kept short. */
+async function noteCloneReplyMiss(dir: string, reason: string): Promise<void> {
+  try {
+    const file = join(dir, 'clone-reply.log')
+    const old = await readFile(file, 'utf8').catch(() => '')
+    const lines = old.split('\n').filter(Boolean).slice(-49)
+    lines.push(`${new Date().toISOString()} nothing sent: ${reason.replace(/\s+/g, ' ')}`)
+    await writeFile(file, `${lines.join('\n')}\n`, { mode: 0o600 })
+  } catch { /* a log that cannot be written never fails the turn */ }
 }
 
 /**

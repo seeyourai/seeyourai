@@ -25,7 +25,8 @@ const blocksOf = (content: unknown): Block[] => (Array.isArray(content) ? conten
 
 /** Is this transcript line a message the person typed (a user line that is not only tool results)? */
 function isTyped(line: Record<string, unknown>): boolean {
-  if (line.type !== 'user' || line.isSidechain === true) return false
+  // isMeta lines are context Claude Code added itself (hook output, caveats), not something the person typed.
+  if (line.type !== 'user' || line.isSidechain === true || line.isMeta === true) return false
   const content = (line.message as { content?: unknown } | undefined)?.content
   if (typeof content === 'string') return content.trim() !== ''
   return blocksOf(content).some(b => b.type !== 'tool_result')
