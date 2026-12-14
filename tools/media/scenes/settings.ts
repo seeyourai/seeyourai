@@ -130,7 +130,7 @@ export const scenes: Scene[] = [
   {
     name: 'settings-picture-phone', file: 'settings-picture-phone.webp', about: "An agent's Settings on a phone: the Picture section, then This agent", stage: 'settings',
     shoot: env => takeShot(env, {
-      path: '/bot/alphabot/settings', size: [390, 1960], scale: 1, clock: 'paused', motion: 'reduce',
+      path: '/bot/alphabot/settings', size: [390, 2300], scale: 1, clock: 'paused', motion: 'reduce',
       answer: harnessAnswer,
       ready: pictureOnPhone,
     }),

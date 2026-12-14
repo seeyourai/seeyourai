@@ -93,3 +93,31 @@ export function avatarTiles(o: { bot: string; own: boolean; avatarChosen: boolea
 /** The question asked before a bot's own model is taken off (it is kept aside, never deleted). */
 export const removeOwnPrompt = (bot: string): string =>
   `Remove ${bot}'s own model? ${bot} wears Eye-bot again, here and on the Talk page. The file is kept in its folder as avatar.vrm.bak.`
+
+// "Let it choose": the picker asks the agent to pick its own picture, in one ordinary chat message.
+
+/** The words sent. Plain: the agent looks, sets it with its own command, and says why. */
+export const letItChooseMessage = (): string =>
+  'Please pick a picture that fits you. Look at what you can choose with `seeyourai picture options`, set it with `seeyourai picture set` (--emoji E --color C, or --letters AB --color C, or --avatar ID), then tell me in one line why you chose it.'
+
+export type ChooseState =
+  | { kind: 'ready' }
+  /** Not sent: it is not running. An agent that is asleep can be asked: the message wakes it. */
+  | { kind: 'unavailable'; why: string }
+  | { kind: 'asked'; text: string }
+  | { kind: 'chose'; text: string }
+
+/** How long one ask holds the button: an agent that keeps the picture it has changes nothing we could see. */
+export const ASK_HOLD_MS = 2 * 60_000
+
+/**
+ * What the button area shows. `askedFrom` is the picture setting when it was asked (null: not asked); a different
+ * one now means the agent chose.
+ */
+export function chooseState(o: { bot: string; running: boolean; askedFrom: string | null; current: string }): ChooseState {
+  if (o.askedFrom !== null) {
+    return o.current !== o.askedFrom ? { kind: 'chose', text: `${o.bot} chose its picture.` } : { kind: 'asked', text: `Asked ${o.bot} to choose. Its answer comes in the chat.` }
+  }
+  if (!o.running) return { kind: 'unavailable', why: `${o.bot} is stopped. Start it first, then ask.` }
+  return { kind: 'ready' }
+}

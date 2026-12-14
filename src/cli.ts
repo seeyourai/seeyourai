@@ -27,6 +27,7 @@ import { appCommands } from './cli/apps.ts'
 import { planCommands } from './cli/plan.ts'
 import { machineCommands } from './cli/machine.ts'
 import { ownResponsibilityCommands } from './cli/own-responsibility-cli.ts'
+import { pictureCommands } from './cli/picture-cli.ts'
 import { workerCommands } from './cli/workers.ts'
 import { memoryInboxCommands } from './cli/memory-inbox.ts'
 import { browserCommands } from './cli/browser.ts'
@@ -62,6 +63,7 @@ export const COMMANDS: readonly Command[] = [
   ...planCommands,
   ...machineCommands,
   ...ownResponsibilityCommands,
+  ...pictureCommands,
   ...workerCommands,
   ...memoryInboxCommands,
   ...browserCommands,
@@ -83,7 +85,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Getting started', ['setup', 'doctor', 'delivery', 'speech']],
   ['Agents: seeyourai agent <verb>', ['list', 'new', 'add', 'remove', 'start', 'wake', 'sleep', 'stop', 'service', 'restart', 'run', 'launch', 'attach', 'peek', 'answer', 'logs', 'status', 'brain-check', 'info', 'config', 'rename', 'rename-id', 'lead', 'provider', 'permissions', 'billing', 'access', 'alias']],
   ['The lead agent: seeyourai fleet <verb>', ['fleet']],
-  ['Talking to agents', ['chat', 'message']],
+  ['Talking to agents', ['chat', 'message', 'picture']],
   ['Schedules and journal', ['schedule', 'schedules', 'journal']],
   ['The board: seeyourai board <verb>', ['board', 'boards']],
   ['Skills library: seeyourai skills <verb>', ['skills']],
