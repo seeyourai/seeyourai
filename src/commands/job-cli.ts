@@ -110,6 +110,7 @@ export function eventLine(e: JobEvent): string {
     case 'link': return cleanText(`[link] ${e.url}${e.label ? ` (${e.label})` : ''}`)
     case 'tool': return cleanText(`[tool] ${e.text}`)
     case 'error': return cleanText(`[error] ${e.text}`)
+    case 'limit': return '[plan limit]'
     default: return cleanText(e.text)
   }
 }

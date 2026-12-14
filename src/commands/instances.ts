@@ -57,6 +57,10 @@ import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { NOTE_EVERY_MS } from '../lib/jobs/job-card.ts'
 import { paneFree } from '../lib/bot/pane-free.ts'
 import { paneActivity, readEventsTail, remoteActivity, type CloneActivity, type EventsTail } from '../lib/jobs/clone-activity.ts'
+import { cloneTurn, limitState } from '../lib/jobs/clone-limit.ts'
+import { limitThreadLine, type CloneLimit } from '../lib/jobs/clone-limit-words.ts'
+import type { AssistantTurn } from '../lib/claude/auth-health.ts'
+import { exhaustedPlanReset, planLimits } from '../lib/claude/plan-limits.ts'
 import { createJobMail, type JobMail } from './job-mail.ts'
 import { cloneJobFile, cloneJobReader, instanceOfJob, newCloneJob, withInstance } from '../lib/jobs/clone-jobs.ts'
 import { createTmuxLauncher } from '../lib/jobs/launcher.ts'
@@ -129,6 +133,10 @@ export interface InstanceDeps {
   stallGraceMs?: number
   /** Reads a clone job's events file for its liveness (tests inject one): its change time and the kind of its newest event. */
   eventsTail?: (path: string) => Promise<EventsTail | null>
+  /** A local clone's newest assistant turn, from its own session transcript (tests inject one); null = unknown. */
+  turnOf?: (cwd: string, sessionId: string) => AssistantTurn | null
+  /** When the plan window a failed turn hit resets (ms); null = not known (default: this computer's plan meter). */
+  planReset?: (failedAt: string) => Promise<number | null>
   /** The version of this program, recorded on each clone as `startedOn` (default: the build's own). */
   version?: () => string
   log?: (line: string) => void
@@ -168,6 +176,13 @@ async function defaultBrainHead(dir: string): Promise<string> {
   return r.code === 0 && /^[0-9a-f]{7,64}$/.test(r.stdout) ? r.stdout : 'unknown'
 }
 
+/** The reset of the exhausted window on this computer's plan meter (null: not known, or the meter cannot be read). */
+async function defaultPlanReset(failedAt: string): Promise<number | null> {
+  const iso = exhaustedPlanReset(await planLimits(), failedAt)
+  const ms = iso ? Date.parse(iso) : NaN
+  return Number.isFinite(ms) ? ms : null
+}
+
 export function createInstanceService(o: InstanceDeps): InstanceService {
   const dir = dirOf(o.home)
   const version = o.version ?? (() => assets().build()?.version ?? repoVersion(assets().root()).version)
@@ -179,6 +194,10 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   const file = (id: string) => join(dir, `${id}.json`)
   const activityCache = new Map<string, { at: number; value: CloneActivity }>()
   const ACTIVITY_CACHE_MS = 3000
+  /** Clones whose newest turn failed with the plan-limit error, and the limit window already said in their thread. Kept in memory: a restart of this program may say it once more. */
+  const limited = new Map<string, CloneLimit & { said?: string; looked?: number }>()
+  const LIMIT_LOOK_MS = 10_000
+  const LIMIT_RESET_RETRY_MS = 5 * 60_000
   const bridges = new Map<string, ReturnType<typeof bridgeRunner>>()
   /** The last note each clone wrote, so a reply that is only that note is not posted twice. */
   const lastNote = new Map<string, string>()
@@ -647,6 +666,51 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     }
   }
 
+  /** What a batch of a worker clone's events says of its plan limit: a limit event blocks it (one line in its thread per window), any word after the newest one clears it. */
+  async function noteLimitEvents(inst: Instance, events: readonly { type: string; resetsAt?: number }[]): Promise<void> {
+    let at = -1
+    events.forEach((ev, n) => { if (ev.type === 'limit') at = n })
+    const spoke = events.slice(at + 1).some(ev => ev.type === 'progress' || ev.type === 'note' || ev.type === 'text')
+    if (at >= 0 && !spoke) {
+      const ev = events[at]!
+      await markLimited(inst, { since: now(), ...(typeof ev.resetsAt === 'number' ? { resetsAt: ev.resetsAt } : {}) })
+    } else if (spoke) limited.delete(inst.id)
+  }
+
+  /** Mark a clone blocked and say so once per limit window (the reset time, or one for a window with none known), never again until it has answered. */
+  async function markLimited(inst: Instance, l: CloneLimit): Promise<void> {
+    const prev = limited.get(inst.id)
+    const next = { ...prev, since: prev?.since ?? l.since, ...(l.resetsAt !== undefined ? { resetsAt: l.resetsAt } : {}) }
+    limited.set(inst.id, next)
+    const key = String(next.resetsAt ?? 'window')
+    const said = next.said
+    next.said = key
+    // Said already for this window; learning its reset time later is not a new window.
+    if (said === key || said === 'window') return
+    await say1(inst, limitThreadLine(next, now(), { canRestart: !inst.remote }))
+  }
+
+  /** A local clone: is its newest turn the plan-limit error? Looked at every few seconds, from its own session's transcript. */
+  async function watchLimit(inst: Instance): Promise<void> {
+    if ((inst.tool ?? 'claude') !== 'claude' || !inst.sessionId || !FORK_ID_RE.test(inst.sessionId)) return
+    const prev = limited.get(inst.id)
+    if (prev?.looked !== undefined && now() - prev.looked < LIMIT_LOOK_MS) return
+    const info = await botInfo(inst.agent).catch(() => null)
+    if (!info) return
+    const turn = (o.turnOf ?? ((c, s) => cloneTurn(c, s)))(info.dir, inst.sessionId)
+    const state = limitState(turn)
+    if (state === 'ok') { limited.delete(inst.id); return }
+    if (state !== 'limited' || !turn) { if (prev) prev.looked = now(); return }
+    let resetsAt = prev?.resetsAt
+    if (resetsAt === undefined && (prev?.looked === undefined || now() - prev.looked >= LIMIT_RESET_RETRY_MS)) {
+      resetsAt = (await (o.planReset ?? defaultPlanReset)(turn.ts).catch(() => null)) ?? undefined
+    }
+    const since = Date.parse(turn.ts)
+    await markLimited(inst, { since: Number.isFinite(since) ? since : now(), ...(resetsAt !== undefined ? { resetsAt } : {}) })
+    const cur = limited.get(inst.id)
+    if (cur) cur.looked = now()
+  }
+
   /** Bring the job's words to the thread and its notes to the card. `drain` keeps going until none is left. */
   async function pullEvents(inst: Instance, job: Job, jobs: InstanceJobs, drain = false): Promise<void> {
     for (let round = 0; round < (drain ? 200 : 1); round++) {
@@ -676,6 +740,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         else if (ev.type === 'link') await cardAct(inst, { action: 'link', id: inst.card?.id ?? '', url: ev.url, label: ev.label ?? `instance ${inst.id}` })
         else if (ev.type === 'error') await say1(inst, `Error: ${ev.text.slice(0, 500)}`)
       }
+      await noteLimitEvents(inst, take)
       let due: string | null = null
       await serial(async () => {
         const fresh = await read(inst.id)
@@ -759,7 +824,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   async function tick() {
     for (const inst of await all()) {
       if (inst.state === 'ended') {
-        bridges.delete(inst.id)
+        bridges.delete(inst.id); limited.delete(inst.id)
         stalls.delete(inst.id); stallSaid.delete(inst.id)
         if (cleaned.has(inst.id)) continue
         if (!reaped.has(inst.id)) {
@@ -789,6 +854,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       }
       if (await watchStall(inst)) continue
       if (await watchFirstTurn(inst)) continue
+      await watchLimit(inst).catch(e => log(`${inst.id}: plan limit check: ${e instanceof Error ? e.message : String(e)}`))
       let b = bridges.get(inst.id)
       if (!b) { b = bridgeRunner(join(dir, `${inst.id}.bridge`), call => handleTool(inst, call)); bridges.set(inst.id, b) }
       await b.tick()
@@ -966,6 +1032,9 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         if (i.remote) value = i.remote.job ? remoteActivity(await (o.eventsTail ?? readEventsTail)(join(jobsDir(o.home), `${i.remote.job}.events.jsonl`)), t) : {}
         else if (tmux.capture && (await tmux.has(i.session))) value = paneActivity(await tmux.capture(i.session))
       } catch { value = {} }
+      const lim = limited.get(i.id)
+      // Past its reset it can answer again, even before it is asked to.
+      if (lim && !(lim.resetsAt !== undefined && lim.resetsAt <= t)) value = { ...value, planLimit: lim.resetsAt !== undefined ? { resetsAt: lim.resetsAt } : {} }
       activityCache.set(i.id, { at: t, value })
       if (activityCache.size > 200) for (const [k, v] of activityCache) if (t - v.at >= ACTIVITY_CACHE_MS) activityCache.delete(k)
       return value

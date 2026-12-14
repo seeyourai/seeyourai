@@ -18,6 +18,9 @@ const INSTANCES = {
 // The same clones after an update: the first started on an older version, so its chat says so, with a Restart.
 const INSTANCES_UPDATED = { ...INSTANCES, version: '2026.12.9', instances: INSTANCES.instances.map((i, n) => (n === 0 ? { ...i, startedOn: '2026.12.4' } : i)) }
 
+// The first clone's login is out of plan: its row and its chat say so, with the reset time and a Restart.
+const INSTANCES_LIMITED = { ...INSTANCES, instances: INSTANCES.instances.map((i, n) => (n === 0 ? { ...i, planLimit: { resetsAt: NOW + 4 * 3_600_000 } } : i)) }
+
 const ARCHIVED = {
   isOwner: true, now: NOW,
   instances: [
@@ -105,6 +108,18 @@ export const scenes: Scene[] = [
       ] },
     },
   }),
+  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-limit-${kind}`, `A clone whose login is out of plan (${kind}): its status line says it is blocked and when the limit resets, with a Restart that uses the login this computer has now`, 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [...size],
+    ready: `!!document.querySelector('[data-testid="clone-limit-restart"]') && document.body.innerText.includes('sunny beds')`,
+    answer: {
+      '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES_LIMITED,
+      '**/api/chat/helperbot/threads/i-3f9a1c20*': { messages: [
+        { id: 'c1', direction: 'out', ts: '2026-12-02T14:42:00Z', text: 'The two sunny beds by the fence take the Roma plants.' },
+        { id: 'c2', direction: 'in', ts: '2026-12-02T14:47:00Z', text: 'And the third bed?' },
+        { id: 'c3', direction: 'out', ts: '2026-12-02T14:48:00Z', text: 'This clone is blocked by a plan limit: its Claude login is out of plan, so it cannot answer. The limit resets Dec 2, 6:53 PM. Restart it to use the login this computer has now; it continues from its session.' },
+      ] },
+    },
+  })),
   ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-thread-sides-${kind}`, `A clone's thread with three parties (${kind}): the owner and the clone as normal bubbles, and the clone and its original (helperbot) as compact neutral dashed rows, "Asked helperbot" and "helperbot answered", the clone's bubble with a clone pill, a quiet progress note, and the clone's reply after`, 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [...size],
     ready: `!!document.querySelector('[data-testid="clone-task"]') && document.querySelectorAll('[data-testid="clone-side-row"]').length === 3 && !!document.querySelector('[data-testid="clone-avatar"]')`,

@@ -534,6 +534,25 @@ describe('events reach the instance in full, with the job card rules', () => {
     expect(thread).toContain('looked like it held a secret')
   })
 
+  test('a worker clone out of plan is marked and told plainly, without offering a restart it cannot have, and clears when it speaks', async () => {
+    const p = await primary()
+    const r = await p.svc.start({ agent: 'helperbot', task: 'sort notes', on: 'worker-box' } as never)
+    if (!r.ok) throw new Error(r.error)
+    const c = (await p.jobs.claimNext('worker-box', 0, 1, NEW))!
+    const limit = async () => { p.advance(5_000); return (await p.svc.activity((await p.svc.get(r.instance.id))!)).planLimit }
+    await p.jobs.report(c.job.id, 'worker-box', c.jobKey, 1, [{ type: 'progress', text: 'You have hit a limit' }, { type: 'limit' }])
+    await p.svc.tick()
+    expect(await limit()).toEqual({})
+    const said = (await readThread(p.home, 'helperbot', r.instance.thread)).filter(m => m.text.includes('blocked by a plan limit'))
+    expect(said).toHaveLength(1)
+    expect(said[0]!.text).toContain('cannot be restarted from here')
+    expect(said[0]!.text).not.toContain('Restart it')
+    // A limit and then its own words in one batch: it is answering again.
+    await p.jobs.report(c.job.id, 'worker-box', c.jobKey, 2, [{ type: 'limit' }, { type: 'progress', text: 'Back to work' }])
+    await p.svc.tick()
+    expect(await limit()).toBeUndefined()
+  })
+
   test('a remote clone\'s message keeps its line breaks, lists and table, and a long one is not cut at the old cap', async () => {
     const p = await primary()
     const r = await p.svc.start({ agent: 'helperbot', task: 'sort notes', on: 'worker-box' } as never)

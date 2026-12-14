@@ -41,6 +41,8 @@ export function parseStreamLine(line: string): StreamLine {
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) events.push({ type: 'progress', text: say(b.text) })
       if (b.type === 'tool_use' && typeof b.name === 'string') events.push({ type: 'tool', text: b.name.slice(0, 80) })
     }
+    // The same structure as an agent's transcript (auth-health.ts): the error field, never the words of the notice. Last, so any later words clear it.
+    if (o.error === 'rate_limit') events.push({ type: 'limit' })
     return events.length ? { kind: 'events', events } : { kind: 'none' }
   }
   if (o.type === 'result') {

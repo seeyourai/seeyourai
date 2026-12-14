@@ -77,6 +77,12 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
               <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void restart()} data-testid="clone-restart">{busy ? '…' : 'Restart'}</Button>
             </p>
           )}
+          {clone?.planLimit && owner && !clone.on && (
+            <p className="m-0 mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="clone-limit">
+              A restart uses the login this computer has now and continues from its session.
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void restart()} data-testid="clone-limit-restart">{busy ? '…' : 'Restart'}</Button>
+            </p>
+          )}
           {error && !ending && <ErrorBox error={error} />}
           {clone && <p className="m-0 mt-0.5 truncate text-sm font-medium" data-testid="clone-title" title={cloneTitle(clone)}>{cloneTitle(clone)}</p>}
           {clone && clone.task.trim() && cloneTitle(clone) !== clone.task.trim() && (

@@ -25,6 +25,7 @@ import { staleCloneLine } from '../src/lib/jobs/instance-version.ts'
 import { instanceRoutes } from '../src/commands/instance-routes.ts'
 import { runInstanceCli } from '../src/commands/instance-cli.ts'
 import { createInstanceService, realInstanceTmux, type InstanceService, type InstanceTmux } from '../src/commands/instances.ts'
+import type { AssistantTurn } from '../src/lib/claude/auth-health.ts'
 import { readThread } from '../src/commands/chat.ts'
 import { readInbox, resolveMailDir } from '../src/commands/mail.ts'
 import type { JobMail } from '../src/commands/job-mail.ts'
@@ -48,7 +49,7 @@ const fakeTmux = (failStart = false): Fake => {
   }
 }
 
-async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail; version?: string } = {}) {
+async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail; version?: string; turn?: { current: AssistantTurn | null }; reset?: number | null } = {}) {
   const home = await temp()
   const agentDir = join(home, 'agents', 'helperbot')
   await mkdir(join(agentDir, 'backlog'), { recursive: true })
@@ -63,8 +64,9 @@ async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail; version?: strin
     newId: () => `i-${(++n).toString(16).padStart(8, '0')}`,
     botInfo: async a => (a === 'helperbot' ? { dir: agentDir, botCmd: BOT_CMD } : null),
     brainHead: async () => '3b18e42c0ffee',
+    ...(o.turn ? { turnOf: () => o.turn!.current, planReset: async () => o.reset ?? null } : {}),
   })
-  return { home, agentDir, svc, tmux, sent, advance: (ms: number) => { clock += ms } }
+  return { home, agentDir, svc, tmux, sent, now: () => clock, advance: (ms: number) => { clock += ms } }
 }
 
 describe('start', () => {
@@ -827,5 +829,81 @@ describe('the first turn of a local clone', () => {
     await f.svc.tick()
     expect(tmux.typed).toEqual([])
     expect((await f.svc.get(r.instance.id))?.state).toBe('running')
+  })
+})
+
+describe('a clone on a used-up login', () => {
+  const SID = '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d'
+  async function limitedClone(turn: { current: AssistantTurn | null }, reset: number | null) {
+    const f = await fixture({ turn, reset })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    const jobFile = join(f.home, 'jobs', `${r.instance.job}.json`)
+    const job = JSON.parse(await readFile(jobFile, 'utf8'))
+    job.clone.sessionId = SID
+    await writeFile(jobFile, JSON.stringify(job))
+    const text = async () => (await readThread(f.home, 'helperbot', r.instance.thread)).map(m => m.text)
+    return { f, id: r.instance.id, text, inst: () => f.svc.get(r.instance.id) as Promise<NonNullable<Awaited<ReturnType<typeof f.svc.get>>>> }
+  }
+  const failed = (error: string | null): AssistantTurn => ({ ts: '2026-12-11T12:00:00Z', error, text: "You've hit your weekly limit" })
+
+  test('is marked blocked with the reset time, says so once in its thread, and clears when it answers', async () => {
+    const turn = { current: failed('rate_limit') }
+    const reset = Date.parse('2026-12-14T15:00:00Z')
+    const { f, id, text, inst } = await limitedClone(turn, reset)
+    await f.svc.tick()
+    const a = await f.svc.activity((await inst())!)
+    expect(a.planLimit).toEqual({ resetsAt: reset })
+    const said = () => text().then(t => t.filter(x => x.includes('blocked by a plan limit')))
+    expect(await said()).toHaveLength(1)
+    expect((await said())[0]).toContain('Restart it to use the login this computer has now')
+    f.advance(30_000)
+    await f.svc.tick()
+    expect(await said()).toHaveLength(1)
+    // It answers normally: the state clears by itself, and nothing restarted it.
+    turn.current = failed(null)
+    f.advance(30_000)
+    await f.svc.tick()
+    f.advance(10_000)
+    expect((await f.svc.activity((await inst())!)).planLimit).toBeUndefined()
+    expect((await f.svc.get(id))?.state).toBe('running')
+  })
+
+  test('is not read from words: a normal turn that quotes the notice means nothing', async () => {
+    const turn = { current: { ...failed(null), text: "You've hit your weekly limit" } }
+    const { f, inst } = await limitedClone(turn, null)
+    await f.svc.tick()
+    expect((await f.svc.activity((await inst())!)).planLimit).toBeUndefined()
+  })
+
+  test('an unknown reset time still blocks it, with one line', async () => {
+    const turn = { current: failed('rate_limit') }
+    const { f, text, inst } = await limitedClone(turn, null)
+    await f.svc.tick()
+    expect((await f.svc.activity((await inst())!)).planLimit).toEqual({})
+    expect((await text()).filter(x => x.includes('blocked by a plan limit'))).toHaveLength(1)
+  })
+
+  test('learning the reset time later is not a second line, and past the reset it is not blocked', async () => {
+    const turn = { current: failed('rate_limit') }
+    const o: { turn: typeof turn; reset: number | null } = { turn, reset: null }
+    const f = await fixture(o)
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    const jobFile = join(f.home, 'jobs', `${r.instance.job}.json`)
+    const job = JSON.parse(await readFile(jobFile, 'utf8'))
+    job.clone.sessionId = SID
+    await writeFile(jobFile, JSON.stringify(job))
+    await f.svc.tick()
+    f.advance(6 * 60_000)
+    const reset = f.now() + 60 * 60_000
+    o.reset = reset
+    await f.svc.tick()
+    const limit = async () => (await f.svc.activity((await f.svc.get(r.instance.id))!)).planLimit
+    expect(await limit()).toEqual({ resetsAt: reset })
+    const said = (await readThread(f.home, 'helperbot', r.instance.thread)).filter(m => m.text.includes('blocked by a plan limit'))
+    expect(said).toHaveLength(1)
+    f.advance(61 * 60_000)
+    expect(await limit()).toBeUndefined()
   })
 })

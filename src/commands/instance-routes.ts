@@ -46,12 +46,13 @@ function cloneLastChat(i: { agent: string; thread: string; state: string; remote
   return last ? { lastChat: { direction: last.direction, ts: last.ts, replies: last.replies } } : {}
 }
 
-/** Only the three liveness fields leave the server, whatever the service returns. */
+/** Only the liveness fields leave the server, whatever the service returns. */
 function cloneLiveFields(a: CloneActivity): CloneActivity {
   return {
     ...(typeof a.working === 'boolean' ? { working: a.working } : {}),
     ...(a.waitingForAnswer === true ? { waitingForAnswer: true } : {}),
     ...(typeof a.lastActivityAt === 'number' && Number.isFinite(a.lastActivityAt) ? { lastActivityAt: a.lastActivityAt } : {}),
+    ...(a.planLimit ? { planLimit: typeof a.planLimit.resetsAt === 'number' && Number.isFinite(a.planLimit.resetsAt) ? { resetsAt: a.planLimit.resetsAt } : {} } : {}),
   }
 }
 
