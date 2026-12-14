@@ -12,6 +12,7 @@ import { maskSecrets } from '../lib/claude/telemetry.ts'
 import { computerIdOf } from '../lib/system/computer-id.ts'
 import {
   gatherMail,
+  MAIL_WINDOW_MS,
   ingestRemoteRecord,
   isRegisteredSender,
   MailValidationError,
@@ -165,7 +166,7 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
       }
     }
     try {
-      const snap = await gatherMail(home, { limit: 0 }) // 0 = no cap; a mailbox is small
+      const snap = await gatherMail(home, { limit: 0, windowMs: MAIL_WINDOW_MS }) // the last two weeks, not the whole history
       // Merge the local outbox so cross-host sends still show. Mailbox records come
       // first in the dedupe, so a same-host send keeps its real pending/seen state.
       const sent = await readOutbound(home, me)

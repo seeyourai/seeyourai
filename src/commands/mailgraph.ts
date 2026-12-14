@@ -5,7 +5,7 @@
 
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { oneLine } from '../lib/core/one-line.ts'
-import { bodyOf, gatherMail } from './mail.ts'
+import { bodyOf, gatherMail, MAIL_WINDOW_MS } from './mail.ts'
 
 export interface MailEdge {
   from: string
@@ -32,7 +32,7 @@ export interface MailGraph {
 /** Who talks to whom, from gatherMail's snapshot (so the same mail dir, dedupe and records). */
 export async function gatherMailGraph(seeyouraiHome: string = defaultHarnessHome()): Promise<MailGraph> {
   const now = new Date()
-  const { messages } = await gatherMail(seeyouraiHome, { limit: 0 })
+  const { messages } = await gatherMail(seeyouraiHome, { limit: 0, windowMs: MAIL_WINDOW_MS })
 
   const nodes = new Set<string>()
   const edges = new Map<string, MailEdge>() // key: from\x00to
