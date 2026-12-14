@@ -9,7 +9,7 @@ import { Database } from 'bun:sqlite'
 import { appendReaction, listThreads, readThread, readThreadPage, threadHasMessage, threadPath } from '../src/commands/chat.ts'
 import { describeSource, HistoryIndex, indexPathOf } from '../src/lib/channels/history-index.ts'
 import { ThreadReader } from '../src/lib/channels/thread-read.ts'
-import { nodeTranscriptFs, type TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
+import { MAX_LINE_BYTES, nodeTranscriptFs, type TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
 import { createBackup } from '../src/lib/system/backup.ts'
 import { threadSources } from '../src/cli/index-cli.ts'
 import { mkdtempSync } from './tmp.ts'
@@ -402,5 +402,26 @@ describe('who a thread file belongs to', () => {
       { agent: 'helperbot', channel: 'web', conv: 't1', count: 2 },
       { agent: 'otherbot', channel: 'web', conv: 't1', count: 1 },
     ])
+  })
+})
+
+describe('a line over the limit', () => {
+  test('is skipped like the transcript cache skips it, across chunk sizes; the lines around it are indexed', async () => {
+    expect(MAX_LINE_BYTES).toBe(32 * 1024 * 1024)
+    for (const chunkBytes of [64, 1000, 1 << 20]) {
+      const home = newHome()
+      const file = threadPath(home, BOT, 'big')
+      const huge = line(5, { id: 'huge', text: 'y'.repeat(5000) })
+      writeFileSync(file, `${line(0)}\n${line(1)}\n${huge}\n${line(2)}\n${line(3)}\n`)
+      const index = new HistoryIndex(home, { throttleMs: 0, chunkBytes, maxLineBytes: 2000 })
+      await index.rebuild([file])
+      index.close()
+      const db = new Database(indexPathOf(home), { readonly: true })
+      const ids = (db.query('SELECT id FROM messages ORDER BY off').all() as { id: string }[]).map(r => r.id)
+      const done = (db.query('SELECT indexed_to FROM sources').get() as { indexed_to: number }).indexed_to
+      db.close()
+      expect(ids).toEqual([mid(0), mid(1), mid(2), mid(3)])
+      expect(done).toBe(statSync(file).size)
+    }
   })
 })

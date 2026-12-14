@@ -83,6 +83,8 @@ export interface TranscriptCacheOpts {
   fs?: TranscriptFs
 }
 
+/** A line longer than this is skipped, by the transcript cache and by the history index alike. */
+export const MAX_LINE_BYTES = 32 * 1024 * 1024
 const SIG_BYTES = 64 // bytes just before the offset, re-checked before parsing an append
 const NL = 10
 
@@ -111,7 +113,7 @@ export class TranscriptCache<S, C = void> {
     this.maxFiles = opts.maxFiles ?? 4096
     this.maxWeight = opts.maxWeight ?? 64 * 1024 * 1024
     this.chunkBytes = opts.chunkBytes ?? 1024 * 1024
-    this.maxLineBytes = opts.maxLineBytes ?? 32 * 1024 * 1024
+    this.maxLineBytes = opts.maxLineBytes ?? MAX_LINE_BYTES
     this.fs = opts.fs ?? nodeTranscriptFs
   }
 

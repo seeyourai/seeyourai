@@ -21,7 +21,7 @@ import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { clipLongStrings, nodeTranscriptFs, type TranscriptFs, type TranscriptHandle } from '../claude/transcript-cache.ts'
+import { clipLongStrings, MAX_LINE_BYTES, nodeTranscriptFs, type TranscriptFs, type TranscriptHandle } from '../claude/transcript-cache.ts'
 import { isDeleteLine, isEditLine } from './chat-edits.ts'
 import { isMessageLine, isReactionLine } from './chat-reactions.ts'
 
@@ -131,24 +131,32 @@ async function scan(
   each: (off: number, bytes: Buffer) => void,
   onChunk?: (next: number) => Promise<void> | void,
   chunk = CHUNK,
+  maxLine = MAX_LINE_BYTES,
 ): Promise<number> {
   const h = await fs.open(file)
   try {
     let pos = from
     let carry: Buffer = Buffer.alloc(0)
-    let carryAt = from
+    let carryAt = from // the start of the line being read: what is returned is where reading resumes
+    let skipping = false // inside a line over the limit
     while (pos < to) {
       const buf = Buffer.allocUnsafe(Math.min(chunk, to - pos))
       const got = await readFully(h, buf, pos)
       if (got <= 0) break
       const data = carry.length ? Buffer.concat([carry, buf.subarray(0, got)]) : buf.subarray(0, got)
+      const dataAt = pos - carry.length // the file offset of data[0]
       let at = 0
       for (let nl = data.indexOf(NL); nl !== -1; nl = data.indexOf(NL, at)) {
-        if (nl > at) each(carryAt + at, data.subarray(at, nl))
+        // A line over the limit is skipped, as the transcript cache skips it (never buffered whole).
+        if (skipping) skipping = false
+        else if (nl > at && nl - at <= maxLine) each(dataAt + at, data.subarray(at, nl))
         at = nl + 1
+        carryAt = dataAt + at
       }
-      carry = Buffer.from(data.subarray(at))
-      carryAt += at
+      const rest = data.subarray(at)
+      if (skipping) carry = Buffer.alloc(0)
+      else if (rest.length > maxLine) { carry = Buffer.alloc(0); skipping = true }
+      else carry = Buffer.from(rest)
       pos += got
       await onChunk?.(carryAt)
     }
@@ -164,6 +172,8 @@ export interface IndexOpts {
   throttleMs?: number
   /** Bytes per read and per transaction while indexing. */
   chunkBytes?: number
+  /** A line longer than this is skipped (the transcript cache's limit, by default). */
+  maxLineBytes?: number
   /**
    * How long (ms) a locked database is waited for. bun:sqlite is synchronous, so a wait blocks the
    * caller's event loop: the default is none (a short wait still sleeps for ~100 ms or more in practice) and a busy database means "no seed" or "later".
@@ -181,12 +191,14 @@ export class HistoryIndex {
   private readonly throttleMs: number
   private readonly chunk: number
   private readonly busyMs: number
+  private readonly maxLine: number
 
   constructor(readonly home: string, opts: IndexOpts = {}) {
     this.fs = opts.fs ?? nodeTranscriptFs
     this.throttleMs = opts.throttleMs ?? 1000
     this.chunk = opts.chunkBytes ?? CHUNK
     this.busyMs = opts.busyMs ?? 0
+    this.maxLine = opts.maxLineBytes ?? MAX_LINE_BYTES
   }
 
   get path(): string { return indexPathOf(this.home) }
@@ -368,7 +380,7 @@ export class HistoryIndex {
       if (!p) return
       if (p.kind === 'message') msgs.push({ id: p.id, ts: p.ts, direction: p.direction, off, len: bytes.length })
       else chs.push({ off, target: p.target, kind: p.kind, rec: p.kind === 'edit' ? null : JSON.stringify(p.rec) })
-    }, flush, this.chunk)
+    }, flush, this.chunk, this.maxLine)
     if (!aborted) this.updateThread(db, info)
   }
 
