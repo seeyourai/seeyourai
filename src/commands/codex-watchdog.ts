@@ -13,6 +13,7 @@ import { makeLogger, type Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { channelServerSpec } from '../lib/channels/channel-setup.ts'
 import { provisionAssembledInstructions } from '../lib/harness/assemble-instructions.ts'
+import { harnessRulesBlocks } from '../lib/bot/managed-rules.ts'
 import { provisionTelegramEnv } from './bot-folder.ts'
 import { hookChannels, hookServerEnv } from '../lib/harness/hook-telegram.ts'
 import { hookInboxOf } from '../lib/channels/mail-ownership.ts'
@@ -98,7 +99,7 @@ export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { la
   if (changed.length) await log(`codex: wrote ${changed.join(', ')}`)
   await provisionTelegramEnv(ctx)
   await provisionCodexLinks(ctx.botDir, log)
-  const wrote = await provisionAssembledInstructions(ctx.botDir, 'agents-override', line => log(`codex: ${line}`))
+  const wrote = await provisionAssembledInstructions(ctx.botDir, 'agents-override', line => log(`codex: ${line}`), await harnessRulesBlocks(ctx, log))
   if (wrote) changed.push(wrote)
   return changed
 }

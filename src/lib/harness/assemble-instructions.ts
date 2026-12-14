@@ -17,6 +17,7 @@
 
 import { lstat, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
+import { hasRulesBlock, withRulesBlock, type RulesBlocks } from '../bot/managed-rules.ts'
 
 /** Claude Code stops following imports this deep. */
 export const MAX_IMPORT_DEPTH = 5
@@ -64,14 +65,23 @@ export async function expandImports(file: string, root: string = dirname(file), 
   return out.join('\n')
 }
 
-/** The agent's instructions with imports filled in, or null when there is nothing to fill in: no CLAUDE.md (an AGENTS.md alone is the agent's own and is read as is), or no import lines in it (the AGENTS.md link already says it all). */
-export async function assembleInstructions(botDir: string, onlyImports = false): Promise<string | null> {
+/**
+ * The agent's instructions with imports filled in, then the managed rules block (`rules`, see
+ * lib/bot/managed-rules.ts) when there is one. Null when there is nothing to write: no rules, and either no CLAUDE.md
+ * (an AGENTS.md alone is the agent's own and is read as is) or no import lines in it (the AGENTS.md link already says it all).
+ */
+export async function assembleInstructions(botDir: string, onlyImports = false, rules = ''): Promise<string | null> {
   const source = join(botDir, 'CLAUDE.md')
-  if (!(await lstat(source).catch(() => null))) return null
-  const body = await expandImports(source, botDir, [], onlyImports)
-  if (body === (await readFile(source, 'utf8'))) return null
-  if (onlyImports && body.trim() === '') return null
-  return `${GENERATED_HEADER}\n\n${body.replace(/\n+$/, '')}\n`
+  const has = !!(await lstat(source).catch(() => null))
+  if (!has && !rules) return null
+  let body = ''
+  if (has) {
+    body = await expandImports(source, botDir, [], onlyImports)
+    const plain = body === (await readFile(source, 'utf8')) || (onlyImports && body.trim() === '')
+    if (!rules && plain) return null
+  }
+  const parts = [body.replace(/\n+$/, ''), rules.replace(/\n+$/, '')].filter(p => p.trim() !== '')
+  return `${GENERATED_HEADER}\n\n${parts.join('\n\n')}\n`
 }
 
 /** Make sure `name` is ignored by git in the agent's folder (a line in its .gitignore, made if need be). Returns whether it was added. */
@@ -118,21 +128,52 @@ export async function untrackGenerated(botDir: string, log: (line: string) => vo
 /** 'agents-imports-only': AGENTS.md holding just the imported text, for a tool that reads CLAUDE.md itself (Grok). */
 export type InstructionsTarget = 'agents-override' | 'agents' | 'agents-imports-only'
 
+/** Set (or take out, when `block` is '') the managed rules block in a file that is not ours; true when it changed. */
+async function applyRulesBlock(path: string, block: string): Promise<boolean> {
+  const before = await readFile(path, 'utf8').catch(() => null)
+  if (before === null || (!block && !hasRulesBlock(before))) return false
+  const next = withRulesBlock(before, block)
+  if (next === before) return false
+  await writeFile(path, next)
+  return true
+}
+
+/** For a Claude Code agent (it reads .claude/rules itself): take the managed rules block out of AGENTS.md / AGENTS.override.md left by another tool, so nothing loads twice. */
+export async function removeRulesBlocks(botDir: string, log: (line: string) => void | Promise<void>): Promise<void> {
+  for (const name of ['AGENTS.md', 'AGENTS.override.md']) {
+    const path = join(botDir, name)
+    if ((await lstat(path).catch(() => null))?.isFile() && await applyRulesBlock(path, '')) await log(`took the managed rules block out of ${name} (Claude Code reads .claude/rules)`)
+  }
+}
+
 /**
  * Write the assembled instructions where the tool reads them; returns what was written (relative to
  * the folder) or null when nothing was (no CLAUDE.md, a hand-written AGENTS.md, or no change).
- * `log` is told what happened, in a line.
+ * `blocks` is the managed rules block (lib/bot/managed-rules.ts harnessRulesBlocks) in its two forms: `generated` goes
+ * after the instructions in the generated file; `own`, without the owner's facts, goes into a hand-written AGENTS.md
+ * between markers, and nothing else of it is touched. `log` is told what happened, in a line.
  */
-export async function provisionAssembledInstructions(botDir: string, target: InstructionsTarget, log: (line: string) => void | Promise<void>): Promise<string | null> {
+export async function provisionAssembledInstructions(botDir: string, target: InstructionsTarget, log: (line: string) => void | Promise<void>, blocks: RulesBlocks = { generated: '', own: '' }): Promise<string | null> {
+  const rules = blocks.generated
+  const wantsImports = (await assembleInstructions(botDir, target === 'agents-imports-only')) !== null
+  // Codex reads AGENTS.override.md INSTEAD of AGENTS.md, so an override only for imports to fill in; rules alone go in AGENTS.md.
+  if (target === 'agents-override' && !wantsImports) {
+    const o = join(botDir, 'AGENTS.override.md')
+    if ((await readFile(o, 'utf8').catch(() => '')).startsWith(GENERATED_HEADER)) await rm(o).catch(() => {})
+    else await applyRulesBlock(o, '')
+    target = 'agents'
+  }
   const importsOnly = target === 'agents-imports-only'
   const name = target === 'agents-override' ? 'AGENTS.override.md' : 'AGENTS.md'
   const path = join(botDir, name)
-  const text = await assembleInstructions(botDir, importsOnly)
+  const text = await assembleInstructions(botDir, importsOnly, rules)
   if (text === null) {
     // Nothing to fill in. Our own link AGENTS.md -> CLAUDE.md would show the tool the same file twice: drop it.
     if (importsOnly && (await lstat(path).catch(() => null))?.isSymbolicLink() && (await readlink(path).catch(() => '')) === 'CLAUDE.md') {
       await rm(path)
       await log(`removed the AGENTS.md link to CLAUDE.md (this tool reads CLAUDE.md itself, so it would see the same instructions twice)`)
+    } else if (!(await lstat(path).catch(() => null))?.isSymbolicLink() && await applyRulesBlock(path, '')) {
+      await log(`took the managed rules block out of ${name}`)
     }
     return null
   }
@@ -142,8 +183,10 @@ export async function provisionAssembledInstructions(botDir: string, target: Ins
       ? (await readlink(path).catch(() => '')) === 'CLAUDE.md'
       : (await readFile(path, 'utf8').catch(() => '')).startsWith(GENERATED_HEADER)
     if (!ours) {
-      await log(`AGENTS.md is the agent's own, so its CLAUDE.md @imports are not filled in for this tool`)
-      return null
+      if (wantsImports) await log(`AGENTS.md is the agent's own, so its CLAUDE.md @imports are not filled in for this tool`)
+      if (!(await applyRulesBlock(path, blocks.own))) return null
+      await log(`${blocks.own ? 'wrote' : 'took out'} the managed rules block in the agent's own AGENTS.md (only between its markers)`)
+      return name
     }
     if (info.isSymbolicLink()) await rm(path)
   }
@@ -155,6 +198,6 @@ export async function provisionAssembledInstructions(botDir: string, target: Ins
   await writeFile(path, text)
   await ensureIgnored(botDir, name)
   await untrackGenerated(botDir, log)
-  await log(`wrote ${name} from CLAUDE.md with its @imports filled in (generated, git-ignored; edit CLAUDE.md)`)
+  await log(`wrote ${name} from CLAUDE.md with its @imports filled in${rules ? ' and the managed rules' : ''} (generated, git-ignored; edit CLAUDE.md)`)
   return name
 }

@@ -60,6 +60,8 @@ Codex does not follow the `@file` imports in `CLAUDE.md`. At each start seeyoura
 `AGENTS.override.md` (which Codex reads in place of `AGENTS.md`) with those files filled in. It is
 generated and git-ignored; `CLAUDE.md` and `AGENTS.md` are never changed.
 
+The same rules Claude Code reads from `.claude/rules/` reach Codex as a `seeyourai:rules` block: in `AGENTS.override.md` when that is generated, otherwise in `AGENTS.md` (an override would hide a hand-written `AGENTS.md`). Text outside the markers is never changed.
+
 ## How a message reaches it
 
 The agent's mail and web MCP servers write messages to `.watchdog/agent-inbox/`. The Codex

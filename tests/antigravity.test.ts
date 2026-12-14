@@ -426,7 +426,7 @@ describe('plugin folder', () => {
     expect(readFileSync(join(dir, PLUGIN_DIR, '.gitignore'), 'utf8')).toBe('*\n')
     expect(Object.keys(JSON.parse(readFileSync(join(dir, PLUGIN_DIR, 'mcp_config.json'), 'utf8')).mcpServers)).toEqual(['mail', 'web'])
     expect(await provisionAgyFolder(ctx, log, '/opt/sya/bin/seeyourai')).toEqual([])
-    expect(lines).toHaveLength(1)
+    expect(lines).toHaveLength(2) // the plugin folder, and AGENTS.md with the managed rules
   })
   test('the seeyourai skill is copied into the plugin (agy skips links out of the folder), and only that one', async () => {
     const harness = join(dir, 'harness')
@@ -465,15 +465,17 @@ describe('instructions and skills agy can find', () => {
     expect(agyLinksNeeded(has(), true)).toEqual([['.agents/skills', '../.claude/skills']])
     expect(agyLinksNeeded(has('.agents/skills'), true)).toEqual([])
   })
-  test('an older bot: AGENTS.md and .agents/skills are linked, CLAUDE.md is untouched, and a second launch changes nothing', async () => {
+  test('an older bot: AGENTS.md is made from CLAUDE.md with the managed rules, .agents/skills is linked, CLAUDE.md is untouched, and a second launch changes nothing', async () => {
     const bot = join(dir, 'bot')
     mkdirSync(join(bot, '.claude/skills/own'), { recursive: true })
     writeFileSync(join(bot, 'CLAUDE.md'), 'be helpful\n')
     const ctx = makeTestCtx('agybot', { botDir: bot, harnessDir: '/opt/sya' })
     const lines: string[] = []
     await provisionAgyFolder(ctx, async l => void lines.push(l), '/opt/sya/bin/seeyourai')
-    expect(readlinkSync(join(bot, 'AGENTS.md'))).toBe('CLAUDE.md')
-    expect(readFileSync(join(bot, 'AGENTS.md'), 'utf8')).toBe('be helpful\n')
+    expect(lstatSync(join(bot, 'AGENTS.md')).isFile()).toBe(true)
+    expect(readFileSync(join(bot, 'AGENTS.md'), 'utf8')).toContain('be helpful\n')
+    expect(readFileSync(join(bot, 'AGENTS.md'), 'utf8')).toContain('seeyourai:rules begin')
+    expect(readFileSync(join(bot, 'CLAUDE.md'), 'utf8')).toBe('be helpful\n')
     expect(lstatSync(join(bot, 'CLAUDE.md')).isSymbolicLink()).toBe(false)
     expect(readlinkSync(join(bot, '.agents/skills'))).toBe('../.claude/skills')
     expect(existsSync(join(bot, '.agents/skills/own'))).toBe(true)

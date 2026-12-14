@@ -14,6 +14,7 @@ import { makeLogger, type Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { channelServerSpec } from '../lib/channels/channel-setup.ts'
 import { provisionAssembledInstructions } from '../lib/harness/assemble-instructions.ts'
+import { harnessRulesBlocks } from '../lib/bot/managed-rules.ts'
 import { provisionTelegramEnv } from './bot-folder.ts'
 import { hookChannels, hookServerEntry } from '../lib/harness/hook-telegram.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
@@ -104,7 +105,7 @@ export async function provisionAgyFolder(ctx: BotContext, log: Logger, launcher:
   if (changed.length) await log(`antigravity: wrote ${PLUGIN_DIR} (${changed.map(f => f.slice(PLUGIN_DIR.length + 1)).join(', ')})`)
   await provisionTelegramEnv(ctx)
   await provisionAgyLinks(ctx.botDir, log)
-  const wrote = await provisionAssembledInstructions(ctx.botDir, 'agents', line => log(`antigravity: ${line}`))
+  const wrote = await provisionAssembledInstructions(ctx.botDir, 'agents', line => log(`antigravity: ${line}`), await harnessRulesBlocks(ctx, log))
   if (wrote) changed.push(wrote)
   return changed
 }

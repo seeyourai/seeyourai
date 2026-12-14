@@ -90,6 +90,8 @@ git-ignored `AGENTS.md` holding just the text of those imported files (unless th
 hand-written one, which is left alone). grok always reads `CLAUDE.md` as well, and no setting turns that
 off, so the rest of the instructions come from `CLAUDE.md` and are not repeated. `CLAUDE.md` is never changed.
 
+Grok's import of Claude Code rules is off, so the same rules reach it as a `seeyourai:rules` block in `AGENTS.md` (alone in the generated file, since grok reads `CLAUDE.md` itself; between markers in a hand-written one).
+
 ## How a message reaches it
 
 Same as [Antigravity](ANTIGRAVITY.md#how-a-message-reaches-it): the mail and web servers write
