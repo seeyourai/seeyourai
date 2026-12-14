@@ -56,7 +56,7 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
 
 1. ✅ **Board** (done: `BoardTab.tsx`, the `.bd-*` rules; it shares `PriorityChip` and the chips with the card's
    page): small, ~300 lines of TSX, ~45 rules.
-2. ✅ **More** (done: `MoreView.tsx`, and the app row in `AppNotice.tsx`; of its small pages only Access, for its buttons and fields; Links, Computers, Capacity, Usage and Insights are still to do) and the small pages it lists (Links, Machines, Access, Capacity,
+2. ✅ **More** (done: `MoreView.tsx`, and the app row in `AppNotice.tsx`; of its small pages only Access, for its buttons and fields; Links, Computers, Capacity, Usage and Insights are still to do) and the small pages it lists (Links, Computers, Access, Capacity,
    Usage, Insights): small each; mostly `Card`, `Section`, `PropertyList`, `Badge`.
    ✅ **Activity** (done: `ActivityView.tsx` and `ActivityFeed.tsx`, which is also a bot's Activity tab): the Work/Messages
    switch is `Tabs`, the chart a `Card`, the rows `Item`s in a `Card` with `Badge` tags, the bot picker a `Select`,

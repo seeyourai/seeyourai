@@ -146,11 +146,11 @@ One schedule's page: the prompt, when it runs, and how its runs went.
 
 ## Agent mail: between your agents
 
-Ask one agent, and it writes to another by itself. Activity (Messages) and the Machines page list every letter.
+Ask one agent, and it writes to another by itself. Activity (Messages) and the Computers page list every letter.
 
 ![An agent asks another agent for help](https://seeyour.ai/media/mail.gif)
 
-![Machines page](media/machines.webp)
+![Computers page](media/machines.webp)
 
 ## Activity
 
