@@ -56,11 +56,12 @@ import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { NOTE_EVERY_MS } from '../lib/jobs/job-card.ts'
 import { paneFree } from '../lib/bot/pane-free.ts'
+import { paneActivity, readEventsTail, remoteActivity, type CloneActivity, type EventsTail } from '../lib/jobs/clone-activity.ts'
 import { createJobMail, type JobMail } from './job-mail.ts'
 import { cloneJobFile, cloneJobReader, instanceOfJob, newCloneJob, withInstance } from '../lib/jobs/clone-jobs.ts'
 import { createTmuxLauncher } from '../lib/jobs/launcher.ts'
 import { graceFor, STALL_GRACE_MS, stallTick, type StallState } from '../lib/jobs/stall-watchdog.ts'
-import { newJobId } from '../lib/jobs/job-files.ts'
+import { jobsDir, newJobId } from '../lib/jobs/job-files.ts'
 import { bodyOf, readInbox, registerMailbox, subjectOf } from './mail.ts'
 
 /** The few tmux calls an instance needs; tests pass a fake or point the real ones at a private socket. */
@@ -126,6 +127,8 @@ export interface InstanceDeps {
   firstTurnRetryMs?: number
   /** How long a clone's pane may wait on a prompt before it fails (default STALL_GRACE_MS). */
   stallGraceMs?: number
+  /** Reads a clone job's events file for its liveness (tests inject one): its change time and the kind of its newest event. */
+  eventsTail?: (path: string) => Promise<EventsTail | null>
   /** The version of this program, recorded on each clone as `startedOn` (default: the build's own). */
   version?: () => string
   log?: (line: string) => void
@@ -144,6 +147,8 @@ export interface InstanceService {
   get(id: string): Promise<Instance | null>
   /** A running clone's pane, read only (the dashboard's Terminal tab). Refuses an unknown, ended or remote clone, or one whose session is gone. */
   pane(id: string): Promise<{ ok: true; text: string; session: string } | { ok: false; status: number; error: string }>
+  /** A running clone's liveness for the owner's dashboard: working, waiting for an answer, last activity. Cached ~3 s per clone; never reads an ended clone. Fields it cannot know are absent. */
+  activity(i: Instance): Promise<CloneActivity>
   /** The version of this program now (what a clone's `startedOn` is compared with). */
   version(): string
   /** End a clone and start a new one with the same task, title and card, forked from its Claude session when that is known. */
@@ -172,6 +177,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   const botsDir = o.botsDir ?? botsDirOf(o.home)
   const mail = o.mail ?? createJobMail({ home: o.home, botsDir })
   const file = (id: string) => join(dir, `${id}.json`)
+  const activityCache = new Map<string, { at: number; value: CloneActivity }>()
+  const ACTIVITY_CACHE_MS = 3000
   const bridges = new Map<string, ReturnType<typeof bridgeRunner>>()
   /** The last note each clone wrote, so a reply that is only that note is not posted twice. */
   const lastNote = new Map<string, string>()
@@ -949,6 +956,20 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       return records.filter(i => i.state === 'running' || (f?.all && now() - endedAt(i) <= KEEP_ENDED_MS))
     },
     get: read,
+    activity: async i => {
+      if (i.state !== 'running') return {}
+      const t = now()
+      const hit = activityCache.get(i.id)
+      if (hit && t - hit.at < ACTIVITY_CACHE_MS) return hit.value
+      let value: CloneActivity = {}
+      try {
+        if (i.remote) value = i.remote.job ? remoteActivity(await (o.eventsTail ?? readEventsTail)(join(jobsDir(o.home), `${i.remote.job}.events.jsonl`)), t) : {}
+        else if (tmux.capture && (await tmux.has(i.session))) value = paneActivity(await tmux.capture(i.session))
+      } catch { value = {} }
+      activityCache.set(i.id, { at: t, value })
+      if (activityCache.size > 200) for (const [k, v] of activityCache) if (t - v.at >= ACTIVITY_CACHE_MS) activityCache.delete(k)
+      return value
+    },
     pane: async id => {
       const i = await read(id)
       if (!i) return { ok: false, status: 404, error: 'no such clone' }
