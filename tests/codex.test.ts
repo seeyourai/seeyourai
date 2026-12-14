@@ -2,7 +2,7 @@
 // hooks & notify idle signal, message delivery, folder provisioning, and fake-codex execution.
 // Uses injected clocks and a fake `codex` binary in a temp dir; never sleeps or calls a model.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { harnessOf } from '../src/lib/harness/harness.ts'
@@ -177,8 +177,10 @@ describe('environment and config files', () => {
     expect(changed).toContain(CODEX_CONFIG_FILE)
     expect(changed).toContain(CODEX_HOOKS_FILE)
     expect(existsSync(join(botDir, CODEX_SKILLS_DIR, 'seeyourai', 'SKILL.md'))).toBe(true)
-    expect(lstatSync(join(botDir, 'AGENTS.md')).isSymbolicLink()).toBe(true)
-    expect(readlinkSync(join(botDir, 'AGENTS.md'))).toBe('CLAUDE.md')
+    // The link is made, then replaced by a generated copy of CLAUDE.md with the managed rules block (lib/bot/managed-rules.ts).
+    expect(lstatSync(join(botDir, 'AGENTS.md')).isSymbolicLink()).toBe(false)
+    expect(readFileSync(join(botDir, 'AGENTS.md'), 'utf8')).toContain("Never change applications without the owner's yes")
+    expect(readFileSync(join(botDir, 'CLAUDE.md'), 'utf8')).toBe('# Helper\n')
   })
 })
 

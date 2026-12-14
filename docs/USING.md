@@ -110,7 +110,7 @@ work, your goals, what eats your week, what the agent should be for and be calle
 skip any. It writes what it learns about you into `about-you.md`, tells you where, and then
 deletes the section so it never asks again. A folder that already has its own instructions is
 left as it is. To do it again, say "interview me again". The copy agents read is a managed
-rule in each agent's `.claude/rules/`, so for now it reaches Claude Code agents. Locked-down agents and local-model agents never get it, and a profile over 32 KB is not copied. To keep one agent from reading it, add `ABOUT_YOU=off` to that agent's `.env`.
+rule in each agent's `.claude/rules/` (Claude Code), and as a block between `seeyourai:rules` markers in `AGENTS.md` for Antigravity, Codex and Grok Build agents (a hand-written `AGENTS.md` keeps every word outside the markers, and gets only the path of the profile, never its contents, since that file is usually committed). Locked-down agents and local-model agents never get it, and a profile over 32 KB is not copied. To keep one agent from reading it, add `ABOUT_YOU=off` to that agent's `.env`.
 
 ### Non-git agents
 

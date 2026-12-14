@@ -85,6 +85,8 @@ made only when nothing of that name is there, and they are not removed.
 agy is started with `AGY_CLI_DISABLE_AUTO_UPDATE=1`, so it does not update itself under a
 running agent. Update it by hand, then restart the agent.
 
+The safety and owner-profile rules (the ones Claude Code gets in `.claude/rules/`) reach agy as a block between `seeyourai:rules` markers in `AGENTS.md`, rewritten at each start. In the generated `AGENTS.md` it follows the instructions; in a hand-written one only the text between the markers is ever changed.
+
 ## How a message reaches it
 
 agy has no channel notifications, so the mail and web servers write each message to a file
