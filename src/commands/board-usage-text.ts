@@ -15,7 +15,7 @@ export function rebuildText(r: RebuildResult): string {
 }
 
 /** "session on demo-host $1.20 · clone i-3f9a on demo-host $0.40 · job on demo-linux $2.10": the places that worked on a card. */
-export const placesLine = (places: readonly { label: string; costUsd: number | null }[]): string => places.map(p => `${p.label} ${dollars(p.costUsd)}`).join(' · ')
+export const placesLine = (places: readonly { label: string; costUsd: number | null; subagentUsd?: number }[]): string => places.map(p => `${p.label} ${dollars(p.costUsd)}${p.subagentUsd ? ` (sub-agents ${dollars(p.subagentUsd)})` : ''}`).join(' · ')
 
 export function usageText(id: string, u: CardUsage | null): string {
   if (!u) return `${id}: no LLM usage recorded.`
@@ -60,7 +60,7 @@ export function whereText(r: UsageReport): string {
   if (!r.agents.length) out.push('  nothing recorded yet.')
   for (const a of r.agents) {
     out.push(`  ${a.agent}: ${dollars(a.costUsd)} · ${a.totalTokens.toLocaleString('en-US')} tokens`)
-    for (const p of a.places) out.push(`    ${p.label}: ${dollars(p.costUsd)} · ${(p.tokens.input + p.tokens.output + p.tokens.cacheRead + p.tokens.cacheWrite).toLocaleString('en-US')} tokens`)
+    for (const p of a.places) out.push(`    ${p.label}: ${dollars(p.costUsd)} · ${(p.tokens.input + p.tokens.output + p.tokens.cacheRead + p.tokens.cacheWrite).toLocaleString('en-US')} tokens${p.subagentUsd ? ` · incl. sub-agents ${dollars(p.subagentUsd)}` : ''}`)
   }
   return out.join('\n')
 }

@@ -965,7 +965,7 @@ export type { PromptView }
 
 /** One group of the card usage report (lib/bot/board-usage-report.ts). */
 export interface CardUsageGroup { key: string; cards: number; meanUsd: number; medianUsd: number; p90Usd: number; totalUsd: number; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } }
-export interface CardUsagePlace { where: { kind: 'session' | 'clone' | 'job'; host: string; clone?: string; worker?: string }; label: string; slices: number; costUsd: number | null; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } }
+export interface CardUsagePlace { where: { kind: 'session' | 'clone' | 'job'; host: string; clone?: string; worker?: string }; label: string; slices: number; costUsd: number | null; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }; /** Part of costUsd that sub-agents spent. */ subagentUsd?: number }
 export interface CardUsageAgent { agent: string; costUsd: number | null; totalTokens: number; places: CardUsagePlace[] }
 export interface CardUsageReport {
   since: string | null

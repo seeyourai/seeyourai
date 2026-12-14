@@ -120,3 +120,12 @@ The primary view of spend is **where the work ran**, with exact totals; a card s
 - **Report.** `seeyourai board usage --by where [--since 7d] [--json]` (and `GET /api/board/usage?by=where`) gives, per agent, its total and each place (session, each clone, each worker or this computer) with cost and tokens, dearest first. Every line counts, on a card or not, so the totals are exact. The owner sees every agent; an agent sees its own, as for the other groupings.
 - **Card.** `board usage <id>` prints `where: session on demo-host $1.20 · clone i-3f9a on demo-host $0.40 · job on demo-linux $2.10`; the board read carries `usage.places`, shown in the card's chip tooltip and under the title on the card page.
 - **Dashboard.** The Usage page's "By where it ran" section: one block per agent, listing its places with cost.
+
+## Sub-agents are part of their session (SYA-757)
+
+Claude Code writes each sub-agent's transcript to `<session>/subagents/agent-<id>.jsonl`. A sub-agent is an extension of the agent that started it, so its spend counts as that session's.
+
+- `readSessions` also scans every `agent-*.jsonl` under each session's `subagents` folder (and any folders below it, in case they are nested). Each file is priced by the model that answered in that file, not the lead's. A message id repeated inside a file counts once (the scan's existing dedupe).
+- Lines are recorded under the parent session: same agent, same `where` (a clone's sub-agents are the clone's), same card rule (a card only when exactly one was In Progress in the slice, else no card; a clone's go on the clone's card). `source` is `subagent`, and the key is `turns:<agent>:<sessionId>:sub:<agentFileId>:<bucketStart>:<card>`, so a re-scan writes nothing twice and the lead's lines keep their keys.
+- Reports: every total (`--by where`, a card's places, the by-agent and by-label views) includes sub-agent lines. Where a report splits by source, sub-agents are their own part ("sub-agents $X"); a place also shows "incl. sub-agents $X" (`subagentUsd`, already inside its cost).
+- `seeyourai board usage --rebuild-turns` backfills sub-agent spend from past transcripts. Normal recording skips a bucket that already has a line for the same session, sub-agent file and bucket.
