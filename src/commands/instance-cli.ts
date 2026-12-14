@@ -4,6 +4,7 @@
 //   list [--agent A] [--all] [--last]                        the running ones (--all: ended too)
 //   show ID [--messages N]                          the last N messages of a clone's thread with the owner (its own agent, or the owner, only)
 //   end ID                                          stop its pane and mark it ended
+//   continue ID                                     an ENDED clone: start a NEW clone on the same computer that has read its chat, card and repo (not its session, which is gone)
 //
 // It works on this computer's own files and tmux, like `seeyourai board`: whoever can run it has the shell
 // already. The dashboard's End button is the owner-gated route (commands/instance-routes.ts).
@@ -219,6 +220,20 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     out(`Ended instance ${id}.`)
     return 0
   }
-  out('usage: seeyourai instance start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD] [--title "short name"] [--kind K] [--tool T | --tier T] [--fork-session ID] [--on WORKER] | list [--agent A] [--all] [--last] | show ID [--messages N] | end ID')
+  if (verb === 'continue') {
+    const id = rest[0]
+    if (!id) { out('usage: seeyourai instance continue <i-id>'); return 2 }
+    // It starts a clone, so the same refusal as start.
+    const caller = d.env.SEEYOURAI_INSTANCE ? 'clone' : await callerInstance(process.pid, d.home, d.instanceCaller)
+    if (caller !== 'no') { out(caller === 'unknown' ? 'refused: a clone is running and this caller could not be traced' : 'a clone cannot start a clone'); return 1 }
+    if ((await d.service.get(id))?.remote) { out(`${id} ran on another computer: continue it from its chat in the dashboard`); return 1 }
+    const r = await d.service.continue(id, { by: 'the CLI' })
+    if (!r.ok) { out(r.error); return 1 }
+    out(`Continued ${id} as a NEW clone, ${r.instance.id}${r.instance.remote ? ` on ${r.instance.remote.worker}` : ''}: it is given the old chat to read; the old session is gone.`)
+    out(`  thread:  ${r.instance.thread} (the agent's chat in the dashboard)`)
+    if (r.instance.card) out(`  card:    ${r.instance.card.id}`)
+    return 0
+  }
+  out('usage: seeyourai instance start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD] [--title "short name"] [--kind K] [--tool T | --tier T] [--fork-session ID] [--on WORKER] | list [--agent A] [--all] [--last] | show ID [--messages N] | end ID | continue ID')
   return verb ? 2 : 0
 }

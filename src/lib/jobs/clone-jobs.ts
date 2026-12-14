@@ -33,6 +33,7 @@ export function newCloneJob(o: { jobId: string; inst: Instance; prompt: string }
     id: i.id, task: i.task, ...(i.title ? { title: i.title } : {}), session: i.session, address: i.address, thread: i.thread,
     ...(i.tool ? { tool: i.tool } : {}), ...(i.forkSession ? { forkSession: i.forkSession } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.sessionId ? { sessionId: i.sessionId } : {}),
     questions: i.questions.map(q => ({ ...q })), ...(i.card ? { card: { ...i.card } } : {}), ...(i.workKind ? { workKind: i.workKind } : {}),
+    ...(i.continuedFrom ? { continuedFrom: i.continuedFrom } : {}),
   }
   // newJob writes the dials only when asked; a clone always says all three.
   return { ...base, interactive: true, trust: 'brain', lifetime: 'open', status: 'running', claimedAt: now, startedAt: now, beatAt: now, clone }
@@ -54,6 +55,7 @@ export function instanceOfJob(j: Job): Instance | null {
     ...(j.tier ? { tier: j.tier } : {}), ...(j.model ? { model: j.model } : {}),
     ...(c.card ? { card: { ...c.card } } : {}),
     ...(c.workKind ? { workKind: c.workKind } : {}),
+    ...(c.continuedFrom ? { continuedFrom: c.continuedFrom } : {}),
     questions: c.questions.map(q => ({ ...q })),
     ...(isFinal(j.status) ? { ended: j.endedAt ?? j.createdAt, endReason: j.reason ?? (j.outcome === 'blocked' ? 'done (blocked)' : j.status) } : {}),
     job: j.id,

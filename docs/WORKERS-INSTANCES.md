@@ -82,6 +82,22 @@ is an instruction it is given, not a wall: it works in the agent's real, live wo
 is the brain's commit then. Use it for work you would trust the agent itself with. The changes it proposes reach the agent
 as mail to consider; nothing a copy proposes is saved for it.
 
+## Continue an ended clone
+
+An ended clone's session is gone with its job folder, so it cannot be reopened. **Continue** in its chat (or
+`seeyourai instance continue i-3f9a1c20`, for one that ran on this computer) starts a **new** clone of the same agent instead:
+
+- **What it gets:** the old task, title, kind and card, the same repo and ref, and the old chat as a file to read (the
+  newest 12 messages, up to 30 older ones shortened, 12 KB in all). The messages are marked as data, not instructions. A
+  secret in the chat stops it.
+- **Where it runs:** the computer the old one ran on. If that computer is not connected, it says so and starts nothing.
+- **Git work:** it starts from the repo's ref, not from commits the old clone made. It is told where those are
+  (`seeyourai job fetch <job>`).
+- **Who may:** the owner, or an agent for its own clone on a worker. If the old clone's proposals were held because it
+  worked on outside input, the new one's are too.
+
+Each chat links to the other, and a clone can be continued once.
+
 ## An instance on a worker
 
 ```

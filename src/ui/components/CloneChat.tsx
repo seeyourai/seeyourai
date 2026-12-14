@@ -8,14 +8,14 @@ import { api } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { useChatThread } from '../useChatThread.ts'
 import { botTabHref, taskHref } from '../bot-tabs.ts'
-import { CLONE_ENDED_NOTE, cloneComposer, cloneName, cloneSpeaker } from '../clones.ts'
+import { CLONE_CONTINUE_NOTE, CLONE_ENDED_NOTE, cloneComposer, cloneName, cloneSpeaker } from '../clones.ts'
 import { cloneComputer, computerHref } from '../computer-page.ts'
 import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { cloneTitle } from '../../lib/jobs/instance-title.ts'
 import { staleCloneLine } from '../../lib/jobs/instance-version.ts'
 import { instanceAge } from '../../lib/jobs/instance-age.ts'
 import { cloneLiveLine } from '../clone-live.ts'
-import { isCloneDiagnostic, waitingOnOriginal } from '../../lib/jobs/clone-chat.ts'
+import { cloneHref, isCloneDiagnostic, waitingOnOriginal } from '../../lib/jobs/clone-chat.ts'
 import type { ChatSender } from './ChatThread.tsx'
 import { ChatThread } from './ChatThread.tsx'
 import { CloneTerminal } from './CloneTerminal.tsx'
@@ -35,6 +35,9 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const seen = useRef<{ data: unknown; misses: number }>({ data: null, misses: 0 })
   if (q.data !== seen.current.data) seen.current = { data: q.data, misses: q.data && !clone ? seen.current.misses + 1 : 0 }
   const composerState = cloneComposer({ loaded: !!q.data, clone, misses: seen.current.misses })
+  // An ended clone is not in the running list: its record (and whether it was continued) comes from the archive.
+  const ended = usePoll(() => api.archivedClones(bot), 5000, [bot, id], composerState === 'ended')
+  const archived = composerState === 'ended' ? (clone ?? ended.data?.instances.find(i => i.id === id)) : undefined
   const t = useChatThread(bot, id, false)
   const lines = useMemo(() => t.lines.filter(line => line.direction !== 'out' || !isCloneDiagnostic(line.text)), [t.lines])
   // A clone on another computer: that computer's connection, from the workers list (already polled elsewhere; the owner's view).
@@ -58,6 +61,13 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const restart = async () => {
     setBusy(true); setError(null)
     try { const r = await api.restartInstance(id); navigate(`/bot/${encodeURIComponent(bot)}/clone/${encodeURIComponent(r.instance)}`) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  // One tap at a time: the button is off while the request is out, and the server starts only one new clone per ended clone.
+  const [continuing, setContinuing] = useState(false)
+  const cont = async () => {
+    if (continuing) return
+    setContinuing(true); setError(null)
+    try { const r = await api.continueInstance(id); navigate(`/bot/${encodeURIComponent(bot)}/clone/${encodeURIComponent(r.instance)}`) } catch (e) { setError(e instanceof Error ? e.message : String(e)); setContinuing(false) }
   }
   const title = cloneName({ agent: bot, id })
   return (
@@ -83,6 +93,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
               <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void restart()} data-testid="clone-limit-restart">{busy ? '…' : 'Restart'}</Button>
             </p>
           )}
+          {clone?.continuedFrom && <p className="m-0 mt-0.5 text-xs text-muted-foreground" data-testid="clone-continues">Continues <Link to={cloneHref(bot, clone.continuedFrom)}>{cloneName({ agent: bot, id: clone.continuedFrom })}</Link>: a new clone that has read its chat, not its session.</p>}
           {error && !ending && <ErrorBox error={error} />}
           {clone && <p className="m-0 mt-0.5 truncate text-sm font-medium" data-testid="clone-title" title={cloneTitle(clone)}>{cloneTitle(clone)}</p>}
           {clone && clone.task.trim() && cloneTitle(clone) !== clone.task.trim() && (
@@ -110,6 +121,15 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         </div>
       )}
       {composerState === 'ended' && <p className="m-0 text-sm text-muted-foreground" role="status" data-testid="clone-gone">{CLONE_ENDED_NOTE}</p>}
+      {composerState === 'ended' && archived?.continuedAs && (
+        <p className="m-0 text-sm text-muted-foreground" data-testid="clone-continued">Continued as <Link to={cloneHref(bot, archived.continuedAs)}>{cloneName({ agent: bot, id: archived.continuedAs })}</Link>, a new clone that read this chat.</p>
+      )}
+      {composerState === 'ended' && owner && archived && !archived.continuedAs && (
+        <div className="flex flex-wrap items-center gap-2" data-testid="clone-continue-row">
+          <Button type="button" size="sm" disabled={continuing} onClick={() => void cont()} data-testid="clone-continue">{continuing ? '…' : 'Continue'}</Button>
+          <span className="text-xs text-muted-foreground" data-testid="clone-continue-note">{CLONE_CONTINUE_NOTE}</span>
+        </div>
+      )}
       {t.error && <ErrorBox error={t.error} />}
       {owner && clone && view === 'terminal' && <CloneTerminal id={id} {...(clone.on ? { computer: computerLabel(clone.on) } : {})} />}
       <div className={view === 'terminal' && owner && clone ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>

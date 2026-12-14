@@ -243,6 +243,8 @@ export interface JobClone {
   startedOn?: string
   /** The id of the clone that replaced it when it was restarted. */
   restartedAs?: string
+  /** The ended clone this one continues (a new clone seeded with its chat). */
+  continuedFrom?: string
   /** The Claude Code session its own transcript is (reported by its Stop hook with its first reply): how its spend is told from the agent's. */
   sessionId?: string
   questions: { id: string; text: string; at: number; answer?: string }[]

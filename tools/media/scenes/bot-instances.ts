@@ -148,4 +148,16 @@ export const scenes: Scene[] = [
       await page.waitForFunction(`document.querySelector('[data-testid="clone-terminal-pane"]')?.textContent.includes('Roma')`)
     },
   })),
+  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-continue-${kind}`, `An ended clone's chat (${kind}): its saved messages, the line "This clone has ended", and a Continue button that says it starts a new clone`, 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-7d21e0aa', size: [...size],
+    ready: `!!document.querySelector('[data-testid="clone-continue"]') && document.body.innerText.includes('200-litre')`,
+    answer: {
+      '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES, '**/api/instances*recent=1*': ARCHIVED,
+      '**/api/chat/helperbot/threads/i-7d21e0aa*': { messages: [
+        { id: 'c1', direction: 'in', ts: '2026-12-02T11:30:00Z', text: 'Which of the three rain barrels fits the shed?' },
+        { id: 'c2', direction: 'out', ts: '2026-12-02T11:41:00Z', text: 'The 200-litre barrel: it fits under the gutter and holds enough for two dry weeks.' },
+        { id: 'c3', direction: 'out', ts: '2026-12-02T12:23:00Z', text: 'Done: picked the 200-litre barrel. The comparison is on card HELP-5.' },
+      ] },
+    },
+  })),
 ]

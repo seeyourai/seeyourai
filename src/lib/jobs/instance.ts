@@ -55,6 +55,9 @@ export interface Instance {
   startedOn?: string
   /** The clone that replaced it when it was restarted. */
   restartedAs?: string
+  /** The new clone that continued it once it ended (a new clone seeded with its chat, not its session), and the ended clone this one continues. */
+  continuedAs?: string
+  continuedFrom?: string
   /** The Claude Code session of this clone's own transcript, once its Stop hook has said (usage counts its spend on its card). */
   sessionId?: string
   /** The tool it runs on (a record from before this was kept ran on Claude Code). */
