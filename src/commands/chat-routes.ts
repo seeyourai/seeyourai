@@ -165,16 +165,30 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
             { status: 413 },
           )
         }
-        const saved: StoredAttachment[] = []
-        for (const f of parts) {
-          saved.push(
-            await saveAttachment(home, botName, thread, new Uint8Array(await f.arrayBuffer()), {
-              filename: f.name,
-              contentType: f.type,
-            }),
-          )
+        // An instance's thread types into a live process: the same rule as sendInto (a signed-in Full or Owner device on this computer, its own agent's thread).
+        let instance: Awaited<ReturnType<InstanceService['get']>> = null
+        if (INSTANCE_ID_RE.test(thread) && o.instances) {
+          const refused = ctx.via === 'host' ? no('an instance takes typing only from a device signed in on this computer', 403) : requireFullDevice(ctx)
+          if (refused) return refused
+          instance = await o.instances.get(thread)
+          if (!instance || instance.agent !== botName) return no('no such instance for this agent', 404)
         }
-        const rec = await appendMessage(home, botName, thread, 'in', attachmentMessage(caption, saved), fromHost, parseSurface(form.get('surface')), form.get('replyTo'), await senderFor())
+        const saved: StoredAttachment[] = []
+        const bytes: Uint8Array[] = []
+        for (const f of parts) {
+          bytes.push(new Uint8Array(await f.arrayBuffer()))
+          saved.push(await saveAttachment(home, botName, thread, bytes.at(-1)!, { filename: f.name, contentType: f.type }))
+        }
+        const message = attachmentMessage(caption, saved)
+        const rec = await appendMessage(home, botName, thread, 'in', message, fromHost, parseSurface(form.get('surface')), form.get('replyTo'), await senderFor())
+        // A local clone is told the saved paths in its message; one on a worker gets the caption and the bytes, and the worker saves them in its job's folder.
+        if (instance && o.instances) {
+          const who = (await senderFor()).device ?? 'a signed-in device'
+          const sent = instance.remote
+            ? await o.instances.say(thread, who, caption, saved.map((a, i) => ({ name: a.name, type: a.contentType, bytes: bytes[i]! })))
+            : await o.instances.say(thread, who, message)
+          return Response.json({ ok: true, id: rec.id, thread, attachments: saved.map(a => ({ id: a.id, name: a.name, size: a.size, contentType: a.contentType })), ...(sent ? {} : { undelivered: 'the instance is not running' }) }, nostore)
+        }
         return Response.json(
           { ok: true, id: rec.id, thread, attachments: saved.map(a => ({ id: a.id, name: a.name, size: a.size, contentType: a.contentType })) },
           nostore,

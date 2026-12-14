@@ -43,7 +43,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const [error, setError] = useState<string | null>(null)
   const sender: ChatSender = {
     text: async text => { await api.sayToInstance(bot, id, text); t.refresh(); return { id: '' } },
-    files: async () => { throw new Error('A clone takes text only.') },
+    files: async (files, caption) => { const r = await api.sendFilesToInstance(bot, id, files, caption); t.refresh(); return { id: r.id } },
   }
   const end = async () => {
     setBusy(true); setError(null)
@@ -108,7 +108,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         lines={lines}
         live={t.live}
         composer
-        noFiles="A clone takes text only, so a picture or file cannot be attached here."
+        attach={composerState !== 'ended'}
         sender={sender}
         history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: t.seenAt }}
         readOnly={composerState === 'ended'}

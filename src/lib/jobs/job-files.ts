@@ -122,11 +122,11 @@ export interface JobService {
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
   claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean }): Promise<{ job: Job; jobKey: string } | null>
   /** Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full. */
-  message(id: string, text: string): Promise<boolean>
+  message(id: string, text: string, files?: InboxFile[]): Promise<boolean>
   /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
   pruneEvents(id: string, upTo: number): Promise<void>
   /** The worker's long poll for its instance's messages after number `after`. `ended`: the instance is over (ended, cancelled, finished): stop. Only the job's own worker, with its key. */
-  inbox(id: string, worker: string, jobKey: string | null, after: number, waitMs?: number, turnDone?: boolean): Promise<Step<{ messages: { n: number; text: string }[]; ended: boolean }>>
+  inbox(id: string, worker: string, jobKey: string | null, after: number, waitMs?: number, turnDone?: boolean): Promise<Step<{ messages: { n: number; text: string; files?: InboxFile[] }[]; ended: boolean }>>
   /** The package of a job, for the worker it is on and only with the job's key; null when there is none (any more). */
   getPackage(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   /** A repo job's commits (lib/jobs/job-bundle.ts), sent by its worker with the job's key before it ends. The header is checked; the bundle is kept with the record. */
@@ -159,6 +159,11 @@ const sha256OfFile = (file: string): Promise<string> => new Promise((resolve, re
 export const jobsDir = (home: string): string => join(home, 'jobs')
 /** Live instances one worker runs at once (they are apart from its one job at a time). */
 export const MAX_INSTANCES_PER_WORKER = 3
+/** A file the owner sent with a message to an instance on a worker: its bytes ride in the inbox message (base64) and the worker saves them in the job's folder. */
+export interface InboxFile { name: string; type: string; data: string }
+/** The most file bytes one inbox message carries (the same cap as a chat upload). */
+export const INBOX_FILES_MAX_BYTES = 25 * 1024 * 1024
+
 /** An instance's inbox: messages kept, and the longest one (characters). */
 export const INBOX_LIMITS = { messages: 500, chars: 8000 } as const
 export const newJobId = (): string => `j-${randomBytes(5).toString('hex')}`
@@ -176,15 +181,18 @@ export function createJobService(o: JobServiceOpts): JobService {
   /** When each worker last asked for work (in memory): what a queued job that no worker took says it last saw. */
   const lastPoll = new Map<string, number>()
   /** The inbox: `base` is the highest number already read and trimmed away (numbers never go back), `msgs` what is left. */
-  const readInboxState = async (id: string): Promise<{ base: number; msgs: { n: number; text: string }[] }> => {
-    const msgs: { n: number; text: string }[] = []
+  const readInboxState = async (id: string): Promise<{ base: number; msgs: { n: number; text: string; files?: InboxFile[] }[] }> => {
+    const msgs: { n: number; text: string; files?: InboxFile[] }[] = []
     let base = 0
     for (const line of (await readFile(inboxFile(id), 'utf8').catch(() => '')).split('\n')) {
       if (!line) continue
       try {
-        const m = JSON.parse(line) as { n?: unknown; text?: unknown; base?: unknown }
+        const m = JSON.parse(line) as { n?: unknown; text?: unknown; base?: unknown; files?: unknown }
         if (typeof m.base === 'number') base = m.base
-        else if (typeof m.n === 'number' && typeof m.text === 'string') msgs.push({ n: m.n, text: m.text })
+        else if (typeof m.n === 'number' && typeof m.text === 'string') {
+          const files = Array.isArray(m.files) ? (m.files as InboxFile[]).filter(f => f && typeof f.name === 'string' && typeof f.type === 'string' && typeof f.data === 'string') : []
+          msgs.push({ n: m.n, text: m.text, ...(files.length ? { files } : {}) })
+        }
       } catch { /* a torn last line */ }
     }
     return { base, msgs }
@@ -710,17 +718,20 @@ export function createJobService(o: JobServiceOpts): JobService {
       wake()
       return { job: await toCard(claimed), jobKey }
     })),
-    message: (id, text) => serial(async () => {
+    message: (id, text, files) => serial(async () => {
       const job = await read(id)
       if (!job || !(job.instance || job.steerable || job.status === 'queued') || isFinal(job.status) || job.cancelRequested || job.turnDone) return false
       const raw = text.replace(/\0/g, '')
       const clean = raw.length > INBOX_LIMITS.chars ? `${raw.slice(0, INBOX_LIMITS.chars - 20)} [cut: too long]` : raw
-      if (!clean.trim()) return false
+      const sent = (files ?? []).filter(f => f.data)
+      if (!clean.trim() && !sent.length) return false
+      // A cap on what one message carries: base64 is 4 bytes for every 3.
+      if (sent.reduce((n, f) => n + f.data.length, 0) > Math.ceil(INBOX_FILES_MAX_BYTES * 4 / 3)) return false
       // Only what the worker has not read yet counts toward the cap (it trims what it has read).
       const { base, msgs } = await readInboxState(id)
       if (msgs.length >= INBOX_LIMITS.messages) return false
       await mkdir(dir, { recursive: true, mode: 0o700 })
-      await appendFile(inboxFile(id), `${JSON.stringify({ n: Math.max(base, msgs.at(-1)?.n ?? 0) + 1, text: clean, at: now() })}\n`, { mode: 0o600 })
+      await appendFile(inboxFile(id), `${JSON.stringify({ n: Math.max(base, msgs.at(-1)?.n ?? 0) + 1, text: clean, ...(sent.length ? { files: sent } : {}), at: now() })}\n`, { mode: 0o600 })
       wake()
       return true
     }),

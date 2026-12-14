@@ -15,8 +15,8 @@ describe('composer paste and drop wiring', () => {
     expect(thread).toContain('d.setErr(d.noFiles)')
     expect(thread).toContain('const dropsOn = attach || !!noFiles')
   })
-  test('the clone chat (text only) names that to the owner', () => {
-    expect(src('components/CloneChat.tsx')).toContain('noFiles=')
+  test('the clone chat takes pictures and files while it runs', () => {
+    expect(src('components/CloneChat.tsx')).toContain("attach={composerState !== 'ended'}")
   })
   test('the agent chat, the phone messenger and the talk page attach files', () => {
     expect(src('components/BotTabs.tsx')).toMatch(/\n\s+attach\n/)

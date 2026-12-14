@@ -136,8 +136,8 @@ export interface InstanceService {
   list(o?: { agent?: string; all?: boolean; recent?: boolean }): Promise<Instance[]>
   get(id: string): Promise<Instance | null>
   end(id: string, o?: { reason?: string; by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
-  /** Type a person's message into the instance's pane. False = it is not running. */
-  say(id: string, from: string, text: string): Promise<boolean>
+  /** Type a person's message into the instance's pane. False = it is not running. `files` (an instance on a worker only) go with the message to the worker, which saves them in the job's folder and tells the clone where; for a local instance the text itself already names the saved files. */
+  say(id: string, from: string, text: string, files?: { name: string; type: string; bytes: Uint8Array }[]): Promise<boolean>
   /** A note from the system about this instance: in its thread, on its card, and typed to it. False = it is not running. */
   announce(id: string, text: string): Promise<boolean>
   /** The running instance of this id, for the route's checks. */
@@ -960,13 +960,14 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       return { ok: true, text, session: i.session }
     },
     end,
-    say: async (id, from, text) => {
+    say: async (id, from, text, files) => {
       const i = await read(id)
       if (!i || i.state !== 'running') return false
       // The original steering its clone shows as a side row; the owner's words are already in the thread as their own message.
       if (from === i.agent) await side1(i, 'from-original', text.slice(0, 1500))
       if (i.remote) {
-        const sent = (await o.jobs?.message(i.remote.job, typedMessage(from, text))) ?? false
+        const carried = (files ?? []).map(f => ({ name: f.name, type: f.type, data: Buffer.from(f.bytes).toString('base64') }))
+        const sent = (await o.jobs?.message(i.remote.job, typedMessage(from, text), carried)) ?? false
         if (!sent) await say1(i, 'A message to this instance was not delivered: its inbox is full or it has ended.')
         return sent
       }

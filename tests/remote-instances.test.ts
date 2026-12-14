@@ -16,6 +16,7 @@ import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { createInvite, consumeInvite } from '../src/lib/jobs/worker-tokens.ts'
 import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
 import { jobArgs } from '../src/lib/jobs/job-command.ts'
+import { saveInboxFiles } from '../src/lib/jobs/inbox-files.ts'
 import { createInstanceService, type InstanceTmux } from '../src/commands/instances.ts'
 import { readThread } from '../src/commands/chat.ts'
 import type { JobMail } from '../src/commands/job-mail.ts'
@@ -175,6 +176,45 @@ describe('instance start --on', () => {
     await enrol(p.home, 'old-box')
     await p.jobs.claimNext('old-box', 0, 1, { package: true })
     expect(await p.svc.start({ agent: 'helperbot', task: 't', on: 'old-box' } as never)).toMatchObject({ ok: false, error: expect.stringContaining('too old') })
+  })
+
+  test('a file sent to a clone on a worker rides in its inbox message with the caption, and is saved in the job folder with its path told', async () => {
+    const p = await primary()
+    const r = await p.svc.start({ agent: 'helperbot', task: 'sort notes', on: 'worker-box' } as never)
+    if (!r.ok) throw new Error(r.error)
+    const jobId = r.instance.remote!.job
+    const c = (await p.jobs.claimNext('worker-box', 0, 1, NEW))!
+    const bytes = new Uint8Array([1, 2, 3, 4])
+    expect(await p.svc.say(r.instance.id, 'demo-phone', 'look at this', [{ name: '../tomato notes.png', type: 'image/png', bytes }])).toBe(true)
+    const inbox = await p.jobs.inbox(jobId, 'worker-box', c.jobKey, 0)
+    if (!inbox.ok) throw new Error(inbox.error)
+    const m = inbox.job.messages[0]!
+    expect(m.text).toContain('look at this')
+    expect(m.files).toEqual([{ name: '../tomato notes.png', type: 'image/png', data: Buffer.from(bytes).toString('base64') }])
+    const folder = await temp()
+    const lines = await saveInboxFiles(folder, m.n, m.files!)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/^\[attached image: .*attachments\/1-1-tomato notes\.png \| tomato notes\.png \| 4 bytes\]$/)
+    expect(lines[0]!.startsWith(`[attached image: ${folder}`)).toBe(true)
+    expect(new Uint8Array(await Bun.file(join(folder, 'attachments', '1-1-tomato notes.png')).arrayBuffer())).toEqual(bytes)
+    // A file with no words still goes; nothing at all does not.
+    expect(await p.jobs.message(jobId, '[message from demo-phone] x', [])).toBe(true)
+    expect(await p.jobs.message(jobId, '  ', [])).toBe(false)
+    expect(await p.jobs.message(jobId, '  ', [{ name: 'a.txt', type: 'text/plain', data: 'aGk=' }])).toBe(true)
+  })
+
+  test('a link planted in the job folder never sends a file outside it', async () => {
+    const { symlink, readdir } = await import('node:fs/promises')
+    const file = [{ name: 'a.txt', type: 'text/plain', data: 'aGk=' }]
+    const outside = await temp()
+    const linkedDir = await temp()
+    await symlink(outside, join(linkedDir, 'attachments'))
+    expect(await saveInboxFiles(linkedDir, 1, file)).toEqual([])
+    const linkedFile = await temp()
+    expect(await saveInboxFiles(linkedFile, 1, file)).toHaveLength(1)
+    await symlink(join(outside, 'x'), join(linkedFile, 'attachments', '2-1-a.txt'))
+    expect(await saveInboxFiles(linkedFile, 2, file)).toEqual([])
+    expect(await readdir(outside)).toEqual([])
   })
 
   test('typed text goes to its inbox; its events reach the thread; ending it cancels the job', async () => {

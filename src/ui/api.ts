@@ -1694,8 +1694,14 @@ export const api = {
     const surface = currentSurface()
     if (surface) form.append('surface', surface)
     if (replyTo) form.append('replyTo', replyTo)
-    return requestJSON<{ ok: true; id: string; thread: string }>(
+    return requestJSON<{ ok: true; id: string; thread: string; undelivered?: string }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/attach`, { method: 'POST', body: form })
+  },
+  /** Files typed to an instance (a clone): saved in its thread, and sent on to it. */
+  sendFilesToInstance: async (bot: string, thread: string, files: File[], caption = '') => {
+    const r = await api.chatAttach(bot, thread, files, caption)
+    if (r.undelivered) throw new Error(r.undelivered)
+    return r
   },
   devices: () => getJSON<DevicesState>('/api/devices'),
   /** Only the waiting and recent requests and who is asked: a light read the chat polls (no sessions, no TLS probe, no writes). */
