@@ -236,7 +236,7 @@ seeyourai backup restore seeyourai-backup-2026-01-02T030405Z.tar.gz --target ~/r
 
 In it: `config`, `bots/*.env`, sign-in and device files, each agent's data folder, schedules, mail and channel state, with a `manifest.json` (version, time, every file's size and SHA-256). Databases are copied with SQLite's own online backup (`VACUUM INTO`), so a running install gives a consistent copy.
 
-Not in it, and listed in the manifest with the reason: agent brains (they have their own git remote; the manifest lists each one's path, remote and HEAD, so clone them again), browser profiles, caches, `node_modules`, pid, socket and lock files, symlinks, logs over 1 MB, any file over 50 MB, the installed command and `checkouts/`. A brain with no remote is flagged: copy that folder yourself.
+Not in it, and listed in the manifest with the reason: agent brains (they have their own git remote; the manifest lists each one's path, remote and HEAD, so clone them again), browser profiles, caches, `node_modules`, pid, socket and lock files, symlinks, logs over 1 MB, any file over 50 MB, the history index (`index/`, below), the installed command and `checkouts/`. A brain with no remote is flagged: copy that folder yourself.
 
 `verify` unpacks the archive to a scratch folder and checks every hash, that no file is missing or unlisted, and that each database opens read-only. `restore` runs the same checks first, then makes the target folder itself (mode 700) and refuses one that already exists, the live home, and a folder inside or holding it, and any archive entry that is an absolute path, climbs out with `..`, or is a link. It never starts or stops anything and does not switch this computer to the copy: look through the restored folder, and make any switch yourself, by hand, with the agents and the dashboard stopped.
 
@@ -822,6 +822,25 @@ parameters the answer is what it was: the newest 500 messages. The live socket s
 ![The same on a desktop](media/chat-history-desktop.webp)
 ![The New messages line](media/chat-new-messages-phone.webp)
 ![The start of the conversation](media/chat-start-phone.webp)
+
+### The history index
+
+A long chat is a file that only grows. To open it quickly after a restart, the dashboard keeps a small index at
+`~/.seeyourai/index/history.db` (SQLite): for each chat file, where every message starts and which lines are reactions,
+edits or deletes. It holds no message text. The chat files are the truth and the index is only a copy of where things
+are:
+
+- It is made as chats are read, in the background; nothing waits for it.
+- If it is missing, behind, damaged or out of date (a file was replaced), the chat is read from its file, as it always
+  was, only more slowly the first time. Deleting `history.db` loses nothing.
+- It is left out of backups, since it can be made again.
+
+```bash
+seeyourai index rebuild     # delete the index and read every chat file again to make it new (archives first)
+seeyourai index check       # compare it with the files: counts and a sample of message places; exits 1 on a difference
+```
+
+Set `SEEYOURAI_NO_HISTORY_INDEX=1` in the dashboard's environment to run without it.
 
 ### Search in a chat
 
