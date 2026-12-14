@@ -37,3 +37,40 @@ test('a refused sleep says why in a few words (a phone shows no hover title)', (
   expect(sleepReasonShort(sleepRefusal('codex', 'codex')!)).toBe('Only Claude Code agents can sleep')
   expect(sleepReasonShort('x'.repeat(80)).length).toBeLessThanOrEqual(60)
 })
+
+import { cancelJobQuestion, cloneMenuItems, jobLogsCommand, jobMenuItems } from '../src/ui/row-menu.ts'
+
+describe('the menu on a clone row', () => {
+  test('the owner: open, copy, its card, Terminal, the computer, and End clone last', () => {
+    expect(cloneMenuItems({ isOwner: true, hasCard: true })).toEqual([
+      ['open', 'open-new-tab', 'copy-id'],
+      ['card', 'terminal', 'computer'],
+      ['end'],
+    ])
+  })
+  test('a member has no Terminal and no End clone', () => {
+    const all = cloneMenuItems({ isOwner: false, hasCard: true }).flat()
+    expect(all).toEqual(['open', 'open-new-tab', 'copy-id', 'card', 'computer'])
+  })
+  test('a clone with no card has no Open its card', () => {
+    expect(cloneMenuItems({ isOwner: true, hasCard: false }).flat()).not.toContain('card')
+  })
+})
+
+describe('the menu on a job row', () => {
+  test('the owner: open, copy the id and the logs command, its card, the computer, Cancel job last', () => {
+    expect(jobMenuItems({ isOwner: true, hasCard: true })).toEqual([
+      ['open', 'copy-id', 'copy-logs'],
+      ['card', 'computer'],
+      ['cancel'],
+    ])
+  })
+  test('a member has no Cancel job; a job with no card has no Open its card', () => {
+    expect(jobMenuItems({ isOwner: false, hasCard: false }).flat()).toEqual(['open', 'copy-id', 'copy-logs', 'computer'])
+  })
+  test('a job has no page of its own, so no Open in new tab; the clone and the job menus differ', () => {
+    expect(jobMenuItems({ isOwner: true, hasCard: true }).flat()).not.toContain('open-new-tab' as never)
+    expect(jobLogsCommand('j-demo1234')).toBe('seeyourai job logs j-demo1234')
+    expect(cancelJobQuestion.length).toBeGreaterThan(0)
+  })
+})

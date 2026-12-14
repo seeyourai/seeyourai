@@ -19,6 +19,8 @@ export interface AgentJob {
   title: string | null
   /** "this computer" or the worker's name. */
   where: string
+  /** The worker's name as the computer page knows it (this computer: LOCAL_WORKER). */
+  worker: string
   /** When it started (ms). */
   since: number
 }
@@ -38,7 +40,7 @@ export function runningJobsByAgent(jobs: readonly RunRecordJob[] | null | undefi
     const agent = j.agent ?? j.card?.bot
     if (!agent) continue
     const list = out.get(agent) ?? []
-    list.push({ id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', title: titleOf((j as { prompt?: string }).prompt), where: computerLabel(j.worker), since: j.startedAt ?? j.claimedAt ?? j.createdAt })
+    list.push({ id: j.id, cardId: j.card?.id ?? null, label: j.card?.id ?? 'Job', title: titleOf((j as { prompt?: string }).prompt), where: computerLabel(j.worker), worker: j.worker, since: j.startedAt ?? j.claimedAt ?? j.createdAt })
     out.set(agent, list)
   }
   for (const l of out.values()) l.sort((a, b) => a.since - b.since)
