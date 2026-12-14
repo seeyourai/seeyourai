@@ -266,6 +266,26 @@ export function missingSandboxTool(which: (name: string) => string | null | unde
   return null
 }
 
+/**
+ * Why a job is refused when Ubuntu's AppArmor blocks Claude Code's nested user namespace and seeyourai's own bwrap copy
+ * is not usable (docs/design/linux-worker-sandbox-apparmor.md, section 4). It stops before any model call; the job never
+ * runs unsandboxed. The state is the one from detectJobSandbox.
+ */
+export function sandboxExceptionRefusal(state: 'unsupported' | 'missing' | 'stale' | 'unsafe' | 'broken'): string {
+  switch (state) {
+    case 'missing':
+      return "Claude Code's sandbox can't start here: Ubuntu's AppArmor blocks its nested user namespace. Run once on this computer: `seeyourai worker sandbox install` (asks for your password)."
+    case 'stale':
+      return "seeyourai's copy of bwrap differs from /usr/bin/bwrap (bubblewrap was updated without apt). Run: `seeyourai worker sandbox install`."
+    case 'unsafe':
+      return "seeyourai's copy of bwrap is not a plain file owned by root (or its folder is not), or others can write to it, or it has a setuid bit, so it is not used. Run: `seeyourai worker sandbox install`."
+    case 'broken':
+      return "Claude Code's sandbox can't start here: seeyourai's copy of bwrap still fails the sandbox check. Run: `seeyourai worker sandbox install`."
+    case 'unsupported':
+      return "Claude Code's sandbox can't start here: Ubuntu's AppArmor blocks its nested user namespace, and AppArmor can't load a profile on this computer, so the exception can't be installed."
+  }
+}
+
 /** What a first event that is not the start-up report was: its type/subtype and a short error text when it has one. */
 export function describeFirstEvent(o: Record<string, unknown>): string {
   const kind = [o.type, o.subtype].filter((x): x is string => typeof x === 'string').map(x => x.slice(0, 40)).join('/') || 'unknown'

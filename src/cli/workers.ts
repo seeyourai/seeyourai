@@ -23,6 +23,7 @@ import { runInstanceCli } from '../commands/instance-cli.ts'
 import { createInstanceService } from '../commands/instances.ts'
 import type { QueueRun } from '../lib/jobs/work-queue.ts'
 import { asOwner, runWorkerCli, type WorkerServiceBridge } from '../commands/worker-cli.ts'
+import { detectJobSandbox } from '../lib/jobs/job-sandbox-apparmor.ts'
 import { DAEMON_PORT, SEEYOURAI_HOME, SELF_RUN } from './context.ts'
 import { askHidden } from './prompt.ts'
 import type { Command } from './command.ts'
@@ -105,6 +106,9 @@ const worker: Command = {
     '   On a worker',
     '  seeyourai worker status | start | stop | leave   check, resume, pause, or',
     '     leave the primary',
+    '  seeyourai worker sandbox install | uninstall   Linux, Ubuntu with',
+    "     AppArmor: let jobs run Claude Code's Bash sandbox (prints the root",
+    '     script; at a terminal runs it with sudo, asks for your password)',
     '  seeyourai worker run   run the worker loop in the foreground (debugging)',
   ],
   run: async args => {
@@ -120,6 +124,7 @@ const worker: Command = {
       terminal,
       ownerCheck: action => ownerAtTerminal({ seeyouraiHome: SEEYOURAI_HOME }, cliOwnerTerminal(), action),
       service: localWorkerService(),
+      sandboxState: async () => (await detectJobSandbox()).state,
       run: args[0] === 'run' ? {
         claudeBin: claude ?? 'claude',
         env: process.env,

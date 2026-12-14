@@ -36,7 +36,7 @@ import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupS
 import type { Dial } from '../lib/jobs/egress-proxy.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
-import { checkInit, describeFirstEvent, missingSandboxTool, noticeNewCommands, localExtensionNames, localScanPlaces } from '../lib/jobs/init-guard.ts'
+import { checkInit, describeFirstEvent, missingSandboxTool, sandboxExceptionRefusal, noticeNewCommands, localExtensionNames, localScanPlaces } from '../lib/jobs/init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS } from '../lib/jobs/job-runner.ts'
 import { findJobApiKey, KeyFileError, WorkspaceIdError, KeyRuleError, noKeyMessage } from '../lib/jobs/job-key.ts'
 import { sdkJobArgs, sdkJobEnv, withKeyHelper } from '../lib/jobs/job-sdk.ts'
@@ -66,12 +66,17 @@ import { withoutAccounts } from '../lib/ai-setup/validate.ts'
 import { AI_TOOL_BINS, localAiSetupReader } from './ai-setup.ts'
 import { startBot, stopBot } from './bot-lifecycle.ts'
 import { listBots } from './bots.ts'
+import { chooseJobSandbox, pathWithSandbox, type JobSandboxChoice } from '../lib/jobs/job-sandbox-apparmor.ts'
 import { jobEnv, startUpdateJob } from './update-job.ts'
 import { autoRoom, readMachine } from '../lib/jobs/local-jobs.ts'
 import { parseCapacityHeader, type WorkerCapacity } from '../lib/jobs/worker-tokens.ts'
 import { jobSlotsHeld, MAX_JOB_SLOTS, tryJobSlot, type Maintenance, type ManagementResult } from './worker-maintenance.ts'
 
 /** What a worker keeps about the primary it joined: <home>/worker/primary.json, 0600. */
+/** The real check, unless a test replaced it with setJobSandboxCheckForTests (the test preload does, so a Linux CI host with the restriction on does not refuse every job). */
+let defaultJobSandbox: () => Promise<JobSandboxChoice> = () => chooseJobSandbox()
+export function setJobSandboxCheckForTests(f: (() => Promise<JobSandboxChoice>) | undefined): void { defaultJobSandbox = f ?? (() => chooseJobSandbox()) }
+
 export interface PrimaryFile {
   /** The primary's worker port, https, by tailnet address (never a name a resolver could move). */
   url: string
@@ -470,6 +475,8 @@ export interface RunDeps {
   /** Tests: look up a program on PATH, and the platform it is on (the Linux sandbox tools check). */
   which?: (name: string, o?: { PATH?: string }) => string | null
   platform?: NodeJS.Platform
+  /** Tests: which bwrap Claude Code gets on Linux (default: the real check, docs/design/linux-worker-sandbox-apparmor.md). */
+  jobSandbox?: () => Promise<JobSandboxChoice>
   browserPreflight?: typeof browserPreflight
   /** Bots' folders on this computer: a job may not read them, and cleanup never touches them. */
   botDirs: string[]
@@ -1163,6 +1170,13 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await failEarly(`the Agent SDK runner only runs Claude Code jobs, not ${harness}`)
     return 'ok'
   }
+  // Claude Code's Bash sandbox under Ubuntu's AppArmor user-namespace restriction: seeyourai's own bwrap copy, or a refusal here, before any model call.
+  let sandboxFirst: string | undefined
+  if ((harness === 'claude' || harness === 'ollama') && (d.platform ?? platform()) === 'linux') {
+    const c = await (d.jobSandbox ?? defaultJobSandbox)()
+    if (!c.ok) { await failEarly(sandboxExceptionRefusal(c.state)); return 'ok' }
+    sandboxFirst = c.pathFirst
+  }
   const persistent = !!job.instance
   // A steerable job takes `job say` messages as further turns while it works; it is still a job: it has its timeout and ends with its result.
   const steer = !persistent && job.steerable === true && harness === 'claude' && !sdk && !!link.inbox
@@ -1468,6 +1482,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           tmpDir,
           ollama: resolved.ollama ? { url: resolved.ollama.url, configDir: ollamaConfigDir } : undefined,
         })
+    // Only the Claude Code a job starts gets seeyourai's own bwrap copy first on PATH; everything else keeps /usr/bin/bwrap.
+    if (sandboxFirst) cmd.env.PATH = pathWithSandbox(cmd.env.PATH, sandboxFirst)
     // The Agent SDK child starts in the run folder, which the job cannot write: a repo's own bunfig.toml or .env never meets it. Claude Code itself gets the job's folder as its working folder (--cwd).
     // Scanned before the child starts and again when its report arrives; a file made in between counts, and either scan failing stops the job.
     const scanPlaces = localScanPlaces({ jobDir: dir, userHome: d.userHome, ...(cmd.env.HOME ? { ambientHome: cmd.env.HOME } : {}), ...(cmd.env.CLAUDE_CONFIG_DIR ? { configDir: cmd.env.CLAUDE_CONFIG_DIR } : {}) })

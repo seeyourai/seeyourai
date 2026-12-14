@@ -85,6 +85,12 @@ for (const name of ['spawn', 'spawnSync'] as const) {
   ;(Bun as any)[name] = (a: any, b?: any) => (Array.isArray(a) ? original(a, withEnv(b)) : original(withEnv(a)))
 }
 
+// Claude Code jobs on Linux check for seeyourai's bwrap copy; here that is always fine unless a test gives its own check
+// (a Linux CI host with Ubuntu's restriction on would otherwise refuse every job).
+// (Imported late, after the environment above is cleaned.)
+const { setJobSandboxCheckForTests } = await import('../src/commands/worker-agent.ts')
+setJobSandboxCheckForTests(async () => ({ ok: true }))
+
 // Temp folders: tests make theirs through ./tmp.ts, which this removes after every test file.
 // The two folders this preload made itself go when the process exits.
 afterAll(removeTempDirs)
