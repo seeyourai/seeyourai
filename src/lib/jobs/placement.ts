@@ -394,7 +394,11 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
   }
   if (!holders.length) {
     const what = req.model && !t0.h ? `the model ${req.model}` : named(wanted)
-    const others = candidates.filter(c => !c.local).map(c => `${c.computer} ${c.available || c.queueable ? `does not have ${what}` : c.unavailable ?? 'is not available'}`)
+    // This computer is left out on purpose when it only runs some tools (its jobs use Claude Code's sandbox): say so, so it is
+    // not mistaken for "not installed here".
+    const here = candidates.find(c => c.local)
+    const hereNote = here?.harnesses.length && t0.h && !here.harnesses.includes(t0.h) ? `this computer runs jobs with ${here.harnesses.map(named).join(' or ')} only, even if ${named(t0.h)} is installed on it` : null
+    const others = [...(hereNote ? [hereNote] : []), ...candidates.filter(c => !c.local).map(c => `${c.computer} ${c.available || c.queueable ? `does not have ${what}` : c.unavailable ?? 'is not available'}`)]
     return { ok: false, error: `No connected computer has ${what}: add a worker that does${others.length ? ` (${others.join('; ')})` : ''}` }
   }
   const why = holders.map(c => c.available && !credit(c, fitsWith(c, t0, false)!)

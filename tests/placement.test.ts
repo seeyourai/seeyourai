@@ -47,7 +47,8 @@ describe('pickPlacement', () => {
   })
 
   test('nothing fits: the plain reason, and a computer that has it but is not available is named', () => {
-    expect(pickPlacement({ harness: 'codex' }, [local(), worker('demo-linux')])).toEqual({ ok: false, error: 'No connected computer has Codex: add a worker that does (demo-linux does not have Codex)' })
+    expect(pickPlacement({ harness: 'codex' }, [local(), worker('demo-linux')])).toEqual({ ok: false, error: 'No connected computer has Codex: add a worker that does (this computer runs jobs with Claude Code or Ollama only, even if Codex is installed on it; demo-linux does not have Codex)' })
+    expect(pickPlacement({ harness: 'codex' }, [local()])).toEqual({ ok: false, error: 'No connected computer has Codex: add a worker that does (this computer runs jobs with Claude Code or Ollama only, even if Codex is installed on it)' })
     expect(pickPlacement({ harness: 'codex' }, [])).toEqual({ ok: false, error: 'No connected computer has Codex: add a worker that does' })
     const down = worker('demo-mac', { harnesses: ['claude', 'codex'], available: false, unavailable: 'is not connected' })
     const p = pickPlacement({ harness: 'codex' }, [local(), down])
@@ -181,7 +182,7 @@ describe('the route and the CLI', () => {
   test('the preview says where a request would go, and why nothing fits; it makes nothing', async () => {
     const t = await setup({ localOn: true })
     expect((await t.call('/api/jobs/placement', { tier: 'workhorse' })).body).toMatchObject({ ok: true, computer: LOCAL_WORKER, model: 'sonnet' })
-    expect((await t.call('/api/jobs/placement', { harness: 'codex' })).body).toEqual({ ok: false, why: 'No connected computer has Codex: add a worker that does' })
+    expect((await t.call('/api/jobs/placement', { harness: 'codex' })).body).toEqual({ ok: false, why: 'No connected computer has Codex: add a worker that does (this computer runs jobs with Claude Code or Ollama only, even if Codex is installed on it)' })
     const off = await setup({ localOn: false })
     expect((await off.call('/api/jobs/placement', { tier: 'small' })).body).toMatchObject({ ok: false, why: expect.stringContaining('No computer is available to run Small: this computer has jobs turned off') })
   })
