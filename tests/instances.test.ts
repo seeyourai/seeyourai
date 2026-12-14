@@ -349,6 +349,27 @@ describe('its tools, through the bridge folder', () => {
     expect((await readThread(f.home, 'helperbot', r.instance.id)).filter(m => m.side).map(m => [m.side, m.text])).toEqual([['to-original', 'plan: is the plan ok?']])
   }, 20000)
 
+  test('a clone started with --context-from and a task posts its replies to its OWN thread, never the source thread; one without context is the same', async () => {
+    const f = await fixture()
+    const { appendMessage } = await import('../src/commands/chat.ts')
+    await appendMessage(f.home, 'helperbot', 'voice', 'in', 'what is next for the garden notes?')
+    await appendMessage(f.home, 'helperbot', 'voice', 'out', 'Sorting the notes.')
+    const before = (await readThread(f.home, 'helperbot', 'voice')).length
+    const withCtx = await f.svc.start({ agent: 'helperbot', task: 'sort the demo notes', context: { from: 'web:voice' } })
+    if (!withCtx.ok) throw new Error(`start failed: ${withCtx.error}`)
+    const plain = await f.svc.start({ agent: 'helperbot', task: 'tidy the demo list' })
+    if (!plain.ok) throw new Error('start failed')
+    expect(withCtx.instance.thread).toBe(withCtx.instance.id)
+    expect((await via(f, withCtx.instance.id, { tool: 'reply', text: 'Reading the recent chat now.' })).ok).toBe(true)
+    expect((await via(f, plain.instance.id, { tool: 'reply', text: 'Starting.' })).ok).toBe(true)
+    expect((await readThread(f.home, 'helperbot', withCtx.instance.id)).at(-1)).toMatchObject({ direction: 'out', text: 'Reading the recent chat now.' })
+    expect((await readThread(f.home, 'helperbot', plain.instance.id)).at(-1)).toMatchObject({ direction: 'out', text: 'Starting.' })
+    // Nothing reached the thread the context came from.
+    const voice = await readThread(f.home, 'helperbot', 'voice')
+    expect(voice.length).toBe(before)
+    expect(voice.map(m => m.text).join('\n')).not.toContain('Reading the recent chat')
+  }, 20000)
+
   test('a reply (its Stop hook) is posted to the thread as an out message; a long one is cut; a secret is held back; a note is not repeated', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
