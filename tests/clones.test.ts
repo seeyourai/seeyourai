@@ -136,7 +136,7 @@ describe('clone thread side rows', () => {
     expect(h).toContain('Which beds?')
     expect(h).toContain('data-voice="clone"')
   })
-  test('the original\'s relay and the clone\'s note are quiet rows with their own tint, not bubbles', async () => {
+  test('the original\'s relay and the clone\'s note are quiet neutral rows, not bubbles', async () => {
     const { CloneSideRow } = await ui('components/CloneSideRow.tsx') as { CloneSideRow: (p: object) => ReactElement }
     const from = renderToStaticMarkup(createElement(CloneSideRow as never, { original: 'helperbot', side: 'from-original', text: 'FYI: the seed order is in.' }))
     expect(from).toContain('data-voice="original"')
@@ -144,7 +144,7 @@ describe('clone thread side rows', () => {
     expect(from).not.toContain('chat-bubble')
     const note = renderToStaticMarkup(createElement(CloneSideRow as never, { original: 'helperbot', side: 'note', clone: 'clone i-3f9a of helperbot', text: 'r2 checked the beds, gate ok' }))
     expect(note).toContain('data-voice="clone"')
-    expect(note).toContain('clone i-3f9a of helperbot · update')
+    expect(note).toContain('clone i-3f9a of helperbot · update ↗')
     expect(note).toContain('data-testid="clone-side-text"') // a note shows whole: it is the clone's update to the owner
   })
 })
