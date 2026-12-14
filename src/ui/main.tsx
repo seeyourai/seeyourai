@@ -4,12 +4,15 @@
 import { createRoot } from 'react-dom/client'
 import { App } from './App.tsx'
 import { MessengerView } from './views/MessengerView.tsx'
+import { registerComputer } from './bot-identity.ts'
 import { isMessengerShell, SHELL_META } from './messenger.ts'
 
 const el = document.getElementById('root')
 // A device approved for a person is served the messenger shell (a meta marker the server puts in the page): the admin
 // app is never mounted for it, so it fires none of the admin calls the server would refuse anyway.
 const messenger = isMessengerShell(document.querySelector(`meta[name="${SHELL_META}"]`)?.getAttribute('content'))
+// This computer's name as the server knows it, until (or unless) the computers list gives one.
+registerComputer(document.querySelector('meta[name="sya-computer"]')?.getAttribute('content'))
 if (el) createRoot(el).render(messenger ? <MessengerView /> : <App />)
 
 // The service worker makes the app installable. Its scope is the site root, so it is

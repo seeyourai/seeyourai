@@ -16,7 +16,7 @@ import { readForwards } from './bot-forwards.ts'
 import { retiredIdError } from './retired-bots.ts'
 import { BOT_NAME_RE } from './bot-name.ts'
 import { resolveBotFromList, type BotNames } from './bot-resolve.ts'
-import { isMaintainerEnv } from './maintainer-role.ts'
+import { isMaintainerEnv, reservedUsernameError } from './maintainer-role.ts'
 
 export type { BotNames }
 export const USERNAME_KEY = 'BOT_USERNAME'
@@ -115,6 +115,8 @@ export function pastUsernameHint(home: string, ref: string, bots: BotNames[] = r
  */
 export function usernameError(home: string, bot: BotNames, username: string, o: { reuse?: boolean } = {}): string | null {
   if (!BOT_NAME_RE.test(username)) return `'${username}' is not a username (letters, digits, '-' and '_', starting with a letter or digit, at most 64)`
+  const reserved = reservedUsernameError(username, bot.maintainer === true)
+  if (reserved) return reserved
   if (same(username, 'seeyourai')) return `'${username}' is the harness's own command; pick another`
   for (const b of readBotNames(home)) {
     if (b.name === bot.name) continue

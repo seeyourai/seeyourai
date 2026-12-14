@@ -186,7 +186,7 @@ export function BotName({ bot, host, picture }: { bot: string; host?: string | n
     <span className="botname" title={qualify(bot, host)}>
       {picture && <BotPicture bot={bot} host={host} size="xs" className="self-center" />}
       <span className="botname-name">{label}</span>
-      {host && <span className="botname-host">@{host}</span>}
+      {host && !label.endsWith(`@${host}`) && <span className="botname-host">@{host}</span>}
     </span>
   )
 }

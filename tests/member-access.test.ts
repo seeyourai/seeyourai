@@ -774,8 +774,11 @@ describe('/api/me and the trimmed /api/access', () => {
     const shell = await (await import('../src/commands/static-routes.ts')).staticRoutes(r.make('/', r.alexToken), new URL(`${BASE}/`), { access: 'full', via: 'session', scope: 'member', person: { id: r.alex.id, name: 'Alex', agents: ['helperbot'] } }, { seeyouraiHome: r.home, hasSession: async () => true })
     const html = await shell!.text()
     expect(html).toContain('<meta name="sya-shell" content="messenger">')
+    expect(html).not.toContain('sya-computer')
     const owner = await (await import('../src/commands/static-routes.ts')).staticRoutes(r.make('/', r.ownerToken), new URL(`${BASE}/`), { access: 'full', via: 'session', scope: 'owner' }, { seeyouraiHome: r.home, hasSession: async () => true })
-    expect(await owner!.text()).not.toContain('sya-shell')
+    const ownerHtml = await owner!.text()
+    expect(ownerHtml).not.toContain('sya-shell')
+    expect(ownerHtml).toMatch(/<meta name="sya-computer" content="[^"]+">/) // the owner's page knows its computer, also with no list of computers
     const manifest = await (await r.call('/manifest.webmanifest', asAlex(r))).res.text()
     expect(manifest).not.toContain('helperbot')
     expect(manifest).not.toContain('gardenbot')

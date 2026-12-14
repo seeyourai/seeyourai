@@ -3,19 +3,29 @@
 // registered from the same lists as the pictures. What a person sees for a bot is botLabel(); the ID
 // stays what every link, request and file uses.
 import type { BotNames } from '../lib/bot/bot-resolve.ts'
+import { maintainerLabel } from '../lib/bot/maintainer-name.ts'
 
 const botNames = new Map<string, string>()
 const botUsernames = new Map<string, string>()
+/** Bots that are a computer's Maintainer: the username it goes by, and the computer it is on (its own, for this one). */
+const maintainers = new Map<string, { username: string; host: string | null }>()
+let thisComputer = ''
 const knownLocalBots = new Set<string>()
 const nameListeners = new Set<() => void>()
 let nameVersion = 0
 let cachedBotsVersion = -1
 let cachedBots: BotNames[] = []
 
-/** What the lists report for each bot; a bot that reports none loses an old one (renamed back to its ID). */
-export function registerNames(bots: Iterable<{ bot: string; displayName?: string | null; username?: string | null }>): void {
+/** What the lists report for each bot; a bot that reports none loses an old one (renamed back to its ID). `partial`: a list that does not say who is the Maintainer, so that is left as it was. */
+export function registerNames(bots: Iterable<{ bot: string; displayName?: string | null; username?: string | null; maintainer?: boolean; remote?: { host: string; bot: string } }>, o: { partial?: boolean } = {}): void {
   let changed = false
   for (const b of bots) {
+    // A Maintainer is named `<username>@<computer>` when it has no display name (see botLabel).
+    const was = maintainers.get(b.bot)
+    if (b.maintainer) {
+      const next = { username: b.username?.trim() || (b.remote?.bot ?? botId(b.bot)), host: b.remote?.host ?? null }
+      if (!was || was.username !== next.username || was.host !== next.host) { maintainers.set(b.bot, next); changed = true }
+    } else if (was && !o.partial) { maintainers.delete(b.bot); changed = true }
     if (b.bot && !b.bot.includes('@') && !knownLocalBots.has(b.bot)) {
       knownLocalBots.add(b.bot)
       changed = true
@@ -40,6 +50,16 @@ export function registerNames(bots: Iterable<{ bot: string; displayName?: string
   for (const fn of nameListeners) fn()
 }
 
+/** This computer's name as the dashboard shows it (the self entry of the computers list): what its own Maintainer is `@`. First what the server put in the page (main.tsx), then the list's. An empty one or the placeholder says nothing, so the last known name stays. */
+export function registerComputer(name: string | null | undefined): void {
+  const next = (name ?? '').trim()
+  if (!next || /^this computer$/i.test(next) || next === thisComputer) return
+  thisComputer = next
+  if (!maintainers.size) return
+  nameVersion++
+  for (const fn of nameListeners) fn()
+}
+
 /** The bare ID of an address: `helperbot@demo-host` → `helperbot`. */
 export const botId = (bot: string): string => bot.replace(/@.*$/, '')
 
@@ -47,7 +67,13 @@ export const botId = (bot: string): string => bot.replace(/@.*$/, '')
  * What a person sees for a bot: its display name when it has one, else `fallback` (default: the
  * address as given). The ONE place a page turns a bot into words; links, requests and files keep the ID.
  */
-export const botLabel = (bot: string, fallback: string = bot): string => botNames.get(bot) || fallback
+export const botLabel = (bot: string, fallback: string = bot): string => {
+  const shown = botNames.get(bot)
+  if (shown) return shown
+  // A Maintainer the owner gave no name to: `maintainer@<computer>`, worked out now, so a computer rename is followed.
+  const m = maintainers.get(bot)
+  return m ? maintainerLabel(m.username, m.host ?? thisComputer) : fallback
+}
 
 /** The display name only: '' when the bot has none (so a page shows its ID once, not twice). */
 export const botDisplayName = (bot: string): string => botNames.get(bot) ?? ''

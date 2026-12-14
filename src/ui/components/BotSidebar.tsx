@@ -17,6 +17,7 @@ import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
+import { nameSaysMaintainer } from '../../lib/bot/maintainer-name.ts'
 import { isLead, isMaintainer, isOpenBot, hostTag, pinLead, readSleepingOpen, readStoppedOpen, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, splitSleeping, writeSleepingOpen, writeStoppedOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { agentUnread, cloneKey, deviceKV, seedSeen, unreadByClone } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
@@ -135,7 +136,8 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
   const line = lineOverride ?? rowLine(b, f)
   const word = rowWord(f)
   const unread = agentUnread(b.lastChat, seenTs, b.bot, cloneUnread)
-  const tag = hostTag(b)
+  // A Maintainer on another computer is named `maintainer@<computer>` already: the host tag would say it twice.
+  const tag = b.remote?.reachable && name.endsWith(`@${b.remote.host}`) ? null : hostTag(b)
   const href = switchHref(b, route)
   // A live call with this bot: a green handset on its row, wherever the page is; on Talk, its row is the open one.
   const callBot = useLiveCallBot()
@@ -152,9 +154,9 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 group-data-[collapsible=icon]:hidden">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className={`truncate text-[14px] font-semibold text-fg ${tag ? 'max-w-[60%] shrink-0' : ''}`} title={name !== id ? id : undefined} data-testid="sidebar-name">{name}</span>
-          {handle.toLowerCase() !== name.toLowerCase() && <span className="min-w-0 truncate text-[12px] font-normal text-faint" data-testid="sidebar-handle">@{handle}</span>}
+          {handle.toLowerCase() !== name.toLowerCase() && !name.toLowerCase().startsWith(`${handle.toLowerCase()}@`) && <span className="min-w-0 truncate text-[12px] font-normal text-faint" data-testid="sidebar-handle">@{handle}</span>}
           {tag && <span className="min-w-0 truncate text-[12px] font-normal text-faint" data-testid="sidebar-host">· {tag}</span>}
-          {isMaintainer(b) && <Badge variant="info" data-testid="sidebar-maintainer" title="Looks after this computer. Only you can talk to it.">Maintainer</Badge>}
+          {isMaintainer(b) && !nameSaysMaintainer(name) && <Badge variant="info" data-testid="sidebar-maintainer" title="Looks after this computer. Only you can talk to it.">Maintainer</Badge>}
           {/* Working is said by the picture's mark too; beside a needs-you it would squeeze the name, so it gives way. */}
           {onCall && <OnCallTag bot={b.bot} />}
           {f.working && !f.needsYou && !tag && !onCall && <span className="flex-none text-[12px] text-ok">Working</span>}

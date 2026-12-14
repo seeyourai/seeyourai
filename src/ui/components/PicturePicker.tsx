@@ -14,6 +14,7 @@ import { ASK_HOLD_MS, avatarTiles, chooseState, letItChooseMessage, nudgeKey, re
 import { hasOwn } from '../avatar/BotAvatar.tsx'
 import { ensureOwnStill } from '../avatar/own-still.ts'
 import { refreshBots } from '../useBotList.ts'
+import { useBotLabel } from '../useBotLabel.ts'
 import { cleanPictureText, initialsOfName, isOneEmoji, MAX_PICTURE_IMAGE_BYTES, parsePicture, PICTURE_COLORS, pictureColorOf, type PictureColorId } from '../../lib/bot/picture.ts'
 import { hasPictureImage, pictureImageUrl, preparePictureImage } from '../picture-image.ts'
 import { BotPicture, type PictureSize } from './BotPicture.tsx'
@@ -275,17 +276,18 @@ const dismissed = (bot: string): boolean => { try { return localStorage.getItem(
 /** "Give <bot> a face": a small card on its page, leading to the picker; put away for good (in this browser) with ×. */
 export function PictureNudge({ bot }: { bot: string }) {
   const [off, setOff] = useState(() => dismissed(bot))
+  const label = useBotLabel(bot, bot)
   if (off) return null
   const close = () => { try { localStorage.setItem(nudgeKey(bot), '1') } catch { /* not remembered */ } setOff(true) }
   return (
     <Card className="mb-3.5 flex-row items-center gap-3 p-3" data-testid="picture-nudge">
       <BotPicture bot={bot} size="md" />
       <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium">Give {bot} a face</div>
-        <div className="text-xs text-muted-foreground">Pick an avatar, an emoji or two letters, and a colour. It shows wherever {bot} appears.</div>
+        <div className="text-sm font-medium">Give {label} a face</div>
+        <div className="text-xs text-muted-foreground">Pick an avatar, an emoji or two letters, and a colour. It shows wherever {label} appears.</div>
       </div>
       <Button asChild size="sm"><Link to={botTabHref(bot, 'settings')}>Choose</Link></Button>
-      <Button variant="ghost" size="icon" aria-label={`Not now: hide this for ${bot}`} onClick={close}>×</Button>
+      <Button variant="ghost" size="icon" aria-label={`Not now: hide this for ${label}`} onClick={close}>×</Button>
     </Card>
   )
 }

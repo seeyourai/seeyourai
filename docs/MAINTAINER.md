@@ -1,11 +1,29 @@
 # The Maintainer: the agent that looks after its computer
 
-Every seeyourai install has one built-in agent, the **Maintainer**. It is named after the computer
-(on a computer called `demo-mac`, the Maintainer is `demo-mac`), so talking to it is talking to that
-machine. It shows in the sidebar with a **Maintainer** badge, and "Maintainer ·" under its name in
-Talk.
+Every seeyourai install has one built-in agent, the **Maintainer**. Its username is `maintainer` on
+every computer, and the dashboard shows it as `maintainer@<computer>` (on a computer called
+`demo-mac`: `maintainer@demo-mac`), so talking to it is talking to that machine. The computer name is
+the one the dashboard already shows, worked out when it is shown, so renaming the computer is followed.
+A computer with no others around shows its own short name.
 
 All names below are examples (`demo-mac`, `helperbot`).
+
+## Its name
+
+- `maintainer` is kept for the Maintainer: the New agent page, `agent new`, `agent add` and
+  `agent rename-id` refuse it for any other agent.
+- You may rename the Maintainer (`seeyourai agent rename-id <name> <new username>`), or give it a
+  display name in its Settings, which is shown instead. Rename it back to `maintainer` any time.
+- Where the shown name already says maintainer, there is no separate **Maintainer** badge in the
+  sidebar and no "Maintainer ·" in the Talk header. A renamed one keeps both.
+- If an ordinary agent already has the name `maintainer`, that agent is left alone and the Maintainer
+  is `maintainer-2` (then `maintainer-3`); seeyourai says so.
+- An install made before this had a Maintainer named after its computer. The next `seeyourai migrate`
+  (run by `seeyourai update`) gives it the username `maintainer`, once, if you never renamed it. Only
+  its username changes, as `agent rename-id` does: its ID, folder, memory, chat, board, schedules, mail
+  box and start-at-login entry stay as they were, nothing restarts, and the old name still reaches it
+  (it is its ID). If it is on a turn, or the change is refused, migrate says so in a line and tries
+  again next time. After a rename of yours, it is never changed again.
 
 ## What it does
 
@@ -43,7 +61,7 @@ changed since it was proposed, or when it was already answered. The Settings pag
 always did.
 
 To see this computer's defaults the way the Maintainer reads them: `seeyourai maintainer settings`.
-To see who the Maintainer is and which proposals are waiting: `seeyourai maintainer`.
+To see who the Maintainer is (`maintainer@<computer>`) and which proposals are waiting: `seeyourai maintainer`.
 
 ## Only you talk to it
 
@@ -95,7 +113,7 @@ brackets, such as a 1M-context model, cannot be set for the Maintainer.
   that has no Maintainer gets one on its next update.
 
 It is made only when the install has at least one agent and no Maintainer. If an agent already has
-the computer's name, the Maintainer is `<name>-maintainer`, and seeyourai says so. It starts like any
+the name `maintainer`, the Maintainer is `maintainer-2`, and seeyourai says so. It starts like any
 agent, and starts at login when this computer's default says so.
 
 ## Turning it off
