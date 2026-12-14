@@ -14,7 +14,7 @@
 // There is no one-to-one mapping between dollars and the meter; every derived number is an estimate
 // and carries the window and sample size it came from. All the maths here is pure and takes `now`.
 
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { archiveFilesSync } from '../core/segments.ts'
@@ -220,6 +220,67 @@ export function pruneFile(home: string, now: number): void {
   // The live file only: finished months are not rewritten into it.
   const kept = pruneSamples(readFileSamples(file), now)
   writeFileAtomicSync(file, kept.map(s => JSON.stringify(s)).join('\n') + (kept.length ? '\n' : ''))
+}
+
+// ---- cost buckets from other computers ----
+//
+//   <home>/usage/plan-meter.costs/<computer>.json   {"<bucket start ms>": equivalent cost USD}
+//
+// A worker sends its own 10-minute equivalent-cost buckets (numbers only: no project, session, prompt or file
+// name) so the meter's calibration can see the usage on that computer. Kept per worker, pruned to the window.
+
+/** At most this many buckets travel in one report (about 3 days); a backlog catches up over later reports. */
+export const MAX_WIRE_BUCKETS = 450
+
+export const costsDir = (home: string): string => join(home, 'usage', 'plan-meter.costs')
+const safeComputer = (c: string): boolean => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(c)
+
+/** Buckets from another machine, kept only if well formed: a bucket start that is a multiple of 10 minutes within the
+ *  retention window, a finite cost between 0 and 100000, at most MAX_WIRE_BUCKETS of them. */
+export function parseWireBuckets(value: unknown, now = Date.now()): CostBuckets {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: CostBuckets = {}
+  let n = 0
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (n >= MAX_WIRE_BUCKETS) break
+    const start = /^\d{1,15}$/.test(k) ? Number(k) : NaN
+    if (!Number.isFinite(start) || start % BUCKET_MS !== 0 || start < now - RETENTION_DAYS * DAY_MS || start > now + 3_600_000) continue
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100_000) continue
+    out[k] = v
+    n++
+  }
+  return out
+}
+
+/** Merge a worker's buckets into its file (a bucket still filling can only grow, so the larger value wins), pruned to the window. Returns how many are kept. */
+export function recordRemoteBuckets(home: string, computer: string, buckets: CostBuckets, now = Date.now()): number {
+  if (!safeComputer(computer) || !Object.keys(buckets).length) return 0
+  const kept = readRemoteBuckets(home, now)[computer] ?? {}
+  for (const [k, v] of Object.entries(buckets)) kept[k] = Math.max(kept[k] ?? 0, v)
+  const from = now - RETENTION_DAYS * DAY_MS
+  for (const k of Object.keys(kept)) if (Number(k) < from) delete kept[k]
+  mkdirSync(costsDir(home), { recursive: true })
+  writeFileAtomicSync(join(costsDir(home), `${computer}.json`), JSON.stringify(kept))
+  return Object.keys(kept).length
+}
+
+/** Every worker's stored buckets, by computer name; a file that does not parse is left out. */
+export function readRemoteBuckets(home: string, now = Date.now()): Record<string, CostBuckets> {
+  const out: Record<string, CostBuckets> = {}
+  let names: string[] = []
+  try { names = readdirSync(costsDir(home)) } catch { return out }
+  for (const f of names) {
+    const computer = f.replace(/\.json$/, '')
+    if (!f.endsWith('.json') || !safeComputer(computer)) continue
+    try { out[computer] = parseWireBuckets(JSON.parse(readFileSync(join(costsDir(home), f), 'utf8')), now) } catch { /* torn or foreign file */ }
+  }
+  return out
+}
+
+/** The worker's side: this computer's buckets from `afterMs` on (the bucket last sent is sent again, it may have grown), oldest first, capped. */
+export function bucketsToSend(buckets: CostBuckets, afterMs: number): CostBuckets {
+  const keys = Object.keys(buckets).filter(k => Number(k) >= afterMs && buckets[k]! >= 0 && Number.isFinite(buckets[k]!)).sort((a, b) => Number(a) - Number(b)).slice(0, MAX_WIRE_BUCKETS)
+  return Object.fromEntries(keys.map(k => [k, buckets[k]!]))
 }
 
 // ---- the maths (pure) ----

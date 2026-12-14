@@ -14,7 +14,7 @@ import { processLauncher } from '../lib/jobs/launcher.ts'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { constants, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { samplesToSend } from '../lib/claude/plan-meter.ts'
+import { bucketsToSend, samplesToSend } from '../lib/claude/plan-meter.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { appendFile, copyFile, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
 import { arch, cpus, freemem, platform, release, totalmem, uptime } from 'node:os'
@@ -528,6 +528,8 @@ export interface RunDeps {
   /** The argv that starts an Agent SDK job (default: this seeyourai; its `internal job-sdk` follows). Tests give a stand-in. */
   jobSdk?: readonly string[]
   /** The API key for an Agent SDK job, found on this computer (default: lib/jobs/job-key.ts); null = none. Tests give a fake. */
+  /** Tests: this computer's 10-minute equivalent-cost buckets (default: read from its own Claude Code transcripts). */
+  costBuckets?: () => Promise<Record<string, number>>
   /** Tests: what a Claude Code job on this computer is paid with (default: read from the worker's own settings). */
   authKind?: () => Promise<'plan' | 'api-key' | undefined>
   apiKey?: (agent: string | undefined) => Promise<{ key: string; from: string; workspaceId?: string } | null>
@@ -1927,6 +1929,7 @@ export async function finishManagement(
 
 /** The plan meter samples the primary has not been sent yet (once each: a watermark beside the history moves after the primary accepts them). */
 const meterSentFile = (home: string): string => join(home, 'usage', 'plan-meter-sent.json')
+const bucketsSentFile = (home: string): string => join(home, 'usage', 'cost-buckets-sent.json')
 
 async function reportWorkerInfo(primary: PrimaryFile, d: RunDeps): Promise<unknown> {
   try {
@@ -1934,14 +1937,25 @@ async function reportWorkerInfo(primary: PrimaryFile, d: RunDeps): Promise<unkno
     let after = 0
     try { after = Number(JSON.parse(readFileSync(meterSentFile(d.home), 'utf8')).at) || 0 } catch { /* none sent yet */ }
     const planMeter = samplesToSend(d.home, after, await shortHostName())
+    // This computer's own cost per 10 minutes (numbers only), newer than what was sent last; never a name or a line of text.
+    let costBuckets: Record<string, number> = {}
+    try {
+      let bucketsAfter = 0
+      try { bucketsAfter = Number(JSON.parse(readFileSync(bucketsSentFile(d.home), 'utf8')).at) || 0 } catch { /* none sent yet */ }
+      costBuckets = bucketsToSend(await (d.costBuckets ?? (async () => (await (await import('./usage.ts')).gatherUsage({ bots: [] })).buckets))(), bucketsAfter)
+    } catch { /* usage unreadable: the report goes without it */ }
+    const sentKeys = Object.keys(costBuckets)
     const res = await primaryFetch(primary, d.fetch)(`${primary.url}/api/worker/info`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(planMeter.length ? { ...info, planMeter } : info),
+      body: JSON.stringify({ ...info, ...(planMeter.length ? { planMeter } : {}), ...(sentKeys.length ? { costBuckets } : {}) }),
       signal: AbortSignal.timeout(10_000),
     })
     if (res?.ok && planMeter.length) {
       try { mkdirSync(join(d.home, 'usage'), { recursive: true }); writeFileSync(meterSentFile(d.home), JSON.stringify({ at: Date.parse(planMeter[planMeter.length - 1]!.at) })) } catch { /* sent again, and the primary drops the repeat */ }
+    }
+    if (res?.ok && sentKeys.length) {
+      try { mkdirSync(join(d.home, 'usage'), { recursive: true }); writeFileSync(bucketsSentFile(d.home), JSON.stringify({ at: Math.max(...sentKeys.map(Number)) })) } catch { /* sent again; the primary keeps the larger value */ }
     }
     return res
   } catch { /* the next report tries again */ }

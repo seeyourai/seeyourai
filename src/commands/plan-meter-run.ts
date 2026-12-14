@@ -3,7 +3,7 @@
 // samples (if any) are reported, with their estimate withheld.
 
 import { botRefs } from '../lib/bot/bot-roster.ts'
-import { reportAccounts, readSamples, type AccountReport } from '../lib/claude/plan-meter.ts'
+import { reportAccounts, readRemoteBuckets, readSamples, type AccountReport } from '../lib/claude/plan-meter.ts'
 import { gatherUsage } from './usage.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 
@@ -19,7 +19,7 @@ export async function gatherPlanMeter(o: { home: string; bots?: Parameters<typeo
   const refs = o.bots ? await botRefs(o.bots) : []
   const usage = await gatherUsage({ bots: refs.map(b => ({ name: b.name, dir: b.dir })) })
   const samples = readSamples(o.home).filter(s => !o.account || s.account === o.account)
-  const accounts = reportAccounts(samples, { [computer]: usage.buckets }, now)
+  const accounts = reportAccounts(samples, { ...readRemoteBuckets(o.home, now), [computer]: usage.buckets }, now)
   return {
     computer,
     generatedAt: new Date(now).toISOString(),
