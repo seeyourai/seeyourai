@@ -6,7 +6,7 @@
 // The hue is a well-mixed hash of the name spread over the whole wheel, so names that differ by
 // a letter land far apart. Pure: no DOM, no state.
 
-import { hexToRgb, toOklch, turnHueHex } from '../../../packages/buddy-sdk/src/color.ts'
+import { hexToRgb, toOklch, turnHueHex } from 'buddysdk'
 
 /** Eye-bot's two accents (EYEBOT_ACCENTS in examples/buddies/eyebot/make.ts; a test keeps them the same). */
 export const EYEBOT_ACCENTS = ['#f97316', '#ec4899'] as const

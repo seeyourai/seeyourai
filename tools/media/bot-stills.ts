@@ -35,7 +35,7 @@ try {
       canvas.style.cssText = `width:${px * 3}px;height:${px * 3}px;display:block`
       document.body.append(canvas)
       const url: string = '/buddy.js' // through a variable: it is the dashboard's, not a module of this repo
-      const three = (await import(/* @vite-ignore */ url)) as typeof import('../../packages/buddy-sdk/src/three.ts')
+      const three = (await import(/* @vite-ignore */ url)) as typeof import('buddysdk/three')
       const buddy = await three.createVrmBuddy(canvas, '/api/avatar/eyebot.vrm', { hueShift, frame: 'upper' })
       // A few frames drawn, then the pixels read in the same frame the renderer drew them.
       for (let i = 0; i < 12; i++) await new Promise(r => requestAnimationFrame(r))

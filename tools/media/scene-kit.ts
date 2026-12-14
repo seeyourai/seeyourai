@@ -47,8 +47,8 @@ export interface Scene {
   /** The file in docs/media it makes. */
   file: string
   about: string
-  /** What it runs on: an example machine (stages.ts), or docs/ as plain files. */
-  stage: StageName | 'docs'
+  /** What it runs on: an example machine (stages.ts). */
+  stage: StageName
   /** Pixels that may differ and still be the same picture, where this scene's own noise is above the default (lib/compare.ts). */
   maxChanged?: number
   shoot(env: SceneEnv): Promise<Uint8Array>
@@ -224,13 +224,13 @@ export async function settlePaused(page: Page, shootAtMs = SHOOT_AT_MS): Promise
 }
 
 /** The picture of one page: see Shot. */
-export async function takeShot(env: SceneEnv, s: Shot, stage?: StageName | 'docs'): Promise<Uint8Array> {
+export async function takeShot(env: SceneEnv, s: Shot, stage?: StageName): Promise<Uint8Array> {
   const [width, height] = s.size
   const clock = s.clock ?? 'fixed'
   const paused = clock === 'paused'
   const page = await env.page({
     url: (s.onHost ? env.hostUrl : env.url) + s.path, width, height, scale: s.scale ?? 2, phone: s.phone ?? width < 500,
-    storage: s.storage, clock, motion: s.motion, hold: s.hold, answer: stage && stage !== 'docs' ? { ...(STAGES[stage] as StageDef).answer, ...s.answer } : s.answer, init: s.init,
+    storage: s.storage, clock, motion: s.motion, hold: s.hold, answer: stage ? { ...(STAGES[stage] as StageDef).answer, ...s.answer } : s.answer, init: s.init,
   })
   await until(page, s.ready, paused, 'the page')
   // Whatever sized itself to the window (a chat that fills it) measures again, now that the page is

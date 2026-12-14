@@ -11,6 +11,7 @@
         "@modelcontextprotocol/sdk": "^1.0.0",
         "@xterm/addon-fit": "0.11.0",
         "@xterm/xterm": "6.0.0",
+        "buddysdk": "github:screentimegames/buddysdk#c83a3d63308ba876347706662ed27195be96fc99",
         "class-variance-authority": "0.7.1",
         "cn": "0.5.2",
         "date-fns": "4.4.0",
@@ -376,6 +377,8 @@
     "bn.js": ["bn.js@4.12.5", "", {}, "sha512-3aRg6/JxfffFD+OlOjOFR3Vo79l39ooBTFucxx+MT3dhCtzn3EmiUPQo+6/OZuI2jbXi3YKgmiTFBgChQMwIRQ=="],
 
     "body-parser": ["body-parser@2.3.0", "", { "dependencies": { "bytes": "^3.1.2", "content-type": "^2.0.0", "debug": "^4.4.3", "http-errors": "^2.0.1", "iconv-lite": "^0.7.2", "on-finished": "^2.4.1", "qs": "^6.15.2", "raw-body": "^3.0.2", "type-is": "^2.1.0" } }, "sha512-2cGmJupaNgg+QUwVLAucDuWuoMZ6EX9iHDRswZ5lsNYEmwPaRknMPCLZz07yTzVq/83p4o/wzbDZbBrTvGGTIw=="],
+
+    "buddysdk": ["buddysdk@github:screentimegames/buddysdk#c83a3d6", { "peerDependencies": { "@pixiv/three-vrm": ">=3", "three": ">=0.160" }, "optionalPeers": ["@pixiv/three-vrm", "three"] }, "screentimegames-buddysdk-c83a3d6", "sha512-QBskmHJF76Zk+okDZER0NSU+73w3TS4a9tgpx7LUZRJFJwb2IdCO86qQ9H+fbbOxFx4mwnP1m8P8f6bss1M0dQ=="],
 
     "buffer-equal-constant-time": ["buffer-equal-constant-time@1.0.1", "", {}, "sha512-zRpUiDwd/xk6ADqPMATG8vc9VPrkck7T07OIx0gnjmJAnHnTVXNQG3vfvWNuiZIkwu9KrKdA1iJKfsfTVxE6NA=="],
 

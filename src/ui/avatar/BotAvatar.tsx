@@ -1,4 +1,4 @@
-// A bot's 3D avatar (packages/buddy-sdk): its own `avatar.vrm` when it has one, else Eye-bot
+// A bot's 3D avatar (Buddy SDK, github.com/screentimegames/buddysdk): its own `avatar.vrm` when it has one, else Eye-bot
 // in the bot's colour (avatar-color.ts) with the bot's name on its shirt. Until it is drawn,
 // and for good if it cannot be (no WebGL, a model that fails), `fallback` shows instead: the
 // orb, on the talk page.
@@ -7,13 +7,11 @@
 // avatar is shown, so the rest of the dashboard does not carry it.
 
 import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
-import { createBuddyState } from '../../../packages/buddy-sdk/src/state.ts'
-import { brainTickPlan } from '../../../packages/buddy-sdk/src/loop.ts'
-import { followTalk, type TalkEvents } from '../../../packages/buddy-sdk/src/talk.ts'
+import { brainTickPlan, createBuddyState, followTalk, type TalkEvents } from 'buddysdk'
 import { avatarColors } from './avatar-color.ts'
 import { ensureOwnStill } from './own-still.ts'
 
-type Renderer = typeof import('../../../packages/buddy-sdk/src/three.ts')
+type Renderer = typeof import('buddysdk/three')
 type VrmBuddy = Awaited<ReturnType<Renderer['createVrmBuddy']>>
 
 /** Where the daemon serves the renderer and the default avatar (commands/static-routes.ts, avatar-routes.ts). */
