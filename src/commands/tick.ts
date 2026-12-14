@@ -5,6 +5,8 @@
 // ad-hoc signed). Put custom filters (quiet hours, only when awake, etc.) in
 // this module, not in crontab.
 
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { isDisabled } from '../lib/bot/disabled.ts'
@@ -33,6 +35,8 @@ import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { existsSync } from 'node:fs'
 import { restartPendingStep } from '../lib/bot/restart-after-update.ts'
 import { capturePane } from '../lib/system/tmux.ts'
+import { topLevel } from '../lib/system/git.ts'
+import { tryMachineLock } from '../lib/system/machine-lock.ts'
 import { DREAMING_NAME, DREAMING_PROMPT } from '../lib/bot/built-in-dreaming.ts'
 import { dreamingCheck, dreamingPlan, noteDreamingPass, noteDreamingSince } from './built-in-dreaming.ts'
 import { buildSchedulePrompt } from './run-schedule.ts'
@@ -63,6 +67,11 @@ export async function tickOne(
     graceMs?: number
     /** Every declared agent, to give each its own minute of the nightly window. Absent = this one alone. */
     roster?: readonly string[]
+    /**
+     * The minutes whose cron and repeat schedules fire, oldest first (minutesToFire). Absent = `now` alone.
+     * Empty = this minute was fired already: only the rest of the tick runs.
+     */
+    minutes?: readonly Date[]
   },
   now = new Date(),
   hooks?: TickHooks,
@@ -142,7 +151,7 @@ export async function tickOne(
   // The built-in nightly dreaming run: no file, so it is decided here from the agent's folder and settings.
   let dreamed = false
   try {
-    dreamed = await fireDreaming(ctx, deps, now)
+    dreamed = await fireDreaming(ctx, deps, now, deps.minutes ?? [now])
   } catch (e) {
     await log(`built-in dreaming failed: ${e instanceof Error ? e.message : String(e)}`)
   }
@@ -181,12 +190,13 @@ export async function tickOne(
   const runFn = deps.run ?? ((c, n, l, prepared) => runSchedule(c, n, l, undefined, prepared?.prompt ? prepared : undefined))
   const alertFn = deps.alert ?? (msg => opsAlert(ctx.seeyouraiHome, ctx.harnessDir, msg, { dedupKey: `schedules_${ctx.botName}`, cooldownMs: 0, log }))
 
-  const due: { name: string; oneTime: boolean; countTarget?: number; windowed?: boolean }[] = []
-  const gated: { name: string; command: string; timeoutSec: number; oneTime: boolean; countTarget?: number }[] = []
+  // `at`: the minute it fell due. A minute the last tick could not reach is fired late, once (minutesToFire).
+  const due: { name: string; oneTime: boolean; countTarget?: number; windowed?: boolean; at: Date }[] = []
+  const gated: { name: string; command: string; timeoutSec: number; oneTime: boolean; countTarget?: number; at: Date }[] = []
   const closes: { name: string; end: Date }[] = []
   const today = localDateKey(now)
-  const dueMinute = new Date(now)
-  dueMinute.setSeconds(0, 0)
+  const minutes = deps.minutes ?? [now]
+  const late = (m: Date) => (m.getTime() < minuteOf(now).getTime() ? `, due ${tickStamp(m)}` : '')
   for (const f of files) {
     const text = await Bun.file(join(ctx.schedulesDir, f)).text()
     if (isPaused(text)) continue
@@ -238,16 +248,18 @@ export async function tickOne(
     const withinBounds = boundsOk && !(starts && today < starts) && !(ends && today > ends) && !(count !== null && runs >= count)
     if (boundsOk && withinBounds && repeatRaw) {
       const rule = parseRepeat(repeatRaw)
-      if (rule && repeatMatches(rule, now, starts)) {
-        await log(`firing: ${name} (${repeatRaw}) for ${ctx.botName}`)
-        const item = { name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined, windowed: !!untilRaw }
+      const m = rule ? minutes.find(d => repeatMatches(rule, d, starts)) : undefined
+      if (m) {
+        await log(`firing: ${name} (${repeatRaw}${late(m)}) for ${ctx.botName}`)
+        const item = { name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined, windowed: !!untilRaw, at: minuteOf(m) }
         if (when) gated.push({ ...item, command: when, timeoutSec: whenTimeoutSec(text) })
         else due.push(item)
       }
     } else if (boundsOk && withinBounds && cron) {
-      if (cronMatches(cron, now)) {
-        await log(`firing: ${name} (${cron}) for ${ctx.botName}`)
-        const item = { name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined, windowed: !!untilRaw }
+      const m = minutes.find(d => cronMatches(cron, d))
+      if (m) {
+        await log(`firing: ${name} (${cron}${late(m)}) for ${ctx.botName}`)
+        const item = { name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined, windowed: !!untilRaw, at: minuteOf(m) }
         if (when) gated.push({ ...item, command: when, timeoutSec: whenTimeoutSec(text) })
         else due.push(item)
       }
@@ -259,8 +271,8 @@ export async function tickOne(
         const lateMs = now.getTime() - atDate.getTime()
         if (lateMs >= 0 && lateMs <= graceMs) {
           await log(`firing: ${name} (once at ${atRaw}) for ${ctx.botName}`)
-          if (when) gated.push({ name, command: when, timeoutSec: whenTimeoutSec(text), oneTime: true })
-          else due.push({ name, oneTime: true })
+          if (when) gated.push({ name, command: when, timeoutSec: whenTimeoutSec(text), oneTime: true, at: minuteOf(now) })
+          else due.push({ name, oneTime: true, at: minuteOf(now) })
         } else if (lateMs > graceMs) {
           await markOneTime(ctx.botDir, name, 'missed', now.toISOString())
           const msg = `⚠️ ${ctx.botName}: schedule "${name}" missed (was due ${onceWords(atDate)})`
@@ -304,7 +316,7 @@ export async function tickOne(
     if (d.oneTime) await markOneTime(ctx.botDir, d.name, 'ran', now.toISOString())
     else if (d.countTarget !== undefined) await markCronRun(ctx.botDir, d.name, d.countTarget)
     // The start is delivered (or tried) now: only a window that began is closed. A `when:` check stamps it itself, if it passes.
-    if (d.windowed) await markWindowStart(ctx.botDir, d.name, dueMinute.toISOString())
+    if (d.windowed) await markWindowStart(ctx.botDir, d.name, d.at.toISOString())
   }
   // Before the send, like `ran`: a wrap-up is said once even when the send fails.
   for (const c of closes) await markWindowEnded(ctx.botDir, c.name, c.end.toISOString())
@@ -322,9 +334,8 @@ export async function tickOne(
 
   // A `when:` check runs without the tick waiting, so one slow check does not hold the other bots.
   // The minute is what the run list matches a slot to.
-  const dueAt = new Date(now)
-  dueAt.setSeconds(0, 0)
   for (const g of gated) {
+    const dueAt = g.at
     if (!isCheckApproved(ctx.seeyouraiHome, ctx.botName, g.name, g.command, g.timeoutSec)) {
       const checkNow = (hooks?.now ?? (() => now.getTime()))()
       recordWaitingCheck(ctx.seeyouraiHome, ctx.botName, g.name, dueAt.getTime(), checkNow)
@@ -368,12 +379,12 @@ export async function tickOne(
 }
 
 /** Types the nightly memory pass when this agent's minute has come. True = it was handed over (or tried). */
-async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>; roster?: readonly string[] }, now: Date): Promise<boolean> {
+async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>; roster?: readonly string[] }, now: Date, minutes: readonly Date[]): Promise<boolean> {
   if (!ctx.botEnvPath) return false // a folder with no declaration is not an agent of this install
   const plan = dreamingPlan({ seeyouraiHome: ctx.seeyouraiHome, bot: ctx.botName, botDir: ctx.botDir, raw: ctx.raw, botCmd: ctx.botCmd, roster: deps.roster ?? [] })
   if (!plan.enabled) return false
   noteDreamingSince(ctx.seeyouraiHome, ctx.botName, now.getTime())
-  if (!cronMatches(plan.cron, now)) return false
+  if (!minutes.some(m => cronMatches(plan.cron, m))) return false
   // The built-in `when:` check: nothing changed since the last pass = no model is started. It needs no approval (the framework ships it).
   const need = dreamingCheck({ home: ctx.seeyouraiHome, bot: ctx.botName, botDir: ctx.botDir, now })
   if (!need.run) {
@@ -395,19 +406,82 @@ async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: Bo
   return true
 }
 
-// Machine-level tick (one crontab line runs this every minute): walk every
+/** How far back a tick fires the minutes no tick reached (the one before ran long, or was not started). */
+export const CATCH_UP_MINUTES = 10
+/** How many repos are saved (commit and push) at once; agents that share a repo go one after another. */
+export const SYNC_LANES = 3
+/** No save starts later than this into the saving; the agents left are saved by the next tick. */
+export const SYNC_BUDGET_MS = 40_000
+
+function minuteOf(d: Date): Date {
+  return new Date(Math.floor(d.getTime() / 60_000) * 60_000)
+}
+
+/**
+ * The minutes this tick fires, oldest first, the last one at the real time: those after `last` (the
+ * minute the last tick fired), at most `cap` of them. None when this minute was fired already; only
+ * this one on the first tick, or when the clock went back. Pure.
+ */
+export function minutesToFire(last: number | null, now: Date, cap = CATCH_UP_MINUTES): Date[] {
+  const current = minuteOf(now).getTime()
+  if (last === null || last > current) return [now]
+  if (last === current) return []
+  const out: Date[] = []
+  for (let m = Math.max(last + 60_000, current - (cap - 1) * 60_000); m < current; m += 60_000) out.push(new Date(m))
+  return [...out, now]
+}
+
+/** Held while a tick fires schedules: an OS file lock, so a tick that crashes or is killed lets go of it. */
+export function tickLockPath(seeyouraiHome: string): string {
+  return join(seeyouraiHome, '.watchdog', 'tick.lock')
+}
+
+/** The last minute a tick fired (epoch ms). */
+function firedMinutePath(seeyouraiHome: string): string {
+  return join(seeyouraiHome, '.watchdog', 'tick-minute')
+}
+
+function lastFiredMinute(seeyouraiHome: string): number | null {
+  try {
+    const n = Number(readFileSync(firedMinutePath(seeyouraiHome), 'utf8').trim())
+    return Number.isFinite(n) && n > 0 ? n : null
+  } catch {
+    return null
+  }
+}
+
+function noteFiredMinute(seeyouraiHome: string, now: Date): void {
+  mkdirSync(join(seeyouraiHome, '.watchdog'), { recursive: true })
+  writeFileSync(firedMinutePath(seeyouraiHome), `${minuteOf(now).getTime()}\n`)
+}
+
+/** Held while a tick saves one repo, so a second tick never saves it at the same time. */
+function saveLockPath(seeyouraiHome: string, repo: string): string {
+  return join(seeyouraiHome, '.watchdog', 'save-locks', `${createHash('sha256').update(repo).digest('hex').slice(0, 16)}.lock`)
+}
+
+/** Lets a test set what the saving is grouped by and what time it is. */
+export interface TickAllHooks extends TickHooks {
+  /** The repo an agent's folder is in; agents with the same one are saved one after another. */
+  syncKey?: (ctx: BotContext) => Promise<string>
+}
+
+// Machine-level tick (one crontab line, or the LaunchAgent, runs this every minute): walk every
 // declared bot and run its own per-bot tick.
 //
-// autosyncFn is threaded through rather than imported directly — sync.ts
-// (real autosync) is being written concurrently by another module. Callers
-// should pass the real implementation once available; the no-op default lets
-// this file compile and be tested independently in the meantime.
+// Two parts. First the schedules of every agent, one agent after another, under the tick lock: launchd
+// does not start a tick while one runs, but cron does, and a second tick must not fire them again. The
+// minutes a tick could not reach (the last one ran long) are fired by the next one (minutesToFire).
+// Then the saves (autosync: commit and push), which can be slow: a few repos at once, never one repo by
+// two ticks at once, and none started after SYNC_BUDGET_MS. So a slow push holds no agent's schedules.
+//
+// autosyncFn is threaded through so tests can pass their own.
 export async function tickAll(
   seeyouraiHome: string,
   selfHarnessDir: string,
   log: Logger,
   autosyncFn: (ctx: BotContext) => Promise<void> = async () => {},
-  hooks?: TickHooks,
+  hooks?: TickAllHooks,
 ): Promise<void> {
   const files = await declaredFiles(botsDirOf(seeyouraiHome), { sort: false })
   if (files === null) return
@@ -415,12 +489,13 @@ export async function tickAll(
   // One minute for all bots, taken before the first: with a clock read per bot, one
   // slow bot would make a later one miss this minute's schedules and, as the next tick
   // reads the same minute, fire the next one's twice.
-  const now = new Date()
+  const clock = hooks?.now ?? (() => Date.now())
+  const now = new Date(clock())
   const failed: string[] = []
+  const agents: BotContext[] = []
   for (const { name, envPath: botEnvPath } of files) {
     try {
       const ctx = await resolveBotContext({ selfHarnessDir, botEnvPath, botNameOverride: name })
-
       let isDir = false
       try {
         isDir = (await stat(ctx.botDir)).isDirectory()
@@ -428,8 +503,7 @@ export async function tickAll(
         isDir = false
       }
       if (!isDir) continue // not cloned yet — skip, matching bash's `[ -d "$BOT_DIR" ] || exit 0`
-
-      await tickOne(ctx, { autosync: () => autosyncFn(ctx), log, roster: files.map(f => f.name) }, now, hooks)
+      agents.push(ctx)
     } catch (err) {
       // One bad bot must not stop the others' schedules; the caller still hears of it.
       const msg = `${name}: ${err instanceof Error ? err.message : String(err)}`
@@ -437,11 +511,115 @@ export async function tickAll(
       await log(`tick failed for ${msg}`)
     }
   }
+
+  // A lock that cannot be made (a full disk, say) stops no schedule: this tick fires its own minute without it.
+  let release: (() => void) | null
+  let unlocked = false
+  try {
+    release = tryMachineLock(tickLockPath(seeyouraiHome))
+  } catch (err) {
+    await log(`no tick lock (${err instanceof Error ? err.message : String(err)}): firing this minute without it`)
+    release = () => {}
+    unlocked = true
+  }
+  if (!release) {
+    // The minutes are fired when that tick is done. One stuck for longer than they are kept is said.
+    const last = lastFiredMinute(seeyouraiHome)
+    await log('the last tick is still firing schedules: its minutes are fired after it')
+    if (last !== null && now.getTime() - last > CATCH_UP_MINUTES * 60_000) {
+      failed.push(`a tick has been still firing schedules since ${tickStamp(new Date(last))}; schedules due since are missed`)
+    }
+  } else {
+    try {
+      let minutes = minutesToFire(lastFiredMinute(seeyouraiHome), now)
+      // Before the firing: a tick that dies halfway does not fire the same minute again. When it cannot be
+      // written, only this minute fires: the older ones would fire again on every tick.
+      try {
+        noteFiredMinute(seeyouraiHome, now)
+      } catch (err) {
+        await log(`the fired minute could not be saved: ${err instanceof Error ? err.message : String(err)}`)
+        unlocked = true
+      }
+      if (unlocked) minutes = minutes.slice(-1)
+      const skipped = minutes.length > 1 ? minutes.length - 1 : 0
+      if (skipped) await log(`firing ${skipped} minute${skipped === 1 ? '' : 's'} no tick reached`)
+      const roster = files.map(f => f.name)
+      for (const ctx of agents) {
+        try {
+          // The save is done below, after every agent's schedules.
+          await tickOne(ctx, { autosync: async () => {}, log, roster, minutes }, now, hooks)
+        } catch (err) {
+          const msg = `${ctx.botName}: ${err instanceof Error ? err.message : String(err)}`
+          failed.push(msg)
+          await log(`tick failed for ${msg}`)
+        }
+      }
+    } finally {
+      release()
+    }
+  }
+
+  await saveAll(seeyouraiHome, agents, autosyncFn, log, clock, hooks?.syncKey)
   await alertsSent() // the bots did not wait for these
   try {
-    await hooks?.planMeter?.()
+    if (release) await hooks?.planMeter?.()
   } catch {
     await log('plan meter sample failed')
   }
   if (failed.length) throw new Error(failed.join('; '))
+}
+
+/** `list` starting at another place each minute, so the ones the time runs out on are not always the same. Pure. */
+export function turnBy<T>(list: readonly T[], ms: number): T[] {
+  const at = list.length ? Math.floor(ms / 60_000) % list.length : 0
+  return [...list.slice(at), ...list.slice(0, at)]
+}
+
+/** Every agent's save (autosync), SYNC_LANES repos at once. A repo another tick is saving is left to the next tick. */
+async function saveAll(
+  seeyouraiHome: string,
+  agents: readonly BotContext[],
+  autosyncFn: (ctx: BotContext) => Promise<void>,
+  log: Logger,
+  clock: () => number,
+  syncKey: (ctx: BotContext) => Promise<string> = async ctx => (await topLevel(ctx.botDir).catch(() => null)) ?? ctx.botDir,
+): Promise<void> {
+  const lanes = new Map<string, BotContext[]>()
+  for (const ctx of agents) {
+    const key = await syncKey(ctx)
+    lanes.set(key, [...(lanes.get(key) ?? []), ctx])
+  }
+  const started = clock()
+  const queue = turnBy([...lanes], started).map(([repo, ctxs]) => [repo, turnBy(ctxs, started)] as const)
+  const lane = async (): Promise<void> => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [repo, ctxs] = next
+      let release: (() => void) | null
+      try {
+        release = tryMachineLock(saveLockPath(seeyouraiHome, repo))
+      } catch {
+        release = () => {} // no lock can be made: save as before there was one (git has its own)
+      }
+      if (!release) {
+        await log(`autosync of ${ctxs.map(c => c.botName).join(', ')} left for the next tick: the last tick is still saving that repo`)
+        continue
+      }
+      try {
+        for (const ctx of ctxs) {
+          if (clock() - started > SYNC_BUDGET_MS) {
+            await log(`autosync of ${ctx.botName} left for the next tick: this tick's saving is out of time`)
+            continue
+          }
+          try {
+            await autosyncFn(ctx)
+          } catch {
+            await log(`autosync failed for ${ctx.botName}`)
+          }
+        }
+      } finally {
+        release()
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(SYNC_LANES, queue.length) }, lane))
 }
